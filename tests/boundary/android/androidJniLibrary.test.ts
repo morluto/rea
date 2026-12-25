@@ -577,3 +577,26 @@ it.each(["rel", "rela", "relr"] as const)(
     expect(result.value.coverage.relocations_status).toBe("complete");
   },
 );
+
+it("keeps exports and earlier tables when the table scan reaches its limit", async () => {
+  const original = jniElfFixture().bytes;
+  const bytes = Buffer.alloc(original.length + 65 * 1024 * 1024);
+  original.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length - 0x400), 152);
+  bytes.writeBigUInt64LE(BigInt(bytes.length - 0x400), 160);
+  bytes.writeBigUInt64LE(BigInt(bytes.length - 0x600), 0x1400 + 4 * 64 + 32);
+  const parsed = await inspectAndroidJniLibrary(bytes);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.coverage).toMatchObject({
+    status: "partial",
+    exports_status: "complete",
+    tables_status: "partial",
+  });
+  expect(parsed.value.exports.map(({ name }) => name)).toContain(
+    "Java_fixture_Owner_exported",
+  );
+  expect(parsed.value.tables.map(({ section_name }) => section_name)).toEqual([
+    ".data",
+  ]);
+  expect(parsed.value.unknowns.join("\n")).toContain("64 MiB");
+});
