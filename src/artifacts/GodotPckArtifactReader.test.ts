@@ -599,10 +599,29 @@ describe("GodotPckArtifactReader", () => {
             format_version: 4,
           });
           expect(coverage).toEqual([
-            expect.objectContaining({ status: "unknown" }),
+            { status: "unknown", limitations: [expect.any(String)] },
           ]);
         },
       );
+      const flagged = buildGodotPck(4, members, { packFlags: flags });
+      flagged[40] = 1;
+      flagged[103] = 2;
+      const { entries, coverage } = await withReader(
+        flagged,
+        collectEntriesWithCoverage,
+      );
+      expect(entries).toEqual([]);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringContaining(status),
+            expect.stringContaining(
+              "2 nonzero byte(s) in the reserved Godot PCK header words, the first at offset 40",
+            ),
+          ],
+        },
+      ]);
     },
   );
 
@@ -1284,6 +1303,45 @@ describe("Godot PCK resource path normalization", () => {
         });
       } finally {
         await resourceScope.close();
+      }
+    },
+  );
+});
+
+describe("GodotPckArtifactReader reserved header words", () => {
+  it.each([
+    { version: 1, embedded: false, reservedStart: 20 },
+    { version: 2, embedded: false, reservedStart: 32 },
+    { version: 3, embedded: false, reservedStart: 40 },
+    { version: 4, embedded: true, reservedStart: 40 },
+  ] as const)(
+    "reports nonzero reserved words in format $version, embedded $embedded",
+    async ({ version, embedded, reservedStart }) => {
+      const stored = [{ path: "main.gd", data: "extends Node\n" }];
+      const pack =
+        version === 1 ? buildGodotPck1(stored) : buildGodotPck(version, stored);
+      const carrier = (bytes: Buffer) =>
+        embedded ? embedGodotPck(bytes) : bytes;
+      const clean = await withReader(carrier(pack), collectEntriesWithCoverage);
+      expect(clean.coverage).toMatchObject([{ status: "complete" }]);
+
+      const packStart = carrier(pack).indexOf(pack.subarray(0, 32));
+      for (const at of [0, 63]) {
+        const dirty = Buffer.from(pack);
+        dirty[reservedStart + at] = 0x41;
+        const result = await withReader(
+          carrier(dirty),
+          collectEntriesWithCoverage,
+        );
+        expect(result.entries).toEqual(clean.entries);
+        expect(result.coverage).toEqual([
+          {
+            status: "unknown",
+            limitations: [
+              `1 nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(packStart + reservedStart + at)}, were not interpreted or exposed as entries.`,
+            ],
+          },
+        ]);
       }
     },
   );

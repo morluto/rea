@@ -1,3 +1,4 @@
+import { bridgeRequestActivitySnapshots } from "../providers/BridgeRequestActivity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   bindArtifactFileCleanup,
@@ -676,24 +677,11 @@ export class HopperProvider implements AnalysisProviderCandidate {
           ? []
           : [{ provider: executionProvider, observation }];
       },
-      requestActivitySnapshots: () => {
-        const activity = client.requestActivity();
-        return [
-          {
-            provider: executionProvider,
-            active:
-              activity === null
-                ? null
-                : {
-                    requestId: activity.requestId,
-                    operation: activity.operation,
-                    elapsedMs: activity.elapsedMs,
-                    callerState: activity.callerState,
-                  },
-            queuedRequests: activity?.queuedRequests ?? 0,
-          },
-        ];
-      },
+      requestActivitySnapshots: () =>
+        bridgeRequestActivitySnapshots(
+          executionProvider,
+          client.requestActivity(),
+        ),
       operationHealthSnapshot: () => client.operationHealth(),
       close: async (options) => {
         await regexSearch.close();

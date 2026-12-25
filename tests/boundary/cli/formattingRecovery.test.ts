@@ -12,7 +12,7 @@ import { parse as parseYaml } from "yaml";
 
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import { logProjected } from "../../../src/cliLogging.js";
+import { cliFailureOutcome, logCliOutcome } from "../../../src/cliLogging.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -107,7 +107,7 @@ describe("CLI formatting stage admission", () => {
   it("captures thrown integrity failures without re-reading diagnostics during recovery", async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logProjected(silentLogger, "fixture", async () => {
+      const value = await logCliOutcome(silentLogger, "fixture", async () => {
         throw new ArtifactOperationError("inspect_artifact", "integrity", {
           logicalPath: "entry.js",
           declaredSha256: "a".repeat(64),
@@ -268,14 +268,16 @@ describe("CLI formatting recovery outcomes", () => {
     const { output, text: readOutput } = captureResultOutput([]);
     const previousExitCode = process.exitCode;
     try {
-      const value = await logProjected(silentLogger, "fixture", async () => ({
-        code: "target_unavailable",
-        category: "unavailable",
-        message: "The operation did not complete.",
-        retryable: false,
-        remediation: { action: "Check the selected path." },
-        details: { partial_observation: { text: "captured" } },
-      }));
+      const value = await logCliOutcome(silentLogger, "fixture", async () =>
+        cliFailureOutcome({
+          code: "target_unavailable",
+          category: "unavailable",
+          message: "The operation did not complete.",
+          retryable: false,
+          remediation: { action: "Check the selected path." },
+          details: { partial_observation: { text: "captured" } },
+        }),
+      );
       Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");
@@ -333,14 +335,16 @@ describe("CLI formatting capacity recovery for each presentation", () => {
   const oversizedFailure = async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logProjected(silentLogger, "fixture", async () => ({
-        code: "target_unavailable",
-        category: "unavailable",
-        message: "The operation did not complete.",
-        retryable: false,
-        remediation: { action: "Check the selected path." },
-        details: {},
-      }));
+      const value = await logCliOutcome(silentLogger, "fixture", async () =>
+        cliFailureOutcome({
+          code: "target_unavailable",
+          category: "unavailable",
+          message: "The operation did not complete.",
+          retryable: false,
+          remediation: { action: "Check the selected path." },
+          details: {},
+        }),
+      );
       Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");

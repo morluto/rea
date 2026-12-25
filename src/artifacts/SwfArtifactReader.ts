@@ -1,3 +1,4 @@
+import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import {
   DEFAULT_SWF_READER_LIMITS,
   type SwfReaderLimits,
@@ -10,10 +11,70 @@ import {
 import { err, ok } from "../domain/result.js";
 import { createSwfDecoder, type SwfMovie } from "../domain/swfMovie.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import {
   DecodedRegionArtifactReader,
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
+
+interface SwfPayload {
+  readonly metadata: Extract<ArtifactFormatMetadata, { kind: `swf-${string}` }>;
+  readonly bytes: Uint8Array;
+}
+
+const movieRegions = (movie: SwfMovie) => {
+  const region = (
+    path: string,
+    { metadata, bytes }: SwfPayload,
+    derived = false,
+  ) => ({
+    path,
+    byteOffset:
+      movie.metadata.signature === "FWS" && !derived
+        ? metadata.normalized_payload_offset
+        : null,
+    formatMetadata: metadata,
+    bytes,
+  });
+  return [
+    ...movie.binaryData.map((entry) =>
+      region(
+        `binary-data/${String(entry.metadata.character_id)}.${entry.metadata.nested_swf_signature === null ? "bin" : "swf"}`,
+        entry,
+      ),
+    ),
+    ...movie.scripts.map((entry, index) =>
+      region(
+        `scripts/${String(index + 1)}.${entry.metadata.tag_code === 72 || entry.metadata.tag_code === 82 ? "abc" : "avm1"}`,
+        entry,
+      ),
+    ),
+    ...movie.sounds.map((entry) =>
+      region(
+        `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
+        entry,
+        entry.metadata.wave_rate_hz !== undefined,
+      ),
+    ),
+    ...movie.images.map((entry, index) =>
+      region(
+        "images/" +
+          String(index + 1) +
+          "." +
+          (entry.metadata.image_format ?? "bin"),
+        entry,
+      ),
+    ),
+    ...movie.shapes.map((entry, index) => {
+      const svg = entry.metadata.conversion === "svg";
+      return region(
+        "shapes/" + String(index + 1) + (svg ? ".svg" : ".bin"),
+        entry,
+        svg,
+      );
+    }),
+  ];
+};
 
 const swfRegions = (
   limits: SwfReaderLimits,
@@ -59,21 +120,14 @@ const swfRegions = (
   },
   describe: (movie) => ({
     metadata: movie.metadata,
-    regions: [...movie.binaryData, ...movie.scripts].map(
-      ({ metadata, bytes }, index) => ({
-        path:
-          metadata.kind === "swf-script"
-            ? `scripts/${String(index - movie.binaryData.length + 1)}.${metadata.tag_code === 72 || metadata.tag_code === 82 ? "abc" : "avm1"}`
-            : `binary-data/${String(metadata.character_id)}.${metadata.nested_swf_signature === null ? "bin" : "swf"}`,
-        byteOffset:
-          movie.metadata.signature === "FWS"
-            ? metadata.normalized_payload_offset
-            : null,
-        formatMetadata: metadata,
-        bytes,
-      }),
+    regions: movieRegions(movie),
+    coverage: readerCoverageFromLimitations(
+      movie.trailing.bytes === 0
+        ? []
+        : [
+            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+          ],
     ),
-    coverage: { status: "complete", limitations: [] },
   }),
 });
 

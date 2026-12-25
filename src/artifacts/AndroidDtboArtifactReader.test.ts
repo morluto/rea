@@ -289,6 +289,46 @@ describe("AndroidDtboArtifactReader", () => {
     }
   });
 
+  it.each([
+    {
+      name: "extra header bytes beyond the 32-byte dt_table_header",
+      options: { version: 0 as const, headerSize: 64 },
+      limitation:
+        "32 extra header bytes beyond the 32-byte dt_table_header were not decoded.",
+    },
+    {
+      name: "trailing entry bytes beyond the v1 dt_table_entry layout",
+      options: { version: 1 as const, dtEntrySize: 48 },
+      limitation:
+        "Each dt_table_entry reserves 48 bytes; 16 trailing bytes per entry beyond 32 bytes were not decoded.",
+    },
+  ])(
+    "leaves coverage unknown for $name when file size matches total_size",
+    async ({ options, limitation }) => {
+      const overlay = sampleAndroidDtboV0().entries[0]!;
+      const image = buildSyntheticAndroidDtbo({
+        ...options,
+        entries: [{ payload: overlay, id: 1, rev: 1 }],
+      });
+      const reader = new AndroidDtboArtifactReader(
+        await writeTempImage(image, "undecoded.dtbo"),
+      );
+      try {
+        const { entries, coverage } = await readWithCoverage(reader);
+        expect(coverage).toEqual({
+          status: "unknown",
+          limitations: [limitation],
+        });
+        expect(entries.map((entry) => entry.path)).toEqual(["dtbo-0.dtbo"]);
+        expect(
+          (await buffer(await reader.open(entries[0]!))).equals(overlay),
+        ).toBe(true);
+      } finally {
+        await reader.close();
+      }
+    },
+  );
+
   it("handles empty DTBO tables, extra header/entry bytes, omitted zero-size entries, and trailing padding", async () => {
     const emptyImage = buildSyntheticAndroidDtbo({
       entries: [],
@@ -369,6 +409,7 @@ describe("AndroidDtboArtifactReader", () => {
     try {
       await expect(collectEntries(refused)).rejects.toMatchObject({
         reason: "limit",
+        boundary: "capacity",
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
           effective_value: 191,

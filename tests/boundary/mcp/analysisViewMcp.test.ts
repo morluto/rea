@@ -426,7 +426,7 @@ it("retains a selected view and its parent without encoding success after cancel
   const [prepared] = delivery.mock.results;
   if (call === undefined || prepared?.type !== "return")
     throw new Error("Expected selected view delivery");
-  expect(parseMcpToolError(prepared.value).error.code).toBe("cancelled");
+  expect(parseMcpToolError(await prepared.value).error.code).toBe("cancelled");
   const [page, { parent }] = call;
   expect(session.evidenceById(page.evidence_id)).toEqual(page);
   expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
