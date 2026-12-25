@@ -313,6 +313,30 @@ it.each(["gz", "zst"] as const)(
   },
 );
 
+it.each([0x28b52ffd, 0x502a4d18, 0x5f2a4d18])(
+  "reports an incomplete trailing Zstandard marker %i after the last frame",
+  async (magic) => {
+    const marker = Buffer.alloc(4);
+    marker.writeUInt32BE(magic);
+    for (const length of [1, 2, 3]) {
+      const tail = marker.subarray(0, length);
+      const report = await parse(
+        packedDeb("zst", { control: tail, data: tail }),
+      );
+      expect(report.coverage.status).toBe("partial");
+      expect(
+        report.limitations.filter((text) => text.includes("compressed stream")),
+      ).toEqual([
+        bytesAfterStream(length, "control.tar.zst"),
+        bytesAfterStream(length, "data.tar.zst"),
+      ]);
+      expect(report.data_entries.map(({ path }) => path)).toEqual([
+        "usr/bin/visible",
+      ]);
+    }
+  },
+);
+
 it("applies max_data_bytes to a gzip stream that other bytes follow", async () => {
   const error = await expectFailure(
     () => parse(packedDeb("gz", { data: HIDDEN }), { max_data_bytes: 1024 }),
