@@ -136,6 +136,21 @@ describe("Anvil region layout", () => {
     expect(result.metadata).toMatchObject({ free_sector_count: 3 });
   });
 
+it("reports a chunk whose allocated sectors extend past the file end", async () => {
+    const full = anvilRegionFixture([
+      { x: 0, z: 0, sector: 2, sectors: 3 },
+    ]);
+    const cut = full.subarray(0, 9000);
+    const { result, text } = await limitationsOf(cut);
+    expect(result.complete).toBe(false);
+    expect(text).toContain(
+      "1 Anvil chunk(s) declare sectors extending past the end of the file, so only their available bytes are listed; the first is chunk (0, 0).",
+    );
+    expect(result.regions.map((region) => region.path)).toEqual([
+      "chunks/0.0.zlib",
+    ]);
+  });
+
   it("reports nonzero bytes after a payload, not zero padding", async () => {
     const region = anvilRegionFixture([
       { x: 0, z: 0, sector: 2, sectors: 20 },

@@ -161,6 +161,7 @@ export interface AnvilRegionLayout {
 
 type ChunkIssue =
   | "past-end"
+  | "sector-past-end"
   | "no-length"
   | "oversized"
   | "external"
@@ -171,6 +172,8 @@ type ChunkIssue =
 
 const ISSUE_TEXT: Readonly<Record<ChunkIssue, string>> = {
   "past-end": "extend past the end of the file and are not listed",
+  "sector-past-end":
+    "declare sectors extending past the end of the file, so only their available bytes are listed",
   "no-length": "declare a zero length and are not listed",
   oversized:
     "declare more bytes than their allocated sectors hold and are not listed",
@@ -216,6 +219,7 @@ const readChunk = async (
   if (length === 0) return refuse("no-length");
   if (end > start + allocated) return refuse("oversized");
   if (end > fileSize) return refuse("past-end");
+  if (start + allocated > fileSize) report("sector-past-end", location);
 
   const compressionType = type & ~EXTERNAL_FLAG;
   const { name, suffix } =
