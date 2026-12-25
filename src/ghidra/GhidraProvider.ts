@@ -77,6 +77,7 @@ import {
   type GhidraInstallationHost,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import { GhidraBridgeBundleCache } from "./GhidraBridgeBundleCache.js";
 import { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import {
   AnalysisCancelledError,
@@ -148,6 +149,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     | undefined;
   readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
   readonly #launchPreparation = new GhidraLaunchPreparation();
+  readonly #bridgeBundles: GhidraBridgeBundleCache;
   #closing: Promise<Result<null, AnalysisError>> | undefined;
   private readonly environment: NodeJS.ProcessEnv;
 
@@ -163,6 +165,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       environment,
       installationHost?.platform ?? HOST_PLATFORM.platform,
     );
+    this.#bridgeBundles = new GhidraBridgeBundleCache(this.environment);
   }
 
   identity(): ProviderIdentity {
@@ -712,6 +715,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         ...(context === undefined ? {} : { context }),
         installation,
         launchPreparation: this.#launchPreparation,
+        bridgeBundles: this.#bridgeBundles,
         signal,
       });
       if (!created.ok) throw created.error;
