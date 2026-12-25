@@ -101,7 +101,12 @@ it.each(["same", "other", "missing-path", "no-path", "empty-group"] as const)(
             provenance: [
               { arguments: ["verify", path], exit_code: 0 },
               {
-                arguments: expect.arrayContaining(["attach", path]),
+                arguments: expect.arrayContaining([
+                  "attach",
+                  "-readonly",
+                  "-nobrowse",
+                  path,
+                ]),
                 exit_code: 1,
               },
             ],

@@ -490,6 +490,17 @@ string as `target_address` and add
 `xrefs` still lists only references to the address it is given. If the provider
 cannot read bytes, a residual unknown says that such uses are not listed.
 
+A linker can store one string inside another. For example, code that prints
+`"connection refused"` can point into `"network connection refused"`, and Ghidra
+lists only the longer string. With Ghidra, `trace_feature` also looks for
+references to the later bytes of each matched string. It lists those where the
+text from that byte on still contains the query, and adds
+`via: {kind: "string_interior", byte_offset}`. String terminators and offsets
+inside encoded characters are excluded. For other encodings, REA checks the
+recorded bytes and reports unreadable strings as a coverage limitation.
+For references to any byte, use `procedure_references` with
+`direction: "incoming"` and `size`.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -733,6 +744,14 @@ session unchanged while following offsets. If a metadata page exceeds the
 response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
+
+For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
+`inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact` or
+`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
+as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
+order. Group indexes start at zero on each page. Otherwise the original
+format is returned. Filters, counts and pagination are unchanged.
 
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
@@ -2256,7 +2275,7 @@ analysis of captured sources starts an owned worker and transfers source through
 private temporary files. Its network and session effects remain declared, and
 the worker does not execute the captured application code.
 
-## Static Ghidra bytes and source mappings
+## Static bytes and source mappings
 
 `read_bytes` returns initialized analysis memory, including loader fixups, rather
 than live process memory. Check `returned_bytes` and `complete` before decoding:
@@ -3072,10 +3091,13 @@ The catalog profile is independent of this selection.
 | `web`      | `browser,electron,javascript-runtime,session` |
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
+| `evidence` | `application,session`                         |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
+The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
+so the agent can page through supported results from a saved bundle.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

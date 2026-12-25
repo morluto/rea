@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, vi } from "vitest";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -19,7 +19,15 @@ import { z } from "zod";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
+import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import * as inventoryPathGlob from "../../../src/domain/analysisView/inventoryPathGlob.js";
+import * as canonicalOrdering from "../../../src/domain/canonicalOrdering.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 import {
@@ -562,6 +570,143 @@ const assertOccurrencePages = async (
   });
 };
 
+const assertCancelledRankedOccurrencePage = async (
+  client: Client,
+  session: ReturnType<typeof createTestBinarySession>,
+  parent: Evidence,
+  largestPath: string,
+  largestSize: number,
+  total: number,
+) => {
+  const request = (filterByPath = true) => ({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: {
+        kind: "inventory",
+        collection: "occurrences",
+        ...(filterByPath ? { path_globs: ["files/**"] } : {}),
+        order_by: { field: "declared_size", direction: "descending" },
+        limit: 1,
+      },
+    },
+  });
+  const recordIds = () =>
+    session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+  for (const phase of [
+    "filtered scan",
+    "unfiltered admission",
+    "rank",
+  ] as const) {
+    const originalRecords = recordIds();
+    const controller = new AbortController();
+    const reachedCancellation = createDeferred<void>();
+    const queueCancellation = () =>
+      setImmediate(() => {
+        controller.abort();
+        reachedCancellation.resolve();
+      });
+    const originalResolve = evidenceInputResolver.resolveEvidenceInput;
+    const originalRank = canonicalOrdering.sortedPrefix;
+    const compileGlob = inventoryPathGlob.compileInventoryPathGlob;
+    const resolve = vi.spyOn(evidenceInputResolver, "resolveEvidenceInput");
+    const rank = vi.spyOn(canonicalOrdering, "sortedPrefix");
+    const glob = vi.spyOn(inventoryPathGlob, "compileInventoryPathGlob");
+    let visited = 0;
+    if (phase === "filtered scan") {
+      glob.mockImplementationOnce((pattern) => {
+        const matches = compileGlob(pattern);
+        return (path) => {
+          visited += 1;
+          return matches(path);
+        };
+      });
+    }
+    if (phase !== "rank") {
+      resolve.mockImplementationOnce((...args) => {
+        const result = originalResolve(...args);
+        if (result.ok && result.value.evidence_id === parent.evidence_id)
+          queueCancellation();
+        return result;
+      });
+    } else {
+      rank.mockImplementationOnce((...args) => {
+        queueCancellation();
+        return originalRank(...args);
+      });
+    }
+    const selectPage = vi.spyOn(
+      byteBoundedViewRows,
+      "selectByteBoundedViewRows",
+    );
+    const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
+    try {
+      const outcome = await client
+        .callTool(request(phase !== "unfiltered admission"), {
+          signal: controller.signal,
+        })
+        .then(
+          () => "fulfilled",
+          () => "rejected",
+        );
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(resolve.mock.results[0]?.value).toMatchObject({
+        ok: true,
+        value: { evidence_id: parent.evidence_id },
+      });
+      if (phase === "rank") expect(rank).toHaveBeenCalledTimes(1);
+      await reachedCancellation.promise;
+      await observed.settled(
+        new Promise<never>(() => undefined),
+        "cancelled ranked inventory page",
+      );
+      if (phase === "filtered scan") {
+        expect.soft(visited).toBeGreaterThan(0);
+        expect.soft(visited).toBeLessThan(total);
+      }
+      expect
+        .soft(
+          {
+            rankings: rank.mock.calls.length,
+            pagesSelected: selectPage.mock.calls.length,
+            outcome,
+            replyCount: observed.replies.length,
+            records: recordIds(),
+          },
+          phase,
+        )
+        .toEqual({
+          rankings: phase === "rank" ? 1 : 0,
+          pagesSelected: 0,
+          outcome: "rejected",
+          replyCount: 0,
+          records: originalRecords,
+        });
+      expect(session.evidenceById(parent.evidence_id)?.evidence_id).toBe(
+        parent.evidence_id,
+      );
+    } finally {
+      controller.abort();
+      observed.restore();
+      selectPage.mockRestore();
+      glob.mockRestore();
+      rank.mockRestore();
+      resolve.mockRestore();
+    }
+  }
+  await expect(client.ping()).resolves.toEqual({});
+  const control = await client.callTool(request());
+  const retainedPage = parseEvidence(control.structuredContent);
+  expect(retainedPage.normalized_result).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+    items: [{ logical_path: largestPath, declared_size: largestSize }],
+    coverage: { examined: 1, total, next_offset: 1 },
+  });
+  expect(session.evidenceById(retainedPage.evidence_id)?.evidence_id).toBe(
+    retainedPage.evidence_id,
+  );
+};
+
 mcpTest(
   "keeps complete ZIP output and reads retained inventory views after the source is removed",
   async ({ mcp, onTestFinished }) => {
@@ -569,10 +714,14 @@ mcpTest(
     const archive = join(directory, "many.zip");
     const writer = new ZipWriter(new Uint8ArrayWriter());
     const fileCount = 520;
+    const largestPath = `files/${fileCount - 1}.txt`;
+    const largestText = "largest occurrence in the archive";
     for (let index = 0; index < fileCount; index += 1)
       await writer.add(
         `files/${String(index)}.txt`,
-        new TextReader(`file-${String(index)}`),
+        new TextReader(
+          index === fileCount - 1 ? largestText : `file-${String(index)}`,
+        ),
       );
     await writeFile(archive, await writer.close());
 
@@ -637,6 +786,14 @@ mcpTest(
     });
     expect(summary.evidence.evidence_links).toEqual([parent.evidence_id]);
     await assertOccurrencePages(readView, graph.occurrences);
+    await assertCancelledRankedOccurrencePage(
+      client,
+      session,
+      parent,
+      largestPath,
+      Buffer.byteLength(largestText),
+      fileCount,
+    );
 
     const partial = createEvidence(
       { path: archive, sha256: graph.manifest.root_sha256, format: "zip" },

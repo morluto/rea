@@ -321,6 +321,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
       guideAtRoute(
+        "Apple provisioning profiles",
+        "/provisioning-profiles",
+        "guides/apple/",
+      ),
+      guideAtRoute(
         "Classic Mac OS PEF containers",
         "/pef-containers",
         "guides/apple/",
@@ -527,6 +532,11 @@ export const documentationSections = [
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
       guideAtRoute(
+        "Java runtime images (jimage)",
+        "/jimage-runtime-images",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "MetaTrader compiled programs (EX4 and EX5)",
         "/mql-programs",
         "guides/artifacts/",
@@ -571,6 +581,11 @@ export const documentationSections = [
       guideAtRoute(
         "Solidity metadata verification",
         "/solidity-metadata",
+        "guides/evm/",
+      ),
+      guideAtRoute(
+        "Solidity ABI payload decoding",
+        "/solidity-abi-payloads",
         "guides/evm/",
       ),
     ],

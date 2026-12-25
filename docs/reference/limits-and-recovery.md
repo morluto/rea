@@ -215,6 +215,8 @@ source bytes decoded for recorded module names.
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
+`inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
+
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
@@ -551,9 +553,9 @@ same effective setting so readiness changes along with repair and reset.
 bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
-session summarizes only when it retains Evidence and advertises
-`inspect_analysis_view`, which pages the summary; otherwise it delivers the
-complete Evidence. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
+session summarizes only when it retains Evidence, advertises
+`inspect_analysis_view`, and admits its paging arguments. Otherwise it delivers
+the complete Evidence when the transport budget allows it. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
 sets it for one-shot CLI invocations; an invalid seed leaves delivery
 unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
@@ -565,13 +567,23 @@ stdio response budget reports `details.limit` with
 (its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
 An MCP argument bag above the input element allowance reports
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
-(count, default 1,024). A tool result that would exceed REA's reserved
+(count, default 1,024). A retained Evidence reference field takes three input
+elements, including the field name. An `inspect_analysis_view` request with an
+Evidence-file or retained source takes at least five, including `source` and
+`view`. Use these options when the complete retry fits the allowance. If you
+have the original bundle, the refusal names `import_evidence_bundle` when the
+connection offers it and explains how to load it if needed. At smaller
+allowances, reduce the request or restart REA with a larger allowance.
+
+A tool result that would exceed REA's reserved
 single-string limit reports the fixed allowance "The MCP response
 single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
 `unit: "code_units"`); neither the response budget nor the input element
 allowance raises it, and its `narrowing` names the paging or export step that
 fits the reply. A `resources/read` refusal is a protocol error that names the
-crossed bound in its message and data instead.
+crossed bound in its message and data instead. When paging cannot fit the
+connection's input allowance, the refusal offers bundle export if the tool is
+available and keeps the Evidence URI in its data.
 
 When complete Evidence fits, REA returns it inline. For larger results,
 the delivery facts describe how to recover the complete result:
@@ -1039,6 +1051,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
+[Java runtime images](../guides/artifacts/jimage-runtime-images.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
@@ -1072,7 +1085,7 @@ the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO

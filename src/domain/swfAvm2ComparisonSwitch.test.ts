@@ -303,3 +303,86 @@ it.each([
     ).status,
   ).toBe(status);
 });
+
+const pairedCases = (before: number[], after: number[]) => [
+  ...fare.slice(0, 3),
+  ...jump(17 + before.length),
+  0x09,
+  0x09,
+  0x24,
+  2,
+  0xd6,
+  ...jump(29 + before.length + after.length),
+  0x09,
+  0x24,
+  4,
+  0xd6,
+  ...jump(21 + before.length + after.length),
+  ...before,
+  0x24,
+  50,
+  0xd1,
+  ...jump(-24 - before.length, 0x19),
+  0x24,
+  60,
+  0xd1,
+  ...jump(-30 - before.length, 0x19),
+  0x24,
+  70,
+  0xd1,
+  ...jump(-29 - before.length, 0x19),
+  ...after,
+  0xd2,
+  0x48,
+];
+const paired = pairedCases([], []);
+const withoutDefault = [
+  "var local2 = 1;",
+  "switch (n) {",
+  "  case 50:",
+  "  case 60:",
+  "    local2 = 2;",
+  "    break;",
+  "  case 70:",
+  "    local2 = 4;",
+  "    break;",
+  "}",
+  "return local2;",
+].join("\n");
+
+it("keeps adjacent cases when a missed comparison falls through to the exit", () => {
+  expect(infer(paired)).toEqual({ status: "inferred", source: withoutDefault });
+});
+
+it("accepts debug records on either side of a table without a default", () => {
+  const code = pairedCases([0xf0, 1], [0xf1, 1]);
+  for (const target of [17, 19])
+    expect(infer(code.with(4, target))).toEqual({
+      status: "inferred",
+      source: withoutDefault,
+    });
+  expect(infer(code.with(48, pools.strings.length)).status).toBe("malformed");
+  expect(infer(code.with(47, 0x26)).status).toBe("unsupported");
+});
+
+it("leaves a literal after the comparisons for the next statement", () => {
+  expect(infer([...paired.slice(0, -2), 0x24, 9, 0x48])).toEqual({
+    status: "inferred",
+    source: withoutDefault.replace("return local2;", "return 9;"),
+  });
+});
+
+it.each([
+  [13, 28],
+  [13, 30],
+  [20, 0x02],
+  [21, 20],
+  [21, 22],
+  [35, 225],
+  [41, 0x14],
+])(
+  "requires a shared exit after the last comparison (byte %i)",
+  (at, value) => {
+    expect(infer(paired.with(at, value)).status).not.toBe("inferred");
+  },
+);
