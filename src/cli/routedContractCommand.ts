@@ -1,9 +1,13 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { logCliCommand } from "../cliLogging.js";
+import {
+  type CliOutcome,
+  cliOutcomeFromResult,
+  logCliOutcome,
+} from "../cliLogging.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { err } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { describeContractCommand } from "./contractCliDescription.js";
 import { withoutDefault } from "./contractCliSchemaProjection.js";
@@ -15,7 +19,6 @@ import type {
   ContractField,
   ProjectedContract,
 } from "./contractCliDescriptionTypes.js";
-import { projectCliInputFields } from "./projectCliAnalysisResult.js";
 import {
   contractDescriptionOperations,
   distinctOperations,
@@ -24,7 +27,7 @@ import {
 import type { CliInstance } from "./types.js";
 import { optionFlagName } from "./optionFields.js";
 import {
-  admitOpening,
+  admitContractInputs,
   commandOptions,
   commandPositionals,
   jsonInputKeys,
@@ -33,33 +36,18 @@ import {
   type ContractCommandContext,
 } from "./contractCommand.js";
 
-/** One contract input a routed command runs, with the inputs it takes. */
 export interface CliCommandRoute {
   readonly description: ContractCliDescription;
-  /**
-   * Whether this route takes the given input. Only a route that owns every
-   * option the caller gave is asked; the last route takes every other input.
-   */
   readonly takes: ((values: RouteValues) => Promise<boolean>) | undefined;
-  /**
-   * What this route's input is, named when an option the caller gave belongs
-   * to another route.
-   */
   readonly requirement: string;
   readonly run: (
     input: unknown,
     context: ContractCommandContext,
-  ) => Promise<unknown>;
+  ) => Promise<CliOutcome>;
 }
 
-/**
- * The parsed arguments and options of a routed command, keyed by CLI key.
- * JSON inputs that every route takes are already decoded, so a route can be
- * chosen by document content.
- */
 export type RouteValues = Readonly<Record<string, unknown>>;
 
-/** Describe one route of a routed command from its contract input. */
 export const commandRoute = <
   Contract extends ProjectedContract,
   CliOptions extends CliOptionShape = Record<never, z.ZodType>,
@@ -72,7 +60,7 @@ export const commandRoute = <
       CliOptionValues<CliOptions>,
       z.output<Contract["inputSchema"]>
     >,
-  ) => Promise<unknown>,
+  ) => Promise<CliOutcome>,
   route: {
     readonly takes?: (values: RouteValues) => Promise<boolean>;
     readonly requirement: string;
@@ -88,10 +76,6 @@ export const commandRoute = <
   };
 };
 
-/**
- * The input shape of a union contract that has `field`, as a contract a
- * route can project: the same operation, admitted by that shape alone.
- */
 export const contractInputBranch = <
   Name extends string,
   Branches extends readonly z.ZodObject[],
@@ -126,12 +110,10 @@ export const contractInputBranch = <
   };
 };
 
-/** The argv arguments and options one description takes, keyed by CLI key. */
 const commandShape = (description: ContractCliDescription) => ({
   args: commandPositionals(description).map(
     ({ key, schema }) => [key, schema] as const,
   ),
-  // Routed descriptions declare no object-level rules, so this is the object.
   options: Object.fromEntries(
     Object.entries(
       (commandOptions(description) as z.ZodObject).shape as Readonly<
@@ -221,11 +203,6 @@ const schemasAgree = (left: z.ZodType, right: z.ZodType): boolean =>
   simpleSchemasIdentical(left, right) ||
   schemaSignature(left) === schemaSignature(right);
 
-/**
- * Routing saw CLI-only options without their defaults; the chosen route's
- * handler receives each omitted one's default, which no contract parse
- * would otherwise restore.
- */
 const withCliOnlyDefaults = (
   description: ContractCliDescription,
   values: Readonly<Record<string, unknown>>,
@@ -238,10 +215,6 @@ const withCliOnlyDefaults = (
   ),
 });
 
-/**
- * The JSON inputs every route takes under the same key, with the same
- * refusal, so they can be decoded once before a route is chosen.
- */
 const sharedJsonInputs = (
   command: string,
   routes: readonly CliCommandRoute[],
@@ -256,8 +229,6 @@ const sharedJsonInputs = (
     );
     if (new Set(parameters.map(({ runtimeJson }) => runtimeJson)).size !== 1)
       throw new Error(`${command} routes refuse --${key} differently`);
-    // A shared input is checked before the route is chosen, so every route
-    // must check it the same way.
     if (
       new Set(parameters.map(({ checkJsonInput }) => checkJsonInput)).size !== 1
     )
@@ -266,32 +237,18 @@ const sharedJsonInputs = (
   return shared;
 };
 
-/** The chosen route's JSON inputs that were not decoded before routing. */
 const ownJsonInputs = (
   description: ContractCliDescription,
   decoded: ReadonlySet<string>,
 ): ReadonlySet<string> =>
   new Set([...jsonInputKeys(description)].filter((key) => !decoded.has(key)));
 
-/**
- * Register one CLI command whose input chooses the contract input it runs,
- * such as `analyze` running static JavaScript analysis on an application
- * archive and the binary overview on a program, or `compare-web-captures`
- * comparing recorded scenarios or passive captures by what the documents
- * hold. Each route is projected from its own contract input; the command
- * takes the union of their options, which must agree on every shared key.
- * The first route that owns every given option and takes the input runs; an
- * option the chosen route does not own is refused naming its CLI key and the
- * route that takes it.
- */
 export const registerRoutedCommand = (
   cli: CliInstance,
   logger: Logger,
   command: { readonly description: string },
   routes: readonly [...CliCommandRoute[], CliCommandRoute],
 ): void => {
-  // Every route projects the same command, which names itself or is the own
-  // command of one route's contract.
   const name = routes[0]!.description.command;
   const shapes = routes.map(({ description }) => {
     if (
@@ -333,7 +290,6 @@ export const registerRoutedCommand = (
   const owns = (route: CliCommandRoute, key: string): boolean =>
     args.some(([argument]) => argument === key) ||
     Object.hasOwn(shapes[routes.indexOf(route)]!.options, key);
-  // Only JSON inputs every route takes alike are decoded before routing.
   const sharedJson = sharedJsonInputs(name, routes);
   registerCliCommand(
     cli,
@@ -354,7 +310,7 @@ export const registerRoutedCommand = (
           (key) => values[key] !== undefined,
         );
         return withCommandCancellation((signal) =>
-          logCliCommand(logger, name, async () => {
+          logCliOutcome(logger, name, async () => {
             const shared = await readJsonInputs(
               routes[0]!.description,
               values,
@@ -375,34 +331,29 @@ export const registerRoutedCommand = (
             const { description } = route;
             const refused = supplied.filter((key) => !owns(route, key));
             if (refused.length > 0)
-              return projectAnalysisError(
-                new AnalysisInputError(
-                  description.contract.name,
-                  undefined,
-                  refused.map((key) => ({
-                    path: [key],
-                    reason: "invalid_value" as const,
-                    message: `--${optionFlagName(key)} requires ${owners.get(key)!.requirement}; the given input selects ${route.requirement}, which does not take it.`,
-                  })),
+              return cliOutcomeFromResult(
+                err(
+                  new AnalysisInputError(
+                    description.contract.name,
+                    undefined,
+                    refused.map((key) => ({
+                      path: [key],
+                      reason: "invalid_value" as const,
+                      message: `--${optionFlagName(key)} requires ${owners.get(key)!.requirement}; the given input selects ${route.requirement}, which does not take it.`,
+                    })),
+                  ),
                 ),
               );
-            const options = description.admitDeliveryOptions(shared.value);
-            if (!options.ok) return projectAnalysisError(options.error);
-            const read = await readJsonInputs(
+            const admitted = await admitContractInputs(
               description,
-              options.value,
+              values,
               signal,
-              ownJsonInputs(description, sharedJson),
+              {
+                decoded: shared.value,
+                remainingJson: ownJsonInputs(description, sharedJson),
+              },
             );
-            if (!read.ok) return read.error;
-            const admitted = description.admit(read.value);
-            if (!admitted.ok)
-              return projectCliInputFields(
-                projectAnalysisError(admitted.error),
-                description.inputBinding,
-              );
-            const opening = admitOpening(description, values);
-            if (!opening.ok) return projectAnalysisError(opening.error);
+            if (!admitted.ok) return admitted.error;
             return projectCliResult(
               await route.run(admitted.value.input, {
                 signal,
@@ -413,20 +364,20 @@ export const registerRoutedCommand = (
                     ? undefined
                     : (values[description.sessionTarget.key] as string),
                 evidenceTargets: undefined,
-                opening: opening.value,
+                opening: admitted.value.opening,
                 delivery: admitted.value.delivery,
                 parsed: admitted.value.parsed,
                 parseWholeInput: admitted.value.parseWholeInput,
-                checked: { ...shared.checked, ...read.checked },
+                checked: { ...shared.checked, ...admitted.value.checked },
                 cliOptions: description.cliOptionValues(
                   withCliOnlyDefaults(description, values),
                 ),
               }),
-              description.contract.outputSchema,
               {
                 ...description.inputBinding,
                 operations: contractDescriptionOperations(description),
               },
+              description.contract.outputSchema,
             );
           }),
         );

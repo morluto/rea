@@ -2,15 +2,19 @@ import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancella
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import {
-  cleanupOwnedProcessGroup,
-  type ProcessOwnershipHost,
+import type {
+  ProcessOwnershipHost,
+  ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import {
   observeOwnedProcessGroups,
   observeOwnedProcessLineage,
 } from "./ProcessOwnershipObservation.js";
-import { createOwnership, host } from "./ProcessOwnership.fixture.js";
+import {
+  createOwnership,
+  host,
+  processRow,
+} from "./ProcessOwnership.fixture.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 let ownership = createOwnership();
@@ -18,50 +22,54 @@ beforeEach(() => {
   ownership = createOwnership();
 });
 
-const processes = [100, 101].map((pid) => ({
-  pid,
-  parentPid: pid === 100 ? 1 : 100,
-  processGroupId: 100,
-  state: "S",
-  command: "fixture",
-}));
+const processes = [100, 101].map((pid) =>
+  processRow(pid, pid === 100 ? 1 : 100, 100, "fixture"),
+);
+
+const readableRunTokens: NonNullable<ProcessOwnershipHost["runTokens"]> = (
+  members,
+) =>
+  Promise.resolve(
+    new Map(
+      members.map(({ pid }) => [
+        pid,
+        { state: "readable" as const, runId: ownership.runId },
+      ]),
+    ),
+  );
+
+const nativeRelationHost = (
+  rows: readonly ProcessTableEntry[],
+): ProcessOwnershipHost => ({
+  listProcesses: () => Promise.resolve(rows),
+  environment: () => Promise.resolve({}),
+  runTokens: readableRunTokens,
+  processIdentities: (members) =>
+    Promise.resolve(
+      new Map(
+        members.map((member) => [
+          member.pid,
+          {
+            state: "readable" as const,
+            identity: `start-${String(member.pid)}`,
+            relation: {
+              state: "observed" as const,
+              parentPid: member.pid === 100 ? 1 : 100,
+              processGroupId: member.pid === 100 ? 100 : 200,
+            },
+          },
+        ]),
+      ),
+    ),
+  signalGroup: vi.fn(),
+});
 
 it("uses native same-generation group relations instead of stale table groups", async () => {
   const rows = [
     { ...processes[0]!, processGroupId: 200 },
     { ...processes[1]!, pid: 200, parentPid: 1, processGroupId: 100 },
   ];
-  const host: ProcessOwnershipHost = {
-    listProcesses: () => Promise.resolve(rows),
-    environment: () => Promise.resolve({}),
-    runTokens: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: ownership.runId },
-          ]),
-        ),
-      ),
-    processIdentities: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map((member) => [
-            member.pid,
-            {
-              state: "readable" as const,
-              identity: `start-${String(member.pid)}`,
-              relation: {
-                state: "observed" as const,
-                parentPid: member.pid === 100 ? 1 : 100,
-                processGroupId: member.pid === 100 ? 100 : 200,
-              },
-            },
-          ]),
-        ),
-      ),
-    signalGroup: vi.fn(),
-  };
+  const host = nativeRelationHost(rows);
 
   await expect(
     observeOwnedProcessGroups(ownership.runId, [100, 200], host),
@@ -78,15 +86,7 @@ it("does not report a native zombie as a live owned group member", async () => {
   const host: ProcessOwnershipHost = {
     listProcesses: () => Promise.resolve([row]),
     environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: ownership.runId }),
-    runTokens: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: ownership.runId },
-          ]),
-        ),
-      ),
+    runTokens: readableRunTokens,
     processIdentities: (members) =>
       Promise.resolve(
         new Map(
@@ -119,13 +119,7 @@ it("does not report a native zombie as a live owned group member", async () => {
 it("observes multiple groups from one process snapshot and token batch", async () => {
   const rows = [
     ...processes,
-    {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "other-owned-group",
-    },
+    processRow(200, 1, 200, "other-owned-group"),
     {
       pid: 300,
       parentPid: 1,
@@ -177,16 +171,7 @@ it("observes multiple groups from one process snapshot and token batch", async (
 });
 
 it("rechecks unavailable members individually before classifying their groups", async () => {
-  const rows = [
-    ...processes,
-    {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "unreadable-group",
-    },
-  ];
+  const rows = [...processes, processRow(200, 1, 200, "unreadable-group")];
   const listProcesses = vi
     .fn<ProcessOwnershipHost["listProcesses"]>()
     .mockResolvedValueOnce(rows)
@@ -395,37 +380,7 @@ it("builds lineage from same-generation native parent/group facts", async () => 
     { ...processes[0]!, pid: 100, parentPid: 1, processGroupId: 100 },
     { ...processes[1]!, pid: 101, parentPid: 1, processGroupId: 200 },
   ];
-  const host: ProcessOwnershipHost = {
-    listProcesses: () => Promise.resolve(rows),
-    environment: () => Promise.resolve({}),
-    runTokens: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: ownership.runId },
-          ]),
-        ),
-      ),
-    processIdentities: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map((member) => [
-            member.pid,
-            {
-              state: "readable" as const,
-              identity: `start-${String(member.pid)}`,
-              relation: {
-                state: "observed" as const,
-                parentPid: member.pid === 100 ? 1 : 100,
-                processGroupId: member.pid === 100 ? 100 : 200,
-              },
-            },
-          ]),
-        ),
-      ),
-    signalGroup: vi.fn(),
-  };
+  const host = nativeRelationHost(rows);
 
   await expect(
     observeOwnedProcessLineage(ownership, host),
@@ -552,13 +507,7 @@ it.each(["parent", "group"] as const)(
   "keeps a changed native launcher %s relation unavailable instead of publishing the earlier relation",
   async (changedRelation) => {
     const evidenceOwner = new ProcessOwnershipEvidenceOwner();
-    const launcher = {
-      pid: 100,
-      parentPid: 20,
-      processGroupId: 100,
-      state: "S",
-      command: "fixture",
-    };
+    const launcher = processRow(100, 20, 100, "fixture");
     let tokenRead = false;
     const currentRelation = () => ({
       state: "observed" as const,

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { sha256 as digestForTest } from "../../support/sha256.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { execFile } from "node:child_process";
 import { access, lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -31,13 +33,15 @@ const workerUrl = new URL(
   "../../../dist/sqlite/SqliteDatabaseWorker.js",
   import.meta.url,
 );
+const workerArguments = (args: readonly string[]) =>
+  args.map((argument, index) =>
+    index === 1 ? fileURLToPath(workerUrl) : argument,
+  );
 const createProvider = () =>
   new SqliteDatabaseProvider(process.env, (spawn) =>
     spawnOwnedProviderProcess({
       ...spawn,
-      arguments: spawn.arguments.map((argument, index) =>
-        index === 1 ? fileURLToPath(workerUrl) : argument,
-      ),
+      arguments: workerArguments(spawn.arguments),
     }),
   );
 
@@ -93,9 +97,7 @@ it("reports a SQLite worker that fails to launch and removes its snapshot before
         throw Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" });
       return spawnOwnedProviderProcess({
         ...spawn,
-        arguments: spawn.arguments.map((argument, index) =>
-          index === 1 ? fileURLToPath(workerUrl) : argument,
-        ),
+        arguments: workerArguments(spawn.arguments),
       });
     },
     async () => {
@@ -146,9 +148,7 @@ it("enforces a selected worker budget and completes the corrected same-database 
     }
     return spawnOwnedProviderProcess({
       ...spawn,
-      arguments: spawn.arguments.map((arg, index) =>
-        index === 1 ? fileURLToPath(workerUrl) : arg,
-      ),
+      arguments: workerArguments(spawn.arguments),
     });
   });
   onTestFinished(() => provider.close());
@@ -470,9 +470,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       (spawn) =>
         spawnOwnedProviderProcess({
           ...spawn,
-          arguments: spawn.arguments.map((argument, index) =>
-            index === 1 ? fileURLToPath(workerUrl) : argument,
-          ),
+          arguments: workerArguments(spawn.arguments),
         }),
       async () => {
         root = await PrivateRuntimeRoot.create({ parent: workspace.root });
@@ -503,6 +501,25 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       },
       { signal: controller.signal },
     );
+    const expectedObservation = () => ({
+      operation: "inspect_sqlite_database",
+      confidence: "observed",
+      subject: {
+        local_path: database.path,
+        identity: { sha256: digestForTest(original) },
+      },
+      parameters: {
+        path: database.path,
+        table: "records",
+        columns: ["id"],
+        row_limit: 1,
+        worker_timeout_ms: 42000,
+      },
+      normalized_result: {
+        worker_timeout_ms: 42000,
+        rows: { columns: ["id"], returned_rows: 1 },
+      },
+    });
     if (scenario === "late-cancellation") {
       expect(controller.signal.aborted).toBe(true);
       expect(result).toMatchObject({
@@ -510,25 +527,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
         error: {
           _tag: "AnalysisCancelledError",
           cause: cancellationReason,
-          partialObservation: {
-            operation: "inspect_sqlite_database",
-            confidence: "observed",
-            subject: {
-              local_path: database.path,
-              identity: { sha256: digestForTest(original) },
-            },
-            parameters: {
-              path: database.path,
-              table: "records",
-              columns: ["id"],
-              row_limit: 1,
-              worker_timeout_ms: 42000,
-            },
-            normalized_result: {
-              worker_timeout_ms: 42000,
-              rows: { columns: ["id"], returned_rows: 1 },
-            },
-          },
+          partialObservation: expectedObservation(),
         },
       });
       if (result.ok || result.error._tag !== "AnalysisCancelledError")
@@ -537,7 +536,6 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       if (root === undefined) throw new Error("Missing acquired root");
       await expectPrivateRootRemoved(root.path);
     } else {
-      // Incomplete cleanup stays primary over a cancellation observed during it.
       expect(controller.signal.aborted).toBe(
         scenario === "cancelled cleanup-failure",
       );
@@ -554,25 +552,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
         ok: false,
         error: {
           cleanupIncomplete: true,
-          partialObservation: {
-            operation: "inspect_sqlite_database",
-            confidence: "observed",
-            subject: {
-              local_path: database.path,
-              identity: { sha256: digestForTest(original) },
-            },
-            parameters: {
-              path: database.path,
-              table: "records",
-              columns: ["id"],
-              row_limit: 1,
-              worker_timeout_ms: 42000,
-            },
-            normalized_result: {
-              worker_timeout_ms: 42000,
-              rows: { columns: ["id"], returned_rows: 1 },
-            },
-          },
+          partialObservation: expectedObservation(),
         },
       });
       if (root === undefined) throw new Error("Missing retained root");
@@ -584,9 +564,6 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
     expect(Buffer.compare(await readFile(database.path), original)).toBe(0);
   },
 );
-
-const digestForTest = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 it("inspects committed WAL schema and rows while preserving every source artifact", async () => {
   const { database } = await createFixture(true);
@@ -929,6 +906,11 @@ it("reports a projection above SQLite's result-column capacity as capacity, not 
         selected_result_columns: engineColumnLimit + 1,
         engine_result_column_limit: engineColumnLimit,
       },
+      refusal: expect.objectContaining({
+        allowance: "SQLite's result-column limit for this connection",
+        limit: engineColumnLimit,
+        unit: "columns",
+      }),
     },
   });
   expect(JSON.stringify(projection)).not.toContain("invalid_format");
@@ -1246,9 +1228,6 @@ it("attributes a refused row offset to row_offset across the worker round trip",
     row_offset: 1,
   });
   if (result.ok) throw new Error("Expected a rejected row offset");
-  // The worker refuses this offset itself, so the refusal has to survive the
-  // reply schema and arrive as an input error naming the caller's argument
-  // rather than as an unparsable reply.
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "invalid_request",
     details: {
@@ -1347,10 +1326,49 @@ nativeTest(
       expect(result.error.cause).toBe(reason);
     if (pid === undefined) throw new Error("SQLite worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expectPrivateRootRemoved(ownedRoot);
   },
 );
+
+it("keeps a native SQLite allocation failure separate from the V8 heap", async () => {
+  const { database } = await createFixture();
+  const failure = [
+    'import { DatabaseSync } from "node:sqlite";',
+    "DatabaseSync.prototype.prepare = () => {",
+    '  throw Object.assign(new Error("out of memory"), { errcode: 7 });',
+    "};",
+    'process.stderr.write("native-allocation");',
+  ].join("\n");
+  let ownedRoot = "";
+  const provider = new SqliteDatabaseProvider(process.env, (spawn) => {
+    ownedRoot = spawn.cwd ?? "";
+    return spawnOwnedProviderProcess({
+      ...spawn,
+      arguments: [
+        `--import=data:text/javascript,${encodeURIComponent(failure)}`,
+        ...workerArguments(spawn.arguments),
+      ],
+    });
+  });
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect({ path: database.path });
+  if (result.ok) throw new Error("Expected a native memory refusal");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    message: "out of memory",
+    retry_class: "change_first",
+    remediation: { action: expect.stringContaining("worker_timeout_ms") },
+    details: {
+      resource: "memory",
+      reported_limits: null,
+      diagnostics: { selected_path: database.path, sqlite_primary_code: 7 },
+      captured_output: { stderr: expect.stringContaining("native-allocation") },
+    },
+  });
+  expect(ownedRoot).not.toBe("");
+  await expectPrivateRootRemoved(ownedRoot);
+});
 
 nativeTest(
   "reports the worker's V8 heap report even when its output overflows the diagnostic budget",

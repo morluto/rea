@@ -1,4 +1,10 @@
-import type { ToolContract } from "../contracts/toolContractTypes.js";
+import {
+  REA_MCP_META_KEY,
+  type ToolContract,
+  type ToolFamilyMeta,
+} from "../contracts/toolContractTypes.js";
+import { toolFamilyId } from "../contracts/toolFamilies.js";
+import { describeToolPrerequisite } from "../contracts/toolAvailability.js";
 import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 import {
@@ -9,30 +15,26 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "../contracts/toolSchemaMetadata.js";
-import {
-  canReferenceInlineEvidence,
-  markEvidenceInput,
-} from "./evidenceInputRegistration.js";
+import { registerToolInput } from "./evidenceInputRegistration.js";
 
-/** Project the canonical Zod contracts directly into SDK registration. */
 export const toolRegistrationOptions = <Contract extends ToolContract>(
   contract: Contract,
 ): {
   readonly title: Contract["title"];
-  readonly description: Contract["description"];
+  readonly description: string;
   readonly inputSchema: StandardSchemaWithJSON<
     z.input<Contract["inputSchema"]>,
     EvidenceRequestFrameInput<z.output<Contract["inputSchema"]>>
   >;
   readonly outputSchema: Contract["outputSchema"];
   readonly annotations: Contract["annotations"];
+  readonly _meta?: ToolFamilyMeta;
 } => {
+  const family = toolFamilyId(contract.name);
   const advertised = toolInputSchemaWithMetadata(contract);
   const evidenceInputs = getEvidenceInputContract<Contract["inputSchema"]>(
     contract.inputSchema,
   );
-  // The application owns source admission. Preserve the exact advertised
-  // declaration while the SDK validates only the borrowing request envelope.
   const inputSchema = {
     "~standard": {
       version: advertised["~standard"].version,
@@ -43,16 +45,19 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   };
   return {
     title: contract.title,
-    description: contract.description,
-    inputSchema: evidenceInputs.hasEvidenceReferenceAlternative
-      ? markEvidenceInput(inputSchema)
-      : inputSchema,
+    description: describeToolPrerequisite(
+      contract.description,
+      contract.availability,
+    ),
+    inputSchema: registerToolInput(inputSchema, contract.inputSchema),
     outputSchema: toolOutputSchemaWithMetadata(contract),
     annotations: contract.annotations,
+    ...(family === undefined
+      ? {}
+      : { _meta: { [REA_MCP_META_KEY]: { family } } }),
   };
 };
 
-/** Register a workflow that validates raw input before effects and projects its own errors. */
 export const applicationToolRegistrationOptions = <
   Contract extends ToolContract,
 >(
@@ -68,8 +73,6 @@ export const applicationToolRegistrationOptions = <
   };
   return {
     ...registration,
-    inputSchema: canReferenceInlineEvidence(registration.inputSchema)
-      ? markEvidenceInput(inputSchema)
-      : inputSchema,
+    inputSchema: registerToolInput(inputSchema, contract.inputSchema),
   };
 };

@@ -16,7 +16,6 @@ const fixture = vi.hoisted(() => ({
   closed: undefined as unknown,
 }));
 
-// Observe the composite the close callback throws, without changing it.
 vi.mock("../../src/cli/finishAnalysisCommand.js", async (importOriginal) => {
   const original =
     await importOriginal<
@@ -62,8 +61,6 @@ vi.mock("../../src/process/OwnedWorkerRuntime.js", () => ({
   },
 }));
 
-// The export retains one lease in the command's real resource scope, so the
-// scope's own close fails before the SQLite and worker closes run.
 vi.mock("../../src/application/desktop/DesktopApplicationExport.js", () => ({
   exportDesktopApplication: async (
     _input: unknown,
@@ -171,7 +168,6 @@ it("keeps every state-reader close failure in the export's cleanup composite", a
   ])
     expect(reported).toContain(reason);
 
-  // Each owner still decides its own part of the composite's completion.
   const composite = fixture.closed;
   if (!(composite instanceof AnalysisError))
     throw new Error("Expected the close composite to be an AnalysisError");
@@ -186,6 +182,5 @@ it("keeps every state-reader close failure in the export's cleanup composite", a
   expect(composite.cleanupResources).not.toContain("export-worker");
   released.sqlite = true;
   expect(composite.cleanupResources).not.toContain("sqlite-handle");
-  // The scope's lease never confirms release.
   expect(composite.cleanupIncomplete).toBe(true);
 });

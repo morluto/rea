@@ -12,10 +12,6 @@ import type {
 
 type LoadAnalysisProvider = () => Promise<AnalysisProvider>;
 
-/**
- * Preserve synchronous provider discovery while loading implementation modules
- * only when a target-bound client first executes.
- */
 export class LazyAnalysisProvider implements AnalysisProvider {
   readonly #providerIdentity: ProviderIdentity;
   readonly #capabilityDescriptors: readonly CapabilityDescriptor[];
@@ -32,17 +28,14 @@ export class LazyAnalysisProvider implements AnalysisProvider {
     this.#loadProvider = options.load;
   }
 
-  /** Return source-declared provider identity without loading its implementation. */
   identity(): ProviderIdentity {
     return this.#providerIdentity;
   }
 
-  /** Return source-declared capability metadata without loading its implementation. */
   capabilities(): readonly CapabilityDescriptor[] {
     return this.#capabilityDescriptors;
   }
 
-  /** Create a client whose implementation is loaded on first execution. */
   createClient(
     target: BinaryTarget,
     profile?: AnalysisProfileCommitment,

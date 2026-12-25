@@ -4,7 +4,6 @@ import {
   webSourceLocationFixture,
   webSourceMapDecoderFixture,
 } from "../../fixtures/webSourceLocation.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -18,7 +17,7 @@ import { SourceMapDecoder } from "../../../src/javascript/sourceMaps/SourceMapDe
 import { createSystemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("validates source-location delivery and retains Evidence without a binary target", async () => {
   const data = webSourceLocationFixture();
@@ -34,19 +33,15 @@ it("validates source-location delivery and retains Evidence without a binary tar
     { kind: "session", session },
     { webSourceLocation: service },
   );
-  const client = new Client(
-    { name: "source-location-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "source-location-contract",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_source_location",
   );
@@ -113,11 +108,34 @@ it("validates source-location delivery and retains Evidence without a binary tar
     expect(parseMcpToolError(result).error.code).toBe("invalid_request");
   }
   expect(load).toHaveBeenCalledTimes(1);
+  const oversized = await client.callTool({
+    name: "trace_web_source_location",
+    arguments: {
+      ...args,
+      detail: "summary",
+      view: { kind: "source-location", collection: "matches", max_bytes: 1 },
+    },
+  });
+  expect(parseMcpToolError(oversized).error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "view.max_bytes",
+        effective_value: 1,
+        unit: "bytes",
+        minimum: 1,
+        default_value: 1024 * 1024,
+        applies_at: "next_call",
+      },
+    },
+  });
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 it("preserves missing Linux ps capability and recovery through source-map tracing", async () => {
   const directory = await createTestTempDirectory("source-map-missing-ps-");
-  // A Linux host with no ps at a fixed system location or on REA's PATH.
   const prepare = createSystemProcessOwnershipHost(
     "linux",
     { PATH: directory },

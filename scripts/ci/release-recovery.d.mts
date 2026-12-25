@@ -1,4 +1,5 @@
 export function selectRecoveryRelease(input: {
+  runId: number;
   repository: string;
   version: string;
   run: unknown;
@@ -26,3 +27,4 @@ export function verifyRecoveryPackage(input: {
   runAttempt: number;
   integrity: string;
 }>;
+export function parseRecoveryJobs(input: unknown): unknown[];

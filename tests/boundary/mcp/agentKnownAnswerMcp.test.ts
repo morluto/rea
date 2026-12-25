@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { appendFile, cp } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -173,14 +174,10 @@ describe("source-produced parser comparison known answers", () => {
       });
       const comparison = await harness.client.callTool({
         name: "compare_javascript_export_shapes",
-        arguments: {
-          left: resultEvidence(left),
-          right: resultEvidence(right),
-          left_module_path: "parser.mjs",
-          left_export_name: "default",
-          right_module_path: "parser.mjs",
-          right_export_name: "default",
-        },
+        arguments: defaultParserExportComparison(
+          resultEvidence(left),
+          resultEvidence(right),
+        ),
       });
       expect(comparison.isError).not.toBe(true);
       const events = [

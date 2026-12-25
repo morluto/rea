@@ -17,7 +17,6 @@ type PermissionOperation =
   | "directory-write"
   | "directory-search";
 
-/** Probe actual DAC enforcement; UID alone does not account for Linux capabilities. */
 export const requirePermissionDenial = async (
   context: Pick<TestContext, "skip">,
   operation: PermissionOperation,
@@ -60,4 +59,17 @@ export const requirePermissionDenial = async (
     context.skip(
       `Host bypasses POSIX ${operation} denial; real permission coverage is unverified`,
     );
+};
+
+export const withoutSearchPermission = async <T>(
+  directory: string,
+  run: () => Promise<T>,
+): Promise<T> => {
+  const permissions = (await stat(directory)).mode & 0o7777;
+  await chmod(directory, 0o000);
+  try {
+    return await run();
+  } finally {
+    await chmod(directory, permissions);
+  }
 };

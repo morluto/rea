@@ -18,7 +18,6 @@ import java.util.zip.*;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlinx.coroutines.BuildersKt;
 
-/** Real audited-JAR regression; synthetic protocol fixtures cannot prove absence of code generation. */
 public class ReaJadxMetadataRegression {
   private static void require(boolean condition, String reason) {
     if (!condition) throw new AssertionError(reason);
@@ -100,8 +99,6 @@ public class ReaJadxMetadataRegression {
           + String.join(",", Collections.nCopies(65, "s")) + "\"/>");
     } catch (IllegalArgumentException expected) { refused = true; }
     require(refused, "An unbounded requiredSplitTypes list was admitted");
-    // The bridge decodes the binary manifest itself, without a session; framework
-    // attribute names must resolve through their resource IDs when names are stripped.
     for (boolean named : List.of(true, false)) {
       Path apk = Files.createTempFile("rea-split-manifest-", ".apk");
       try {
@@ -120,7 +117,6 @@ public class ReaJadxMetadataRegression {
     }
   }
 
-  /** A binary manifest: requiredSplitTypes on <manifest>, isSplitRequired on <application>. */
   private static byte[] splitManifest(boolean namedAttributes) {
     List<String> strings = List.of("http://schemas.android.com/apk/res/android", "manifest",
         namedAttributes ? "requiredSplitTypes" : "", "base__abi,base__density", "application",
@@ -157,7 +153,6 @@ public class ReaJadxMetadataRegression {
         .putInt(8 + body.length).put(body).array();
   }
 
-  /** One element with one android-namespaced attribute row. */
   private static byte[] startElement(int name, int attribute, int raw, int type, int value) {
     return chunk(0x0102, 16, littleEndian(48).putInt(-1).putInt(-1).putInt(-1).putInt(name)
         .putShort((short) 20).putShort((short) 20).putShort((short) 1).putShort((short) 0)
@@ -289,7 +284,6 @@ public class ReaJadxMetadataRegression {
     System.out.println("RAW_CLASS_SELECTOR_REGRESSION_PASS nested=true metadata=true references=true");
   }
 
-  /** Source generation can populate def_pos; it must not change reference identity. */
   private static JsonObject referenceIdentities(JsonObject references) {
     JsonObject identity = references.deepCopy();
     for (JsonElement item : identity.getAsJsonArray("items"))
@@ -421,6 +415,53 @@ public class ReaJadxMetadataRegression {
       zip.closeEntry();
     }
     return apk;
+  }
+
+  private static void verifyJnaRegistrations(Path sources, Path output) throws Exception {
+    SmaliOptions options = new SmaliOptions();
+    options.apiLevel = 28;
+    options.jobs = 1;
+    options.outputDexFile = output.resolve("jna-bindings.dex").toString();
+    List<String> inputs = new ArrayList<>();
+    for (String name : List.of("DirectLibrary", "Names", "MappedLibrary", "Loader", "Instance"))
+      inputs.add(sources.resolve(name + ".smali").toString());
+    require(Smali.assemble(options, inputs), "JNA fixture assembly failed");
+    Path apk = output.resolve("jna-bindings.apk");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      zip.putNextEntry(new ZipEntry("classes.dex"));
+      Files.copy(Path.of(options.outputDexFile), zip);
+      zip.closeEntry();
+    }
+    JsonObject result = new Gson().toJsonTree(ReaJadxBridge.nativeDeclarations(apk)).getAsJsonObject();
+    require(result.getAsJsonObject("coverage").get("status").getAsString().equals("complete"),
+        "JNA inventory was incomplete: " + result);
+    require(new HashSet<>(nativeIdentities(result)).equals(Set.of(
+        "fixture.DirectLibrary.direct_call(J)I", "fixture.Instance.instance_call()V",
+        "fixture.MappedLibrary.mapped_call(I)I")), "JNA declarations changed: " + result);
+    for (JsonElement value : result.getAsJsonArray("methods")) {
+      JsonObject method = value.getAsJsonObject();
+      require(method.has("declared_as")
+          == method.get("class_name").getAsString().equals("fixture.MappedLibrary"),
+          "JNA interface methods were not separated from native methods");
+    }
+    Map<String, String> found = new TreeMap<>();
+    for (JsonElement value : result.getAsJsonArray("jna_registrations")) {
+      JsonObject row = value.getAsJsonObject();
+      JsonObject site = row.getAsJsonObject("call_site");
+      found.put(site.get("class_name").getAsString() + "." + site.get("method_name").getAsString(),
+          row.get("mapping").getAsString() + row.get("class_names") + row.get("library_names")
+              + row.get("other_name_sources") + row.get("other_class_sources") + row.get("custom_options"));
+    }
+    Map<String, String> expected = new TreeMap<>(Map.of(
+        "fixture.DirectLibrary.<clinit>", "direct[\"fixture.DirectLibrary\"][\"helper_name\"]"
+            + "[\"The result of Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;\"][]false",
+        "fixture.Loader.choose",
+        "interface[\"fixture.MappedLibrary\"][\"first\",\"second\",\"third\"][][]false",
+        "fixture.Loader.withOptions",
+        "interface[][][\"A parameter of the method\"][\"A parameter of the method\"]true",
+        "fixture.Instance.bind", "direct[\"fixture.Instance\"][\"opened\"][][]false"));
+    require(found.equals(expected), "JNA registrations changed: " + found);
+    System.out.println("JNA_REGISTRATION_REGRESSION_PASS branches=true helper=true parameters=true native_library=true");
   }
 
   private static void verifyDirectInvokes(SessionHolder holder, SessionConfig config,
@@ -636,15 +677,12 @@ public class ReaJadxMetadataRegression {
         && wrongCrcResult.getAsJsonArray("unknowns").toString().contains("CRC32"),
         "A ZIP CRC mismatch acquired native declaration facts");
 
-    // The bundled decoder would allocate the declared UTF-16 char count first.
-    // Keep this bad declaration small enough for a failing guard regression to
-    // stay bounded; the producing diagnostic proves admission precedes decoding.
     DexBackedDexFile original = new DexBackedDexFile(Opcodes.getDefault(), dex);
     String firstClass = original.getClassSection().get(0).getType();
     int stringIndex = original.getStringSection().indexOf(firstClass);
     int stringOffset = original.getBuffer().readSmallUint(original.getStringSection().getOffset(stringIndex));
     byte[] oversized = dex.clone();
-    System.arraycopy(new byte[] { (byte) 0xc0, (byte) 0x84, 0x3d }, 0, oversized, stringOffset, 3); // 1,000,000
+    System.arraycopy(new byte[] { (byte) 0xc0, (byte) 0x84, 0x3d }, 0, oversized, stringOffset, 3);
     Path oversizedString = apk.resolveSibling("native-oversized-string.apk");
     try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(oversizedString))) {
       zip.putNextEntry(new ZipEntry("classes.dex")); zip.write(oversized); zip.closeEntry();
@@ -741,7 +779,6 @@ public class ReaJadxMetadataRegression {
         "SMALL", "{\"type\":\"byte\",\"value\":127}",
         "TAG", "{\"type\":\"string\",\"value\":\"flags\"}",
         "WIDE", "{\"type\":\"short\",\"value\":32767}");
-    // Null, unencoded, non-final and instance fields have no reportable DEX static value.
     Set<String> absent = Set.of("NOTHING", "INSTANCE", "COUNTER", "width");
     JsonObject valuesInput = arguments("fixture.ConstantFields");
     valuesInput.addProperty("dex_static_values", true);
@@ -760,7 +797,6 @@ public class ReaJadxMetadataRegression {
       require(encoded.containsKey(name) ? JsonParser.parseString(encoded.get(name)).equals(value) : value == null,
           "Wrong DEX static value for " + name + ": " + field);
     }
-    // Fields assigned only by <clinit> carry a JADX null placeholder, not a DEX value.
     for (String[] assigned : new String[][] {
         { "fixture.InitializationPolicy", "POLICY" }, { "fixture.MixedInitialization", "LABEL" } }) {
       JsonObject assignedInput = arguments(assigned[0]);
@@ -774,7 +810,6 @@ public class ReaJadxMetadataRegression {
     }
     require(summary.equals(call(handle, bridge, "get_class_summary", valuesInput)),
         "Repeated constant field summary changed");
-    // Method and reference lookups omit the flag and must get the member-only summary.
     JsonObject members = call(handle, bridge, "get_class_summary", arguments("fixture.ConstantFields"));
     JsonObject stripped = summary.deepCopy();
     for (JsonElement entry : stripped.getAsJsonArray("fields")) entry.getAsJsonObject().remove("dex_static_value");
@@ -793,7 +828,6 @@ public class ReaJadxMetadataRegression {
         + " opt_in=true");
   }
 
-  /** Mapping lookups need raw DEX names and types even where JADX displays an alias. */
   private static void verifyRawMemberNames(Method handle, Object bridge) throws Exception {
     JsonObject summary = call(handle, bridge, "get_class_summary", arguments("fixture.RenamedMembers"));
     Map<String, List<JsonObject>> methods = new HashMap<>();
@@ -834,6 +868,16 @@ public class ReaJadxMetadataRegression {
         && text.contains("0x77") && text.contains("if-nez") && text.contains(".catch")
         && !text.contains("highlightText(I)V") && !text.contains("0x2a") && !text.contains("renamed from:"),
         "Disassembly lost branches/handlers or included another method: " + text);
+    JsonObject mergedSummary = call(handle, bridge, "get_class_summary", arguments("fixture.MergedMethod"));
+    boolean bridgeFlagged = false;
+    for (JsonElement entry : mergedSummary.getAsJsonArray("methods")) {
+      JsonObject method = entry.getAsJsonObject();
+      if (method.get("raw_name").getAsString().equals("lambda$highlight$0")
+          && method.get("dex_descriptor").getAsString().equals("()V"))
+        bridgeFlagged = method.getAsJsonArray("access_flags")
+            .equals(JsonParser.parseString("[\"synthetic\"]"));
+    }
+    require(bridgeFlagged, "Synthetic method lost its access flags: " + mergedSummary);
     JsonObject overloaded = methodArguments("fixture.MergedMethod", "highlightText");
     overloaded.addProperty("overload_index", 1);
     JsonObject other = call(handle, bridge, "get_method_body", overloaded);
@@ -1132,6 +1176,7 @@ public class ReaJadxMetadataRegression {
       verifyInitializers(holder, config, constructor, handle, initializerApk);
       verifyDirectInvokes(holder, config, constructor, handle,
           Path.of(args[3]), Path.of(args[2]));
+      verifyJnaRegistrations(Path.of(args[4]), Path.of(args[2]));
       verifyLargeOverloadedClass(holder, config, constructor, handle, Path.of(args[2]));
       verifyRootManifests(holder, config, constructor, handle, Path.of(args[2]));
     } finally {

@@ -47,7 +47,9 @@ declare module "frida" {
 
   export interface Session {
     readonly pid: number;
-    readonly detached: Signal<() => void>;
+    readonly detached: Signal<
+      (reason: unknown, crash: { readonly summary?: unknown } | null) => void
+    >;
     isDetached(): boolean;
     createScript(
       source: string,

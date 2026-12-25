@@ -8,7 +8,6 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { DesktopBuildSecrets } from "../application/desktop/DesktopBuildSecrets.js";
 
-// Made-up values, never real credentials.
 const FIRST = "e-Plum7-Kite-Throwaway-42";
 
 const injection = vi.hoisted(() => ({
@@ -46,7 +45,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
     open: async (...args: Parameters<typeof actual.open>) => {
       const file = await actual.open(...args);
-      // The secret's file, or the one its bytes are written to before it takes the secret's name.
       if (
         args[0] === injection.path ||
         (injection.path !== "" &&
@@ -118,6 +116,8 @@ it("preserves an earlier permission refusal when the secret close fails", async 
   if (read.ok || !(read.error instanceof AnalysisError))
     throw new Error("expected cleanup failure");
   expect(read.error.userMessage).toContain("chmod 600");
+  expect(read.error.cleanupIncomplete).toBe(true);
+  expect(read.error.cleanupResources).toEqual([join(directory, "master")]);
   expect(JSON.stringify(projectAnalysisError(read.error))).not.toContain(FIRST);
   await secrets.close();
   expect(read.error.cleanupIncomplete).toBe(false);

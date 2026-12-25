@@ -52,7 +52,6 @@ import {
 import { decodeCoreType } from "./WasmCoreTypes.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Bounds component nesting; deeper components are reported as not decoded. */
 export const MAX_COMPONENT_DEPTH = 16;
 const SECTIONS_PER_YIELD = 64;
 
@@ -72,11 +71,6 @@ const SECTION_KINDS = [
   "value",
 ] as const;
 
-/**
- * Sorts whose index-space counts become unknown when a section is not fully
- * decoded; `all` when the sort varies per entry. Core module and component
- * sections add their single index before anything inside can fail.
- */
 const SECTION_SORTS: Readonly<
   Record<number, readonly ComponentSort[] | "all">
 > = {
@@ -100,7 +94,6 @@ interface Range {
   end: number;
 }
 
-/** Facts produced by decoding one selected component. */
 export interface WasmComponentDecoding {
   readonly components: DecodedComponent[];
   readonly typeScopes: TypeScope[];
@@ -124,7 +117,6 @@ interface DecodeState {
   sectionsSinceYield: number;
 }
 
-/** Placement of one component scope inside the selected file. */
 interface ComponentPlacement {
   readonly range: Range;
   readonly parent: number | null;
@@ -132,7 +124,6 @@ interface ComponentPlacement {
   readonly depth: number;
 }
 
-/** Everything one section decoder may read or extend. */
 interface SectionContext {
   readonly state: DecodeState;
   readonly component: DecodedComponent;
@@ -143,10 +134,6 @@ interface SectionContext {
 const sha256 = (bytes: Uint8Array, range: Range): string =>
   sha256Hex(bytes.subarray(range.start, range.end));
 
-/**
- * Admitted component preamble, or a typed failure naming the observed bytes.
- * A core module (layer 0) is unsupported here and points to the WABT lane.
- */
 export const readComponentPreamble = (
   bytes: Uint8Array,
   start: number,
@@ -205,7 +192,6 @@ const emptyComponent = (
   lowers: [],
 });
 
-/** Decode one admitted component without validating, instantiating or executing it. */
 export const decodeWasmComponent = async (
   bytes: Uint8Array,
   signal?: AbortSignal,
@@ -236,7 +222,6 @@ export const decodeWasmComponent = async (
   };
 };
 
-/** Yield to the event loop periodically so cancellation can be observed. */
 const checkpoint = async (state: DecodeState): Promise<void> => {
   state.signal?.throwIfAborted();
   state.sectionsSinceYield += 1;
@@ -284,7 +269,6 @@ const decodeComponentAt = async (
   component.lowers = relationships.lowers;
 };
 
-/** Record one section and its coverage; unsupported content leaves later indices unknown. */
 const decodeRecordedSection = async (
   context: SectionContext,
   id: number,
@@ -312,11 +296,6 @@ const decodeRecordedSection = async (
   }
 };
 
-/**
- * Record content that was not decoded, from the failure offset to the end of
- * its range. Only embedded core modules and the name section can report
- * `malformed` here; malformed component framing rejects the whole decode.
- */
 const recordNotDecoded = (
   context: SectionContext,
   range: Range,
@@ -337,7 +316,6 @@ const recordNotDecoded = (
   });
 };
 
-/** Decode `vec(T)` that must fill its section exactly. */
 const decodeVector = (
   reader: WasmComponentReader,
   context: string,
@@ -397,15 +375,13 @@ const decodeNestedComponent: SectionDecoder = async (
   });
 };
 
-/** Decoders for each admitted section id. */
 const SECTION_DECODERS = new Map<number, SectionDecoder>([
   [
     0,
     (context, reader) => {
-      const range = { start: reader.offset, end: reader.end };
-      const failure = decodeCustomSection(context.component, reader);
-      if (failure !== null)
-        recordNotDecoded(context, range, failure, "component-name section");
+      decodeCustomSection(context.component, reader, (range, failure) =>
+        recordNotDecoded(context, range, failure, "component-name section"),
+      );
     },
   ],
   [1, decodeCoreModuleSection],

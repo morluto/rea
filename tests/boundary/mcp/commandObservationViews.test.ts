@@ -1,5 +1,5 @@
+import { z } from "zod";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
@@ -16,7 +16,8 @@ import { inspectAnalysisView } from "../../../src/application/analysisView/Analy
 import { TestReverseEngineeringService } from "../../support/reverseEngineeringService.js";
 import { ownedOutput } from "../../support/reverseEngineeringCompositionFixtures.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const capture = {
@@ -96,24 +97,33 @@ const connect = async (retain = true) => {
       recordEvidence: retain ? record : undefined,
     },
   );
-  const client = new Client(
-    { name: "command-view-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "command-view-client",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await service.close();
   });
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  await server.connect(st);
-  await client.connect(ct);
   return { client, ledger, execute, run };
+};
+
+const expectCommandDetail = (schema: Record<string, unknown>) => {
+  const description = z
+    .object({
+      properties: z.object({ detail: z.object({ description: z.string() }) }),
+    })
+    .parse(schema).properties.detail.description;
+  expect(description).toContain("available_counts");
+  expect(description).toContain("evidence-json");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
 };
 
 it("delivers ordered GDB records once and queries their retained parent after close through advertised SDK schemas", async () => {
   const { client, ledger } = await connect();
   const schemas = await advertisedMcpToolSchemas(client, "gdb_console");
+  expectCommandDetail(schemas.inputSchema);
   const viewSchemas = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
@@ -140,7 +150,7 @@ it("delivers ordered GDB records once and queries their retained parent after cl
     source_provider: gdbEvidence().provider,
     source_parameters: gdbEvidence().parameters,
     summary: {
-      records: capture.records,
+      records: ['=thread-created,id="1"', "unrecognized 🧪 record", "7^done"],
       mi: capture.mi,
       completion_status: "unknown",
       output_truncated: true,
@@ -148,6 +158,7 @@ it("delivers ordered GDB records once and queries their retained parent after cl
       process_exit_code: null,
       available_counts: {
         records: 4,
+        stream_records: 1,
         console_utf16_units: capture.console.length,
         target_utf16_units: 0,
         log_utf16_units: 0,
@@ -157,10 +168,7 @@ it("delivers ordered GDB records once and queries their retained parent after cl
   expect(selected.normalized_result).not.toHaveProperty("summary.console");
   expect(selected.normalized_result).not.toHaveProperty("summary.target");
   expect(selected.normalized_result).not.toHaveProperty("summary.log");
-  await client.callTool({
-    name: "close_gdb_session",
-    arguments: { session_id: sessionId },
-  });
+  await callOk(client, "close_gdb_session", { session_id: sessionId });
   const queried = await client.callTool(
     {
       name: "inspect_analysis_view",
@@ -184,6 +192,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     client,
     "inspect_with_objdump",
   );
+  expectCommandDetail(schemas.inputSchema);
   expect(
     schemas.ajv.validate(schemas.inputSchema, {
       operation: "architectures",
@@ -203,12 +212,24 @@ it("keeps pathless objdump observations subjectless and preserves the default co
   );
   const parent = parseEvidence(full.structuredContent);
   const summary = parseEvidence(selected.structuredContent);
+  const { stdout, stderr, ...facts } = z
+    .object({ stdout: z.string(), stderr: z.string() })
+    .passthrough()
+    .parse(parent.normalized_result);
   expect(summary.normalized_result).toMatchObject({
     parent_evidence_id: parent.evidence_id,
     artifact: null,
     source_parameters: { operation: "architectures" },
-    summary: parent.normalized_result,
+    summary: {
+      ...facts,
+      available_counts: {
+        stdout_utf16_units: stdout.length,
+        stderr_utf16_units: stderr.length,
+      },
+    },
   });
+  expect(summary.normalized_result).not.toHaveProperty("summary.stdout");
+  expect(summary.normalized_result).not.toHaveProperty("summary.stderr");
   expect(summary.raw_result).toBeNull();
   expect(summary.subject.identity.kind).toBe("unknown");
   expect(ledger.get(parent.evidence_id)).toEqual(parent);
@@ -268,10 +289,10 @@ it("rejects malformed historical GDB facts and conflicting source commands", asy
 });
 
 it.each([true, false, null])(
-  "preserves opaque objdump capture and unknown/change facts (%s)",
+  "summarizes opaque objdump capture by its size and keeps unknown/change facts (%s)",
   async (changed) => {
     const report = {
-      stdout: "opaque output 🧪\n",
+      stdout: "opaque output 🧪\n".repeat(64 * 1024),
       stderr: "diagnostic",
       exit_code: "ETIMEDOUT",
       signal: "SIGTERM",
@@ -301,7 +322,17 @@ it.each([true, false, null])(
       view: { kind: "summary" },
     });
     if (!selected.ok) throw selected.error;
-    expect(selected.value.normalized_result).toMatchObject({ summary: report });
+    const { stdout, stderr, ...facts } = report;
+    expect(selected.value.normalized_result).toMatchObject({
+      summary: {
+        ...facts,
+        available_counts: {
+          stdout_utf16_units: stdout.length,
+          stderr_utf16_units: stderr.length,
+        },
+      },
+    });
+    expect(JSON.stringify(selected.value).length).toBeLessThan(8 * 1024);
     if (changed !== null) {
       const conflicting = createEvidence(
         {

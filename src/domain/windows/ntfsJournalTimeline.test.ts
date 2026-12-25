@@ -2,20 +2,10 @@ import { expect, it } from "vitest";
 
 import { composeNtfsJournalTimeline } from "./ntfsJournalTimeline.js";
 import { parseMftIndex } from "./ntfsMft.js";
+import { emptyJournalMftRecord } from "../../../tests/fixtures/ntfsMftExtension.js";
 
 it("keeps exact USN values and coverage rows on bounded source-order pages", () => {
-  const record = Buffer.alloc(1024);
-  record.write("FILE");
-  record.writeUInt16LE(48, 4);
-  record.writeUInt16LE(3, 6);
-  record.writeUInt16LE(1, 48);
-  record.writeUInt16LE(1, 510);
-  record.writeUInt16LE(1, 1022);
-  record.writeUInt16LE(2, 16);
-  record.writeUInt16LE(56, 20);
-  record.writeUInt32LE(64, 24);
-  record.writeUInt32LE(1024, 28);
-  record.writeUInt32LE(0xffff_ffff, 56);
+  const record = emptyJournalMftRecord(2);
   const mft = parseMftIndex(record);
   if (!mft.ok) throw new Error(mft.error.message);
 

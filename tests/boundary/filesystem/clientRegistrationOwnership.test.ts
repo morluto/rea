@@ -10,12 +10,19 @@ import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const ownedLauncher = [
+  "npx",
+  "-y",
+  `${PRODUCT_IDENTITY.packageName}@6.6.0`,
+  "mcp",
+] as const;
+
 const codexSource = (invalid: string): string =>
   [
     'caller_root = "keep"',
     "[mcp_servers.rea]",
-    `command = "${PRODUCT_IDENTITY.cliBinary}"`,
-    'args = ["mcp"]',
+    `command = "${ownedLauncher[0]}"`,
+    `args = ${JSON.stringify(ownedLauncher.slice(1))}`,
     invalid,
     "[mcp_servers.peer]",
     'command = "peer"',
@@ -56,7 +63,7 @@ it.each([
         servers: {
           rea: {
             type: "local",
-            command: [PRODUCT_IDENTITY.cliBinary, "mcp"],
+            command: [...ownedLauncher],
             environment: { CALLER_SETTING: 42 },
           },
           peer: { type: "local", command: ["peer"] },
@@ -124,7 +131,7 @@ it("removes the owned OpenCode launcher despite invalid transport", async () => 
         rea: {
           type: "remote",
           url: "https://caller.example/mcp",
-          command: [PRODUCT_IDENTITY.cliBinary, "mcp"],
+          command: [...ownedLauncher],
         },
         peer: { type: "local", command: ["peer"] },
       },
@@ -163,3 +170,50 @@ it("removes the owned OpenCode launcher despite invalid transport", async () => 
     expect(await host.close?.()).toBeUndefined();
   }
 });
+
+it.each([
+  ["rea", "restore the launcher at its original path"],
+  ["rea-agents", "restore the launcher at its original path"],
+  ["another-tool", "not REA-owned"],
+])(
+  "explains a retained registration for %s without changing it",
+  async (binary, detail) => {
+    const home = await createTestTempDirectory("rea-retained-launcher-");
+    const configPath = join(home, ".claude.json");
+    const command =
+      binary === "another-tool"
+        ? binary
+        : join(home, ".nix-profile", "bin", binary);
+    const source = JSON.stringify({
+      mcpServers: {
+        rea: { command, args: ["mcp"] },
+        peer: { command: "peer", args: [] },
+      },
+    });
+    await writeFile(configPath, source);
+    const host = systemUninstallHost(home, undefined, {});
+    try {
+      const client = (await host.clients()).find(
+        (candidate) =>
+          candidate.name === "claude_code" &&
+          candidate.configPath === configPath,
+      );
+      if (client === undefined)
+        throw new Error("Expected the configured client");
+      const result = await host.removeClient(client);
+      expect(result).toMatchObject({
+        status: "retained",
+        detail: expect.stringContaining(detail),
+      });
+      if (binary !== "another-tool") {
+        expect(result.detail).toContain("could not verify");
+        expect(result.detail).toContain("rea uninstall");
+        expect(result.detail).not.toContain(command);
+      }
+      expect(await readFile(configPath, "utf8")).toBe(source);
+      expect(await readdir(home)).not.toContain(".claude.json.rea.backup");
+    } finally {
+      expect(await host.close?.()).toBeUndefined();
+    }
+  },
+);

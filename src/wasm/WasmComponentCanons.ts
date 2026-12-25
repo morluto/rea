@@ -42,7 +42,6 @@ const decodeCanonOption = (
   }
 };
 
-/** `opts`, kept in source order so duplicates remain visible. */
 const decodeCanonOptions = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -67,7 +66,6 @@ const reservedZero = (reader: WasmComponentReader, context: string): void => {
     throw reader.unsupported(`Unknown ${context} immediate`, at);
 };
 
-/** Built-ins with no immediates, keyed by opcode, and the gate each belongs to. */
 const NULLARY_CANONS = new Map<number, [CanonKind, GatedFeature]>([
   [0x24, ["backpressure.inc", "async"]],
   [0x25, ["backpressure.dec", "async"]],
@@ -80,7 +78,6 @@ const NULLARY_CANONS = new Map<number, [CanonKind, GatedFeature]>([
   [0x26, ["thread.index", "threads"]],
   [0x28, ["thread.resume-later", "threads"]],
 ]);
-/** Built-ins with one vestigial `0x00` immediate. */
 const THREAD_SWITCH_CANONS = new Map<number, [CanonKind, GatedFeature]>([
   [0x29, ["thread.suspend", "threads"]],
   [0x0c, ["thread.yield", "async"]],
@@ -89,7 +86,6 @@ const THREAD_SWITCH_CANONS = new Map<number, [CanonKind, GatedFeature]>([
   [0x2c, ["thread.suspend-then-promote", "threads"]],
   [0x2d, ["thread.yield-then-promote", "threads"]],
 ]);
-/** Stream and future built-ins sharing a type operand, by opcode. */
 const TYPED_CANONS = new Map<
   number,
   [CanonKind, "none" | "options" | "async", GatedFeature]
@@ -182,7 +178,6 @@ const spawn =
     ];
   };
 
-/** Canonical definitions with bespoke immediates, keyed by opcode. */
 const SPECIFIC_CANONS = new Map<number, CanonDecoder>([
   [
     0x00,
@@ -282,7 +277,6 @@ const decodeTable = (
   return SPECIFIC_CANONS.get(opcode)?.(reader, context);
 };
 
-/** One `canon` definition; lifts define a func, everything else a core func. */
 export const decodeCanon = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,

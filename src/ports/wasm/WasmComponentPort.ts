@@ -9,10 +9,8 @@ import type {
   WasmComponent,
 } from "../../domain/wasm/wasmComponent.js";
 
-/** Replaceable offline component decoder with no instantiation or execution authority. */
 export interface WasmComponentPort {
   readonly identity: ProviderIdentity;
-  /** Retry cleanup of read resources whose release failed. */
   close(): Promise<void>;
   inspect(
     input: InspectWasmComponentInput,

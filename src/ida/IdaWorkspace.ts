@@ -1,3 +1,8 @@
+import {
+  fileStatStamp,
+  sameFileStatStamp,
+  type FileStatStamp,
+} from "../filesystem/FileStatStamp.js";
 import { createHash, randomUUID } from "node:crypto";
 import fs, { type BigIntStats } from "node:fs";
 
@@ -9,6 +14,7 @@ import {
   absoluteCallerPath,
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
@@ -22,23 +28,18 @@ import {
 } from "../resources/index.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Read a file digest with bounded memory rather than retaining binary bytes. */
 export const idaFileDigest = async (path: string): Promise<string> => {
   const hash = createHash("sha256");
   for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
   return hash.digest("hex");
 };
 
-/** Compare host-local spellings without collapsing POSIX symlink/.. traversal. */
 export const sameIdaHostPath = (left: string, right: string): boolean =>
   HOST_PLATFORM.platform === "win32"
     ? normalize(left).toLowerCase() === normalize(right).toLowerCase()
     : isAbsolute(left) === isAbsolute(right) &&
       absoluteCallerPath(left) === absoluteCallerPath(right);
 
-/** Admit the selected lookup before canonicalizing it for readiness and allocation.
- * Native realpath can collapse file/.. without rejecting the non-directory.
- */
 export const resolveIdaWorkspaceParent = async (
   root = tmpdir(),
 ): Promise<string> => {
@@ -46,46 +47,15 @@ export const resolveIdaWorkspaceParent = async (
   return realpath(root);
 };
 
-/**
- * Private input copy isolates upstream database and sidecar writes from the
- * original. An IDA database target is copied whole, so the worker unpacks and
- * releases only the copy; the selected database is never opened for writing.
- */
-interface InputFileStat {
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly size: bigint;
-  readonly mtimeNs: bigint;
-  readonly ctimeNs: bigint;
-}
-
 const COPY_BUFFER_BYTES = 64 * 1024;
 
 const isRegularInputFile = (observed: BigIntStats): boolean =>
   observed.isFile() && !observed.isSymbolicLink();
 
-const captureInputStat = (observed: BigIntStats): InputFileStat => ({
-  dev: observed.dev,
-  ino: observed.ino,
-  size: observed.size,
-  mtimeNs: observed.mtimeNs,
-  ctimeNs: observed.ctimeNs,
-});
-
-const sameInputStat = (
-  expected: InputFileStat,
-  observed: BigIntStats,
-): boolean =>
-  observed.dev === expected.dev &&
-  observed.ino === expected.ino &&
-  observed.size === expected.size &&
-  observed.mtimeNs === expected.mtimeNs &&
-  observed.ctimeNs === expected.ctimeNs;
-
 export class IdaWorkspace {
   readonly sessionId = `rea-${randomUUID()}`;
   #inputSha256: string | undefined;
-  #inputStat: InputFileStat | undefined;
+  #inputStat: FileStatStamp | undefined;
   readonly #files = new ArtifactResourceScope();
   private constructor(
     private readonly runtime: PrivateRuntimeRoot,
@@ -93,13 +63,10 @@ export class IdaWorkspace {
     private readonly target: BinaryTarget,
   ) {}
 
-  /** Filesystem root owned exclusively by this headless session. */
   get directory(): string {
     return this.runtime.path;
   }
 
-  /** SHA-256 of the private input bytes copyInput admitted; undefined until prepared. */
-  /** Upstream publishes absolute, canonical host paths for its databases. */
   containsPath(path: string): boolean {
     return (
       isQualifiedCallerPath(path) && isPathWithinRoot(this.directory, path)
@@ -110,13 +77,10 @@ export class IdaWorkspace {
     return this.#inputSha256;
   }
 
-  /** Allocate a protected workspace so its owner can retain it before input preparation. */
   static async allocate(
     target: BinaryTarget,
     root = tmpdir(),
   ): Promise<IdaWorkspace> {
-    // Upstream reports canonical paths (macOS /var -> /private/var), so the
-    // private input path must already be canonical for identity checks.
     let runtime: PrivateRuntimeRoot;
     try {
       runtime = await PrivateRuntimeRoot.create({
@@ -143,12 +107,6 @@ export class IdaWorkspace {
     return new IdaWorkspace(runtime, inputPath, target);
   }
 
-  /**
-   * Copy and verify admitted bytes after the session owns this workspace's
-   * cleanup. Universal Mach-O containers are thinned to the selected slice so
-   * the upstream engine analyzes the architecture admission reported; the
-   * whole-source digest still anchors the copy against admission-time changes.
-   */
   copyInput(signal?: AbortSignal): Promise<void> {
     return this.#files.run(async () => {
       assertArtifactReadActive(signal);
@@ -199,25 +157,16 @@ export class IdaWorkspace {
         slice === undefined
           ? position + bytes.length
           : Math.min(position + bytes.length, slice.offset + slice.size);
-      // A chunk after the slice has end < position, and a negative subarray
-      // bound would count from the chunk's end instead of being empty.
       if (end > start) {
         const admitted = bytes.subarray(start - position, end - position);
         inputHash.update(admitted);
-        let offset = 0;
-        while (offset < admitted.length) {
-          assertArtifactReadActive(signal);
-          const { bytesWritten } = await input.write(
-            admitted,
-            offset,
-            admitted.length - offset,
-          );
-          if (bytesWritten === 0)
-            throw new AnalysisProtocolError(
-              "IDA input copy write made no progress",
-            );
-          offset += bytesWritten;
-        }
+        await writeFileHandleChunk(
+          input,
+          admitted,
+          () =>
+            new AnalysisProtocolError("IDA input copy write made no progress"),
+          () => assertArtifactReadActive(signal),
+        );
         assertArtifactReadActive(signal);
       }
       position += observed.bytesRead;
@@ -228,16 +177,9 @@ export class IdaWorkspace {
       );
     const observed = await input.stat({ bigint: true });
     this.#inputSha256 = inputHash.digest("hex");
-    this.#inputStat = captureInputStat(observed);
+    this.#inputStat = fileStatStamp(observed);
   }
 
-  /**
-   * Confirm the private input still matches the bytes copyInput admitted.
-   * Avoids re-streaming large binaries through SHA-256 on every IDA RPC when
-   * the private file's stat identity is unchanged; falls back to a full digest
-   * whenever metadata differs or is unavailable, refreshing the recorded stat
-   * identity when the file remains unchanged around a matching digest read.
-   */
   async verifyInputUnchanged(): Promise<boolean> {
     if (this.#inputSha256 === undefined) return false;
     const before = await lstat(this.inputPath, { bigint: true }).catch(
@@ -248,7 +190,7 @@ export class IdaWorkspace {
       expected !== undefined &&
       before !== undefined &&
       isRegularInputFile(before) &&
-      sameInputStat(expected, before)
+      sameFileStatStamp(expected, before)
     )
       return true;
     if ((await idaFileDigest(this.inputPath)) !== this.#inputSha256)
@@ -260,14 +202,13 @@ export class IdaWorkspace {
       if (
         after !== undefined &&
         isRegularInputFile(after) &&
-        sameInputStat(captureInputStat(before), after)
+        sameFileStatStamp(before, after)
       )
-        this.#inputStat = captureInputStat(after);
+        this.#inputStat = fileStatStamp(after);
     }
     return true;
   }
 
-  /** Delete only this object's privately allocated directory after worker cleanup. */
   async remove(): Promise<void> {
     await this.#files.close();
     await this.runtime.close();

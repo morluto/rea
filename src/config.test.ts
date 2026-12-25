@@ -10,6 +10,7 @@ import {
   parseConfig,
 } from "./config/parseConfig.js";
 import {
+  parseEnvironment,
   parseEnvironmentValues,
   parseJebMcpTimeoutMs,
 } from "./config/environment.js";
@@ -90,7 +91,9 @@ it("keeps the caller's opt-in Ghidra checkpoint directory and leaves it disabled
   expect(
     defaults.ok && defaults.value.ghidraCheckpointDirectory,
   ).toBeUndefined();
-  expect(parseConfig({ REA_GHIDRA_CHECKPOINT_DIR: "relative" }).ok).toBe(false);
+  expect(parseEnvironment({ REA_GHIDRA_CHECKPOINT_DIR: "relative" }).ok).toBe(
+    false,
+  );
 });
 
 it.each([
@@ -99,10 +102,11 @@ it.each([
   ["REA_GHIDRA_LANGUAGE_ID", "x86:LE:64:default"],
   ["REA_GHIDRA_NATIVEAOT_JAR", "/tmp/extension.jar"],
   ["REA_GHIDRA_DISABLED_ANALYZERS", "Stack"],
+  ["REA_GHIDRA_ANALYZER_OPTIONS", '{"Stack":{"Create Local Variables":false}}'],
 ])(
   "refuses %s with checkpoints rather than silently dropping the selected input",
   (setting, value) => {
-    const result = parseConfig({
+    const result = parseEnvironment({
       REA_GHIDRA_CHECKPOINT_DIR: "/tmp/checkpoints",
       [setting]: value,
     });
@@ -176,6 +180,18 @@ describe("runtime configuration", () => {
       },
     ]);
   });
+  it("preserves a selected tools/list page budget for deferred startup", () => {
+    const selected = parseConfig({ REA_MCP_TOOLS_LIST_PAGE_BYTES: "524288" });
+    if (!selected.ok) throw selected.error;
+    expect(selected.value.mcpToolsListPageBudget).toMatchObject({
+      setting: "REA_MCP_TOOLS_LIST_PAGE_BYTES",
+      bytes: 524288,
+      source: "setting",
+    });
+    const empty = parseConfig({});
+    if (!empty.ok) throw empty.error;
+    expect(empty.value.mcpToolsListPageBudget).toBeUndefined();
+  });
   it("allows target-free startup and applies runtime defaults", () => {
     const empty = parseConfig({});
     expect(empty.ok).toBe(true);
@@ -217,7 +233,9 @@ describe("runtime configuration", () => {
       ok: true,
       value: { analysisProvider: "ida", idaMcpConfigPath: "/tmp/ida-mcp.json" },
     });
-    expect(parseConfig({ REA_IDA_MCP_CONFIG: "relative.json" }).ok).toBe(false);
+    expect(parseEnvironment({ REA_IDA_MCP_CONFIG: "relative.json" }).ok).toBe(
+      false,
+    );
     expect(parseConfig({ REA_ANALYSIS_PROVIDER: "ghidra" })).toMatchObject({
       ok: true,
       value: { analysisProvider: "ghidra" },
@@ -243,10 +261,10 @@ describe("runtime configuration", () => {
         ghidraJavaHome: "/usr/lib/jvm/jdk-21",
       },
     });
-    expect(parseConfig({ GHIDRA_INSTALL_DIR: "relative/ghidra" }).ok).toBe(
+    expect(parseEnvironment({ GHIDRA_INSTALL_DIR: "relative/ghidra" }).ok).toBe(
       false,
     );
-    expect(parseConfig({ JAVA_HOME: "relative/jdk" }).ok).toBe(false);
+    expect(parseEnvironment({ JAVA_HOME: "relative/jdk" }).ok).toBe(false);
   });
 
   it("parses an optional absolute BYO ilspycmd path", () => {
@@ -529,10 +547,11 @@ describe("configuration failure diagnostics", () => {
     ["GHIDRA_INSTALL_DIR", "./fixture"],
     ["JAVA_HOME", "./jdk"],
     ["REA_GHIDRA_NATIVEAOT_JAR", "./missing.jar"],
+    ["REA_IDA_MCP_CONFIG", "./ida-mcp.json"],
   ])(
     "names the rejected %s and its absolute-path constraint",
     (setting, value) => {
-      const result = parseConfig({ [setting]: value });
+      const result = parseEnvironment({ [setting]: value });
       expect(result.ok).toBe(false);
       if (result.ok) return;
       const projected = projectAnalysisError(result.error);
@@ -549,7 +568,6 @@ describe("configuration failure diagnostics", () => {
       });
       expect(projected.message).toMatch(/absolute/iu);
       expect(projected.remediation.action).toMatch(/correct/iu);
-      // The rejected value itself is not echoed.
       expect(JSON.stringify(projected)).not.toContain(value);
     },
   );

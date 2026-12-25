@@ -7,7 +7,6 @@ import type {
 } from "../../domain/residualUnknown.js";
 import type { ProviderIdentity } from "../../ports/AnalysisProvider.js";
 
-/** Provider identity for analyst-authored residual-unknown mutations. */
 const UNKNOWN_REGISTRY_PROVIDER: ProviderIdentity = {
   id: "rea-unknown-registry",
   name: "REA residual unknown registry",
@@ -21,7 +20,6 @@ type UnknownMutation =
       readonly input: UpdateUnknownInput;
     };
 
-/** Create immutable evidence for one approved residual-unknown mutation. */
 export const unknownMutationEvidence = (
   target: BinaryTarget | undefined,
   mutation: UnknownMutation,
@@ -51,7 +49,6 @@ export const unknownMutationEvidence = (
     },
   );
 
-/** Deduplicate evidence links carried by an unknown mutation. */
 const unknownEvidenceLinks = (
   input: RecordUnknownInput | UpdateUnknownInput,
 ): string[] => [

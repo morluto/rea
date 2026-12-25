@@ -14,19 +14,12 @@ import {
 } from "../domain/parseFailure.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
-/** The ParseFailure format of WebAssembly component binaries. */
 export const WASM_COMPONENT_FORMAT = "wasm-component";
 
-/**
- * Structural failure at an absolute file offset. `malformed` breaks the
- * pinned grammar's framing; `unsupported` is a well-framed construct the
- * decoder does not decode.
- */
 export type WasmComponentFormatFailure =
   | ParseFailureError<"malformed">
   | ParseFailureError<"unsupported">;
 
-/** The bytes at `offset` break the pinned grammar's framing. */
 export const malformedComponent = (
   offset: number,
   message: string,
@@ -38,10 +31,8 @@ export const malformedComponent = (
     { offset, cause },
   );
 
-/** Names the header field that identifies a selected core module. */
 export const CORE_MODULE_FIELD = "layer";
 
-/** The bytes at `offset` are well framed but outside the decoder's coverage. */
 export const unsupportedComponent = (
   offset: number,
   message: string,
@@ -53,7 +44,6 @@ export const unsupportedComponent = (
     { offset, ...(field === undefined ? {} : { field }) },
   );
 
-/** A structural failure of this decoder, as opposed to a limit or any other cause. */
 export const isWasmComponentFormatFailure = (
   cause: unknown,
 ): cause is WasmComponentFormatFailure =>
@@ -61,34 +51,25 @@ export const isWasmComponentFormatFailure = (
   cause.failure.format === WASM_COMPONENT_FORMAT &&
   (cause.failure.kind === "malformed" || cause.failure.kind === "unsupported");
 
-/** Complete component results are returned inline, within this many UTF-8 bytes. */
-export const MAX_INLINE_RESULT_BYTES = 8 * 1024 * 1024;
+export const MAX_RELATIONSHIP_REPRESENTATION_BYTES = 8 * 1024 * 1024;
 
-/** A decode-wide resource limit was reached before its facts were built. */
 export const componentLimit = (
-  name: "decoded-items" | "output-bytes",
+  name: "decoded-items" | "relationship-bytes",
   maximum: number,
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     WASM_COMPONENT_FORMAT,
     name === "decoded-items"
-      ? `Decoded entries exceed ${String(maximum)}, so the complete result would exceed the inline output budget; no partial success is returned`
-      : `Decoded component facts exceed the ${String(maximum)}-byte inline output budget; no partial success is returned`,
+      ? `Decoded component entries exceed the ${String(maximum)}-entry representation allowance`
+      : `Derived lift and lower relationships exceed the ${String(maximum)}-byte representation allowance`,
     { name, maximum },
   );
 
-/**
- * Every decoded vector entry and section becomes at least one reported fact,
- * and each serializes to more than 16 bytes, so more than this many could
- * not fit the inline result anyway.
- */
-export const MAX_DECODED_ITEMS = MAX_INLINE_RESULT_BYTES / 16;
+export const MAX_DECODED_ITEMS = 524_288;
 
-/** Entries one decode may still create, shared by every reader it uses. */
 export class DecodeItemBudget {
   readonly #items = new Budget(MAX_DECODED_ITEMS);
 
-  /** Reserve entries before decoding them. */
   take(count: number): void {
     this.#items.charge(count, () =>
       componentLimit("decoded-items", MAX_DECODED_ITEMS),
@@ -96,7 +77,6 @@ export class DecodeItemBudget {
   }
 }
 
-/** Bounded cursor over one byte range; every offset is an absolute file offset. */
 export class WasmComponentReader {
   #offset: number;
 
@@ -135,17 +115,14 @@ export class WasmComponentReader {
     return value;
   }
 
-  /** The next byte without consuming it, or undefined at the end. */
   peek(): number | undefined {
     return this.#offset < this.end ? this.bytes[this.#offset] : undefined;
   }
 
-  /** Unsigned LEB128 limited to 32 bits, as in core WebAssembly. */
   u32(context: string): number {
     return Number(this.#leb128("u32", ULEB32, context));
   }
 
-  /** Unsigned LEB128 limited to 64 bits; values above 2^53 are not decoded. */
   u64(context: string): number {
     const start = this.#offset;
     const value = this.#leb128("u64", ULEB64, context);
@@ -157,10 +134,6 @@ export class WasmComponentReader {
     return Number(value);
   }
 
-  /**
-   * Signed 33-bit LEB128 used by core heap types: at most five bytes whose
-   * unused high bits repeat the sign.
-   */
   s33(context: string): number {
     const start = this.#offset;
     const value = this.#leb128("s33", SLEB64, context);
@@ -180,19 +153,16 @@ export class WasmComponentReader {
     return read.value;
   }
 
-  /** Length-prefixed UTF-8 text, as `core:name`. */
   name(context: string): string {
     const length = this.u32(`${context} length`);
     const { start, end } = this.range(length, context);
     try {
-      // Names are length-prefixed bytes, so a leading U+FEFF is content.
       return decodeStrictUtf8(this.bytes.subarray(start, end), "preserve");
     } catch (cause: unknown) {
       throw malformedComponent(start, `Invalid UTF-8 in ${context}`, cause);
     }
   }
 
-  /** Consume `length` bytes and return their absolute range. */
   range(length: number, context: string): { start: number; end: number } {
     const start = this.#offset;
     if (length > this.end - start)
@@ -201,13 +171,11 @@ export class WasmComponentReader {
     return { start, end: this.#offset };
   }
 
-  /** Reader limited to the next `length` bytes, which this reader skips. */
   sub(length: number, context: string): WasmComponentReader {
     const { start, end } = this.range(length, context);
     return new WasmComponentReader(this.bytes, start, end, this.budget);
   }
 
-  /** Vector length bounded by the bytes that could encode its elements. */
   count(context: string): number {
     const at = this.#offset;
     const count = this.u32(`${context} count`);

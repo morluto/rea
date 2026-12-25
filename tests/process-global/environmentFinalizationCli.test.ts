@@ -1,5 +1,8 @@
+import { getEventListeners } from "node:events";
 import { expect, it, vi } from "vitest";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
+import { ConfigurationError } from "../../src/domain/configurationErrors.js";
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { createCli } from "../../src/cli.js";
 import type { ServedEnvironment } from "../../src/server/environment/serveEnvironment.js";
 import type { ServeStreamableHttpOptions } from "../../src/server/http/serveStreamableHttp.js";
@@ -11,14 +14,13 @@ import { writeEnvironmentServeFiles } from "../fixtures/environmentServe.js";
 const control = vi.hoisted(() => ({
   ready: undefined as (() => void) | undefined,
   served: undefined as ServedEnvironment | undefined,
+  signal: undefined as AbortSignal | undefined,
   onerror: undefined as ServeStreamableHttpOptions["onerror"],
   failClose: false,
   closeCalls: 0,
   cleanupFailure: undefined as AnalysisError | undefined,
 }));
 
-// Read asynchronous mock observations through their declared owner contracts;
-// assignments inside imported callbacks are not visible to local control flow.
 const observedEnvironment = (): ServedEnvironment | undefined => control.served;
 const observedCleanupFailure = (): AnalysisError | undefined =>
   control.cleanupFailure;
@@ -34,6 +36,7 @@ vi.mock(
       ...actual,
       serveStreamableHttp: (options: ServeStreamableHttpOptions) => {
         control.onerror = options.onerror;
+        control.signal = options.signal;
         return actual.serveStreamableHttp({
           ...options,
           createMcpServer: async (context) => {
@@ -147,6 +150,8 @@ it.each([
           ),
         );
       await pending;
+      if (!control.signal) throw new Error("Expected a command signal");
+      expect(getEventListeners(control.signal, "abort")).toHaveLength(0);
       const output: unknown = JSON.parse(stdout);
       expect(control.closeCalls).toBe(1);
       expect(process.exitCode).toBe(ending === "signal" ? 130 : 1);
@@ -224,3 +229,56 @@ it.each([
     }
   },
 );
+
+it("exits zero when a completed comparison carries an error as data", async () => {
+  const comparison =
+    await import("../../src/application/environment/environmentCompare.js");
+  const files = await writeEnvironmentServeFiles(
+    await createTestTempDirectory("rea-environment-comparison-"),
+  );
+  const error = projectAnalysisError(
+    new ConfigurationError("recorded setting"),
+  );
+  const originalExitCode = process.exitCode;
+  const compare = comparison.compareEnvironment;
+  const spy = vi
+    .spyOn(comparison, "compareEnvironment")
+    .mockImplementationOnce(async (input) => {
+      const report = await compare(input);
+      return report.ok
+        ? { ...report, value: { ...report.value, healthy: false, error } }
+        : report;
+    });
+  try {
+    process.exitCode = undefined;
+    let output = "";
+    await createCli({ REA_LOG_LEVEL: "silent" }).serve(
+      [
+        "environment-compare",
+        files.manifestPath,
+        "--evidence",
+        files.capturePath,
+        "--probe",
+        files.capturePath,
+        "--json",
+      ],
+      {
+        env: {},
+        exit: () => {},
+        stdout: (text) => {
+          output += text;
+        },
+      },
+    );
+    expect(spy).toHaveBeenCalledOnce();
+    expect(JSON.parse(output)).toMatchObject({
+      status: "complete",
+      healthy: false,
+      error,
+    });
+    expect(process.exitCode ?? 0).toBe(0);
+  } finally {
+    process.exitCode = originalExitCode;
+    spy.mockRestore();
+  }
+});

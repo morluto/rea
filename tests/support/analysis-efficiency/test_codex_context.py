@@ -153,7 +153,7 @@ class PcapGraderWorkflowTests(unittest.TestCase):
                     '--resource-log', str(resource), '--output', str(output)]
             with patch.object(sys, 'argv', argv), patch('sys.stdout', io.StringIO()), self.assertRaises(SystemExit) as stopped:
                 review['main']()
-            self.assertEqual(stopped.exception.code, 1)  # Unknown resource counters stay false.
+            self.assertEqual(stopped.exception.code, 1)
             return json.loads(output.read_text())
 
     def test_complete_grader_accepts_supported_receipts_and_equivalent_labels(self):
@@ -612,7 +612,6 @@ class ContextCaptureTests(unittest.TestCase):
                 self.assertNotIn(marker, text)
             self.assertIn('caller-selected evidence and paths', text)
             self.assertIn('original-response', text)
-            # Windows mode bits do not describe access control; this is a POSIX assertion.
             if os.name == 'posix':
                 self.assertEqual((output / 'codex-tool-context.jsonl').stat().st_mode & 0o777, 0o600)
 

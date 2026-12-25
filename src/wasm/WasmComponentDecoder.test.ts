@@ -18,7 +18,7 @@ import {
 import {
   isWasmComponentFormatFailure,
   MAX_DECODED_ITEMS,
-  MAX_INLINE_RESULT_BYTES,
+  MAX_RELATIONSHIP_REPRESENTATION_BYTES,
 } from "./WasmComponentReader.js";
 
 const failureOf = async (bytes: Uint8Array) => {
@@ -399,8 +399,9 @@ describe("decodeWasmComponent resource bounds", () => {
       ...u32(0),
       ...vec([...name("a"), 0x12, ...u32(0)]),
     ]);
-    // 160,000 bindings of at least 100 serialized bytes each.
-    expect(400 * 400 * 100).toBeGreaterThan(MAX_INLINE_RESULT_BYTES);
+    expect(400 * 400 * 100).toBeGreaterThan(
+      MAX_RELATIONSHIP_REPRESENTATION_BYTES,
+    );
     await expect(
       decodeWasmComponent(
         component(
@@ -410,7 +411,7 @@ describe("decodeWasmComponent resource bounds", () => {
         ),
       ),
     ).rejects.toMatchObject({
-      failure: { kind: "limit", limit: { name: "output-bytes" } },
+      failure: { kind: "limit", limit: { name: "relationship-bytes" } },
     });
   });
 
@@ -434,7 +435,10 @@ describe("decodeWasmComponent resource bounds", () => {
     ).rejects.toMatchObject({
       failure: {
         kind: "limit",
-        limit: { name: "output-bytes", maximum: MAX_INLINE_RESULT_BYTES },
+        limit: {
+          name: "relationship-bytes",
+          maximum: MAX_RELATIONSHIP_REPRESENTATION_BYTES,
+        },
       },
     });
   });
@@ -525,6 +529,67 @@ describe("decodeWasmComponent relationship resolution", () => {
     });
   });
 
+  it("traces a function alias through a re-exported inline instance", async () => {
+    const decoded = await decodeWasmComponent(
+      component(
+        section(10, vec([...externName("f"), 0x01, ...u32(0)])),
+        section(5, vec([0x01, ...vec([...externName("g"), 0x01, ...u32(0)])])),
+        section(11, vec([...externName("items"), 0x05, ...u32(0), 0x00])),
+        section(6, vec([0x01, 0x00, ...u32(1), ...name("g")])),
+        section(8, vec([0x01, 0x00, ...u32(1), ...vec()])),
+      ),
+    );
+    expect(decoded.components[0]?.lowers[0]).toMatchObject({
+      func: 1,
+      component_source: { kind: "import", name: "f" },
+    });
+  });
+
+  it("checks the declaring module interface for lifts and lowers through a module re-export", async () => {
+    const decoded = await decodeWasmComponent(
+      component(
+        section(
+          1,
+          coreModule(
+            section(2, vec([...name("env"), ...name("log"), 0x00, 0x00])),
+            section(7, vec([...name("run"), 0x00, ...u32(0)])),
+          ),
+        ),
+        section(
+          11,
+          vec([...externName("reexport"), 0x00, 0x11, ...u32(0), 0x00]),
+        ),
+        section(10, vec([...externName("f"), 0x01, ...u32(0)])),
+        section(8, vec([0x01, 0x00, ...u32(0), ...vec()])),
+        section(
+          2,
+          vec(
+            [0x01, ...vec([...name("log"), 0x00, ...u32(0)])],
+            [0x00, ...u32(1), ...vec([...name("env"), 0x12, ...u32(0)])],
+          ),
+        ),
+        section(6, vec([0x00, 0x00, 0x01, ...u32(1), ...name("run")])),
+        section(8, vec([0x00, 0x00, ...u32(1), ...vec(), ...u32(0)])),
+      ),
+    );
+    const root = decoded.components[0];
+    expect(root?.core_instances[1]).toMatchObject({ module: 1 });
+    expect(root?.lifts[0]?.core_source).toMatchObject({
+      name: "run",
+      core_module: 1,
+      declared_by_module: true,
+    });
+    expect(root?.lowers[0]?.satisfies).toEqual([
+      {
+        core_instance: 1,
+        core_module: 1,
+        import_module: "env",
+        import_name: "log",
+        declared_by_module: true,
+      },
+    ]);
+  });
+
   it("follows export chains longer than any fixed hop limit", async () => {
     const chain = Array.from({ length: 100 }, (_, index) => [
       ...externName(`e${String(index)}`),
@@ -547,6 +612,70 @@ describe("decodeWasmComponent relationship resolution", () => {
 });
 
 describe("decodeWasmComponent name and scope fidelity", () => {
+  it.each([2, 7])(
+    "keeps decoded core interface names before damage in section %i",
+    async (kind) => {
+      const leading =
+        kind === 2
+          ? [...name("env"), ...name("prior"), 0x00, 0x00]
+          : [...name("prior"), 0x00, 0x00];
+      const invalid =
+        kind === 2
+          ? [...name("env"), ...name("broken"), 0xff]
+          : [...name("broken"), 0xff, 0x00];
+      const decoded = await decodeWasmComponent(
+        component(section(1, coreModule(section(kind, vec(leading, invalid))))),
+      );
+      const result = decoded.components[0]?.core_modules[0]?.interface;
+      expect(result?.status).toBe("not_decoded");
+      expect(kind === 2 ? result?.imports : result?.exports).toMatchObject([
+        { name: "prior" },
+      ]);
+      expect(decoded.notDecoded).toHaveLength(1);
+    },
+  );
+
+  it("keeps the completed entries of a malformed component name map", async () => {
+    const decoded = await decodeWasmComponent(
+      component(
+        section(0, [
+          ...name("component-name"),
+          ...section(1, [0x01, ...vec([0, ...name("before")], [1, 1, 0xff])]),
+        ]),
+      ),
+    );
+    expect(decoded.components[0]?.names).toMatchObject({
+      status: "invalid",
+      sorts: [{ sort: "func", names: [{ index: 0, name: "before" }] }],
+    });
+    expect(decoded.notDecoded).toEqual([
+      expect.objectContaining({ kind: "malformed" }),
+    ]);
+  });
+
+  it("records an unknown name subsection extent and decodes the following names", async () => {
+    const unknown = section(32, [0x60, 0x61]);
+    const bytes = component(
+      section(0, [
+        ...name("component-name"),
+        ...unknown,
+        ...section(0, name("later")),
+      ]),
+    );
+    const decoded = await decodeWasmComponent(bytes);
+    expect(decoded.components[0]?.names).toMatchObject({
+      status: "partial",
+      component: "later",
+    });
+    expect(decoded.notDecoded).toEqual([
+      expect.objectContaining({
+        kind: "unsupported",
+        range: { start: 25, end: 29 },
+      }),
+    ]);
+    expect([...bytes.subarray(25, 29)]).toEqual(unknown);
+  });
+
   it("keeps a leading U+FEFF in length-prefixed names", async () => {
     const decoded = await decodeWasmComponent(
       component(
@@ -635,6 +764,6 @@ describe("decodeWasmComponent rejections", () => {
     controller.abort();
     await expect(
       decodeWasmComponent(representativeComponent(), controller.signal),
-    ).rejects.toThrow();
+    ).rejects.toBe(controller.signal.reason);
   });
 });

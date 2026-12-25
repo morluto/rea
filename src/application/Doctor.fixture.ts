@@ -3,7 +3,6 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 import { ok } from "../domain/result.js";
 import type { DoctorHost } from "./Doctor.js";
 
-/** Healthy recording host for focused doctor and projection tests. */
 export const createDoctorHostFixture = (
   overrides: Partial<DoctorHost> = {},
 ): DoctorHost => ({
@@ -44,7 +43,6 @@ export const createDoctorHostFixture = (
   ...overrides,
 });
 
-/** The explicit scope's checks; an audit-wide report has none. */
 export const scopeChecksOf = <Check>(report: {
   readonly scope_checks?: readonly Check[];
 }): readonly Check[] => {

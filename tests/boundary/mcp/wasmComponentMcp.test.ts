@@ -2,13 +2,18 @@ import type { Client } from "@modelcontextprotocol/client";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
+import { agentBudgetDeliverySchema } from "../../../src/domain/agentResultBudget.js";
+import { wasmComponentSchema } from "../../../src/domain/wasm/wasmComponent.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import {
   component,
+  componentWithLargeRetainedName,
   externName,
   representativeComponent,
   section,
@@ -18,6 +23,8 @@ import {
 } from "../../../src/wasm/WasmComponentBinary.fixture.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
+import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -123,7 +130,7 @@ componentMcpTest(
 );
 
 componentMcpTest(
-  "reports core modules, malformed components, oversized results and relative paths as typed MCP errors",
+  "reports core modules, malformed components, relationship limits and relative paths as typed MCP errors",
   async ({ wasm: { client } }) => {
     const root = await createTestTempDirectory("rea-wasm-component-mcp-err-");
     const core = join(root, "core.wasm");
@@ -168,7 +175,6 @@ componentMcpTest(
       },
     });
 
-    // One 1 MiB import name repeated by 1,000 lowers would serialize to 1 GiB.
     const repeated = join(root, "repeated.wasm");
     await writeFile(
       repeated,
@@ -188,8 +194,8 @@ componentMcpTest(
       error: {
         code: "resource_constraint",
         details: {
-          resource: "transport",
-          reported_limits: { maximum_output_bytes: 8 * 1024 * 1024 },
+          resource: "memory",
+          reported_limits: { maximum_relationship_bytes: 8 * 1024 * 1024 },
         },
       },
     });
@@ -201,9 +207,11 @@ componentMcpTest(
       arguments: { path: partial },
     });
     expect(
-      toolContract("inspect_wasm_component").outputSchema.parse(
-        decoded.structuredContent,
-      ).normalized_result.coverage,
+      wasmComponentSchema.parse(
+        toolContract("inspect_wasm_component").outputSchema.parse(
+          decoded.structuredContent,
+        ).normalized_result,
+      ).coverage,
     ).toEqual({
       status: "partial",
       not_decoded: [
@@ -233,5 +241,127 @@ componentMcpTest(
         },
       },
     });
+  },
+);
+
+mcpTest(
+  "retains and pages the complete large component report through MCP",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Component decoding must not start a deep provider");
+    });
+    try {
+      const client = await mcp.connect(
+        createServer(
+          { kind: "session", session },
+          {
+            environment: {
+              ...testDeliveryEnvironment(process.env, "budgeted"),
+              REA_MCP_MAX_RESPONSE_BYTES: String(MINIMUM_RESPONSE_BYTES),
+            },
+          },
+        ),
+        undefined,
+        undefined,
+        "budgeted",
+      );
+      const root = await createTestTempDirectory(
+        "rea-wasm-component-mcp-retained-",
+      );
+      const path = join(root, "component.wasm");
+      const nameBytes = 1_850_000;
+      const source = componentWithLargeRetainedName(nameBytes);
+      await writeFile(path, source);
+      const response = await client.callTool({
+        name: "inspect_wasm_component",
+        arguments: { path },
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const { summary, delivery } = z
+        .object({
+          summary: toolContract("inspect_wasm_component").outputSchema,
+          delivery: agentBudgetDeliverySchema,
+        })
+        .parse(clientProjections(response));
+      expect(delivery.complete_bytes).toBeGreaterThan(MINIMUM_RESPONSE_BYTES);
+      expect(summary.normalized_result).toMatchObject({
+        kind: "summary",
+        parent_operation: "inspect_wasm_component",
+        parent_evidence_id: delivery.evidence_id,
+        summary: { component_count: 1, coverage_status: "complete" },
+      });
+      const evidence = session.evidenceById(delivery.evidence_id);
+      const report = wasmComponentSchema.parse(evidence?.normalized_result);
+      expect(report.artifact).toEqual({
+        path,
+        bytes: source.length,
+        sha256: createHash("sha256").update(source).digest("hex"),
+      });
+      expect(report.components[0]?.custom_sections[0]?.name.length).toBe(
+        nameBytes,
+      );
+      const next = delivery.next;
+      if (next === undefined)
+        throw new Error("Expected a retained component continuation");
+      const page = await client.callTool({
+        name: next.operation,
+        arguments: next.arguments,
+      });
+      expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
+      expect(page.structuredContent).toMatchObject({
+        normalized_result: {
+          kind: "evidence-json",
+          parent_evidence_id: delivery.evidence_id,
+          text: expect.stringContaining("inspect_wasm_component"),
+        },
+      });
+
+      const refused = await client.callTool({
+        name: "inspect_wasm_component",
+        arguments: { path, detail: "complete" },
+      });
+      expect(refused.isError).toBe(true);
+      const { error } = parseMcpToolError(refused);
+      expect(error).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          reported_limits: {
+            boundary: "mcp-response",
+            constraint: "receive-buffer",
+            evidence_reference: {
+              kind: "retained-evidence",
+              evidence_id: delivery.evidence_id,
+            },
+          },
+        },
+      });
+      const { continuation } = z
+        .object({
+          continuation: z.object({
+            name: z.literal("inspect_analysis_view"),
+            arguments: toolContract("inspect_analysis_view").inputSchema,
+          }),
+        })
+        .parse(error.details?.reported_limits);
+      expect(continuation.arguments.source).toEqual({
+        kind: "retained-evidence",
+        evidence_id: delivery.evidence_id,
+      });
+      const recovered = await client.callTool({
+        name: continuation.name,
+        arguments: continuation.arguments,
+      });
+      expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(
+        true,
+      );
+      expect(recovered.structuredContent).toMatchObject({
+        normalized_result: {
+          kind: "evidence-json",
+          parent_evidence_id: evidence?.evidence_id,
+        },
+      });
+    } finally {
+      await session.close();
+    }
   },
 );

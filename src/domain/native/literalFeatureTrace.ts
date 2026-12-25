@@ -2,11 +2,19 @@ import { z } from "zod";
 import { literalFeatureMatchSchema } from "./literalFeatureMatch.js";
 import { traceContainingProcedureSchema } from "./nativeObservation.js";
 
-/** One observed reference with an independently resolved or unavailable owner. */
 export const literalFeatureReferenceSchema = z.object({
   target_address: z.string(),
   source_address: z.string(),
   containing_procedure: traceContainingProcedureSchema,
+  via: z
+    .strictObject({
+      kind: z.literal("cfstring"),
+      record_address: z.string(),
+    })
+    .exactOptional()
+    .describe(
+      "Present when the source refers to the Objective-C string literal at record_address, whose CFString record points to target_address. Absent for direct references.",
+    ),
   source_classifications: z
     .array(
       z.strictObject({
@@ -21,7 +29,6 @@ export const literalFeatureReferenceSchema = z.object({
     ),
 });
 
-/** Complete result of a native literal feature trace. */
 export const literalFeatureTraceSchema = z.object({
   query: z.string(),
   search_mode: z.literal("literal"),
@@ -29,7 +36,7 @@ export const literalFeatureTraceSchema = z.object({
   references: z
     .array(literalFeatureReferenceSchema)
     .describe(
-      "References to matched start addresses only; references to interior bytes of strings and procedures are not searched. Empty does not establish absence.",
+      "References to matched start addresses only; references to interior bytes of strings and procedures are not searched. Uses of a Mach-O CFString literal are included and carry via. Empty does not establish absence.",
     ),
   truncated: z
     .boolean()

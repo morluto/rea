@@ -28,7 +28,6 @@ import {
 import { createHash } from "node:crypto";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -123,10 +122,7 @@ it.each([
         },
       },
     });
-    // Generic doctor advice is not presented as a repair for a missing report.
     expect(projected.message).not.toContain("rea doctor");
-    // Recorded arguments name a removed private workspace; recovery must not
-    // present them as a replayable command.
     expect(projected.remediation.action).toContain("diagnostics.report_state");
     expect(projected.remediation.action).toContain("cannot be replayed as-is");
     if (state === "oversized") {
@@ -175,7 +171,6 @@ it("orders extracted firmware paths by code point independently of host locale",
     Number.MAX_SAFE_INTEGER,
     "inspect_firmware_regions",
   );
-  // Locale collation would interleave case and place "ä" by language rules.
   expect(entries.map(({ relativePath }) => relativePath)).toEqual([
     "B.bin",
     "Lib/x.bin",
@@ -233,9 +228,13 @@ it("counts directories against the editable staging-entry limit", async () => {
     retryable: false,
     details: { resource: "capacity", reported_limits: { max_output_files: 1 } },
   });
-  expect(projected.remediation.action).toContain("max_output_files=1");
+  expect(projected.details?.limit).toMatchObject({
+    parameter: "max_output_files",
+    effective_value: 1,
+    maximum: MAX_FIRMWARE_STAGING_ENTRIES,
+  });
   expect(projected.remediation.action).toContain(
-    `Increase max_output_files up to ${MAX_FIRMWARE_STAGING_ENTRIES}`,
+    `Pass a larger max_output_files on the next extract_firmware call (range 1..${String(MAX_FIRMWARE_STAGING_ENTRIES)})`,
   );
 });
 
@@ -317,7 +316,6 @@ it("does not activate an abort-bound source during awaited destination setup", a
   const write = tree.write.bind(tree);
   const spy = vi.spyOn(tree, "write").mockImplementation(async (...args) => {
     controller.abort(reason);
-    // Yield a turn while the source has no consumer, reproducing the handoff.
     await new Promise<void>((resolve) => setImmediate(resolve));
     return write(...args);
   });
@@ -434,7 +432,16 @@ it("retains unfamiliar Unblob report members from JSON files through public diag
             maxDepth: 3,
           },
         ),
-      ).toThrow();
+      ).toThrow(
+        expect.objectContaining({
+          issues: [
+            expect.objectContaining({
+              path: [0, "reports", 2],
+              message: "Expected report __typename__ string",
+            }),
+          ],
+        }),
+      );
     }
   } finally {
     await files.close();

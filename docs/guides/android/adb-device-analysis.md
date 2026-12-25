@@ -25,7 +25,12 @@ export REA_ADB_PATH=/absolute/path/to/adb
 
 REA never installs the Android SDK, an emulator, or a system image.
 Readiness is `rea inspect-adb-client`: it runs `adb version` and reports the
-resolved binary, its version, and where it was selected from. A missing
+resolved binary, where it was selected from, the build version printed on the
+`Version` line, and the `Installed as` path when present. A recognizable
+`Android Debug Bridge version` banner is sufficient when no build version is
+printed: inspection succeeds with `version: null` and `installed_path: null`
+unless the same output names an install path. Arbitrary successful output is
+still refused. A missing
 binary reports `capability_unavailable` with the `REA_ADB_PATH` remediation
 rather than attempting an installation. A path that cannot resolve to a file
 (`ENOENT`, `ENOTDIR`, `ELOOP` or `ENAMETOOLONG`) is reported as missing. A
@@ -126,6 +131,12 @@ Screen capture validates the PNG signature, IHDR framing and checksum, dimension
 and encoding fields before publishing. Evidence records that pixel data remains
 undecoded.
 
+`start_adb_app` starts only a complete `package/activity` component belonging to
+the selected package. A malformed, empty, or different-package resolution is
+reported as unreadable output with the original streams, before `am start` is
+called. Only the device's explicit `No activity found` verdict establishes that
+no launcher was resolved.
+
 When `push_adb_file` receives an existing directory, adb places the local file
 inside it under the local basename; Evidence reports that effective file path
 while retaining the caller's directory path in the input parameters. The
@@ -162,10 +173,11 @@ and during shutdown.
 Package, process, directory, feature, and service listings accept an optional
 positive integer `limit` and a zero-based `offset` among parsed rows. Use
 `--limit` and `--offset` on the CLI. Omitting both returns the full parsed
-listing. Paging trims the returned rows after ADB captures the listing. When
-paging omits rows, `coverage` is `partial` and the limitation reports the
-returned count, total parsed count, and selected page. Unparsed output can
-also make coverage partial. Repeat the operation with the next offset to
+listing. Paging trims the returned rows after ADB captures the listing. Every
+listing reports `page`: `offset`, `limit` (null when omitted), `returned`,
+`total` parsed rows and `next_offset` (null when no rows remain). A selected
+page is not lost coverage; `coverage` is `partial` only when output could not
+be parsed. Repeat the operation with `offset` set to `next_offset` to
 continue. Each call captures a new listing, so rows may shift if device state
 changes between calls.
 
@@ -212,6 +224,11 @@ changes between calls.
   while POSIX hosts retain valid POSIX filenames such as names with spaces or
   colons. A package pull checks reported names against the destination
   filesystem before pulling, and refuses names that would share a local path.
+  Both pulls check each device path with `test -d` first, because `adb pull`
+  copies a directory tree without a byte limit: `pull_adb_file` refuses a
+  directory `device_path` as `invalid_request` (list it with
+  `list_adb_directory` and pull one file), and `pull_adb_package` refuses a
+  `pm path` directory before creating output.
 - **Package path refusals are diagnosable.** Refusals from `pull_adb_package`
   return `unreadable_output` with `retryable: false`, keep the `pm path` output
   in `details.captured_output`, and name the refusal in `details.reason`.
@@ -219,7 +236,8 @@ changes between calls.
   `details.diagnostics.rejected_paths` as `{device_path, reason}`;
   `duplicate_local_destination` reports the shared `file_name` and both
   `device_paths`; `local_destination_unavailable` reports the `device_path`,
-  `file_name`, and filesystem `error_code`. Diagnostics retain raw device
+  `file_name`, and filesystem `error_code`; `directory_device_path` reports
+  the `device_path` that `pm path` reported as a directory. Diagnostics retain raw device
   strings, while the caller-facing message escapes invisible and bidirectional
   characters so they cannot hide text or reorder the path.
 - **Splits are part of the answer.** `pm path` enumerates the base APK and
@@ -263,9 +281,9 @@ changes between calls.
   milliseconds. This release has no runtime override for those deadlines or
   capture caps. Command cancellation preserves the caller's exact reason;
   a later abort does not replace an already completed command failure.
-- Pull and capture outputs are additive: the destination must not already
-  exist. Re-running a completed pull refuses the existing directory instead
-  of overwriting evidence.
+- The selected output directory can already exist. A package pull requires a new
+  package-named subdirectory. A file pull or screen capture refuses to overwrite
+  an existing output file.
 - If a single-file pull fails and REA observes a regular file at the destination,
   the error includes its `local_path` with `transfer_status: "unconfirmed"`
   and `digest_status: "unknown"`. The file remains in place; the receipt does

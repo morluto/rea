@@ -13,7 +13,6 @@ import {
   decodeSort,
 } from "./WasmComponentTypes.js";
 
-/** One core instance: a module instantiation or inline exports. */
 export const decodeCoreInstance = (
   reader: WasmComponentReader,
   spaces: ComponentIndexSpaces,
@@ -70,7 +69,6 @@ export const decodeCoreInstance = (
   };
 };
 
-/** One component instance: an instantiation or inline exports. */
 export const decodeInstance = (
   reader: WasmComponentReader,
   types: TypeDecodeContext,
@@ -123,7 +121,6 @@ export const decodeInstance = (
   };
 };
 
-/** Index origin of an alias, for relationship tracing. */
 export const aliasOrigin = (
   target: DecodedComponent["aliases"][number]["target"],
 ): IndexOrigin => {
@@ -142,7 +139,6 @@ export const aliasOrigin = (
   return { kind: "other" };
 };
 
-/** The start section's function, value arguments and result count. */
 export const decodeStart = (
   reader: WasmComponentReader,
   types: TypeDecodeContext,
@@ -167,7 +163,6 @@ export const decodeStart = (
   };
 };
 
-/** One component export, which also defines an index in its sort. */
 export const decodeExport = (
   reader: WasmComponentReader,
   types: TypeDecodeContext,

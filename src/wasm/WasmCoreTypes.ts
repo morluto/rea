@@ -24,7 +24,6 @@ const ABSTRACT_HEAP_TYPES = new Map<number, string>([
   [0x73, "nofunc"],
   [0x74, "noexn"],
 ]);
-/** Single-byte reference shorthands, e.g. `0x70` is `funcref`. */
 const REFERENCE_SHORTHANDS = new Map<number, string>([
   [0x70, "funcref"],
   [0x6f, "externref"],
@@ -57,7 +56,6 @@ const decodeCoreHeapType = (reader: WasmComponentReader): string => {
   return name;
 };
 
-/** Core value or reference type in WebAssembly text-format spelling. */
 export const decodeCoreValType = (reader: WasmComponentReader): string => {
   const at = reader.offset;
   const opcode = reader.byte("core value type");
@@ -97,7 +95,6 @@ const decodeLimits = (reader: WasmComponentReader) => {
   };
 };
 
-/** `core:externtype` as used by core imports and module-type declarations. */
 export const decodeCoreExternType = (
   reader: WasmComponentReader,
 ): CoreExternType => {
@@ -135,7 +132,6 @@ export const decodeCoreExternType = (
   }
 };
 
-/** `core:type` with core function and module types; GC types are not decoded. */
 export const decodeCoreType = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,

@@ -1,4 +1,3 @@
-import { ParseFailureError } from "../domain/parseFailure.js";
 import {
   parseMachoLayout,
   type MachoLayout,
@@ -8,15 +7,14 @@ import {
   type AdmittedMachoSlice,
   type MachoSliceSelectionRefusal,
 } from "../domain/apple/machoSliceSelection.js";
+import { readFailureError } from "../resources/index.js";
 
-/** A refused admitted selection, thrown so a test can assert its kind. */
 export class MachoSliceRefused extends Error {
   constructor(readonly refusal: MachoSliceSelectionRefusal) {
     super(refusal.message);
   }
 }
 
-/** Select the admitted image, then parse its layout, as the metadata readers do. */
 export const layoutFor = (
   bytes: Buffer,
   architecture: string,
@@ -28,7 +26,7 @@ export const layoutFor = (
     slice,
   });
   if (selected.ok) return parseMachoLayout(bytes, selected.value);
-  if (selected.error.kind === "format")
-    throw new ParseFailureError(selected.error.failure);
+  if (selected.error.kind === "target")
+    throw readFailureError(selected.error.failure);
   throw new MachoSliceRefused(selected.error);
 };

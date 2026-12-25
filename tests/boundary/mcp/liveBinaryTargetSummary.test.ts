@@ -19,6 +19,13 @@ const elf = {
   type: 2,
   flags: 0,
 };
+const dsymCompanion = {
+  sourcePath: "/fixture/target.dSYM",
+  memberPath: "/fixture/target.dSYM/Contents/Resources/DWARF/target",
+  memberSha256: "b".repeat(64),
+  memberSizeBytes: 56,
+  uuid: "11111111-2222-3333-4444-555555555555",
+};
 const targets: readonly BinaryTarget[] = [
   ...(["mach-o", "elf", "dos-mz", "dos-com"] as const).map((format) => ({
     ...executable,
@@ -26,6 +33,13 @@ const targets: readonly BinaryTarget[] = [
     architecture: "x86" as const,
     availableArchitectures: ["x86" as const],
   })),
+  {
+    ...executable,
+    format: "mach-o",
+    architecture: "arm64",
+    availableArchitectures: ["arm64"],
+    debugCompanion: dsymCompanion,
+  },
   {
     ...executable,
     format: "elf",
@@ -58,6 +72,7 @@ const targets: readonly BinaryTarget[] = [
     format: "elf",
     architecture: "xtensa",
     availableArchitectures: ["xtensa"],
+    xtensa: elf,
   },
   {
     ...executable,
@@ -74,13 +89,21 @@ const targets: readonly BinaryTarget[] = [
   },
   {
     ...executable,
+    format: "mach-o-universal",
+    architecture: "arm64",
+    availableArchitectures: ["arm64"],
+    universalSlice: { offset: 32, size: 32 },
+    debugCompanion: dsymCompanion,
+  },
+  {
+    ...executable,
     format: "pe",
     architecture: "x86_64",
     availableArchitectures: ["x86_64"],
     managed: false,
     executableRole: "application",
   },
-  ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k"] as const).map(
+  ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k", "8051"] as const).map(
     (architecture) => ({
       ...executable,
       format: "raw-binary" as const,
@@ -153,6 +176,48 @@ const impossible = [
     entry_point: "0x80001c4",
     architecture_variant: "cortex-m",
   },
+  {
+    kind: "executable",
+    format: "mach-o",
+    architecture: "arm64",
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: "not-a-uuid",
+      member_sha256: dsymCompanion.memberSha256,
+    },
+  },
+  {
+    kind: "executable",
+    format: "mach-o-universal",
+    architecture: "arm64",
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: dsymCompanion.uuid,
+    },
+  },
+];
+
+const nonMachOWithCompanion = [
+  {
+    kind: "executable",
+    format: "elf",
+    architecture: "x86_64",
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: dsymCompanion.uuid,
+      member_sha256: dsymCompanion.memberSha256,
+    },
+  },
+  {
+    kind: "database",
+    format: "analysis-database",
+    architecture: null,
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: dsymCompanion.uuid,
+      member_sha256: dsymCompanion.memberSha256,
+    },
+  },
 ];
 
 it.each(["draft-2020-12", "draft-07"] as const)(
@@ -213,6 +278,17 @@ it.each(["draft-2020-12", "draft-07"] as const)(
           : target.format === "gamecube-dol"
             ? { entry_point: target.entryPoint }
             : {}),
+        ...((target.format === "mach-o" ||
+          target.format === "mach-o-universal") &&
+        target.debugCompanion !== undefined
+          ? {
+              debug_companion: {
+                source_path: target.debugCompanion.sourcePath,
+                uuid: target.debugCompanion.uuid,
+                member_sha256: target.debugCompanion.memberSha256,
+              },
+            }
+          : {}),
       });
       expect(
         sessionOutputSchemas.open_binary.safeParse({ result: summary }).success,
@@ -225,6 +301,14 @@ it.each(["draft-2020-12", "draft-07"] as const)(
         sessionOutputSchemas.open_binary.safeParse({ result }).success,
       ).toBe(false);
       expect(validate({ result }).valid).toBe(false);
+    }
+    for (const classification of nonMachOWithCompanion) {
+      const result = { ...identity, ...classification };
+      expect(validate({ result }).valid).toBe(false);
+      const parsed = sessionOutputSchemas.open_binary.safeParse({ result });
+      expect(parsed.success).toBe(true);
+      if (parsed.success)
+        expect(parsed.data.result).not.toHaveProperty("debug_companion");
     }
   },
 );

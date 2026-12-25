@@ -16,15 +16,12 @@ import {
   type SignatureTypeName,
 } from "../domain/managed/managedMemberInspectorCore.js";
 import { signature } from "../../tests/fixtures/managedSignature.js";
-import {
-  metadataRowOffset,
-  readManagedMetadataLayout,
-} from "../domain/managed/managedMetadataLayout.js";
+import { metadataRowOffset } from "../domain/managed/managedMetadataLayout.js";
 import {
   buildManagedPeFixture,
   managedPeFixtureTarget,
 } from "./ManagedPe.fixture.js";
-import { readManagedPeLayout } from "../domain/managed/managedPeReader.js";
+import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 import { compareManagedMembers } from "../domain/managed/managedMemberComparison.js";
 import { managedMemberInspectionSchema } from "../domain/managed/managedArtifact.js";
 import { managedSignatureTypeNames } from "../domain/managed/managedSignatureTypeNames.js";
@@ -32,7 +29,6 @@ import { metadataCodedIndexCoordinate } from "../domain/managed/managedMetadataH
 import { managedTypeReferences } from "../domain/managed/managedTypeReferences.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
 
-// A top-level type's name digest, as ManagedSignatureTypeNames forms it.
 const nameDigest = (name: string): Buffer => {
   const dot = name.lastIndexOf(".");
   return createHash("sha256")
@@ -41,16 +37,6 @@ const nameDigest = (name: string): Buffer => {
     .update(Buffer.from([0]))
     .update(name.slice(dot + 1))
     .digest();
-};
-
-const metadataLayout = (bytes: Buffer) => {
-  const pe = readManagedPeLayout(bytes);
-  if (pe.cli === null) throw new Error("Fixture has no CLI metadata");
-  return readManagedMetadataLayout(
-    bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
-    pe.cli.metadata.size,
-  );
 };
 
 const named =
@@ -63,7 +49,7 @@ const named =
 it.each([0, 0x25, 0x07])(
   "recovers method generic arity without admitting type coordinate %i",
   (value) => {
-    const layout = metadataLayout(buildManagedPeFixture());
+    const layout = readManagedFixtureMetadataLayout(buildManagedPeFixture());
     expect(
       methodGenericArity(layout, Buffer.from([0x10, 0x01, 0, 0x12, value])),
     ).toBe(1);
@@ -72,7 +58,6 @@ it.each([0, 0x25, 0x07])(
 
 describe("resolved member signature digests", () => {
   it("names modifier, class, and generic type operands instead of their rows", () => {
-    // modreq(M) G<P> on the left and the same types at other rows on the right.
     const left = signature(
       Buffer.from([0x06, 0x1f, 0x05, 0x15, 0x12, 0x09, 0x01, 0x11, 0x0d]),
       undefined,
@@ -103,10 +88,6 @@ describe("resolved member signature digests", () => {
   });
 
   it("leaves a blob forged from a resolved preimage undecoded", () => {
-    // The resolved preimage of class "A": 0xff, then the name digest. 0xff
-    // never starts a compressed coded index, so the forged blob does not
-    // decode and has only a raw digest, equal to the resolved one; comparison
-    // tags the two kinds apart.
     const forged = signature(
       Buffer.concat([Buffer.from([0x06, 0x12, 0xff]), nameDigest("A")]),
     );
@@ -136,7 +117,7 @@ describe("resolved member signature digests", () => {
 describe("metadata type-name digest ownership", () => {
   it("shares declaration and operand identity while preserving invalid TypeDef diagnostics", () => {
     const bytes = buildManagedPeFixture();
-    const layout = metadataLayout(bytes);
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const issues: ManagedParseIssue[] = [];
     const names = managedSignatureTypeNames(
       layout,
@@ -173,7 +154,7 @@ describe("metadata type-name digest ownership", () => {
     const bytes = buildManagedPeFixture({
       typeReferences: [{ namespace: "System", name: "Uri" }],
     });
-    const layout = metadataLayout(bytes);
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const budget = new ManagedDecodeBudget();
     attachManagedDecodeBudget(layout, budget);
     const typeNames = managedSignatureTypeNames(
@@ -210,7 +191,7 @@ describe("metadata type-name digest ownership", () => {
         ...(index + 1 === rows ? {} : { enclosingRow: index + 3 }),
       })),
     });
-    const layout = metadataLayout(bytes);
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const first =
       metadataRowOffset(layout, 1, 2) +
       layout.codedIndexSize("ResolutionScope");
@@ -304,8 +285,7 @@ describe("type operand names", () => {
       fieldSignature: Buffer.from([0x06, 0x12, uri]),
       methodSignature: Buffer.from([0x00, 0x00, 0x12, uri]),
     });
-    const layout = metadataLayout(bytes);
-    // An out-of-range name index makes TypeRef row 2 unreadable.
+    const layout = readManagedFixtureMetadataLayout(bytes);
     bytes.writeUInt16LE(
       0xffff,
       metadataRowOffset(layout, 1, 2) +
@@ -723,8 +703,6 @@ describe("signature display property regressions", () => {
 });
 
 describe("comparison of edges to a TypeSpec-owned member", () => {
-  // call MemberRef(0x0a000001), whose parent is TypeSpec 0x1b000001; a
-  // non-generic TypeSpec has no nominal name, so the edge target has no identity.
   const body = (token: number) =>
     Buffer.concat([
       Buffer.from([(6 << 2) | 2, 0x28]),

@@ -1,27 +1,18 @@
-/** Parsed documentation facts; callers never reinterpret Markdown boundaries. */
 export interface GuideSection {
   readonly guide: string;
   readonly heading: string;
-  /** The complete section, including every subsection. */
   readonly content: string;
-  /** Heading and body before the first subsection, where terms co-occur. */
   readonly ownContent: string;
   readonly ordinal: number;
-  /** Enclosing section of the same guide; top-level headings have none. */
   readonly parent: GuideSection | undefined;
 }
 
-// The shipped bundle has tens of headings. These ceilings bound object count
-// and UTF-16 text retained by a complete index before allocating section text.
-// Own text needs no ceiling of its own: each code unit has exactly one owner.
 const MAX_SECTIONS = 4096;
-// ATX has at most six enclosing levels over the admitted 4 MiB bundle.
 const MAX_EXPANDED_CHARACTERS = 6 * 4_194_304;
 
 const blank = (value: string | undefined): boolean =>
   value === " " || value === "\t";
 
-/** ATX closing hashes and ASCII whitespace, scanned once from each end. */
 const headingTitle = (raw: string): string => {
   let start = 0;
   let end = raw.length;
@@ -51,7 +42,6 @@ const atxHeading = (
   const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/u.exec(line);
   if (match?.[1] === undefined) return undefined;
   const raw = match[2] ?? "";
-  // Closing hashes need whitespace; literal C# and escaped hashes survive.
   const title = headingTitle(raw);
   return { level: match[1].length, title };
 };
@@ -106,10 +96,6 @@ const readHeadings = (
   return headings;
 };
 
-/**
- * Bound the whole bundle before materializing an expanded section index.
- * Sections are returned in document order, so subsections follow their parent.
- */
 export const parseGuidanceSections = (
   files: ReadonlyMap<string, string>,
 ): readonly GuideSection[] | undefined => {
@@ -129,24 +115,18 @@ export const parseGuidanceSections = (
   }
   const sections: GuideSection[] = [];
   for (const { guide, content, headings } of documents) {
-    const guideSections: GuideSection[] = [];
-    for (const [ordinal, heading] of headings.entries()) {
-      // The next heading of any level ends this section's own text: it is
-      // either the first subsection or the end of the whole section.
-      const ownEnd = headings[ordinal + 1]?.start ?? heading.end;
-      const section = {
+    const guideStart = sections.length;
+    for (const { end, ordinal, parent, start, title } of headings) {
+      const ownEnd = headings[ordinal + 1]?.start ?? end;
+      sections.push({
         guide,
         ordinal,
-        heading: heading.title,
-        content: content.slice(heading.start, heading.end).trim(),
-        ownContent: content.slice(heading.start, ownEnd).trim(),
+        heading: title,
+        content: content.slice(start, end).trim(),
+        ownContent: content.slice(start, ownEnd).trim(),
         parent:
-          heading.parent === undefined
-            ? undefined
-            : guideSections[heading.parent],
-      };
-      guideSections.push(section);
-      sections.push(section);
+          parent === undefined ? undefined : sections[guideStart + parent],
+      });
     }
   }
   return sections;

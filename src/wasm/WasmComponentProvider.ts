@@ -2,7 +2,7 @@ import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  projectArtifactCloseFailure,
+  closeArtifactScope,
   projectStableArtifactFailure,
   readStableArtifact,
   type ArtifactReaderFailure,
@@ -39,17 +39,14 @@ import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailu
 import { decodeWasmComponent } from "./WasmComponentDecoder.js";
 import { WASM_COMPONENT_PROVIDER_IDENTITY } from "./WasmComponentProviderIdentity.js";
 import {
-  componentLimit,
   CORE_MODULE_FIELD,
   isWasmComponentFormatFailure,
-  MAX_INLINE_RESULT_BYTES,
   WASM_COMPONENT_FORMAT,
 } from "./WasmComponentReader.js";
 
 const OPERATION = "inspect_wasm_component";
 const INPUT_BYTES = 8 * 1024 * 1024;
 
-/** The decoder's own allowances; the input and report bounds have no control yet. */
 const limitConstraint = (
   failure: ParseFailureError<"limit">,
   path: string,
@@ -65,11 +62,11 @@ const limitConstraint = (
           { limit: maximum, unit: "entries" },
         ),
       })
-    : parseLimitConstraint(OPERATION, "transport", failure, {
+    : parseLimitConstraint(OPERATION, "memory", failure, {
         path,
-        legacyMaximumKey: "maximum_output_bytes",
+        legacyMaximumKey: "maximum_relationship_bytes",
         ...fixedAllowanceOptions(
-          "The inline component report allowance",
+          "The derived component relationship allowance",
           "report",
           { limit: maximum, unit: "bytes" },
         ),
@@ -90,10 +87,6 @@ const fileSizeConstraint = (
     { cause: failure },
   );
 
-/**
- * Classify one failed inspection, keeping the completed file identity and any
- * unresolved read cleanup on the reported failure.
- */
 const failureFor = (
   cause: unknown,
   path: string,
@@ -109,9 +102,6 @@ const failureFor = (
       path,
       description: "WebAssembly component",
       recognise: (failure) => {
-        // The decoder throws the signal's own reason. Only that exact value is
-        // cancellation; a read failure that merely coincides with a later
-        // abort keeps its own classification.
         if (isAborted(signal) && failure === signal.reason)
           return cancelledBy(OPERATION, signal);
         if (isParseLimit(failure, WASM_COMPONENT_FORMAT))
@@ -158,7 +148,6 @@ const failureFor = (
   );
 };
 
-/** Byte identity of a stable read that completed before a later failure. */
 interface CompletedIdentity {
   readonly sha256: string;
   readonly bytes: number;
@@ -171,22 +160,12 @@ const LIMITATIONS = [
   "Value-section payloads are retained by type and byte range only.",
 ];
 
-/** Read one selected component in process, without subprocesses, temporary files or execution. */
 export class WasmComponentProvider implements WasmComponentPort {
   readonly identity = WASM_COMPONENT_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  /** Retry release of read handles whose cleanup failed. */
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        WASM_COMPONENT_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactScope(this.#resources, this.identity, OPERATION);
   }
 
   async inspect(
@@ -256,11 +235,6 @@ export class WasmComponentProvider implements WasmComponentPort {
           : []),
       ],
     };
-    if (
-      Buffer.byteLength(JSON.stringify(report), "utf8") >
-      MAX_INLINE_RESULT_BYTES
-    )
-      throw componentLimit("output-bytes", MAX_INLINE_RESULT_BYTES);
     const parsed = wasmComponentSchema.safeParse(report);
     if (!parsed.success)
       throw new AnalysisOutputError(

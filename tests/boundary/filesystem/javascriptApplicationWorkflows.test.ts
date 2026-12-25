@@ -3,15 +3,15 @@ import {
   fileSubjectDisplay,
 } from "../../fixtures/evidenceSubject.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { compareApplicationVersionsRequestSchema } from "../../../src/contracts/javascript/applicationWorkflowInputContracts.js";
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 import {
   compareApplicationVersionsEvidence,
   traceApplicationFeatureEvidence,
@@ -52,16 +52,6 @@ import { projectManagedApplicationGraphEvidence } from "../../../src/application
 import { MANAGED_APPLICATION_GRAPH_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { managedApplicationGraphResultSchema } from "../../../src/domain/managed/managedApplicationGraph.js";
-
-const temporary: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    temporary
-      .splice(0)
-      .map(async (path) => rm(path, { recursive: true, force: true })),
-  );
-});
 
 describe("JavaScript application workflows", () => {
   it("preserves source-owned requested native members across trace directions", () => {
@@ -271,7 +261,6 @@ describe("historical native comparison projections", () => {
     const root = await createTestTempDirectory(
       "rea-historical-native-members-",
     );
-    temporary.push(root);
     await writeFile(join(root, "package.json"), '{"type":"commonjs"}');
     await writeFile(
       join(root, "main.js"),
@@ -362,7 +351,6 @@ describe("historical native comparison projections", () => {
 describe("complete comparison projections", () => {
   it("matches rechunked modules by exact source and minified modules by structural fingerprint", async () => {
     const root = await createTestTempDirectory("rea-application-versions-");
-    temporary.push(root);
     const fixtures = await writeVersionedJavaScriptApplicationFixtures(root);
     const [left, right] = await Promise.all([
       analyzeFixture(fixtures.left),
@@ -425,7 +413,6 @@ describe("complete comparison projections", () => {
 
   it("pairs source-map originals without promoting the match to exact", async () => {
     const root = await createTestTempDirectory("rea-source-map-versions-");
-    temporary.push(root);
     const fixtures = await writeVersionedJavaScriptApplicationFixtures(root);
     const [left, right] = await Promise.all([
       analyzeFixture(fixtures.left),
@@ -495,7 +482,7 @@ describe("complete comparison projections", () => {
 
 describe("Application graph Evidence envelopes", () => {
   it.each(["runtime reconciliation", "managed application graph"] as const)(
-    "rejects %s result links outside the authenticated Evidence envelope",
+    "reports the first missing %s result link in result order",
     (sourceKind) => {
       const sourceResult =
         sourceKind === "runtime reconciliation"
@@ -517,16 +504,15 @@ describe("Application graph Evidence envelopes", () => {
             )
           : managedApplicationGraphResultSchema.parse(source.normalized_result);
       const extraLink = `ev_${"f".repeat(64)}`;
-      const malformed = createEvidence(
-        evidenceSubjectInput(source.subject),
-        source.provider,
-        {
+      const laterLink = `ev_${"0".repeat(64)}`;
+      const withResultLinks = (evidenceLinks: readonly string[]) =>
+        createEvidence(evidenceSubjectInput(source.subject), source.provider, {
           predicateType: source.predicate_type,
           operation: source.operation,
           parameters: source.parameters,
           result: {
             ...result,
-            evidence_links: [...result.evidence_links, extraLink],
+            evidence_links: [...evidenceLinks],
           },
           rawResult: source.raw_result,
           confidence: source.confidence,
@@ -535,8 +521,7 @@ describe("Application graph Evidence envelopes", () => {
           limitations: source.limitations,
           locations: source.locations,
           evidenceLinks: source.evidence_links,
-        },
-      );
+        });
       const workflowInput = {
         application: source,
         seed: { kind: "route" as const, value: "/not-present" },
@@ -544,9 +529,15 @@ describe("Application graph Evidence envelopes", () => {
       };
 
       expect(traceApplicationFeatureEvidence(workflowInput).ok).toBe(true);
+      const reordered = traceApplicationFeatureEvidence({
+        ...workflowInput,
+        application: withResultLinks(result.evidence_links.toReversed()),
+      });
+      expect(reordered.ok).toBe(true);
+
       const rejected = traceApplicationFeatureEvidence({
         ...workflowInput,
-        application: malformed,
+        application: withResultLinks([extraLink, laterLink, extraLink]),
       });
 
       expect(rejected).toMatchObject({
@@ -570,7 +561,6 @@ describe("JavaScript application workflow error diagnostics", () => {
     const root = await createTestTempDirectory(
       "rea-application-workflow-diagnostics-",
     );
-    temporary.push(root);
     const evidence = await analyzeFixture(root);
     const subject = evidence.subject;
     if (subject.identity.kind !== "file")
@@ -603,7 +593,6 @@ describe("JavaScript application workflow error diagnostics", () => {
     const root = await createTestTempDirectory(
       "rea-application-workflow-schema-diagnostics-",
     );
-    temporary.push(root);
     const evidence = await analyzeFixture(root);
     const subject = evidence.subject;
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -663,7 +652,6 @@ describe("JavaScript application workflow error diagnostics", () => {
     const root = await createTestTempDirectory(
       "rea-runtime-workflow-diagnostics-",
     );
-    temporary.push(root);
     const evidence = await analyzeFixture(root);
 
     const result = reconcileJavaScriptRuntimeEvidence({
@@ -728,8 +716,6 @@ describe("JavaScript runtime reconciliation local paths", () => {
       const inspection = electronPageInspectionSchema.parse(
         original.normalized_result,
       );
-      // Keep target and script coordinates consistent so an unrelated target
-      // cannot activate the static layer after its script mapping was rejected.
       const runtime = createEvidence(
         evidenceSubjectInput(original.subject),
         original.provider,
@@ -860,14 +846,6 @@ describe("JavaScript runtime reconciliation local paths", () => {
     ).toBe(false);
   });
 });
-
-const analyzeFixture = async (root: string) => {
-  const result = await analyzeJavaScriptApplication({
-    input_path: root,
-  });
-  if (!result.ok) throw result.error;
-  return result.value;
-};
 
 const expectComparisonItemAlgebra = (
   result: ApplicationVersionComparisonResult,

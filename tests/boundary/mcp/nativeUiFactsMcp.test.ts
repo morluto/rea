@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
@@ -8,13 +7,12 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import * as runtimes from "../../../src/native/NativeUiHelperRuntime.js";
-import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
+import { NativeUiProvider } from "../../../src/native/NativeUiProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const scope = {
   pid: 123,
@@ -48,15 +46,12 @@ const connectNativeUi = async () => {
         resources: () => [],
       };
     });
-  const session = createTestBinarySession(
-    new NativeMacOSProvider({}, new NativeFixtureRunner(), "darwin"),
-  );
+  const session = createTestBinarySession(new NativeUiProvider({}, "darwin"));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-ui-facts", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "native-ui-facts",
+    version: "1",
+  });
   onTestFinished(async () => {
     factory.mockRestore();
     try {
@@ -66,8 +61,6 @@ const connectNativeUi = async () => {
       await session.close();
     }
   });
-  await server.connect(st);
-  await client.connect(ct);
   expect(
     (await client.callTool({ name: "open_binary", arguments: { path } }))
       .isError,
@@ -160,9 +153,8 @@ it("preserves scalar accessibility values in passive and scenario Evidence", asy
     arguments: { ...scope, steps: [{ kind: "wait", milliseconds: 0 }] },
   });
   expect(scenario.isError).not.toBe(true);
-  expect(
-    parseEvidence(scenario.structuredContent).normalized_result,
-  ).toMatchObject({
+  const parent = parseEvidence(scenario.structuredContent);
+  expect(parent.normalized_result).toMatchObject({
     initial: { nodes: [{ value: 0.25 }, { value: false }] },
     steps: [
       {
@@ -172,6 +164,24 @@ it("preserves scalar accessibility values in passive and scenario Evidence", asy
       },
     ],
   });
+  const page = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: { kind: "native-ui-scenario" },
+    },
+  });
+  expect(page.isError).not.toBe(true);
+  expect(parseEvidence(page.structuredContent).normalized_result).toMatchObject(
+    {
+      parent_evidence_id: parent.evidence_id,
+      screenshot_requested: false,
+      accessibility_requested: true,
+      items: [
+        { action: "wait", outcome: "completed", after: { node_count: 2 } },
+      ],
+    },
+  );
 });
 
 it("keeps native UI availability after initial selection errors and preserves later failures", async () => {

@@ -8,6 +8,7 @@ import { ProtobufSchema } from "./ProtobufSchema.js";
 import {
   protobufBomDescriptor,
   protobufCaptureDescriptor,
+  protobufFrame,
 } from "../../../../tests/fixtures/protobufCapture.js";
 
 const same = (value: string) => value;
@@ -99,8 +100,6 @@ it("restores SDK encoding after a descriptor string fails UTF-8 decoding", async
       ],
     }),
   );
-  // A string option has no registry-name constraints that could hide a lossy
-  // SDK decode. Corrupt its first byte without changing any wire extents.
   bytes[Buffer.from(bytes).indexOf("unique-invalid-text")] = 0xff;
   expect(
     await ProtobufSchema.read(bytes, "M", new ProtobufBudget(), same),
@@ -114,12 +113,6 @@ const source = {
   pointer: "/response/content/text",
   content_type: "application/grpc-web+proto",
   body_sha256: "a".repeat(64),
-};
-const frame = (bytes: Buffer, flag = 0) => {
-  const header = Buffer.alloc(5);
-  header[0] = flag;
-  header.writeUInt32BE(bytes.length, 1);
-  return Buffer.concat([header, bytes]);
 };
 
 it("rejects overflowing uint64 values without masking and preserves the maximum value", async () => {
@@ -266,8 +259,8 @@ it("bounds qualified descriptor-name expansion before creating the SDK registry"
 
 it("distinguishes native gRPC flags from web trailers and retains partial messages", async () => {
   const body = Buffer.concat([
-    frame(Buffer.from("0801", "hex")),
-    frame(Buffer.from("grpc-status: 0\r\ngrpc-message: ok\r\n"), 128),
+    protobufFrame(Buffer.from("0801", "hex")),
+    protobufFrame(Buffer.from("grpc-status: 0\r\ngrpc-message: ok\r\n"), 128),
   ]);
   const web = await decodeProtobufBody(
     body,
@@ -288,7 +281,7 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
   expect(
     (
       await decodeProtobufBody(
-        frame(Buffer.from("0880", "hex")),
+        protobufFrame(Buffer.from("0880", "hex")),
         "grpc",
         source,
         same,
@@ -299,7 +292,7 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
   expect(
     (
       await decodeProtobufBody(
-        frame(Buffer.from("0801", "hex"), 2),
+        protobufFrame(Buffer.from("0801", "hex"), 2),
         "grpc-web",
         source,
         same,
@@ -310,8 +303,8 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
 });
 
 it("decodes independently padded base64 chunks with explicit coordinates and rejects noncanonical text", async () => {
-  const first = frame(Buffer.from("0801", "hex"));
-  const second = frame(Buffer.from("0802", "hex"));
+  const first = protobufFrame(Buffer.from("0801", "hex"));
+  const second = protobufFrame(Buffer.from("0802", "hex"));
   const body = Buffer.from(
     first.toString("base64") + second.toString("base64"),
   );
@@ -355,7 +348,7 @@ it("decodes independently padded base64 chunks with explicit coordinates and rej
 
 it("keeps compressed payloads explicitly unknown and rejects frames beyond the body", async () => {
   const compressed = await decodeProtobufBody(
-    frame(Buffer.from("0801", "hex"), 1),
+    protobufFrame(Buffer.from("0801", "hex"), 1),
     "grpc",
     source,
     same,
@@ -572,7 +565,6 @@ it("yields and preserves the cancellation reason inside one large packed interpr
     budget,
     same,
   );
-  // Field 2, length 100000, followed by 100000 independently expected uint32 ones.
   const bytes = Buffer.concat([
     Buffer.from([18, 160, 141, 6]),
     Buffer.alloc(100000, 1),
@@ -594,7 +586,6 @@ it("yields and preserves the cancellation reason inside one large packed interpr
 });
 
 it("rejects malformed descriptor wire even when the SDK would skip the unknown field", async () => {
-  // File t.proto defines empty M, then unknown field 99 carries an overflowing uint64.
   const bytes = Buffer.from(
     "0a1a0a07742e70726f746f22030a014d980680808080808080808002",
     "hex",

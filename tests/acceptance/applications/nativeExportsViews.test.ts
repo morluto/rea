@@ -14,6 +14,7 @@ import {
 } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
 const exportsContract = toolContract("inspect_native_exports");
 const viewContract = toolContract("inspect_analysis_view");
@@ -111,13 +112,7 @@ cliTest.for(["pe", "elf"] as const)(
       coverage: { examined: 1, total: 2, next_offset: null, exhausted: true },
     });
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);

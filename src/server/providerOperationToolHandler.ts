@@ -9,7 +9,6 @@ import { executeWithNativeSymbolSelection } from "../application/NativeSymbolSel
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import {
-  RETAINED_SUMMARY_VIEW_TOOL,
   retainedSummaryDelivery,
   withoutDeliveryDetail,
 } from "./retainedSummaryDelivery.js";
@@ -18,7 +17,8 @@ import type {
   AnalysisOperationPort,
 } from "../ports/AnalysisProvider.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
-import { declaresSizeAwareDetail } from "../contracts/analysisDetail.js";
+import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
+import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { ok } from "../domain/result.js";
 import type { RecoveryAdmission } from "../application/investigation/InvestigationRetention.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -32,15 +32,8 @@ import { createOperationProgress } from "./operationProgress.js";
 
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 
-/** A provider operation a tool contract names. */
 export type ProviderOperation = Exclude<AnalysisOperation, "health">;
 
-/**
- * How one family's provider operations run: the target their observations
- * are about when the provider names none, the recovery admission a completed
- * analysis passes, and the family's own routing of the admitted analysis and
- * of execution parameters.
- */
 export interface ProviderOperationOptions {
   readonly activeTarget: (() => BinaryTarget | undefined) | undefined;
   readonly admitRecovery?: RecoveryAdmission | undefined;
@@ -55,7 +48,6 @@ export interface ProviderOperationOptions {
     | undefined;
 }
 
-/** The shared logging, recording and admission a provider operation runs under. */
 export interface ProviderOperationDependencies {
   readonly logger: Logger;
   readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
@@ -63,14 +55,6 @@ export interface ProviderOperationDependencies {
   readonly withAdmittedAnalysis: WithAdmittedAnalysis;
 }
 
-/**
- * Run one provider operation on the analysis admission grants and deliver its
- * observation as atomic Evidence: the session's reusable record when it
- * already holds the same observation, else a new record admitted against the
- * completed analysis. A `detail: "summary"` request is refused before analysis
- * when nothing retains the complete Evidence, and never reaches the provider
- * of a contract that declares a retained summary.
- */
 export const createProviderOperationToolHandler =
   (
     server: EvidenceMcpServer,
@@ -82,11 +66,7 @@ export const createProviderOperationToolHandler =
     const delivery =
       contract.retainedSummary === undefined
         ? undefined
-        : retainedSummaryDelivery(
-            contract.name,
-            dependencies,
-            declaresSizeAwareDetail(contract.inputSchema),
-          );
+        : retainedSummaryDelivery(contract.name, dependencies);
     return async (
       input: unknown,
       context: ServerContext,
@@ -111,7 +91,7 @@ export const createProviderOperationToolHandler =
             mcpProgressReporter(context),
             contract.name,
           );
-          await progress.start();
+          await progress.start(context.mcpReq.signal);
           const providerParameters =
             contract.retainedSummary === undefined
               ? parameters
@@ -122,6 +102,7 @@ export const createProviderOperationToolHandler =
           const executionOptions = {
             signal: context.mcpReq.signal,
             progress,
+            snapshotContext: "session-target" as const,
             isOperationAdvertised: (advertised: AnalysisOperation) =>
               server.advertisesTool(advertised),
           };
@@ -135,13 +116,29 @@ export const createProviderOperationToolHandler =
                 executionParameters,
                 (parameters) =>
                   analysis.execute(operation, parameters, executionOptions),
-                { signal: context.mcpReq.signal },
+                {
+                  signal: context.mcpReq.signal,
+                  snapshotContext: executionOptions.snapshotContext,
+                },
               ),
           );
-          if (!execution.ok)
+          if (!execution.ok) {
+            const primary = primaryAnalysisError(execution.error);
+            const retainPartialInventory =
+              operation === "inspect_artifact" &&
+              primary instanceof ArtifactOperationError &&
+              primary.readerLimit?.parameter ===
+                "artifact_limits.android_super_image.record_count";
             return progress.complete(
-              server.delivery.toCallToolResult(execution, contract),
+              await (retainPartialInventory
+                ? server.delivery.toPartialErrorToolResult(
+                    execution.error,
+                    contract.returnsTargetContent,
+                    dependencies.recordEvidence,
+                  )
+                : server.delivery.toCallToolResult(execution, contract)),
             );
+          }
           const sourceEvidence = execution.value.sourceEvidence ?? [];
           const sourceRecorded = recordEvidenceSources(
             dependencies.recordEvidence,
@@ -149,7 +146,7 @@ export const createProviderOperationToolHandler =
           );
           if (!sourceRecorded.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(sourceRecorded, contract),
+              await server.delivery.toCallToolResult(sourceRecorded, contract),
             );
           const evidenceParameters =
             contract.retainedSummary?.evidenceParameters === "omit-detail"
@@ -167,24 +164,30 @@ export const createProviderOperationToolHandler =
           );
           if (!evidence.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(evidence, contract),
+              await server.delivery.toCallToolResult(evidence, contract),
             );
           const projected =
-            delivery?.projectEvidence(
+            (await delivery?.projectEvidence(
               resolved,
               evidence.value,
-              server.advertisesTool(RETAINED_SUMMARY_VIEW_TOOL),
-            ) ?? ok(evidence.value);
+              context.mcpReq.signal,
+            )) ?? ok(evidence.value);
           if (!projected.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(projected, contract),
+              await server.delivery.toPartialErrorToolResult(
+                projected.error,
+                contract.returnsTargetContent,
+                dependencies.recordEvidence,
+              ),
             );
           const recorded = dependencies.recordEvidence?.(projected.value);
           return progress.complete(
-            server.delivery.toEvidenceToolResult(
+            await server.delivery.toSummarizableEvidenceToolResult(
               projected.value,
               contract,
               recorded,
+              undefined,
+              dependencies.recordEvidence,
             ),
           );
         },

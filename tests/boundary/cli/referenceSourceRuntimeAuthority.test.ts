@@ -4,9 +4,9 @@ import { dirname, join } from "node:path";
 
 import { expect } from "vitest";
 
-import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
 
 const writeSources = async (root: string, sources: Record<string, string>) => {
   await Promise.all(
@@ -21,16 +21,7 @@ const importGraph = async (cli: TestCli, root: string) => {
   const config = await createTestTempDirectory(
     "rea-reference-authority-config-",
   );
-  const result = await cli.run({
-    arguments: ["import-reference-source", root, "--json"],
-    environment: {
-      HOME: config,
-      XDG_CONFIG_HOME: config,
-      XDG_CACHE_HOME: config,
-    },
-  });
-  expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(0);
-  return historicalSourceGraphSchema.parse(result.json);
+  return importReferenceSourceGraph(cli, root, config);
 };
 
 cliTest(
@@ -162,7 +153,10 @@ cliTest(
     const graph = await importGraph(cli, root);
     expect(graph.parse_failures).toEqual([]);
     expect(graph.relationships).toHaveLength(6);
-    for (const from_path of ["main.cts", "cjs/main.ts"]) {
+    for (const [from_path, target] of [
+      ["main.cts", "dep.cjs"],
+      ["cjs/main.ts", "cjs/dep.cjs"],
+    ] as const) {
       expect(graph.relationships).toContainEqual({
         from_path,
         to: "node:fs",
@@ -177,13 +171,12 @@ cliTest(
         resolution: "external",
         parse_state: "parsed",
       });
-      // __filename remains outside the supported createRequire base forms.
       expect(graph.relationships).toContainEqual({
         from_path,
-        to: "./dep.cjs",
+        to: target,
         kind: "requires",
-        resolution: "unknown",
-        parse_state: "partial",
+        resolution: "internal",
+        parse_state: "parsed",
       });
     }
   },
@@ -218,5 +211,42 @@ cliTest(
     expect(graph.limitations).toContainEqual(
       expect.stringContaining("Module context is unknown"),
     );
+  },
+);
+
+cliTest(
+  "retains an unresolved dependency after a CommonJS filename alias write",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-reference-wrapper-write-");
+    const factory = 'const { createRequire } = require("node:module");';
+    const load = 'const load = createRequire(__filename); load("./dep.cjs");';
+    await writeSources(root, {
+      "control.cjs": factory + load,
+      "changed.cjs": factory + "arguments[3]='/elsewhere/entry.cjs';" + load,
+      "dep.cjs": "module.exports = 1;",
+    });
+    const graph = await importGraph(cli, root);
+    expect(graph.parse_failures).toEqual([]);
+    expect(graph.relationships).toContainEqual({
+      from_path: "control.cjs",
+      to: "dep.cjs",
+      kind: "requires",
+      resolution: "internal",
+      parse_state: "parsed",
+    });
+    expect(
+      graph.relationships.filter(
+        ({ from_path, to }) =>
+          from_path === "changed.cjs" && to.endsWith("dep.cjs"),
+      ),
+    ).toEqual([
+      {
+        from_path: "changed.cjs",
+        to: "./dep.cjs",
+        kind: "requires",
+        resolution: "unknown",
+        parse_state: "partial",
+      },
+    ]);
   },
 );

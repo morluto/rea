@@ -1,7 +1,6 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -16,7 +15,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { err, ok } from "../../../src/domain/result.js";
 import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const createContextRecoverySession = () => {
   const identity = { id: "fixture", name: "Fixture", version: "1" };
@@ -56,7 +55,7 @@ const createContextRecoverySession = () => {
             operation,
             "temporarily unavailable",
             {
-              retryable: true,
+              retry: "same_call",
               remediationAction: "Wait for the fixture to become ready.",
             },
           ),
@@ -120,18 +119,11 @@ it.each(["compact"] as const)(
         },
       },
     );
-    const client = new Client(
-      {
-        name: "context-comment-recovery",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "context-comment-recovery",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       expect(
         (
           await client.callTool({
@@ -253,11 +245,17 @@ it.each([
     await writeFile(target, Buffer.from([0xb8, 0x00, 0x4c, 0xcd, 0x21]));
     const inputFailure = new AnalysisInputError(
       rejectedOperation,
-      {
-        userMessage: "Controlled facet refusal",
-        conformsToInputContract: conforms,
-        diagnostics: { producer_fact: "retained" },
-      },
+      conforms
+        ? {
+            userMessage: "Controlled facet refusal",
+            remediationAction: "Select a controlled value.",
+            conformsToInputContract: true,
+            diagnostics: { producer_fact: "retained" },
+          }
+        : {
+            userMessage: "Controlled facet refusal",
+            diagnostics: { producer_fact: "retained" },
+          },
       [
         {
           path: [rejectedOperation === "comment" ? "address" : "document"],
@@ -302,15 +300,11 @@ it.each([
         },
       },
     );
-    const client = new Client(
-      { name: "context-input-error", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "context-input-error",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const definitions = new Map(
         (await client.listTools()).tools.map((tool) => [tool.name, tool]),
       );

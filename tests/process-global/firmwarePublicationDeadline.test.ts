@@ -12,13 +12,25 @@ import { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js"
 import { finishAnalysisCommand } from "../../src/cli/finishAnalysisCommand.js";
 import { AnalysisOutputError } from "../../src/domain/analysisErrorCore.js";
 import { FIRMWARE_LIMITS } from "../../src/firmware/FirmwareRelease.js";
-import {
-  firmwareFixture,
-  assertFirmwareCleanup,
-} from "../fixtures/firmware/provider.js";
+import { expectProviderLaunchCleanup } from "../support/process/expectProviderLaunchCleanup.js";
+import { firmwareFixture } from "../fixtures/firmware/provider.js";
 
 const test = it.skipIf(process.platform !== "linux" || process.arch !== "x64");
 afterEach(() => vi.restoreAllMocks());
+
+const isLimiterProbe = (
+  fixture: Awaited<ReturnType<typeof firmwareFixture>>,
+  supervisor: ProviderProcessSupervisor,
+): boolean => {
+  const launch = fixture.launches.find(
+    (candidate) => candidate.pid === supervisor.launch.process.pid,
+  );
+  return (
+    launch !== undefined &&
+    launch.args.length === 1 &&
+    ["--version", "--help"].includes(launch.args[0] ?? "")
+  );
+};
 
 test("preserves an already aborted caller reason without launching firmware work", async () => {
   const fixture = await firmwareFixture();
@@ -107,7 +119,7 @@ test("charges inspection workspace cleanup to its selectable analysis budget, wi
     remediation: { action: expect.stringContaining("analysis_timeout_ms") },
   });
   await fixture.close();
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 test("allows publication after the analysis phase expires", async () => {
@@ -142,7 +154,7 @@ test("allows publication after the analysis phase expires", async () => {
   );
   expect(phase.budgets).toEqual([120_000, 120_000]);
   await fixture.close();
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 test.each(["signal", "clock"] as const)(
@@ -178,7 +190,7 @@ test.each(["signal", "clock"] as const)(
       code: "ENOENT",
     });
     await fixture.close();
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -246,11 +258,9 @@ test("keeps each queued request's independent analysis and publication budgets",
       await fixture.close();
     }
   }
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
-// A selected analysis_timeout_ms governs the owned command, not the default:
-// time past the default elapses inside the command and analysis completes.
 test("uses a selected analysis deadline above the default inside an owned command", async () => {
   const fixture = await firmwareFixture();
   const advance = phaseClock();
@@ -279,16 +289,18 @@ test("uses a selected analysis deadline above the default inside an owned comman
   expect(result.value.normalized_result).toMatchObject({
     analysis_timeout_ms: 2 * DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS,
   });
-  expect(fixture.launches).toHaveLength(2);
+  expect(fixture.launches).toHaveLength(4);
   expect(
-    fixture.launches.every((launch) =>
-      launch.args.includes(
-        `--cpu=${String(FIRMWARE_LIMITS.cpuSeconds)}:${String(FIRMWARE_LIMITS.cpuSeconds)}`,
+    fixture.launches
+      .filter((launch) => launch.args.length > 1)
+      .every((launch) =>
+        launch.args.includes(
+          `--cpu=${String(FIRMWARE_LIMITS.cpuSeconds)}:${String(FIRMWARE_LIMITS.cpuSeconds)}`,
+        ),
       ),
-    ),
   ).toBe(true);
   await fixture.close();
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 test.each([false, true])(
@@ -310,7 +322,7 @@ test.each([false, true])(
         ...args
       ) {
         const closed = await wait.apply(this, args);
-        if (closed)
+        if (closed && !isLimiterProbe(fixture, this))
           analysis.abort(
             new DOMException("controlled analysis expiry", "TimeoutError"),
           );
@@ -369,7 +381,7 @@ test.each([false, true])(
       details: { timeout_ms: 1234 },
     });
     await fixture.close();
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -393,6 +405,7 @@ test.each(["analysis", "clock", "caller", "prior-failure"] as const)(
         ...args
       ) {
         const stopped = await stop.apply(this, args);
+        if (isLimiterProbe(fixture, this)) return stopped;
         if (interruption === "clock") advance(54_322);
         else if (interruption === "caller") caller.abort(reason);
         else
@@ -401,11 +414,23 @@ test.each(["analysis", "clock", "caller", "prior-failure"] as const)(
           );
         return stopped;
       });
-    if (interruption === "prior-failure")
+    if (interruption === "prior-failure") {
+      const wait = ProviderProcessSupervisor.prototype.waitForOutputClose;
+      let rejected = false;
       vi.spyOn(
         ProviderProcessSupervisor.prototype,
         "waitForOutputClose",
-      ).mockRejectedValueOnce(original);
+      ).mockImplementation(async function (
+        this: ProviderProcessSupervisor,
+        ...args
+      ) {
+        if (!rejected && !isLimiterProbe(fixture, this)) {
+          rejected = true;
+          throw original;
+        }
+        return wait.apply(this, args);
+      });
+    }
     const result = await fixture.service.execute(
       "inspect_firmware_regions",
       {
@@ -449,7 +474,7 @@ test.each(["analysis", "clock", "caller", "prior-failure"] as const)(
     await fixture.close();
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(projectAnalysisError(result.error).code).toBe(expected);
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -531,7 +556,7 @@ test.each(["none", "caller", "publication", "clock"] as const)(
       });
     }
     await fixture.close();
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -600,6 +625,6 @@ test.each([
     blocked = false;
     await fixture.close();
     expect(result.error.cleanupIncomplete).toBe(false);
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );

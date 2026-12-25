@@ -163,8 +163,6 @@ for (const index of [0, 1, 2]) {
     "unknown",
   );
 }
-// Same retained positions/directions/opcodes can describe entirely different
-// original frames when both captures dropped a frame.
 const leftSocket = structuredClone(socket);
 leftSocket.network.websocket_connections[0]!.events.shift();
 const rightSocket = structuredClone(socket);
@@ -471,9 +469,6 @@ const expectComparison = (document: unknown, scenario: Case) => {
   });
 };
 
-// The single MCP connection below exercises every semantic permutation. CLI
-// subprocesses cover the distinct adapter outcomes without repeating startup
-// for each reversed input or dropped-frame position.
 const cliCaseNames = new Set([
   "heterogeneous HTTP omission 0",
   "partial inventory retains a request absent from complete peer",

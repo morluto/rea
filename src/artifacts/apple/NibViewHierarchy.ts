@@ -1,5 +1,7 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   nibCollectionMembers,
+  nibObjectReference,
   trimTrailingNul,
   type NibArchiveDocument,
 } from "./NibArchive.js";
@@ -27,8 +29,6 @@ const childReferences = new Set([
   "UIContentView",
 ]);
 
-// These exact AppKit classes derive from NSCell, not NSView. Do not infer
-// custom class semantics from a suffix: their inheritance is not in the NIB.
 const nonViewCellClasses = new Set([
   "NSCell",
   "NSActionCell",
@@ -56,7 +56,6 @@ const isNonViewCell = (
   object !== undefined &&
   nonViewCellClasses.has(trimTrailingNul(object.class_name));
 
-/** Interpret serialized relationships once, before bounded forest materialization. */
 export const projectNibViewHierarchy = (
   objects: NibArchiveDocument["objects"],
   retainedIds: ReadonlySet<number>,
@@ -78,7 +77,6 @@ export const projectNibViewHierarchy = (
     }
     involved.add(child);
     const previous = parents.get(child);
-    // A disagreement invalidates placement; archive order is not authority.
     parents.set(
       child,
       previous === undefined || previous === parent ? parent : null,
@@ -90,9 +88,15 @@ export const projectNibViewHierarchy = (
   ) =>
     object.repeated_values?.[key] ??
     (Object.hasOwn(object.values, key) ? [object.values[key]!] : []);
+  const collectionMembersForReference = (value: JsonValue | undefined) => {
+    const reference = nibObjectReference(value);
+    return nibCollectionMembers(
+      reference === null ? undefined : byId.get(reference),
+    );
+  };
   const addReference = (value: JsonValue, parent: number) => {
     if (value === null) return;
-    const child = reference(value);
+    const child = nibObjectReference(value);
     if (child === null) invalid += 1;
     else addParent(child, parent);
   };
@@ -100,7 +104,7 @@ export const projectNibViewHierarchy = (
     if (!retainedIds.has(object.id)) continue;
     for (const value of fieldValues(object, "NSSuperview")) {
       if (value === null) continue;
-      const parent = reference(value);
+      const parent = nibObjectReference(value);
       if (parent === null) invalid += 1;
       else addParent(object.id, parent);
     }
@@ -112,10 +116,7 @@ export const projectNibViewHierarchy = (
       if (childCollections.has(key)) {
         for (const value of fieldValues(object, key)) {
           if (value === null) continue;
-          const collection = reference(value);
-          const members = nibCollectionMembers(
-            collection === null ? undefined : byId.get(collection),
-          );
+          const members = collectionMembersForReference(value);
           if (members === undefined) invalid += 1;
           else {
             involved.add(object.id);
@@ -134,7 +135,6 @@ export const projectNibViewHierarchy = (
         !(key === "NSControlView" && isNonViewCell(object)) &&
         /(?:subviews|contentview|childviewcontrollers|view)$/iu.test(key)
       ) {
-        // Preserve formerly admitted fields as raw facts without inventing semantics.
         invalid += 1;
       }
     }
@@ -155,25 +155,19 @@ export const projectNibViewHierarchy = (
     const rootValue = fieldValues(object, "NSRoot")[0];
     const keysValue = fieldValues(object, "NSObjectsKeys")[0];
     const valuesValue = fieldValues(object, "NSObjectsValues")[0];
-    const ownerReference = reference(rootValue);
+    const ownerReference = nibObjectReference(rootValue);
     const owner =
       ownerReference !== null && byId.has(ownerReference)
         ? ownerReference
         : null;
     if (rootValue !== undefined && rootValue !== null && owner === null)
       invalid += 1;
-    const keysRef = reference(keysValue);
-    const valuesRef = reference(valuesValue);
     if (keysValue === undefined && valuesValue === undefined) {
       if (rootValue !== undefined) ownerWithoutRegistry = true;
       continue;
     }
-    const keys = nibCollectionMembers(
-      keysRef === null ? undefined : byId.get(keysRef),
-    );
-    const values = nibCollectionMembers(
-      valuesRef === null ? undefined : byId.get(valuesRef),
-    );
+    const keys = collectionMembersForReference(keysValue);
+    const values = collectionMembersForReference(valuesValue);
     if (
       keys === undefined ||
       values === undefined ||
@@ -183,16 +177,14 @@ export const projectNibViewHierarchy = (
       continue;
     }
     for (let index = 0; index < keys.length; index += 1) {
-      const child = reference(keys[index]);
-      const parent = reference(values[index]);
+      const child = nibObjectReference(keys[index]);
+      const parent = nibObjectReference(values[index]);
       if (child === null || parent === null) {
         invalid += 1;
         continue;
       }
       if (!retainedIds.has(child) || isNonViewCell(byId.get(child))) continue;
       involved.add(child);
-      // The registry identifies top-level membership through the owner.
-      // Other registry associations alone do not establish view parentage.
       if (owner !== null && parent === owner) {
         if (parents.has(child)) parents.set(child, null);
       } else {
@@ -210,9 +202,7 @@ export const projectNibViewHierarchy = (
   const children = new Map<number, number[]>();
   for (const [child, parent] of parents) {
     if (parent === null || !retainedIds.has(parent)) continue;
-    const siblings = children.get(parent) ?? [];
-    siblings.push(child);
-    children.set(parent, siblings);
+    appendToMapList(children, parent, child);
   }
   if (involved.size === 0)
     return {
@@ -242,12 +232,4 @@ export const projectNibViewHierarchy = (
       pending.push({ id: child, depth: item.depth + 1, output: node.children });
   }
   return { hierarchy: roots, omitted: involved.size - visited.size + invalid };
-};
-
-const reference = (value: JsonValue | undefined): number | null => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return null;
-  return typeof value.$nib_object_ref === "number"
-    ? value.$nib_object_ref
-    : null;
 };

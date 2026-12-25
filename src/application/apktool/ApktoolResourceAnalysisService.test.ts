@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../../tests/fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../domain/apktool/apktoolResourceAnalysis.js";
 import { expect, it } from "vitest";
@@ -53,9 +54,7 @@ it.each([
 
 it("admits valid batched locales and forwards them to provider", async () => {
   const port: RequestAnalysisPort<ApktoolRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       expect(request).toEqual({
@@ -88,9 +87,7 @@ it("admits valid batched locales and forwards them to provider", async () => {
 
 it("composes observed Evidence with the caller parameters inline", async () => {
   const port: RequestAnalysisPort<ApktoolRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       expect(request).toEqual({
@@ -132,13 +129,9 @@ it("preserves cancellation before execution", async () => {
 it("preserves a cancellation that races a completed observation", async () => {
   const controller = new AbortController();
   const racingPort: RequestAnalysisPort<ApktoolRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute() {
-      // The provider may finish its work before the abort is delivered, so a
-      // successful result is not by itself proof the caller still wants it.
       controller.abort();
       return ok(execution);
     },
@@ -151,8 +144,6 @@ it("preserves a cancellation that races a completed observation", async () => {
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  // The observation the provider completed is retained on the cancellation, so
-  // a session still records the Evidence instead of losing finished work.
   const retained = parseEvidence(result.error.partialObservation);
   expect(retained.operation).toBe("decode_android_resources");
   expect(retained.provider).toEqual(identity);

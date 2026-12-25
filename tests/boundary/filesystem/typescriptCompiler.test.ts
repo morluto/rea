@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,10 +48,12 @@ it.each([
   ["linux", "x64", "tsrs"],
   ["linux", "arm64", "tsrs"],
   ["darwin", "arm64", "tsrs"],
+  ["darwin", "x64", "tsrs"],
   ["win32", "x64", "typescript"],
   ["win32", "arm64", "typescript"],
-  ["darwin", "x64", "typescript"],
   ["android", "arm64", "typescript"],
+  ["freebsd", "x64", "typescript"],
+  ["freebsd", "arm64", "typescript"],
   ["linux", "riscv64", "typescript"],
 ])(
   "selects %s/%s compiler %s from the pinned inventory",
@@ -59,6 +67,48 @@ it.each([
     ).toBe(compiler);
   },
 );
+
+it("applies the Windows application CPU limit only to the application check", async () => {
+  const root = await createTestTempDirectory("rea-typescript-resource-limit-");
+  const script = join(root, "run-typescript.mjs");
+  await copyFile(launcher, script);
+  const rust = join(root, "node_modules", "tsrs");
+  const official = join(root, "node_modules", "typescript");
+  await mkdir(rust, { recursive: true });
+  await mkdir(official, { recursive: true });
+  await writeFile(join(rust, "package.json"), '{"optionalDependencies":{}}');
+  await writeFile(
+    join(official, "package.json"),
+    '{"version":"fixture","bin":{"tsc":"cli.mjs"}}',
+  );
+  await writeFile(
+    join(official, "cli.mjs"),
+    "console.log(JSON.stringify({ limit: process.env.GOMAXPROCS, args: process.argv.slice(4) }));\n",
+  );
+  const environment = {
+    ...process.env,
+    TURBO_HASH: undefined,
+    GOMAXPROCS: "2",
+    REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4",
+  };
+  for (const args of [
+    ["--noEmit"],
+    ["--noEmit", "-p", "tsconfig.scripts.json"],
+  ]) {
+    const application = args.length === 1;
+    const result = spawnSync(
+      process.execPath,
+      [script, ...(application ? ["--application-typecheck"] : []), ...args],
+      { encoding: "utf8", timeout: 15_000, env: environment },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      limit: application && process.platform === "win32" ? "4" : "2",
+      args,
+    });
+  }
+});
 
 it("always retains the official compiler on Windows", () => {
   expect(
@@ -137,6 +187,64 @@ it("forwards build arguments and preserves real type errors and exit status", as
   );
 });
 
+it.each(["--build", "-B"])(
+  "emits with the launcher in %s mode",
+  async (flag) => {
+    const root = await createTestTempDirectory("rea-typescript-build-mode-");
+    await writeFile(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { outDir: "output", types: [] },
+        files: ["input.ts"],
+      }),
+    );
+    await writeFile(
+      join(root, "input.ts"),
+      "export const value: number = 1;\n",
+    );
+
+    const result = execute(launcher, [flag, root, "--pretty", "false"]);
+
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(await readFile(join(root, "output/input.js"), "utf8")).toContain(
+      "value = 1",
+    );
+  },
+);
+
+it("preserves type errors when the launcher is invoked through a linked checkout", async () => {
+  const root = await createTestTempDirectory("rea-typescript-link-");
+  const linked = join(root, "linked checkout");
+  await symlink(
+    repository,
+    linked,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await writeFile(
+    join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: { types: [] },
+      files: ["input.ts"],
+    }),
+  );
+  await writeFile(
+    join(root, "input.ts"),
+    'export const value: number = "invalid";\n',
+  );
+
+  const result = execute(join(linked, "scripts/run-typescript.mjs"), [
+    "-p",
+    root,
+    "--noEmit",
+    "--pretty",
+    "false",
+  ]);
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
+  expect(result.stdout + result.stderr).toContain("TS2322");
+});
+
 it.skipIf(process.platform === "win32")(
   "does not retry failed supported compilers with the official compiler",
   async () => {
@@ -169,7 +277,6 @@ it.skipIf(process.platform === "win32")(
     expect(result.status, result.stdout + result.stderr).toBe(42);
     expect(result.stderr).toContain("supported compiler failed");
     expect(result.stdout).not.toContain("unexpected fallback");
-    // The same selection must expose a missing installed launcher as a failure.
     await writeFile(
       join(root, "node_modules/tsrs/package.json"),
       JSON.stringify({

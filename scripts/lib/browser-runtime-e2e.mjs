@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -5,8 +9,6 @@ import { once } from "node:events";
 import { access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { CdpBrowserProvider } from "../../dist/browser/CdpBrowserProvider.js";
 import { listBrowserTargetsInputSchema } from "../../dist/domain/browserObservation.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
@@ -29,12 +31,8 @@ import {
   isolatedFixtureUrl,
 } from "./browser-runtime-world-e2e.mjs";
 
-// Arming, progress delivery, isolated-world proof and the page action cross
-// separate transports. Leave time for their round trips on shared CI runners;
-// coverage can include a late action even after request collection has ended.
 const executionObservationMs = 2_000;
 
-/** Exercise native browser runtime attribution through public CLI and stdio MCP, including arming. */
 export async function verifyBrowserRuntime(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
@@ -98,13 +96,8 @@ export async function verifyBrowserRuntime(
       parseEvidence(JSON.parse(cliExecution)),
       site,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = new Client({ name: "web-runtime-real-e2e", version: "1" });
+    const transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("web-runtime-real-e2e");
     await client.connect(transport);
     const invalidSelectors = await verifyRuntimeInvalidSelectors(
       client,
@@ -198,7 +191,11 @@ async function executionMcp(
   const response = await client.callTool(
     {
       name: "observe_web_execution",
-      arguments: { ...input, observation_ms: executionObservationMs },
+      arguments: {
+        ...input,
+        observation_ms: executionObservationMs,
+        detail: "complete",
+      },
     },
     {
       timeout: 40_000,
@@ -235,6 +232,8 @@ async function executionCli(entrypoint, input, env, action, isolatedContext) {
       input.target_id,
       "--observation-ms",
       String(executionObservationMs),
+      "--detail",
+      "complete",
       "--json",
     ],
     { env, stdio: ["ignore", "pipe", "pipe"] },

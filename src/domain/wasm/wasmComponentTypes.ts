@@ -1,12 +1,8 @@
 import { z } from "zod";
 
-/** Component-model sorts, types, declarations and canonical definitions. */
 const offset = z.number().int().nonnegative();
-/** Position in one index space. */
 export const indexSchema = z.number().int().nonnegative();
-/** Index into a sort's index space; null when an undecoded definition precedes it. */
 export const definedIndexSchema = indexSchema.nullable();
-/** Absolute file offsets; `end` is exclusive. */
 export const byteRangeSchema = z.strictObject({ start: offset, end: offset });
 
 export const componentSortSchema = z.enum([
@@ -42,14 +38,12 @@ const primitiveSchema = z.enum([
   "string",
   "error-context",
 ]);
-/** A primitive name, or a reference into the enclosing type index space. */
 export const valTypeSchema = z.union([
   primitiveSchema,
   z.strictObject({ type: indexSchema }),
 ]);
 export type ComponentValType = z.infer<typeof valTypeSchema>;
 
-/** Core value and reference types use WebAssembly text-format spellings. */
 const coreValTypeSchema = z.string().min(1);
 const limitsSchema = z.strictObject({
   min: z.number().int().nonnegative(),
@@ -81,7 +75,6 @@ export const coreTypeSchema = z.discriminatedUnion("kind", [
     params: z.array(coreValTypeSchema),
     results: z.array(coreValTypeSchema),
   }),
-  /** Declarations live in `type_scopes[scope]`. */
   z.strictObject({ kind: z.literal("module"), scope: indexSchema }),
 ]);
 export type CoreType = z.infer<typeof coreTypeSchema>;
@@ -136,7 +129,6 @@ export const componentTypeSchema = z.discriminatedUnion("kind", [
     representation: coreValTypeSchema,
     destructor: indexSchema.nullable(),
   }),
-  /** Declarations live in `type_scopes[scope]`. */
   z.strictObject({ kind: z.literal("component"), scope: indexSchema }),
   z.strictObject({ kind: z.literal("instance"), scope: indexSchema }),
 ]);
@@ -193,7 +185,6 @@ export const aliasTargetSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** One declarator of a component, instance or core module type. */
 export const typeDeclarationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("import"),
@@ -314,7 +305,6 @@ export const canonKindSchema = z.enum([
 ]);
 export type CanonKind = z.infer<typeof canonKindSchema>;
 
-/** Operands are present only where the canonical definition encodes them. */
 export const canonSchema = z.strictObject({
   range: byteRangeSchema,
   kind: canonKindSchema,

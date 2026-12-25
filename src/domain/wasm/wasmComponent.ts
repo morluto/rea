@@ -20,7 +20,6 @@ import {
   valTypeSchema,
 } from "./wasmComponentTypes.js";
 
-/** Component-model binary grammar admitted by the bundled decoder. */
 export const WASM_COMPONENT_GRAMMAR = {
   source:
     "https://github.com/WebAssembly/component-model/blob/06e3db039e38588e2643a9417bf5d03100feafde/design/mvp/Binary.md",
@@ -29,7 +28,6 @@ export const WASM_COMPONENT_GRAMMAR = {
   layer: 0x01,
 } as const;
 
-/** One explicitly selected local file; no binary session is required. */
 export const inspectWasmComponentInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute selected local WebAssembly component path",
@@ -60,11 +58,9 @@ const coreModuleInterfaceSchema = z.strictObject({
 
 const definesSchema = sortIndexSchema.extend({ index: definedIndexSchema });
 
-/** One component scope; nested components refer to their parent by id. */
 export const decodedComponentSchema = z.strictObject({
   id: indexSchema,
   parent: indexSchema.nullable(),
-  /** Index in the parent's component index space; null for the root. */
   index: definedIndexSchema,
   range: byteRangeSchema,
   sha256: digestSchema,
@@ -200,7 +196,7 @@ export const decodedComponentSchema = z.strictObject({
   names: z
     .strictObject({
       range: byteRangeSchema,
-      status: z.enum(["decoded", "invalid"]),
+      status: z.enum(["decoded", "partial", "invalid"]),
       reason: z.string().nullable(),
       component: z.string().nullable(),
       sorts: z.array(
@@ -216,7 +212,6 @@ export const decodedComponentSchema = z.strictObject({
   custom_sections: z.array(
     z.strictObject({ name: z.string(), range: byteRangeSchema }),
   ),
-  /** Canonical lifts traced to the core export they wrap. */
   lifts: z.array(
     z.strictObject({
       canon: indexSchema,
@@ -228,14 +223,12 @@ export const decodedComponentSchema = z.strictObject({
           core_instance: indexSchema,
           name: z.string(),
           core_module: indexSchema.nullable(),
-          /** Whether the module's decoded interface exports this function; null if unknown. */
           declared_by_module: z.boolean().nullable(),
         })
         .nullable(),
       exported_as: z.array(z.string()),
     }),
   ),
-  /** Canonical lowers traced to their component source and the core imports they satisfy. */
   lowers: z.array(
     z.strictObject({
       canon: indexSchema,
@@ -258,7 +251,6 @@ export const decodedComponentSchema = z.strictObject({
           core_module: indexSchema,
           import_module: z.string(),
           import_name: z.string(),
-          /** Whether the module's decoded interface imports this function; null if unknown. */
           declared_by_module: z.boolean().nullable(),
         }),
       ),
@@ -281,11 +273,6 @@ export const gatedFeatureSchema = z.enum([
 ]);
 export type GatedFeature = z.infer<typeof gatedFeatureSchema>;
 
-/**
- * Content that was not decoded. `unsupported` is well-framed content outside
- * the decoded grammar; `malformed` is broken framing inside an embedded core
- * module or the name section, which never rejects the component itself.
- */
 const notDecodedSchema = z.strictObject({
   component: indexSchema,
   range: byteRangeSchema,
@@ -293,7 +280,6 @@ const notDecodedSchema = z.strictObject({
   reason: z.string().min(1),
 });
 
-/** Structural decoding of one component; type-correctness is never claimed. */
 export const wasmComponentSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),

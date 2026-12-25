@@ -32,7 +32,6 @@ const PRIMITIVES = new Map<number, Exclude<ComponentValType, object>>([
   [0x64, "error-context"],
 ]);
 
-/** `valtype`: a primitive opcode or a non-negative type index. */
 export const decodeValType = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -47,7 +46,6 @@ export const decodeValType = (
   return primitive;
 };
 
-/** `nameattributes` with optional implements, version-suffix and external-id. */
 export const decodeNameAttributes = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -91,7 +89,6 @@ export const decodeNameAttributes = (
   return { name, attributes };
 };
 
-/** `externtype` naming the sort and type an import or export declares. */
 export const decodeExternType = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -156,7 +153,6 @@ const decodeResultList = (
   throw reader.malformed("Invalid result list", at);
 };
 
-/** Function type parameters and result; `async` reflects opcode 0x43. */
 const decodeFuncType = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -276,7 +272,6 @@ const handle =
     };
   };
 
-/** `defvaltype` and the other `deftype` forms, keyed by opcode. */
 const DEFINED_TYPES = new Map<number, DefinedTypeDecoder>([
   [
     0x72,
@@ -405,7 +400,6 @@ const DEFINED_TYPES = new Map<number, DefinedTypeDecoder>([
   ],
 ]);
 
-/** `deftype`: value, function, resource, component or instance type. */
 export const decodeComponentType = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -444,7 +438,6 @@ const SORTS = new Map<number, ComponentSort>([
   [0x05, "instance"],
 ]);
 
-/** `core:sort` mapped onto the component sort vocabulary. */
 export const decodeCoreSort = (reader: WasmComponentReader): ComponentSort => {
   const at = reader.offset;
   const code = reader.byte("core sort");
@@ -454,7 +447,6 @@ export const decodeCoreSort = (reader: WasmComponentReader): ComponentSort => {
   return sort;
 };
 
-/** Component `sort`, including the core prefix. */
 export const decodeSort = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,
@@ -469,7 +461,6 @@ export const decodeSort = (
   return sort;
 };
 
-/** `alias`: export, core export or outer alias. */
 export const decodeAlias = (
   reader: WasmComponentReader,
   context: TypeDecodeContext,

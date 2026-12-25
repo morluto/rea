@@ -1,4 +1,7 @@
-import type { FileMapping } from "../domain/virtualFileMapping.js";
+import {
+  lastAtOrBelow,
+  type FileMapping,
+} from "../domain/virtualFileMapping.js";
 import { isUtf8 } from "node:buffer";
 import {
   GO_ANALYSIS_BUDGET_DEFAULTS,
@@ -18,6 +21,7 @@ import {
   type LoadRegion,
 } from "../domain/binaryContainer.js";
 import type { ByteSource } from "../domain/byteSource.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
 const TARGET_PAGE_BYTES = 4096;
@@ -51,7 +55,6 @@ type StringScanRead = {
   readonly kind: "header" | "target";
 };
 
-/** Read exactly the admitted header and candidate ranges from the file. */
 export const recoverGoStringLiteralsFromReader = async (
   source: ByteSource,
   container: BinaryContainer,
@@ -102,8 +105,6 @@ export const recoverGoStringLiteralsFromReader = async (
         pages.set(pageOffset, cached);
         return cached.subarray(relative, relative + length);
       }
-      // Admit extra I/O only after observing locality. The total extra bytes
-      // can never exceed the header bytes read, even if every page is evicted.
       const extra = pageLength - length;
       if (consecutiveTargets >= 3 && readAheadCredit >= extra) {
         readAheadCredit -= extra;
@@ -449,16 +450,12 @@ const createReadableLoadRegionIndex = (
   return {
     contains: (address, size) => {
       if (size <= 0) return false;
-      const index = lastBigIntAtOrBelow(starts, address);
+      const index = lastAtOrBelow(starts, address);
       return index >= 0 && address + BigInt(size) <= (ends[index] as bigint);
     },
   };
 };
 
-/**
- * Retain read-only non-executable mapped spans without merging distinct sections,
- * so `[ptr, ptr + len)` cannot cross section boundaries.
- */
 const selectTargetSpans = (
   fileSize: number,
   container: BinaryContainer,
@@ -532,7 +529,6 @@ const selectTargetSpans = (
   return nonContained;
 };
 
-/** Select non-executable initialized data spans that may store static `(ptr, len)` pairs. */
 const selectHeaderScanSpans = (
   fileSize: number,
   container: BinaryContainer,
@@ -594,19 +590,16 @@ const selectHeaderScanSpans = (
     );
   }
 
-  if (container.sections.length === 0) {
-    for (const region of container.load_regions ?? []) {
-      if ((++steps & 0x3ff) === 0) checkActive?.();
-      if (!region.read || region.execute) continue;
-      push(region.mapping.address, region.mapping.offset, region.mapping.size);
-    }
-  } else if (
-    container.format === "elf" &&
-    container.section_names_limitation !== undefined
+  const noSections = container.sections.length === 0;
+  if (
+    noSections ||
+    (container.format === "elf" &&
+      container.section_names_limitation !== undefined)
   ) {
     for (const region of container.load_regions ?? []) {
       if ((++steps & 0x3ff) === 0) checkActive?.();
-      if (!region.read || !region.write || region.execute) continue;
+      if (!region.read || region.execute || (!noSections && !region.write))
+        continue;
       push(region.mapping.address, region.mapping.offset, region.mapping.size);
     }
   }
@@ -618,11 +611,6 @@ const selectHeaderScanSpans = (
   );
 };
 
-/**
- * Align candidate header spans to pointer-word boundaries, merge overlapping
- * same-phase intervals so physical headers are never counted twice, and sort
- * in ascending file-offset order so `first_header_offset` is minimal.
- */
 const normalizeHeaderScanSpans = (
   spans: readonly FileMapping[],
   wordBytes: 4 | 8,
@@ -658,57 +646,33 @@ const normalizeHeaderScanSpans = (
       left.startOffset - right.startOffset ||
       right.endOffset - left.endOffset,
   );
-  const merged: HeaderScanSpan[] = [];
-  let current = aligned[0] as (typeof aligned)[number];
+  let last = 0;
   for (let index = 1; index < aligned.length; index += 1) {
     if ((++steps & 0x3ff) === 0) checkActive?.();
+    const current = aligned[last] as (typeof aligned)[number];
     const next = aligned[index] as (typeof aligned)[number];
     if (next.phase === current.phase && next.startOffset < current.endOffset) {
-      if (next.endOffset > current.endOffset)
-        current = { ...current, endOffset: next.endOffset };
-      continue;
+      current.endOffset = Math.max(current.endOffset, next.endOffset);
+    } else {
+      aligned[++last] = next;
     }
-    merged.push({
-      startOffset: current.startOffset,
-      endOffset: current.endOffset,
-    });
-    current = next;
   }
-  merged.push({
-    startOffset: current.startOffset,
-    endOffset: current.endOffset,
-  });
-  merged.sort(
+  aligned.length = last + 1;
+  aligned.sort(
     (left, right) =>
       left.startOffset - right.startOffset || left.endOffset - right.endOffset,
   );
-  return merged;
-};
-
-const lastBigIntAtOrBelow = (
-  sorted: readonly bigint[],
-  value: bigint,
-): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((sorted[middle] as bigint) <= value) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
+  return aligned;
 };
 
 const lastSpanAtOrBelow = (
   sorted: readonly FileMapping[],
   address: bigint,
 ): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((sorted[middle] as FileMapping).address <= address) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
+  return (
+    partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle] as FileMapping).address <= address,
+    ) - 1
+  );
 };

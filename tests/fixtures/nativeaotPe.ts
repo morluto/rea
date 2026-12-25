@@ -90,7 +90,6 @@ export const nativeAotPeFixture = (major = 9, minor = 1): Buffer => {
   return bytes;
 };
 
-/** An RTR indirection into PE headers; its whole pointer interval must map. */
 export const nativeAotPeHeaderIndirectionFixture = (rva: number): Buffer => {
   const bytes = nativeAotPeFixture();
   bytes.writeUInt32LE(204, 0x600 + 40);
@@ -99,7 +98,6 @@ export const nativeAotPeHeaderIndirectionFixture = (rva: number): Buffer => {
   return bytes;
 };
 
-/** Keep section-table placement consistent with the selected optional header. */
 export const nativeAotPeOptionalHeaderFixture = (
   optionalBytes: number,
 ): Buffer => {
@@ -109,7 +107,6 @@ export const nativeAotPeOptionalHeaderFixture = (
   return bytes;
 };
 
-/** Add a zero-filled virtual section without changing the captured metadata bytes. */
 export const nativeAotPeVirtualSectionFixture = (
   rva: number,
   virtualSize: number,
@@ -129,7 +126,6 @@ export const nativeAotPeVirtualSectionFixture = (
   return bytes;
 };
 
-/** One authored RTR9.1 hydration command; fixup targets are absolute addresses. */
 export type NativeAotHydrationCommand =
   | { readonly copy: Buffer }
   | { readonly zero: number }
@@ -137,10 +133,8 @@ export type NativeAotHydrationCommand =
   | { readonly fixupPtr: bigint }
   | { readonly inlineRel: readonly bigint[] }
   | { readonly inlinePtr: readonly bigint[] }
-  /** Stream bytes emitted verbatim for malformed-input cases; no output. */
   | { readonly raw: Buffer };
 
-/** Overlay address and capacity of {@link nativeAotPeHydrationFixture}. */
 export const NATIVE_AOT_HYDRATION_BASE = address(0x40000);
 export const NATIVE_AOT_HYDRATION_CAPACITY = 0x22000;
 
@@ -153,11 +147,6 @@ const hydrationHeader = (command: number, payload: number): Buffer => {
   return bytes;
 };
 
-/**
- * Expand .rdata so DEHYDRATED_DATA at RVA 0x3000 can carry an authored command
- * stream whose overlay at RVA 0x40000 may grow to the end of the section.
- * Returns the bytes the RTR9.1 writer semantics say hydration must produce.
- */
 export const nativeAotPeHydrationFixture = (
   commands: readonly NativeAotHydrationCommand[],
 ): { readonly bytes: Buffer; readonly expected: Buffer } => {

@@ -1,19 +1,25 @@
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+  type AnalysisCancelledError,
+} from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
+  inspectEvidenceLinkSteps,
   selectEvidenceRecords,
+  type EvidenceRecordLookup,
   summarizeEvidenceBundle,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
 } from "../../domain/evidenceRecordSummary.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
-/** Fields owned by particular deliveries, refused elsewhere rather than ignored. */
 const DELIVERY_FIELDS = [
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
@@ -22,9 +28,12 @@ const DELIVERY_FIELDS = [
   ["link_status", ["links"]],
 ] as const;
 
-/** Select complete delivery, discovery metadata, complete records, or link membership. */
-export const inspectEvidenceBundle = (
-  bundle: EvidenceBundle,
+export const inspectEvidenceBundle = async (
+  source:
+    | EvidenceBundle
+    | (EvidenceRecordLookup & {
+        immutableEvidenceBundle(): EvidenceBundle;
+      }),
   options: {
     readonly detail: InspectionDetail;
     readonly filters?: EvidenceRecordFilters | undefined;
@@ -34,12 +43,15 @@ export const inspectEvidenceBundle = (
     readonly linked_evidence_id?: string | undefined;
     readonly link_status?: "missing" | "retained" | "all" | undefined;
   },
-): Result<
-  | EvidenceBundle
-  | EvidenceBundleSummary
-  | EvidenceRecordSelection
-  | EvidenceLinkInspection,
-  AnalysisInputError
+  signal?: AbortSignal,
+): Promise<
+  Result<
+    | EvidenceBundle
+    | EvidenceBundleSummary
+    | EvidenceRecordSelection
+    | EvidenceLinkInspection,
+    AnalysisInputError | AnalysisCancelledError
+  >
 > => {
   if (options.detail === "complete" && options.filters !== undefined)
     return err(
@@ -76,29 +88,39 @@ export const inspectEvidenceBundle = (
         }),
       ),
     );
+  if (options.detail === "complete")
+    return ok(
+      "immutableEvidenceBundle" in source
+        ? source.immutableEvidenceBundle()
+        : source,
+    );
+  if (options.detail === "summary")
+    return ok(summarizeEvidenceBundle(source, options.filters, options));
   if (options.detail === "records")
-    return ok(
-      selectEvidenceRecords(bundle, options.filters, {
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
-  if (options.detail === "links")
-    return ok(
-      inspectEvidenceLinks(bundle, options.filters, {
-        traversal: options.traversal,
-        linkedEvidenceId: options.linked_evidence_id,
-        linkStatus: options.link_status,
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
-  return ok(
-    options.detail === "summary"
-      ? summarizeEvidenceBundle(bundle, options.filters, {
-          offset: options.offset,
-          limit: options.limit,
-        })
-      : bundle,
+    return ok(selectEvidenceRecords(source, options.filters, options));
+  const linkOptions = {
+    traversal: options.traversal,
+    linkedEvidenceId: options.linked_evidence_id,
+    linkStatus: options.link_status,
+    offset: options.offset,
+    limit: options.limit,
+  };
+  if (signal === undefined || options.traversal !== "retained-closure")
+    return ok(inspectEvidenceLinks(source, options.filters, linkOptions));
+  const steps = inspectEvidenceLinkSteps(
+    source,
+    options.filters,
+    linkOptions,
+    true,
   );
+  try {
+    while (!signal.aborted) {
+      const step = steps.next();
+      if (step.done) return ok(step.value);
+      await dispatchQueuedInterrupts();
+    }
+    return err(cancelledBy("get_evidence_bundle", signal));
+  } finally {
+    steps.return(undefined as never);
+  }
 };

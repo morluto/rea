@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { compareInspectionDimension } from "../../tests/support/browser/webCaptureComparison.js";
 
 import { passiveNetworkCapture } from "../../tests/fixtures/passiveNetworkCapture.js";
 import type { WebPageInspection } from "./browserObservationSchemas.js";
-import { compareWebCaptures } from "./webCaptureDiff.js";
-import { compareWebCapturesInputSchema } from "./webCaptureDiffSchemas.js";
 import { stableWebResources } from "./webInventory.js";
 
 const resource = (
@@ -23,16 +22,7 @@ const capture = (resources: readonly ReturnType<typeof resource>[]) => {
   return inspection;
 };
 
-const compareResources = (
-  before: WebPageInspection,
-  after: WebPageInspection,
-) =>
-  compareWebCaptures(
-    compareWebCapturesInputSchema.parse({
-      before: { inspection: before },
-      after: { inspection: after },
-    }),
-  ).dimensions.resources;
+const compareResources = compareInspectionDimension("resources");
 
 describe("web resource comparison identity and optional size", () => {
   it.each([
@@ -61,6 +51,7 @@ describe("web resource comparison identity and optional size", () => {
       status: "changed",
       total_changes: 1,
       changes: [{ change: "modified" }],
+      reason: null,
     });
   });
 
@@ -144,10 +135,24 @@ it.each([
                 },
               ]
             : [],
-        reason:
-          status === "changed"
-            ? null
-            : expect.stringContaining("Resource inventory"),
+        reason: expect.stringContaining("Resource inventory"),
       });
   },
 );
+
+it("keeps incompleteness on a changed dimension with unresolved sizes", () => {
+  const before = capture([
+    resource(128),
+    resource(null, "https://app.example.test/unknown.css"),
+  ]);
+  const after = capture([
+    resource(256),
+    resource(null, "https://app.example.test/unknown.css"),
+  ]);
+  expect(compareResources(before, after)).toMatchObject({
+    status: "changed",
+    total_changes: 1,
+    changes: [{ change: "modified" }],
+    reason: expect.stringContaining("Resource inventory"),
+  });
+});

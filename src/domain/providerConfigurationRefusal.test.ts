@@ -10,20 +10,17 @@ it("retains provider-owned configuration diagnostics and repair in public refusa
       command_source: "environment",
     },
   });
-  expect(
-    projectAnalysisError(
-      providerConfigurationRefusal(
-        "apktool",
-        "inspect_apktool_client",
-        failure,
-      ),
-    ),
-  ).toMatchObject({
+  const error = providerConfigurationRefusal(
+    "apktool",
+    "inspect_apktool_client",
+    failure,
+  );
+  expect(error.userMessage).toBe("version unreadable.");
+  expect(error.remediationAction).toBe(failure.remediation);
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "capability_unavailable",
-    message: "version unreadable. Inspect the selected launcher.",
-    remediation: {
-      action: "version unreadable. Inspect the selected launcher.",
-    },
+    message: "version unreadable.",
+    remediation: { action: "Inspect the selected launcher." },
     details: { diagnostics: failure.diagnostics },
   });
 });

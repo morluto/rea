@@ -13,8 +13,6 @@ import {
 
 const busy = vi.hoisted(() => ({ path: "" }));
 
-// Node opens files with full sharing, so a test process cannot hold one without read sharing
-// itself. This injects the error Windows returns for that sharing violation.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const filesystem = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -30,8 +28,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-// Private roots go under the test's own workspace, so the cleanup check sees only this
-// provider's root and not those of SQLite tests running in parallel.
 const createProvider = (parent: string, roots: string[]) =>
   new SqliteDatabaseProvider(process.env, undefined, async () => {
     const root = await PrivateRuntimeRoot.create({ parent });
@@ -66,7 +62,6 @@ const expectRootsRemoved = async (roots: string[]) => {
 };
 
 const stopHolder = async (holder: ChildProcess) => {
-  // A holder that never started has no pid and emits only "error", never "exit".
   if (
     holder.pid === undefined ||
     holder.exitCode !== null ||
@@ -136,7 +131,6 @@ it.runIf(process.platform === "win32")(
       ],
       { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
     );
-    // One ordered cleanup: the holder must release the file before the workspace is removed.
     onTestFinished(async () => {
       await stopHolder(holder);
       await provider.close();

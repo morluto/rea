@@ -1,3 +1,5 @@
+import { createJsonValueByteSizer } from "../domain/jsonValueByteLength.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { Budget } from "../domain/budget.js";
 import type { DecodedComponent } from "../domain/wasm/wasmComponent.js";
 import type { ComponentSort } from "../domain/wasm/wasmComponentTypes.js";
@@ -7,20 +9,16 @@ import type {
 } from "./WasmComponentIndexSpaces.js";
 import {
   componentLimit,
-  MAX_INLINE_RESULT_BYTES,
+  MAX_RELATIONSHIP_REPRESENTATION_BYTES,
 } from "./WasmComponentReader.js";
 
-/**
- * Serialized bytes that relationship facts of one whole decode may still
- * add, shared by nested components. Lifts and lowers repeat names, so their
- * size can grow multiplicatively; each fact is charged before it is kept.
- */
 export class RelationshipBudget {
-  readonly #bytes = new Budget(MAX_INLINE_RESULT_BYTES);
+  readonly #bytes = new Budget(MAX_RELATIONSHIP_REPRESENTATION_BYTES);
+  readonly #measure = createJsonValueByteSizer();
 
-  charge(fact: unknown): void {
-    this.#bytes.charge(Buffer.byteLength(JSON.stringify(fact), "utf8"), () =>
-      componentLimit("output-bytes", MAX_INLINE_RESULT_BYTES),
+  charge(fact: JsonValue): void {
+    this.#bytes.charge(this.#measure(fact, this.#bytes.remaining), () =>
+      componentLimit("relationship-bytes", this.#bytes.maximum),
     );
   }
 }
@@ -28,11 +26,6 @@ export class RelationshipBudget {
 type CoreBinding = DecodedComponent["lowers"][number]["satisfies"][number];
 type Defining = { readonly index: number; readonly origin: IndexOrigin };
 
-/**
- * Walk an index chain once per index, caching every index on the path.
- * `step` returns the next index, or a final value; repeated indices end the
- * walk as unresolved instead of looping.
- */
 const memoizedWalk = <T>(
   step: (index: number) => { readonly next: number } | { readonly done: T },
 ): ((index: number) => T | undefined) => {
@@ -62,39 +55,40 @@ const memoizedWalk = <T>(
   };
 };
 
-/**
- * Find an export of an inline-exports instance by name, caching each
- * instance's exports of one sort. The first export of a name wins.
- */
+const exportOrigin = (spaces: ComponentIndexSpaces, sort: ComponentSort) =>
+  memoizedWalk<Defining | undefined>((index) => {
+    const origin = spaces.origin(sort, index);
+    if (origin === undefined) return { done: undefined };
+    return origin.kind === "export"
+      ? { next: origin.of }
+      : { done: { index, origin } };
+  });
+
 const inlineExportLookup = (
   spaces: ComponentIndexSpaces,
   instanceSort: "instance" | "core instance",
   memberSort: ComponentSort,
 ): ((instance: number, name: string) => number | undefined) => {
-  const byInstance = new Map<number, Map<string, number> | undefined>();
+  const byInstance = new Map<number, Map<string, number>>();
+  const definingInstance = exportOrigin(spaces, instanceSort);
   return (instance, name) => {
-    if (!byInstance.has(instance)) {
-      const origin = spaces.origin(instanceSort, instance);
+    const defining = definingInstance(instance);
+    if (defining?.origin.kind !== "inline-exports") return undefined;
+    if (!byInstance.has(defining.index)) {
       byInstance.set(
-        instance,
-        origin?.kind === "inline-exports"
-          ? new Map(
-              origin.exports
-                .filter(({ sort }) => sort === memberSort)
-                .reverse()
-                .map((entry) => [entry.name, entry.index] as const),
-            )
-          : undefined,
+        defining.index,
+        new Map(
+          defining.origin.exports
+            .filter(({ sort }) => sort === memberSort)
+            .reverse()
+            .map((entry) => [entry.name, entry.index] as const),
+        ),
       );
     }
-    return byInstance.get(instance)?.get(name);
+    return byInstance.get(defining.index)?.get(name);
   };
 };
 
-/**
- * Follow export re-aliases and aliases out of inline-exports instances back
- * to the entry that defined an index.
- */
 const definingResolver = (
   spaces: ComponentIndexSpaces,
   sort: ComponentSort,
@@ -112,10 +106,6 @@ const definingResolver = (
   });
 };
 
-/**
- * Resolve a core function aliased out of inline-export core instances to the
- * index that defines it, such as a lowered function or a module export alias.
- */
 const coreFuncResolver = (
   spaces: ComponentIndexSpaces,
 ): ((index: number) => number | undefined) => {
@@ -134,16 +124,14 @@ const append = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
   else values.push(value);
 };
 
-/** Decoded function import and export names of each core module, by index. */
-interface ModuleInterfaces {
-  readonly imports: Map<number, Set<string>>;
-  readonly exports: Map<number, Set<string>>;
-}
-
 const importKey = (module: string, name: string): string =>
   JSON.stringify([module, name]);
 
-const moduleInterfaces = (component: DecodedComponent): ModuleInterfaces => {
+const moduleInterfaces = (
+  component: DecodedComponent,
+  spaces: ComponentIndexSpaces,
+) => {
+  const declaringModule = exportOrigin(spaces, "core module");
   const imports = new Map<number, Set<string>>();
   const exports = new Map<number, Set<string>>();
   for (const module of component.core_modules) {
@@ -166,10 +154,18 @@ const moduleInterfaces = (component: DecodedComponent): ModuleInterfaces => {
       ),
     );
   }
-  return { imports, exports };
+  const lookup =
+    (entries: ReadonlyMap<number, Set<string>>) => (index: number) => {
+      const definition = declaringModule(index);
+      return definition === undefined
+        ? undefined
+        : entries.get(definition.index);
+    };
+  return { imports: lookup(imports), exports: lookup(exports) };
 };
 
-/** Component export names of each defining function index. */
+type ModuleInterfaces = ReturnType<typeof moduleInterfaces>;
+
 const exportNamesByFunc = (
   component: DecodedComponent,
   definingFunc: (index: number) => Defining | undefined,
@@ -183,7 +179,6 @@ const exportNamesByFunc = (
   return names;
 };
 
-/** Core import bindings of each lowered core function, found in linear time. */
 const coreImportBindings = (
   component: DecodedComponent,
   interfaces: ModuleInterfaces,
@@ -217,7 +212,7 @@ const coreImportBindings = (
     const bindings: CoreBinding[] = [];
     for (const provider of providers.get(coreFunc) ?? [])
       for (const consumer of consumers.get(provider.instance) ?? []) {
-        const declared = interfaces.imports.get(consumer.module);
+        const declared = interfaces.imports(consumer.module);
         const binding: CoreBinding = {
           core_instance: consumer.instance,
           core_module: consumer.module,
@@ -245,7 +240,7 @@ const coreSource = (
   if (origin?.kind !== "alias-core-export") return null;
   const instance = spaces.origin("core instance", origin.instance);
   const module = instance?.kind === "core-instantiate" ? instance.module : null;
-  const declared = module === null ? undefined : interfaces.exports.get(module);
+  const declared = module === null ? undefined : interfaces.exports(module);
   return {
     core_instance: origin.instance,
     name: origin.name,
@@ -274,12 +269,6 @@ const componentSource = (
   };
 };
 
-/**
- * Trace each canonical lift to the core export it wraps, and each lower to
- * its component source and the core imports it is bound to. Memoized
- * resolvers and lookup tables keep the work linear, the budget bounds the
- * serialized facts, and unknown indices leave facts null or empty.
- */
 export const resolveCanonRelationships = (
   component: DecodedComponent,
   spaces: ComponentIndexSpaces,
@@ -288,7 +277,7 @@ export const resolveCanonRelationships = (
   const definingFunc = definingResolver(spaces, "func");
   const definingInstance = definingResolver(spaces, "instance");
   const canonicalCoreFunc = coreFuncResolver(spaces);
-  const interfaces = moduleInterfaces(component);
+  const interfaces = moduleInterfaces(component, spaces);
   const exportedAs = exportNamesByFunc(component, definingFunc);
   const bindingsOf = coreImportBindings(
     component,

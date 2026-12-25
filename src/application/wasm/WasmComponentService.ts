@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { WasmComponentPort } from "../../ports/wasm/WasmComponentPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -12,15 +13,7 @@ import { observedFileEvidence } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_wasm_component";
 
-/** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
-export class WasmComponentService {
-  constructor(readonly provider: WasmComponentPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
-  /** Decode one explicitly selected component without acquiring a binary session. */
+export class WasmComponentService extends ArtifactProviderService<WasmComponentPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -33,7 +26,6 @@ export class WasmComponentService {
         provider: this.provider,
         invalidOutputMessage:
           "Component decoder returned malformed facts or changed the selected artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path,
         buildEvidence: (report, identity, parameters) =>

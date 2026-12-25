@@ -166,12 +166,8 @@ it("rejects an unsupported version, a bad page size, and a truncated image", () 
 });
 
 it("accepts an image that ends at its last declared byte", () => {
-  // Each end follows the layout: the last structure starts on a page and the
-  // image ends at its final byte.
   const cases = [
-    // 2048-byte pages: kernel, then the 7-byte ramdisk on page 2.
     { image: buildBootImage({ version: 0 }), end: 2 * 2048 + 7 },
-    // Recovery DTBO on page 3, then the 3-byte DTB on page 4.
     {
       image: buildBootImage({
         version: 2,
@@ -180,7 +176,6 @@ it("accepts an image that ends at its last declared byte", () => {
       }),
       end: 4 * 2048 + 3,
     },
-    // 4096-byte pages: kernel, ramdisk, then the 9-byte signature on page 3.
     {
       image: buildBootImage({
         version: 4,
@@ -188,7 +183,6 @@ it("accepts an image that ends at its last declared byte", () => {
       }),
       end: 3 * 4096 + 9,
     },
-    // Vendor ramdisk section on page 1, then the 3-byte DTB on page 2.
     {
       image: buildVendorBootImage({
         version: 3,
@@ -197,7 +191,6 @@ it("accepts an image that ends at its last declared byte", () => {
       }),
       end: 2 * 4096 + 3,
     },
-    // Section, one 108-byte table entry, then 26 bootconfig bytes on page 3.
     {
       image: buildVendorBootImage({
         version: 4,
@@ -206,7 +199,6 @@ it("accepts an image that ends at its last declared byte", () => {
       }),
       end: 3 * 4096 + 26,
     },
-    // The 108-byte ramdisk table on page 2 is the last declared structure.
     {
       image: buildVendorBootImage({
         version: 4,
@@ -256,9 +248,100 @@ it("distinguishes an oversized vendor header from a truncated one", () => {
   });
   expect(failed(image.subarray(0, headerSize - 1))).toMatchObject({
     kind: "truncated",
-    failure: { offset: headerSize - 1 },
+    failure: {
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: headerSize - 1, requiredBytes: headerSize },
+    },
   });
 });
+
+it.each([
+  [8, 44],
+  [44, 1632],
+  [100, 1632],
+  [1631, 1632],
+])(
+  "reports a %i-byte v0 boot header as truncated with its byte extent",
+  (availableBytes, requiredBytes) => {
+    const image = buildBootImage({ version: 0 });
+    expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+      kind: "truncated",
+      failure: {
+        format: "android-boot-image",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  },
+);
+
+it.each([
+  { version: 3 as const, required: 1580 },
+  { version: 4 as const, required: 1584 },
+])(
+  "reports a short v$version boot header with its byte extent",
+  ({ version, required }) => {
+    const image = buildBootImage({ version });
+    for (const availableBytes of [44, required - 1])
+      expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+        kind: "truncated",
+        failure: {
+          format: "android-boot-image",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes, requiredBytes: required },
+        },
+      });
+  },
+);
+
+it("reports a short vendor_boot header with its byte extent", () => {
+  const image = buildVendorBootImage({ version: 4 });
+  for (const [availableBytes, requiredBytes] of [
+    [12, 2128],
+    [2100, 2128],
+  ] as const)
+    expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+      kind: "truncated",
+      failure: {
+        format: "android-boot-image",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+});
+
+it.each([
+  { version: 0 as const, page: 2048, componentStart: 2048 },
+  { version: 3 as const, page: 4096, componentStart: 4096 },
+  { version: 4 as const, page: 4096, componentStart: 4096 },
+])(
+  "reports a v$version image cut inside its components with the component byte extent",
+  ({ version, page, componentStart }) => {
+    const image = buildBootImage({
+      version,
+      kernel: Buffer.alloc(3000, 1),
+      ramdisk: Buffer.alloc(3000, 2),
+    });
+    const dataEnd = page + 4096 + 3000;
+    const cut = dataEnd - 100;
+    expect(failed(image.subarray(0, cut))).toMatchObject({
+      kind: "truncated",
+      failure: {
+        format: "android-boot-image",
+        offset: componentStart,
+        field: "components",
+        extent: {
+          availableBytes: cut - componentStart,
+          requiredBytes: dataEnd - componentStart,
+        },
+      },
+    });
+  },
+);
 
 it("aligns a kernel larger than 2^31 without allocating the image", () => {
   const header = Buffer.alloc(1632);
@@ -455,12 +538,26 @@ it("rejects truncated, overlapping, and out-of-range vendor ramdisk rows", () =>
       input,
     );
   const overlap = Buffer.from(image);
-  const short = rows(image.subarray(0, table.offset + table.size - 1));
+  const shortBytes = image.subarray(
+    table.offset,
+    table.offset + table.size - 1,
+  );
+  const short = parseVendorRamdiskTable(shortBytes, {
+    ...input,
+    tableOffset: table.offset,
+  });
   if (short.ok) throw new Error("Expected a truncated ramdisk table");
   expect(short.error).toMatchObject({
     kind: "truncated",
-    failure: { field: "vendor ramdisk table" },
+    failure: {
+      field: "vendor ramdisk table",
+      offset: table.offset,
+      extent: { availableBytes: shortBytes.length, requiredBytes: table.size },
+    },
   });
+  const unlocated = parseVendorRamdiskTable(shortBytes, input);
+  if (unlocated.ok) throw new Error("Expected a truncated ramdisk table");
+  expect(unlocated.error.failure).not.toHaveProperty("offset");
   overlap.writeUInt32LE(0, table.offset + entrySize + 4);
   const overlapped = rows(overlap);
   expect(overlapped.ok).toBe(false);
@@ -485,7 +582,7 @@ it("rejects truncated, overlapping, and out-of-range vendor ramdisk rows", () =>
 
 it("checks vendor ramdisk table dimensions before the entry count allowance", () => {
   const image = buildVendorBootImage({ version: 4 });
-  image.writeUInt32LE(108, 2112); // Only one row declared by table_size.
+  image.writeUInt32LE(108, 2112);
   image.writeUInt32LE(4097, 2116);
   expect(failed(image)).toMatchObject({
     kind: "malformed",
@@ -517,23 +614,31 @@ it("applies the vendor ramdisk row-width allowance only to file-backed tables", 
   });
   expect(failed(image.subarray(0, end - 1))).toMatchObject({
     kind: "truncated",
-    failure: { field: "components", offset: end - 1 },
+    failure: {
+      field: "components",
+      offset: 4096,
+      extent: {
+        availableBytes: end - 1 - 4096,
+        requiredBytes: end - 4096,
+      },
+    },
   });
 });
 
+const entry = (name: string, size: number, offset: number): Buffer => {
+  const row = Buffer.alloc(108);
+  row.writeUInt32LE(size, 0);
+  row.writeUInt32LE(offset, 4);
+  Buffer.from(name, "utf8").copy(row, 12);
+  return row;
+};
+
 it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
-  const entry = (name: string, offset: number): Buffer => {
-    const row = Buffer.alloc(108);
-    row.writeUInt32LE(4, 0);
-    row.writeUInt32LE(offset, 4);
-    Buffer.from(name, "utf8").copy(row, 12);
-    return row;
-  };
   const table = Buffer.concat([
-    entry("a/b", 0),
-    entry(".", 4),
-    entry("same", 8),
-    entry("same", 12),
+    entry("a/b", 4, 0),
+    entry(".", 4, 4),
+    entry("same", 4, 8),
+    entry("same", 4, 12),
   ]);
   const result = parseVendorRamdiskTable(table, {
     entryCount: 4,
@@ -549,6 +654,7 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
     "vendor_ramdisk/same",
     "vendor_ramdisk/same-3",
   ]);
+  expect(result.value.unexposedLayoutBytes).toBe(false);
   const uncovered = parsed(
     buildVendorBootImage({
       version: 4,
@@ -559,6 +665,7 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
   expect(uncovered.limitations.join(" ")).toContain(
     "outside the ramdisk table",
   );
+  expect(uncovered.unexposedLayoutBytes).toBe(true);
   const wide = Buffer.alloc(208);
   wide.writeUInt32LE(4, 0);
   const wideRows = parseVendorRamdiskTable(wide, {
@@ -575,13 +682,6 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
 });
 
 it("omits empty vendor ramdisk fragments instead of rejecting the table", () => {
-  const entry = (name: string, size: number, offset: number): Buffer => {
-    const row = Buffer.alloc(108);
-    row.writeUInt32LE(size, 0);
-    row.writeUInt32LE(offset, 4);
-    Buffer.from(name, "utf8").copy(row, 12);
-    return row;
-  };
   const input = {
     entryCount: 3,
     entrySize: 108,
@@ -611,16 +711,9 @@ it("omits empty vendor ramdisk fragments instead of rejecting the table", () => 
 });
 
 it("keeps colliding vendor ramdisk names unique", () => {
-  const entry = (name: string, offset: number): Buffer => {
-    const row = Buffer.alloc(108);
-    row.writeUInt32LE(4, 0);
-    row.writeUInt32LE(offset, 4);
-    Buffer.from(name, "utf8").copy(row, 12);
-    return row;
-  };
   const paths = (names: readonly string[]) => {
     const table = Buffer.concat(
-      names.map((name, index) => entry(name, index * 4)),
+      names.map((name, index) => entry(name, 4, index * 4)),
     );
     const result = parseVendorRamdiskTable(table, {
       entryCount: names.length,
@@ -655,15 +748,17 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     ramdisk: Buffer.alloc(0),
   });
   const facts = parsed(image);
+  const inspectFooter = (fileSize: number, tail: Buffer | null) =>
+    inspectAvbFooter({
+      fileSize,
+      dataEnd: facts.dataEnd,
+      imageEnd: facts.imageEnd,
+      headerOccupied: facts.headerOccupied,
+      components: facts.components,
+      tail,
+    });
   const happy = appendAvbFooter(image);
-  const footer = inspectAvbFooter({
-    fileSize: happy.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: happy.subarray(happy.length - 64),
-  });
+  const footer = inspectFooter(happy.length, happy.subarray(happy.length - 64));
   expect(footer).toMatchObject({
     ok: true,
     value: {
@@ -673,69 +768,96 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
       versionMinor: 0,
       originalImageSize: image.length,
       vbmetaOffset: image.length,
+      undecodedTrailingBytes: 0,
+      reservedNonZero: false,
       limitations: [],
     },
   });
-  const bare = inspectAvbFooter({
-    fileSize: image.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: image.subarray(image.length - 64),
+  const reservedDirty = Buffer.from(happy);
+  reservedDirty[reservedDirty.length - 28] = 0x5a;
+  reservedDirty[reservedDirty.length - 1] = 0x01;
+  const dirtyOffset = reservedDirty.length - 28;
+  expect(
+    inspectFooter(
+      reservedDirty.length,
+      reservedDirty.subarray(reservedDirty.length - 64),
+    ),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      present: true,
+      reservedNonZero: true,
+      limitations: [
+        `2 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(dirtyOffset)}, were not decoded.`,
+      ],
+    },
   });
+  const bare = inspectFooter(image.length, image.subarray(image.length - 64));
   expect(bare).toMatchObject({
     ok: true,
-    value: { present: false, limitations: [] },
+    value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
   const short = Buffer.concat([image, Buffer.alloc(10)]);
-  const shortFooter = inspectAvbFooter({
-    fileSize: short.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: short.subarray(short.length - 64),
-  });
+  const shortFooter = inspectFooter(
+    short.length,
+    short.subarray(short.length - 64),
+  );
   expect(shortFooter.ok).toBe(true);
   if (!shortFooter.ok) return;
+  expect(shortFooter.value.undecodedTrailingBytes).toBe(10);
   expect(shortFooter.value.limitations[0]).toContain("10 trailing bytes");
-  const unpadded = inspectAvbFooter({
-    fileSize: facts.dataEnd,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: null,
-  });
+  const extra = Buffer.concat([image, Buffer.alloc(128, 0xaa)]);
+  const extraFooter = inspectFooter(
+    extra.length,
+    extra.subarray(extra.length - 64),
+  );
+  expect(extraFooter.ok).toBe(true);
+  if (!extraFooter.ok) return;
+  expect(extraFooter.value.undecodedTrailingBytes).toBe(128);
+  expect(extraFooter.value.limitations[0]).toContain(
+    "128 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  );
+  const unpadded = inspectFooter(facts.dataEnd, null);
   expect(unpadded).toMatchObject({
     ok: true,
-    value: { present: false, limitations: [] },
+    value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
-  const cut = inspectAvbFooter({
-    fileSize: facts.dataEnd - 1,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: null,
+  expect(inspectFooter(facts.headerOccupied - 1, null)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        field: "header",
+        offset: 0,
+        extent: {
+          availableBytes: facts.headerOccupied - 1,
+          requiredBytes: facts.headerOccupied,
+        },
+      },
+    },
   });
-  expect(cut).toMatchObject({ ok: false, error: { kind: "truncated" } });
-  // avbtool records the unpadded size and places vbmeta on the next block.
+  const cut = inspectFooter(facts.dataEnd - 1, null);
+  expect(cut).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        offset: facts.headerOccupied,
+        field: "components",
+        extent: {
+          availableBytes: facts.dataEnd - 1 - facts.headerOccupied,
+          requiredBytes: facts.dataEnd - facts.headerOccupied,
+        },
+      },
+    },
+  });
   const signed = appendAvbFooter(image.subarray(0, facts.dataEnd), {
     vbmetaOffset: facts.imageEnd,
     originalImageSize: facts.dataEnd,
     partitionSize: 2 * facts.imageEnd,
   });
   expect(
-    inspectAvbFooter({
-      fileSize: signed.length,
-      dataEnd: facts.dataEnd,
-      imageEnd: facts.imageEnd,
-      headerOccupied: facts.headerOccupied,
-      components: facts.components,
-      tail: signed.subarray(signed.length - 64),
-    }),
+    inspectFooter(signed.length, signed.subarray(signed.length - 64)),
   ).toMatchObject({
     ok: true,
     value: { present: true, originalImageSize: facts.dataEnd },
@@ -744,17 +866,87 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     vbmetaOffset: 2048,
     vbmeta: Buffer.alloc(16),
   });
-  const collision = inspectAvbFooter({
-    fileSize: colliding.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: colliding.subarray(colliding.length - 64),
-  });
+  const collision = inspectFooter(
+    colliding.length,
+    colliding.subarray(colliding.length - 64),
+  );
   expect(collision.ok).toBe(false);
   if (collision.ok) return;
   expect(collision.error.message).toContain(
     "AVB vbmeta overlaps a component at offset 2048",
   );
 });
+
+it("refuses an AVB footer with a major version libavb does not support", () => {
+  const image = buildBootImage({
+    version: 0,
+    kernel: Buffer.alloc(64, 1),
+    ramdisk: Buffer.alloc(0),
+  });
+  const facts = parsed(image);
+  const footerWithMajor = (major: number, minor = 0) => {
+    const bytes = appendAvbFooter(image);
+    bytes.writeUInt32BE(major, bytes.length - 60);
+    bytes.writeUInt32BE(minor, bytes.length - 56);
+    return inspectAvbFooter({
+      fileSize: bytes.length,
+      dataEnd: facts.dataEnd,
+      imageEnd: facts.imageEnd,
+      headerOccupied: facts.headerOccupied,
+      components: facts.components,
+      tail: bytes.subarray(bytes.length - 64),
+    });
+  };
+  expect(footerWithMajor(1, 3)).toMatchObject({
+    ok: true,
+    value: { present: true, versionMajor: 1, versionMinor: 3 },
+  });
+  for (const major of [2, 99]) {
+    const result = footerWithMajor(major);
+    expect(result).toMatchObject({ ok: false, error: { kind: "malformed" } });
+    if (result.ok) return;
+    expect(result.error.message).toContain(
+      `AVB footer version ${major}.0 is not supported`,
+    );
+  }
+});
+
+const headerOnlyBoot = (version: 0 | 1 | 2 | 3 | 4): Buffer =>
+  buildBootImage({
+    version,
+    kernel: Buffer.alloc(0),
+    ramdisk: Buffer.alloc(0),
+  });
+
+it.each([
+  ["boot v0", headerOnlyBoot(0), 1632, 2048],
+  ["boot v1", headerOnlyBoot(1), 1648, 2048],
+  ["boot v2", headerOnlyBoot(2), 1660, 2048],
+  ["boot v3", headerOnlyBoot(3), 1580, 4096],
+  ["boot v4", headerOnlyBoot(4), 1584, 4096],
+  ["vendor boot v3", buildVendorBootImage({ version: 3 }), 2112, 4096],
+  ["vendor boot v4", buildVendorBootImage({ version: 4 }), 2128, 4096],
+  [
+    "extended vendor boot v4",
+    buildVendorBootImage({ version: 4, headerSize: 5089 }),
+    5089,
+    8192,
+  ],
+])(
+  "requires the complete %s header page even without components",
+  (_name, image, headerSize, occupied) => {
+    for (const availableBytes of [headerSize, occupied - 1])
+      expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+        kind: "truncated",
+        failure: {
+          field: "header",
+          offset: 0,
+          extent: { availableBytes, requiredBytes: occupied },
+        },
+      });
+    expect(parsed(image.subarray(0, occupied))).toMatchObject({
+      dataEnd: occupied,
+      imageEnd: occupied,
+    });
+  },
+);

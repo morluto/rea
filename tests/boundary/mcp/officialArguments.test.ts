@@ -1,6 +1,5 @@
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
@@ -20,22 +19,18 @@ import {
   createBinarySessionTargets,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connect = async (analysis: AnalysisOperationPort) => {
   const server = createServer({ kind: "fixed", analysis });
-  const client = new Client(
-    { name: "argument-parity", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "argument-parity",
+    version: "1.0.0",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return client;
 };
 
@@ -197,6 +192,9 @@ describe("official operation arguments", () => {
       name: dossier.procedure.name,
       comment: "existing finding",
       inline_comment: "existing inline finding",
+      signature: "undefined fixture_main()",
+      signature_source: "default",
+      calling_convention: "unknown",
     };
     const parameters: Readonly<Record<string, JsonValue>>[] = [];
     const client = await connect({

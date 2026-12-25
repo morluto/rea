@@ -3,7 +3,8 @@ import {
   artifactFilePrimaryFacts,
   ArtifactReaderFailure,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  projectSelectedArtifactFileFailure,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
   type ArtifactResourceScope,
   readStableArtifact,
@@ -15,7 +16,6 @@ import {
 import { parseProguardMapping } from "../domain/android/proguardMapping.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -23,9 +23,10 @@ import {
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import type { LimitRef } from "../domain/parseFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -42,7 +43,6 @@ interface MappingRead {
   readonly deadline: AndroidMappingReadDeadline | undefined;
 }
 
-/** Select the first recorded interruption before cleanup changes its outer tag. */
 const mappingInterruption = (
   read: MappingRead,
   cause: unknown,
@@ -65,7 +65,23 @@ const invalidMapping = (
     { path: ["mapping_path"], reason, message },
   ]);
 
-/** Classify the read's primary failure as the caller's selection where it is one. */
+const mappingCapacityAllowance = (limit: LimitRef) =>
+  limit.name === "projection"
+    ? fixedAllowanceOptions(
+        "The Android mapping projection allowance",
+        "parser",
+        {
+          limit: limit.maximum,
+          unit: "bytes",
+          narrowing: "Select a mapping with a smaller per-class projection.",
+        },
+      )
+    : fixedAllowanceOptions("The Android mapping index allowance", "parser", {
+        limit: limit.maximum,
+        unit: "bytes",
+        narrowing: "Select a smaller mapping index.",
+      });
+
 const readFailurePrimary = (
   cause: unknown,
   read: MappingRead,
@@ -87,35 +103,35 @@ const readFailurePrimary = (
       { maximum_bytes: ANDROID_MAPPING_LIMITS.fileBytes },
       {
         cause: owned,
-        retryable: false,
-        remediationAction:
-          "Select a mapping file within the fixed mapping byte limit.",
+        ...fixedAllowanceOptions(
+          "The Android mapping file byte allowance",
+          "input",
+          {
+            limit: ANDROID_MAPPING_LIMITS.fileBytes,
+            unit: "bytes",
+            narrowing:
+              "Select a mapping file within the fixed mapping byte limit.",
+          },
+        ),
       },
     );
   if (owned?.reason === "integrity")
     return readerIntegrityFailure(read.operation, read.path, owned);
   if (owned?.reason === "path")
-    return invalidMapping(read, "invalid_value", owned.message, {
-      cause: owned,
-      ...stableArtifactInputRecovery(owned),
-    });
-  if (primary instanceof Error && "code" in primary) {
-    if (primary.code === "EACCES" || primary.code === "EPERM")
-      return new AnalysisAccessDeniedError(
-        read.operation,
-        read.path,
-        primary.code,
-        { cause: primary },
-      );
-    if (isSelectedRegularFileError(primary))
-      return invalidMapping(
-        read,
-        "invalid_value",
-        `Selected mapping file could not be read (${primary.code}): ${read.path}`,
-        { cause: primary },
-      );
-  }
-  // The scope can refuse admission during shutdown before any physical read.
+    return invalidMapping(
+      read,
+      "invalid_value",
+      owned.message,
+      stableArtifactInputOptions(owned),
+    );
+  const selected = projectSelectedArtifactFileFailure(
+    primary,
+    read.operation,
+    read.path,
+    "mapping file",
+    "mapping_path",
+  );
+  if (selected !== undefined) return selected;
   if (
     owned?.reason === "unavailable" &&
     owned.cleanup === undefined &&
@@ -131,7 +147,6 @@ const readFailurePrimary = (
   });
 };
 
-/** Preserve the read's outcome, any later interruption, and its descriptor lease. */
 const readFailure = (cause: unknown, read: MappingRead): AnalysisError => {
   const primary = readFailurePrimary(cause, read);
   if (
@@ -151,11 +166,6 @@ const readFailure = (cause: unknown, read: MappingRead): AnalysisError => {
   );
 };
 
-/**
- * Read and parse one caller-selected R8/ProGuard mapping as a bounded,
- * identity-checked regular file. Failed descriptor cleanup stays owned by the
- * caller's resource scope.
- */
 export const readAndroidMapping = async (
   path: string,
   operation: string,
@@ -180,9 +190,6 @@ export const readAndroidMapping = async (
     return err(readFailure(cause, read));
   }
   const file = { path, sha256: snapshot.sha256, bytes: snapshot.bytes.length };
-  // Only parsed facts are reused. The selected regular file is re-read and
-  // identity-checked on every call; path/identity metadata always comes from it.
-  // Parser options are fixed for this provider lifetime, independent of APKs.
   if (cached?.file.sha256 === file.sha256 && cached.file.bytes === file.bytes)
     return ok({ file, mapping: cached.mapping });
   const malformed = (message: string) =>
@@ -193,7 +200,6 @@ export const readAndroidMapping = async (
     );
   let text: string;
   try {
-    // A mapping file saved by an editor may start with a BOM signature.
     text = decodeStrictUtf8(snapshot.bytes, "strip-signature");
   } catch {
     return malformed(`Mapping file is not valid UTF-8: ${path}`);
@@ -211,10 +217,8 @@ export const readAndroidMapping = async (
           { limit_bytes: limit.maximum, line },
           {
             cause,
-            retryable: false,
             diagnostics: { mapping_path: path, mapping_sha256: file.sha256 },
-            remediationAction:
-              "Select a smaller mapping index or a mapping with a smaller per-class projection.",
+            ...mappingCapacityAllowance(limit),
           },
         ),
       );

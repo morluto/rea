@@ -7,19 +7,12 @@ import type { AnalysisControlLimit } from "./analysisSettings.js";
 
 import type { BrowserObservationOperation } from "./browserObservationErrors.js";
 
-/**
- * CDP command and WebSocket handshake deadline. Discovery and cleanup grace
- * are separate phases and stay fixed.
- */
 export const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 20_000;
 
-/** Per-response deadline for loopback CDP discovery documents. */
 export const CDP_DISCOVERY_RESPONSE_TIMEOUT_MS = 10_000;
 
-/** Cleanup grace after a CDP runtime command. It does not extend the command deadline. */
 export const CDP_CLEANUP_GRACE_MS = 5_000;
 
-/** Optional caller deadline. An omitted field stays absent in Evidence. */
 export const optionalBrowserDeadlineMs = (description: string) =>
   timerDurationMsSchema.optional().describe(description);
 
@@ -37,18 +30,16 @@ export const browserDeadlineIncrease = (
     ? `Increase ${key} above ${String(timeoutMs)} (integer milliseconds from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)}; omitted means ${String(defaultMs)}).`
     : `${key} is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms; do not increase it further.`;
 
-/** Recovery for a caller-selectable browser deadline, with the control it binds. */
 export interface BrowserDeadlineRecovery {
   readonly userMessage: string;
   readonly remediationAction: string;
-  /** Present when the caller can select the deadline on the next call. */
+  readonly deadlineRecoveryContext?: string;
   readonly limit?: AnalysisControlLimit;
 }
 
 export const browserDeadlineRetry =
   "Applies on the next call. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.";
 
-/** Fixed allowance the caller cannot raise through a sibling deadline. */
 export const noRuntimeOverrideSentence = (
   allowance: string,
   unrelatedControl?: string,
@@ -59,12 +50,10 @@ export const noRuntimeOverrideSentence = (
       : ` ${unrelatedControl} does not raise it.`
   }`;
 
-/** Handshake and per-command deadline shared by CDP browser tools. */
 export const webRuntimeCommandTimeoutSchema = optionalBrowserDeadlineMs(
   `CDP WebSocket handshake and per-command response deadline in milliseconds (default ${String(DEFAULT_CDP_COMMAND_TIMEOUT_MS)}). Omitted means ${String(DEFAULT_CDP_COMMAND_TIMEOUT_MS)} and applies on the next call. deadlineExpired for a handshake or command is not the caller observation window, not the CDP discovery deadline (default ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms, or discovery_timeout_ms where supported), and not the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace. It also bounds passive script-source collection and the inspection/source-join phase that share this deadline. Does not raise the fixed protocol, retained-event, or source byte budgets, or the cleanup grace, which have no runtime override.`,
 );
 
-/** Per-response HTTP discovery and browser-socket discovery deadline. */
 export const browserDiscoveryTimeoutSchema = optionalBrowserDeadlineMs(
   `Loopback CDP HTTP discovery per-response deadline and browser-socket handshake plus discovery (Browser.getVersion, Target.getTargets) deadline in milliseconds (default ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)}). Omitted means ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} and applies on the next call. Separate from command_timeout_ms, the caller observation window, and the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace. Does not raise the fixed HTTP discovery document or WebSocket protocol byte budgets, which have no runtime override.`,
 );
@@ -108,7 +97,6 @@ export const cdpCommandTimeoutIsSelectable = (
   operation: BrowserObservationOperation,
 ): boolean => COMMAND_TIMEOUT_OPERATIONS.has(operation);
 
-/** Name command_timeout_ms as an unrelated control only when that operation accepts it. */
 export const cdpCommandTimeoutUnrelatedControl = (
   operation: BrowserObservationOperation,
 ): string | undefined =>
@@ -130,7 +118,6 @@ const cdpDeadlineSubject = (
   return `CDP command ${method ?? "request"} exceeded its ${budget} response deadline (deadlineExpired).`;
 };
 
-/** Name the CDP deadline, and name command_timeout_ms only when the operation accepts it. */
 export const cdpCommandDeadlineRecovery = (
   timeoutMs: number,
   phase: CdpCommandDeadlinePhase,
@@ -144,18 +131,19 @@ export const cdpCommandDeadlineRecovery = (
     );
     return { userMessage: fixed, remediationAction: fixed };
   }
+  const deadlineRecoveryContext = `${browserDeadlineRetry} command_timeout_ms does not raise the CDP discovery deadline (default ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms, or discovery_timeout_ms where supported), nor the fixed protocol, retained-event, or source byte budgets or the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace, which have no runtime override.`;
   return {
     userMessage: `${subject} This is not the caller observation window, not the ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms CDP discovery deadline, and not the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace.`,
+    deadlineRecoveryContext,
     limit: deadlineParameterLimit(
       "command_timeout_ms",
       timeoutMs,
       DEFAULT_CDP_COMMAND_TIMEOUT_MS,
     ),
-    remediationAction: `${browserDeadlineIncrease("command_timeout_ms", timeoutMs, DEFAULT_CDP_COMMAND_TIMEOUT_MS)} ${browserDeadlineRetry} command_timeout_ms does not raise the CDP discovery deadline (default ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms, or discovery_timeout_ms where supported), nor the fixed protocol, retained-event, or source byte budgets or the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace, which have no runtime override.`,
+    remediationAction: `${browserDeadlineIncrease("command_timeout_ms", timeoutMs, DEFAULT_CDP_COMMAND_TIMEOUT_MS)} ${deadlineRecoveryContext}`,
   };
 };
 
-/** Name the CDP discovery deadline, and name discovery_timeout_ms only when the operation accepts it. */
 export const cdpDiscoveryTimeoutRecovery = (
   operation: BrowserObservationOperation,
   timeoutMs: number,
@@ -187,6 +175,7 @@ export const cdpDiscoveryTimeoutRecovery = (
   );
   return {
     userMessage: `${subject} This is not the caller observation window and not the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace. ${fixedBudget}`,
+    deadlineRecoveryContext: `${browserDeadlineRetry} ${fixedBudget}`,
     remediationAction: `${browserDeadlineIncrease("discovery_timeout_ms", timeoutMs, CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ${browserDeadlineRetry} ${fixedBudget}`,
     limit: deadlineParameterLimit(
       "discovery_timeout_ms",
@@ -196,7 +185,6 @@ export const cdpDiscoveryTimeoutRecovery = (
   };
 };
 
-/** Cleanup grace is a fixed phase after the command deadline. */
 export const cdpCleanupGraceExpired = (): string =>
   noRuntimeOverrideSentence(
     `CDP runtime cleanup exceeded its ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace.`,

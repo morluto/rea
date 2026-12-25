@@ -1,13 +1,20 @@
-import type { z } from "zod";
+import { z } from "zod";
+import { isRecord } from "../../kernel/isRecord.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { evidenceLocalTarget, type Evidence } from "../evidence.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
 import { err, ok, type Result } from "../result.js";
-import { ownedJsonValueSchema } from "../jsonValue.js";
+import { ownedJsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
+import type { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 
-/** Bind a projected artifact to the parent subject when one is recorded. */
 export const validateAnalysisViewSubject = (
   subject: Evidence["subject"] | undefined,
   artifactSha256: string | null | undefined,
@@ -22,7 +29,10 @@ export const validateAnalysisViewSubject = (
       );
 };
 
-/** Parent record already resolved from inline Evidence or a session reference. */
+export type FormatRecordHeader = z.output<
+  typeof systemdJournalObjectHeaderSchema
+>;
+
 export interface AnalysisViewParent {
   readonly evidenceId: string;
   readonly operation: string;
@@ -33,22 +43,25 @@ export interface AnalysisViewParent {
   readonly analysisProfile?: Evidence["analysis_profile"];
   readonly authority?: Evidence["authority"];
   readonly environment?: Evidence["environment"];
-  /** The owner proved normalizedResult belongs to a sealed, deep-frozen Evidence snapshot. */
   readonly sealedResult?: boolean;
-  /** Subject presentation for this delivery, including explicit absence. */
   readonly subject?: Evidence["subject"];
   readonly limitations: readonly string[];
   readonly artifact?: { readonly path: string; readonly sha256: string } | null;
-  /** Parent Evidence parameters, when the parent operation records them. */
   readonly parameters?: unknown;
+  readonly evidence?: Evidence;
+  readonly formatRecordPage?: {
+    readonly items: readonly FormatRecordHeader[];
+    readonly total: number;
+  };
 }
 import {
   canBorrowParsedJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
   freezeOwnedJsonTreeSnapshot,
+  immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "../immutableJson.js";
 
-/** One owning schema reuses validated immutable facts for their retained lifetime. */
 export const createAnalysisViewResultReader = <Value>(parser: {
   readonly safeParse: (input: unknown) => z.ZodSafeParseResult<Value>;
 }): ((parent: AnalysisViewParent) => Result<Value, AnalysisError>) => {
@@ -76,7 +89,100 @@ export const createAnalysisViewResultReader = <Value>(parser: {
   };
 };
 
-/** Parse a parent's result with its owning parser; issues point into the view source. */
+const REPORT_ROWS_PER_CHECKPOINT = 128;
+
+export const createReportArrayReader = <
+  Field extends string,
+  Report extends Record<Field, unknown[]> & Record<string, unknown>,
+>({
+  schema,
+  header,
+  field,
+  row,
+}: {
+  readonly schema: z.ZodType<Report>;
+  readonly header: z.ZodType<Omit<Report, Field>>;
+  readonly field: Field;
+  readonly row: z.ZodType<Report[Field][number]>;
+}) => {
+  const checked = new WeakMap<object, Report>();
+  return function* readReport(
+    parent: AnalysisViewParent,
+  ): Generator<void, Result<Report, AnalysisError>> {
+    const source = parent.normalizedResult;
+    if (!isRecord(source) || !Array.isArray(source[field]))
+      return parseAnalysisViewResult(schema, parent);
+    const rawRows: readonly unknown[] = source[field];
+    const cacheKey =
+      parent.sealedResult === true && isImmutableJsonSnapshot(source)
+        ? source
+        : undefined;
+    const known = cacheKey === undefined ? undefined : checked.get(cacheKey);
+    if (known !== undefined) return ok(known);
+    const parsedHeader = header.safeParse(source);
+    const issues = parsedHeader.success ? [] : [...parsedHeader.error.issues];
+    const sourceRows = immutableJsonSnapshotMember(cacheKey, field);
+    const rows: Report[Field][number][] = [];
+    for (const [index, entry] of rawRows.entries()) {
+      if (index > 0 && index % REPORT_ROWS_PER_CHECKPOINT === 0) yield;
+      const parsed = row.safeParse(entry);
+      if (parsed.success) {
+        const original = immutableJsonSnapshotMember(sourceRows, String(index));
+        rows.push(
+          canBorrowParsedJsonSnapshot(original, parsed.data)
+            ? original
+            : parsed.data,
+        );
+      } else {
+        for (const issue of parsed.error.issues)
+          issues.push({ ...issue, path: [field, index, ...issue.path] });
+      }
+    }
+    if (!parsedHeader.success || issues.length > 0)
+      return err(analysisViewResultInputError(source, new z.ZodError(issues)));
+    const report = { ...parsedHeader.data, [field]: rows } as Report;
+    if (cacheKey !== undefined) {
+      yield* freezeOwnedJsonSnapshotSteps(report as JsonValue);
+      checked.set(cacheKey, report);
+    }
+    return ok(report);
+  };
+};
+
+export const createReportProjector = <
+  Report,
+  View extends AdmittedView,
+  Output extends Result<unknown, AnalysisError>,
+>(
+  parser: Parameters<typeof createAnalysisViewResultReader<Report>>[0],
+  kinds: readonly View["kind"][],
+  unsupportedMessage: string,
+  project: (parent: AnalysisViewParent, view: View, report: Report) => Output,
+  ...unsupportedFields: readonly string[]
+) => {
+  const read = createAnalysisViewResultReader(parser);
+  return (parent: AnalysisViewParent, admitted: AdmittedView) => {
+    const view = ownedView<View>(admitted, ...kinds);
+    if (view === undefined)
+      return invalidAnalysisView(unsupportedMessage, ...unsupportedFields);
+    const parsed = read(parent);
+    return parsed.ok ? project(parent, view, parsed.value) : parsed;
+  };
+};
+
+export const createSummaryReportProjector = <
+  Report,
+  Output extends Result<unknown, AnalysisError>,
+>(
+  parser: Parameters<typeof createAnalysisViewResultReader<Report>>[0],
+  unsupportedMessage: string,
+  project: (
+    parent: AnalysisViewParent,
+    view: SummaryAnalysisView,
+    report: Report,
+  ) => Output,
+) => createReportProjector(parser, ["summary"], unsupportedMessage, project);
+
 export const parseAnalysisViewResult = <Value>(
   parser: {
     readonly safeParse: (input: unknown) => z.ZodSafeParseResult<Value>;
@@ -90,7 +196,6 @@ export const parseAnalysisViewResult = <Value>(
   );
 };
 
-/** Locate schema failures inside the retained result, including throwing parsers. */
 export const analysisViewResultInputError = (
   input: unknown,
   cause: z.ZodError,
@@ -105,7 +210,6 @@ export const analysisViewResultInputError = (
     { cause },
   );
 
-/** Path named by a parent result, or the Evidence id when the result has none. */
 export const parentArtifactPath = (parent: AnalysisViewParent): string => {
   if (
     typeof parent.normalizedResult === "object" &&
