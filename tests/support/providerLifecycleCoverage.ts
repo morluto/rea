@@ -1454,6 +1454,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-evm-proxy": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/evmProxyMcpCli.test.ts",
+        "reports the same clone facts through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/EvmProxyProvider.test.ts"),
+  ),
   "rea-solidity-metadata": inProcess(
     covered(
       test(

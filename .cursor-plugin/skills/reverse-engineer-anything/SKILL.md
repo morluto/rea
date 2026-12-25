@@ -263,6 +263,9 @@ explicit path or endpoint and do not need it.
     [APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md).
   - EVM bytecode interface. `inspect_evm_interface`.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
+  - Standard ERC-1167 clone proxy. `inspect_evm_proxy`; `none_recognized` does
+    not rule out a proxy.
+    [EVM proxy guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-proxies.md).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
   - Go binaries. `inspect_go_binary`.
