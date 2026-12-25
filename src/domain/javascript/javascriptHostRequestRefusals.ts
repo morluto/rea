@@ -1,5 +1,6 @@
 import * as t from "@babel/types";
 
+import { htmlUrlText } from "../artifactPathSyntax.js";
 import {
   isObjectPrototypeSetter,
   objectDataPropertyValue,
@@ -19,6 +20,16 @@ const WEBSOCKET_SCHEMES = new Set(["ws:", "wss:", "http:", "https:"]);
 
 const hasUrlCredentials = (url: URL | null): boolean =>
   url !== null && (url.username !== "" || url.password !== "");
+
+const explicitAuthorityUrl = (url: string): URL | null | undefined => {
+  const text = htmlUrlText(url);
+  const special =
+    /^(?:[hH][tT][tT][pP][sS]?|[wW][sS][sS]?):[\x2F\x5C]{2}/u.test(text);
+  if (!special && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(text))
+    return undefined;
+  if (!URL.canParse(text)) return special ? null : undefined;
+  return new URL(text);
+};
 
 const carriesCredentials = (url: string): boolean => {
   const parsedText = url
@@ -80,7 +91,15 @@ const fetchRefused = (node: t.Node): boolean => {
   const [input, init] = node.arguments;
   if (input === undefined || t.isSpreadElement(input)) return false;
   const url = stringValue(input);
-  if (url !== undefined && carriesCredentials(url)) return true;
+  if (url !== undefined) {
+    const absolute = explicitAuthorityUrl(url);
+    if (
+      absolute === null ||
+      (absolute !== undefined && hasUrlCredentials(absolute)) ||
+      carriesCredentials(url)
+    )
+      return true;
+  }
   if (init === undefined || t.isSpreadElement(init)) return false;
   const options = unwrapJavaScriptExpression(init).node;
   if (!t.isObjectExpression(options)) return false;
@@ -129,6 +148,7 @@ const webSocketRefused = (node: t.Node): boolean => {
   const url = stringValue(target);
   if (url !== undefined) {
     if (url.includes("#")) return true;
+    if (explicitAuthorityUrl(url) === null) return true;
     if (URL.canParse(url) && !WEBSOCKET_SCHEMES.has(new URL(url).protocol))
       return true;
   }
