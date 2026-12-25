@@ -55,6 +55,7 @@ it.each(formats)(
         ok: false,
         error: {
           kind: "truncated",
+          extent: { availableBytes: length, requiredBytes: headerSize },
           message: expect.stringContaining(
             `${String(length)} bytes available, ${String(headerSize)} required`,
           ),
