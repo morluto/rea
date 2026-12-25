@@ -20,7 +20,7 @@ import { createServer } from "../../src/server/createServer.js";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
 
 const count = Number(process.argv[2]);
-const testCancellation = process.argv[3] === "cancel";
+const cancellationMode = process.argv[3];
 const started = performance.now();
 const sha256 = "0".repeat(64);
 const root = artifactIdForContent(sha256);
@@ -127,7 +127,7 @@ const session = new BinarySession(
 const retained = session.recordEvidence(evidence);
 if (!retained.ok) throw retained.error;
 const server = createServer({ kind: "session", session }, { environment: {} });
-if (testCancellation) server.enableRequestTracking();
+if (cancellationMode !== undefined) server.enableRequestTracking();
 const client = new Client(
   {
     name: "occurrence-completion-control",
@@ -152,14 +152,52 @@ try {
   const expected = occurrences
     .map(({ occurrence_id }) => occurrence_id)
     .sort(compareUnicodeCodePoints);
+  let cancelledAfter = 0;
+  if (cancellationMode === "cancel-cold") {
+    const controller = new AbortController();
+    const observedIds = new Set(expected);
+    const set = Map.prototype.set;
+    Map.prototype.set = function (this: Map<unknown, unknown>, key, value) {
+      if (
+        typeof key === "string" &&
+        observedIds.has(key) &&
+        typeof value === "object" &&
+        value !== null &&
+        "occurrence_id" in value &&
+        value.occurrence_id === key
+      ) {
+        cancelledAfter += 1;
+        if (cancelledAfter === 1)
+          setImmediate(() =>
+            controller.abort(new Error("cancelled inventory assembly")),
+          );
+      }
+      return set.call(this, key, value);
+    };
+    try {
+      const outcome = await complete("OCC_", controller.signal).then(
+        () => "completed",
+        (cause: unknown) => cause,
+      );
+      await client.ping();
+      assert.equal(await server.drainRequests(), true);
+      assert.ok(
+        cancelledAfter > 0 && cancelledAfter < expected.length,
+        `cancelled assembly visited ${cancelledAfter} of ${expected.length} occurrences`,
+      );
+      assert.ok(outcome instanceof Error);
+      assert.match(outcome.message, /cancelled inventory assembly/u);
+    } finally {
+      Map.prototype.set = set;
+    }
+  }
   const result = await complete("OCC_");
   assert.deepEqual(result, {
     values: expected.slice(0, 100),
     total: expected.length,
     hasMore: expected.length > 100,
   });
-  let cancelledAfter = 0;
-  if (testCancellation) {
+  if (cancellationMode === "cancel") {
     const controller = new AbortController();
     const observedIds = new Set(expected);
     const startsWith = String.prototype.startsWith;
