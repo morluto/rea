@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-24)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-25)
 
 
 ### ⚠ BREAKING CHANGES
@@ -2886,6 +2886,7 @@
 * **tests:** reuse the cold compiler cache fixture across invalidation cases ([#23320](https://github.com/morluto/rea/issues/23320)) ([d3d1847](https://github.com/morluto/rea/commit/d3d18474c7d6dfa0670f41ea5896c8169ad008d2))
 * **tests:** reuse the shell dispatcher for CI GitHub fixtures ([#23868](https://github.com/morluto/rea/issues/23868)) ([1b48f4d](https://github.com/morluto/rea/commit/1b48f4d2bc125b4aeb2f2871faaca06ebd910077))
 * **tests:** reuse the shell dispatcher for installer fixtures ([#23861](https://github.com/morluto/rea/issues/23861)) ([311aebc](https://github.com/morluto/rea/commit/311aebc112eb64a18df27b2f0742caba348ca7cf))
+* **tests:** reuse the YAML package in generated skill fixtures ([#24134](https://github.com/morluto/rea/issues/24134)) ([97eb5b1](https://github.com/morluto/rea/commit/97eb5b1ff9afa9993ee666706370aa5391fdf459))
 * **tests:** reuse unchanged CI workflow YAML across assertions ([#23539](https://github.com/morluto/rea/issues/23539)) ([a8b343a](https://github.com/morluto/rea/commit/a8b343a63f4047129ab27d7a6a57894d2725868e))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
 * **tests:** skip bundle name construction for unrelated CLI imports ([#23370](https://github.com/morluto/rea/issues/23370)) ([d05581a](https://github.com/morluto/rea/commit/d05581a35a8c34e2bce75396f4c9710390ab62e0))
