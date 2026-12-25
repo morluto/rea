@@ -184,11 +184,35 @@ describe("private projection root verification", () => {
     ).toThrow(expect.objectContaining({ check: "output" }));
   });
 
-  it("does not count two SYSTEM grants as distinct trustees", () => {
-    const folder = "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;SY)";
-    const env = environment(report(folder, folder, image, "SY"));
+  it.each(["SY", "S-1-5-18"])(
+    "accepts one protected grant when SYSTEM is the owner (%s)",
+    (owner) => {
+      const folder = `O:${owner}D:P(A;OICI;FA;;;${owner})`;
+      const file = `O:${owner}D:PAI(A;;FA;;;${owner})`;
+      const env = environment(report(folder, folder, file, owner));
+      const target = projectWindowsNativeArtifact(artifact, env);
+      expect(target).toBe(targetOf(artifact));
+      expect(readFileSync(target).equals(artifact)).toBe(true);
+    },
+  );
+
+  it.each([
+    ["unprotected folder", "O:SYD:AI(A;OICI;FA;;;SY)", "protection"],
+    ["unrelated grant", "O:SYD:P(A;OICI;FA;;;BA)", "access"],
+    ["additional grant", "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", "access"],
+    ["wrong owner", "O:BAD:P(A;OICI;FA;;;SY)", "owner"],
+    [
+      "duplicate SYSTEM grant",
+      "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;SY)",
+      "access",
+    ],
+  ])("refuses a SYSTEM projection with %s", (_name, digest, check) => {
+    const folder = "O:SYD:P(A;OICI;FA;;;SY)";
+    const env = environment(
+      report(folder, digest, "O:SYD:P(A;;FA;;;SY)", "SY"),
+    );
     expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
-      expect.objectContaining({ check: "access" }),
+      expect.objectContaining({ check }),
     );
     expect(env.calls).toHaveLength(1);
   });

@@ -57,6 +57,8 @@ const FILESYSTEM_EXIT_CODE = 4;
 const OWNER_EXIT_CODE = 5;
 const ACCESS_EXIT_CODE = 6;
 
+const SYSTEM_SID = "S-1-5-18";
+
 const ESTABLISH_PRIVATE_PROJECTION_SCRIPT = `trap{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
 $ErrorActionPreference='Stop'
 $root=$env:${WINDOWS_NATIVE_PROJECTION_ROOT_VARIABLE}
@@ -64,7 +66,7 @@ $digest=[IO.Path]::Combine($root,$env:${WINDOWS_NATIVE_PROJECTION_DIGEST_VARIABL
 $name=$env:${WINDOWS_NATIVE_PROJECTION_FILE_VARIABLE}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $user=$identity.User
-$system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+$system=[Security.Principal.SecurityIdentifier]::new('${SYSTEM_SID}')
 function Refuse($code,$message){
   [Console]::Error.WriteLine($message)
   exit $code
@@ -86,7 +88,9 @@ function New-PrivateSecurity([bool]$directory){
   }
   $acl.SetOwner($user)
   $acl.SetAccessRuleProtection($true,$false)
-  foreach($trustee in @($user,$system)){
+  $trustees=@($user)
+  if(!$user.Equals($system)){$trustees+=$system}
+  foreach($trustee in $trustees){
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($trustee,'FullControl',$flags,'None','Allow'))
   }
   return $acl
@@ -219,10 +223,11 @@ const verifyPrivateDescriptor = (
   const flags = object === "image" ? "" : "OICI";
   const account = `(A;${flags};FA;;;${user})`;
   const system = `(A;${flags};FA;;;${SYSTEM_TRUSTEE})`;
-  if (
-    user === SYSTEM_TRUSTEE ||
-    (aces !== account + system && aces !== system + account)
-  )
+  const grantsMatch =
+    user === SYSTEM_TRUSTEE || user === SYSTEM_SID
+      ? aces === account
+      : aces === account + system || aces === system + account;
+  if (!grantsMatch)
     throw new WindowsNativeProjectionError(
       "access",
       root,
