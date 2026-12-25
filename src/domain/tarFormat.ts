@@ -155,10 +155,7 @@ const isGnuVolumeLabelBlock = (block: Uint8Array): boolean =>
   tarHeaderChecksumMatches(block);
 
 const tarBlockDialect = (block: Uint8Array): TarHeaderDialect | undefined =>
-  tarHeaderDialect(block) ??
-  (block.length === TAR_BLOCK_BYTES && isGnuVolumeLabelBlock(block)
-    ? "gnu"
-    : undefined);
+  tarHeaderDialect(block) ?? (isGnuVolumeLabelBlock(block) ? "gnu" : undefined);
 
 export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   if (block.length !== TAR_BLOCK_BYTES)

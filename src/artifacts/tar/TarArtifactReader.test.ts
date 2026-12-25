@@ -232,19 +232,34 @@ describe.each([
   ["stored", tarFixture, "none"],
   ["gzip", gzipTarFixture, "gzip"],
 ] as const)("%s tar inventory", (_name, build, compression) => {
-  it("reads members after a GNU volume label without listing the label", async () => {
-    const bytes = labelled(gnuVolumeLabel());
-    const result = await read(compression === "gzip" ? gzipSync(bytes) : bytes);
-    expect(result.entries.map(({ path }) => path)).toEqual(["a.txt"]);
-    expect(result.contents.get("a.txt")).toBe("a");
-    expect(result.coverage).toMatchObject([
-      { status: "complete", limitations: [] },
-    ]);
-    expect(result.metadata).toMatchObject({
-      dialects: ["gnu"],
-      end_state: "end-marker",
-    });
-  });
+  it.each([
+    { place: "first", before: [], paths: ["a.txt"] },
+    {
+      place: "after another member",
+      before: [{ name: "b.txt", data: "b" }],
+      paths: ["b.txt", "a.txt"],
+    },
+  ])(
+    "reads every member when a GNU volume label is $place",
+    async ({ before, paths }) => {
+      const bytes = Buffer.concat([
+        tarMembers(before),
+        labelled(gnuVolumeLabel()),
+      ]);
+      const result = await read(
+        compression === "gzip" ? gzipSync(bytes) : bytes,
+      );
+      expect(result.entries.map(({ path }) => path)).toEqual(paths);
+      expect(result.contents.get("a.txt")).toBe("a");
+      expect(result.coverage).toMatchObject([
+        { status: "complete", limitations: [] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        dialects: before.length === 0 ? ["gnu"] : ["gnu", "ustar"],
+        end_state: "end-marker",
+      });
+    },
+  );
 
   it("lists members with modes, links and complete coverage", async () => {
     const result = await read(build(RELEASE_TAR_MEMBERS));

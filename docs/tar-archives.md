@@ -9,7 +9,7 @@ and `<guid>/pathname` members.
 REA checks file bytes regardless of the file name. A tar inventory starts
 with a 512-byte ustar or GNU header with a valid checksum. It can also start
 with the volume label that GNU `tar -V` writes. That block has typeflag `V`,
-no magic and zeros from the magic field to its end. A validated
+a valid checksum, no magic and zeros from the magic field to its end. A validated
 header takes precedence over a ZIP, iNES or PlayStation signature in the
 first member name. If bytes in another archive resemble a damaged tar header,
 REA continues checking the other formats before reporting a tar error.
@@ -150,7 +150,8 @@ Hard links, character and block devices, FIFOs, GNU sparse members (typeflag
 `S` or pax `GNU.sparse.*`) and vendor typeflags are reported as traversal
 omissions, which make coverage `unknown`. A GNU volume label and the
 archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
-the ustar magic are unsupported.
+the ustar magic are unsupported. So are the continuation headers
+that start the second and later volumes of a `tar -M` set.
 
 Unsafe member paths are handled as they are for ZIP. An absolute path, a
 `..` component or a NUL refuses inventory with a path error, and
