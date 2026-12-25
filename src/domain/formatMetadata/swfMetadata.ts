@@ -194,7 +194,7 @@ export const swfSoundStreamMetadataSchema = swfSoundBlockMetadataSchema
   })
   .extend({
     kind: z.literal("swf-sound-stream"),
-    sound_format: z.literal([0, 2, 3]),
+    sound_format: z.literal([0, 1, 2, 3]),
     wave_rate_hz: swfSoundMetadataSchema.shape.wave_rate_hz,
     first_frame: z.int().positive(),
     last_frame: z.int().positive(),

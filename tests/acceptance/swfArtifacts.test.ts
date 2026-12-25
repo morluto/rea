@@ -891,6 +891,11 @@ cliTest(
       tag(1),
       tag(19, Buffer.of(0xff, 0x7f)),
       tag(1),
+      tag(45, Buffer.of(0xe, 0x1e, 8, 0)),
+      tag(19, Buffer.of(0x80, 0, 0x40)),
+      tag(1),
+      tag(19, Buffer.of(0xc0, 0, 0, 0x78)),
+      tag(1),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -955,7 +960,20 @@ cliTest(
           last_frame: 3,
         },
       });
-      if (!first || !second || !track || !pcm)
+      const adpcm = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/streams/4.wav",
+      );
+      expect(adpcm).toMatchObject({
+        source_location: null,
+        format_metadata: {
+          kind: "swf-sound-stream",
+          sound_format: 1,
+          sample_count: 3,
+          block_count: 2,
+          wave_rate_hz: 44100,
+        },
+      });
+      if (!first || !second || !track || !pcm || !adpcm)
         throw new Error("Missing stream blocks");
       expect((await call("open_binary", { path })).isError).not.toBe(true);
       expect(
@@ -969,6 +987,7 @@ cliTest(
           second.occurrence_id,
           track.occurrence_id,
           pcm.occurrence_id,
+          adpcm.occurrence_id,
         ],
       });
       expect(result.isError, JSON.stringify(result)).not.toBe(true);
@@ -978,6 +997,8 @@ cliTest(
       expect(
         (await readFile(join(output, track.logical_path))).equals(frames),
       ).toBe(true);
+      const compressed = await readFile(join(output, adpcm.logical_path));
+      expect([...compressed.subarray(44)]).toEqual([1, 0, 0, 0, 11, 0]);
       const wave = await readFile(join(output, pcm.logical_path));
       expect(wave.toString("ascii", 0, 4)).toBe("RIFF");
       expect([...wave.subarray(44)]).toEqual([0, 128, 255, 127]);
