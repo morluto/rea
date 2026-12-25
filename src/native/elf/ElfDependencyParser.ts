@@ -78,7 +78,10 @@ import {
 } from "../../domain/virtualFileMapping.js";
 import { architectureForElfMachine } from "../../domain/native/elfImage.js";
 import { Budget } from "../../domain/budget.js";
-import type { PrefixedByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type PrefixedByteSource,
+} from "../../domain/byteSource.js";
 
 const PT_LOAD = 1;
 const PT_DYNAMIC = 2;
@@ -1379,9 +1382,8 @@ export const parseElfDependenciesFromHandle = async (
       next = steps.next(undefined);
     } else {
       const slice =
-        step.offset + step.length <= source.prefix.length
-          ? source.prefix.subarray(step.offset, step.offset + step.length)
-          : await source.readRange(step.offset, step.length);
+        byteSourcePrefixRange(source, step.offset, step.length) ??
+        (await source.readRange(step.offset, step.length));
       if (slice.length !== step.length)
         throw new ArtifactReaderFailure(
           "integrity",
