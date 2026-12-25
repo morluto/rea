@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
   nixRegistrationLauncher,
@@ -104,6 +105,7 @@ it("follows a symlinked launcher to the Nix profile it selects", () => {
   const alias = "/home/tester/.local/bin/rea";
   fixture.links.set("/home/tester/.nix-profile", store + "-home-manager-path");
   fixture.links.set(profileLauncher, script);
+  fixture.links.set(dirname(alias), dirname(alias));
   fixture.links.set(alias, profileLauncher);
   fixture.links.set(packageRoot + "/bin/rea", script);
   fixture.files.set(
@@ -120,15 +122,14 @@ it("follows a symlinked launcher to the Nix profile it selects", () => {
 it("follows a relative launcher link from its real directory", () => {
   const packageRoot = store + "-rea-agents-7.1.0";
   const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
-  const profileLauncher = "/home/tester/.nix-profile/bin/rea";
-  const alias = "/home/tester/.local/bin/rea";
-  fixture.links.set("/home/tester/.nix-profile", store + "-home-manager-path");
+  const home = "/profiles/relative";
+  const profileLauncher = join(home, ".nix-profile/bin/rea");
+  const alias = join(home, ".local/bin/rea");
+  const physicalBin = join(home, "dotfiles/tools/bin");
+  fixture.links.set(join(home, ".nix-profile"), store + "-home-manager-path");
   fixture.links.set(profileLauncher, script);
-  fixture.links.set(
-    "/home/tester/.local/bin",
-    "/home/tester/dotfiles/tools/bin",
-  );
-  fixture.links.set(alias, "../../../.nix-profile/bin/rea");
+  fixture.links.set(dirname(alias), physicalBin);
+  fixture.links.set(join(physicalBin, "rea"), "../../../.nix-profile/bin/rea");
   fixture.links.set(packageRoot + "/bin/rea", script);
   fixture.files.set(
     packageRoot + "/lib/node_modules/rea-agents/package.json",
@@ -150,8 +151,9 @@ it.each(["rea", "rea-agents"])(
     const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
     const launcher = location + "/bin/" + bin;
     const alias = root + "/tools/bin/" + bin;
-    fixture.links.set(root + "/tools", root + "/tools");
-    fixture.links.set(root + "/tools/bin", "../active");
+    fixture.links.set(root, root);
+    fixture.links.set(root + "/tools", root + "/toolchain");
+    fixture.links.set(root + "/toolchain/bin", "../active");
     fixture.links.set(root + "/active", location + "/bin");
     fixture.links.set(location, store + "-profile");
     for (const path of [
@@ -185,6 +187,7 @@ it.each(["rea", "rea-agents"])(
 
 it("stops a directory link cycle before reaching an unrelated launcher", () => {
   const root = "/profiles/cycle";
+  fixture.links.set(root, root);
   fixture.links.set(root + "/links", root + "/more");
   fixture.links.set(root + "/more", root + "/links");
   for (const dir of ["links", "more"])

@@ -155,10 +155,12 @@ const nixLauncher = (
 
 const linkTarget = (path: string): string | undefined => {
   try {
-    const target = readlinkSync(path);
-    return isAbsolute(target)
-      ? target
-      : join(realpathSync(dirname(path)), target);
+    const name = basename(path);
+    if (!name || name === "." || name === "..") return undefined;
+    // Read the leaf and resolve its relative target against the same directory.
+    const parent = realpathSync(dirname(path));
+    const target = readlinkSync(join(parent, name));
+    return isAbsolute(target) ? target : join(parent, target);
   } catch {
     return undefined;
   }

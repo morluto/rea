@@ -200,10 +200,11 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   ' .claude.json
   unlink result
   export HOME="$TMPDIR/directory-link"
-  mkdir -p "$HOME/.local"
+  mkdir -p "$HOME/dotfiles/tools"
   cd "$HOME"
   ln -s ${profile} .nix-profile
-  ln -s ../.nix-profile/bin .local/bin
+  ln -s dotfiles/tools .local
+  ln -s ../../.nix-profile/bin .local/bin
   cli="$HOME/.local/bin/rea" setup --skill=false --yes > setup.json
   setupEditors "$HOME/.local/bin/rea-agents" > editors.json
   unlink .local/bin
