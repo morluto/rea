@@ -25,6 +25,9 @@ const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
 const conversion = (input: AbcCursor) =>
   conversions.get(input.reader.bytes[input.offset]!);
 
+export const storesLocal = (opcode: number | undefined) =>
+  opcode === 0x63 || opcode === 0xd5 || opcode === 0xd6 || opcode === 0xd7;
+
 export class Avm2Locals {
   readonly #inlineWrites = new Set<string>();
   readonly #names = new Map<number, string>([[0, "this"]]);
@@ -478,16 +481,7 @@ export class Avm2Locals {
       ) {
         left = `left${this.#methodOffset}`;
         this.#declare(left, source.pop().text);
-      } else if (
-        source.stack.length ||
-        !(
-          next === 0x48 ||
-          next === 0x63 ||
-          next === 0xd5 ||
-          next === 0xd6 ||
-          next === 0xd7
-        )
-      )
+      } else if (source.stack.length || !(next === 0x48 || storesLocal(next)))
         throw new ScriptStop("unsupported", source.offset);
       saved = `saved${this.#methodOffset}`;
       this.#declare(saved, name);
