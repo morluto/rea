@@ -80,6 +80,13 @@ export const readButton = (
   }
   let at = 3 + offset;
   if (offset < 3 || bytes[at - 1] !== 0) return "malformed";
+  let records = 5;
+  while (records < at - 1) {
+    if (!bytes[records]) return "malformed";
+    records = recordEnd(bytes, records);
+    if (records < 0) return "malformed";
+  }
+  if (records !== at - 1) return "malformed";
   while (at + 5 <= bytes.length) {
     const size = reader.u16(at);
     const end = size === 0 ? bytes.length : at + size;
