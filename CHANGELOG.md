@@ -1440,6 +1440,8 @@
 
 - Report thin Mach-O files cut before their fixed header as truncated. [#21154](https://github.com/morluto/rea/pull/21154). Thanks @XiaoBinGan.
 
+- Inspect and extract Silicon Labs GBL updates, which Zigbee, Thread and Z-Wave devices use. List each program region with its flash address and vector table, and report encrypted updates as encrypted. [#7955](https://github.com/morluto/rea/issues/7955).
+
 - Guide CLI and MCP users to extract firmware regions and verify the CPU and entry address before opening them as code. [#20824](https://github.com/morluto/rea/pull/20824). Thanks @Entrpi.
 
 - Identify truncated ZIP entries and directory records in APKs that fit in the inspection tail window. [#23799](https://github.com/morluto/rea/issues/23799).
@@ -1639,8 +1641,6 @@
 - Report incomplete V8 code cache headers as truncated with their available and required byte counts. [#20968](https://github.com/morluto/rea/pull/20968). Thanks @2SinceJuly.
 
 - Report legacy Qualcomm `.mbn` files with a known version and a short header as truncated. [#21184](https://github.com/morluto/rea/pull/21184). Thanks @XiaoBinGan.
-
-- Inspect and extract Silicon Labs GBL updates, which Zigbee, Thread and Z-Wave devices use. List each program region with its flash address and vector table, and report encrypted updates as encrypted. [#7955](https://github.com/morluto/rea/issues/7955).
 
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
