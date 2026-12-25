@@ -30,7 +30,11 @@ export const swfMetadataSchema = z.strictObject({
 const amfValue = z.strictObject({
   parent: z.int().nonnegative().nullable(),
   key: z.union([z.string(), z.int().nonnegative()]).nullable(),
+  encoding: z.literal(3).exactOptional(),
   kind: z.enum([
+    "integer",
+    "byte-array",
+    "xml-document",
     "number",
     "boolean",
     "string",
@@ -49,7 +53,7 @@ const amfValue = z.strictObject({
 export type SwfAmfValue = z.infer<typeof amfValue>;
 
 const amfPacket = z.strictObject({
-  version: z.literal(0),
+  version: z.literal([0, 3]),
   headers: z.array(
     z.strictObject({
       name: z.string(),

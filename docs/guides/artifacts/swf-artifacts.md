@@ -870,7 +870,7 @@ character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
 
-When the entire payload is an [AMF0 packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+When the entire payload is an [AMF packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
 with at least one message, `format_metadata.amf` lists its headers and messages.
 Each body has its own `values` array in wire order. A child points to its
 parent by zero-based index and has a property name or array position in
@@ -878,6 +878,14 @@ parent by zero-based index and has a property name or array position in
 repeated keys and cycles intact. A typed object carries its class name and
 a date carries milliseconds since the Unix epoch. Negative zero and
 non-finite numbers use strings.
+
+Packet versions 0 and 3 use AMF0 framing. An AVM+ marker switches a
+value to [AMF3](https://ossrs.net/lts/en-us/assets/files/amf3_spec_121207-5ec039969edc9d9b7cd53607ec3253d9.pdf).
+These values have `encoding` 3. The reader handles signed 29-bit integers,
+dense and associative arrays, sealed and dynamic objects, dates, XML,
+and string, trait and object references. A `byte-array` value is hexadecimal.
+An externalizable class needs an application-specific decoder. The reader
+omits the preview when it encounters one.
 
 REA only reads packet data. It never visits a target URI or interprets XML.
 A packet can contain up to 4,096 values with up to 32 levels below the
@@ -954,6 +962,40 @@ rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id
 ```
 
 The payload is now at `./inner/binary-data/7.bin`.
+
+## Preview a trusted movie with Ruffle
+
+**This runs the movie's ActionScript.** Only use a local movie you trust and
+have permission to run. For an unfamiliar file, stay with the inspection
+and extraction steps above. The preview is a separate script in the REA
+checkout. Neither the installed CLI nor MCP starts it.
+
+Use a trusted local Chromium executable and an unpacked copy of
+[@ruffle-rs/ruffle 0.8.0](https://www.npmjs.com/package/@ruffle-rs/ruffle/v/0.8.0).
+Point `--ruffle` at the directory containing `ruffle.js` and both WASM files.
+The script verifies all three files before launching the browser.
+After installing the checkout's dependencies, run
+
+```sh
+npm run build:cached
+node scripts/preview-swf.mjs --trusted-movie ./sample.swf \
+  --ruffle ./package --chromium /usr/bin/chromium --output ./preview
+```
+
+Choose a new output directory. `frame.png` is a 640 × 400 screenshot taken
+after about half a second of playback. `trace.json` records input, normalized
+movie and frame hashes, runtime versions and the movie's own trace messages.
+`truncated` means the trace exceeded 128 messages or 8 KiB of UTF-8 text.
+Treat these messages as movie output. Keep both files private if they
+contain sensitive material.
+
+The script accepts one file up to 8 MiB and a normalized movie up to
+16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
+browser and supplies the movie from memory. The page runs offline, with
+host scripting, network access and downloads disabled. The preview has a
+20-second timeout and closes the browser on exit. Ruffle may render
+differently from Flash Player. Movies that need external assets or user
+input may show a blank or incomplete frame.
 
 ## Limits
 
