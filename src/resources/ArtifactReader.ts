@@ -242,6 +242,7 @@ export interface ArtifactReader {
     | "labview-rsrc"
     | "evtx"
     | "nettrace"
+    | "windows-minidump"
     | "sqlite"
     | "hermes-bytecode"
     | "windows-shortcut"

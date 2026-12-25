@@ -22,6 +22,12 @@ export const PE_RESOURCES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const WINDOWS_MINIDUMP_PROVIDER = Object.freeze({
+  id: "rea-windows-minidump",
+  name: "REA Windows minidump parser",
+  version: "1",
+} as const);
+
 export const PE_CERTIFICATES_PROVIDER = Object.freeze({
   id: "rea-pe-certificates",
   name: "REA PE certificate parser",

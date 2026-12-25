@@ -321,6 +321,7 @@ export const readPickleFile = async (
           { offset: keysStart },
         );
     let position = headerEnd;
+    let located = true;
     for (const [index, item] of keyList.items.entries()) {
       const key = item.kind === "str" ? item.value : "";
       const reference = references.get(key);
@@ -335,6 +336,7 @@ export const readPickleFile = async (
         limitations.push(
           `Legacy storage ${key} has unknown element size; file offsets of it and ${String(keyList.items.length - index - 1)} later storage(s) are unknown.`,
         );
+        located = false;
         break;
       }
       if (position + 8 > size)
@@ -372,11 +374,11 @@ export const readPickleFile = async (
         declaredElements: elements,
       });
       position = Number(end);
-      if (index === keyList.items.length - 1 && position < size)
-        limitations.push(
-          `${String(size - position)} byte(s) follow the last legacy storage and were not interpreted.`,
-        );
     }
+    if (located && position < size)
+      limitations.push(
+        `${String(size - position)} byte(s) follow the ${keyList.items.length === 0 ? "empty legacy storage key list" : "last legacy storage"} and were not interpreted.`,
+      );
     if (byteOrder === null)
       limitations.push(
         "The legacy sys_info record does not state little_endian; storage byte order is unknown.",

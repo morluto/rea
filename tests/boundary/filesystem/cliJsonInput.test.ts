@@ -218,6 +218,21 @@ describe("CLI JSON streamed input", () => {
 });
 
 describe("CLI JSON input", () => {
+  it("distinguishes inline syntax failures from explicit JSON paths", async () => {
+    const root = await createTestTempDirectory("rea-json-input-kind-");
+    const missing = join(root, "missing.json");
+    expect(await parseCliJsonInput("{", "test-input")).toMatchObject({
+      ok: false,
+      kind: "invalid-inline",
+      error: { code: "invalid_request" },
+    });
+    expect(await parseCliJsonInput(missing, "test-input")).toMatchObject({
+      ok: false,
+      kind: "input-failure",
+      error: { input_path: missing, input_reason: "read-failed" },
+    });
+  });
+
   it("accepts a falsy inline JSON document", async () => {
     expect(await parseCliJsonInput("false", "test-input")).toEqual({
       ok: true,
@@ -480,6 +495,7 @@ describe("CLI JSON file cleanup", () => {
     const { owners, close } = refuseCloses();
     expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
       ok: false,
+      kind: "input-failure",
       error: {
         code: "cleanup_incomplete",
         input_path: path,

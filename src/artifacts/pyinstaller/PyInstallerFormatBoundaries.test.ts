@@ -14,6 +14,7 @@ import {
 import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
+  PYZ_FIXTURE_HEADER_BYTES,
   pyzArchive,
   storedPyzMember,
   PYTHON_39_MAGIC,
@@ -863,7 +864,7 @@ it.each([
   });
   const toc = image.readUInt32BE(8);
   if (kind === "module-crossing-toc")
-    image.writeInt32LE(toc - 12 + 1, image.length - 4);
+    image.writeInt32LE(toc - PYZ_FIXTURE_HEADER_BYTES + 1, image.length - 4);
   else
     image.writeInt32LE(
       kind === "namespace-past-image" ? image.length + 1 : toc + 1,
@@ -984,7 +985,7 @@ it("retains legacy namespace payload extents without materializing them", async 
         declared_size: 0,
         compressed_size: length,
         format_metadata: {
-          relative_offset: 12,
+          relative_offset: PYZ_FIXTURE_HEADER_BYTES,
           type_code: 3,
           compression_flag: 1,
         },
@@ -1173,7 +1174,7 @@ it.each([1, 2])(
       magic: PYTHON_39_MAGIC,
       modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
     });
-    image.writeInt32LE(12, image.length - 9);
+    image.writeInt32LE(PYZ_FIXTURE_HEADER_BYTES, image.length - 9);
     image.writeInt32LE(length, image.length - 4);
     await withPyInstallerReader(
       cArchiveExecutable({
@@ -1216,7 +1217,7 @@ it("retains the producer's nonzero namespace offset without inventing data", asy
         declared_size: 0,
         compressed_size: 0,
         format_metadata: {
-          relative_offset: 12,
+          relative_offset: PYZ_FIXTURE_HEADER_BYTES,
           type_code: 3,
           compression_flag: 0,
         },

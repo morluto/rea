@@ -86,12 +86,12 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
-import { arArchiveKind } from "./arFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import {
@@ -121,6 +121,7 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
   "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -331,10 +332,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasNsoMagic(prefix, fileSize)
       ? { state: "recognized", format: "nso" }
       : undefined,
-  ({ prefix, fileSize }) =>
-    hasNroMagic(prefix, fileSize)
-      ? { state: "recognized", format: "nro" }
-      : undefined,
+  ({ prefix, fileSize }) => {
+    if (!hasNroMagic(prefix, fileSize)) return undefined;
+    const ar = recognizeArPrefix(prefix);
+    return {
+      state: "recognized",
+      format: ar?.hasMemberHeader ? ar.format : "nro",
+    };
+  },
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
     (fileSize < ANDROID_BOOT_MAGIC.length &&
@@ -450,6 +455,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "evtx" }
       : undefined,
   when("nettrace", hasNetTraceHeader),
+  when("windows-minidump", hasWindowsMinidumpSignature),
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
@@ -459,8 +465,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWindowsShortcutHeader(prefix, fileSize)
       ? { state: "recognized", format: "windows-shortcut" }
       : undefined,
-  when("deb", hasDebPackageHeader),
-  when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+  ({ prefix }) => {
+    const ar = recognizeArPrefix(prefix);
+    return ar === undefined
+      ? undefined
+      : { state: "recognized", format: ar.format };
+  },
   ({ prefix, fileSize }) =>
     hasDotnetResourcesHeader(prefix, fileSize)
       ? { state: "recognized", format: "dotnet-resources" }
