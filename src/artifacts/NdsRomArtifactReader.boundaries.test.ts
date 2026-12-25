@@ -281,7 +281,7 @@ describe("Nintendo DS ROM boundaries", () => {
       }),
     ).rejects.toMatchObject({
       reason: "limit",
-      boundary: "memory",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 1024,
