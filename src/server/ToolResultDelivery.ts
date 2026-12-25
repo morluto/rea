@@ -65,6 +65,7 @@ import {
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import {
+  canPageRetainedEvidence,
   DEFAULT_RETAINED_RECOVERY_TOOLS,
   retainedEvidenceLinkCooperatively,
   retainedEvidenceRecovery,
@@ -76,6 +77,7 @@ import {
 } from "../domain/agentBudgetFailure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
 
 export const mcpResponseOverflowProjection = (input: {
   readonly completed: boolean;
@@ -205,16 +207,6 @@ const retainedEvidenceOverflow = (
       evidence_id: retainedEvidenceId,
     },
   };
-  const { next, guidance } = retainedEvidenceRecovery(
-    retainedEvidenceId,
-    tools,
-  );
-  if (next?.operation !== INSPECT_ANALYSIS_VIEW_OPERATION)
-    return {
-      kind: "retained",
-      next: { ...next, guidance },
-      facts: located,
-    };
   if (facts.continuation !== undefined)
     return {
       kind: "retained",
@@ -225,6 +217,16 @@ const retainedEvidenceOverflow = (
               ...CONTINUATION_NEXT_CALL,
               guidance: `${CONTINUATION_NEXT_CALL.guidance} If investigation storage is full, use fallback_continuation to page exact Evidence JSON without storing pages.`,
             },
+      facts: located,
+    };
+  const { next, guidance } = retainedEvidenceRecovery(
+    retainedEvidenceId,
+    tools,
+  );
+  if (next?.operation !== INSPECT_ANALYSIS_VIEW_OPERATION)
+    return {
+      kind: "retained",
+      next: { ...next, guidance },
       facts: located,
     };
   return {
@@ -266,6 +268,7 @@ type EvidenceSummarizer = (
 export class ToolResultDelivery {
   readonly maximumResponseBytes: number;
   readonly resultBudgetBytes: number;
+  readonly canPageRetainedEvidence: boolean;
   private readonly resolveEvidenceSummary: (
     fallback?: EvidenceSummarizer,
   ) => EvidenceSummarizer | undefined;
@@ -289,6 +292,9 @@ export class ToolResultDelivery {
     };
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
+    this.canPageRetainedEvidence = canPageRetainedEvidence(
+      retainedRecoveryTools,
+    );
     Object.freeze(this);
   }
 
@@ -312,6 +318,37 @@ export class ToolResultDelivery {
       this.resolveEvidenceSummary(),
       tools,
     );
+  }
+
+  withMaximumInputElements(maximumInputElements: number): ToolResultDelivery {
+    return this.withRetainedRecoveryTools({
+      ...this.retainedRecoveryTools,
+      maximumInputElements,
+    });
+  }
+
+  private admittedNativeContinuation(
+    evidence: Evidence,
+    selected?: JsonValue,
+    viewSource?: JsonValue,
+  ): Readonly<Record<string, JsonValue>> {
+    const { continuation, fallback_continuation, ...facts } =
+      this.nativeContinuation(evidence, selected, viewSource);
+    const fits = (candidate: JsonValue | undefined) =>
+      isRecord(candidate) &&
+      isRecord(candidate.arguments) &&
+      fitsMcpRecoveryArguments(
+        candidate.arguments,
+        this.retainedRecoveryTools.maximumInputElements,
+      );
+    if (continuation === undefined || !fits(continuation)) return facts;
+    return {
+      ...facts,
+      continuation,
+      ...(fallback_continuation !== undefined && fits(fallback_continuation)
+        ? { fallback_continuation }
+        : {}),
+    };
   }
 
   retainedEvidenceRecovery(evidenceId: string) {
@@ -494,7 +531,11 @@ export class ToolResultDelivery {
         evidence_id: evidence.evidence_id,
         ...(recorded === undefined && resolvedViewSource === undefined
           ? {}
-          : this.nativeContinuation(evidence, undefined, resolvedViewSource)),
+          : this.admittedNativeContinuation(
+              evidence,
+              undefined,
+              resolvedViewSource,
+            )),
       };
       if (recorded !== undefined)
         return retainedEvidenceOverflow(
@@ -520,7 +561,11 @@ export class ToolResultDelivery {
       recovery,
       undefined,
       recorded !== undefined && this.retainedRecoveryTools.page
-        ? retainedSummaryExample(evidence, contract)
+        ? retainedSummaryExample(
+            evidence,
+            contract,
+            this.retainedRecoveryTools.maximumInputElements,
+          )
         : undefined,
     );
   }
@@ -608,7 +653,10 @@ export class ToolResultDelivery {
         selection.parent.evidence_id,
         {
           evidence_id: view.evidence_id,
-          ...this.nativeContinuation(selection.parent, selection.request),
+          ...this.admittedNativeContinuation(
+            selection.parent,
+            selection.request,
+          ),
         },
         this.retainedRecoveryTools,
       ),
@@ -1114,6 +1162,7 @@ type ExampleText = { readonly type: "text"; readonly text: string };
 const retainedSummaryExample = (
   evidence: Evidence,
   contract: ToolContract,
+  maximumInputElements: number | undefined,
 ): ExampleText | undefined => {
   if (
     contract.retainedViewExample === undefined ||
@@ -1123,15 +1172,18 @@ const retainedSummaryExample = (
     return undefined;
   const parent = summaryParentReference(evidence);
   if (parent?.operation !== contract.name) return undefined;
+  const arguments_ = {
+    source: parent.source,
+    view: contract.retainedViewExample,
+  };
+  if (!fitsMcpRecoveryArguments(arguments_, maximumInputElements))
+    return undefined;
   return {
     type: "text",
     text: JSON.stringify({
       example: {
         name: INSPECT_ANALYSIS_VIEW_OPERATION,
-        arguments: {
-          source: parent.source,
-          view: contract.retainedViewExample,
-        },
+        arguments: arguments_,
       },
     }),
   };

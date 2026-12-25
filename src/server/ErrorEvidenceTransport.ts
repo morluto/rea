@@ -722,7 +722,12 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const recovered = await this.recoverError(message, tool, request);
     if (!isJSONRPCErrorResponse(recovered) || tool === undefined)
       return recovered;
-    const detail = mcpToolLookupRefusal(tool, recovered.error, this.toolLookup);
+    const detail = mcpToolLookupRefusal(
+      tool,
+      recovered.error,
+      this.toolLookup,
+      this.maximumInputElements,
+    );
     return detail === undefined
       ? recovered
       : { ...recovered, error: { ...recovered.error, message: detail } };
