@@ -62,7 +62,9 @@ export interface JadxAnalysisContext {
   readonly jni?: {
     readonly apkSha256: string;
     readonly inventory: () => Promise<AndroidNativeDeclarations>;
-    readonly libraries: () => Promise<AndroidJniLibraries>;
+    readonly libraries: (
+      inventory: AndroidNativeDeclarations,
+    ) => Promise<AndroidJniLibraries>;
   };
 }
 
@@ -476,7 +478,7 @@ export const analyzeJadxRequest = async (
         "Native declaration and immutable APK library readers are unavailable.",
       );
     const inventory = await context.jni.inventory();
-    const libraries = await context.jni.libraries();
+    const libraries = await context.jni.libraries(inventory);
     const { path, ...selection } = request.input;
     const projected = projectAndroidJniBindings({
       apk: { path, sha256: context.jni.apkSha256 },

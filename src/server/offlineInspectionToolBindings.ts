@@ -324,7 +324,10 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
             options,
             retention.evidenceById,
           ),
-          { sourceOwner: "caller" },
+          {
+            sourceOwner: "caller",
+            evidenceForAnalysis: retention.evidenceById,
+          },
         );
         return result.ok ? ok(result.value.evidence) : result;
       },

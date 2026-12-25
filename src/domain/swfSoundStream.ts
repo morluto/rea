@@ -10,6 +10,7 @@ import type {
   SwfSoundBlockMetadata,
   SwfSoundStreamMetadata,
 } from "./formatMetadata/swfMetadata.js";
+import { swfAdpcmBlock } from "./swfAdpcm.js";
 import { pcmWidth, soundEncoding, swfWave } from "./swfSound.js";
 
 interface SoundBlock {
@@ -34,11 +35,37 @@ type Header = ReturnType<typeof soundEncoding> &
     | "latency_seek"
   >;
 
+const joinAdpcm = (
+  blocks: readonly SoundBlock[],
+  header: Header,
+  media: Budget,
+) => {
+  if (header.sample_bits !== 16) return undefined;
+  const width = 2 * header.channels;
+  let samples = 0;
+  const parts = [];
+  for (const block of blocks) {
+    const part = swfAdpcmBlock(block.bytes, header.channels);
+    if (!part) return undefined;
+    samples += part.frames;
+    parts.push(part);
+  }
+  const wave = swfWave(header, samples * width, media);
+  let offset = 44;
+  for (const { frames, decode } of parts) {
+    const end = offset + frames * width;
+    decode(wave.bytes.subarray(offset, end));
+    offset = end;
+  }
+  return { ...wave, samples };
+};
+
 const joinBlocks = (
   blocks: readonly SoundBlock[],
   header: Header,
   media: Budget,
 ) => {
+  if (header.sound_format === 1) return joinAdpcm(blocks, header, media);
   const width = pcmWidth(header);
   if (header.sound_format !== 2 && !width) return undefined;
   let size = 0;
@@ -91,7 +118,7 @@ export class SwfSoundStream {
     if (
       this.#incomplete ||
       !blocks.length ||
-      (format !== 0 && format !== 2 && format !== 3)
+      (format !== 0 && format !== 1 && format !== 2 && format !== 3)
     )
       return { blocks };
     let track;

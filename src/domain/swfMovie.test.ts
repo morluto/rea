@@ -9,6 +9,7 @@ import {
   swfShape,
   gradientShape,
   layeredShape,
+  morphShape,
 } from "../../tests/fixtures/swfShape.js";
 
 import {
@@ -518,6 +519,93 @@ it("keeps the WAV allowance for the next stream after a duplicate PCM block", ()
   expect(incomplete?.blocks[0]?.metadata.conversion_limits).toBeUndefined();
   expect(next?.joined?.bytes.subarray(44)).toEqual(Buffer.of(3, 4));
 });
+
+const stereoAdpcm = [0x80, 0, 0, 0, 0, 1, 0xfc];
+
+it("starts each ADPCM stream block with its own predictors and ignores the header average", () => {
+  const blocks = [stereoAdpcm, [0x80, 0, 0x40, 0xff, 0xfe, 0]];
+  const movie = swfMovie(streamSamples(0x1f, ...blocks));
+  const decoded = decode(movie, movie.length, 56);
+  if (!decoded.ok) throw new Error(decoded.error.message);
+  const stream = decoded.value.soundStreams[0]!;
+  expect(stream.joined?.metadata).toMatchObject({
+    sound_format: 1,
+    samples_per_block: 8,
+    sample_count: 3,
+    block_count: 2,
+    wave_rate_hz: 44100,
+  });
+  const bytes = stream.joined!.bytes;
+  expect(bytes.readUInt32LE(40)).toBe(12);
+  expect(
+    Array.from({ length: 6 }, (_, index) => bytes.readInt16LE(44 + 2 * index)),
+  ).toEqual([0, 0, 11, -11, 1, -2]);
+  expect(stream.blocks.map((block) => [...block.bytes])).toEqual(blocks);
+  const low = decode(movie, movie.length, 55);
+  if (!low.ok) throw new Error(low.error.message);
+  expect(low.value.soundStreams[0]?.joined).toBeUndefined();
+  const retained = low.value.soundStreams[0]!.blocks;
+  expect(retained.map((block) => [...block.bytes])).toEqual(blocks);
+  expect(retained[0]?.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: 55,
+      required_at_least: 56,
+    },
+  ]);
+  expect(retained[1]?.metadata.conversion_limits).toBeUndefined();
+});
+
+it("keeps the WAV allowance for the next stream after an ambiguous ADPCM block", () => {
+  const first = [0x80, 0, 0];
+  const ambiguous = [0x80, 0, 0, 0];
+  const movie = swfMovie([
+    ...streamSamples(0x1e, first, ambiguous),
+    ...streamSamples(0x1e, [0x80, 0, 0x40]),
+  ]);
+  const parsed = decode(movie, movie.length, 46);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const [skipped, next] = parsed.value.soundStreams;
+  expect(skipped?.joined).toBeUndefined();
+  expect(skipped?.blocks.map((block) => [...block.bytes])).toEqual([
+    first,
+    ambiguous,
+  ]);
+  expect(skipped?.blocks[0]?.metadata.conversion_limits).toBeUndefined();
+  expect(next?.joined?.bytes.subarray(44)).toEqual(Buffer.of(1, 0));
+});
+
+it("accounts for partial and complete packets in the same block", () => {
+  const block = Array<number>(4107).fill(0);
+  block[0] = 0x80;
+  const parsed = decode(swfMovie(streamSamples(0x1f, block)));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const track = parsed.value.soundStreams[0]?.joined;
+  expect(track?.metadata.sample_count).toBe(4097);
+  expect(track?.bytes.readUInt32LE(40)).toBe(4097 * 4);
+  block.pop();
+  const short = decode(swfMovie(streamSamples(0x1f, block)));
+  if (!short.ok) throw new Error(short.error.message);
+  expect(short.value.soundStreams[0]?.joined).toBeUndefined();
+});
+
+it.each([
+  [0x1e, [0x80, 0, 0, 0]],
+  [0x1e, [0x40, 0, 0, 0]],
+  [0x1e, [0x80, 0]],
+  [0x1e, []],
+  [0x1c, [0x80, 0, 0]],
+] as const)(
+  "preserves only the blocks for ambiguous, incomplete or inconsistent ADPCM %#",
+  (flags, bytes) => {
+    const original = [[0x80, 0, 0], [...bytes]];
+    const decoded = decode(swfMovie(streamSamples(flags, ...original)));
+    if (!decoded.ok) throw new Error(decoded.error.message);
+    const stream = decoded.value.soundStreams[0]!;
+    expect(stream.joined).toBeUndefined();
+    expect(stream.blocks.map((block) => [...block.bytes])).toEqual(original);
+  },
+);
 
 it("leaves split frames, native 16-bit PCM and empty PCM as blocks", () => {
   const parsed = decode(
@@ -2499,4 +2587,97 @@ describe("SWF sprite timelines", () => {
       },
     });
   });
+});
+
+it.each([46, 84] as const)(
+  "shares a later fill change with the end edges of morph tag %i",
+  (code) => {
+    const tag = morphShape(code, { changeFill: true, stroke: false });
+    const parsed = decode(swfMovie([tag]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const pair = parsed.value.morphs[0]!;
+    const [start, end] = pair.map((entry) => entry.bytes.toString());
+    expect(start).toContain(
+      'fill="#1464b4" d="M40 40L840 40L840 440L40 440L40 40Z"',
+    );
+    expect(start).toContain(
+      'fill="#112233" d="M880 80L960 80L960 240L880 240L880 80Z"',
+    );
+    expect(end).toContain(
+      'fill="#c8323c" fill-opacity="0.5019607843137255" d="M160 80Q460 20 760 80L760 560L160 560L160 80Z"',
+    );
+    expect(end).toContain(
+      'fill="#aabbcc" d="M840 160L920 160L920 400L840 400L840 160Z"',
+    );
+  },
+);
+
+it.each([46, 84] as const)(
+  "pairs the edges and shares style changes for morph tag %i",
+  (code) => {
+    const parsed = decode(swfMovie([morphShape(code)]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const pair = parsed.value.morphs[0]!;
+    expect(pair.map((s) => s.metadata.morph_endpoint)).toEqual([
+      "start",
+      "end",
+    ]);
+    for (const shape of pair) {
+      expect(shape.metadata).toMatchObject({
+        kind: "swf-shape",
+        character_id: 72,
+        tag_code: code,
+        conversion: "svg",
+        normalized_tag_offset: TAGS_OFFSET,
+        normalized_payload_offset: TAGS_OFFSET + 6,
+      });
+    }
+    const start = pair[0]!.bytes.toString(),
+      end = pair[1]!.bytes.toString();
+    expect(start).toContain('viewBox="0 0 1000 600"');
+    expect(end).toContain('viewBox="0 -20 1000 620"');
+    expect(start).toContain('fill="#1464b4"');
+    expect(start).toContain('stroke="#000000" stroke-width="40"');
+    expect(start).toContain("M40 40L840 40L840 440L40 440L40 40Z");
+    expect(end).toContain('fill="#c8323c" fill-opacity="0.5019607843137255"');
+    expect(end).toContain('stroke="#50000a" stroke-width="60"');
+    expect(end).toContain("M160 80Q460 20 760 80L760 560L160 560L160 80Z");
+  },
+);
+
+it.each([
+  [{ offsetDelta: -1 }, "malformed"],
+  [{ offsetDelta: 1 }, "malformed"],
+  [{ offsetDelta: 500 }, "malformed"],
+  [{ fewerEdges: true }, "malformed"],
+  [{ moveFlag: 5 }, "malformed"],
+  [{ startFill: 2 }, "malformed"],
+  [{ flags: 4 }, "malformed"],
+  [{ extra: true }, "malformed"],
+  [{ fillType: 0x40 }, "unsupported"],
+] as const)("retains the whole morph payload for %j", (options, reason) => {
+  const tag = morphShape(84, options);
+  const parsed = decode(swfMovie([tag]));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const entries = parsed.value.morphs[0]!;
+  expect(entries).toHaveLength(1);
+  expect(entries[0]!.metadata.conversion).toBe(reason);
+  expect(entries[0]!.metadata.morph_endpoint).toBeUndefined();
+  expect(entries[0]!.bytes.equals(tag.subarray(6))).toBe(true);
+});
+
+it("refunds the first SVG if the second endpoint exceeds the media allowance", () => {
+  const movie = swfMovie([
+    morphShape(84),
+    morphShape(46, { id: 73, stroke: false }),
+  ]);
+  const ref = decode(movie);
+  if (!ref.ok) throw new Error(ref.error.message);
+  const allowance =
+    ref.value.morphs[0]!.reduce((n, s) => n + s.bytes.length, 0) - 1;
+  const parsed = decode(movie, movie.length, allowance);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(
+    parsed.value.morphs.map((pair) => pair.map((s) => s.metadata.conversion)),
+  ).toEqual([["limited"], ["svg", "svg"]]);
 });
