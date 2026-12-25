@@ -1010,6 +1010,32 @@ describe.each(["managed", "direct"])("%s one-shot cleanup retry", (route) => {
           address: "0x1000",
         });
 
+  it.each([
+    new AnalysisInputError("close_binary", {
+      remediationAction: "Correct the output path before retrying.",
+    }),
+    new AnalysisTimeoutError("close_binary", 100),
+  ])(
+    "keeps recovery when finalization alone fails with $_tag",
+    async (cleanupError) => {
+      const [path] = await createBinarySessionTargets();
+      const { dependencies } = factories({ cleanupError });
+      const result = await run(dependencies, path);
+      if (result.ok) throw new Error("Expected cleanup rejection");
+      const projected = analysisCliErrorEnvelopeSchema.parse(
+        projectCliAnalysisResult(result),
+      );
+      expect(projected).toMatchObject({
+        code: "cleanup_incomplete",
+        retry_class: "change_first",
+        retryable: false,
+      });
+      expect(projectAnalysisError(result.error).retry_class).toBe(
+        "change_first",
+      );
+    },
+  );
+
   it.each(retryOutcomes)(
     "follows exact cleanup completion after %s",
     async (mode) => {
@@ -1079,7 +1105,9 @@ describe.each(["managed", "direct"])("%s one-shot cleanup retry", (route) => {
         } else if (primary === undefined)
           expect(projected).toMatchObject({
             details: {
-              diagnostics: {
+              diagnostics: { reason: "controlled first close refusal" },
+              cleanup_history: {
+                cleanup_error: { code: "cleanup_incomplete" },
                 partial_observation: { result: { retained: true } },
               },
             },

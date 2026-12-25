@@ -74,6 +74,7 @@ const failedFinalization = (
     error instanceof ProviderAdapterError ? error.providerId : "rea",
     "close_binary",
     {
+      cleanupPrimary: error,
       cause: error,
       ...composedCallerGuidance({ remediation: error }),
       cleanup: {
