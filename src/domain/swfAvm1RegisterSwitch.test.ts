@@ -28,19 +28,17 @@ const choose = (
     ...blocks.flat(),
   ];
 };
-const infer = (code: number[], limit = 4096) => {
+const infer = (code: number[], limit = 4096, parameters = ["i"]) => {
   const body = [...code, ...push(4, 1), 0x3e];
   const header = [
     102,
     0,
-    1,
+    parameters.length,
     0,
     4,
     0,
     0,
-    1,
-    105,
-    0,
+    ...parameters.flatMap((name, i) => [i + 1, ...Buffer.from(name), 0]),
     body.length & 255,
     body.length >> 8,
   ];
@@ -127,6 +125,34 @@ it("reuses a local selector in a nested switch before the outer break", () => {
     expect(result.source).toContain("      }\n      break;\n    default:");
   }
 });
+it("keeps an if and jump comparing two register parameters", () => {
+  const condition = [
+    ...saved,
+    ...push(4, 2),
+    0x66,
+    ...jump(5, 0x9d),
+    ...jump(1),
+    7,
+  ];
+  expect(infer(condition, 4096, ["i", "j"])).toEqual({
+    status: "inferred",
+    source: [
+      "var f = function(i, j) {",
+      "  var register0 = i;",
+      "  if ((register0 === j)) {",
+      "    stop();",
+      "  } else {}",
+      "  return i;",
+      "};",
+    ].join("\n"),
+  });
+});
+
+it("still reports a truncated register in a comparison as malformed", () => {
+  const code = [...saved, ...push(4), 0x66, ...jump(5, 0x9d), ...jump(1), 7];
+  expect(infer(code)).toMatchObject({ status: "malformed" });
+});
+
 it("leaves a single comparison without a dispatch jump as an if", () => {
   expect(
     infer([...saved, ...value(1), 0x66, ...jump(1, 0x9d), 6]),

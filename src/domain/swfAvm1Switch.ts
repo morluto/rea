@@ -93,6 +93,7 @@ export const readRegisterSwitch = (
     const data = reader.range(at + 3, size, "case test");
     if (tests.length && (data[0] !== 4 || data[1] !== 0)) return undefined;
     const key = tests.length ? data.subarray(2) : data;
+    if (!key.length || key[0] === 4) return undefined;
     tests.push({ at, key, target: op + 6 + reader.i16(op + 4) });
     at = op + 6;
   }
