@@ -17,6 +17,7 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifactFor,
+  truncatedArtifactFor,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -271,8 +272,18 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   ): Transform {
     let bytes = 0;
     const check = async (): Promise<void> => {
+      if (bytes < expectedSize)
+        throw truncatedFailure(
+          `member ended early (${String(bytes)} of ${String(expectedSize)} byte(s))`,
+          {
+            offset: bytes,
+            field: "partition-data",
+            availableBytes: bytes,
+            requiredBytes: expectedSize,
+          },
+        );
       if (bytes !== expectedSize)
-        throw formatFailure(`member ended early: ${entry.path}`);
+        throw formatFailure(`member size mismatch: ${entry.path}`);
       await this.#source.read(signal);
     };
     return new Transform({
@@ -298,6 +309,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
 const FORMAT = "android-ota-payload";
 
 const formatFailure = malformedArtifactFor(FORMAT, LABEL);
+const truncatedFailure = truncatedArtifactFor(FORMAT, LABEL);
 
 const parseFailure = (
   failure: AndroidOtaPayloadParseError,
