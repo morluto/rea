@@ -102,9 +102,7 @@ jobs:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
       - name: Prepare standalone Windows cross compiler
         if: inputs.windows_native_artifact == ''
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y g++-mingw-w64-x86-64
+        uses: ./.github/actions/windows-cross-compiler
       - if: inputs.windows_native_artifact == ''
         run: npm run build:windows-native && npm run verify:windows-native:artifact
       - if: inputs.windows_native_artifact == ''
