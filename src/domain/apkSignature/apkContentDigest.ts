@@ -1,4 +1,4 @@
-import { readAdmittedApkRange, type ZipTail } from "./apkSigningBlock.js";
+import type { ZipTail } from "./apkSigningBlock.js";
 
 export type ContentDigestAlgorithm = "sha256" | "sha512";
 
@@ -122,12 +122,7 @@ export const computeApkContentDigestStreaming = async (
   const chunkDigests: Uint8Array[] = [];
   for (let offset = 0; offset < blockStart; offset += CHUNK_SIZE) {
     const length = Math.min(CHUNK_SIZE, blockStart - offset);
-    const chunk = await readAdmittedApkRange(
-      source,
-      "APK content chunk",
-      offset,
-      length,
-    );
+    const chunk = await source.readRange(offset, length);
     hashSectionChunks(chunk, algorithm, createHash, chunkDigests);
   }
   if (source.centralDirectory !== undefined)
@@ -144,23 +139,13 @@ export const computeApkContentDigestStreaming = async (
       offset += CHUNK_SIZE
     ) {
       const length = Math.min(CHUNK_SIZE, eocdOffset - offset);
-      const chunk = await readAdmittedApkRange(
-        source,
-        "APK central directory chunk",
-        offset,
-        length,
-      );
+      const chunk = await source.readRange(offset, length);
       hashSectionChunks(chunk, algorithm, createHash, chunkDigests);
     }
 
   const rawEocd =
     source.eocd ??
-    (await readAdmittedApkRange(
-      source,
-      "APK EOCD record",
-      eocdOffset,
-      source.size - eocdOffset,
-    ));
+    (await source.readRange(eocdOffset, source.size - eocdOffset));
   const eocd = rewriteEocdCdOffset(rawEocd, blockStart);
   hashSectionChunks(eocd, algorithm, createHash, chunkDigests);
   return finalizeTopDigest(chunkDigests, algorithm, createHash);

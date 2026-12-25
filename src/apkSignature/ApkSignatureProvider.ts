@@ -18,6 +18,7 @@ import {
   assertArtifactReadActive,
   ArtifactResourceScope,
   readAdmittedRange,
+  type StableArtifactFileSystem,
   type StableArtifactHandle,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -342,6 +343,11 @@ const LAYOUT_LIMITATION =
 
 export class ApkSignatureProvider implements ApkSignaturePort {
   readonly #resources = new ArtifactResourceScope();
+  readonly #fileSystem: StableArtifactFileSystem | undefined;
+
+  constructor(options?: { readonly fileSystem?: StableArtifactFileSystem }) {
+    this.#fileSystem = options?.fileSystem;
+  }
 
   close(): Promise<void> {
     return closeArtifactScope(
@@ -370,6 +376,9 @@ export class ApkSignatureProvider implements ApkSignaturePort {
               retainBytes: (size) => Math.min(size, 4),
               signal: options?.signal,
               resourceScope: this.#resources,
+              ...(this.#fileSystem === undefined
+                ? {}
+                : { fileSystem: this.#fileSystem }),
               onIdentity: (observed) => {
                 identity = observed;
               },
@@ -429,9 +438,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     const centralDirectory =
       tail.centralDirectorySize === 0
         ? new Uint8Array(0)
-        : await readAdmittedRange(
-            "APK central directory",
-            handle,
+        : await coveredHandle.readRange(
             tail.centralDirectoryOffset,
             tail.centralDirectorySize,
           );

@@ -18,7 +18,6 @@ import {
   truncatedInput,
   type ParseFailureError,
 } from "../parseFailure.js";
-import { ArtifactOperationError } from "../artifactOperationError.js";
 import { type Result, err, ok } from "../result.js";
 import type { PrefixedByteSource } from "../byteSource.js";
 import { zipEntryShortfall } from "../zip/zipEntryShortfall.js";
@@ -192,26 +191,6 @@ const parseApkSigningBlockBytes = (
   return ok({ blockStart, pairs });
 };
 
-export const readAdmittedApkRange = async <Bytes extends Uint8Array>(
-  source: {
-    readonly readRange: (offset: number, length: number) => Promise<Bytes>;
-  },
-  field: string,
-  offset: number,
-  length: number,
-): Promise<Bytes> => {
-  const bytes = await source.readRange(offset, length);
-  if (bytes.length !== length)
-    throw new ArtifactOperationError(
-      "apk",
-      "integrity",
-      undefined,
-      `${field} read at offset ${String(offset)} ended before its ${String(length)} admitted bytes.`,
-      { integrityCheck: "read-coverage" },
-    );
-  return bytes;
-};
-
 const ZIP_TAIL_WINDOW_BYTES =
   65535 + ZIP_EOCD_BYTES + ZIP64_LOCATOR.bytes + ZIP64_END.fixedBytes;
 
@@ -236,12 +215,7 @@ export const parseZipTailFromReader = async (
     return err({ kind: "not-a-zip", detail: "shorter than a ZIP EOCD record" });
   const tailLength = Math.min(source.size, ZIP_TAIL_WINDOW_BYTES);
   const tailStart = source.size - tailLength;
-  const tailBuf = await readAdmittedApkRange(
-    source,
-    "APK ZIP tail window",
-    tailStart,
-    tailLength,
-  );
+  const tailBuf = await source.readRange(tailStart, tailLength);
   const candidates = [...zipEndOfCentralDirectoryCandidates(tailBuf)].map(
     (candidate) => ({
       ...candidate,
@@ -307,12 +281,7 @@ export const parseZipTailFromReader = async (
               locatorOffset - tailStart,
               locatorOffset - tailStart + ZIP64_LOCATOR.bytes,
             )
-          : await readAdmittedApkRange(
-              source,
-              "APK Zip64 locator",
-              locatorOffset,
-              ZIP64_LOCATOR.bytes,
-            );
+          : await source.readRange(locatorOffset, ZIP64_LOCATOR.bytes);
     const locatorReader = new BinaryReader(
       Buffer.from(
         locatorBuf.buffer,
@@ -376,12 +345,7 @@ export const parseZipTailFromReader = async (
                   recordOffset - tailStart,
                   recordOffset - tailStart + readLength,
                 )
-              : await readAdmittedApkRange(
-                  source,
-                  "APK Zip64 directory record",
-                  recordOffset,
-                  readLength,
-                );
+              : await source.readRange(recordOffset, readLength);
         const recordReader = new BinaryReader(
           Buffer.from(
             recordBuf.buffer,
@@ -492,12 +456,7 @@ export const locateApkSigningBlockFromReader = async (
   const cdOffset = tail.centralDirectoryOffset;
   if (cdOffset < BLOCK_MAGIC.length) return ok(null);
   const footerStart = Math.max(0, cdOffset - BLOCK_FOOTER_BYTES);
-  const footer = await readAdmittedApkRange(
-    source,
-    "APK Signing Block footer",
-    footerStart,
-    cdOffset - footerStart,
-  );
+  const footer = await source.readRange(footerStart, cdOffset - footerStart);
   if (!hasBlockMagic(footer, footer.length)) return ok(null);
   if (cdOffset < BLOCK_FOOTER_BYTES)
     return err(
@@ -529,12 +488,7 @@ export const locateApkSigningBlockFromReader = async (
       offset: cdOffset,
       detail: "block extends before file start",
     });
-  const blockBytes = await readAdmittedApkRange(
-    source,
-    "APK Signing Block",
-    blockStart,
-    cdOffset - blockStart,
-  );
+  const blockBytes = await source.readRange(blockStart, cdOffset - blockStart);
   return parseApkSigningBlockBytes(
     blockBytes,
     blockStart,
