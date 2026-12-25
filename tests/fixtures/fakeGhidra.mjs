@@ -1,4 +1,4 @@
-import { rename, rm, writeFile } from "node:fs/promises";
+import { open, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import {
@@ -23,6 +23,7 @@ const {
   transport,
   mode = "success",
   handshakeReports = {},
+  preparedEndpoint = false,
   existingProject = false,
 } = configuration ?? {};
 
@@ -83,7 +84,7 @@ if (mode === "flood_silent") {
   setInterval(() => undefined, 1_000);
 } else if (mode === "silent") setInterval(() => undefined, 1_000);
 else {
-  await rm(endpointPath, { force: true });
+  if (!preparedEndpoint) await rm(endpointPath, { force: true });
   const sockets = new Set();
   let rejectedConnections = 0;
   const server = createServer((socket) => {
@@ -131,7 +132,26 @@ else {
         host: "127.0.0.1",
         port: address.port,
       })}\n`;
-      if (process.platform === "win32") {
+      if (preparedEndpoint) {
+        const file = await open(endpointPath, "r+");
+        try {
+          if (mode === "gated_endpoint") {
+            await new Promise((resolve) => {
+              const publish = (message) => {
+                if (message !== "publish-endpoint") return;
+                process.off("message", publish);
+                resolve();
+              };
+              process.on("message", publish);
+              process.send({ event: "endpoint-open" });
+            });
+          }
+          await file.writeFile(contents);
+        } finally {
+          await file.close();
+        }
+        process.send({ event: "fixture-ready" });
+      } else if (process.platform === "win32") {
         await writeFile(endpointPath, contents, { flag: "wx" });
       } else {
         const pending = `${endpointPath}.pending`;

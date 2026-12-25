@@ -196,8 +196,10 @@ export const createCliCompletions = (
     } = parseRegisteredCliArguments(cli, request.before);
     const isValue = (index: number) =>
       optionValueIndices.has(commandIndices[index]!);
-    if (before.some((word, index) => word === "--" && !isValue(index)))
+    if (before.some((word, index) => word === "--" && !isValue(index))) {
+      if (shell === "nushell") write("null");
       return true;
+    }
     const previousIsValue = before.length > 0 && isValue(before.length - 1);
     const previous = before.at(-1);
     const inlineOutputValue =

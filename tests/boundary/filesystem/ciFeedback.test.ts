@@ -423,7 +423,7 @@ it("starts source feedback before build and requires both groups without waiving
   const sourceStep = sourceJob?.steps?.find(
     (step) =>
       step.run ===
-      "npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
+      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
   );
   const minutes = z.number().int().positive();
   expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(

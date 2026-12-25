@@ -296,6 +296,9 @@ that writes back to the same register can appear as `register2++` or `register2-
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
+For example, `other = (i - (-1));` increments the numeric value of `i`
+without writing back to `i`. Subtraction converts a string such as `"2"`
+to a number even if the movie has replaced the global `Number` function.
 
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
@@ -410,7 +413,9 @@ cannot be reconstructed, the reader withholds the entire listing.
 
 A `swap` exchanges the two top values on the stack. When two calls or
 getters supply those values, the listing saves their results in evaluation
-order before using them in reverse order. If a branch or an earlier
+order before using them in reverse order. When a value precedes a scope
+search, the listing can save the value and then look up the receiver
+for an immediate write to the same property. If a branch or an earlier
 operand prevents a safe rewrite, the method stays unsupported.
 
 Each entry in `methods` gives a method index and its code range in the
@@ -663,8 +668,10 @@ must fit inside the same arm. Inside the loop, forward branches can form
 nested conditions, alternatives and conditional expressions.
 A guarded jump to the test appears as `continue`. A jump out of the
 body appears as `break` only when all such jumps reach the instruction
-immediately after the branch back to the body. Other branches in the
-body must finish by the start of the test. The test itself can contain
+immediately after the branch back to the body. A conditional jump
+straight to that exit keeps the condition on the `break`. A guarded
+jump can have debug records before the next statement. Other branches
+in the body must finish by the start of the test. The test itself can contain
 choices, including a short-circuit call such as
 `while (ready ? check() : false)`. These paths must each supply one
 value and rejoin before the branch back to the body. A nested loop
@@ -914,6 +921,9 @@ A guard or nested case that jumps directly to the test can use `continue`
 to skip the statements between the switch and the test. A final case can
 do this when an earlier case identifies the next instruction as the switch
 exit. The listing resumes the enclosing case there.
+A guard inside a case can choose between `continue` and a labeled
+`break`. The jump between the two branches must skip exactly the other
+jump and any debug records that precede it.
 
 If a jump leaves the loop as well as the switch, the listing names
 the loop. For example, `break loop4;` exits the loop whose bytecode
@@ -956,7 +966,19 @@ may store opacity separately from the JPEG. Select both `images/1.jpeg`
 and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
 contains the original compressed bytes. Its declared dimensions come from
 the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
-Extraction preserves the stream even if it cannot be inflated.
+Use the matching `images/1.alpha.png` as a grayscale mask. Black means
+transparent and white means opaque. REA keeps the original `.alpha.zlib`
+even when it cannot generate a mask. The PNG has no physical
+`source_location`. Its normalized offset points to the compressed plane.
+
+The `encoding` field distinguishes `png` from `zlib`. If the compressed stream is
+incomplete, has trailing data or produces the wrong pixel count, the
+original reports `conversion: "malformed"`. The inflated plane, unfiltered
+PNG rows and encoded file count against the movie's shared media
+allowance. If the next step would exceed it, `conversion: "limited"` and
+`conversion_limits` explain which limits to raise. Compression stops at
+the remaining allowance. In that case, `required_at_least` is a lower
+bound because the complete PNG size is still unknown.
 
 The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
 256 for the fixed-point value. REA does not apply this filter. A split
@@ -1001,8 +1023,8 @@ For a shape that needs another paint style, has incomplete geometry or
 exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
-share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
-share the media allowance described below.
+share a separate `tag_count` allowance across shapes. SVGs share the media
+allowance with WAVs, joined MP3 streams and opacity masks.
 
 For a limited shape, `conversion_limits` lists each control that blocked
 the next operation. Each entry gives its `parameter`, the `effective`
@@ -1060,6 +1082,12 @@ For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
 
+For 8-bit or little-endian 16-bit PCM, `audio/streams/1.wav` combines the
+blocks in order when each contains whole sample frames. REA counts the
+stored frames to set `sample_count`. The file uses the same WAV rates and
+shared media allowance as event sounds. Native-endian 16-bit PCM, partial
+sample frames and empty streams stay as blocks.
+
 For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
 The file omits SWF block headers. It does not apply seek counts, insert
 silence for missing blocks or mix sprite audio. Its `source_location` is
@@ -1069,7 +1097,8 @@ prevents assembly. The reader still exposes the blocks it kept.
 If a combined file exceeds the shared media allowance, check
 `conversion_limits` on its first block for the minimum needed. Individual
 blocks remain available. Event sounds use the allowance first, followed
-by combined streams in header order and then shapes.
+by combined streams in header order, opacity masks in tag order and then
+shapes.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for
 frame 3. The first number counts readable
