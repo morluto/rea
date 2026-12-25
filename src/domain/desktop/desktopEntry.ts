@@ -227,7 +227,7 @@ const EXEC_FIELD_CODE = /%([A-Za-z%])/gu;
 const DEPRECATED_FIELD_CODES = new Set(["d", "D", "n", "N", "v", "m"]);
 
 type DesktopExecFileArgument =
-  | { readonly kind: "standalone" }
+  | { readonly kind: "standalone"; readonly index: number }
   | {
       readonly kind: "embedded";
       readonly index: number;
@@ -249,7 +249,7 @@ export const expandDesktopExec = (
   let fileArgument: DesktopExecFileArgument | undefined;
   for (const token of tokens) {
     if (FILE_FIELD_CODES.has(token)) {
-      fileArgument ??= { kind: "standalone" };
+      fileArgument ??= { kind: "standalone", index: expanded.length };
       continue;
     }
     if (token === "%i") {
