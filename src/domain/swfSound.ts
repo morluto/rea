@@ -1,5 +1,10 @@
 import { swfAdpcm } from "./swfAdpcm.js";
-import type { Budget } from "./budget.js";
+import {
+  mediaLimit,
+  reserve,
+  stoppedBy,
+  type SwfMediaBudgets,
+} from "./swfMedia.js";
 import { BinaryReader } from "./binaryContainer.js";
 import type { SwfSoundMetadata } from "./formatMetadata/swfMetadata.js";
 
@@ -41,7 +46,7 @@ const rates = [5512, 11025, 22050, 44100] as const;
 
 export const exportSwfSound = (
   sound: SwfSound,
-  allowance: Budget,
+  budgets: SwfMediaBudgets,
 ): SwfSound => {
   const { metadata, bytes } = sound;
   const {
@@ -58,7 +63,14 @@ export const exportSwfSound = (
   if (!adpcm && dataBytes !== bytes.length) return sound;
   const rate = rates[metadata.rate_code]!;
   const length = 44 + dataBytes + (dataBytes % 2);
-  if (!allowance.tryCharge(length)) return sound;
+  try {
+    reserve(budgets.output, length, mediaLimit);
+  } catch (cause) {
+    return {
+      bytes,
+      metadata: { ...metadata, conversion_limits: stoppedBy(cause, budgets) },
+    };
+  }
 
   const wave = Buffer.alloc(length);
   wave.write("RIFF", 0);

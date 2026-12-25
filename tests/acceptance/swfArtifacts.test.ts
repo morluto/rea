@@ -755,6 +755,40 @@ cliTest(
       expect(opened.isError).not.toBe(true);
       const inspected = await call("inspect_artifact", {});
       expect(readInventory(inspected.structuredContent)).toEqual(inventory);
+      if (signature === "FWS") {
+        const limits = { expanded_bytes: 47 };
+        const command = await cli.run({
+          arguments: [
+            "inspect-artifact",
+            path,
+            "--artifact-limits",
+            JSON.stringify(limits),
+            "--json",
+          ],
+        });
+        expect(command.exitCode, command.stdout + command.stderr).toBe(0);
+        const fallback = readInventory(command.json);
+        const limited = await call("inspect_artifact", {
+          artifact_limits: limits,
+        });
+        expect(readInventory(limited.structuredContent)).toEqual(fallback);
+        const raw = fallback.occurrences.find(
+          (row) => row.logical_path === "audio/43.bin",
+        );
+        expect(raw).toMatchObject({
+          source_location: { length: 3 },
+          format_metadata: {
+            kind: "swf-sound",
+            conversion_limits: [
+              {
+                parameter: "artifact_limits.expanded_bytes",
+                effective: 47,
+                required_at_least: 48,
+              },
+            ],
+          },
+        });
+      }
       const output = join(root, signature);
       const extracted = await call("extract_artifact", {
         output_root: output,
