@@ -154,11 +154,6 @@ const callResultIsUsed = (
   );
 };
 
-/**
- * The module a binding gets from `helper(require(name))`, or from
- * `x = require(name); x = helper(x)`. The helper is not verified: it must be a
- * plain function name with that module as its only non-literal argument.
- */
 export const wrappedRequire = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
@@ -187,14 +182,12 @@ export const wrappedRequire = (
   return origin?.importedPath.length === 0 ? origin.specifier : undefined;
 };
 
-/** Follow static member reads from a callee down to its lexical root. */
 const semanticCalleeAccess = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticCallSite["calleeAccess"] => {
   const path: (string | null)[] = [];
   let current = callee;
-  /** A member chain whose root is traced to no binding or module. */
   const untraced = () =>
     path.length === 0 ? undefined : { bindingId: null, path };
   for (;;) {
@@ -225,7 +218,6 @@ const semanticCalleeAccess = (
       !t.isOptionalMemberExpression(current)
     )
       return untraced();
-    // A computed key stays in the chain as an unknown member.
     path.unshift(semanticStaticPropertyKey(current.property, current.computed));
     current = current.object;
   }

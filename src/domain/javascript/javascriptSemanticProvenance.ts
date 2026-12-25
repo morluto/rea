@@ -5,7 +5,6 @@ import type {
 import type { JavaScriptSemanticPrimitive } from "./javascriptSemanticValueTypes.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 
-/** Ambiguity that concerns only which loader a literal `require` uses. */
 export const UNKNOWN_REQUIRE_LOADER_REASON =
   "CommonJS loader authority is unknown.";
 

@@ -44,7 +44,6 @@ const invalid = (field: string, message: string) =>
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Authenticate the package Evidence and its complete report. */
 const readPackageSource = (input: unknown) => {
   const evidence = readEvidence(input);
   if (!evidence.ok) return evidence;
@@ -73,7 +72,6 @@ const readPackageSource = (input: unknown) => {
       );
 };
 
-/** Join one package's declared commands to one application's registrations. */
 export const correlateVsixRegistrationsExecution = (
   rawInput: unknown,
   lookup?: EvidenceLookup,

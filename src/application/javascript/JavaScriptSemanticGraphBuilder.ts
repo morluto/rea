@@ -796,10 +796,8 @@ function* createReturnSiteNodes(
   return result;
 }
 
-/** Only the VS Code extension host API is published as a callee fact. */
 const CALLEE_FACT_MODULE = "vscode";
 
-/** A chain naming a VS Code command registration, direct or via `call`. */
 const namesRegistration = (path: readonly (string | null)[] = []): boolean => {
   const named = ["call", "apply", "bind"].includes(path.at(-1) ?? "")
     ? path.slice(0, -1)
