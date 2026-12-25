@@ -254,7 +254,11 @@ const readOperands = (
   return pool;
 };
 
-const literalList = (source: ScriptExpressions, objectVersion?: number) => {
+const literalList = (
+  source: ScriptExpressions,
+  objectVersion?: number,
+  saved?: ReadonlySet<string>,
+) => {
   const offset = source.offset;
   const count = source.pop().operand;
   if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
@@ -270,7 +274,10 @@ const literalList = (source: ScriptExpressions, objectVersion?: number) => {
       typeof arg.operand !== "number" &&
       arg.operand !== "constant" &&
       arg.operand !== "undefined" &&
-      !(arg.operand === "reference" && arg.text === "this")
+      !(
+        arg.operand === "reference" &&
+        (arg.text === "this" || saved?.has(arg.text))
+      )
     )
       throw new ScriptStop("unsupported", offset);
     if (keys && objectVersion !== undefined) {
@@ -307,7 +314,11 @@ const readCall = (
       callee = member(receiver, name, bindings, offset);
     }
   } else callee = variable(identifier(name, offset), bindings, offset);
-  const args = literalList(source);
+  const saved =
+    code === 0x3d && !bindings.parent
+      ? new Set(bindings.registers.values())
+      : undefined;
+  const args = literalList(source, undefined, saved);
   const prefix = code === 0x40 || code === 0x53 ? "new " : "";
   pushOperand(source, `${prefix}${callee}(${args})`, "call");
 };
@@ -502,8 +513,8 @@ const storeRegister = (
   body: Buffer,
   source: ScriptExpressions,
   bindings: ActionBindings,
-  unconditional: boolean,
-  discard: boolean,
+  canDeclare: boolean,
+  next: number | undefined,
 ) => {
   const offset = source.offset;
   if (body.length !== 1) throw new ScriptStop("malformed", offset);
@@ -516,7 +527,8 @@ const storeRegister = (
   const name = existing ?? "register" + index;
   if (!existing) {
     if (
-      !unconditional ||
+      !canDeclare ||
+      bindings.unavailable.has(name) ||
       bindings.parameters.has(name) ||
       bindings.references.has(name)
     )
@@ -525,8 +537,16 @@ const storeRegister = (
     bindings.unavailable.add(name);
   } else if (preloadNames.has(name))
     throw new ScriptStop("unsupported", offset);
+  if (next === 0x4f && !bindings.parent && source.stack.length === 2) {
+    const key = source.pop();
+    const field = member(source.pop(), key, bindings, offset);
+    if (!existing) source.emit("var " + name + ";");
+    source.emit(`${field} = (${name} = ${value.text});`);
+    return true;
+  }
   source.emit((existing ? "" : "var ") + name + " = " + value.text + ";");
-  if (!discard) pushOperand(source, name, "reference");
+  if (next !== 0x17) pushOperand(source, name, "reference");
+  return next === 0x17;
 };
 
 const catchBinding = (
@@ -583,9 +603,13 @@ export const inferAvm1 = (
       depth: number,
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
-      bindings: ActionBindings,
+      scope: ActionBindings,
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
+      const bindings =
+        !scope.parent && (kind === "branch" || kind === "alternate")
+          ? { ...scope, registers: new Map(scope.registers) }
+          : scope;
       const source = new ScriptExpressions(budget);
       let cursor = start;
       let testStart = start;
@@ -679,15 +703,17 @@ export const inferAvm1 = (
         const body = reader.range(cursor, size, "action");
         cursor += size;
         if (code === 0x87 && version >= (bindings.parent ? 7 : 5)) {
-          const discard = cursor < end && reader.u8(cursor) === 0x17;
-          storeRegister(
-            body,
-            source,
-            bindings,
-            kind === "function" || kind === "script",
-            discard,
-          );
-          if (discard) cursor++;
+          const next = cursor < end ? reader.u8(cursor) : undefined;
+          if (
+            storeRegister(
+              body,
+              source,
+              bindings,
+              !bindings.parent || kind === "function",
+              next,
+            )
+          )
+            cursor++;
           straightLineStart = cursor;
           continue;
         }
