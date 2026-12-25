@@ -32,6 +32,7 @@ export const readSwfSound = (
   const id = reader.u16(0);
   const encoding = soundEncoding(bytes[2]!);
   const format = encoding.sound_format;
+  if (format > 6 && format !== 11) return undefined;
   const start = format === 2 ? 9 : 7;
   if (!id || start > bytes.length) return undefined;
   return {
