@@ -471,11 +471,11 @@ with the default profile with `CLAUDE_CONFIG_DIR` unset. For local scope, run
 Run `rea doctor` to check your installation without changing it. Pick the
 checks you need, or ask your agent to run them.
 
-| What to check | Command |
-| --- | --- |
-| One analysis engine | `rea doctor --provider ghidra --json` |
-| One agent registration | `rea doctor --client codex --json` |
-| Installed workflow instructions | `rea doctor --skill --json` |
+| What to check                      | Command                                                  |
+| ---------------------------------- | -------------------------------------------------------- |
+| One analysis engine                | `rea doctor --provider ghidra --json`                    |
+| One agent registration             | `rea doctor --client codex --json`                       |
+| Installed workflow instructions    | `rea doctor --skill --json`                              |
 | Agent and analysis engine together | `rea doctor --client qwen_code --provider ghidra --json` |
 
 See the [client IDs](#supported-agents) and [available providers](cli.md#choose-a-provider).
