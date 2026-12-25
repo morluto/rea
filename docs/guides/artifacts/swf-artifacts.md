@@ -246,6 +246,9 @@ If two forward branches each leave a single value at the same join,
 REA can show a conditional expression such as `return (ready ? 1 : 0);`.
 Only the selected arm runs. Both arms must stay free of statements and
 leave earlier operands intact. Nested choices follow the same rules.
+A call such as `ready ? yes() : no()` can stand on its own when both
+arms are calls or deletions. If either arm can select a timeline object,
+a computed property read must still avoid generated register names.
 
 A named function appears as an assignment where the action list defines
 it. An anonymous function stays in the expression that uses it. For

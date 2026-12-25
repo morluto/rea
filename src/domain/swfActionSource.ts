@@ -112,6 +112,17 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
 const globalRegisters = ["register0", "register1", "register2", "register3"];
 const timelineNames = new Set(["this", "_root", "_parent", "_global"]);
 
+const timelineReceiver = (value: ScriptValue, bindings: ActionBindings) =>
+  typeof value.operand === "object"
+    ? value.operand.timeline
+    : timelineNames.has(
+        bindings.caseInsensitive ? value.text.toLowerCase() : value.text,
+      );
+const canDiscard = ({ operand }: ScriptValue) =>
+  operand === "call" ||
+  operand === "delete" ||
+  (typeof operand === "object" && operand.discardable);
+
 const member = (
   receiver: ScriptValue,
   key: ScriptValue,
@@ -131,10 +142,7 @@ const member = (
   const dynamic =
     name === undefined &&
     typeof key.operand !== "number" &&
-    (!bindings.parent ||
-      timelineNames.has(
-        bindings.caseInsensitive ? receiver.text.toLowerCase() : receiver.text,
-      ));
+    (!bindings.parent || timelineReceiver(receiver, bindings));
   if (dynamic || (name !== undefined && globalRegisters.includes(name))) {
     let script = bindings;
     while (script.parent) script = script.parent;
@@ -388,8 +396,7 @@ const readAction = (
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
     const result = source.pop();
-    if (result.operand !== "call" && result.operand !== "delete")
-      throw new ScriptStop("unsupported", offset);
+    if (!canDiscard(result)) throw new ScriptStop("unsupported", offset);
     source.emit(result.text + ";");
   } else if (code === 0x1c) {
     const name = source.pop();
@@ -644,7 +651,7 @@ const registerUpdate = (reader: BinaryReader, start: number, end: number) => {
 
 interface Block {
   source: string;
-  value?: string;
+  value?: ScriptValue;
   jump?: number;
   terminal?: boolean;
   step?: { name: string; line: string; body: string };
@@ -936,7 +943,7 @@ export const inferAvm1 = (
               !source.statements.length &&
               source.stack.length === 1
             )
-              return { source: "", jump: target, value: source.pop().text };
+              return { source: "", jump: target, value: source.pop() };
             const block: Block = { source: source.finish(), jump: target };
             if (write?.update && write.count === source.statements.length) {
               block.step = {
@@ -1057,8 +1064,16 @@ export const inferAvm1 = (
             if (skipped.value !== undefined) {
               if (taken.value === undefined)
                 throw new ScriptStop("unsupported", offset);
-              source.push(
-                `(${condition.text} ? ${taken.value} : ${skipped.value})`,
+              pushOperand(
+                source,
+                `(${condition.text} ? ${taken.value.text} : ${skipped.value.text})`,
+                {
+                  timeline:
+                    timelineReceiver(taken.value, bindings) ||
+                    timelineReceiver(skipped.value, bindings),
+                  discardable:
+                    canDiscard(taken.value) && canDiscard(skipped.value),
+                },
               );
               continue;
             }
@@ -1081,7 +1096,7 @@ export const inferAvm1 = (
         !source.statements.length &&
         source.stack.length === 1
       )
-        return { source: "", value: source.pop().text };
+        return { source: "", value: source.pop() };
       return { source: source.finish() };
     };
     return translate(0, bytes.length, 0, [], "script", {

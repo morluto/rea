@@ -44,12 +44,56 @@ it("leaves earlier operands in place and reads both nested arms", () => {
   });
 });
 
+const word = (name: string) => push(0, ...Buffer.from(name), 0);
+const get = (name: string) => [...word(name), 0x1c];
+const call = (name: string) => [...integer(0), ...word(name), 0x3d];
+
+it("discards a conditional only if both arms allow pop", () => {
+  const calls = choice(call("yes"), call("no"), call("test"));
+  expect(infer([...calls, 0x17])).toEqual({
+    status: "inferred",
+    source: "(test() ? yes() : no());",
+  });
+  const nested = choice([...word("field"), 0x3b], calls);
+  expect(infer([...nested, 0x17])).toEqual({
+    status: "inferred",
+    source: "(true ? delete field : (test() ? yes() : no()));",
+  });
+  for (const arms of [choice(calls, integer(1)), choice(get("x"), calls)])
+    expect(infer([...arms, 0x17]).status).toBe("unsupported");
+});
+
+const save = [...integer(7), 0x87, 1, 0, 0, 0x17];
+const memberRead = (receiver: number[], key = get("key")) => {
+  const body = [...receiver, ...key, 0x4e, 0x3e];
+  return [0x8e, 9, 0, 102, 0, 0, 0, 1, 0, 0, body.length, 0, ...body];
+};
+
+it("reserves generated names when either arm can read the timeline", () => {
+  for (const target of [
+    choice(get("_root"), get("_parent")),
+    choice(get("_global"), get("item")),
+    choice(get("item"), choice(get("child"), get("this"))),
+  ]) {
+    const read = memberRead(target);
+    expect(infer([...save, ...read]).status).toBe("unsupported");
+    expect(infer([...read, ...save]).status).toBe("unsupported");
+    expect(infer([...save, ...memberRead(target, word("label"))]).status).toBe(
+      "inferred",
+    );
+  }
+});
+
+it("uses the movie's case rules for conditional receivers", () => {
+  const read = memberRead(choice(get("item"), get("_ROOT")));
+  expect(infer([...save, ...read], 6).status).toBe("unsupported");
+  expect(infer([...save, ...read], 7).status).toBe("inferred");
+  expect(
+    infer([...save, ...memberRead(choice(get("left"), get("right")))]).status,
+  ).toBe("inferred");
+});
+
 it("keeps a call in the chosen arm and evaluates the test once", () => {
-  const call = (n: string) => [
-    ...integer(0),
-    ...push(0, ...Buffer.from(n), 0),
-    0x3d,
-  ];
   expect(
     infer([...choice(call("yes"), call("no"), call("test")), 0x26]),
   ).toMatchObject({
