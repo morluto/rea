@@ -2,8 +2,11 @@ import { createHash } from "node:crypto";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, expect, it } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { parseEvidence } from "../../src/domain/evidence.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { createCliCommandSession } from "../support/cli/cliCommandSession.js";
 import {
@@ -154,7 +157,7 @@ fileInspectionTest(
   },
 );
 
-it("distinguishes an absent table from text outside the admitted format", async () => {
+it("reports an absent publics table in an admitted MAP", async () => {
   const path = await createTestTempFile(
     "rea-delphi-absent-",
     "program.map",
@@ -167,16 +170,124 @@ it("distinguishes an absent table from text outside the admitted format", async 
     table_present: false,
     observed_matches: 0,
   });
-
-  const jsonPath = await createTestTempFile(
-    "rea-source-map-",
-    "app.js.map",
-    '{"version":3}',
-  );
-  const invalid = await runCli(jsonPath);
-  expect(invalid.exitCode).toBe(1);
-  expect(invalid.json).toMatchObject({
-    code: "invalid_request",
-    details: { operation },
-  });
 });
+
+fileInspectionTest(
+  "discovers Delphi MAP inspection from file contents",
+  async ({ client }) => {
+    for (const name of ["program.map", "symbols.txt"]) {
+      const path = await createTestTempFile(
+        "rea-delphi-map-discovery-",
+        name,
+        mapText,
+      );
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--detail", "complete", "--json"],
+        cwd: process.cwd(),
+        environment,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const reply = await callStructured(client, "inspect_artifact", {
+        path,
+        detail: "complete",
+      });
+      const cliEvidence = parseEvidence(result.json);
+      const evidence = parseEvidence(reply);
+      const inspection = artifactInspectionResultSchema.parse(
+        evidence.normalized_result,
+      );
+      const cliInspection = artifactInspectionResultSchema.parse(
+        cliEvidence.normalized_result,
+      );
+      expect(cliEvidence.subject).toEqual(evidence.subject);
+      expect(cliInspection.subject).toEqual(inspection.subject);
+      expect(cliInspection.next_probes).toEqual(inspection.next_probes);
+      expect(evidence.subject?.identity).toMatchObject({
+        format: "delphi-map",
+      });
+      expect(inspection.subject.root_format).toBe("delphi-map");
+      expect(inspection.next_probes).toContainEqual(
+        expect.objectContaining({ operation, authority: "artifact-bytes" }),
+      );
+
+      const symbols = schema.parse(
+        await callStructured(client, operation, {
+          path,
+          address: "A:FE",
+        }),
+      );
+      expect(symbols.normalized_result.artifact.sha256).toBe(
+        inspection.subject.root_sha256,
+      );
+    }
+
+    const sourceMap = await createTestTempFile(
+      "rea-source-map-discovery-",
+      "app.js.map",
+      '{"version":3,"sources":["app.ts"],"names":[],"mappings":""}',
+    );
+    const reply = await callStructured(client, "inspect_artifact", {
+      path: sourceMap,
+      detail: "complete",
+    });
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(reply).normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe("source-map");
+    expect(
+      inspection.next_probes.map((probe) => probe.operation),
+    ).not.toContain(operation);
+  },
+);
+
+fileInspectionTest(
+  "reports unsupported MAP contents with the selected file identity",
+  async ({ client }) => {
+    for (const { name, bytes, failureKind } of [
+      {
+        name: "app.js.map",
+        bytes: Buffer.from(
+          '{"version":3,"sources":[],"names":[],"mappings":""}',
+        ),
+        failureKind: "unrecognized",
+      },
+      {
+        name: "invalid-encoding.map",
+        bytes: Buffer.from([0xff]),
+        failureKind: "malformed",
+      },
+    ]) {
+      const path = await createTestTempFile(
+        "rea-delphi-target-failure-",
+        name,
+        bytes,
+      );
+      const expected = {
+        code: "unsupported_target",
+        category: "unsupported_target",
+        retry_class: "never",
+        retryable: false,
+        details: {
+          operation,
+          path,
+          format: "delphi-map",
+          failure_kind: failureKind,
+          partial_observation: {
+            kind: "file-snapshot-hash",
+            path,
+            bytes: bytes.length,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+        },
+      };
+      const result = await runCli(path);
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject(expected);
+      const reply = await client.callTool({
+        name: operation,
+        arguments: { path },
+      });
+      expect(parseMcpToolError(reply).error).toMatchObject(expected);
+    }
+  },
+);

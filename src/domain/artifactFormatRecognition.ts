@@ -1,4 +1,5 @@
 import { hasBamlHeader } from "./managed/baml.js";
+import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
 import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
@@ -123,6 +124,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -522,6 +524,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasQualcommMbnHeader(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasDelphiMapHeader(prefix, fileSize)
+      ? { state: "recognized", format: "delphi-map" }
       : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 

@@ -20,11 +20,11 @@ testing tool-design wasm-artifacts web-network-captures web-runtime web-source-l
 website-module-trace website-script-export windows-ghidra-p0
 binary-hardening desktop-application-capture desktop-application-export desktop-application-state
 desktop-application-tasks desktop-build-computer desktop-build-witness ines-containers
-design/limits-and-recovery linux-auditd-logs
+design/limits-and-recovery linux-auditd-logs delphi-map
 `
   .trim()
   .split(/\s+/u);
-assert.equal(routes.length, 67);
+assert.equal(routes.length, 68);
 assert.equal(new Set(routes).size, routes.length);
 
 function renderedPage(html) {

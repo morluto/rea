@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { inspectDelphiMapInputSchema } from "../../domain/native/delphiMap.js";
+import { hasDelphiMapHeader } from "../../domain/native/delphiMapSyntax.js";
 import { parseDelphiMap } from "./DelphiMapParser.js";
 
 it("cooperates with cancellation while scanning MAP records", async () => {
@@ -17,4 +18,55 @@ it("cooperates with cancellation while scanning MAP records", async () => {
   );
   controller.abort();
   await expect(parsing).rejects.toMatchObject({ reason: "cancelled" });
+});
+
+it("keeps line coverage partial across a malformed source table header", async () => {
+  const text = [
+    "Line numbers for UnitA",
+    "12 0001:0010",
+    "Line numbers for UnitA(Project (test)/UnitA.pas) segment .text",
+    "13 0001:0012",
+  ].join("\n");
+  const path = resolve("program.map");
+  const input = inspectDelphiMapInputSchema.parse({
+    path,
+    collection: "lines",
+  });
+
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    tables: {
+      lines: {
+        first_header_line: 1,
+        first_malformed_line: 1,
+        malformed_rows: 1,
+      },
+    },
+    page: { status: "partial", observed_matches: 1 },
+    rows: [
+      {
+        module: "UnitA",
+        source: "Project (test)/UnitA.pas",
+        section: ".text",
+        header_line: 3,
+        map_line: 4,
+        source_line: "13",
+      },
+    ],
+  });
+});
+
+it("recognizes complete MAP header lines in a bounded prefix", () => {
+  const header = Buffer.from("Address Publics by Name");
+  const text = Buffer.from("\uFEFFAddress Publics by Name\n0001:0010 Unité.Foo");
+  const cut = text.indexOf(Buffer.from("é")) + 1;
+
+  expect(hasDelphiMapHeader(header, header.length)).toBe(true);
+  expect(hasDelphiMapHeader(header, header.length + 1)).toBe(false);
+  expect(hasDelphiMapHeader(text.subarray(0, cut), text.length)).toBe(true);
 });

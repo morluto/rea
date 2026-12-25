@@ -171,6 +171,7 @@ const TARGETS: TargetFixtures = {
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
+  "delphi-map": { ...artifact, format: "delphi-map" },
   "jvm-class": {
     ...artifact,
     format: "jvm-class",

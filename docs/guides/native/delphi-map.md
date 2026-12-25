@@ -1,6 +1,9 @@
 # Delphi MAP symbols and source lines
 
 Use a saved MAP file to look up a recorded segment and offset.
+`rea inspect-artifact program.map --json` identifies the MAP from its table
+header and suggests `inspect_delphi_map`. Run the lookup directly if the
+header is outside the initial probe.
 
 ```sh
 rea inspect-delphi-map program.map --address 0001:00001000 --json

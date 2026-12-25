@@ -1,4 +1,7 @@
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisTargetFailureError,
+  unrecognizedTarget,
+} from "../../domain/analysisErrorCore.js";
 import { DELPHI_MAP_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   DELPHI_MAP_OPERATION,
@@ -15,11 +18,6 @@ import {
   closeArtifactScope,
 } from "../../resources/index.js";
 import { parseDelphiMap } from "./DelphiMapParser.js";
-
-const invalidMap = (message: string) =>
-  new AnalysisInputError(DELPHI_MAP_OPERATION, {}, [
-    { path: ["path"], reason: "invalid_format", message },
-  ]);
 
 export class DelphiMapProvider {
   readonly identity = DELPHI_MAP_PROVIDER;
@@ -41,16 +39,27 @@ export class DelphiMapProvider {
       async (bytes, artifact) => {
         const text = decodeUtf8PreservingBomOrNull(bytes);
         if (text === null || text.includes("\0"))
-          throw invalidMap("Select a text MAP encoded as UTF-8.");
+          throw new AnalysisTargetFailureError(
+            DELPHI_MAP_OPERATION,
+            input.path,
+            {
+              kind: "malformed",
+              format: "delphi-map",
+              detail: "Select a text MAP encoded as UTF-8, without NUL bytes.",
+            },
+          );
         const report = await parseDelphiMap(
-          text.replace(/^\uFEFF/u, ""),
+          text,
           artifact,
           input,
           options?.signal,
         );
         if (report === undefined)
-          throw invalidMap(
-            "Select a MAP file with a RAD Studio-style segment, public symbol, or line table.",
+          throw unrecognizedTarget(
+            DELPHI_MAP_OPERATION,
+            input.path,
+            "delphi-map",
+            "Select a text MAP with a RAD Studio-style segment, public symbol, or source line table.",
           );
         return report;
       },

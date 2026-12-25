@@ -3,17 +3,17 @@ import type {
   InspectDelphiMapInput,
 } from "../../domain/native/delphiMap.js";
 import {
+  delphiMapLines,
+  parseDelphiMapHeader,
+} from "../../domain/native/delphiMapSyntax.js";
+import {
   assertArtifactReadActive,
   yieldArtifactRead,
 } from "../../resources/index.js";
 
 const PUBLIC_ROW = /^([0-9a-f]+:[0-9a-f]+)[ \t]+(.+)$/iu;
-const LINE_HEADER =
-  /^Line numbers for[ \t]+([^(]+)\((.+)\)[ \t]+segment[ \t]+(.+)$/u;
 const SOURCE_PAIR = /^[0-9]+$/u;
 const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
-const NON_LOOKUP_HEADER =
-  /^(?:Start[ \t]+Length[ \t]+Name[ \t]+Class|Detailed map of segments|Program entry point at[ \t]+[0-9a-f]+:[0-9a-f]+)$/iu;
 
 type Row = DelphiMapReport["rows"][number];
 type SymbolRow = Extract<Row, { kind: "public" }>;
@@ -51,7 +51,6 @@ export const parseDelphiMap = async (
   let mapLine = 0;
 
   const begin = (kind: keyof typeof tables) => {
-    recognized = true;
     tables[kind].first_header_line ??= mapLine;
     return kind;
   };
@@ -65,40 +64,26 @@ export const parseDelphiMap = async (
     wantedAddress === undefined || key === wantedAddress;
 
   assertArtifactReadActive(signal);
-  for (const [raw] of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/gu)) {
+  for (const [raw] of delphiMapLines(text)) {
     mapLine++;
     if (mapLine % 2048 === 0) await yieldArtifactRead(signal);
     const line = raw.trim();
     if (line.length === 0) continue;
-    if (/^Address[ \t]+Publics by Name$/u.test(line)) {
-      active = begin("by_name");
-      continue;
-    }
-    if (/^Address[ \t]+Publics by Value$/u.test(line)) {
-      active = begin("by_value");
-      continue;
-    }
-    if (line.startsWith("Line numbers for")) {
-      active = begin("lines");
-      const header = LINE_HEADER.exec(line);
-      const module = header?.[1]?.trimEnd();
-      const source = header?.[2];
-      const section = header?.[3];
-      if (module && source && section) {
-        sourceTable = { module, source, section, header_line: mapLine };
-      } else {
+    const header = parseDelphiMapHeader(line);
+    if (header !== undefined) {
+      if (header.kind === "structure" || header.kind === "resource-end") {
+        recognized ||= header.kind === "structure";
+        active = undefined;
+      } else if (header.kind === "malformed-lines") {
+        active = begin("lines");
         sourceTable = undefined;
         malformed("lines");
+      } else {
+        recognized = true;
+        active = begin(header.kind);
+        if (header.kind === "lines")
+          sourceTable = { ...header.position, header_line: mapLine };
       }
-      continue;
-    }
-    if (NON_LOOKUP_HEADER.test(line)) {
-      recognized = true;
-      active = undefined;
-      continue;
-    }
-    if (line === "Bound resource files") {
-      active = undefined;
       continue;
     }
     if (active === "by_name" || active === "by_value") {
