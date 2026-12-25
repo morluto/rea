@@ -132,6 +132,53 @@ describe("Java serialization grammar", () => {
     expect(metadata.object_count).toBe(50_001);
   });
 
+  const nestedClass = Buffer.concat([Buffer.from([0x76]), javaReference(0)]);
+  it.each([
+    [
+      "arrays",
+      javaClass({ name: "[Ljava.lang.Object;" }),
+      Buffer.concat([Buffer.from([0x75]), javaReference(0), u32(1)]),
+      Buffer.from([0x70]),
+    ],
+    [
+      "arrays after an empty element",
+      javaClass({ name: "[Ljava.lang.Object;" }),
+      Buffer.concat([
+        Buffer.from([0x75]),
+        javaReference(0),
+        u32(2),
+        Buffer.from([0x70]),
+      ]),
+      Buffer.from([0x70]),
+    ],
+    [
+      "custom data",
+      javaClass({ name: "Box", flags: 3 }),
+      Buffer.concat([Buffer.from([0x73]), javaReference(0)]),
+      Buffer.alloc(50_000, 0x78),
+    ],
+    [
+      "class annotations",
+      javaClass({ name: "Base" }),
+      Buffer.concat([javaClass({ name: "C" }).subarray(0, -2), nestedClass]),
+      Buffer.alloc(100_000, Buffer.from([0x78, 0x70])),
+    ],
+  ])("walks 50,000 nested %s without recursion", async (_name, ...parts) => {
+    const [descriptor, opening, closing] = parts;
+    const stream = javaStream(
+      descriptor,
+      Buffer.alloc(opening.length * 50_000, opening),
+      closing,
+    );
+    const { metadata } = await parse(stream);
+    expect(metadata.parsed_bytes).toBe(stream.length);
+    expect(
+      metadata.array_count +
+        metadata.object_count +
+        metadata.class_object_count,
+    ).toBe(50_000);
+  });
+
   it("reads superclass data first and skips custom data", async () => {
     const base = javaClass({ name: "Base", flags: 3, fields: [["J", "id"]] });
     const { metadata, limitations } = await parse(

@@ -376,7 +376,8 @@ class JavaStreamWalker {
             offset,
             "class_descriptor",
           );
-        take(handle.descriptor);
+        const { descriptor } = handle;
+        this.#steps.push(() => take(descriptor));
         return;
       }
       case TC.classDescriptor:
