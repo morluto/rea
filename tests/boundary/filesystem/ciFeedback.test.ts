@@ -342,6 +342,33 @@ it("wires changed-file typed lint into fast Static checks", async () => {
   }
 });
 
+it("uploads static diagnostics when website-only typed lint produces them", async () => {
+  const steps = (await workflow()).static?.steps;
+  expect(
+    steps?.find((step) => step.name === "Run typed lint on changed files")?.id,
+  ).toBe("typed_lint");
+  const upload = steps?.find(
+    (step) => step.name === "Upload complete static diagnostics",
+  );
+  const condition = z.string().parse(upload?.if);
+  for (const [code, outcome, expected] of [
+    ["false", "success", true],
+    ["false", "failure", true],
+    ["false", "skipped", false],
+    ["true", "skipped", true],
+  ] as const) {
+    const context = {
+      always: () => true,
+      needs: { changes: { outputs: { code } } },
+      steps: { typed_lint: { outcome } },
+    };
+    expect(
+      evaluateCondition(condition, context),
+      [code, outcome].join(" "),
+    ).toBe(expected);
+  }
+});
+
 it("starts source feedback before build and requires both groups without waiving missing jobs", async () => {
   const jobs = await workflow();
   expect(
