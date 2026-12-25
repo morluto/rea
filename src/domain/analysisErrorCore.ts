@@ -5,6 +5,7 @@ import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type {
   AmbiguousSelector,
   HostCapacityAdmission,
+  HostCapacityBudget,
 } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
 import {
@@ -230,6 +231,30 @@ export const fixedCeilingConstraint = (
     retryable: false,
     fixedAllowance: ceiling,
   });
+
+export const hostFileCapacityConstraint = (
+  operation: string,
+  reason: string,
+  budget: HostCapacityBudget,
+  cause: Error & { readonly path: string; readonly observedBytes: bigint },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    { max_bytes: budget.effectiveBytes, path: cause.path },
+    {
+      cause,
+      hostCapacity: {
+        ...budget,
+        representation: "file",
+        requiredBytes:
+          cause.observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+            ? `${cause.observedBytes}`
+            : Number(cause.observedBytes),
+      },
+    },
+  );
 
 export const parameterFileSizeConstraint = (
   operation: string,
@@ -464,6 +489,7 @@ export interface AnalysisInputIssue {
     | "invalid_value"
     | "invalid_format";
   readonly message?: string;
+  readonly argumentRemediation?: string;
   readonly expected?: JsonValue;
   readonly observed?: JsonValue;
   readonly minimum?: number;

@@ -5,6 +5,8 @@ engine, target execution or external tools. It supports FDT versions 16 and 17.
 As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#versioning)
 requires, a later version whose `last_comp_version` is 17 or lower is read with
 the version 17 header layout. Other versions return `unsupported_target`.
+A file of any size that does not start with the FDT magic, including an empty
+file, returns `unsupported_target` with `details.failure_kind: "unsupported"`.
 Exhausted budgets return `resource_constraint` without partial success.
 
 A damaged DTB also returns `unsupported_target`. Check `details.failure_kind`

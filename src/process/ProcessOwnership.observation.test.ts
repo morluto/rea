@@ -2,16 +2,19 @@ import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancella
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import {
-  cleanupOwnedProcessGroup,
-  type ProcessOwnershipHost,
-  type ProcessTableEntry,
+import type {
+  ProcessOwnershipHost,
+  ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import {
   observeOwnedProcessGroups,
   observeOwnedProcessLineage,
 } from "./ProcessOwnershipObservation.js";
-import { createOwnership, host } from "./ProcessOwnership.fixture.js";
+import {
+  createOwnership,
+  host,
+  processRow,
+} from "./ProcessOwnership.fixture.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 let ownership = createOwnership();
@@ -19,13 +22,9 @@ beforeEach(() => {
   ownership = createOwnership();
 });
 
-const processes = [100, 101].map((pid) => ({
-  pid,
-  parentPid: pid === 100 ? 1 : 100,
-  processGroupId: 100,
-  state: "S",
-  command: "fixture",
-}));
+const processes = [100, 101].map((pid) =>
+  processRow(pid, pid === 100 ? 1 : 100, 100, "fixture"),
+);
 
 const readableRunTokens: NonNullable<ProcessOwnershipHost["runTokens"]> = (
   members,
@@ -120,13 +119,7 @@ it("does not report a native zombie as a live owned group member", async () => {
 it("observes multiple groups from one process snapshot and token batch", async () => {
   const rows = [
     ...processes,
-    {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "other-owned-group",
-    },
+    processRow(200, 1, 200, "other-owned-group"),
     {
       pid: 300,
       parentPid: 1,
@@ -178,16 +171,7 @@ it("observes multiple groups from one process snapshot and token batch", async (
 });
 
 it("rechecks unavailable members individually before classifying their groups", async () => {
-  const rows = [
-    ...processes,
-    {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "unreadable-group",
-    },
-  ];
+  const rows = [...processes, processRow(200, 1, 200, "unreadable-group")];
   const listProcesses = vi
     .fn<ProcessOwnershipHost["listProcesses"]>()
     .mockResolvedValueOnce(rows)
@@ -523,13 +507,7 @@ it.each(["parent", "group"] as const)(
   "keeps a changed native launcher %s relation unavailable instead of publishing the earlier relation",
   async (changedRelation) => {
     const evidenceOwner = new ProcessOwnershipEvidenceOwner();
-    const launcher = {
-      pid: 100,
-      parentPid: 20,
-      processGroupId: 100,
-      state: "S",
-      command: "fixture",
-    };
+    const launcher = processRow(100, 20, 100, "fixture");
     let tokenRead = false;
     const currentRelation = () => ({
       state: "observed" as const,

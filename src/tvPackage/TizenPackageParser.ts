@@ -11,8 +11,8 @@ import {
   throwZipPackageFailure,
   zipEntryNameLimitations,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipMemberCoverage as zipListingCoverage,
+  zipListingRecord as zipLocalRecord,
   zipMemberSize,
 } from "../resources/index.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";

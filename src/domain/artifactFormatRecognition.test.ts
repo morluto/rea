@@ -1,3 +1,4 @@
+import { u32 } from "../../tests/fixtures/netTrace.js";
 import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
 
@@ -15,12 +16,14 @@ import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
+import { buildNro } from "./switchExecutable.fixture.js";
 import {
   dotnetResourcesFile,
   resourceString,
 } from "../../tests/fixtures/dotnetResources.js";
 import {
   recognizeArtifactFormat,
+  recognizeBoundedArtifactFormat,
   recognizesArtifactPrefix,
   type RecognizedArtifactFormat,
 } from "./artifactFormatRecognition.js";
@@ -255,13 +258,10 @@ it("decides an ESP flash layout before the bootloader image it begins with", () 
   });
   const input = { prefix: bytes, fileSize: bytes.length };
   expect(
-    recognizeArtifactFormat({ ...input, espFlashLayout: true }, pending?.index),
+    recognizeArtifactFormat({ ...input, espFlashLayout: true }, pending),
   ).toMatchObject(recognizedFormat("esp-flash-image"));
   expect(
-    recognizeArtifactFormat(
-      { ...input, espFlashLayout: false },
-      pending?.index,
-    ),
+    recognizeArtifactFormat({ ...input, espFlashLayout: false }, pending),
   ).toMatchObject(recognizedFormat("esp-image"));
 });
 
@@ -716,23 +716,92 @@ it.each(["ex4", "ex5"] as const)(
   },
 );
 
-it("keeps a Godot pack whose content holds ustar at 257 without a valid tar header", () => {
-  const pack = buildGodotPck(2, [
-    { path: "a".repeat(153) + "ustar", data: Buffer.alloc(1024) },
-  ]);
-  expect(pack.subarray(257, 263).toString("latin1")).toBe("ustar\0");
-  expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
-});
+it.each([1, 211, 212, 1024])(
+  "keeps a Godot pack containing ustar at byte 257 with %i data bytes",
+  (length) => {
+    const pack = buildGodotPck(2, [
+      { path: "a".repeat(153) + "ustar", data: Buffer.alloc(length) },
+    ]);
+    expect(pack.subarray(257, 263).toString("latin1")).toBe("ustar\0");
+    expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: pack,
+        fileSize: pack.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("godot-pck");
+  },
+);
 
-it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS", "-rom1fs-"])(
-  "recognizes a tar whose first member name %s spells another format's magic",
+it.each([
+  { field: "mode", offset: 100 },
+  { field: "checksum", offset: 148 },
+])(
+  "falls back to a short tar marker with an invalid $field only when no other format matches",
+  ({ offset }) => {
+    const header = tarHeader({ name: "example" }, 0).subarray(0, 300);
+    header[offset] = 0x39;
+    expect(recognize(header)).toMatchObject(recognizedFormat("tar"));
+    const archive = arArchive([{ name: "data.bin", data: Buffer.alloc(256) }]);
+    header.copy(archive, 100, 100);
+    expect(recognize(archive)).toMatchObject(recognizedFormat("ar"));
+  },
+);
+
+it.each([
+  "PK\u0003\u0004notes",
+  "NES\u001a",
+  "PS-X EXE",
+  "EX-report.txt",
+  "EX5notes.txt",
+  "GDPC.txt",
+  "UnityFS",
+  "-rom1fs-",
+])(
+  "recognizes a tar whose first member name %j spells another format's magic",
   (name) => {
     const block = tarHeader({ name, zeroMetadata: true }, 0);
+    expect(recognize(block.subarray(0, 511))).toMatchObject(
+      recognizedFormat("tar"),
+    );
+
     expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
       recognizedFormat("tar"),
     );
   },
 );
+
+it("keeps a refused cartridge claim until a pending ISO descriptor is resolved", () => {
+  const { bytes } = buildIso9660Image();
+  bytes.set(headerOnlyInes());
+  bytes[4] = 255;
+  const input = {
+    prefix: bytes.subarray(0, 4096),
+    fileSize: bytes.length,
+    espFlashLayout: false,
+  };
+  const pending = recognizeArtifactFormat(input);
+  expect(pending).toMatchObject({ state: "needs-input", format: "iso9660" });
+  const resume = (descriptor: Uint8Array) =>
+    recognizeArtifactFormat(
+      {
+        ...input,
+        iso9660Descriptor: descriptor,
+      },
+      pending,
+    );
+  expect(
+    resume(
+      bytes.subarray(ISO9660_DESCRIPTOR_OFFSET, ISO9660_DESCRIPTOR_OFFSET + 7),
+    ),
+  ).toMatchObject(recognizedFormat("iso9660"));
+  expect(resume(Buffer.alloc(7))).toMatchObject({
+    state: "refused",
+    format: "ines",
+    reason: expect.stringContaining("iNES"),
+  });
+});
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
@@ -755,7 +824,7 @@ it("recognizes the descriptor signature at sector 16 or asks for it", () => {
           ISO9660_DESCRIPTOR_OFFSET + 7,
         ),
       },
-      pending?.index,
+      pending,
     ),
   ).toMatchObject(recognizedFormat("iso9660"));
   expect(recognize(Buffer.alloc(40_000))).toBeUndefined();
@@ -872,6 +941,29 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
 });
 
+it.each(["!<arch>\n", "!<thin>\n"])(
+  "keeps a framed %j member whose name contains an NRO signature",
+  (magic) => {
+    const bytes = arArchive([{ name: "report--NRO0", data: Buffer.alloc(0) }]);
+    bytes.write(magic, 0, "ascii");
+    expect(bytes.toString("ascii", 16, 20)).toBe("NRO0");
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("ar"));
+  },
+);
+
+it("keeps an NRO when the leading bytes look like ar without a member header", () => {
+  const bytes = buildNro();
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
+  bytes.write("!<arch>\n", 0, "ascii");
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
+});
+
+it("keeps ISO recognition ahead of an ar header in the system area", () => {
+  const { bytes } = buildIso9660Image();
+  arArchive([{ name: "readme.txt", data: Buffer.from("test") }]).copy(bytes);
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+});
+
 it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {
   const plainAr = arArchive([
     { name: "hello.o", data: Buffer.from("object", "ascii") },
@@ -948,6 +1040,18 @@ it("recognizes EVTX by its signature or a file cut inside it, independently of s
     Buffer.from("ElfChnk\0"),
   ])
     expect(recognize(bytes)).toBeUndefined();
+});
+
+it("recognizes a .NET trace by its versioned header, not by its name in text", () => {
+  for (const next of [20, 0])
+    expect(
+      recognize(Buffer.concat([Buffer.from("Nettrace"), u32(next)])),
+    ).toMatchObject(recognizedFormat("nettrace"));
+  for (const bytes of [
+    Buffer.from("Nettrace"),
+    Buffer.from("Nettrace files are recorded by dotnet-trace"),
+  ])
+    expect(recognize(bytes)?.format).not.toBe("nettrace");
 });
 
 it("recognizes an MCUboot 0x96f3b83d image prefix", () => {

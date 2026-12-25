@@ -7,13 +7,15 @@ import {
 import { ZstandardFrameAllowanceError } from "../domain/compression/zstandardFrameAllowance.js";
 import { decodeXz, hasXzMagic } from "../compression/xzDecoder.js";
 
-import { ArNameTable, arInlineName, readArHeader } from "../domain/arFormat.js";
-import { bufferView, matchesMagic } from "../domain/binaryContainer.js";
 import {
-  DEB_AR_HEADER_BYTES,
-  DEB_AR_MAGIC,
-  debArMemberRole,
-} from "../domain/deb/debPackage.js";
+  AR_HEADER_BYTES as DEB_AR_HEADER_BYTES,
+  AR_MAGIC as DEB_AR_MAGIC,
+  ArNameTable,
+  arInlineName,
+  readArHeader,
+} from "../domain/arFormat.js";
+import { bufferView, matchesMagic } from "../domain/binaryContainer.js";
+import { debArMemberRole } from "../domain/deb/debPackage.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
 import { parseTar, type TarEntry } from "../domain/tarArchive.js";

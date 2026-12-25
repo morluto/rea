@@ -156,7 +156,10 @@ export const parseGhidraInventoryInput = (
     cause: unknown,
   ): Extract<GhidraInventoryInputAdmission, { readonly ok: false }> => ({
     ok: false,
-    error: analysisInputErrorFromIssues(operation, issues, value, { cause }),
+    error: analysisInputErrorFromIssues(operation, issues, value, {
+      cause,
+      schema: inputSchemas[operation],
+    }),
   });
 
   if (operation === "set_address_name") {
@@ -185,14 +188,8 @@ export const parseGhidraInventoryInput = (
     : failure(parsed.error.issues, parsed.error);
 };
 
-const symbolFacts = z
-  .object({
-    primary: z.boolean(),
-    dynamic: z.boolean(),
-    external: z.boolean(),
-    type: z.string().min(1),
-    source: z.enum(["default", "analysis", "ai", "imported", "user_defined"]),
-  })
+const symbolFacts = nativeSymbolMetadataSchema
+  .extend({ type: z.string().min(1) })
   .strict();
 const procedureFacts = z
   .object({

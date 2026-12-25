@@ -19,6 +19,9 @@ Options:
   --base-address <string>                                                                     Address of raw file offset 0 (0xhex), separate from --entry-point; only with --architecture-variant
   --architecture-variant <armv6-m|armv7-m|armv7e-m|armv8-m.base|armv8-m.main|armv8.1-m.main>  ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address
   --vector-table-address <string>                                                             Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address
+  --dsym-path <string>                                                                        Load a matching .dSYM bundle for a Mach-O executable
+  --function-bounds <string>                                                                  File of function ranges to trust over discovery, one START-END or START+SIZE per line with an optional =NAME (Kuna only)
+  --function-bounds-only                                                                      List only the functions in --function-bounds and drop every other one
   --provider <value>                                                                          Bind deep analysis to a provider ID or use deterministic auto selection
   --evidence_output <string>                                                                  Save complete Evidence as a bundle; required for summary delivery. Never overwrites.
   --procedure <string>                                                                        Procedure name or address; use --procedure=<value> for leading dashes. Supply at least one of the positional address or --procedure. Alternatively, use --file-offset alone.

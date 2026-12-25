@@ -20,7 +20,7 @@ import {
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { parseConfig } from "../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../src/contracts/errorSchemas.js";
-import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
+import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
@@ -47,7 +47,7 @@ import { OwnedStagedOutput } from "../../src/filesystem/OwnedStagedOutput.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
 import { EvidenceFileError } from "../../src/domain/evidenceErrors.js";
 import { err, ok } from "../../src/domain/result.js";
-import { isCliOperationFailure } from "../../src/cliLogging.js";
+import { cliOperationFailurePayload } from "../../src/cliLogging.js";
 import {
   createFixtureProviderIdentity,
   observed,
@@ -81,6 +81,17 @@ const createPrimaryError = () =>
   new AnalysisTimeoutError("read_bytes", 100, {
     capturedOutput: CAPTURED_OUTPUT,
   });
+
+const dependenciesFor = (
+  session: BinarySession,
+): DirectAnalysisDependencies => ({
+  readConfiguration: () => parseConfig({}),
+  createBinarySession: () => session,
+  createArtifactBinarySession: () => session,
+  createNativeDispatchBinarySession: () => session,
+  createNativeBinarySession: () => session,
+  createManagedBinarySession: () => session,
+});
 
 const factories = (
   options: {
@@ -119,14 +130,7 @@ const factories = (
       ? {}
       : { resolveAnalysisProfile: async () => ok({ profile }) },
   );
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: () => session,
-    createArtifactBinarySession: () => session,
-    createNativeDispatchBinarySession: () => session,
-    createNativeBinarySession: () => session,
-    createManagedBinarySession: () => session,
-  };
+  const dependencies = dependenciesFor(session);
   return { dependencies, session };
 };
 
@@ -165,8 +169,11 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     }),
   ]) {
     expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toMatchObject({ code: "invalid_request" });
+    if (result.ok) throw new Error("Expected an admission failure");
+    expect(result.error).toBeInstanceOf(AnalysisError);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+    });
   }
   const xrefs = await runDirectAnalysis(guarded, "/missing", "xrefs", {
     address: "table_only",
@@ -185,14 +192,12 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
       code: "invalid_request",
     });
   expect(create).not.toHaveBeenCalled();
-  expect(xrefs).toMatchObject({
-    ok: false,
-    error: {
-      code: "invalid_request",
-      details: {
-        operation: "xrefs",
-        issues: [{ path: ["extra"], reason: "unknown_argument" }],
-      },
+  if (xrefs.ok) throw new Error("Expected malformed arguments");
+  expect(projectAnalysisError(xrefs.error)).toMatchObject({
+    code: "invalid_request",
+    details: {
+      operation: "xrefs",
+      issues: [{ path: ["extra"], reason: "unknown_argument" }],
     },
   });
 });
@@ -681,7 +686,7 @@ describe("one-shot analysis cleanup outcomes", () => {
           },
         },
       });
-      expect(isCliOperationFailure(result)).toBe(true);
+      expect(cliOperationFailurePayload(result)).toBeDefined();
       expect(session.activeTarget()).toBeUndefined();
     },
   );
@@ -714,7 +719,7 @@ describe("one-shot analysis cleanup outcomes", () => {
     expect(
       JSON.stringify(callerError).match(/retained observation/g),
     ).toHaveLength(1);
-    expect(isCliOperationFailure(result)).toBe(true);
+    expect(cliOperationFailurePayload(result)).toBeDefined();
   });
 
   it("retains both unexpected execution failure and cleanup failure", async () => {
@@ -736,7 +741,7 @@ describe("one-shot analysis cleanup outcomes", () => {
       operation: "read_bytes",
       normalized_result: { observation: "retained result" },
     });
-    expect(isCliOperationFailure(result)).toBe(false);
+    expect(cliOperationFailurePayload(result)).toBeUndefined();
     expect(session.activeTarget()).toBeUndefined();
   });
 });
@@ -776,12 +781,14 @@ it("retains completed Evidence after managed close cancellation in inline and re
   };
   expect(projectCliAnalysisResult(analysis)).toEqual(expected);
   expect(
-    await publishCliAnalysisEvidence(analysis, {
-      operation: "inspect_managed_members",
-      signal: controller.signal,
-      detail: "summary",
-      evidenceOutput: join(dirname(path), "bundle.json"),
-    }),
+    (
+      await publishCliAnalysisEvidence(analysis, {
+        operation: "inspect_managed_members",
+        signal: controller.signal,
+        detail: "summary",
+        evidenceOutput: join(dirname(path), "bundle.json"),
+      })
+    ).value,
   ).toEqual(expected);
   expect(session.activeTarget()).toBeUndefined();
   expect((await readdir(dirname(path))).sort()).toEqual(files);
@@ -903,7 +910,7 @@ describe("managed one-shot cleanup outcomes", () => {
       "inspect_managed_artifact",
       {},
     ).then(projectCliAnalysisResult);
-    expect(isCliOperationFailure(result)).toBe(true);
+    expect(cliOperationFailurePayload(result)).toBeDefined();
     expect(result).toMatchObject({
       error: "Analysis failed",
       code: "cleanup_incomplete",
@@ -911,79 +918,148 @@ describe("managed one-shot cleanup outcomes", () => {
   });
 });
 
-describe("managed one-shot cleanup retry ownership", () => {
-  it.each(["success", "timeout", "independent primary"] as const)(
-    "follows exact cleanup completion after a %s outcome",
-    async (mode) => {
-      const [path] = await createBinarySessionTargets();
-      const resource = join(dirname(path), "retained-descriptor");
-      const handle = await open(resource, "w+");
-      const cleanup = new ProviderCleanupError("fixture", [resource], {
-        reason: "controlled first close refusal",
-      });
-      let attempts = 0;
-      const lease = new AnalysisCleanupLease(async () => {
-        if (++attempts === 1) throw new Error("first close refused");
-        await handle.close();
-      }, [resource]);
-      lease.bindCleanupError(cleanup);
-      const primaryResource = join(dirname(path), "primary-descriptor");
-      const primaryHandle =
-        mode === "independent primary"
-          ? await open(primaryResource, "w+")
-          : undefined;
-      const primary =
-        mode === "success"
-          ? undefined
-          : new AnalysisTimeoutError("inspect_managed_members", 100, {
-              capturedOutput: {
-                stdout: "retained timeout observation",
-                stderr: "",
-                truncated: false,
-              },
-              ...(primaryHandle === undefined
-                ? {}
-                : {
-                    cleanup: {
-                      reason: "independent primary cleanup",
-                      resources: [primaryResource],
-                    },
-                  }),
-            });
-      const primaryLease =
-        primaryHandle === undefined
-          ? undefined
-          : new AnalysisCleanupLease(
-              () => primaryHandle.close(),
-              [primaryResource],
-            );
-      if (primary !== undefined) primaryLease?.bindCleanupError(primary);
-      const session = createTestBinarySession(() => ({
-        execute: async (operation) =>
-          operation === "health"
-            ? observed(null)
-            : primary === undefined
-              ? observed({ retained: true })
-              : err(primary),
-        close: async () => {
-          try {
-            await lease.release();
-            return ok(null);
-          } catch {
-            return err(cleanup);
-          }
-        },
-      }));
+const retryOutcomes = ["success", "timeout", "independent primary"] as const;
+const createRetrySession = async (
+  operation: "inspect_managed_members" | "read_bytes",
+  mode: (typeof retryOutcomes)[number],
+) => {
+  const [path] = await createBinarySessionTargets();
+  const resource = join(dirname(path), "retained-descriptor");
+  const handle = await open(resource, "w+");
+  const cleanup = new ProviderCleanupError("fixture", [resource], {
+    reason: "controlled first close refusal",
+  });
+  let attempts = 0;
+  const lease = new AnalysisCleanupLease(async () => {
+    if (++attempts === 1) throw new Error("first close refused");
+    await handle.close();
+  }, [resource]);
+  lease.bindCleanupError(cleanup);
+  const primaryResource = join(dirname(path), "primary-descriptor");
+  const primaryHandle =
+    mode === "independent primary"
+      ? await open(primaryResource, "w+")
+      : undefined;
+  const primary =
+    mode === "success"
+      ? undefined
+      : new AnalysisTimeoutError(operation, 100, {
+          capturedOutput: {
+            stdout: "retained timeout observation",
+            stderr: "",
+            truncated: false,
+          },
+          ...(primaryHandle === undefined
+            ? {}
+            : {
+                cleanup: {
+                  reason: "independent primary cleanup",
+                  resources: [primaryResource],
+                },
+              }),
+        });
+  const primaryLease =
+    primaryHandle === undefined
+      ? undefined
+      : new AnalysisCleanupLease(
+          () => primaryHandle.close(),
+          [primaryResource],
+        );
+  if (primary !== undefined) primaryLease?.bindCleanupError(primary);
+  const session = createTestBinarySession(() => ({
+    execute: async (operation) =>
+      operation === "health"
+        ? observed(null)
+        : primary === undefined
+          ? observed({ retained: true })
+          : err(primary),
+    close: async () => {
       try {
-        const result = await runManagedProviderExecution(
-          { createManagedBinarySession: () => session },
+        await lease.release();
+        return ok(null);
+      } catch {
+        return err(cleanup);
+      }
+    },
+  }));
+
+  return {
+    path,
+    handle,
+    cleanup,
+    lease,
+    primary,
+    primaryResource,
+    primaryHandle,
+    primaryLease,
+    session,
+  };
+};
+
+describe.each(["managed", "direct"])("%s one-shot cleanup retry", (route) => {
+  const operation =
+    route === "managed" ? "inspect_managed_members" : "read_bytes";
+  const run = (dependencies: DirectAnalysisDependencies, path: string) =>
+    route === "managed"
+      ? runManagedProviderExecution(
+          dependencies,
           path,
           "inspect_managed_members",
-        );
+        )
+      : runDirectAnalysis(dependencies, path, "read_bytes", {
+          address: "0x1000",
+        });
+
+  it.each([
+    new AnalysisInputError("close_binary", {
+      remediationAction: "Correct the output path before retrying.",
+    }),
+    new AnalysisTimeoutError("close_binary", 100),
+  ])(
+    "keeps recovery when finalization alone fails with $_tag",
+    async (cleanupError) => {
+      const [path] = await createBinarySessionTargets();
+      const { dependencies } = factories({ cleanupError });
+      const result = await run(dependencies, path);
+      if (result.ok) throw new Error("Expected cleanup rejection");
+      const projected = analysisCliErrorEnvelopeSchema.parse(
+        projectCliAnalysisResult(result),
+      );
+      expect(projected).toMatchObject({
+        code: "cleanup_incomplete",
+        retry_class: "change_first",
+        retryable: false,
+      });
+      expect(projectAnalysisError(result.error).retry_class).toBe(
+        "change_first",
+      );
+    },
+  );
+
+  it.each(retryOutcomes)(
+    "follows exact cleanup completion after %s",
+    async (mode) => {
+      const {
+        path,
+        handle,
+        cleanup,
+        lease,
+        primary,
+        primaryResource,
+        primaryHandle,
+        primaryLease,
+        session,
+      } = await createRetrySession(operation, mode);
+      try {
+        const result = await run(dependenciesFor(session), path);
         if (result.ok) throw new Error("Expected retained cleanup failure");
         expect(projectAnalysisError(result.error).code).toBe(
           "cleanup_incomplete",
         );
+        if (route === "direct" && primary === undefined)
+          expect(result.error.diagnostics).not.toHaveProperty(
+            "partial_observation",
+          );
         expect(handle.fd).toBeGreaterThanOrEqual(0);
         expect(await session.close()).toMatchObject({ ok: true });
         expect(handle.fd).toBe(-1);
@@ -991,15 +1067,47 @@ describe("managed one-shot cleanup retry ownership", () => {
         if (primaryLease !== undefined) {
           expect(result.error.cleanupIncomplete).toBe(true);
           expect(result.error.cleanupResources).toEqual([primaryResource]);
+          const pending = analysisCliErrorEnvelopeSchema.parse(
+            projectCliAnalysisResult(result),
+          );
+          expect(pending).toMatchObject({
+            code: "cleanup_incomplete",
+            details: { resources: [primaryResource] },
+          });
+          if (route === "direct") {
+            expect(pending.details).not.toHaveProperty("cleanup_error");
+            expect(pending.details).toMatchObject({
+              cleanup_history: {
+                cleanup_error: { code: "cleanup_incomplete" },
+              },
+            });
+          }
           expect(primaryHandle?.fd).toBeGreaterThanOrEqual(0);
           await primaryLease.release();
         }
         expect(result.error.cleanupIncomplete).toBe(false);
-        const projected = projectAnalysisError(result.error);
-        if (primary === undefined)
+        expect(result.error.cleanupResources).toEqual([]);
+        const projected = analysisCliErrorEnvelopeSchema.parse(
+          projectCliAnalysisResult(result),
+        );
+        expect(projected.code).not.toBe("cleanup_incomplete");
+        expect(projected.details).not.toHaveProperty("resources");
+        expect(projected.details).not.toHaveProperty("cleanup", "incomplete");
+        if (primary === undefined && route === "direct") {
+          expect(projected.details).toMatchObject({
+            cleanup: "complete",
+            cleanup_history: { cleanup_error: { code: "cleanup_incomplete" } },
+            partial_observation: {
+              operation: "read_bytes",
+              normalized_result: { retained: true },
+            },
+          });
+        } else if (primary === undefined)
           expect(projected).toMatchObject({
             details: {
-              diagnostics: {
+              diagnostics: { reason: "controlled first close refusal" },
+              cleanup_history: {
+                cleanup_error: { code: "cleanup_incomplete" },
                 partial_observation: { result: { retained: true } },
               },
             },
@@ -1007,7 +1115,11 @@ describe("managed one-shot cleanup retry ownership", () => {
         else
           expect(projected).toMatchObject({
             code: "provider_timeout",
+            retry_class: "same_call",
             details: {
+              cleanup_history: {
+                cleanup_error: { code: "cleanup_incomplete" },
+              },
               captured_output: { stdout: "retained timeout observation" },
             },
           });
@@ -1029,25 +1141,18 @@ describe("managed one-shot cleanup retry ownership", () => {
       const { dependencies } = factories({
         ...(primaryFailure
           ? {
-              executionError: new AnalysisTimeoutError(
-                "inspect_managed_members",
-                100,
-              ),
+              executionError: new AnalysisTimeoutError(operation, 100),
             }
           : {}),
         cleanupError: unowned,
       });
-      const result = await runManagedProviderExecution(
-        dependencies,
-        path,
-        "inspect_managed_members",
-      );
+      const result = await run(dependencies, path);
       if (result.ok) throw new Error("Expected cleanup rejection");
       expect(unowned.cleanupIncomplete).toBe(false);
       expect(result.error.cleanupIncomplete).toBe(true);
-      expect(projectAnalysisError(result.error).code).toBe(
-        "cleanup_incomplete",
-      );
+      expect(projectCliAnalysisResult(result)).toMatchObject({
+        code: "cleanup_incomplete",
+      });
     },
   );
 });

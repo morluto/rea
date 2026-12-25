@@ -509,7 +509,14 @@ export async function inventoryRomfsImage(
         truncatedInput(
           ROMFS_FORMAT,
           "romfs superblock volume name is not NUL-terminated before end of file",
-          { offset: ROMFS_SUPERBLOCK_MIN_BYTES, field: "volume_name" },
+          {
+            offset: ROMFS_SUPERBLOCK_MIN_BYTES,
+            field: "volume_name",
+            extent: {
+              availableBytes: volumeReadLen,
+              requiredBytes: volumeReadLen + 1,
+            },
+          },
         ),
       );
     return err(
@@ -572,6 +579,29 @@ export async function inventoryRomfsImage(
 
   const limitations: string[] = [];
   let complete = true;
+  let reportedNamePadding = false;
+  const checkNamePadding = (
+    name: Buffer,
+    nul: number,
+    padded: number,
+    start: number,
+  ) => {
+    const index = name
+      .subarray(nul + 1, padded)
+      .findIndex((byte) => byte !== 0);
+    if (index < 0) return;
+    complete = false;
+    limitations.push(
+      `Nonzero romfs name padding at file offset ${String(start + nul + 1 + index)} was not exposed as an entry.`,
+    );
+    reportedNamePadding = true;
+  };
+  checkNamePadding(
+    volumeSlice,
+    volumeNul,
+    paddedVolumeBytes,
+    ROMFS_SUPERBLOCK_MIN_BYTES,
+  );
 
   if (!volumeNameIsUtf8) {
     limitations.push(
@@ -769,6 +799,13 @@ export async function inventoryRomfsImage(
       return ok(null);
     }
 
+    if (!reportedNamePadding)
+      checkNamePadding(
+        nameRegion,
+        nameNul,
+        paddedNameBytes,
+        currentOffset + ROMFS_HEADER_BYTES,
+      );
     const headerChecksumValid =
       romfsWordSum(headerBuf.subarray(0, headerTotalBytes)) === 0;
     if (!headerChecksumValid) {

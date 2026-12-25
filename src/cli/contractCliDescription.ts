@@ -1020,6 +1020,7 @@ const admitInvocation = (
               contract.name,
               admitted.error.issues,
               candidate,
+              { schema },
             ),
           );
     }
@@ -1031,6 +1032,7 @@ const admitInvocation = (
             contract.name,
             admitted.error.issues,
             candidate,
+            { schema },
           ),
         );
   };

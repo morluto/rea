@@ -1,5 +1,4 @@
 import { addAbortListener } from "node:events";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
@@ -20,8 +19,8 @@ import {
   ZIP_READER_OPTIONS,
   Zip64TailReader,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -511,15 +510,11 @@ export const parseNugetNupkg = async (
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            readLocalRange,
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      source.size,
+      readLocalRange,
     );
     limitations.push(...listing.limitations);
     const files: { entry: FileEntry; name: string }[] = [];

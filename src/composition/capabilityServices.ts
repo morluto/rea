@@ -33,6 +33,7 @@ import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
 import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
+import { createSoliditySourceMapService } from "./soliditySourceMap.js";
 import {
   evmHostSupported,
   evmLimiterAvailability,
@@ -107,6 +108,7 @@ import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
 import { createUniffiLibraryService } from "./binaryDiagnostics/uniffiLibrary.js";
+import { createWindowsMinidumpService } from "./binaryDiagnostics/windowsMinidump.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
 import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
 import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
@@ -316,6 +318,7 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  soliditySourceMap: service(() => createSoliditySourceMapService()),
   solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>
@@ -461,6 +464,7 @@ const modules = {
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
+  windowsMinidump: service(() => createWindowsMinidumpService()),
   windowsShortcut: service(() => createWindowsShortcutService()),
   firmwareArchitectureCandidates: service(() =>
     createFirmwareArchitectureCandidatesService(),

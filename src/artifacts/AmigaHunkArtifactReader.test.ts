@@ -240,3 +240,117 @@ it("reports a load header cut after its magic as a truncated Amiga Hunk", async 
     },
   });
 });
+
+it.each([
+  { kind: "drel32" as const, marker: Buffer.from([0x00, 0x00, 0x03, 0xf7]) },
+  {
+    kind: "reloc32short" as const,
+    marker: Buffer.from([0x00, 0x00, 0x03, 0xfc]),
+  },
+])(
+  "reports nonzero $kind relocation alignment padding as unknown coverage while keeping zero padding complete",
+  async ({ kind, marker }) => {
+    const clean = amigaLoadFile({
+      hunks: [
+        { type: "code", bytes: CODE },
+        {
+          type: "data",
+          bytes: DATA,
+          relocs: [{ kind, target: 0, offsets: [0, 4] }],
+        },
+      ],
+    });
+    const cleanPath = await createTestTempFile(
+      `rea-amiga-${kind}-clean-`,
+      "program.hunk",
+      clean,
+    );
+    const cleanSnapshot = await scanCanonicalArtifactInventory(cleanPath);
+    expect(cleanSnapshot.coverage).toEqual({
+      scope: "container-entries",
+      status: "complete",
+    });
+    const baselineLimitation =
+      "Amiga Hunk inventory lists hunks, memory flags, relocation counts, symbol names and debug presence, and serves each stored code and data hunk at its file range. Relocations are not applied, the executable is not run, and the container does not name a CPU.";
+    expect(cleanSnapshot.limitations).toEqual([baselineLimitation]);
+
+    const dirty = Buffer.from(clean);
+    const padOffset = dirty.indexOf(marker) + 14;
+    dirty[padOffset + 1] = 0xad;
+    const parsed = parseAmigaHunk(dirty);
+    expect(parsed.hunks[1]?.relocations).toEqual([
+      { kind, targetHunk: 0, count: 2 },
+    ]);
+    expect(parsed.limitations).toEqual([
+      {
+        kind: "padding",
+        offset: padOffset + 1,
+        detail: `Nonzero Amiga Hunk relocation alignment padding (2 byte(s), first nonzero byte at offset ${String(padOffset + 1)}) is not exposed as an entry.`,
+      },
+    ]);
+
+    const dirtyPath = await createTestTempFile(
+      `rea-amiga-${kind}-dirty-`,
+      "program.hunk",
+      dirty,
+    );
+    const dirtySnapshot = await scanCanonicalArtifactInventory(dirtyPath);
+    expect(dirtySnapshot.coverage).toEqual({
+      scope: "container-entries",
+      status: "unknown",
+    });
+    expect(dirtySnapshot.limitations).toEqual([
+      baselineLimitation,
+      parsed.limitations[0]!.detail,
+    ]);
+    expect(dirtySnapshot.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "hunk-0-code.bin",
+      "hunk-1-data.bin",
+    ]);
+  },
+);
+
+it("reports bytes after name terminators in load and object files as unknown coverage", async () => {
+  const object = amigaObjectFile([
+    { name: "unit1", hunks: [{ type: "code", bytes: CODE }] },
+  ]);
+  for (const { clean, name, occurrences } of [
+    { clean: loadFile(), name: "start", occurrences: 2 },
+    { clean: object, name: "unit1", occurrences: 1 },
+  ]) {
+    expect(parseAmigaHunk(clean).limitations).toEqual([]);
+    const dirty = Buffer.from(clean);
+    const offsets: number[] = [];
+    for (
+      let at = dirty.indexOf(`${name}\0`);
+      at !== -1;
+      at = dirty.indexOf(`${name}\0`, at + 1)
+    ) {
+      offsets.push(at + name.length + 1);
+      dirty[at + name.length + 1] = 0x41;
+      dirty[at + name.length + 2] = 0x42;
+    }
+    expect(offsets).toHaveLength(occurrences);
+
+    const { limitations, ...parsed } = parseAmigaHunk(dirty);
+    expect(parsed).toEqual(
+      expect.objectContaining({
+        hunks: parseAmigaHunk(clean).hunks,
+        units: parseAmigaHunk(clean).units,
+      }),
+    );
+    expect(limitations).toEqual([
+      {
+        kind: "padding",
+        offset: offsets[0],
+        detail: `${String(occurrences * 2)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(offsets[0])}, are not part of any reported name.`,
+      },
+    ]);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile("rea-amiga-name-", "program.hunk", dirty),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations).toContain(limitations[0]!.detail);
+  }
+});

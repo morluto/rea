@@ -1,9 +1,9 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary data and ActionScript blocks from the movie and
-its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
-(LZMA, SWF 13 and later).
+list vector shapes, event sounds, audio streams, binary data and ActionScript
+blocks from the movie and its sprites. The reader inventories FWS (stored),
+CWS (zlib) and ZWS (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
 `.swf` extension cannot identify a movie from a single byte.
@@ -66,10 +66,9 @@ the top-level counts.
 
 ### Find a script body
 
-Use the complete inventory for these `jq` queries. For ActionScript 1 and 2,
-list each reconstruction with its extraction ID and the timeline, button or
-movie clip it belongs to. Check `reconstruction.status` before reading
-`reconstruction.source`.
+The complete inventory lets you read ActionScript 1, 2 and 3 with one
+query. It prints one JSON object per AVM1 action list or AVM2 method
+body. Keep the `occurrence_id` for [extraction](#extract-actionscript).
 
 ```sh
 rea inspect-artifact ./movie.swf --detail complete --json | jq '
@@ -77,19 +76,29 @@ rea inspect-artifact ./movie.swf --detail complete --json | jq '
   | select(.operation == "inventory_artifact")
   | .normalized_result.occurrences[]
   | select(.format_metadata.kind == "swf-script")
-  | select(.format_metadata.reconstruction != null)
   | {logical_path, occurrence_id} + (.format_metadata |
-      {timeline, button, clip, reconstruction})'
+      if .abc == null then {timeline, button, clip, reconstruction}
+      elif .abc.status == "decoded" then
+        .abc.methods[] | {method_index, code_offset, code_bytes, reconstruction}
+      else {abc}
+      end)'
 ```
 
+When `reconstruction.status` is `inferred`, read `reconstruction.source`.
+An empty string is a valid listing for a method that just returns.
+For ActionScript 1 and 2, the timeline, button or clip identifies the
+handler. For ActionScript 3, several methods can share one ABC file and
+extraction ID. If REA cannot decode the block, the query shows its
+`abc.status` and `abc.offset` instead of method rows.
+
 For ActionScript 3, the name on a class member can survive even when the
-method itself has no name. For example, to find `Catalog.label`, match the
+method itself has no name. For example, to find `Catalog.select`, match the
 trait and look up its method index **in the same ABC block**. Another
 block can reuse that index.
 
 ```sh
 rea inspect-artifact ./movie.swf --detail complete --json |
-  jq --arg class Catalog --arg member label '
+  jq --arg class Catalog --arg member select '
     .normalized_result.substeps[].evidence
     | select(.operation == "inventory_artifact")
     | .normalized_result.occurrences[] as $row
@@ -111,12 +120,38 @@ An interface declaration can supply a signature without a body. If the
 query returns nothing, check the block's `status` and the names in
 `classes` before assuming the method is absent.
 
+A complete inventory can still contain methods without inferred source.
+To find these bodies in decoded ABC blocks, keep the extraction ID and
+the byte range together.
+
+```sh
+rea inspect-artifact ./movie.swf --detail complete --json | jq '
+  .normalized_result.substeps[].evidence
+  | select(.operation == "inventory_artifact")
+  | .normalized_result.occurrences[] as $row
+  | $row.format_metadata.abc
+  | select(.status == "decoded")
+  | .methods[]
+  | select(.reconstruction.status != "inferred")
+  | {path: $row.logical_path, occurrence_id: $row.occurrence_id,
+     method_index, code_offset, code_bytes, reconstruction}'
+```
+
+Use `code_offset` and `code_bytes` in the extracted ABC file.
+The offset in `reconstruction` is relative to the start of that method’s
+code. An interface method without a body has no byte range and does
+not appear in this query.
+
 ### Extract ActionScript
 
 Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
-the same extraction command as above. Script paths use the one-based script
-order, including sprite actions where their definition occurs, independent
-of binary-data entries. A name embedded in the movie never becomes a file path.
+the same extraction command as above. The number in a script path records
+script order, starting at 1. Sprite actions count where the sprite is
+defined. Binary data entries do not affect the numbering.
+
+The inventory sorts paths as text, so `scripts/10.avm1` can appear before
+`scripts/2.avm1`. Match the path and use its `occurrence_id` for extraction.
+A name embedded in the movie never becomes a file path.
 
 For timeline scripts, `format_metadata.timeline.sprite_id` names the owning
 sprite or is null on the main timeline. Each timeline starts at frame 1 and
@@ -152,7 +187,9 @@ the placement's class name, filters and display settings. It leaves any
 `PlaceObject4` data after the event table uninterpreted and outside the
 extracted bytecode. Check `format_metadata.clip` for
 the display depth, character ID, raw `event_flags` and decoded `events`.
-A move or class-only placement can omit the character ID. The `timeline` identifies the placement
+A move or class-only placement can omit the character ID. For an image
+without a character ID, the reader skips the class name even when the
+separate class-name flag is clear. The `timeline` identifies the placement
 frame, which may differ from the frame when an event fires.
 
 Each record has its own action list, even when it handles several events.
@@ -214,8 +251,14 @@ This shows the assignment. It does not establish that the handler ran.
 Function, method and constructor calls retain their arguments in call order.
 For example, a discarded method result may appear as
 `(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
-before looking up the callee. The reader accepts literal arguments and stops
+before looking up the callee. The reader accepts literal arguments and
+`this`, so a startup call can appear as `(Board)["main"](this);`. It stops
 when printing a call could reorder reads or side effects.
+
+With `ActionNewMethod`, an empty name or the value `undefined` selects
+the receiver itself as the constructor. For example, `new (view)();`
+constructs `view` directly. The string `"undefined"` names a property,
+so that call appears as `new (view)["undefined"]();`.
 
 Array and object initializers use the same argument order. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
@@ -235,32 +278,84 @@ A variable path such as `clip:stale` stays unsupported.
 
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
-variable. Other supported loops appear as `while`. The original source
-may have used another loop construct. A standalone increment or decrement
+variable. A backward `ActionIf` can produce a `do` loop when it returns to
+the start of a statement with an empty stack. For example,
+`do { i++; } while ((i < 5));` increments the counter before testing it.
+The body must be a straight sequence of statements without a constant
+pool change or register store.
+
+MTASC can place a register update before the loop test and skip it on
+entry. REA prints the step in a `for` header when the back edge returns
+to that exact update. The initializer stays before the loop. A conditional
+jump to the step becomes `continue` and a jump past the back edge becomes
+`break`. A nested counter first set in the body stays local to that part
+of the listing, since the outer loop can run zero times. If a later loop
+initializes the same register, its body gets a fresh declaration. A step
+that writes back to the same register can appear as `register2++` or `register2--`.
+
+Other supported loops appear as `while`. The original source may have
+used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
+For example, `other = (i - (-1));` increments the numeric value of `i`
+without writing back to `i`. Subtraction converts a string such as `"2"`
+to a number even if the movie has replaced the global `Number` function.
 
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
 selector. The default and all cases must reach the same exit. Several labels
-can share one body. The listing leaves fallthrough between bodies unsupported.
+can share one body. When an arm jumps just past the next case’s selector
+pop, it falls through to that case without a `break`. A jump to the pop
+itself would discard the selector twice and stays unsupported.
+
+MTASC can instead save the selector in register zero. The first test
+uses the value left on the stack and subsequent tests read the saved
+register. REA keeps the assignment before the switch and prints the
+cases in bytecode order. The default can precede another case. When all
+cases return or throw, a shared fallback stays after the switch.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
-register parameter gets a positional label such as `arg1`. In SWF 7 and
-later, the first unconditional write to a free function register gives it
-a name such as `register2`. A store leaves the saved value on the stack.
+register parameter gets a positional label such as `arg1`. The first
+unconditional write to a free function register gives it a name such as
+`register2`. REA also follows these writes in SWF 6 movies where MTASC
+emits `DefineFunction2`. In a function with local registers, a store
+to slot 0 is local. A zero in the parameter table still means the argument
+has no assigned register. REA skips the listing if a generated name
+would hide a parameter. In SWF 6, this includes names that differ
+only by case, such as `Register2` and `register2`.
+A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
 
-The reader declines untracked reads, writes to preloaded values, global
-registers and name collisions. It also stops when name-based access to a
+SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
+a value after a store in the same action list. A startup
+script can save a value in `register0` without sharing that binding with a
+nested function or another script. A generated name can also be a property
+on the timeline. REA skips the listing if a member access would collide
+with the name or if a computed timeline key could refer to it.
+
+A class initializer can assign its constructor to a register and a member
+in one expression, such as `(_global)["Board"] = (register0 = function() {});`.
+The receiver and key are evaluated before the constructor. A direct
+function call such as `ASSetPropFlags(register1, null, 1);` can use a
+previously saved prototype. If a guard skips the assignment, REA does
+not assume the new register has a value after the guard.
+
+The reader declines untracked reads, writes to preloaded values and name
+collisions. It also stops when name-based access to a
 register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
-For a `try` with a named `catch` or a `finally`, the reader uses each
-declared byte length to locate the next block. A catch that writes to a
-register, an escaping jump or a constant pool change in a protected block
+For a `try` with a `catch` or a `finally`, the reader uses each declared
+byte length to locate the next block. A handler can name its catch variable
+or use a free register inside `DefineFunction2`. For example, a handler
+that receives the exception in register 2 can appear as
+`catch (caught2) { trace(caught2); }`. The binding is visible only inside
+that catch. Register numbers run from 1 through `RegisterCount`, inclusive.
+With three registers, a handler can use register 3 if it is free.
+A conflict with a parameter or saved value, a read of the exception in
+`finally`, an escaping jump or a constant pool change in a protected block
 prevents reconstruction.
 
 Blocks must have balanced operand stacks and consistent constant pools.
@@ -294,12 +389,34 @@ and return type. This includes interface methods. These entries have no
 code range or inferred source. The list is absent when all methods have
 bodies and can be absent in older results.
 
-A script initializer that only defines one public class or interface can
+A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
+It also recognizes Apache Royale ASC exports that read the script global
+from scope zero and reuse a single lookup of the base class. The script
+must start with an empty scope stack for that scope lookup.
+Source file, line and local debug records can appear before the global
+scope lookup and after the export. Byte offsets still include those
+records. A file record must refer to an existing string.
 Look up the class in `classes` for its members and their method indexes.
-Initializers that do additional work do not produce a partial declaration.
+A compiler can install functions on the class before exporting it. A line
+such as `static var trace:Function = AVM2.newfunction(12);` inside the
+declaration identifies a public slot and its initial function. Follow
+method 12 to read that body. The script may replace the function later.
+When a class export continues with a lexical lookup, the listing can also
+show assignments, calls and function references in order. For example,
+`(Settings).label = "welcome";` after the declaration gives you a value
+that may be missing from the slot record. The sequence must reach a
+void return without branching or changing the scope. If any instruction
+cannot be reconstructed, the reader withholds the entire listing.
+
+A `swap` exchanges the two top values on the stack. When two calls or
+getters supply those values, the listing saves their results in evaluation
+order before using them in reverse order. When a value precedes a scope
+search, the listing can save the value and then look up the receiver
+for an immediate write to the same property. If a branch or an earlier
+operand prevents a safe rewrite, the method stays unsupported.
 
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register
@@ -313,20 +430,52 @@ namespace. Slots and constants with explicit values use the same field.
 A slot with no recorded value omits it. Check the initializer for later
 assignments. Older results can omit defaults.
 
+When `argument_array` is present, the method reserves one register after
+the declared parameters. With `"arguments"`, the listing uses
+`arguments` for the array of all supplied arguments. With `"rest"`, it
+uses `rest` for the extra arguments only. For example, a method with
+one declared parameter can read `(rest)[0]` for the next argument.
+If a method sets both `NEED_ARGUMENTS` and `NEED_REST`, the single
+register holds `rest`. The array does not add an entry to `parameters`.
+These names come from the reader. A collision with a parameter name
+prevents reconstruction.
+Older results can omit `argument_array`.
+
 Inferred source labels unnamed parameters `arg1`, `arg2` and
 so on. The first unconditional write to a local creates a name based on
 its register number, such as `local3`. Later reads, assignments and integer
 updates use the same name. A read before initialization, a first write
 inside a branch or a name collision can prevent reconstruction. When
 an integer update leaves the old value for an immediate return, local
-write or indexed read, a temporary such as `saved22` preserves it. The
+write, indexed read or comparison, a temporary such as `saved22` preserves it. The
 number identifies the update's byte offset in the method. For
 `items[i++]`, a separate temporary holds the collection before the
-increment, even when a call supplies the collection.
+increment, even when a call supplies the collection. For a comparison
+such as `limit() > i++`, the listing evaluates `limit()` once before
+saving and updating `i`. The branch compares the two saved values.
 The same order matters with a counter stored on an object. In
 `items[other.pos++]`, the listing evaluates `items` first, updates
 `other.pos` once and uses the saved index for the read. The register
 that supplies the index must match the one saved by the update.
+A method call such as `text.charCodeAt(other.pos++)` uses the same order
+when the method name is static and the old value is its only argument.
+
+When a prefix update reloads the same register immediately, it can
+stay inside an argument list. For example, `sum(i, ++i, i)` can read
+`sum(i, (i = int(int(i) + 1)), i)`. The first argument sees the old
+value and the other two see the new value. The explicit conversions
+preserve AVM2 signed integer arithmetic. When the same register already
+supplied the receiver or index of an assignment, a temporary can keep
+that earlier operand across the update.
+
+An initializer can look up a class before preparing a field's value inside
+an `if`. A temporary saves that receiver while the code updates a local.
+The final `initproperty` must use the same register at the end of the guard.
+
+When a call immediately follows a copied update, the listing saves its
+callee, receiver and earlier arguments before changing the register.
+In `fn(value, value--)`, both arguments use the old value. The function
+runs after the decrement.
 
 An update such as `load().count++` can reuse a single receiver for the
 read and the write. A temporary such as `receiver4` keeps the result of
@@ -334,18 +483,44 @@ read and the write. A temporary such as `receiver4` keeps the result of
 the loop test needs the receiver on every pass, the listing places the
 lookup and exit check inside `while (true)`.
 
+For a direct return such as `return value++`, a temporary holds the
+value from before the update. In `return ++value` the increment comes
+first. If the compiler converts only the copy assigned to a register,
+the listing keeps that conversion out of the returned value.
+
+The compiler can save a receiver before reading a field or save the
+result of an assignment before writing it back. A `kill` instruction
+retires that temporary register. A value already on the stack can still
+be returned. Reading the register again or reusing its name leaves the
+method unsupported. The reader also stops if a jump back to a loop test
+would repeat the `kill` on the next pass.
+
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
 once. A temporary holds the original value when the copy needs an integer
 conversion. The write can then use the original value and the method can
 return the converted copy. This pattern requires a direct return or store
 and a receiver and key that can stay on the stack without repeating work.
+A conditional field assignment such as `if (empty) return value = load();`
+can also reuse a local declared before the branch. The listing keeps the
+lookup, call and write inside the condition. It will not introduce a new
+local for the copy on only one path or overwrite a parameter.
+
 When the target comes from a scope lookup, the listing saves it before
 evaluating the right side. In `AVM2.findproperty(1)` and `AVM2.findpropstrict(1)`,
 the number is the original ABC multiname index. For a chain such as
 `return m = n = read()`, the listing can save both targets left to right,
 evaluate the call once, then write `n` before `m`. This requires the same
 temporary register on both writes.
+
+Object literals can also use the stored value. In
+`{ item: load(), key: pos++ }`, a temporary holds the result of `load()`
+before the lookup and update of `pos`. The `key` field gets the old value.
+The reader requires literal field names and a reload of the saved register
+after the write. For `{ key: pos, item: load()[pos++] }`, the listing
+saves the key and the result of `load()` before incrementing `pos`.
+The indexed read uses the saved position. Dynamic and duplicate field
+names stay unsupported.
 
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
@@ -361,14 +536,50 @@ to `f` happens before the conversion of `a`.
 
 For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
 `AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
-The listing keeps this operation in a branch condition or a direct return.
+The listing shows this operation in a branch condition, a return or a
+local assignment. A Boolean conversion stays visible. For example,
+`var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
+before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
-reads its value.
+reads its value. A loop body can introduce a local for the current key or
+value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
+be outside any conditional arm within the loop. REA stops tracking the
+new local at the loop test, which can run before the first iteration.
 
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
 scope. `AVM2.newfunction(11)` creates a closure over the current scope.
 Look up method index 11 in the same ABC block to read its body.
+
+A method that returns a closure can copy parameters into slots in its
+activation object. For example, `var amount = arg1;` before
+`return AVM2.newfunction(6);` means that the new function can read
+`amount`. The slot IDs determine which names receive the values. The
+listing preserves the order of the writes, even if the declaration order
+differs. Source positions and debug records can appear before the activation
+setup, between slot instructions and before the closure return.
+
+A closure can start with a local value such as `var count = 0;` even if
+its enclosing method takes no parameters. Signed byte, short and integer
+values fit an `int` slot. Unsigned pool values fit a `uint` slot. A closure
+can also start with a Boolean flag, a string prefix or a `Number` such as
+`1.5`. These values fit a matching or untyped slot. Strings retain
+their quotes and escapes, and negative zero stays distinct from zero.
+
+A counter declared as `Number` can start with an integer. The listing
+also shows empty arrays and objects, and an untyped value can start
+as `null`. When the bytecode names a type for a null coercion, it must
+match the slot's public `String`, `Object` or `Array` name exactly.
+
+A captured calculation such as `var factor = (arg1 * 0.5);` keeps the
+operand order. For `+`, `-`, `*`, `/` and `%`, both operands must be
+numeric literals or parameters declared as `Number`, `int` or `uint`.
+The result fits a `Number` or untyped slot.
+
+Integer addition, subtraction and multiplication keep the explicit
+operation, as in `var total = AVM2.add_i(arg1, 1);`. Their results also
+fit an `int` slot. Every slot needs a unique public name and a single
+compatible write.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
@@ -392,28 +603,102 @@ operation explicit. For example,
 the constructor runs. The reader leaves the runtime result unknown.
 
 A static name with exactly one package namespace in its lookup set can
-identify a type, member or class. A set with several namespaces stays
-unresolved. A package reference can retain its full name. For example, a
+identify a type, member or class. For a read on an explicit receiver with
+several possible namespaces, the listing can show
+`AVM2.getproperty(value, 1, "label")`. The number is the original ABC
+multiname index and the string is the local name. The listing leaves the
+selected namespace, type names and direct `getlex` lookups unresolved.
+
+An explicit namespace can distinguish two methods with the same local
+name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), key)`
+calls the method named by ABC pool entry 1. The two strings retain the
+namespace URI and local name, even if either contains a dot. The URI
+does not identify a package or establish the type of `map`.
+
+For a private name, `AVM2.getlex(AVM2.privateName(2, 3, "_amount"))`
+looks up multiname 2 with private namespace 3 and local name `_amount`.
+The namespace index matters because two private namespaces in one ABC
+block can have the same URI. Compare these indexes within that block.
+
+When the receiver comes from a scope search, both operations must use
+the same multiname index. For example,
+`AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
+the strict lookup visible. The name alone cannot establish that the
+call used the built-in conversion. A non-strict lookup uses
+`AVM2.findproperty(1)`.
+
+The same notation keeps the original operation on that receiver. For
+example, `AVM2.callproperty(value, 1, "paint", 1, 2)` passes two arguments,
+and `AVM2.setproperty(value, 1, "label", "ok")` writes a value. The other
+operations are `callpropvoid`, `constructprop`, `initproperty` and
+`deleteproperty`. A parameter or local binding named `AVM2` prevents the
+reader from using this notation.
+
+Class slot reads and writes use `AVM2.getslot(value, 1)` and
+`AVM2.setslot(value, 1, nextvalue)`. The slot number is the non-zero
+index stored in the instruction and matches the trait `slot_id`.
+The write keeps the receiver before the stored value.
+
+A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
-produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. Calls in the built-in AS3 namespace retain their
+produce `(flash.Lib).trace("hello");`. A public member with a reserved
+name uses brackets, as in `(items)["each"](callback);` or
+`new (items)["class"]();`. This requires an
+explicit receiver and the empty package namespace. A dot inside a single
+name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
-package or qualifier, or another explicit namespace on a receiver, can
-prevent reconstruction.
+package or qualifier can prevent reconstruction.
+
+A method can set the default XML namespace with a string from the constant
+pool (`dxns`) or a value from the stack (`dxnslate`). For example, the
+listing can show `default xml namespace = "urn:catalog";` or
+`default xml namespace = arg1;`. Both instructions require the method's
+`SET_DXNS` flag. A missing flag marks that body as malformed. The flag
+itself consumes no extra bytes in the method signature.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
+If an alternate arm contains only debug positions, the listing omits
+`else {}` and keeps the next shared statement after the condition.
 It can also recover a `while` loop that begins with a jump to the test
 below the body. The conditional branch must jump back to the label
 immediately after that initial jump. Either arm of an `if`/`else` can
 contain such a loop. Its test and the complete branch back to the label
 must fit inside the same arm. Inside the loop, forward branches can form
 nested conditions, alternatives and conditional expressions.
-Each branch must finish by the start of the test. A jump past the test
-or into a second loop prevents reconstruction.
+A guarded jump to the test appears as `continue`. A jump out of the
+body appears as `break` only when all such jumps reach the instruction
+immediately after the branch back to the body. A conditional jump
+straight to that exit keeps the condition on the `break`. A guarded
+jump can have debug records before the next statement. Other branches
+in the body must finish by the start of the test. The test itself can contain
+choices, including a short-circuit call such as
+`while (ready ? check() : false)`. These paths must each supply one
+value and rejoin before the branch back to the body. A nested loop
+must finish before its enclosing test and stay within its conditional
+arm. A jump between loop bodies prevents reconstruction. More than
+32 nested loops return `limited`.
+If the initial jump skips only the label, the first iteration begins
+before the test. When the loop has statements, the listing shows
+`do { ... } while (condition);` so those statements run at least once.
+A guarded `break` in that body skips the test. Its target must follow the
+conditional branch back to this loop's label, even when another jump
+separates the two arms of an `if`/`else`.
+
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
+
+A test such as `while (++i < limit)` updates the counter even on the
+last comparison. When the test reloads the same integer register right
+after updating it, the listing keeps the assignment inside the condition.
+A test can start with debug records. A `continue` still targets the
+original start of the test, before those records.
+
+For sparse case values, Haxe can emit a chain of comparisons instead
+of a switch table. A matching arm can leave the loop or continue to
+its test. If a second jump follows that exit, it must reach the same
+join as the preceding arm.
 
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
@@ -432,10 +717,21 @@ Statement branches must balance the operand stack. Both forms leave the
 scope stack alone.
 
 A `return` or `throw` at the end of an arm stays inside the condition.
-The other path appears after the guard. The reader can skip an unreachable
+Inside a loop with a trailing test, the exit must end a condition in the
+body. The other path can continue through the body or reach the next
+test. A compiler may leave one unreachable jump after the exit. REA
+skips that jump only if it ends the arm and targets the start of this
+loop’s test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
+
+In a chain of top-level guards, several exits can point to the same
+default expression. The reader accepts that destination only when it
+matches the end of a later guard that returns or throws. A final jump
+with zero displacement must confirm that same boundary. Conflicting
+targets or a jump into a guard leave the method opaque.
+
 A single `returnvoid` immediately after the method's final `returnvalue`
 or `throw` adds no statement to the listing.
 A property deletion such as `return delete (items)[key];` keeps its
@@ -449,27 +745,137 @@ public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
 the stack and the namespace must be public. Computed namespaces, attribute
 lookups, unstructured jumps and exception handlers can leave a method
 unsupported.
-A single catch-all range can produce a `try` and `catch` when both paths
-return a value. The handler labels the caught value by its register, as in
+A single catch-all range can produce a `try` and `catch` when each path
+ends in a value return or a throw. A rethrow such as `throw caught3;` stays
+inside the handler. The reader labels the caught value by its register, as in
 `catch (caught3:*)`. The reader checks the protected byte range, scope setup
 and handler entry. Both paths retain the original method table and the
-scope available after setup. After a protected return, a redundant jump may point
+scope available after setup. After a return or throw, a redundant jump may point
 to the final void return or to the fallback after scope restoration.
-Typed catches, shared tails and multiple handlers stay opaque. A path that
-needs a new function-scoped variable also stays opaque because it could
-shadow a name on the other path. When the handler creates a function,
-the reader checks the referenced method after reading all bodies. If the
-method reads the outer scope, creates another closure or cannot be
-reconstructed, the generated catch binding could change name lookup.
-The handler then stays opaque. The listing never runs the protected code.
+For a typed handler such as `catch (caught3:RangeError)`, the exception
+table must name a unique public type. The activation setup and the
+handler must refer to that same type when they prepare and store the
+caught value. The reader keeps the package name where present. If a
+handler overwrites a typed catch register, the new value may have a
+different type. The reader leaves that handler opaque. A hidden
+type name or multiple handlers can prevent reconstruction.
+
+For a handler built with `newcatch`, the ABC exception table can supply
+both the original binding and a public exception type. For example, a
+listing can show `catch (problem:*) { return problem; }` or
+`catch (problem:events.Issue) { throw problem; }`. The binding cannot hide
+the type or its package. The reader checks that the handler
+stores the exception in the first slot of the catch object, then reads that
+slot from the same scope. It also checks the scope cleanup and the register
+that held the object. A private or ambiguous name, a different slot or an
+unverified jump leaves the handler unsupported.
+
+A compiler may copy parameters into the activation object before `try`.
+When each parameter has one matching slot, the listing uses the parameter
+name or its `arg1`, `arg2`, … label in either arm. The slot can be untyped
+or refer to the same unique public type entry as the parameter. Its ID
+determines the parameter position even if the traits appear in another
+order. The first slot of the catch object still refers to the exception.
+A write to a copied register or slot leaves the method unsupported.
+
+If the protected range falls through, the jump over the handler identifies
+where the paths meet. Instructions between the catch register assignment
+and that destination belong to the handler. The handler can be empty,
+update an initialized local, call a function, return early or rethrow.
+REA prints the shared statements once, outside the protected range. In this
+example, the return can run even if the call throws a matching error.
+
+```actionscript
+try {
+  void (AVM2.call(arg1, AVM2.global));
+} catch (caught3:Error) {}
+return 11;
+```
+
+A jump into the scope setup or the middle of an instruction prevents
+this reconstruction. The operand stack must be empty where the paths
+meet. The shared statements cannot read the catch binding.
+
+When the protected code always returns, the compiler can still emit a jump
+over the catch setup. If only debug records separate the catch binding
+from the jump target, a return there stays inside `catch` and can read the
+caught value.
+
+A protected return can also have a fallback after the handler. When the
+handler sets a variable and falls through, the listing shows the assignment
+inside the catch and the fallback after it. Only the error path reaches
+that fallback. A jump into the operand of a handler instruction prevents
+reconstruction.
+
+The handler's assignment identifies the catch register. Its matching null
+initializer can appear before, between or after other local initializers.
+Debug records can separate these initializers or appear between scope
+restoration and the catch conversion. Each record must end within the
+same region. The reader decodes these initializers before looking for a conditional
+return. A type or register number inside an initializer cannot introduce
+a branch. A missing or repeated catch initializer keeps the method opaque. Both
+paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
+before `try` and `local4 = caught3;` inside `catch` name the same register.
+The reader accepts signed bytes, booleans, `NaN` and null initializers
+with a matching conversion. A local can also start with a public property
+read followed by a coercion, or an integer calculation on a known register
+and a signed byte. The calculation must use `add_i`, `subtract_i` or
+`multiply_i` followed by conversion to `int`. The listing keeps these
+expressions before `try` so a property read that throws stays outside
+the protected range. Neither path can introduce a new local register.
+
+A loop can contain a protected block. The initial jump must skip the
+entire `try` and its handler. Both paths must rejoin in the loop body
+or at its test, outside any unfinished condition.
+
+Calls and completed conditions can precede a protected block.
+For a catch-all handler with a separate body, REA keeps that setup
+outside `try`. An exception from a preceding call still escapes the
+handler. Both paths can update existing locals, and only the handler
+can read the exception register. When an update inside either path needs
+the old value, REA can save it in a temporary such as `saved16`. The name
+must be free across the setup, both paths and the following statements.
+If REA cannot check the whole scope, it leaves that method opaque.
+
+A condition can guard a single protected return, including inside a loop.
+The branch and the jump over the handler must lead to the same next
+instruction. Debug records can sit between the guard and the protected
+range, or between the handler's assignment and the join.
+If the catch-all handler only restores the scope and saves
+the exception, the listing shows both the catch binding and the original
+local. For example, `local3 = caught3;` keeps the value visible to code
+after the condition. When the condition is false, the local keeps its
+earlier value. Some compilers also push and discard a null value in
+the handler. The listing preserves that sequence as `void (null);`.
+
+A closure in the handler could capture the generated catch binding.
+With initialized locals, a closure on either path could capture one of
+their names. In these cases, the reader checks the referenced method after
+reading all bodies. If the method reads the outer scope, creates another
+closure or cannot be reconstructed, the surrounding method stays opaque.
+The listing never runs the protected code.
 
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
 leaves the original ABC available.
 
-A string conversion prints as `String(value)`. A coercion to a string or
-object maps both `null` and `undefined` to `null`. The listing keeps
+The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
+`Boolean(value)`, `int(value)`, `Number(value)` and `uint(value)`, just like
+their corresponding conversions. This also applies to an integer
+conversion after a counter update or before a `try` block.
+
+A `Number` increment or decrement keeps the numeric conversion visible.
+For example, `inclocal` can print as `value = (Number(value) + 1);`.
+The integer variant `inclocal_i` still prints as
+`value = int(int(value) + 1);`.
+
+A string conversion prints as `String(value)`. An object conversion prints
+as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
+other values unchanged.
+
+A coercion to a string or object maps both `null` and `undefined` to `null`.
+The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged. For other named types, a listing such
@@ -477,9 +883,53 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A final `lookupswitch` can produce a `switch` when each arm returns or throws.
+A compiler can place file, line or local debug records before the first
+case or between a return and the next case. REA checks each record up to
+the case target. A target inside a record is malformed.
+
+A `lookupswitch` can produce a `switch` when an arm returns, throws,
+falls through or jumps to a shared exit after the last arm. A jump appears as
+`break` only at the end of an arm with an empty operand stack. The reader
+continues at that instruction once, so a fallback return or a shared
+call stays outside the switch. The last arm can end there after a
+statement without a jump if its operand stack is empty. Earlier arms can
+fall through to the next label after a statement when the stack is empty
+and all branches within the arm have closed. An arm can contain
+a condition or a conditional expression when its branches rejoin inside
+that arm, before the next label or shared exit. In the last arm, a guard
+can also end at a shared exit, including the final void return, when
+an earlier `break` proves its target. REA ignores a redundant jump after
+a guarded return or throw if the jump lands immediately at that exit.
+A conditional return or throw stays inside its guard. Any jump skipped after that
+exit must lead to a verified join. If a skipped jump leads to a shared
+continuation, a reachable break must confirm the target, even in a later arm.
+In nested switches, a skipped jump can also land on the enclosing arm's
+own verified jump immediately before the next label. The final inner case
+can end at that jump when an earlier outer `break` proves the destination.
+A label that points directly at the jump has an empty body.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Fallthrough and nested switches remain unsupported.
+cases returns `limited`. An arm may end in another switch if every path
+through the inner table returns or throws. An inner `break` resumes the
+enclosing arm at a shared continuation. Inner labels and that continuation
+must stay strictly inside the enclosing arm. More than 32 nested switches
+returns `limited`.
+
+A loop body can end in a switch. When the cases jump to the loop test,
+`break` ends the switch. A `continue` before the switch skips all the cases.
+Every label must precede the test and the switch must close by that point.
+A guard or nested case that jumps directly to the test can use `continue`
+to skip the statements between the switch and the test. A final case can
+do this when an earlier case identifies the next instruction as the switch
+exit. The listing resumes the enclosing case there.
+
+If a jump leaves the loop as well as the switch, the listing names
+the loop. For example, `break loop4;` exits the loop whose bytecode
+label is at offset 4. A plain `break;` in the same case exits only the
+switch. The reader checks that the loop's conditional back edge ends
+exactly at the labeled break's target.
+A case can have a loop of its own. The loop body and test must both fit
+before the next case or shared exit, and the test must branch back to
+the loop's label.
 
 ### Reconstruction limits
 
@@ -489,12 +939,202 @@ statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
 
+### Extract embedded images
+
+Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
+tag gets an occurrence such as `images/1.jpeg` in definition order.
+SWF 8 and later can also carry PNG or GIF89a data here. Select the
+occurrence by its `occurrence_id` to save the encoded bytes directly.
+REA checks the image header, dimensions and end marker without decoding
+the pixels. This does not establish that every scan or frame is intact.
+
+For `conversion: "embedded"`, the payload starts at the image signature.
+A pre-SWF 8 JPEG can have a stray end and start marker pair before the
+real start. REA skips that pair. Only an uncompressed movie can report
+a direct `source_location`. An unrecognized format or invalid header
+leaves the complete tag payload in a `.bin` file with `conversion` set to
+`unsupported` or `malformed`. At matching paths, artifact comparison
+checks the tag code, character ID and any JPEG4 deblocking setting and
+ignores the offset. For separate opacity data, it also checks dimensions.
+
+[`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
+and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
+may store opacity separately from the JPEG. Select both `images/1.jpeg`
+and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
+contains the original compressed bytes. Its declared dimensions come from
+the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
+Extraction preserves the stream even if it cannot be inflated.
+
+The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
+256 for the fixed-point value. REA does not apply this filter. A split
+outside the tag or an extra alpha plane on a PNG or GIF leaves the full
+tag payload available as `.bin`. The filter setting remains available on a
+rejected image if both bytes are present.
+
+### Extract vector shapes
+
+At matching paths, artifact comparison checks the tag code and character
+ID. It ignores the shape’s offset. An unreadable ID stays unknown,
+even when both shapes are missing one.
+
+Each top-level `DefineShape`, `DefineShape2`, `DefineShape3` or
+`DefineShape4` tag has an occurrence in definition order. If REA can
+convert the first shape, select `shapes/1.svg` by its `occurrence_id`.
+Its `character_id` identifies the symbol inside the movie.
+
+The SVG represents the shape in its local coordinate system. The view box
+uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
+and its size uses 20 twips per logical pixel. Straight and quadratic edges,
+solid fills, alpha and winding rules are supported. `DefineShape4` strokes
+can use round, flat or square caps, round, bevel or miter joins, and
+solid or gradient paint. Matching endpoints can stay open. A stroke
+with scaling disabled on both axes uses a fixed width in pixels.
+Different caps at opposite ends, pixel hinting and scaling on just one
+axis require the raw shape.
+
+A new [style table](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=129)
+starts a drawing layer. REA draws each layer's fills before its strokes.
+A fill in a later layer can cover a stroke in an earlier one.
+
+For linear and radial gradients, REA maps the
+[gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
+through the shape's matrix. `DefineShape4` can also specify a focal point,
+repeat or reflect the gradient, and interpolate in linear RGB. The SVG
+viewer determines the final color interpolation.
+The SVG omits placement, animation and effects. Its `source_location` is
+null. The normalized offsets refer to the original tag and its payload.
+
+For a shape that needs another paint style, has incomplete geometry or
+exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
+tag payload, starting with the character ID. The `conversion` field reports
+`unsupported`, `malformed` or `limited` respectively. Styles and records
+share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
+share the media allowance described below.
+
+For a limited shape, `conversion_limits` lists each control that blocked
+the next operation. Each entry gives its `parameter`, the `effective`
+maximum and the `required_at_least` value for that operation. Increase the
+listed fields in `artifact_limits` and rerun inspection. The full shape
+may need more room. The byte counts include earlier media, and the
+expansion count also includes the decoded body of a compressed movie.
+
+### Extract event sounds
+
+A `DefineSound` tag (14) has one occurrence named by its character ID.
+Use its `occurrence_id` with the extraction command above. For example,
+`audio/42.mp3` contains the stored MP3 frames. The two-byte signed
+`seek_samples` count belongs to the SWF header for that sound and appears
+in `format_metadata`.
+
+For 8-bit PCM or little-endian 16-bit PCM, `audio/42.wav` wraps the
+original samples in a WAV header. `wave_rate_hz` gives the rate in that
+header. The normalized payload offset still points to the samples in the
+movie. The generated file has no physical `source_location`.
+
+For [Flash ADPCM](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=187),
+REA decodes 2- to 5-bit codes into signed 16-bit WAV samples. Stereo
+channels have independent predictors. Each packet starts with a fresh
+sample and step index. If the packet size does not match the declared
+sample count or the sound does not declare 16-bit samples, the original
+encoded data stays available as a `.bin` file.
+
+Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
+their original sound data in `audio/42.bin`. The same fallback applies
+when generating a WAV would exceed the movie's shared media allowance.
+That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
+remaining after decompressing the movie.
+When the WAV would exceed that allowance, `conversion_limits` on the
+original sound lists each blocking parameter, its effective value and
+the minimum needed for this sound, including earlier conversions and WAV
+padding. Raise the listed values within the supported range and inspect
+again. Unsupported formats and mismatched sample counts keep their raw
+data without a limit warning.
+
+`sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
+describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
+Artifact comparison checks these fields and `seek_samples` at matching
+logical paths. A codec may ignore some of these fields. REA does not
+validate individual MP3 frames or apply playback effects. Only stored
+media in an uncompressed FWS movie gets a physical `source_location`.
+
+### Extract streaming audio
+
+For a combined file, artifact comparison checks the header code, sprite ID,
+format, rate code, sample size, channels, samples per block, latency, first
+and last frames, block count and total sample count.
+
+For each block, artifact comparison checks the header code, sprite ID,
+frame, format, rate code, sample size, channels, samples per block,
+latency, sample count and seek count. Offsets can differ.
+
+For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
+The file omits SWF block headers. It does not apply seek counts, insert
+silence for missing blocks or mix sprite audio. Its `source_location` is
+null. A short MP3 prefix, duplicate block in a frame or empty stream
+prevents assembly. The reader still exposes the blocks it kept.
+
+If a combined file exceeds the shared media allowance, check
+`conversion_limits` on its first block for the minimum needed. Individual
+blocks remain available. Event sounds use the allowance first, followed
+by combined streams in header order and then shapes.
+
+Select `audio/streams/1/3.bin` to extract the first stream's block for
+frame 3. The first number counts readable
+`SoundStreamHead` and `SoundStreamHead2` tags in definition order across all
+timelines, starting at 1. A sprite has
+its own stream and frame count. Check `sprite_id` for the sprite's
+character ID. A null value identifies the main timeline.
+
+Each entry contains the [stored codec data](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=185)
+from one `SoundStreamBlock`. MP3 entries exclude the four bytes for
+`sample_count` and signed `seek_samples`. Read those fields in the block's
+`format_metadata`. The stream header declares an average `samples_per_block`
+and, for MP3, a signed `latency_seek`. A block may contain zero samples.
+
+If an MP3 block has fewer than four bytes, REA keeps the entire block.
+Missing counts are null and artifact comparison marks those fields as
+unreadable. A damaged header ends the previous stream. REA skips blocks
+without a readable header on their timeline and keeps only the first block
+per frame in each stream. These cases mark coverage as `unknown` and leave
+later entries available when the tag boundaries are intact.
+
 ### Extract binary data
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
+
+When the entire payload is an [AMF packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+with at least one message, `format_metadata.amf` lists its headers and messages.
+Each body has its own `values` array in wire order. A child points to its
+parent by zero-based index and has a property name or array position in
+`key`. A reference points to another entry in the same array. This keeps
+repeated keys and cycles intact. A typed object carries its class name and
+a date carries milliseconds since the Unix epoch. Negative zero and
+non-finite numbers use strings.
+
+Packet versions 0 and 3 use AMF0 framing. An AVM+ marker switches a
+value to [AMF3](https://ossrs.net/lts/en-us/assets/files/amf3_spec_121207-5ec039969edc9d9b7cd53607ec3253d9.pdf).
+These values have `encoding` 3. The reader handles signed 29-bit integers,
+dense and associative arrays, sealed and dynamic objects, dates, XML,
+and string, trait and object references. A `byte-array` value is hexadecimal.
+An externalizable class needs an application-specific decoder. The reader
+omits the preview when it encounters one.
+
+[AMF3 vectors and dictionaries](https://rtmp.veriskope.com/pdf/amf3-file-format-spec.pdf#page=12)
+store their element or pair count in `value`. A vector keeps its `fixed`
+flag. An object vector also keeps the declared `type_name`. A dictionary
+keeps its `weak_keys` flag. To read dictionary pair zero, select its direct
+children with `key` 0 and 1. Each subsequent pair uses the next two
+positions. Keys can themselves be objects or references.
+
+REA only reads packet data. It never visits a target URI or interprets XML.
+A packet can contain up to 4,096 values with up to 32 levels below the
+root. Packets and their combined JSON previews must fit a separate
+`symbol_bytes` allowance for the movie. If a packet is unsupported,
+incomplete or too large, the occurrence still contains the original bytes
+and omits `amf`.
 
 The `.swf` suffix requires all three signature bytes. A two-byte prefix
 can still identify a truncated SWF when inspected separately. For example,
@@ -537,6 +1177,12 @@ header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
 
+An FWS or CWS file can have bytes after the movie, such as data appended by
+another program. An FWS movie ends at its declared length, and a CWS movie ends
+with its zlib stream. The inventory still lists the movie's payloads. A
+limitation gives the number of extra bytes and their offset, and coverage is
+unknown. A ZWS file with extra bytes is refused.
+
 ## Follow a character ID into an embedded movie
 
 Character IDs are local to each movie. Suppose the outer movie lists
@@ -559,6 +1205,41 @@ rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id
 
 The payload is now at `./inner/binary-data/7.bin`.
 
+## Preview a trusted movie with Ruffle
+
+**This runs the movie's ActionScript.** Only use a local movie you trust and
+have permission to run. For an unfamiliar file, stay with the inspection
+and extraction steps above. The preview is a separate script in the REA
+checkout. Neither the installed CLI nor MCP starts it.
+
+Use a trusted local Chromium executable and an unpacked copy of
+[@ruffle-rs/ruffle 0.8.0](https://www.npmjs.com/package/@ruffle-rs/ruffle/v/0.8.0).
+Point `--ruffle` at the directory containing `ruffle.js` and both WASM files.
+The script verifies all three files before launching the browser.
+After installing the checkout's dependencies, run
+
+```sh
+npm run build:cached
+node scripts/preview-swf.mjs --trusted-movie ./sample.swf \
+  --ruffle ./package --chromium /usr/bin/chromium --output ./preview
+```
+
+Choose a new output directory. `frame.png` is a 640 × 400 screenshot taken
+after about half a second of playback. `trace.json` records input, normalized
+movie and frame hashes, runtime versions and the movie's own trace messages.
+`truncated` means the trace exceeded 128 messages or 8 KiB of UTF-8 text.
+Treat these messages as movie output. Keep both files private if they
+contain sensitive material.
+
+The script accepts one file up to 8 MiB and a normalized movie up to
+16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
+browser and supplies the movie from memory. The page runs offline, with
+host scripting, network access and downloads disabled. The preview has a
+20-second timeout and closes the browser on exit. The preview requests
+WebGL because Ruffle's Canvas renderer can darken translucent bitmaps.
+Ruffle may render differently from Flash Player. Movies that need external assets or user
+input may show a blank or incomplete frame.
+
 ## Limits
 
 Pass `artifact_limits.swf` to adjust reader admission for the next call
@@ -572,12 +1253,15 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 | `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
 The reader checks the declared decoded length before decompression. CWS and
-ZWS bodies also obey `artifact_limits.expanded_bytes`. The stream must use
-the entire compressed body and produce the declared number of bytes. Both
-known-size LZMA blocks and blocks with an end marker are supported.
+ZWS bodies also obey `artifact_limits.expanded_bytes`. Each stream must
+produce the declared number of bytes, and a ZWS stream must also use the entire
+compressed body. Both known-size LZMA blocks and blocks with an end marker are
+supported.
 
-On a limit refusal, check `details.reader_limit` for the active parameter
-and effective value. For `movie_bytes` and compressed movies’ `expanded_bytes`,
+On a limit refusal, read `details.reader_limit` in CLI JSON or
+`error.details.reader_limit` in the MCP error text after parsing it as JSON.
+Both report the active parameter and effective value.
+For `movie_bytes` and compressed movies’ `expanded_bytes`,
 `required_value` gives the bytes needed at that boundary. For `tag_count`,
 `binary_data_count` and `symbol_bytes`, the reader stops before it knows
 the total and omits `required_value`. If `can_increase` is true, raise the

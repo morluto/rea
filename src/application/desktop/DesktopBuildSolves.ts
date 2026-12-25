@@ -10,11 +10,7 @@ import {
   bindArtifactFileCleanup,
   writeTextFile,
 } from "../../resources/index.js";
-import { RegularFileCapacityError } from "../../filesystem/readStableFileBytes.js";
-import {
-  guestFileAnswerCeiling,
-  guestFileAnswerWorkingBytes,
-} from "../../desktop/AgentEnvComputer.js";
+import { bundleTaskReader } from "./DesktopBundleTaskReader.js";
 import { join, resolve } from "node:path";
 
 import { z } from "zod";
@@ -22,7 +18,6 @@ import { z } from "zod";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
-  AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
 } from "../../domain/analysisErrorCore.js";
@@ -129,36 +124,17 @@ const taskDigest = async (
 ): Promise<Result<string, AnalysisError>> => {
   const paths = [`tasks/${task}.json`, `artifacts/${task}-check/verify.py`];
   const hash = createHash("sha256");
-  const maximum = guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
+  const read = bundleTaskReader(readHostFile, signal, MEASURE);
   for (const path of paths) {
-    try {
-      const file = await readHostFile(
-        join(bundle, path),
-        maximum,
-        signal,
-        true,
+    const file = await read(join(bundle, path));
+    if (!Buffer.isBuffer(file))
+      return err(
+        refused(
+          `The bundle at ${bundle} holds no readable ${path}.`,
+          "Name a task the bundle's export wrote, with its steps and verifier.",
+        ),
       );
-      if (!Buffer.isBuffer(file))
-        return err(
-          refused(
-            `The bundle at ${bundle} holds no readable ${path}.`,
-            "Name a task the bundle's export wrote, with its steps and verifier.",
-          ),
-        );
-      hash.update(file);
-    } catch (cause: unknown) {
-      if (cause instanceof RegularFileCapacityError)
-        return err(
-          new AnalysisResourceConstraintError(
-            MEASURE,
-            "capacity",
-            "Task file exceeds the host read budget",
-            { max_bytes: maximum, path: cause.path },
-            { cause },
-          ),
-        );
-      throw cause;
-    }
+    hash.update(file);
   }
   return ok(hash.digest("hex"));
 };
