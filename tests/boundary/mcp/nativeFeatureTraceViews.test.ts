@@ -11,6 +11,7 @@ import { ok } from "../../../src/domain/result.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { noStringInteriorReferences } from "../../fixtures/noStringInteriorReferences.js";
 import { fakeGhidraStringItem } from "../../fixtures/fakeGhidraReplies.mjs";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -63,6 +64,14 @@ const recoverTrace = async (
             found: false,
             procedure: null,
             reason: "not_in_procedure",
+          });
+        case "procedure_references":
+          return ok({
+            value: noStringInteriorReferences(
+              z.string().parse(input.procedure),
+              z.number().parse(input.size),
+            ),
+            limitations: [],
           });
         default:
           throw new Error(`Unexpected call: ${operation}`);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- List code in `trace_feature` and `rea trace` that uses the end of a longer string, with Ghidra. A linker can store `"connection refused"` inside `"network connection refused"`, and the code that uses the shorter text was missing. [#8569](https://github.com/morluto/rea/issues/8569).
+
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Find all code that uses a table, structure or string, not only code that refers to its first byte. `procedure_references` takes a `size` in bytes for incoming references (`--size` in the CLI) and keeps the exact target of each one. Ghidra only. [#8569](https://github.com/morluto/rea/issues/8569).
