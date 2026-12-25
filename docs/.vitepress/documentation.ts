@@ -593,6 +593,7 @@ export const documentationSections = [
         "/evtx-archives",
         "guides/data/",
       ),
+      guideAtRoute("Saved .NET traces", "/dotnet-traces", "guides/data/"),
     ],
   },
   {
@@ -614,6 +615,7 @@ export const documentationSections = [
         "/ghidra-provider",
         "providers/",
       ),
+      guideAtRoute("Caller-selected dSYM companions", "/dsym", "providers/"),
       guideAtRoute(
         "DOS MZ and COM analysis with Ghidra",
         "/ghidra-dos",

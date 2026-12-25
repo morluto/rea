@@ -224,7 +224,7 @@ it("repeats a register write on every evaluation of a loop test", () => {
   ).toEqual({
     status: "inferred",
     source:
-      "var f = function(x) {\n  play();\n  while (true) {\n    x = (+(x) + 1);\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
+      "var f = function(x) {\n  play();\n  while (true) {\n    x++;\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
   });
 });
 it("keeps chained stores in order inside an empty loop", () => {
@@ -247,7 +247,7 @@ it("keeps chained stores in order inside an empty loop", () => {
   ];
   expect(infer(fn(2, 0, [[1, "x"]], body))).toMatchObject({
     source:
-      "var f = function(x) {\n  while (true) {\n    x = (+(x) + 1);\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
+      "var f = function(x) {\n  while (true) {\n    x++;\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
   });
 });
 it("leaves a discarded store before the loop outside its test", () => {
@@ -263,7 +263,7 @@ it("leaves a discarded store before the loop outside its test", () => {
     ),
   ).toMatchObject({
     source:
-      "var f = function(x) {\n  x = (+(x) + 1);\n  while ((x < 5)) {\n    stop();\n  }\n};",
+      "var f = function(x) {\n  x++;\n  while ((x < 5)) {\n    stop();\n  }\n};",
   });
 });
 
@@ -371,12 +371,286 @@ it("declines conditional initialization but keeps updates of an existing slot", 
     infer(fn(2, 0, [], [...write, ...branch, ...read(2), 0x3e])),
   ).toMatchObject({ status: "inferred" });
 });
-it("leaves global registers, pending operands and register zero opaque", () => {
-  const write = [...literal("x"), ...store(1), 0x17];
-  expect(infer(write)).toMatchObject({ status: "unsupported" });
+it.each([5, 6, 7])(
+  "tracks all four action-list registers in SWF %i",
+  (version) => {
+    const actions = [0, 1, 2, 3].flatMap((i) => [
+      ...literal("x"),
+      ...store(i),
+      0x17,
+      ...read(i),
+      0x26,
+    ]);
+    expect(
+      inferAvm1(Buffer.from([...actions, 0]), version, new Budget(8192)),
+    ).toEqual({
+      status: "inferred",
+      source: [0, 1, 2, 3]
+        .map((i) => `var register${i} = "x";\ntrace(register${i});`)
+        .join("\n"),
+    });
+  },
+);
+it("reuses the stored expression on the stack and updates an existing slot", () => {
   expect(
-    infer(fn(2, 0, [], [...literal("x"), ...store(0), 0x17])),
+    infer([
+      ...literal("x"),
+      0x1c,
+      ...store(0),
+      0x26,
+      ...literal("next"),
+      ...store(0),
+      0x17,
+      ...read(0),
+      0x26,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'var register0 = x;\ntrace(register0);\nregister0 = "next";\ntrace(register0);',
+  });
+});
+it("does not borrow action-list values in a function or a later script", () => {
+  const write = [...literal("x"), ...store(1), 0x17];
+  expect(infer(write)).toMatchObject({ status: "inferred" });
+  expect(infer([...read(1), 0x26])).toMatchObject({ status: "unsupported" });
+  expect(infer([...write, ...fn(1, 0, [], [...read(1), 0x3e])])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    infer([
+      ...write,
+      ...fn(1, 0, [[1, "label"]], [...read(1), 0x3e]),
+      ...read(1),
+      0x26,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'var register1 = "x";\nvar f = function(label) {\n  return label;\n};\ntrace(register1);',
+  });
+});
+it("declines name collisions on either side of the first script store", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  const name = [...literal("register0"), 0x1c, 0x26];
+  for (const use of [name, fn(1, 0, [], name)]) {
+    expect(infer([...write, ...use])).toMatchObject({ status: "unsupported" });
+    expect(infer([...use, ...write])).toMatchObject({ status: "unsupported" });
+  }
+});
+it("does not let a timeline property replace a saved register or vice versa", () => {
+  const save = [...literal("saved"), ...store(0), 0x17];
+  const key = [...literal("this"), 0x1c, ...literal("register0")];
+  const none = [0x96, 5, 0, 7, 0, 0, 0, 0];
+  for (const use of [
+    [...key, ...literal("field"), 0x4f],
+    [...key, 0x4e, 0x26],
+    [...key, 0x3a, 0x17],
+    [...none, ...key, 0x52, 0x17],
+    [...none, ...key, 0x53, 0x17],
+    [...literal("_root"), 0x1c, ...literal("field"), 0x1c, 0x4e, 0x26],
+    fn(1, 0, [], [...key, 0x4e, 0x3e]),
+  ]) {
+    for (const code of [
+      [...save, ...use],
+      [...use, ...save],
+    ]) {
+      expect(infer([...code, ...read(0), 0x26])).toMatchObject({
+        status: "unsupported",
+      });
+    }
+  }
+});
+it("reserves only matching timeline names and follows the movie's case rules", () => {
+  const save = [...literal("saved"), ...store(0), 0x17];
+  const field = (name: string) => [
+    ...literal("_root"),
+    0x1c,
+    ...literal(name),
+    0x4e,
+    0x26,
+  ];
+  const use = field("REGISTER0");
+  expect(infer([...save, ...use])).toMatchObject({ status: "inferred" });
+  expect(infer([...save, ...field("register1")])).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    inferAvm1(Buffer.from([...save, ...use, 0]), 6, new Budget(8192)),
   ).toMatchObject({ status: "unsupported" });
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [],
+        [...literal("local"), ...store(1), 0x17, ...field("register1")],
+      ),
+    ),
+  ).toMatchObject({ status: "inferred" });
+});
+it("checks the spelling of register names using the movie version", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  const use = [...literal("Register0"), 0x1c, 0x26];
+  for (const code of [
+    [...write, ...use],
+    [...use, ...write],
+  ]) {
+    expect(
+      inferAvm1(Buffer.from([...code, 0]), 6, new Budget(8192)),
+    ).toMatchObject({ status: "unsupported" });
+    expect(infer(code)).toMatchObject({ status: "inferred" });
+  }
+});
+it("respects script version, register count and return boundaries", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  expect(
+    inferAvm1(Buffer.from([...write, 0]), 4, new Budget(8192)),
+  ).toMatchObject({ status: "unsupported" });
+  expect(infer([...literal("x"), ...store(4), 0x17])).toMatchObject({
+    status: "malformed",
+  });
+  expect(infer([...write, ...read(0), 0x3e])).toMatchObject({
+    status: "unsupported",
+  });
+});
+it.each([
+  [6, 0],
+  [6, 2],
+  [7, 0],
+  [8, 0],
+])("keeps a SWF %i function store in local register %i", (version, slot) => {
+  const code = [
+    ...literal("outside"),
+    ...store(0),
+    0x17,
+    ...fn(
+      4,
+      0,
+      [],
+      [...literal("inside"), ...store(slot), 0x17, ...read(slot), 0x3e],
+    ),
+    ...read(0),
+    0x26,
+    0,
+  ];
+  expect(inferAvm1(Buffer.from(code), version, new Budget(8192))).toEqual({
+    status: "inferred",
+    source: [
+      'var register0 = "outside";',
+      "var f = function() {",
+      `  var register${slot} = "inside";`,
+      `  return register${slot};`,
+      "};",
+      "trace(register0);",
+    ].join("\n"),
+  });
+});
+it("keeps zero distinct from parameter declarations without an assigned slot", () => {
+  expect(
+    infer(
+      fn(2, 0, [[0, "label"]], [...literal("label"), 0x1c, ...store(0), 0x3e]),
+    ),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var f = function(label) {\n  var register0 = label;\n  return register0;\n};",
+  });
+});
+it("requires a local register bank and a preceding assignment", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  expect(infer(fn(0, 0, [], write))).toMatchObject({ status: "unsupported" });
+  expect(infer([...write, ...fn(2, 0, [], [...read(0), 0x3e])])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    inferAvm1(Buffer.from([...fn(2, 0, [], write), 0]), 5, new Budget(8192)),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("distinguishes overlapping tests from a jump outside the function", () => {
+  const code = (distance: number) =>
+    fn(
+      2,
+      0,
+      [],
+      [
+        ...literal("ready"),
+        ...store(0),
+        0x17,
+        ...read(0),
+        0x9d,
+        2,
+        0,
+        11,
+        0,
+        ...read(0),
+        0x9d,
+        2,
+        0,
+        distance,
+        0,
+        6,
+        7,
+      ],
+    );
+  expect(infer(code(2))).toMatchObject({ status: "unsupported" });
+  expect(infer(code(3))).toMatchObject({ status: "malformed" });
+});
+it.each([0, 1])(
+  "does not hide a SWF 6 parameter in slot %i behind a generated local",
+  (slot) => {
+    const value = slot ? read(slot) : [...literal("Register2"), 0x1c];
+    const code = fn(
+      2,
+      0,
+      [[slot, "Register2"]],
+      [...literal("saved"), ...store(2), 0x17, ...value, 0x3e],
+    );
+    expect(
+      inferAvm1(Buffer.from([...code, 0]), 6, new Budget(8192)),
+    ).toMatchObject({ status: "unsupported" });
+    expect(infer(code)).toEqual({
+      status: "inferred",
+      source:
+        'var f = function(Register2) {\n  var register2 = "saved";\n  return Register2;\n};',
+    });
+  },
+);
+
+it("distinguishes an inner jump crossing the outer arm from a jump outside the function", () => {
+  const code = (distance: number) =>
+    fn(
+      1,
+      0,
+      [[1, "ready"]],
+      [
+        ...read(1),
+        0x9d,
+        2,
+        0,
+        16,
+        0,
+        ...read(1),
+        0x9d,
+        2,
+        0,
+        5,
+        0,
+        0x99,
+        2,
+        0,
+        distance,
+        0,
+        6,
+        7,
+      ],
+    );
+  expect(infer(code(2))).toMatchObject({ status: "unsupported" });
+  expect(infer(code(3))).toMatchObject({ status: "malformed" });
+});
+
+it("leaves pending operands opaque", () => {
+  const write = [...literal("x"), ...store(1), 0x17];
   expect(infer(fn(2, 0, [], [...literal("y"), ...write, 0x26]))).toMatchObject({
     status: "unsupported",
   });

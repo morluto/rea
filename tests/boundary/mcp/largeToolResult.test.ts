@@ -49,6 +49,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -180,14 +181,10 @@ describe("MCP response budget recovery", () => {
       { kind: "session", session },
       { delivery: createToolResultDelivery(8 * 1024) },
     );
-    const client = new Client(
-      { name: "bundle-overflow", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await linkFixtureClient(server, {
+      name: "bundle-overflow",
+      version: "1",
+    });
     try {
       for (let index = 0; index < 5; index += 1) {
         const recorded = await client.callTool({
@@ -339,7 +336,7 @@ describe("oversized Evidence MCP retention", () => {
     ["m68k_entries", "m68k"],
   ])(
     "pages oversized firmware Evidence via %s (%s)",
-    (collection, architecture) => {
+    async (collection, architecture) => {
       const mmio = collection === "accesses";
       const operation = mmio
         ? "inspect_firmware_mmio"
@@ -350,7 +347,7 @@ describe("oversized Evidence MCP retention", () => {
         parameters: {},
         result: { architecture, fixture: "x".repeat(MINIMUM_RESPONSE_BYTES) },
       });
-      const retained = createToolResultDelivery(
+      const retained = await createToolResultDelivery(
         MINIMUM_RESPONSE_BYTES,
       ).toEvidenceToolResult(evidence, toolContract(operation), ok("added"));
       expect(retained.isError).toBe(true);
@@ -361,13 +358,13 @@ describe("oversized Evidence MCP retention", () => {
     },
   );
 
-  it("does not claim retention without a recording acknowledgment", () => {
+  it("does not claim retention without a recording acknowledgment", async () => {
     const evidence = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "procedure_pseudo_code",
       parameters: {},
       result: "x".repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 2)),
     });
-    const detached = delivery.toEvidenceToolResult(
+    const detached = await delivery.toEvidenceToolResult(
       evidence,
       toolContract("procedure_pseudo_code"),
       undefined,
@@ -460,7 +457,7 @@ describe("oversized retained Evidence without an owner view", () => {
       }
     },
   );
-  it("pages the parent record when a selected view has no smaller page", () => {
+  it("pages the parent record when a selected view has no smaller page", async () => {
     const parent = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "analyze_javascript_application",
       parameters: {},
@@ -471,7 +468,7 @@ describe("oversized retained Evidence without an owner view", () => {
       parameters: {},
       result: { modules: "y".repeat(96 * 1024) },
     });
-    const refusal = createToolResultDelivery(
+    const refusal = await createToolResultDelivery(
       64 * 1024,
     ).toSelectedViewToolResult(
       view,
@@ -521,7 +518,9 @@ describe("oversized retained Evidence without an owner view", () => {
       parameters: {},
       result: { unknowns: "x".repeat(96 * 1024) },
     });
-    const refusal = createToolResultDelivery(64 * 1024).toEvidenceToolResult(
+    const refusal = await createToolResultDelivery(
+      64 * 1024,
+    ).toEvidenceToolResult(
       evidence,
       toolContract("trace_javascript_semantics"),
       ok("added"),

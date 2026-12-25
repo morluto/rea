@@ -418,6 +418,17 @@ const unexaminedDeviceTail = (
   );
 };
 
+const nonzeroBytes = (
+  bytes: Buffer,
+  offset: number,
+  region: string,
+): string | undefined => {
+  const first = bytes.findIndex((byte) => byte !== 0);
+  if (first === -1) return undefined;
+  const count = bytes.filter((byte) => byte !== 0).length;
+  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset + first)}, were not interpreted.`;
+};
+
 interface Inventory {
   readonly metadata: AndroidSuperImageMetadata;
   readonly partitions: readonly SuperPartition[];
@@ -573,6 +584,15 @@ export const readAndroidSuperImage = async (
       limitations.push(
         "Some Android super linear extents extend beyond the captured image.",
       );
+    const reservedArea = template
+      ? undefined
+      : nonzeroBytes(await read(0, PRIMARY_GEOMETRY), 0, "reserved area");
+    const paddingOffset = geometry.offset + GEOMETRY_SIZE;
+    const geometryPadding = nonzeroBytes(
+      await read(paddingOffset, GEOMETRY_BLOCK - GEOMETRY_SIZE),
+      paddingOffset,
+      "geometry padding",
+    );
     const deviceTail =
       templateEnd === undefined
         ? unexaminedDeviceTail(fileSize, superDeviceSizes)
@@ -581,9 +601,10 @@ export const readAndroidSuperImage = async (
             BigInt(templateEnd),
             `${String(templateEnd)}-byte Android super template metadata`,
           );
-    if (deviceTail !== undefined) {
+    for (const limitation of [reservedArea, geometryPadding, deviceTail]) {
+      if (limitation === undefined) continue;
       coverage = "unknown";
-      limitations.push(deviceTail);
+      limitations.push(limitation);
     }
     const inventory: Inventory = {
       metadata: {

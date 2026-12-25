@@ -286,6 +286,16 @@ export const cpioReaderLimitsSchema = z.strictObject({
 });
 export type CpioReaderLimits = z.output<typeof cpioReaderLimitsSchema>;
 
+export const DEFAULT_UBI_IMAGE_READER_LIMITS = {
+  eraseblock_bytes: 16 * 1024 * 1024,
+  eraseblock_count: 262_144,
+};
+export const ubiImageReaderLimitsSchema = z.strictObject({
+  eraseblock_bytes: bytes.max(64 * 1024 * 1024),
+  eraseblock_count: count.max(1_048_576),
+});
+export type UbiImageReaderLimits = z.output<typeof ubiImageReaderLimitsSchema>;
+
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
 };
@@ -556,6 +566,17 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `cpio admission; omitted fields use ${JSON.stringify(DEFAULT_CPIO_READER_LIMITS)}. Path bytes bound one member name or symlink target before it is read; metadata bytes bound retained member metadata.`,
     ),
+  ubi_image: z
+    .strictObject({
+      eraseblock_bytes:
+        ubiImageReaderLimitsSchema.shape.eraseblock_bytes.exactOptional(),
+      eraseblock_count:
+        ubiImageReaderLimitsSchema.shape.eraseblock_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `UBI image admission; omitted fields use ${JSON.stringify(DEFAULT_UBI_IMAGE_READER_LIMITS)}. Eraseblock bytes bound the PEB-size search window and static-evidence span; eraseblock count bounds the PEBs scanned and retained for one image.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
       line_bytes:
@@ -594,6 +615,7 @@ const readerLimitGroups = {
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   cpio: cpioReaderLimitsSchema,
+  ubi_image: ubiImageReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -617,6 +639,7 @@ export const artifactReaderLimitsSchema =
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
+    ubi_image: ubiImageReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
     cpio: cpioReaderLimitsSchema.exactOptional(),
   });
@@ -702,6 +725,7 @@ export const resolveArtifactReaderLimits = (
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   cpio: { ...DEFAULT_CPIO_READER_LIMITS, ...selected?.cpio },
+  ubi_image: { ...DEFAULT_UBI_IMAGE_READER_LIMITS, ...selected?.ubi_image },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,

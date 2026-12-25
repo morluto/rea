@@ -55,6 +55,7 @@ import { traceApplicationFeatureEvidence } from "../application/javascript/JavaS
 import { traceJavaScriptSemanticsEvidence } from "../application/javascript/JavaScriptSemanticTraceService.js";
 import { compareStaticAndObservedEndpointsEvidence } from "../application/javascript/StaticObservedEndpointComparisonService.js";
 import { inspectEvtxArchiveEvidence } from "../application/evtxArchive/EvtxArchiveService.js";
+import { inspectNetTraceEvidence } from "../application/netTrace/NetTraceService.js";
 import { inspectNtfsJournalEvidence } from "../application/ntfs/NtfsJournalService.js";
 import { inspectCargoManifestEvidence } from "../application/cargoManifest/CargoManifestService.js";
 import { evaluateReconstructionCoverage } from "../application/ReconstructionCoverageService.js";
@@ -68,6 +69,7 @@ import {
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
 import { toolContract } from "../contracts/toolContracts.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   MCP_TRANSPORT_EVIDENCE_LINKS,
@@ -375,7 +377,7 @@ export const bindApplicationWorkflowTools = (
         ),
     },
     inspect_cargo_manifest: {
-      admission: "sdk",
+      admission: "application",
       workflow: async (input, { signal }) => {
         const inspected = await inspectCargoManifestEvidence(input, resources, {
           signal,
@@ -395,6 +397,11 @@ export const bindApplicationWorkflowTools = (
         );
         return inspected.ok ? ok(inspected.value.evidence) : inspected;
       },
+    },
+    inspect_nettrace: {
+      admission: "application",
+      summary: (input, options) =>
+        inspectNetTraceEvidence(input, resources, options),
     },
     inspect_playwright_trace: {
       admission: "sdk",
@@ -668,6 +675,7 @@ export const bindSessionRecordTools = ({
         "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
+      await dispatchQueuedInterrupts();
       if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
       const imported = session.importEvidenceBundle(loaded.value);
@@ -683,8 +691,8 @@ export const bindSessionRecordTools = ({
   get_evidence_bundle: {
     admission: "sdk",
     admitted: true,
-    value: async (input) => {
-      const inspected = inspectEvidenceBundle(session, input);
+    value: async (input, { signal }) => {
+      const inspected = await inspectEvidenceBundle(session, input, signal);
       return inspected.ok
         ? ok(
             new DeclaredValue(inspected.value, {

@@ -5,6 +5,7 @@ import {
   malformedArtifact,
   malformedArtifactFor,
   truncatedArtifact,
+  truncatedArtifactFor,
   assertArtifactReadActive,
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
@@ -105,8 +106,7 @@ export interface UnityFsBlocksInfo {
 
 export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
-const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("unityfs", `UnityFS is truncated: ${detail}`);
+const unityFsTruncatedFailure = truncatedArtifactFor("unityfs", "UnityFS");
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
@@ -324,7 +324,11 @@ const parseBlocks = async (
   signal?: AbortSignal,
 ) => {
   if (table.bytes.length < 24)
-    throw unityFsTruncatedFailure("blocks-info table is truncated");
+    throw unityFsTruncatedFailure("blocks-info table is truncated", {
+      field: "blocks_info",
+      availableBytes: table.bytes.length,
+      requiredBytes: 24,
+    });
   const blockCount = table.u32(16);
   if (20 + blockCount * 10 + 4 > table.bytes.length)
     throw unityFsFormatFailure("declared block count exceeds the table");
@@ -402,7 +406,14 @@ const parseNodes = async (
     if (index % 256 === 0) await setImmediate();
     assertArtifactReadActive(signal);
     if (cursor + 20 > table.bytes.length)
-      throw unityFsTruncatedFailure("node fixed fields are truncated");
+      throw unityFsTruncatedFailure(
+        `node fixed fields are truncated at decoded table offset ${String(cursor)}`,
+        {
+          field: "node",
+          availableBytes: table.bytes.length - cursor,
+          requiredBytes: 20,
+        },
+      );
     const offsetBig = table.word(cursor, 64);
     const sizeBig = table.word(cursor + 8, 64);
     const flags = table.u32(cursor + 16);
@@ -417,12 +428,8 @@ const parseNodes = async (
     } catch (cause: unknown) {
       throw malformedArtifact(
         "unityfs",
-        "UnityFS node path is not valid UTF-8",
-        {
-          cause,
-          offset: cursor,
-          field: "node-path",
-        },
+        `UnityFS node path at decoded table offset ${String(cursor)} is not valid UTF-8`,
+        { cause, field: "node-path" },
       );
     }
     cursor = nameEnd + 1;

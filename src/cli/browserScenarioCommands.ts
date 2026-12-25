@@ -1,3 +1,4 @@
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import { captureBrowserScenario } from "../application/BrowserScenarioCaptureService.js";
@@ -56,7 +57,7 @@ export const registerBrowserScenarioCommands = (
         spelled,
         "Browser scenario capture failed",
       );
-      if (!scenario.ok) return scenario.error;
+      if (!scenario.ok) return cliFailureOutcome(scenario.error);
       const provider =
         options.createProvider === undefined
           ? await import("../composition/browserScenario.js").then(
@@ -78,7 +79,10 @@ export const registerBrowserScenarioCommands = (
         { failureProjection: "initial" },
       );
       if (!result.ok)
-        return { error: "Browser scenario capture failed", ...result.error };
+        return cliFailureOutcome({
+          error: "Browser scenario capture failed",
+          ...result.error,
+        });
       return publishCliAnalysisEvidence(result, {
         operation,
         signal,
@@ -109,12 +113,12 @@ export const registerBrowserScenarioCommands = (
         spelled,
         "Browser scenario validation failed",
       );
-      if (!scenario.ok) return scenario.error;
-      return {
+      if (!scenario.ok) return cliFailureOutcome(scenario.error);
+      return new CliOutcome({
         valid: true,
         actions: scenario.value.actions.length,
         secrets: scenario.value.secrets.length,
-      };
+      });
     },
   );
 };

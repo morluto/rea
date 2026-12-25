@@ -56,13 +56,13 @@ export interface ContractToolService<TOperation extends string> {
   ): Promise<Result<Evidence, AnalysisError>>;
 }
 
-export const deliverEvidenceResult = (
+export const deliverEvidenceResult = async (
   server: EvidenceMcpServer,
   result: Result<Evidence, AnalysisError>,
   contract: ToolContract,
   recordEvidence?: EvidenceWriter["recordEvidence"],
   viewSource?: JsonValue | (() => JsonValue | undefined),
-): CallToolResult => {
+): Promise<CallToolResult> => {
   if (!result.ok)
     return server.delivery.toPartialErrorToolResult(
       result.error,
@@ -70,7 +70,7 @@ export const deliverEvidenceResult = (
       recordEvidence,
     );
   const recorded = recordEvidence?.(result.value);
-  return server.delivery.toEvidenceToolResult(
+  return server.delivery.toSummarizableEvidenceToolResult(
     result.value,
     contract,
     recorded,
@@ -488,11 +488,11 @@ export const createAnalysisToolHandler =
             contract.returnsTargetContent,
           );
         const progress = createOperationProgress(
-          mcpProgressReporter(context),
+          mcpProgressReporter(context, options.completionProgress),
           contract.name,
           options.completionProgress,
         );
-        await progress.start();
+        await progress.start(signal);
         const request = currentMcpToolRequest();
         const analyzed = await logToolExecution(logger, contract.name, () =>
           analyze(input, analysis, {
@@ -523,14 +523,14 @@ export const createAnalysisToolHandler =
                   contract,
                   retention.recordEvidence,
                 )
-              : server.delivery.toEvidenceToolResult(
+              : server.delivery.toSummarizableEvidenceToolResult(
                   analyzed.value.evidence,
                   contract,
                   analyzed.value.recorded,
                   undefined,
                   retention.recordEvidence,
                 );
-        return progress.complete(response);
+        return progress.complete(await response);
       },
     );
     return admitted.ok

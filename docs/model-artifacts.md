@@ -1,7 +1,7 @@
 # Model file declarations
 
 Use `inspect_model_artifact` (CLI: `inspect-model-artifact`) to inspect a local
-GGUF v2/v3 or safetensors file, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
+GGUF v2/v3 file, a safetensors file or shard index, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
 `.bin`, in the ZIP layout or the legacy `torch.save` layout) or a pickle stream.
 Detection uses content, including GGUF byte order, rather than its extension.
 REA does not load a model, interpret weights, run inference, unpickle, import
@@ -47,9 +47,9 @@ tensor's declared `data_offsets` end extends past it fails the same way with
 `tensors.<name>.data_offsets`, `details.available_bytes` from that section start
 to the file end and `details.required_bytes` as the declared end offset. A
 declared length or offset that exceeds exact host offset precision remains
-`malformed`. A file that is not a GGUF, ZIP or pickle prefix and has no opening
-brace after the length prefix, including an empty file or one too short to
-hold that brace, fails as `unrecognized`.
+`malformed`. A file that is not a GGUF, ZIP or pickle prefix, does not begin
+like a shard index and has no opening brace after the length prefix, including
+an empty file or one too short to hold that brace, fails as `unrecognized`.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
@@ -69,9 +69,34 @@ rea inspect-model-artifact /absolute/path/model.gguf \
 
 ## Choosing a safetensors shard
 
-If the model directory contains `model.safetensors.index.json`, passing that
-JSON file to `inspect-model-artifact` returns `unsupported_target`. Look up
-the tensor name in the index's `weight_map`. For example, if it maps
+Inspect a local [Hugging Face shard index](https://huggingface.co/docs/transformers/en/models#sharded-checkpoints)
+to find which file declares a tensor.
+
+```bash
+rea inspect-model-artifact model.safetensors.index.json --detail complete --json
+```
+
+For `format: "safetensors-index"`, `normalized_result.shard_index` reports
+`tensor_count`, `shard_count` and the declared `metadata.total_size` in bytes
+as `declared_total_size` (decimal string, null when absent).
+`declared_total_parameters` reports `metadata.total_parameters`, which recent
+Transformers versions write. It accepts an unsigned 64-bit integer or its
+decimal string and is null when absent. Any other value is null with a
+limitation. The UTF-8 JSON object must have a nonempty `weight_map` from tensor names to strings ending
+in `.safetensors`, and its opening brace must be within the first nine bytes.
+Duplicate keys are rejected. The entire index must fit the header and report
+budgets. Both hash modes cover only the selected index.
+
+Look up `weight_map.output.weight` in the metadata collection. Each
+`SHARD_REFERENCE` row carries the original string and JSON pointer.
+Derived `SHARD_TENSOR_COUNT` rows use `shard_counts.<filename>` and group
+exact strings. Page these rows through the retained metadata view. If the read stops at a
+later mapping, partial Evidence keeps the rows already checked. No
+shard is opened. Tensor rows are empty and `totals.parameter_count` and
+`totals.tensor_bytes` are null because the index supplies no physical tensor
+descriptors.
+
+If `weight_map` maps
 `output.weight` to `model-00002-of-00002.safetensors`, run this command
 from the model directory.
 

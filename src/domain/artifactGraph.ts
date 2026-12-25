@@ -5,6 +5,7 @@ import {
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactSha1PairSchema,
   signedAfterPackingExplanationSchema,
 } from "./artifactIntegrity.js";
 import { artifactFormatMetadataSchema } from "./artifactFormatMetadata.js";
@@ -150,6 +151,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "auditd-log",
   "kubernetes-audit-log",
   "evtx",
+  "nettrace",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -232,6 +234,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "dos-mz",
   "plist",
   "evtx",
+  "nettrace",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -322,6 +325,7 @@ export const integrityContradictionSchema = z.union([
     signing_explanation: signedAfterPackingExplanationSchema.exactOptional(),
   }),
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);

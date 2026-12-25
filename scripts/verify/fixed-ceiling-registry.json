@@ -45,38 +45,6 @@
       "reason": "One eighth of the JADX bridge's 8 MiB local MCP frame less its envelope, so the prototype and reference replies and their retained, Evidence and MCP copies fit together; raising it needs a paged bridge reply, not a larger allowance."
     }
   },
-  "src/apkSignature/apkSignatureFailures.ts": {
-    "\"The decoded APK signing report allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK Signature Scheme ${scheme} allowance of ${String(maximum)} ${name} (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK Signing Block allowance of ${String(maximum)} pairs (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK v1 allowance of ${String(limit)} signers (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK v1 allowance of ${String(maximum)} META-INF signing entries (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "\"The APK signature input allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 512 MiB whole-APK read is a resource policy; the content digest needs the whole file."
-    }
-  },
   "src/apktool/ApktoolConfiguration.ts": {
     "\"The apktool version-output capture allowance (decode_timeout_ms does not raise it)\"": {
       "class": "protocol",
@@ -221,10 +189,9 @@
     }
   },
   "src/artifacts/UbiImageArtifactReader.ts": {
-    "`The ${parserLimit.name} allowance`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "UBI eraseblock size and count allowances are resource policies; the static payload CRC budget is derived from the admitted image length."
+    "\"The UBI static payload CRC bytes allowance\"": {
+      "class": "derived",
+      "reason": "Twice the admitted image length across all candidate geometries; each distinct static payload range is hashed at most once."
     }
   },
   "src/artifacts/WxapkgArtifactReader.ts": {
@@ -389,13 +356,6 @@
     "XML_ELEMENT_DEPTH_ALLOWANCE.name": {
       "class": "representation",
       "reason": "saxes walks the open-element stack for every start tag. 1024 is above the desktop XML view cap of 494 and the plist nesting cap of 128, so those later guards still see a document they accept. This release has no runtime override."
-    }
-  },
-  "src/electron/ElectronFuseFailures.ts": {
-    "fileSize ? \"the Electron fuse input allowance\" : \"The Electron fuse sentinel inventory\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "Electron fuse input bytes and sentinel inventory are resource policies."
     }
   },
   "src/flutter/FlutterBuildProvider.ts": {
@@ -588,10 +548,9 @@
     }
   },
   "src/native/elf/ElfDependenciesProvider.ts": {
-    "text ? \"The ELF dependency text budget fixed by the admitted image length\" : `The ELF dependency ${limit.name} allowance`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "ELF dependency entry allowances are resource policies; the text budget is derived from the admitted image length."
+    "\"The ELF dependency text budget fixed by the admitted image length\"": {
+      "class": "derived",
+      "reason": "The ELF dependency text scan and retained-text budget equals the admitted image length, so it scales with max_file_bytes and needs no control of its own."
     }
   },
   "src/native/elf/elfNoteLimitConstraint.ts": {
@@ -695,32 +654,6 @@
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
     }
   },
-  "src/application/cargoManifest/CargoManifestService.ts": {
-    "\"The Cargo manifest input allowance\"": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "The Cargo manifest input allowance bounds bytes read, a resource policy; max_file_bytes below the 32 MiB release maximum is the caller's control."
-    }
-  },
-  "src/domain/cargoManifest/parseCargoManifest.ts": {
-    "\"The Cargo manifest retained-facts allowance\"": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "The Cargo manifest retained-facts allowance bounds bytes retained by the offline parser, a resource policy without a per-call control."
-    }
-  },
-  "src/vsix/VsixPackageProvider.ts": {
-    "`The ${String(cause.failure.limit.maximum)}-node allowance for an extension.vsixmanifest document tree`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "VSIX manifest XML node and JSON value allowances are resource policies."
-    },
-    "`The ${String(cause.failure.limit.maximum)}-value allowance for a parsed extension/package.json`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "VSIX manifest XML node and JSON value allowances are resource policies."
-    }
-  },
   "src/artifacts/LuaBytecodeArtifactReader.ts": {
     "\"The Lua bytecode chunk byte ceiling\"": {
       "class": "format",
@@ -769,6 +702,12 @@
     "\"The PEF loader section read allowance\"": {
       "class": "representation",
       "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
+    }
+  },
+  "src/evm/SoliditySourceMapProvider.ts": {
+    "\"The single-string JSON limit\"": {
+      "class": "representation",
+      "reason": "JSON.parse needs the complete compiler output as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   }
 }
