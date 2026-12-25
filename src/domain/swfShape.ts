@@ -109,7 +109,7 @@ export class ShapeReader {
 
   count() {
     const first = this.bits(8);
-    return first === 255 && this.code !== 2 ? this.short() : first;
+    return first === 255 ? this.short() : first;
   }
 
   finish(end = this.source.bytes.length) {
