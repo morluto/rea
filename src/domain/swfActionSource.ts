@@ -104,6 +104,13 @@ const member = (
   bindings: ActionBindings,
   offset: number,
 ) => {
+  const access = `(${receiver.text})[${key.text}]`;
+  if (
+    receiver.operand === "constant" ||
+    receiver.literal !== undefined ||
+    typeof receiver.operand === "number"
+  )
+    return access;
   const name = bindings.caseInsensitive
     ? key.literal?.toLowerCase()
     : key.literal;
@@ -124,7 +131,7 @@ const member = (
       script.references.add(register);
     }
   }
-  return `(${receiver.text})[${key.text}]`;
+  return access;
 };
 
 const pushOperand = (
