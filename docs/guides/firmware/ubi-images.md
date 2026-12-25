@@ -28,7 +28,9 @@ retains the complete Evidence. Use `inspect_analysis_view` and its
 
 The physical eraseblock (PEB) size is the distance from offset 0 to the next
 EC header with the same `vid_hdr_offset`, `data_offset` and a compatible
-`image_seq`, searched on a 512-byte grid up to 16 MiB. As in Linux UBI, an
+`image_seq`, searched on a 512-byte grid up to
+`artifact_limits.ubi_image.eraseblock_bytes` (default 16 MiB, range 1 byte to
+64 MiB). As in Linux UBI, an
 `image_seq` of 0 is unspecified; every nonzero `image_seq` must agree. The
 file size must be a whole number of PEBs, and every later EC header must
 declare the same layout. Either inconsistency refuses the image. A valid EC
@@ -190,7 +192,12 @@ out to be LEB data), the whole image once in 64 KiB chunks for EC
 headers where a smaller PEB would begin (when a smaller size is possible), the
 first `vid_hdr_offset + 64` bytes at each smaller-grid header position until
 one is written, the data of wear-leveling copies that compete
-with another copy, then the two volume table copies. It admits at most 262,144 PEBs and 128 volumes. Volume bytes are
+with another copy, then the two volume table copies. It admits at most
+`artifact_limits.ubi_image.eraseblock_count` PEBs (default 262,144, range 1 to
+1,048,576) and 128 volumes. Exceeding either `artifact_limits.ubi_image`
+allowance refuses the image with `details.reader_limit` naming that parameter;
+within its maximum (`can_increase: true`), raise it on the next call to retry
+without restarting REA. Volume bytes are
 streamed from their LEB ranges when a member is opened, not buffered during
 inventory.
 

@@ -106,7 +106,6 @@ it.each([
   ],
   [[0xd1, ...table(8, 8), 0x26, 0x48, 0x02, 0x47], "unsupported"],
   [[0xd1, ...table(8, 8), 0x27, 0x12, ...signed(1), 0x02, 0x47], "unsupported"],
-  [[0xd1, ...table(8, 8), 0xd1, ...table(8, 8), 0x47], "unsupported"],
   [[0xd1, ...table(8, 8), 0xd0, 0x30, 0x47], "unsupported"],
   [[0xd0, 0xd1, ...table(8, 8), 0x47], "unsupported"],
   [[0x5d, 1, ...table(8, 8), 0x47], "unsupported"],
@@ -243,6 +242,52 @@ const cases = (first: number[], second = [0x26, 0x48]) => [
   ...second,
   0x47,
 ];
+
+it("finishes the outer arm when every path in the inner switch exits", () => {
+  const inner = [0xd1, ...table(8, 10), 0x26, 0x48, 0xd1, 0x03];
+  expect(infer(cases(inner, [0x27, 0x48]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    switch (arg1) {",
+      "      default:",
+      "        return true;",
+      "      case 0:",
+      "        throw arg1;",
+      "    }",
+      "  case 0:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("retains two sets of shared labels at the end of the method", () => {
+  expect(infer([0xd1, ...table(8, 8), 0xd1, ...table(8, 8), 0x47])).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  case 0:\n  default:\n    switch (arg1) {\n      case 0:\n      default:\n        return;\n    }\n}",
+  });
+});
+
+it("refuses an inner table that reaches another outer label", () => {
+  expect(infer(cases([0xd1, ...table(8, 10), 0x26, 0x48]))).toEqual({
+    status: "unsupported",
+    offset: 10,
+  });
+});
+
+it("limits switch nesting independently of the number of cases", () => {
+  const layer = [0xd0, ...table(8, 8)];
+  const nested = (n: number) =>
+    direct([...Array<number[]>(n).fill(layer).flat(), 0x47], 1_000_000);
+  expect(nested(32).status).toBe("inferred");
+  expect(nested(33)).toEqual({
+    status: "limited",
+    offset: 32 * layer.length + 1,
+  });
+});
 
 it("closes a condition before a switch break", () => {
   const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];

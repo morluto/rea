@@ -98,14 +98,9 @@ export class Avm2Branches {
 
   startSwitch(input: AbcCursor) {
     const loop = this.#loop;
-    if (
-      this.#switch ||
-      this.#arms.length ||
-      this.#guardJoin ||
-      loop?.body !== undefined
-    )
+    if (this.#arms.length || this.#guardJoin || loop?.body !== undefined)
       throw new ScriptStop("unsupported", this.source.offset);
-    this.#switch = new Avm2Switch(this.source, input, loop?.test);
+    this.#switch = new Avm2Switch(this.source, input, loop?.test, this.#switch);
   }
 
   #requireEmpty() {
@@ -241,9 +236,13 @@ export class Avm2Branches {
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
         this.#guardJoin = undefined;
       }
-      const result = this.#switch.afterReturn(input);
-      if (result === "resume") this.#switch = undefined;
-      return result === true;
+      while (this.#switch) {
+        const result = this.#switch.afterReturn(input);
+        if (!result) return false;
+        this.#switch = this.#switch.parent;
+        if (result === "resume") return false;
+      }
+      return true;
     }
     const arm = this.#arms.at(-1);
     const loop = this.#switch ? undefined : this.#loop;

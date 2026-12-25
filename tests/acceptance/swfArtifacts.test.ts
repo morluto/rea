@@ -355,6 +355,43 @@ cliTest(
 );
 
 cliTest(
+  "decodes a complete AMF packet and leaves adjacent application bytes alone",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-amf-");
+    const valid = Buffer.from(
+      "00000000000100044c69737400022f31000000020101",
+      "hex",
+    );
+    const path = join(root, "sample.swf");
+    const packet = valid.subarray(0, valid.length - 1);
+    await writeFile(path, movie([binary(4, valid), binary(5, packet)], "CWS"));
+    const response = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
+    const inventory = readInventory(response.json);
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    await call("open_binary", { path });
+    const result = await call("inspect_artifact", {});
+    expect(readInventory(result.structuredContent)).toEqual(inventory);
+    expect(inventory.occurrences[1]?.format_metadata).toMatchObject({
+      amf: {
+        version: 0,
+        messages: [
+          {
+            target_uri: "List",
+            response_uri: "/1",
+            values: [{ kind: "boolean", value: true }],
+          },
+        ],
+      },
+    });
+    expect(inventory.occurrences[2]?.format_metadata).not.toHaveProperty("amf");
+  },
+);
+
+cliTest(
   "extracts the declared MP3 bytes without the signed SWF seek count",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-audio-");

@@ -290,7 +290,9 @@ only changes the variable when the bytecode writes the result back.
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
 selector. The default and all cases must reach the same exit. Several labels
-can share one body. The listing leaves fallthrough between bodies unsupported.
+can share one body. When an arm jumps just past the next case’s selector
+pop, it falls through to that case without a `break`. A jump to the pop
+itself would discard the selector twice and stays unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
@@ -819,7 +821,9 @@ return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Nested switches remain unsupported.
+cases returns `limited`. An arm may end in another switch if every path
+through the inner table returns or throws. Labels must stay inside the
+enclosing arm. More than 32 nested switches returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
@@ -854,6 +858,22 @@ Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
+
+When the entire payload is an [AMF0 packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+with at least one message, `format_metadata.amf` lists its headers and messages.
+Each body has its own `values` array in wire order. A child points to its
+parent by zero-based index and has a property name or array position in
+`key`. A reference points to another entry in the same array. This keeps
+repeated keys and cycles intact. A typed object carries its class name and
+a date carries milliseconds since the Unix epoch. Negative zero and
+non-finite numbers use strings.
+
+REA only reads packet data. It never visits a target URI or interprets XML.
+A packet can contain up to 4,096 values with up to 32 levels below the
+root. Packets and their combined JSON previews must fit a separate
+`symbol_bytes` allowance for the movie. If a packet is unsupported,
+incomplete or too large, the occurrence still contains the original bytes
+and omits `amf`.
 
 The `.swf` suffix requires all three signature bytes. A two-byte prefix
 can still identify a truncated SWF when inspected separately. For example,
