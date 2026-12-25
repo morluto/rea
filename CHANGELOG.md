@@ -862,6 +862,8 @@
 
 - Preserve translation markers and message scripts when an HTML page omits the opening head tag. [#21493](https://github.com/morluto/rea/pull/21493). Thanks @XiaoBinGan.
 
+- Use the declared ROM size for Mega Drive checksum checks, including ROMs mapped at nonzero addresses.
+
 - Report an NSO or NRO file that ends just before the last byte of its magic as a truncated header. Thanks @Plastic-time.
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
