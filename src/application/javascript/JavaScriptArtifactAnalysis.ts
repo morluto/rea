@@ -37,7 +37,10 @@ import {
   JavaScriptJsonDocuments,
   type JavaScriptJsonDocumentFacts,
 } from "./JavaScriptJsonDocuments.js";
-import { assertJavaScriptAnalysisActive } from "./JavaScriptAnalysisControl.js";
+import {
+  assertJavaScriptAnalysisActive,
+  completeJavaScriptAnalysisSteps,
+} from "./JavaScriptAnalysisControl.js";
 import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactReferences.js";
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type {
@@ -95,9 +98,9 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
 }> => {
   const state = emptyArtifactAnalysis();
   const sourceIndices: number[] = [];
-  const packageTypeFor = createJavaScriptPackageTypeLookup(
-    fileSet,
-    state.jsonDocuments,
+  const packageTypeFor = await completeJavaScriptAnalysisSteps(
+    createJavaScriptPackageTypeLookupSteps(fileSet, state.jsonDocuments),
+    signal,
   );
   let interruption: AnalysisError | null = null;
   const selectedFileCount =
@@ -471,28 +474,29 @@ const addStructuredObservations = (
   if (json.status === "invalid") state.parseFailures += 1;
 };
 
-export const createJavaScriptPackageTypeLookup = (
+export type JavaScriptPackageTypeLookup = (
+  file: JavaScriptArtifactFile,
+) => JavaScriptPackageType;
+
+export function* createJavaScriptPackageTypeLookupSteps(
   fileSet: JavaScriptArtifactFileSet,
   jsonDocuments: JavaScriptJsonDocuments,
-): ((file: JavaScriptArtifactFile) => JavaScriptPackageType) => {
+): Generator<void, JavaScriptPackageTypeLookup, void> {
   const manifests = new Map<string, JavaScriptArtifactFile>();
-  for (const file of [
-    ...fileSet.files,
-    ...(fileSet.module_type_manifests ?? []),
-  ])
-    if (posix.basename(file.path) === "package.json")
-      manifests.set(
-        `${file.container_sha256}:${posix.dirname(file.path)}`,
-        file,
-      );
-  const unavailableManifests = new Set(
-    fileSet.unavailable_relevant_files
-      .filter(({ path }) => posix.basename(path) === "package.json")
-      .map(
-        ({ path, container_sha256 }) =>
-          `${container_sha256}:${posix.dirname(path)}`,
-      ),
-  );
+  for (const files of [fileSet.files, fileSet.module_type_manifests ?? []]) {
+    for (const file of files) {
+      const { path } = file;
+      if (posix.basename(path) === "package.json")
+        manifests.set(`${file.container_sha256}:${posix.dirname(path)}`, file);
+      yield;
+    }
+  }
+  const unavailableManifests = new Set<string>();
+  for (const { path, container_sha256 } of fileSet.unavailable_relevant_files) {
+    if (posix.basename(path) === "package.json")
+      unavailableManifests.add(`${container_sha256}:${posix.dirname(path)}`);
+    yield;
+  }
   return (file) => {
     for (
       let directory = posix.dirname(file.path);
@@ -516,7 +520,7 @@ export const createJavaScriptPackageTypeLookup = (
     }
     return "unknown";
   };
-};
+}
 
 const parsePackage = (
   file: JavaScriptArtifactFile,
