@@ -540,6 +540,92 @@ print -r -- "association=\${+_comps[rea]}"
 );
 
 workspaceCliTest.skipIf(process.platform === "win32")(
+  "uses native Zsh filename completion only when no REA suggestion matches",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("zsh", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Zsh is not installed");
+      throw cause;
+    }
+
+    await Promise.all([
+      workspace.write("sample file.txt", ""),
+      workspace.write("yarrow.txt", ""),
+      workspace.write("inspect-byte-entry.txt", ""),
+      workspace.write("--nonexistent-file.txt", ""),
+      workspace.write(
+        "completion.zsh",
+        `
+rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
+autoload -Uz compinit
+compinit -i -D
+hook=$(rea completions zsh) && eval "$hook" || exit 1
+report_completion() {
+  local -a tokens=( "\${(@Q)\${(z)BUFFER}}" )
+  print -r -- "REA_TAB:\${(j:|:)tokens}:END"
+  BUFFER=''
+  zle accept-line
+}
+zle -N report_completion
+bindkey -e
+bindkey '^X' report_completion
+PS1='rea-test-ready> '
+RPS1=''
+`,
+      ),
+    ]);
+
+    const result = await processes.run(
+      "zsh",
+      [
+        "-f",
+        "-c",
+        `
+zmodload zsh/zpty || exit 1
+zpty rea_session zsh -f || exit 1
+trap 'zpty -d rea_session' EXIT
+zpty -w rea_session 'source ./completion.zsh'
+zpty -r rea_session output '*rea-test-ready> ' || exit 1
+for input in "$@"; do
+  # Tab completes, then Ctrl-X reports the parsed line without running it.
+  zpty -w -n rea_session "$input"$'\\t\\x18'
+  zpty -r rea_session output '*REA_TAB:*:END' || exit 1
+  print -r -- "\${\${output##*REA_TAB:}%:END}"
+done
+`,
+        "zsh",
+        "rea inspect-byte-entropy sam",
+        "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-ent",
+        "rea inspect-byte-entropy --nonexistent",
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          TERM: "xterm",
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trimEnd().split("\n")).toEqual([
+      "rea|inspect-byte-entropy|sample file.txt",
+      "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy",
+      "rea|inspect-byte-entropy|--nonexistent",
+    ]);
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
   "runs generated Bash completion with valid MCP scope and incomplete global values through the public launcher",
   async ({ processes, workspace }) => {
     const result = await processes.run(

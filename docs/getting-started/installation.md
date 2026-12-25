@@ -160,7 +160,10 @@ To test the module from a REA checkout without changing your system, run
 guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
 the saved MCP command with an empty tool search path, inspects an ELF file
 and checks that updates stay with Nix. A second user checks the per-user
-launcher. The first run can download the NixOS system and QEMU. Software
+launcher. A third user runs setup through a temporary symlink, removes
+it and switches between two local packages with `nix profile`. The saved
+commands must still work after the switch and rollback.
+The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
 ### Home Manager
