@@ -626,8 +626,10 @@ the delivery facts describe how to recover the complete result:
   from another session, or cleared by `reset_investigation`) is refused with
   `-32602`. A record whose escaped read is too large for one response on
   the connection (`REA_MCP_MAX_RESPONSE_BYTES`, or REA's single-string
-  limit) gets no link, and a read of it is refused with `-32600` and
-  `data.next`, the cursor. `data.constraint` names the limit it crossed:
+  limit) gets no link, and a read of it is refused with `-32600`.
+  `data.next` names a paging call or bundle export when the session offers
+  that recovery. Bundle export requires a destination path. `data.constraint`
+  names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
   read use the same check.

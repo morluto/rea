@@ -17,6 +17,7 @@ import {
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
 import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
+import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import { parseArtifactInventoryEvidenceSteps } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
@@ -50,7 +51,10 @@ export const createPromptCompletionSource = (
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
-      return session?.listUnresolvedUnknownIds(prefix) ?? [];
+      return (
+        session?.listUnresolvedUnknownIds(prefix, currentMcpRequestSignal()) ??
+        []
+      );
     if (kind === "manifest" || kind === "occurrence")
       return inventoryCandidates(kind, session, prefix);
     const prefixIsAscii = isAscii(prefix);
@@ -240,24 +244,49 @@ interface InventoryCompletionIds {
   readonly occurrences: readonly string[];
 }
 
-const completedInventoryIds = new WeakMap<
+type InventoryIndex = InventoryCompletionIds | false;
+const completedInventoryIds = new WeakMap<Evidence, InventoryIndex>();
+const pendingInventoryIds = new WeakMap<
   Evidence,
-  InventoryCompletionIds | false
+  SharedStartupAttempt<InventoryIndex>
 >();
 
 const readInventoryIds = async (
   evidence: Evidence,
   signal: AbortSignal | undefined,
-): Promise<InventoryCompletionIds | false> => {
+): Promise<InventoryIndex> => {
   if (isAborted(signal)) return false;
   const cached = completedInventoryIds.get(evidence);
   if (cached !== undefined) return cached;
-  const immutable = isImmutableJsonSnapshot(evidence);
+  if (!isImmutableJsonSnapshot(evidence)) return collectInventoryIds(evidence);
+  let pending = pendingInventoryIds.get(evidence);
+  if (pending === undefined || pending.signal.aborted) {
+    pending = new SharedStartupAttempt((shared) =>
+      collectInventoryIds(evidence, shared),
+    );
+    pendingInventoryIds.set(evidence, pending);
+  }
+  try {
+    const result = await pending.wait(signal);
+    if (result.status !== "completed") return false;
+    if (pendingInventoryIds.get(evidence) === pending)
+      completedInventoryIds.set(evidence, result.value);
+    return result.value;
+  } finally {
+    if (pending.settled && pendingInventoryIds.get(evidence) === pending)
+      pendingInventoryIds.delete(evidence);
+  }
+};
+
+const collectInventoryIds = async (
+  evidence: Evidence,
+  signal?: AbortSignal,
+): Promise<InventoryIndex> => {
   const steps = parseArtifactInventoryEvidenceSteps(evidence);
   try {
     let step = steps.next();
     while (!step.done) {
-      if (immutable && signal !== undefined) {
+      if (signal !== undefined) {
         await yieldToEventLoop();
         if (isAborted(signal)) return false;
       }
@@ -269,7 +298,6 @@ const readInventoryIds = async (
     for (const { occurrence_id } of inventory.occurrences) {
       occurrences.push(occurrence_id);
       if (
-        immutable &&
         signal !== undefined &&
         occurrences.length % COMPLETION_SCAN_BATCH_SIZE === 0
       ) {
@@ -277,13 +305,9 @@ const readInventoryIds = async (
         if (isAborted(signal)) return false;
       }
     }
-    const ids = { manifest: inventory.manifest.manifest_id, occurrences };
-    if (immutable) completedInventoryIds.set(evidence, ids);
-    return ids;
+    return { manifest: inventory.manifest.manifest_id, occurrences };
   } catch (cause: unknown) {
     if (!(cause instanceof EvidenceIntegrityError)) throw cause;
-    if (immutable && !isAborted(signal))
-      completedInventoryIds.set(evidence, false);
     return false;
   } finally {
     steps.return(undefined as never);
