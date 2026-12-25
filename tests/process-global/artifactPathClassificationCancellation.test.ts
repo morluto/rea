@@ -7,6 +7,7 @@ import * as artifactSession from "../../src/composition/artifactSession.js";
 import { parseConfig } from "../../src/config/parseConfig.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { createServer } from "../../src/server/createServer.js";
+import type { RequestTrackingMcpServer } from "../../src/server/RequestTrackingMcpServer.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../fixtures/zipNames.js";
 import { phaseGate, settledCause } from "../support/lifecycleHarness.js";
@@ -52,10 +53,14 @@ const holdClassification = async (path: string) => {
   return {
     controller,
     gate,
-    finish: async (pending: Promise<unknown>) => {
+    finish: async (
+      pending: Promise<unknown>,
+      server?: RequestTrackingMcpServer,
+    ) => {
       controller.abort();
       gate.release();
       await settledCause(pending);
+      await server?.drainRequests();
       classification.mockRestore();
     },
   };
@@ -75,9 +80,9 @@ it.for(["zip", "directory"] as const)(
 
     const session = await artifactSession.createArtifactBinarySession({});
     ownArtifactSession(session, onTestFinished);
-    const client = await mcp.connect(
-      createServer({ kind: "session", session }),
-    );
+    const server = createServer({ kind: "session", session });
+    server.enableRequestTracking();
+    const client = await mcp.connect(server);
     const before = session.recordsForAnalysis().length;
     const { controller, gate, finish } = await holdClassification(path);
     const createPathInspection = artifactSession.createArtifactPathInspection;
@@ -109,16 +114,13 @@ it.for(["zip", "directory"] as const)(
         () => "completed",
         () => "cancelled",
       );
-    const waiting = new Promise<never>(() => undefined);
-    const handled = observed.settled(waiting, request.name);
-    const finished = Promise.allSettled([outcome, handled]);
     try {
       await gate.reached(outcome, "selected artifact path classification");
       controller.abort();
-      await observed.cancelled(waiting, request.name);
+      await observed.cancelled(server.drainRequests(), request.name);
       gate.release();
+      await observed.settled(server.drainRequests(), request.name);
       await expect(outcome).resolves.toBe("cancelled");
-      await handled;
       expect(beginInspection).not.toHaveBeenCalled();
       expect(observed.replies).toEqual([]);
       expect(session.recordsForAnalysis()).toHaveLength(before);
@@ -131,7 +133,7 @@ it.for(["zip", "directory"] as const)(
       expect(retried.subject.root_format).toBe(format);
       expect(beginInspection).toHaveBeenCalledExactlyOnceWith(format);
     } finally {
-      await finish(finished);
+      await finish(outcome, server);
       observed.restore();
       factory.mockRestore();
       await mcp.close();
