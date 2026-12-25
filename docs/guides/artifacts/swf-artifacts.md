@@ -837,8 +837,11 @@ return. A type or register number inside an initializer cannot introduce
 a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
 before `try` and `local4 = caught3;` inside `catch` name the same register.
-The reader accepts signed bytes, booleans, `NaN` and null initializers
-with a matching conversion. A local can also start with a public property
+The reader accepts signed bytes and shorts, booleans, `NaN` and null
+initializers with a matching conversion. For example, Apache Royale can
+encode `-32768` as a five-byte `pushshort` operand. REA reads both that
+sign-extended form and the shorter encoding in expressions, closures and
+catch initializers. A local can also start with a public property
 read followed by a coercion, or an integer calculation on a known register
 and a signed byte. The calculation must use `add_i`, `subtract_i` or
 `multiply_i` followed by conversion to `int`. The listing keeps these
