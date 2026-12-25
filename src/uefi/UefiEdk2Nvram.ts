@@ -340,12 +340,6 @@ const collectStoreAt = (
   const image = reader.bytes;
   checkpoint();
   if (walk.stop) return;
-  if (offset + VARIABLE_STORE_HEADER_BYTES > image.length) {
-    noteOmission(
-      `EDK2 ${authenticated ? "gEfiAuthenticatedVariableGuid" : "gEfiVariableGuid"} signature at 0x${offset.toString(16)} is truncated: ${String(image.length - offset)} of ${String(VARIABLE_STORE_HEADER_BYTES)} variable-store header bytes are present.`,
-    );
-    return;
-  }
   if (!records.tryCharge(1)) {
     noteOmission(
       `Structural record limit ${UEFI_FIRMWARE_LIMITS.scanRecords} reached at EDK2 store candidate 0x${offset.toString(16)}.`,
@@ -360,6 +354,12 @@ const collectStoreAt = (
     })
   )
     return;
+  if (offset + VARIABLE_STORE_HEADER_BYTES > image.length) {
+    noteOmission(
+      `EDK2 ${authenticated ? "gEfiAuthenticatedVariableGuid" : "gEfiVariableGuid"} signature at 0x${offset.toString(16)} is truncated: ${String(image.length - offset)} of ${String(VARIABLE_STORE_HEADER_BYTES)} variable-store header bytes are present.`,
+    );
+    return;
+  }
   const storeFormat = reader.u8(offset + STORE_HEADER_FIELD.format);
   const storeState = reader.u8(offset + STORE_HEADER_FIELD.state);
   const declaredSize = reader.u32(offset + STORE_HEADER_FIELD.size);

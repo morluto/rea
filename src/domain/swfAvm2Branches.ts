@@ -101,6 +101,19 @@ export class Avm2Branches {
     return this.#switch !== undefined || this.#arms.length !== 0;
   }
 
+  get loopBodyEnd() {
+    const loop = this.#loop;
+    if (
+      loop &&
+      loop.body === undefined &&
+      !this.#switch &&
+      !this.#guardJoin &&
+      this.#arms.length === loop.depth
+    )
+      return loop.test;
+    return undefined;
+  }
+
   get singleGuardEnd() {
     if (this.#loop || this.#switch || this.#arms.length !== 1) return undefined;
     const arm = this.#arms[0]!;
