@@ -1,3 +1,8 @@
+import { appendToMapList } from "../appendToMapList.js";
+import {
+  isJavaScriptModuleUnit,
+  isJavaScriptSourceModule,
+} from "./javascriptModuleUnits.js";
 import { posix, win32 } from "node:path";
 
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
@@ -16,6 +21,12 @@ export interface StaticRuntimeCandidate {
   readonly node: ApplicationNode;
   readonly category: "renderer" | "javascript" | "worker" | "service-worker";
   readonly paths: readonly string[];
+  readonly nativeDeclarationPaths: Readonly<
+    Record<
+      "posix" | "windows",
+      readonly { readonly path: string; readonly sourcePath: string | null }[]
+    >
+  >;
   readonly digests: readonly {
     readonly sha256: string;
     readonly basis: "content-sha256" | "module-source-sha256";
@@ -24,19 +35,23 @@ export interface StaticRuntimeCandidate {
 
 export interface MappedRuntimePath {
   readonly path: string;
+  readonly fileStyle: "posix" | "windows" | null;
+  readonly nativeRelativePath: string | null;
+  readonly artifactPrefix: string;
   readonly basis:
     | "artifact-path"
     | "operator-file-mapping"
     | "operator-url-mapping";
 }
 
-/** Precomputed mapping scope and graph paths for static load-state decisions. */
 export interface StaticRuntimeScope {
   readonly artifactPrefixes: readonly string[];
+  readonly untranslatedArtifactPrefixes: readonly string[];
   readonly pathsByNodeId: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Index statically reconstructed entities that can receive runtime matches. */
+export type StaticRuntimeScopeMembership = "outside" | "within" | "uncertain";
+
 export const collectStaticRuntimeCandidates = (
   layers: readonly ParsedStaticLayer[],
 ): StaticRuntimeCandidate[] =>
@@ -48,28 +63,37 @@ export const collectStaticRuntimeCandidates = (
         compareUnicodeCodePoints(left.node.node_id, right.node.node_id),
     );
 
-/** Translate one already-authorized runtime location into artifact paths. */
 export const mappedRuntimePaths = (
   layer: ParsedStaticLayer,
   entity: RuntimeReconciliationEntity,
 ): MappedRuntimePath[] => {
   const paths: MappedRuntimePath[] = [];
+  const fileStyle =
+    entity.location.kind === "file"
+      ? absolutePathStyle(entity.location.value)
+      : null;
   if (entity.location.kind === "file" && layer.result.format === "directory") {
     const path = pathBelowRoot(layer.result.input_path, entity.location.value);
-    if (path !== null) paths.push({ path, basis: "artifact-path" });
+    if (path !== null)
+      paths.push({
+        path,
+        fileStyle,
+        nativeRelativePath: path,
+        artifactPrefix: "",
+        basis: "artifact-path",
+      });
   }
   for (const mapping of layer.runtimeMappings) {
-    const suffix =
-      mapping.kind === "file-root" && entity.location.kind === "file"
-        ? pathBelowRoot(mapping.root, entity.location.value)
-        : mapping.kind === "url-prefix" && entity.location.kind === "url"
-          ? pathBelowUrlPrefix(mapping.prefix, entity.location.value)
-          : null;
-    if (suffix === null) continue;
+    const translation = translateRuntimeLocation(mapping, entity.location);
+    if (translation.kind !== "translated") continue;
+    const suffix = translation.suffix;
     const path = safeArtifactPath(mapping.artifact_prefix, suffix);
     if (path === null) continue;
     paths.push({
       path,
+      fileStyle,
+      nativeRelativePath: mapping.kind === "file-root" ? suffix : null,
+      artifactPrefix: normalizeArtifactPrefix(mapping.artifact_prefix),
       basis:
         mapping.kind === "file-root"
           ? "operator-file-mapping"
@@ -79,23 +103,26 @@ export const mappedRuntimePaths = (
   return uniqueMappedPaths(paths);
 };
 
-/** Precompute the artifact prefixes exercised by a bounded runtime set. */
 export const createStaticRuntimeScope = (
   layer: ParsedStaticLayer,
   entities: readonly RuntimeReconciliationEntity[],
 ): StaticRuntimeScope => ({
-  artifactPrefixes: activeArtifactPrefixes(layer, entities),
+  ...exercisedArtifactPrefixes(layer, entities),
   pathsByNodeId: indexStaticPaths(layer.graph),
 });
 
-/** Whether one static node falls under a mapping exercised by this runtime set. */
-export const staticNodeWithinRuntimeScope = (
+export const staticNodeRuntimeScope = (
   node: ApplicationNode,
   scope: StaticRuntimeScope,
-): boolean =>
-  (scope.pathsByNodeId.get(node.node_id) ?? []).some((path) =>
-    scope.artifactPrefixes.some((prefix) => pathWithinPrefix(path, prefix)),
-  );
+): StaticRuntimeScopeMembership => {
+  const paths = scope.pathsByNodeId.get(node.node_id) ?? [];
+  const beneath = (prefixes: readonly string[]): boolean =>
+    paths.some((path) =>
+      prefixes.some((prefix) => pathWithinPrefix(path, prefix)),
+    );
+  if (beneath(scope.untranslatedArtifactPrefixes)) return "uncertain";
+  return beneath(scope.artifactPrefixes) ? "within" : "outside";
+};
 
 const candidatesForLayer = (
   layer: ParsedStaticLayer,
@@ -111,6 +138,7 @@ const candidatesForLayer = (
         node,
         category,
         paths: pathsByNodeId.get(node.node_id) ?? [],
+        nativeDeclarationPaths: nativeDeclarationPaths(node),
         digests: candidateDigests(node),
       },
     ];
@@ -122,19 +150,15 @@ const candidateCategory = (
 ): StaticRuntimeCandidate["category"] | null => {
   if (node.kind === "electron-renderer") return "renderer";
   if (
-    node.kind === "javascript-asset" ||
-    (node.kind === "javascript-module" && !isStaticSourceModule(node))
+    isJavaScriptModuleUnit(node) &&
+    (node.kind === "javascript-asset" ||
+      (node.kind === "javascript-module" && !isJavaScriptSourceModule(node)))
   )
     return "javascript";
   if (node.kind === "worker") return "worker";
   if (node.kind === "service-worker") return "service-worker";
   return null;
 };
-
-const isStaticSourceModule = (node: ApplicationNode): boolean =>
-  node.observations.some(
-    ({ properties }) => properties.semantic_role === "source-module",
-  );
 
 const indexStaticPaths = (
   graph: JavaScriptApplicationGraph,
@@ -147,17 +171,16 @@ const indexStaticPaths = (
     if (edge.relation !== "maps_to") continue;
     const target = nodes.get(edge.target_node_id);
     if (target === undefined) continue;
-    const related = relatedBySource.get(edge.source_node_id);
-    if (related === undefined)
-      relatedBySource.set(edge.source_node_id, [target]);
-    else related.push(target);
+    appendToMapList(relatedBySource, edge.source_node_id, target);
   }
   return new Map(
     graph.nodes.map((node) => [
       node.node_id,
       uniqueSorted([
         ...nodePaths(node),
-        ...(relatedBySource.get(node.node_id) ?? []).flatMap(nodePaths),
+        ...(usesApplicationFileDeclaration(node)
+          ? []
+          : (relatedBySource.get(node.node_id) ?? []).flatMap(nodePaths)),
       ]),
     ]),
   );
@@ -168,9 +191,25 @@ const nodePaths = (node: ApplicationNode): string[] => {
   if (node.identity.strategy === "canonical-path")
     paths.push(node.identity.path);
   for (const observation of node.observations) {
-    for (const property of ["path", "resolved_path", "declared_path"])
-      if (typeof observation.properties[property] === "string")
-        paths.push(observation.properties[property]);
+    const rawApplicationFile =
+      node.kind === "electron-renderer" &&
+      isRawApplicationFileObservation(observation);
+    if (typeof observation.properties.path === "string")
+      paths.push(observation.properties.path);
+    const applicationPath = ownedApplicationPath(observation);
+    if (applicationPath !== undefined) paths.push(applicationPath);
+    const workerPath = anchoredWorkerPath(node, observation);
+    if (workerPath !== undefined) paths.push(workerPath);
+    if (rawApplicationFile) continue;
+    if (typeof observation.properties.resolved_path === "string")
+      paths.push(observation.properties.resolved_path);
+    const declaration = observation.properties.declared_path;
+    if (
+      !hasOwnedArtifactPath(node) &&
+      typeof declaration === "string" &&
+      !declaration.includes("\\")
+    )
+      paths.push(declaration);
     if (
       observation.evidence.location.available &&
       observation.evidence.location.value.kind === "artifact-path"
@@ -182,6 +221,122 @@ const nodePaths = (node: ApplicationNode): string[] => {
     .filter(
       (path): path is string => path !== null && path !== "artifact-root",
     );
+};
+
+const hasOwnedArtifactPath = (node: ApplicationNode): boolean =>
+  node.identity.strategy === "canonical-path" ||
+  node.observations.some(
+    ({ properties }) => typeof properties.path === "string",
+  ) ||
+  node.observations.some(
+    (observation) =>
+      ownedApplicationPath(observation) !== undefined ||
+      (!isRawApplicationFileObservation(observation) &&
+        typeof observation.properties.resolved_path === "string"),
+  );
+
+const ownedApplicationPath = (
+  observation: ApplicationNode["observations"][number],
+): string | undefined => {
+  const properties = observation.properties;
+  if (properties.runtime_path_base !== "application-root") return undefined;
+  if (
+    properties.resolution_status === "resolved" &&
+    typeof properties.resolved_path === "string"
+  )
+    return properties.resolved_path;
+  if (
+    properties.runtime_path_base_proven === true &&
+    (properties.resolution_status === "not-found" ||
+      properties.resolution_status === "unavailable") &&
+    typeof properties.candidate_path === "string"
+  )
+    return properties.candidate_path;
+  return undefined;
+};
+
+const anchoredWorkerPath = (
+  node: ApplicationNode,
+  observation: ApplicationNode["observations"][number],
+): string | undefined => {
+  const properties = observation.properties;
+  return node.kind === "worker" &&
+    properties.path_base === "source-directory" &&
+    (properties.resolution_status === "not-found" ||
+      properties.resolution_status === "unavailable") &&
+    typeof properties.candidate_path === "string"
+    ? properties.candidate_path
+    : undefined;
+};
+
+const isRawApplicationFileObservation = (
+  observation: ApplicationNode["observations"][number],
+): boolean =>
+  observation.properties.runtime_path_base === "application-root"
+    ? ownedApplicationPath(observation) === undefined
+    : observation.properties.resolution_context === "filesystem-expression" &&
+      typeof observation.properties.mechanism === "string" &&
+      observation.properties.mechanism.startsWith("call:") &&
+      observation.properties.mechanism.endsWith("loadFile");
+
+const usesApplicationFileDeclaration = (node: ApplicationNode): boolean =>
+  node.kind === "electron-renderer" &&
+  !hasOwnedArtifactPath(node) &&
+  node.observations.some(isRawApplicationFileObservation);
+
+const nativeDeclarationPaths = (
+  node: ApplicationNode,
+): StaticRuntimeCandidate["nativeDeclarationPaths"] => {
+  if (hasOwnedArtifactPath(node)) return { posix: [], windows: [] };
+  const declarations = node.observations.flatMap((observation) => {
+    const { properties } = observation;
+    return properties.resolution_context === "filesystem-expression" &&
+      typeof properties.declared_path === "string" &&
+      (isRawApplicationFileObservation(observation) ||
+        properties.declared_path.includes("\\"))
+      ? [
+          {
+            path: properties.declared_path,
+            sourcePath: nativeDeclarationSource(observation),
+          },
+        ]
+      : [];
+  });
+  const normalized = (windows: boolean) => {
+    const values = new Map<string, (typeof declarations)[number]>();
+    for (const { path, sourcePath } of declarations) {
+      if (windows && (win32.isAbsolute(path) || /^[a-z]:/iu.test(path)))
+        continue;
+      const normalizedPath = relativeLogicalPath(
+        windows ? path.replaceAll("\\", "/") : path,
+      );
+      if (normalizedPath === null) continue;
+      const value = { path: normalizedPath, sourcePath };
+      values.set(JSON.stringify(value), value);
+    }
+    return [...values.values()].sort(
+      (left, right) =>
+        compareUnicodeCodePoints(left.path, right.path) ||
+        compareUnicodeCodePoints(left.sourcePath ?? "", right.sourcePath ?? ""),
+    );
+  };
+  return { posix: normalized(false), windows: normalized(true) };
+};
+
+const nativeDeclarationSource = (
+  observation: ApplicationNode["observations"][number],
+): string | null => {
+  const location = observation.evidence.location;
+  if (!location.available) return null;
+  const source =
+    location.value.kind === "source-range"
+      ? location.value.source
+      : location.value.kind === "artifact-path"
+        ? location.value.path
+        : null;
+  return source === null || source === "artifact-root"
+    ? null
+    : relativeLogicalPath(source);
 };
 
 const candidateDigests = (
@@ -210,14 +365,14 @@ const candidateDigests = (
 };
 
 const pathBelowRoot = (root: string, value: string): string | null => {
-  const rootStyle = absoluteFilePathStyle(root);
-  if (rootStyle === null || rootStyle !== absoluteFilePathStyle(value))
-    return null;
+  const rootStyle = absolutePathStyle(root);
+  if (rootStyle === null || rootStyle !== absolutePathStyle(value)) return null;
   const remainder =
     rootStyle === "windows"
       ? win32.relative(root, value)
       : posix.relative(root, value);
-  const portableRemainder = remainder.replaceAll("\\", "/");
+  const portableRemainder =
+    rootStyle === "windows" ? remainder.replaceAll("\\", "/") : remainder;
   if (
     remainder === "" ||
     (rootStyle === "windows" && win32.isAbsolute(remainder)) ||
@@ -228,7 +383,7 @@ const pathBelowRoot = (root: string, value: string): string | null => {
   return relativeLogicalPath(portableRemainder);
 };
 
-const absoluteFilePathStyle = (path: string): "posix" | "windows" | null => {
+export const absolutePathStyle = (path: string): "posix" | "windows" | null => {
   if (
     /^[a-z]:[\\/]/iu.test(path) ||
     /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/u.test(path)
@@ -237,38 +392,75 @@ const absoluteFilePathStyle = (path: string): "posix" | "windows" | null => {
   return path.startsWith("/") ? "posix" : null;
 };
 
-const pathBelowUrlPrefix = (prefix: string, value: string): string | null => {
-  let base: URL;
-  let candidate: URL;
-  try {
-    base = new URL(prefix);
-    candidate = new URL(value);
-  } catch (cause: unknown) {
-    // Invalid input is represented by the null return.
-    void cause;
-    return null;
-  }
+type RuntimeLocationTranslation =
+  | { readonly kind: "outside" }
+  | { readonly kind: "untranslatable" }
+  | { readonly kind: "translated"; readonly suffix: string };
+
+const OUTSIDE_MAPPING: RuntimeLocationTranslation = { kind: "outside" };
+
+const translateRuntimeLocation = (
+  mapping: ParsedStaticLayer["runtimeMappings"][number],
+  location: RuntimeReconciliationEntity["location"],
+): RuntimeLocationTranslation => {
+  if (mapping.kind === "url-prefix")
+    return location.kind === "url"
+      ? pathBelowUrlPrefix(mapping.prefix, location.value)
+      : OUTSIDE_MAPPING;
+  const suffix =
+    location.kind === "file"
+      ? pathBelowRoot(mapping.root, location.value)
+      : null;
+  return suffix === null ? OUTSIDE_MAPPING : { kind: "translated", suffix };
+};
+
+const pathBelowUrlPrefix = (
+  prefix: string,
+  value: string,
+): RuntimeLocationTranslation => {
+  const base = URL.parse(prefix);
+  const candidate = URL.parse(value);
   if (
+    base === null ||
+    candidate === null ||
     base.origin !== candidate.origin ||
     !candidate.pathname.startsWith(base.pathname)
   )
-    return null;
-  try {
-    return relativeLogicalPath(
-      decodeURIComponent(candidate.pathname.slice(base.pathname.length)),
-    );
-  } catch (cause: unknown) {
-    // Undecodable path segments are represented by the null return.
-    void cause;
-    return null;
-  }
+    return OUTSIDE_MAPPING;
+  const encoded = candidate.pathname.slice(base.pathname.length);
+  if (encoded === "") return OUTSIDE_MAPPING;
+  const decoded = decodeUrlPathSegments(encoded);
+  const suffix = decoded === null ? null : relativeLogicalPath(decoded);
+  return suffix === null
+    ? { kind: "untranslatable" }
+    : { kind: "translated", suffix };
 };
 
-const activeArtifactPrefixes = (
+const decodeUrlPathSegments = (value: string): string | null => {
+  const segments: string[] = [];
+  for (const segment of value.split("/")) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch (cause: unknown) {
+      void cause;
+      return null;
+    }
+    if (decoded.includes("/")) return null;
+    segments.push(decoded);
+  }
+  return segments.join("/");
+};
+
+const exercisedArtifactPrefixes = (
   layer: ParsedStaticLayer,
   entities: readonly RuntimeReconciliationEntity[],
-): string[] => {
+): Pick<
+  StaticRuntimeScope,
+  "artifactPrefixes" | "untranslatedArtifactPrefixes"
+> => {
   const prefixes = new Set<string>();
+  const untranslated = new Set<string>();
   if (
     layer.result.format === "directory" &&
     entities.some(
@@ -278,19 +470,29 @@ const activeArtifactPrefixes = (
     )
   )
     prefixes.add("");
-  for (const mapping of layer.runtimeMappings)
-    if (
-      entities.some(({ location }) =>
-        mapping.kind === "file-root" && location.kind === "file"
-          ? pathBelowRoot(mapping.root, location.value) !== null
-          : mapping.kind === "url-prefix" && location.kind === "url"
-            ? pathBelowUrlPrefix(mapping.prefix, location.value) !== null
-            : false,
+  for (const mapping of layer.runtimeMappings) {
+    const prefix = normalizeArtifactPrefix(mapping.artifact_prefix);
+    for (const entity of entities) {
+      if (prefixes.has(prefix) && untranslated.has(prefix)) break;
+      const translation = translateRuntimeLocation(mapping, entity.location);
+      if (translation.kind === "translated") prefixes.add(prefix);
+      else if (
+        translation.kind === "untranslatable" &&
+        (entity.kind === "script" || entity.kind === "worker")
       )
-    )
-      prefixes.add(mapping.artifact_prefix);
-  return [...prefixes].sort(compareUnicodeCodePoints);
+        untranslated.add(prefix);
+    }
+  }
+  return {
+    artifactPrefixes: [...prefixes].sort(compareUnicodeCodePoints),
+    untranslatedArtifactPrefixes: [...untranslated].sort(
+      compareUnicodeCodePoints,
+    ),
+  };
 };
+
+const normalizeArtifactPrefix = (prefix: string): string =>
+  prefix === "" ? "" : normalizeJoinedLogicalPath(prefix);
 
 const pathWithinPrefix = (path: string, prefix: string): boolean =>
   prefix === "" || path === prefix || path.startsWith(`${prefix}/`);
@@ -309,13 +511,27 @@ const relativeLogicalPath = (value: string): string | null => {
 
 const uniqueMappedPaths = (
   values: readonly MappedRuntimePath[],
-): MappedRuntimePath[] =>
-  [
-    ...new Map(
-      values.map((value) => [`${value.basis}:${value.path}`, value]),
-    ).values(),
-  ].sort(
+): MappedRuntimePath[] => {
+  const paths = new Map<string, MappedRuntimePath>();
+  for (const value of values)
+    paths.set(
+      JSON.stringify([
+        value.basis,
+        value.path,
+        value.fileStyle,
+        value.nativeRelativePath,
+        value.artifactPrefix,
+      ]),
+      value,
+    );
+  return [...paths.values()].sort(
     (left, right) =>
       compareUnicodeCodePoints(left.path, right.path) ||
-      compareUnicodeCodePoints(left.basis, right.basis),
+      compareUnicodeCodePoints(left.basis, right.basis) ||
+      compareUnicodeCodePoints(
+        left.nativeRelativePath ?? "",
+        right.nativeRelativePath ?? "",
+      ) ||
+      compareUnicodeCodePoints(left.artifactPrefix, right.artifactPrefix),
   );
+};

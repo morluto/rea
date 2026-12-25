@@ -15,21 +15,24 @@ const outlineEntry = (entry: Entry) => {
     content_state: entry.content_state,
     classifications: entry.classifications,
     limitations: entry.limitations,
+    ...(entry.local_diagnostics === undefined
+      ? {}
+      : { local_diagnostics: entry.local_diagnostics }),
   };
 };
 
-/** Project one committed inventory without rereading or reinterpreting source. */
 export const createHistoricalSourceSummary = (
   graph: HistoricalSourceGraph,
   outlineDepth: number,
 ) => {
   const manifest = createHistoricalSourceManifest(graph);
   const counts = {
-    entries: graph.entries.length,
+    entries: manifest.entry_count,
     files: 0,
     directories: 0,
     symlinks: 0,
-    relationships: graph.relationships.length,
+    unknown: 0,
+    relationships: manifest.relationship_count,
     parse_failures: graph.parse_failures.length,
     exclusions: graph.exclusions.length,
   };
@@ -59,8 +62,8 @@ export const createHistoricalSourceSummary = (
     } else if (entry.kind === "directory") {
       counts.directories += 1;
       treeStates[entry.tree_state] += 1;
-    } else counts.symlinks += 1;
-    // Canonical entries already use Unicode code-point order; filtering preserves it.
+    } else if (entry.kind === "symlink") counts.symlinks += 1;
+    else counts.unknown += 1;
     if (entry.path.split("/").length <= outlineDepth)
       outline.push(outlineEntry(entry));
   }
@@ -78,7 +81,6 @@ export const createHistoricalSourceSummary = (
     file_content_states: contentStates,
     directory_tree_states: treeStates,
     file_sizes: {
-      // Decimal text keeps large totals exact; this covers only known inventoried sizes.
       known_bytes: knownBytes.toString(),
       unknown_file_count: unknownSizeFiles,
     },
@@ -87,7 +89,7 @@ export const createHistoricalSourceSummary = (
     outline: {
       depth: outlineDepth,
       entries: outline,
-      omitted_entry_count: graph.entries.length - outline.length,
+      omitted_entry_count: counts.entries - outline.length,
     },
   };
 };

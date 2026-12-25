@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
-/** Stable browser sections used by coverage and omission accounting. */
 const browserSectionSchema = z.enum([
   "frames",
   "dom",
@@ -29,13 +28,14 @@ const browserSectionSchema = z.enum([
 ]);
 export type BrowserSection = z.infer<typeof browserSectionSchema>;
 
-/** Why an eligible browser observation was not retained. */
 const browserExclusionReasonSchema = z.enum([
   "disallowed_origin",
   "unsupported_url",
   "unattributed_origin",
   "not_approved",
   "out_of_target_scope",
+  "unattributed_target",
+  "unknown_target_relationship",
   "provider_unavailable",
   "invalid_protocol_value",
   "resource_budget_exhausted",
@@ -44,22 +44,22 @@ export type BrowserExclusionReason = z.infer<
   typeof browserExclusionReasonSchema
 >;
 
-const browserExclusionSchema = z.object({
+export const browserExclusionSchema = z.object({
   section: browserSectionSchema,
   reason: browserExclusionReasonSchema,
-  count: z.number().int().min(0).nullable(),
+  count: z.int().min(0).nullable(),
 });
 export type BrowserExclusion = z.infer<typeof browserExclusionSchema>;
 
 const browserDroppedEventsSchema = z.object({
-  scripts: z.number().int().min(0),
-  network_requests: z.number().int().min(0),
-  console_events: z.number().int().min(0),
-  websocket_connections: z.number().int().min(0),
-  websocket_frames: z.number().int().min(0),
-  webmcp_tools: z.number().int().min(0),
-  timeline_events: z.number().int().min(0),
-  total: z.number().int().min(0),
+  scripts: z.int().min(0),
+  network_requests: z.int().min(0),
+  console_events: z.int().min(0),
+  websocket_connections: z.int().min(0),
+  websocket_frames: z.int().min(0),
+  webmcp_tools: z.int().min(0),
+  timeline_events: z.int().min(0),
+  total: z.int().min(0),
 });
 export type BrowserDroppedEvents = z.infer<typeof browserDroppedEventsSchema>;
 export type BrowserDroppedEventKind = Exclude<
@@ -74,7 +74,6 @@ const browserCompletenessConditionSchema = z.enum([
   "truncated",
 ]);
 
-/** Explicit, non-lossy coverage semantics for a bounded browser observation. */
 export const browserCompletenessSchema = z.object({
   status: browserCompletenessConditionSchema,
   conditions: z.array(browserCompletenessConditionSchema).min(1).max(3),
@@ -87,7 +86,6 @@ export const browserCompletenessSchema = z.object({
 });
 export type BrowserCompleteness = z.infer<typeof browserCompletenessSchema>;
 
-/** Build canonical completeness output from one adapter-owned capture ledger. */
 export const classifyBrowserCompleteness = (input: {
   readonly policyFilteredSections: ReadonlySet<BrowserSection>;
   readonly attachLimitedSections: ReadonlySet<BrowserSection>;

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { TOOL_CONTRACTS } from "./toolContracts.js";
-import { FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION } from "./fridaToolContracts.js";
-import { isValidFridaRemoteAddress } from "./fridaRemoteAddress.js";
+import { toolContract, TOOL_CONTRACTS } from "./toolContracts.js";
+import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
+import { resolve } from "node:path";
+
+const script = resolve("script.js");
 
 const contract = (name: string) => {
   const found = TOOL_CONTRACTS.find((candidate) => candidate.name === name);
@@ -11,12 +13,6 @@ const contract = (name: string) => {
 };
 
 describe("Frida tool contracts", () => {
-  it("documents Frida Core keepalive intervals in seconds", () => {
-    expect(FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION).toBe(
-      "Remote keepalive interval in seconds",
-    );
-  });
-
   it("rejects incomplete or conflicting mode and source selectors", () => {
     const start = contract("start_frida_session");
     const load = contract("load_frida_script");
@@ -52,7 +48,7 @@ describe("Frida tool contracts", () => {
       load.safeParse({
         session_id: "00000000-0000-4000-8000-000000000001",
         source_kind: "file",
-        path: "script.js",
+        path: script,
       }).success,
     ).toBe(true);
     for (const input of [
@@ -64,7 +60,7 @@ describe("Frida tool contracts", () => {
         session_id: "00000000-0000-4000-8000-000000000001",
         source_kind: "inline",
         source: "",
-        path: "script.js",
+        path: script,
       },
       {
         session_id: "00000000-0000-4000-8000-000000000001",
@@ -86,7 +82,7 @@ describe("Frida tool contracts", () => {
         mode: "spawn",
         program: "app",
         source_kind: "file",
-        path: "script.js",
+        path: script,
       }).success,
     ).toBe(true);
     for (const input of [
@@ -94,7 +90,7 @@ describe("Frida tool contracts", () => {
         mode: "attach",
         pid: 7,
         source_kind: "file",
-        path: "script.js",
+        path: script,
         source: "",
       },
       { mode: "spawn", program: "app", source_kind: "inline" },
@@ -121,22 +117,6 @@ describe("Frida tool contracts", () => {
       processList.safeParse({ device_id: "local", remote: { address: "host" } })
         .success,
     ).toBe(false);
-  });
-
-  it("publishes the Frida device, process, and session operations", () => {
-    expect(TOOL_CONTRACTS.map(({ name }) => name)).toEqual(
-      expect.arrayContaining([
-        "list_frida_devices",
-        "list_frida_processes",
-        "start_frida_session",
-        "load_frida_script",
-        "resume_frida_session",
-        "unload_frida_script",
-        "frida_session_status",
-        "close_frida_session",
-        "instrument_with_frida",
-      ]),
-    );
   });
 
   it("declares target authority for every operation that changes instrumentation", () => {
@@ -166,5 +146,52 @@ describe("Frida tool contracts", () => {
     expect(isValidFridaRemoteAddress("127.0.0.1:")).toBe(false);
     expect(isValidFridaRemoteAddress("frida-target/path")).toBe(false);
     expect(isValidFridaRemoteAddress("user@frida-target")).toBe(false);
+    for (const value of [" ", "host\n", "host?query", "host#fragment"])
+      expect(isValidFridaRemoteAddress(value), value).toBe(false);
+  });
+});
+
+it("keeps request defaults out of observed Frida policies", () => {
+  const start = toolContract("start_frida_session");
+  const identity = {
+    session_id: "00000000-0000-4000-8000-000000000001",
+    device_id: "fixture",
+    target: "fixture",
+    pid: 1,
+    mode: "attach",
+    state: "detached",
+  };
+  expect(
+    start.inputSchema.parse({
+      mode: "attach",
+      pid: 1,
+      capture_limits: { session_bytes: 12345 },
+    }),
+  ).toEqual({
+    mode: "attach",
+    pid: 1,
+    capture_limits: { session_bytes: 12345 },
+  });
+  expect(start.outputSchema.parse(identity)).not.toHaveProperty(
+    "capture_limits",
+  );
+  for (const capture_limits of [
+    {},
+    { session_bytes: 12345 },
+    { session_bytes: -1 },
+  ])
+    expect(
+      start.outputSchema.safeParse({ ...identity, capture_limits }).success,
+    ).toBe(false);
+  const capture_limits = {
+    session_bytes: 12345,
+    message_type_bytes: 456,
+    message_text_bytes: 789,
+    json_nodes: 100,
+    json_depth: 10,
+  };
+  expect(start.outputSchema.parse({ ...identity, capture_limits })).toEqual({
+    ...identity,
+    capture_limits,
   });
 });

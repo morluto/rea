@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { registerHooks } from "node:module";
@@ -17,8 +18,6 @@ const { browserStepArtifactsSchema } = await load(
 const { sanitizeBrowserUrl } = await load("domain/browserObservation.js");
 const { AnalysisCancelledError } = await load("domain/analysisErrorCore.js");
 
-// No Chromium process or profile is created. The real provider and cleanup
-// owner manage a controlled session; only the public CLI receives OS signals.
 class ControlledSession {
   mode = "launch";
   processOwnership = "provider-owned";
@@ -34,6 +33,9 @@ class ControlledSession {
       process.stderr.write("REA_CONTROLLED_PROFILE_CALLBACK\n");
     },
   });
+  get cleanupLease() {
+    return this.cleanup.cleanupLease;
+  }
   currentUrl() {
     return this.initialUrl;
   }
@@ -48,7 +50,7 @@ class ControlledSession {
     return 0;
   }
   events() {
-    return { retained: 0, dropped: 0, items: [] };
+    return emptyBrowserScenarioEvents();
   }
   async perform(action, signal) {
     assert.equal(action.action, "wait_for_timeout");
@@ -57,7 +59,11 @@ class ControlledSession {
       await new Promise((resolveWait, reject) => {
         timer = setTimeout(resolveWait, 60000);
         abort = () =>
-          reject(new AnalysisCancelledError("capture_browser_scenario"));
+          reject(
+            new AnalysisCancelledError("capture_browser_scenario", {
+              cause: signal?.reason,
+            }),
+          );
         signal?.addEventListener("abort", abort, { once: true });
         process.stderr.write(
           "REA_CONTROLLED_BROWSER_READY signal_present=" +

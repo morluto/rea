@@ -1,17 +1,34 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { execFile } from "node:child_process";
-import { chmod, writeFile } from "node:fs/promises";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 
 import {
+  hopperCancelledBySignal,
   HopperCancelledError,
   HopperProcessError,
   HopperStartError,
-} from "../domain/hopperErrors.js";
+} from "./HopperErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
+import {
+  ArtifactReaderFailure,
+  artifactPrimaryCleanupLeases,
+  ArtifactResourceScope,
+  AnalysisCleanupLeaseGroup,
+} from "../resources/index.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
+import type {
+  OwnedProcessGroup,
+  ProcessCleanupResult,
+} from "../process/ProcessOwnership.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import {
+  type ProviderProcessHandle,
   type ProviderProcessLaunch,
   spawnOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
@@ -26,18 +43,43 @@ import {
   prepareHopperMachOImage,
   type HopperMachOImage,
 } from "./HopperMachOImage.js";
+import {
+  prepareHopperExecutableImage,
+  type HopperImageCopyFileSystem,
+} from "./HopperImageCopy.js";
 
 import {
   acquireHopperTargetLease,
   acquireLinuxHopperApplicationLease,
-} from "./HopperTargetLease.js";
-import type { HopperTargetLease } from "./HopperTargetLease.js";
+} from "./HopperLease.js";
+import type { OwnedLease } from "../process/OwnedLease.js";
+import {
+  MAXIMUM_BRIDGE_MAX_REQUEST_BYTES,
+  MINIMUM_BRIDGE_MAX_REQUEST_BYTES,
+} from "../domain/analysisResourceLimits.js";
+import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import { HOPPER_SHUTDOWN_TIMEOUT_MS } from "./HopperSessionValues.js";
+import { verifyMacHopperNativeHelper } from "./HopperMacPublisher.js";
+import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLauncherVerification.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 const execFileAsync = promisify(execFile);
 const HOPPER_BACKGROUND_STARTUP_MS = 5_000;
+const LINUX_DEMO_ORDERLY_SHUTDOWN_GRACE_MS = 10_000;
 
-/** Coordinates for one private bridge session. */
+const bindRetainedArtifactCleanup = (
+  error: AnalysisError,
+  cause: unknown,
+): void => {
+  const leases = artifactPrimaryCleanupLeases(cause);
+  if (leases !== undefined && leases.length > 0) {
+    new AnalysisCleanupLeaseGroup(error, leases);
+    return;
+  }
+  if (cause instanceof AnalysisError && cause.cleanupIncomplete)
+    error.bindCleanupDependencies([cause]);
+};
+
 export interface BridgeSession {
   readonly directory: string;
   readonly socketPath: string;
@@ -45,19 +87,15 @@ export interface BridgeSession {
   readonly runId: string;
 }
 
-/** Process handle returned by a bridge launcher. */
 export type BridgeLaunch = {
-  /** Only literal native-helper arguments support a pre-handoff denial conclusion. */
+  readonly nativeHelperVerified?: true;
   readonly authorizationDenialBeforeHandoff?: true;
-  /** Release application/target exclusivity only after verified document and process cleanup. */
   readonly releaseLease?: () => Promise<void>;
-  /** Exact launch command retained in local ownership metadata. */
   readonly launcherCommand?: string;
 } & (
   | (ProviderProcessLaunch & {
       readonly shutdownMode: "bridge-request";
       readonly preparedImagePath?: string;
-      /** The owned helper may hand off to an external GUI application. */
       readonly providerLifetime: "launcher-process" | "external-application";
     })
   | (Extract<ProviderProcessLaunch, { readonly ownsProcessLifetime: true }> & {
@@ -68,8 +106,8 @@ export type BridgeLaunch = {
     })
 );
 
-/** Application-owned capability that starts the in-Hopper bridge. */
 export interface BridgeLauncher {
+  cleanup?(): Promise<Result<null, ProviderCleanupError>>;
   launch(
     session: BridgeSession,
     options?: { readonly signal?: AbortSignal },
@@ -86,15 +124,16 @@ interface SharedHopperApplicationLauncherOptions {
   readonly launcherPath: string;
   readonly targetPath: string;
   readonly targetKind: "executable" | "database";
+  readonly targetSha256?: string;
   readonly loaderArgs: readonly string[];
   readonly bridgeScriptPath: string;
+  readonly bridgeMaxRequestBytes?: BridgeMaxRequestBytes;
   readonly preparedImage?: {
     readonly image: HopperMachOImage;
     readonly sourceSha256: string;
   };
 }
 
-/** Explicit launcher contract; the Linux adapter verifies its pinned Hopper build before execution. */
 export type HopperApplicationLauncherOptions =
   | (SharedHopperApplicationLauncherOptions & {
       readonly launchMode: "native";
@@ -106,6 +145,10 @@ export type HopperApplicationLauncherOptions =
     });
 
 export interface HopperApplicationLauncherDependencies {
+  readonly imageFileSystem?: HopperImageCopyFileSystem;
+  readonly verifyNativeHelper?: typeof verifyMacHopperNativeHelper;
+  readonly verifyLinuxLauncher?: LinuxHopperLauncherVerification["inspect"];
+  readonly retryPublisherCleanup?: LinuxHopperLauncherVerification["retryCleanup"];
   readonly platform?: NodeJS.Platform;
   readonly acquireTargetLease?: typeof acquireHopperTargetLease;
   readonly acquireApplicationLease?: typeof acquireLinuxHopperApplicationLease;
@@ -114,27 +157,74 @@ export interface HopperApplicationLauncherDependencies {
     readonly helperPath: string;
     readonly signal?: AbortSignal;
   }) => Promise<LinuxPrivateDisplaySelection>;
+  readonly demoOrderlyShutdownGraceMs?: number;
 }
 
-/**
- * Launches Hopper through its documented CLI and injects only REA's owned bridge.
- *
- * Hopper's `hopper` helper internally issues an AppleScript `activate` command.
- * Consequently, opening a target may bring Hopper to the foreground even though
- * REA first asks macOS to start the application hidden and in the background.
- * REA cannot reliably suppress that activation without replacing Hopper's
- * supported launcher; callers must treat possible foreground UI as an upstream
- * Hopper constraint, not as evidence that analysis failed.
- *
- * REA owns only the short-lived launcher helper's run-token-authenticated
- * process group. It does not claim ownership of the Hopper GUI process that
- * macOS LaunchServices may create or reuse.
- */
 export class HopperApplicationLauncher implements BridgeLauncher {
+  readonly #preparedImageResources = new ArtifactResourceScope();
+  readonly #probeResources = new ArtifactResourceScope();
+
   constructor(
     readonly options: HopperApplicationLauncherOptions,
     readonly dependencies: HopperApplicationLauncherDependencies = {},
-  ) {}
+  ) {
+    this.#platform = dependencies.platform ?? HOST_PLATFORM.platform;
+  }
+
+  readonly #platform: NodeJS.Platform;
+
+  async cleanup(): Promise<Result<null, ProviderCleanupError>> {
+    const failures: ProviderCleanupError[] = [];
+    for (const scope of [this.#preparedImageResources, this.#probeResources]) {
+      try {
+        await scope.retryCleanup();
+      } catch (cause: unknown) {
+        const observation = ArtifactReaderFailure.cleanupObservation(
+          cause,
+          scope.cleanupResources,
+        );
+        const failure = new ProviderCleanupError(
+          "hopper",
+          observation.resources,
+          { reason: observation.reason },
+          { cause },
+        );
+        bindRetainedArtifactCleanup(failure, cause);
+        failures.push(failure);
+      }
+    }
+    if (usesLinuxDemo(this.options)) {
+      try {
+        await this.dependencies.retryPublisherCleanup?.();
+      } catch (cause: unknown) {
+        const observation = ArtifactReaderFailure.cleanupObservation(
+          cause,
+          "hopper-publisher-verification",
+        );
+        const failure = new ProviderCleanupError(
+          "hopper",
+          observation.resources,
+          { reason: observation.reason },
+          { cause },
+        );
+        bindRetainedArtifactCleanup(failure, cause);
+        failures.push(failure);
+      }
+    }
+    if (failures.length === 0) return ok(null);
+    if (failures.length === 1) return err(failures[0]!);
+    return err(
+      providerCleanupErrorFromFailures(
+        "hopper",
+        failures,
+        failures.map((failure) => failure.message).join("; "),
+        {
+          operation: "close_binary",
+          message: "Hopper image and publisher cleanup remain incomplete",
+        },
+      ),
+    );
+  }
 
   async launch(
     session: BridgeSession,
@@ -148,17 +238,52 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     const leaseResult = await this.#acquireLaunchLease(session.runId);
     if (!leaseResult.ok) return leaseResult;
     const lease = leaseResult.value;
-    let leaseTransferred = false;
-    try {
+    const outcome = await (async () => {
       let loadedPath = this.options.targetPath;
-      if (this.options.preparedImage !== undefined) {
-        const prepared = await prepareHopperMachOImage(
-          this.options.targetPath,
-          this.options.preparedImage.sourceSha256,
-          this.options.preparedImage.image,
-          join(session.directory, "image.macho"),
-          options.signal,
-        );
+      const preparedImage = this.options.preparedImage;
+      const sourceSha256 =
+        preparedImage?.sourceSha256 ??
+        (this.options.targetKind === "executable"
+          ? this.options.targetSha256
+          : undefined);
+      if (sourceSha256 !== undefined) {
+        let prepared: Awaited<ReturnType<typeof prepareHopperMachOImage>>;
+        try {
+          const copyOptions = {
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+            resourceScope: this.#preparedImageResources,
+            ...(this.dependencies.imageFileSystem === undefined
+              ? {}
+              : { fileSystem: this.dependencies.imageFileSystem }),
+          };
+          prepared = await this.#preparedImageResources.run(() =>
+            preparedImage === undefined
+              ? prepareHopperExecutableImage(
+                  this.options.targetPath,
+                  sourceSha256,
+                  join(session.directory, "image.executable"),
+                  copyOptions,
+                )
+              : prepareHopperMachOImage(
+                  this.options.targetPath,
+                  sourceSha256,
+                  preparedImage.image,
+                  join(session.directory, "image.macho"),
+                  copyOptions,
+                ),
+          );
+        } catch (cause: unknown) {
+          const failure = new HopperStartError({
+            cause,
+            userMessage: `Previous Hopper image cleanup remains incomplete: ${errorMessage(cause)}`,
+            cleanup: {
+              reason: errorMessage(cause),
+              resources: this.#preparedImageResources.cleanupResources,
+            },
+          });
+          bindRetainedArtifactCleanup(failure, cause);
+          return err(failure);
+        }
         if (!prepared.ok) return prepared;
         loadedPath = prepared.value;
       }
@@ -177,11 +302,33 @@ export class HopperApplicationLauncher implements BridgeLauncher {
         ownsProcessLifetime,
         lease,
       });
-      leaseTransferred = launched.ok;
       return launched;
-    } finally {
-      if (!leaseTransferred) await lease?.release();
-    }
+    })().catch((cause: unknown) => err(new HopperStartError({ cause })));
+    if (outcome.ok || lease === undefined) return outcome;
+    const released = await this.#probeResources.release({
+      kind: "lease",
+      resource: lease.socketPath ?? session.directory,
+      lease,
+    });
+    if (released.kind === "released") return outcome;
+    const cleanup = this.#probeResources.cleanupFailure({ kind: "completed" }, [
+      released,
+    ]);
+    const leaseFailure = new HopperStartError({
+      cause: cleanup,
+      cleanup: cleanup.cleanup,
+    });
+    bindRetainedArtifactCleanup(leaseFailure, cleanup);
+    const failure = new HopperStartError({
+      cause: cleanup,
+      cleanupPrimary: outcome.error,
+      cleanup: cleanup.cleanup,
+      ...(outcome.error.userMessage === undefined
+        ? {}
+        : { userMessage: outcome.error.userMessage }),
+    });
+    failure.bindCleanupDependencies([outcome.error, leaseFailure]);
+    return err(failure);
   }
 
   async #launchPreparedTarget(input: {
@@ -190,7 +337,7 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     readonly bootstrapPath: string;
     readonly loadedPath: string;
     readonly ownsProcessLifetime: boolean;
-    readonly lease: HopperTargetLease | undefined;
+    readonly lease: OwnedLease | undefined;
   }): Promise<
     Result<
       BridgeLaunch,
@@ -209,21 +356,73 @@ export class HopperApplicationLauncher implements BridgeLauncher {
       action,
       input.loadedPath,
     ];
+    let launched = false;
     try {
-      if (signal?.aborted === true) return err(new HopperCancelledError());
+      if (isAborted(signal)) return err(hopperCancelledBySignal(signal));
+      if (this.#platform === "darwin") {
+        const rejected = [
+          this.options.launcherPath,
+          ...argumentsForTarget,
+        ].findIndex((value) => /["\\\r\n]/u.test(value));
+        if (rejected !== -1)
+          return err(
+            new HopperStartError({
+              userMessage:
+                "The macOS Hopper launcher cannot pass double quotes, backslashes or line breaks literally through its AppleScript handoff. Select launcher, target and runtime paths and loader arguments without these characters; the selected values were not rewritten.",
+              launchRejection: {
+                boundary: "argument_encoding",
+                reason: "applescript_literal",
+                ...(rejected === 0
+                  ? { source: "launcher_path" as const }
+                  : {
+                      source: "argument" as const,
+                      argument_index: rejected - 1,
+                    }),
+              },
+            }),
+          );
+      }
+      let expectedLinuxSha256: string | undefined;
+      if (usesLinuxDemo(this.options)) {
+        const inspected = await (
+          this.dependencies.verifyLinuxLauncher ?? unverifiableLinuxLauncher
+        )(this.options.launcherPath, this.options.environment, signal);
+        if (!inspected.ok)
+          return inspected.error.reason === "cancelled"
+            ? err(cancelledLauncherVerification(signal, inspected.error))
+            : err(
+                new HopperStartError({
+                  userMessage: inspected.error.message,
+                  cause: inspected.error,
+                  launchRejection: {
+                    boundary: "publisher_verification",
+                    reason: inspected.error.reason,
+                  },
+                }),
+              );
+        expectedLinuxSha256 = inspected.value.sha256;
+      }
       const display = await this.#privateDisplay(signal);
-      if (!display.ok) return err(display.error);
+      if (!display.ok) return display;
+      const nativeHelperVerified =
+        this.#platform === "darwin" &&
+        this.options.launchMode === "native" &&
+        (await (
+          this.dependencies.verifyNativeHelper ?? verifyMacHopperNativeHelper
+        )(this.options.launcherPath, this.options.environment, signal)) ===
+          "verified";
       const prepared = await prepareHopperApplication(
         this.options.launcherPath,
         this.options.environment,
         signal,
       );
-      if (!prepared) return err(new HopperCancelledError());
+      if (!prepared) return err(hopperCancelledBySignal(signal));
       const linuxDemo = linuxDemoLaunch(
         this.options,
         session,
         argumentsForTarget,
         display.strategy,
+        expectedLinuxSha256,
       );
       const started = await launchHopperProcess({
         options: this.options,
@@ -234,10 +433,18 @@ export class HopperApplicationLauncher implements BridgeLauncher {
         linuxDemo,
         signal,
       });
-      if (started === null) return err(new HopperCancelledError());
-      const cleanup = () => cleanupOwnedProcessGroup(started.ownership);
+      if (started === null) return err(hopperCancelledBySignal(signal));
+      launched = true;
+      const cleanup = () =>
+        cleanupHopperLauncherSession({
+          helper: linuxDemo === undefined ? undefined : started.process,
+          ownership: started.ownership,
+          orderlyShutdownGraceMs:
+            this.dependencies.demoOrderlyShutdownGraceMs ??
+            LINUX_DEMO_ORDERLY_SHUTDOWN_GRACE_MS,
+        });
       const ownedLauncher = {
-        ...(this.options.preparedImage === undefined
+        ...(input.loadedPath === this.options.targetPath
           ? {}
           : { preparedImagePath: input.loadedPath }),
         process: started.process,
@@ -257,25 +464,25 @@ export class HopperApplicationLauncher implements BridgeLauncher {
             ...ownedLauncher,
             providerLifetime: "external-application",
             shutdownMode: "bridge-request",
-            // The vendor helper interpolates these values into AppleScript
-            // literals without escaping. Preserve them, but withhold the
-            // pre-handoff conclusion when they can alter that script.
-            ...((this.dependencies.platform ?? process.platform) === "darwin" &&
-            ![this.options.launcherPath, ...argumentsForTarget].some((value) =>
-              /["\\\r\n]/u.test(value),
-            )
+            ...(nativeHelperVerified
+              ? { nativeHelperVerified: true as const }
+              : {}),
+            ...(this.#platform === "darwin"
               ? { authorizationDenialBeforeHandoff: true as const }
               : {}),
           });
     } catch (cause: unknown) {
       return err(hopperLaunchFailure(cause, signal));
+    } finally {
+      if (!launched)
+        await rm(bootstrapPath, { force: true }).catch(() => undefined);
     }
   }
 
   async #acquireLaunchLease(
     runId: string,
-  ): Promise<Result<HopperTargetLease | undefined, HopperStartError>> {
-    const platform = this.dependencies.platform ?? process.platform;
+  ): Promise<Result<OwnedLease | undefined, HopperStartError>> {
+    const platform = this.#platform;
     const applicationLease =
       platform === "linux" && usesLinuxDemo(this.options);
     if (!applicationLease && platform !== "darwin") return ok(undefined);
@@ -284,7 +491,7 @@ export class HopperApplicationLauncher implements BridgeLauncher {
         ? await (
             this.dependencies.acquireApplicationLease ??
             acquireLinuxHopperApplicationLease
-          )({ runId })
+          )({ runId, resources: this.#probeResources })
         : await (
             this.dependencies.acquireTargetLease ?? acquireHopperTargetLease
           )({
@@ -292,6 +499,7 @@ export class HopperApplicationLauncher implements BridgeLauncher {
             targetKind: this.options.targetKind,
             loaderArgs: this.options.loaderArgs,
             runId,
+            resources: this.#probeResources,
           });
       if (!acquisition.acquired)
         return err(
@@ -333,6 +541,7 @@ export class HopperApplicationLauncher implements BridgeLauncher {
       await chmod(bootstrapPath, 0o600);
       return ok(bootstrapPath);
     } catch (cause: unknown) {
+      await rm(bootstrapPath, { force: true }).catch(() => undefined);
       return err(new HopperStartError({ cause }));
     }
   }
@@ -356,35 +565,69 @@ export class HopperApplicationLauncher implements BridgeLauncher {
       environment: this.options.environment,
       ...(signal === undefined ? {} : { signal }),
     });
-    if (signal?.aborted === true)
-      return { ok: false, error: new HopperCancelledError() };
-    return selection.ok
-      ? { ok: true, strategy: selection.strategy }
-      : {
-          ok: false,
-          error: new HopperProcessError(selection.exitCode, {
+    const pending = selection.ok ? undefined : selection.cleanup;
+    if (pending !== undefined)
+      this.#probeResources.retain({
+        kind: "lease",
+        resource: "hopper-private-display-probe",
+        lease: pending.lease,
+      });
+    const cleanup =
+      pending === undefined
+        ? undefined
+        : {
+            reason: pending.reason,
+            resources: [
+              ...(pending.lease.cleanupResources ?? [
+                "hopper-private-display-probe",
+              ]),
+            ],
+          };
+    const error = isAborted(signal)
+      ? new HopperCancelledError(signal.reason, { cleanup })
+      : selection.ok
+        ? undefined
+        : new HopperProcessError(selection.exitCode, {
             diagnostic: selection.diagnostic,
-          }),
-        };
+            cleanup,
+          });
+    if (error === undefined)
+      return {
+        ok: true,
+        strategy: selection.ok ? selection.strategy : undefined,
+      };
+    if (pending !== undefined)
+      new AnalysisCleanupLeaseGroup(error, [pending.lease]);
+    return { ok: false, error };
   }
 }
 
-const bridgeBootstrapSource = (
+export const bridgeBootstrapSource = (
   session: BridgeSession,
   options: SharedHopperApplicationLauncherOptions,
   ownsProcessLifetime: boolean,
   loadedPath: string,
-): string =>
-  [
+): string => {
+  const limit = options.bridgeMaxRequestBytes;
+  const injectedLimit =
+    (limit?.source === "setting" || limit?.source === "runtime") &&
+    Number.isSafeInteger(limit.maximumBytes) &&
+    limit.maximumBytes >= MINIMUM_BRIDGE_MAX_REQUEST_BYTES &&
+    limit.maximumBytes <= MAXIMUM_BRIDGE_MAX_REQUEST_BYTES
+      ? `REA_BRIDGE_MAX_REQUEST_BYTES = ${String(limit.maximumBytes)}`
+      : undefined;
+  return [
     `REA_SOCKET = ${JSON.stringify(session.socketPath)}`,
     `REA_TOKEN = ${JSON.stringify(session.token)}`,
     `REA_RUN_ID = ${JSON.stringify(session.runId)}`,
     `REA_TARGET_PATH = ${JSON.stringify(loadedPath)}`,
     `REA_OWNS_PROCESS_LIFETIME = ${ownsProcessLifetime ? "True" : "False"}`,
     `REA_RECONNECT_TIMEOUT_SECONDS = ${HOPPER_SHUTDOWN_TIMEOUT_MS / 1_000}`,
+    ...(injectedLimit === undefined ? [] : [injectedLimit]),
     `exec(compile(open(${JSON.stringify(options.bridgeScriptPath)}, 'rb').read(), ${JSON.stringify(options.bridgeScriptPath)}, 'exec'))`,
     "",
   ].join("\n");
+};
 
 const launchHopperProcess = async (input: {
   readonly options: HopperApplicationLauncherOptions;
@@ -413,7 +656,6 @@ const launchHopperProcess = async (input: {
       runId: input.session.runId,
       expectedCommand: ownershipCommand,
       hostEnvironment: input.options.environment,
-      // The helper observes EOF when this REA process exits, including SIGKILL.
       stdin: "pipe",
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
@@ -425,6 +667,7 @@ export const linuxDemoLaunch = (
   session: BridgeSession,
   hopperArgs: readonly string[],
   strategy: LinuxPrivateDisplayRunnableStrategy | undefined,
+  expectedSha256?: string,
 ):
   | {
       readonly command: string;
@@ -434,6 +677,10 @@ export const linuxDemoLaunch = (
   | undefined => {
   if (!usesLinuxDemo(options) || options.demoHelperPath === undefined)
     return undefined;
+  if (expectedSha256 === undefined || !/^[a-f0-9]{64}$/u.test(expectedSha256))
+    throw new TypeError(
+      "Linux Hopper launch requires an authenticated launcher SHA-256",
+    );
   const helperArguments = [
     options.demoHelperPath,
     "--owner-stdin",
@@ -442,6 +689,8 @@ export const linuxDemoLaunch = (
     ...(strategy === "user-mount-namespace" ? ["--mount-private-x11"] : []),
     "--hopper",
     options.launcherPath,
+    "--expected-launcher-sha256",
+    expectedSha256,
     "--socket",
     session.socketPath,
     "--",
@@ -469,15 +718,79 @@ export const linuxDemoLaunch = (
   };
 };
 
+const unverifiableLinuxLauncher: LinuxHopperLauncherVerification["inspect"] =
+  () =>
+    Promise.resolve(
+      err(
+        Object.assign(
+          new Error(
+            "Linux Hopper launcher verification is not configured; REA does not run an unverified launcher.",
+          ),
+          { reason: "verification_unavailable" },
+        ),
+      ),
+    );
+
+const cancelledLauncherVerification = (
+  signal: AbortSignal | undefined,
+  error: Error,
+): HopperCancelledError => {
+  if (isAborted(signal)) return new HopperCancelledError(signal.reason);
+  return Object.hasOwn(error, "cause")
+    ? new HopperCancelledError(error.cause)
+    : new HopperCancelledError();
+};
+
 const hopperLaunchFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
 ): HopperCancelledError | HopperStartError =>
-  signal?.aborted === true
-    ? new HopperCancelledError()
+  isAborted(signal)
+    ? new HopperCancelledError(signal.reason)
     : new HopperStartError({ cause });
 
-/** Select the version-pinned adapter from the caller's explicit launch mode. */
+const cleanupHopperLauncherSession = async (input: {
+  readonly helper: ProviderProcessHandle | undefined;
+  readonly ownership: OwnedProcessGroup;
+  readonly orderlyShutdownGraceMs: number;
+}): Promise<ProcessCleanupResult> => {
+  const helper = input.helper;
+  if (
+    helper !== undefined &&
+    helper.exitCode === null &&
+    helper.signalCode === null
+  ) {
+    try {
+      helper.stdin?.end();
+    } catch {
+      // Already gone; the group cleanup below covers the remainder.
+    }
+    await waitForHelperExit(helper, input.orderlyShutdownGraceMs);
+  }
+  return cleanupOwnedProcessGroup(input.ownership);
+};
+
+const waitForHelperExit = (
+  helper: ProviderProcessHandle,
+  timeoutMs: number,
+): Promise<void> =>
+  new Promise((resolve) => {
+    if (helper.exitCode !== null || helper.signalCode !== null)
+      return resolve();
+    const timer = setTimeout(
+      () => {
+        helper.off("exit", onExit);
+        resolve();
+      },
+      Math.max(0, timeoutMs),
+    );
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    helper.once("exit", onExit);
+  });
+
 export const usesLinuxDemo = (
   options: HopperApplicationLauncherOptions,
 ): options is HopperApplicationLauncherOptions & {
@@ -491,12 +804,10 @@ const prepareHopperApplication = async (
   signal?: AbortSignal,
 ): Promise<boolean> => {
   const appBundle = hopperApplicationBundle(launcherPath);
-  if (appBundle === undefined) return signal?.aborted !== true;
+  if (appBundle === undefined) return isAborted(signal) !== true;
   const executablePath = join(appBundle, "Contents/MacOS/Hopper Disassembler");
   if (await processIsRunning(executablePath, environment))
-    return signal?.aborted !== true;
-  // This reduces activation when Hopper is cold, but the vendor launcher that
-  // follows may still activate its window. See HopperApplicationLauncher.
+    return isAborted(signal) !== true;
   await execFileAsync(
     "/usr/bin/open",
     ["--hide", "--background", "-a", appBundle],
@@ -528,7 +839,6 @@ const processIsRunning = async (
       .split("\n")
       .some((command) => command.trim() === executablePath);
   } catch (cause: unknown) {
-    // best-effort cleanup: optional process probing; failure means not running.
     void cause;
     return false;
   }

@@ -1,15 +1,21 @@
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
+  finalizedResult,
+  runOwned,
+  type RecoveredCompletion,
+} from "../providers/runOwned.js";
+import type {
   AnalysisError,
-  type AnalysisPartialObservation,
+  AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import {
+  projectAnalysisError,
+  projectAnalysisErrorWithoutCapturedOutput,
+} from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type { Result } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
+import { isRecord } from "../kernel/isRecord.js";
 
-/** Finish a one-shot CLI operation without discarding its primary result on close failure. */
 export const finishAnalysisCommand = async <
   Value extends AnalysisPartialObservation,
 >(
@@ -17,53 +23,110 @@ export const finishAnalysisCommand = async <
   service: { close(): Promise<void> },
   providerId: string,
   canonicalOperation: string,
+  signal: AbortSignal,
   fallbackResource?: string,
-): Promise<Value | ReturnType<typeof projectAnalysisError>> => {
-  let result: Result<Value, AnalysisError>;
-  try {
-    result = await run();
-  } catch (cause) {
-    result = {
-      ok: false,
-      error:
-        cause instanceof AnalysisError
-          ? cause
-          : new ProviderAdapterError(providerId, canonicalOperation, { cause }),
-    };
-  }
-  try {
-    await service.close();
-  } catch (cause) {
-    let cleanup: AnalysisError;
-    if (cause instanceof AnalysisError) cleanup = cause;
-    else {
-      const observation =
-        cause instanceof ArtifactReaderFailure
-          ? ArtifactReaderFailure.cleanupObservation(
-              cause,
-              fallbackResource ?? `${canonicalOperation} resources`,
-            )
-          : {
-              reason: cause instanceof Error ? cause.message : String(cause),
-              resources: [],
-            };
-      cleanup = new ProviderCleanupError(
-        providerId,
-        observation.resources,
-        { reason: observation.reason },
-        { cause, operation: canonicalOperation },
-      );
-    }
-    if (result.ok) cleanup.retainPartialObservation(result.value);
-    return projectAnalysisError(
-      result.ok
-        ? cleanup
-        : analysisErrorWithCleanupFailure(
-            result.error,
-            cleanup,
-            canonicalOperation,
-          ),
+  options: {
+    readonly failureProjection?: "initial" | "final";
+    readonly redactFailure?: (error: AnalysisError) => AnalysisError;
+    readonly recoverCompletedObservation?: (
+      observation: AnalysisPartialObservation,
+    ) => Value | undefined;
+    readonly recoverResolvedCleanup?: (
+      error: AnalysisError,
+    ) => Value | undefined;
+  } = {},
+): Promise<Result<Value, ReturnType<typeof projectAnalysisError>>> => {
+  const projectFailure = (error: AnalysisError) =>
+    projectAnalysisError(options.redactFailure?.(error) ?? error, "invocation");
+  let initialFailure: ReturnType<typeof projectAnalysisError> | undefined;
+  let initialDiagnosticFailure: typeof initialFailure;
+  let closeFailed = false;
+  const finalized = await runOwned(run, {
+    providerId,
+    operation: canonicalOperation,
+    signal,
+    ...(fallbackResource === undefined ? {} : { fallbackResource }),
+    partial: (value) => value,
+    close: async () => {
+      try {
+        await service.close();
+      } catch (cause) {
+        closeFailed = true;
+        throw cause;
+      } finally {
+        await dispatchQueuedInterrupts();
+      }
+    },
+    inspectPrimary: (primary) => {
+      if (primary.ok || options.failureProjection !== "initial") return;
+      initialFailure = projectFailure(primary.error);
+      initialDiagnosticFailure =
+        primary.error.capturedOutput === undefined
+          ? initialFailure
+          : projectAnalysisErrorWithoutCapturedOutput(
+              options.redactFailure?.(primary.error) ?? primary.error,
+              "invocation",
+            );
+    },
+    recoverCompleted: (
+      primary,
+      observed,
+    ): RecoveredCompletion<Value> | undefined => {
+      if (initialFailure !== undefined) return undefined;
+      if (
+        observed.cleanupResolvedByClose &&
+        observed.cleanup.kind === "released"
+      ) {
+        const recovered = options.recoverResolvedCleanup?.(primary);
+        if (recovered !== undefined) return { value: recovered };
+      }
+      if (
+        primary instanceof ProviderCleanupError &&
+        !primary.cleanupIncomplete &&
+        primary.cleanupPrimary === undefined &&
+        primary.completedObservation !== undefined
+      ) {
+        const completed = options.recoverCompletedObservation?.(
+          primary.completedObservation,
+        );
+        if (completed !== undefined)
+          return {
+            value: completed,
+            cancellationDiagnostics: {
+              cleanup_history: projectFailure(primary),
+            },
+          };
+      }
+      return undefined;
+    },
+  });
+  const result = finalizedResult(finalized);
+  if (result.ok) return ok(result.value);
+  const failure = projectFailure(result.error);
+  if (initialFailure === undefined) return err(failure);
+  if (!closeFailed) {
+    const secondary = failure.details?.secondary_failures;
+    return err(
+      secondary === undefined
+        ? initialFailure
+        : {
+            ...initialFailure,
+            details: {
+              ...initialFailure.details,
+              secondary_failures: secondary,
+            },
+          },
     );
   }
-  return result.ok ? result.value : projectAnalysisError(result.error);
+  const diagnostics = failure.details?.diagnostics;
+  return err({
+    ...failure,
+    details: {
+      ...failure.details,
+      diagnostics: {
+        ...(isRecord(diagnostics) ? diagnostics : {}),
+        primary_error: initialDiagnosticFailure ?? initialFailure,
+      },
+    },
+  });
 };

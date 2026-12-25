@@ -16,6 +16,8 @@ import {
   createCacheProvider,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const assertCompleteToolAvailability = (structuredContent: unknown): void => {
   const status =
@@ -38,12 +40,11 @@ describe("per-request client capability reporting", () => {
     async (capabilities, form, url) => {
       const session = createTestBinarySession(createCacheProvider([]));
       const server = createServer({ kind: "session", session });
-      const client = new Client({ name: "capabilities-test", version: "1" });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
+      const client = await linkFixtureClient(server, {
+        name: "capabilities-test",
+        version: "1",
+      });
       try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const status = await client.callTool({
           name: "binary_session",
           arguments: {},
@@ -79,7 +80,7 @@ describe("initialize-scoped client metadata", () => {
     const server = createServer({ kind: "session", session });
     const client = new Client(
       { name: "initialize-test", version: "2" },
-      { capabilities },
+      { jsonSchemaValidator: createMcpSchemaValidation(), capabilities },
     );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();

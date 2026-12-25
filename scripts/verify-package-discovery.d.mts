@@ -1,19 +1,28 @@
-/** Derive agent and Hopper setup support from the corresponding doctor checks. */
+import type { PackageVerifierCommands } from "./lib/package-command-owner.mjs";
+
+export interface SetupHostFacts {
+  readonly platform: NodeJS.Platform;
+  readonly linuxDistribution?: {
+    readonly hopperSetupSupported: boolean;
+  };
+}
+
 export function packageSetupSupport(
   checks:
     | readonly { readonly name: string; readonly ok: boolean }[]
     | undefined,
-  platform: NodeJS.Platform,
+  host: SetupHostFacts,
 ): {
   supportedSetupHost: boolean;
-  hopperSetupSupported: boolean;
+  hopperReadinessRequired: boolean;
+  hopperSetupSupported: boolean | undefined;
 };
 
-/** Validate --help, --llms, and doctor output and determine host setup support. */
 export function verifyPackageDiscovery(input: {
+  readonly commands: Pick<PackageVerifierCommands, "run" | "runWithStatus">;
   readonly cli: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
 }): Promise<{
   supportedSetupHost: boolean;
-  hopperSetupSupported: boolean;
+  hopperSetupSupported: boolean | undefined;
 }>;

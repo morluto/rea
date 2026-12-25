@@ -5,12 +5,9 @@ import type {
   IntegrityContradiction,
 } from "./artifactGraph.js";
 
-/** Immutable inventory produced by one complete artifact scan. */
-export interface ArtifactInventorySnapshot {
-  readonly coverage_status: NonNullable<
-    ArtifactInventoryResult["coverage_status"]
-  >;
+export type ArtifactInventorySnapshot = {
   readonly manifest: ArtifactInventoryResult["manifest"];
+  readonly root_digest?: ArtifactInventoryResult["root_digest"];
   readonly nodes: readonly ArtifactNode[];
   readonly occurrences: ArtifactInventoryResult["occurrences"];
   readonly edges: ArtifactInventoryResult["edges"];
@@ -18,6 +15,7 @@ export interface ArtifactInventorySnapshot {
     ArtifactInventoryResult["provenance"][number]
   >;
   readonly integrity_contradictions: readonly IntegrityContradiction[];
-  readonly coverage?: ArtifactInventoryCoverage;
+  readonly ines?: ArtifactInventoryResult["ines"];
+  readonly coverage: ArtifactInventoryCoverage;
   readonly limitations: readonly string[];
-}
+};

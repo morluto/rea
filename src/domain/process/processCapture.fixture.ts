@@ -3,20 +3,49 @@ import { compareProcessCaptures } from "./processComparison.js";
 import { parseProcessCapture } from "./processCaptureParsing.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "./processCaptureExample.js";
 import { hasCaptureTruncation } from "./processCaptureCoverage.js";
+import { digestProcessCommitment } from "./processScenario.js";
+import type { JsonValue } from "../jsonValue.js";
 
 import {
   processCaptureSchema,
   type UnverifiedProcessCapture,
 } from "./processCapture.js";
-/** Parse a detached valid empty capture for tests that need trusted evidence. */
+
+const finalizedScenario = {
+  ...EMPTY_PROCESS_CAPTURE_EXAMPLE.manifest.scenario,
+  finalization_ms: 1_500,
+};
+const finalizedComparisonContract = { finalization_ms: 1_500 };
+
+export const FINALIZED_PROCESS_CAPTURE_EXAMPLE = {
+  ...EMPTY_PROCESS_CAPTURE_EXAMPLE,
+  manifest: {
+    ...EMPTY_PROCESS_CAPTURE_EXAMPLE.manifest,
+    scenario: finalizedScenario,
+    comparison_contract: finalizedComparisonContract,
+    full_scenario_sha256: digestProcessCommitment(finalizedScenario),
+    comparison_contract_sha256: digestProcessCommitment(
+      finalizedComparisonContract,
+    ),
+  },
+  exit: {
+    code: null,
+    signal: 0,
+    reason: "timeout",
+    finalization: {
+      requested_ms: 1_500,
+      elapsed_ms: 12,
+      exit_code: 0,
+      signals: [{ signal: "SIGTERM", sent_at_ms: 0, delivery: "signaled" }],
+    },
+  },
+} satisfies JsonValue;
 export const emptyProcessCapture = () =>
   parseProcessCapture(EMPTY_PROCESS_CAPTURE_EXAMPLE);
 
-/** Parse a mutable unverified capture for boundary-validation tests. */
 export const emptyUnverifiedProcessCapture = (): UnverifiedProcessCapture =>
   processCaptureSchema.parse(EMPTY_PROCESS_CAPTURE_EXAMPLE);
 
-/** Account for every observation retained by a fully observed test fixture. */
 export const accountFullyObservedProcessCapture = (
   capture: UnverifiedProcessCapture,
 ): UnverifiedProcessCapture => {
@@ -89,7 +118,6 @@ export const accountFullyObservedProcessCapture = (
   };
 };
 
-/** Project validation failures without coupling tests to Zod internals. */
 export const processCaptureIssues = (
   capture: UnverifiedProcessCapture,
 ): readonly { readonly path: string; readonly message: string }[] => {
@@ -102,7 +130,6 @@ export const processCaptureIssues = (
       }));
 };
 
-/** Compare unverified fixture values through the production parser. */
 export const compareUnverifiedProcessCaptures = (
   left: UnverifiedProcessCapture,
   right: UnverifiedProcessCapture,
@@ -114,7 +141,6 @@ export const compareUnverifiedProcessCaptures = (
     options,
   );
 
-/** One journal and its matching declared trace, shared by domain and adapter checks. */
 export const processTraceCaptureFixture = () => {
   const capture = {
     ...EMPTY_PROCESS_CAPTURE_EXAMPLE,

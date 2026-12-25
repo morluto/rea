@@ -1,13 +1,15 @@
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { artifactCliEvidence, artifactMcpResult } from "./artifact-e2e.mjs";
+import { webSourceMapsSchema } from "../../dist/domain/webBundleAnalysis.js";
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 
 const ANNOTATION_BYTES = 2 * 1024 * 1024;
 const SCRIPT_COUNT = 5;
 
-/** Verify real Chrome scriptParsed metadata is bounded before public capture retention. */
 export async function verifyBrowserCaptureMetadataBudget(endpoint) {
   const marker = "rea-capture-metadata-budget";
   let page = "";
@@ -57,7 +59,7 @@ export async function verifyBrowserCaptureMetadataBudget(endpoint) {
     const annotations = Array.from(
       { length: SCRIPT_COUNT },
       (_, index) =>
-        `<script>globalThis["${marker}${index}"]=true;\n//# sourceMappingURL=${fixtureOrigin}/maps/${String(index)}-${"x".repeat(ANNOTATION_BYTES)}.map\n</script>`,
+        `<script>globalThis["${marker}${index}"]=()=>true;\n//# sourceMappingURL=${fixtureOrigin}/maps/${String(index)}-${"x".repeat(ANNOTATION_BYTES)}.map\n</script>`,
     ).join("");
     page = `<!doctype html><meta charset="utf-8">${annotations}<script>fetch("/capture-metadata-ready")</script>`;
     const fixtureUrl = `${fixtureOrigin}/capture-metadata-budget`;
@@ -100,13 +102,11 @@ export async function verifyBrowserCaptureMetadataBudget(endpoint) {
       bundle.normalized_result,
       cliFacts.omittedMaps,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
-      stderr: "pipe",
-    });
-    const client = new Client({ name: "browser-metadata-e2e", version: "1" });
+    const transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
+    );
+    const client = browserVerifierMcpClient("browser-metadata-e2e");
     try {
       await client.connect(transport);
       assertMetadataBudget(
@@ -191,19 +191,48 @@ function assertMetadataBudget(result) {
 }
 
 function assertBundleMetadataOmissions(result, omittedMaps) {
+  const maps = webSourceMapsSchema.parse(result.observations.source_maps);
+  const exclusion = maps.excluded?.find(
+    ({ section, reason }) =>
+      section === "source_maps" && reason === "resource_budget_exhausted",
+  );
+  const retained = maps.items.filter(({ status }) => status === "included");
   const unknown = result.unknowns.find(
     ({ dimension, reason }) =>
       dimension === "source_maps" &&
-      reason.includes(String(omittedMaps)) &&
-      reason.includes("source-map declarations"),
+      typeof maps.limitation === "string" &&
+      reason === maps.limitation,
   );
   if (
-    result.observations.source_maps.status !== "included" ||
-    result.observations.source_maps.items.length === 0 ||
+    maps.status !== "partial" ||
+    retained.length === 0 ||
+    retained.some(
+      (map) =>
+        map.artifact === null ||
+        map.mappings.length === 0 ||
+        !map.original_sources.some(
+          ({ artifact }) =>
+            artifact?.text === "export const retainedSource = true;",
+        ),
+    ) ||
+    exclusion?.count !== omittedMaps ||
     result.completeness.status !== "partial" ||
     unknown === undefined
   )
     throw new Error(
-      "Bundle analysis lost capture omissions despite valid retained maps",
+      `Bundle analysis lost capture omissions or valid retained maps: ${JSON.stringify(
+        {
+          source_maps_status: maps.status,
+          requested: maps.requested,
+          processed: maps.processed,
+          retained_maps: retained.length,
+          excluded: maps.excluded,
+          expected_omitted_maps: omittedMaps,
+          completeness: result.completeness.status,
+          source_map_unknowns: result.unknowns.filter(
+            ({ dimension }) => dimension === "source_maps",
+          ),
+        },
+      )}`,
     );
 }

@@ -107,9 +107,10 @@ or in a reader's browser.
 
 Figure labels and accessibility descriptions are included in the catalogs under
 `figure:<filename>`. Keep labels short enough for the diagram. Interaction text
-is extracted directly from `t("message")` calls in `public/assets/*.js`, with
-source locations in the catalog. Keep named values instead of concatenating
-translated fragments.
+comes from literal `t("message")` calls in JavaScript files under
+`public/assets/`, including nested directories. The scanner skips
+`public/assets/i18n.js`. The catalog records each message's source location.
+Pass named values instead of concatenating translated fragments.
 
 ## Language coverage and initial translations
 
@@ -119,6 +120,11 @@ other editions use a language prefix such as `/ja/` or `/pt-BR/`. Arabic and
 Persian use right-to-left page layouts; code and numeric demos remain left to
 right. The two Notes target applications and the downloadable source archive
 remain the original investigation inputs.
+
+The [language inventory](languages.json) lists each locale and its README.
+Run `python3 scripts/website.py translations status` to check translated,
+missing, and fuzzy messages in each catalog. Pages that need a missing or
+fuzzy translation use the labeled English fallback.
 
 The first catalogs started with machine-assisted drafts. They include editorial
 corrections to navigation, prompts and technical terminology. Traditional Chinese
@@ -131,7 +137,7 @@ the page and language you checked; a screenshot can help explain a layout issue.
 PO catalogs have source references, reviewer comments and explicit pending
 translations. They can be edited locally and can later be connected to Weblate
 without replacing the site's translation format. This keeps one authored layout
-and a small offline build instead of maintaining nineteen HTML trees.
+and a small offline build instead of maintaining separate HTML trees.
 
 See [GNU gettext's PO format](https://www.gnu.org/software/gettext/manual/html_node/PO-File-Entries.html),
 [Weblate's translation workflows](https://docs.weblate.org/en/latest/workflows.html)

@@ -4,6 +4,9 @@ declare module "frida" {
     readonly payload?: unknown;
     readonly description?: string;
     readonly stack?: string;
+    readonly fileName?: string;
+    readonly lineNumber?: number;
+    readonly columnNumber?: number;
   }
 
   export type SignalHandler = (...args: never[]) => void;
@@ -44,7 +47,9 @@ declare module "frida" {
 
   export interface Session {
     readonly pid: number;
-    readonly detached: Signal<() => void>;
+    readonly detached: Signal<
+      (reason: unknown, crash: { readonly summary?: unknown } | null) => void
+    >;
     isDetached(): boolean;
     createScript(
       source: string,

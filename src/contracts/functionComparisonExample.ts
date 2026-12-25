@@ -7,6 +7,13 @@ const dossier = (text: string) =>
     procedure: {
       address: "0x1000",
       name: "main",
+      symbol: {
+        primary: true,
+        dynamic: false,
+        external: false,
+        type: "function",
+        source: "imported" as const,
+      },
       classification: null,
       body: {
         available: false,
@@ -64,7 +71,6 @@ const observe = (digit: string, text: string) =>
     },
   );
 
-/** Canonical explicit function pair used in public contract examples. */
 export const FUNCTION_COMPARISON_EXAMPLE = {
   left: observe("0", "return 0;"),
   right: observe("1", "return 1;"),

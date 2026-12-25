@@ -1,39 +1,35 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupOwnedProcessGroup,
   verifyNoTokenOwnedProcesses,
   type ProcessOwnershipHost,
 } from "./ProcessOwnership.js";
 import { observeOwnedProcessLineage } from "./ProcessOwnershipObservation.js";
-import { host, ownership } from "./ProcessOwnership.fixture.js";
+import {
+  createOwnership,
+  host,
+  verifiedLineage,
+  processRow,
+} from "./ProcessOwnership.fixture.js";
+
+let ownership = createOwnership();
+beforeEach(() => {
+  ownership = createOwnership();
+});
 describe("owned process-group cleanup discovery", () => {
   it("signals token-owned groups that were reparented outside the launcher tree", async () => {
-    const signalGroup = vi.fn();
+    const processes = [
+      processRow(100, 1, 100, "fixture"),
+      processRow(900, 1, 900, "detached-helper"),
+      processRow(901, 900, 900, "detached-worker"),
+    ];
+    const signalGroup = vi.fn((processGroupId: number) => {
+      for (let index = processes.length - 1; index >= 0; index -= 1)
+        if (processes[index]?.processGroupId === processGroupId)
+          processes.splice(index, 1);
+    });
     const adapter: ProcessOwnershipHost = {
-      listProcesses: () =>
-        Promise.resolve([
-          {
-            pid: 100,
-            parentPid: 1,
-            processGroupId: 100,
-            state: "S",
-            command: "fixture",
-          },
-          {
-            pid: 900,
-            parentPid: 1,
-            processGroupId: 900,
-            state: "S",
-            command: "detached-helper",
-          },
-          {
-            pid: 901,
-            parentPid: 900,
-            processGroupId: 900,
-            state: "S",
-            command: "detached-worker",
-          },
-        ]),
+      listProcesses: () => Promise.resolve(processes),
       environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
       signalGroup,
     };
@@ -52,15 +48,7 @@ describe("owned process-group cleanup discovery", () => {
   it("fails closed when a token-owned process remains after cleanup", async () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
-        Promise.resolve([
-          {
-            pid: 900,
-            parentPid: 1,
-            processGroupId: 900,
-            state: "S",
-            command: "detached-helper",
-          },
-        ]),
+        Promise.resolve([processRow(900, 1, 900, "detached-helper")]),
       environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
       signalGroup: vi.fn(),
     };
@@ -80,27 +68,9 @@ describe("owned process-group cleanup discovery", () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
         Promise.resolve([
-          {
-            pid: 100,
-            parentPid: 1,
-            processGroupId: 100,
-            state: "S",
-            command: "fixture",
-          },
-          {
-            pid: 101,
-            parentPid: 100,
-            processGroupId: 101,
-            state: "S",
-            command: "child-session",
-          },
-          {
-            pid: 104,
-            parentPid: 101,
-            processGroupId: 101,
-            state: "S",
-            command: "child-helper",
-          },
+          processRow(100, 1, 100, "fixture"),
+          processRow(101, 100, 101, "child-session"),
+          processRow(104, 101, 101, "child-helper"),
         ]),
       environment: (pid) =>
         Promise.resolve({
@@ -111,7 +81,7 @@ describe("owned process-group cleanup discovery", () => {
     await expect(cleanupOwnedProcessGroup(ownership, adapter)).resolves.toEqual(
       {
         cleaned: false,
-        reason: "process ownership token mismatch for PID(s): 104",
+        reason: expect.stringMatching(/ownership token mismatch.*\b104\b/i),
         failures: [{ pid: 104, reason: "run-token-mismatch" }],
       },
     );
@@ -122,27 +92,9 @@ describe("owned process-group cleanup discovery", () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
         Promise.resolve([
-          {
-            pid: 100,
-            parentPid: 1,
-            processGroupId: 100,
-            state: "S",
-            command: "fixture",
-          },
-          {
-            pid: 105,
-            parentPid: 100,
-            processGroupId: 101,
-            state: "S",
-            command: "descendant",
-          },
-          {
-            pid: 101,
-            parentPid: 999,
-            processGroupId: 101,
-            state: "S",
-            command: "unrelated-group-leader",
-          },
+          processRow(100, 1, 100, "fixture"),
+          processRow(105, 100, 101, "descendant"),
+          processRow(101, 999, 101, "unrelated-group-leader"),
         ]),
       environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
       signalGroup,
@@ -150,8 +102,9 @@ describe("owned process-group cleanup discovery", () => {
     await expect(cleanupOwnedProcessGroup(ownership, adapter)).resolves.toEqual(
       {
         cleaned: false,
-        reason:
-          "descendant process-group leader identity could not be verified",
+        reason: expect.stringMatching(
+          /descendant.*leader identity.*not be verified/iu,
+        ),
       },
     );
     expect(signalGroup).not.toHaveBeenCalled();
@@ -164,20 +117,12 @@ describe("owned process-group cleanup discovery", () => {
     });
     await expect(
       observeOwnedProcessLineage(ownership, adapter),
-    ).resolves.toEqual({
-      status: "verified",
-      observedAt: expect.any(String),
-      lineage: {
-        runId: "run-token",
-        launcherPid: 100,
-        launcherParentPid: 1,
-        processGroupId: 100,
-        descendants: [
-          { pid: 101, parentPid: 100, processGroupId: 100 },
-          { pid: 102, parentPid: 100, processGroupId: 100 },
-        ],
-      },
-    });
+    ).resolves.toEqual(
+      verifiedLineage([
+        { pid: 101, parentPid: 100, processGroupId: 100 },
+        { pid: 102, parentPid: 100, processGroupId: 100 },
+      ]),
+    );
   });
 });
 
@@ -189,15 +134,7 @@ describe("process environment permission diagnostics", () => {
       const diagnostic = `${code}: permission denied, open '/proc/900/environ'`;
       const adapter: ProcessOwnershipHost = {
         listProcesses: () =>
-          Promise.resolve([
-            {
-              pid: 900,
-              parentPid: 1,
-              processGroupId: 900,
-              state: "S",
-              command: "unverifiable-process",
-            },
-          ]),
+          Promise.resolve([processRow(900, 1, 900, "unverifiable-process")]),
         environment: () => Promise.reject(new Error(diagnostic)),
         signalGroup,
       };

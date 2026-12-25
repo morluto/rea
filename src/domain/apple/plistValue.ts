@@ -1,55 +1,177 @@
+import { types } from "node:util";
 import { z } from "zod";
+import { invariantViolation } from "../internalInvariant.js";
 
-import type { JsonValue } from "../jsonValue.js";
+import { MAX_JSON_DEPTH, type JsonValue } from "../jsonValue.js";
+import { ParseFailureError } from "../parseFailure.js";
+import { copyPlistUidIdentity } from "./plistUid.js";
+import { UnknownPlistScalar } from "./unknownPlistScalar.js";
 
-/**
- * Maximum plist value nesting the JSON projection supports. The XML decode
- * preflight shares this limit so oversized documents are rejected before any
- * recursive pass rather than during one.
- */
+const jsonScalarSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+]);
+
 export const MAX_PLIST_DEPTH = 128;
 
-/** A decoded plist projected into JSON, with values JSON cannot express. */
-export interface ProjectedPlistValue {
-  readonly value: JsonValue;
-  /** Reals decoded as NaN, which the decoder also uses for ±infinity. */
-  readonly unknownRealCount: number;
+export const MAX_NATIVE_PLIST_NESTING_DEPTH = MAX_JSON_DEPTH - 3;
+
+const plistNestingLimitMessage = (maximumDepth = MAX_PLIST_DEPTH): string =>
+  `Plist exceeds ${String(maximumDepth)} nesting levels. This release has no runtime override for this ${String(maximumDepth)}-level nesting allowance.`;
+
+export class PlistNestingLimitError extends ParseFailureError<"limit"> {
+  constructor(readonly maximumDepth: number) {
+    super({
+      kind: "limit",
+      format: "plist",
+      detail: plistNestingLimitMessage(maximumDepth),
+      limit: { name: "plist-nesting-depth", maximum: maximumDepth },
+    });
+    this.name = "PlistNestingLimitError";
+  }
 }
 
-/**
- * Project a decoded plist into JSON. Data and dates become explicit
- * `$plist_type` objects; a non-finite real becomes an explicit unknown
- * because the XML decoder reports NaN and ±infinity alike.
- */
-export const projectPlistValue = (value: unknown): ProjectedPlistValue => {
-  let unknownRealCount = 0;
+export interface ProjectedPlistValue {
+  readonly value: JsonValue;
+  readonly nonFiniteRealCount: number;
+  readonly negativeZeroRealCount: number;
+  readonly unknownDateCount: number;
+  readonly unknownScalarCount: number;
+}
+
+export const unknownDateLimitation = (count: number): string =>
+  `${String(count)} date value(s) are reported as { "$plist_type": "date", "iso8601": null } because the decoder could not represent their timestamps.`;
+
+export const binaryDatePrecisionOverlapLimitation = (count: number): string =>
+  `${String(count)} date value(s) are reported with unknown timestamps because their sub-millisecond source records overlap another reachable binary object and the public date projection cannot express their exact instants.`;
+
+export const unknownScalarLimitation = (count: number): string =>
+  `${String(count)} XML scalar value(s) could not be established; their exact literals and reasons are retained in { "$plist_type": "unknown", "element": ..., "literal": ..., "reason": ... } wrappers.`;
+
+export const nonFiniteRealLimitation = (count: number): string =>
+  `${String(count)} non-finite real value(s) are reported as { "$plist_type": "real", "value": "<spelling>" } using canonical numeric labels nan, +infinity or -infinity because a JSON number cannot carry them.`;
+
+export const negativeZeroReal = (): Record<string, JsonValue> => ({
+  $plist_type: "real",
+  value: "-0",
+});
+
+export const negativeZeroRealLimitation = (count: number): string =>
+  `${String(count)} negative-zero real value(s) are reported as { "$plist_type": "real", "value": "-0" } because a JSON number cannot carry the sign of zero.`;
+
+export const projectedScalarLimitations = (
+  projected: Omit<ProjectedPlistValue, "value">,
+  datePrecisionOverlapCount = 0,
+): string[] => {
+  const limitations: string[] = [];
+  const {
+    nonFiniteRealCount,
+    negativeZeroRealCount,
+    unknownDateCount,
+    unknownScalarCount,
+  } = projected;
+  const append = (count: number, format: (count: number) => string) => {
+    if (count !== 0) limitations.push(format(count));
+  };
+  append(nonFiniteRealCount, nonFiniteRealLimitation);
+  append(negativeZeroRealCount, negativeZeroRealLimitation);
+  append(unknownDateCount, unknownDateLimitation);
+  append(datePrecisionOverlapCount, binaryDatePrecisionOverlapLimitation);
+  append(unknownScalarCount, unknownScalarLimitation);
+  return limitations;
+};
+
+export const projectPlistValue = (
+  value: unknown,
+  onWrappedScalar?: (value: Record<string, JsonValue>) => void,
+  maximumDepth = MAX_PLIST_DEPTH,
+): ProjectedPlistValue => {
+  let nonFiniteRealCount = 0;
+  let negativeZeroRealCount = 0;
+  let unknownDateCount = 0;
+  let unknownScalarCount = 0;
+  const scalar = (value: Record<string, JsonValue>): JsonValue => {
+    onWrappedScalar?.(value);
+    return value;
+  };
   const project = (item: unknown, depth: number): JsonValue => {
-    if (depth > MAX_PLIST_DEPTH)
-      throw new RangeError(
-        `Plist exceeds ${String(MAX_PLIST_DEPTH)} nesting levels`,
-      );
+    if (depth > maximumDepth) throw new PlistNestingLimitError(maximumDepth);
+    if (item !== null && typeof item === "object" && types.isProxy(item))
+      throw invariantViolation("Plist values cannot contain proxies");
     if (item instanceof Uint8Array)
-      return {
+      return scalar({
         $plist_type: "data",
         base64: Buffer.from(item).toString("base64"),
-      };
-    if (item instanceof Date)
-      return { $plist_type: "date", iso8601: item.toISOString() };
-    if (typeof item === "number" && !Number.isFinite(item)) {
-      unknownRealCount += 1;
-      return { $plist_type: "real", value: null };
+      });
+    if (item instanceof UnknownPlistScalar) {
+      unknownScalarCount += 1;
+      return scalar({
+        $plist_type: "unknown",
+        element: item.element,
+        literal: item.rawLiteral,
+        reason: item.reason,
+      });
     }
-    if (Array.isArray(item))
-      return item.map((entry: unknown) => project(entry, depth + 1));
-    if (item !== null && typeof item === "object")
-      return Object.fromEntries(
-        Object.entries(item).map(([key, entry]) => [
-          key,
-          project(entry, depth + 1),
-        ]),
-      );
-    return z.union([z.string(), z.number(), z.boolean(), z.null()]).parse(item);
+    if (item instanceof Date) {
+      const valid = !Number.isNaN(Date.prototype.getTime.call(item));
+      if (!valid) unknownDateCount += 1;
+      return scalar({
+        $plist_type: "date",
+        iso8601: valid ? Date.prototype.toISOString.call(item) : null,
+      });
+    }
+    if (typeof item === "number" && !Number.isFinite(item)) {
+      nonFiniteRealCount += 1;
+      const label = Number.isNaN(item)
+        ? "nan"
+        : item > 0
+          ? "+infinity"
+          : "-infinity";
+      return scalar({ $plist_type: "real", value: label });
+    }
+    if (typeof item === "number" && Object.is(item, -0)) {
+      negativeZeroRealCount += 1;
+      return scalar(negativeZeroReal());
+    }
+    if (typeof item === "bigint")
+      return scalar({ $plist_type: "integer", decimal: item.toString() });
+    if (Array.isArray(item)) {
+      const result: JsonValue[] = [];
+      for (let index = 0; index < item.length; index++) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, index);
+        if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
+          throw invariantViolation(
+            "Plist arrays require dense data properties without accessors",
+          );
+        result.push(project(descriptor.value, depth + 1));
+      }
+      return result;
+    }
+    if (item !== null && typeof item === "object") {
+      const entries: [string, JsonValue][] = [];
+      for (const key of Reflect.ownKeys(item)) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, key);
+        if (descriptor?.enumerable !== true) continue;
+        if (typeof key !== "string" || !Object.hasOwn(descriptor, "value"))
+          throw invariantViolation(
+            "Plist dictionary entries require string keys and data properties",
+          );
+        entries.push([key, project(descriptor.value, depth + 1)]);
+      }
+      const result = Object.fromEntries(entries);
+      copyPlistUidIdentity(item, result);
+      return result;
+    }
+    return jsonScalarSchema.parse(item);
   };
   const projected = project(value, 0);
-  return { value: projected, unknownRealCount };
+  return {
+    value: projected,
+    nonFiniteRealCount,
+    negativeZeroRealCount,
+    unknownDateCount,
+    unknownScalarCount,
+  };
 };

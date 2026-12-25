@@ -1,54 +1,71 @@
 import type { ElectronStaticFindings } from "./electronStaticAnalysisTypes.js";
+import type {
+  JavaScriptSdkBindingEvidence,
+  JavaScriptSdkClientSummary,
+  JavaScriptSdkDeferredCall,
+  JavaScriptSdkHttpMethod,
+} from "./javascriptClientSdkTypes.js";
+import type { JavaScriptRouteSourceFacts } from "./javascriptRouteFacts.js";
+import type { JavaScriptStaticCoverage } from "./javascriptStaticCoverage.js";
 
-/** Static syntax context retained for later artifact path resolution. */
+export const JAVASCRIPT_AST_FINGERPRINT_ALGORITHM = "babel-ast-v3";
+
+export const VITE_OUTPUT_DEPENDENCY_PREFIX = "vite-output:";
+
 export type JavaScriptStaticPathContext =
   | "module-specifier"
   | "filesystem-expression";
 
-/** One source coordinate produced by the JavaScript parser. */
 export interface JavaScriptSourcePoint {
   readonly line: number;
   readonly column: number;
 }
 
-/** One exact source range within a JavaScript artifact. */
 export interface JavaScriptSourceRange {
   readonly start: JavaScriptSourcePoint;
   readonly end: JavaScriptSourcePoint;
 }
 
 interface JavaScriptStaticReferenceState {
+  readonly operation: "load" | "resolve";
   readonly kind:
     | "static-import"
     | "dynamic-import"
     | "require"
     | "worker"
-    | "service-worker";
+    | "service-worker"
+    | "worklet";
   readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
   readonly module_runtime?: string;
+  readonly resolution_base_path?: string;
+  readonly loader?: "commonjs-loader" | "factory-loader" | "create-require";
+  readonly loader_authority?: "candidate";
+  readonly path_base?: "source-directory";
   readonly location: JavaScriptSourceRange;
 }
 
-/** A statically visible module, worker, or service-worker reference. */
 export type JavaScriptStaticReference = JavaScriptStaticReferenceState &
   (
     | { readonly specifier: string; readonly expression: null }
     | { readonly specifier: null; readonly expression: string }
   );
 
-/** A route or network endpoint literal observed in syntax. */
 export interface JavaScriptStaticEndpoint {
   readonly kind: "route" | "network";
   readonly value: string;
   readonly mechanism: string;
+  readonly interpretation?: "candidate";
+  readonly resolution?: "partial";
+  readonly method?: JavaScriptSdkHttpMethod;
+  readonly sdk_profile?: string;
+  readonly target_name?: string;
+  readonly argument_keys?: readonly string[];
+  readonly binding_evidence?: JavaScriptSdkBindingEvidence;
   readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
   readonly module_runtime?: string;
   readonly location: JavaScriptSourceRange;
 }
 
-/** A storage surface observed without executing application code. */
 export interface JavaScriptStaticStorage {
   readonly kind:
     | "local-storage"
@@ -56,10 +73,10 @@ export interface JavaScriptStaticStorage {
     | "indexed-db"
     | "cache-storage"
     | "sqlite";
+  readonly interpretation?: "candidate";
   readonly name: string | null;
   readonly mechanism: string;
   readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
   readonly module_runtime?: string;
   readonly location: JavaScriptSourceRange;
 }
@@ -72,13 +89,11 @@ interface JavaScriptBundlerModuleState {
   readonly location: JavaScriptSourceRange;
 }
 
-/** One exact module factory recovered from a Webpack/Rspack registration. */
 export interface JavaScriptBundlerModule extends JavaScriptBundlerModuleState {
   readonly structural_fingerprint_sha256: string;
-  readonly structural_fingerprint_algorithm: "babel-ast-v1";
+  readonly structural_fingerprint_algorithm: typeof JAVASCRIPT_AST_FINGERPRINT_ALGORITHM;
 }
 
-/** One statically recognized bundler chunk or module registration. */
 export interface JavaScriptBundlerRegistration {
   readonly bundler: "webpack" | "rspack" | "esbuild";
   readonly runtime: string;
@@ -94,25 +109,26 @@ export interface JavaScriptBundlerRegistration {
   readonly location: JavaScriptSourceRange;
 }
 
-/** Static Electron role paths discovered from package or JavaScript syntax. */
 export interface JavaScriptRolePath {
   readonly role: "preload" | "renderer";
+  readonly loader_authority?: "candidate";
   readonly path: string;
   readonly resolution_context: JavaScriptStaticPathContext;
+  readonly path_base?: "source-directory";
   readonly mechanism: string;
   readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
   readonly module_runtime?: string;
   readonly location: JavaScriptSourceRange;
 }
 
-/** Deterministic AST-only analysis of one JavaScript source file. */
 export interface JavaScriptStaticAnalysis {
   readonly parse_status: "complete" | "partial" | "failed";
+  readonly analysis_coverage: JavaScriptStaticCoverage;
   readonly parse_error_count: number;
   readonly visited_ast_nodes: number;
   readonly references: readonly JavaScriptStaticReference[];
   readonly endpoints: readonly JavaScriptStaticEndpoint[];
+  readonly routes?: JavaScriptRouteSourceFacts;
   readonly storage: readonly JavaScriptStaticStorage[];
   readonly bundler_registrations: readonly JavaScriptBundlerRegistration[];
   readonly role_paths: readonly JavaScriptRolePath[];
@@ -121,8 +137,9 @@ export interface JavaScriptStaticAnalysis {
     readonly location: JavaScriptSourceRange;
   }[];
   readonly vendors: readonly string[];
+  readonly sdk_clients?: readonly JavaScriptSdkClientSummary[];
+  readonly deferred_sdk_calls?: readonly JavaScriptSdkDeferredCall[];
   readonly electron: ElectronStaticFindings;
+  readonly loaderCondition?: string;
   readonly limitations: readonly string[];
 }
-
-/** Hard bounds applied to one AST-only JavaScript analysis. */

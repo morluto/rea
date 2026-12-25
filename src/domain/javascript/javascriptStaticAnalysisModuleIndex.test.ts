@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { JavaScriptModuleRangeIndex } from "./javascriptStaticAnalysisFindings.js";
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 it.each(["direct", "call"])(
   "recovers standalone module factories dispatched with %s",
@@ -62,6 +62,210 @@ it("does not treat a same-named shadow as the factory exports parameter", () => 
   ]);
 });
 
+it("does not resolve a parameter named require as a module dependency", () => {
+  const analysis = analyzeJavaScriptStaticSource(
+    `function run(require) { return require("./ghost.cjs"); }`,
+  );
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "./ghost.cjs" }),
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({
+      kind: "require",
+      specifier: null,
+      expression: 'require("./ghost.cjs")',
+    }),
+  );
+});
+
+it("keeps a top-level wrapper require redeclaration", () => {
+  const analysis = analyzeJavaScriptStaticSource(
+    `var require; require("./wrapper.cjs");`,
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({ specifier: "./wrapper.cjs" }),
+  );
+});
+
+it("retains the wrapper dependency evaluated inside its replacing assignment", () => {
+  const analysis = analyzeJavaScriptStaticSource(
+    `var require; require = require("./before-replacement.cjs");`,
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({ specifier: "./before-replacement.cjs" }),
+  );
+});
+
+it.each([
+  [
+    "a deferred function assignment",
+    `var require; function load() { require = require("./maybe.cjs"); } load(); load();`,
+  ],
+  [
+    "an assignment repeated by a loop",
+    `var require; while (condition) { require = require("./maybe.cjs"); }`,
+  ],
+])("keeps %s unknown", (_label, source) => {
+  const analysis = analyzeJavaScriptStaticSource(source);
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "./maybe.cjs" }),
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({ kind: "require", specifier: null }),
+  );
+});
+
+it.each([
+  [
+    "a skipped wrapper write",
+    `var require; if (false) require = localLoader; require("./ghost.cjs");`,
+    "./ghost.cjs",
+  ],
+  [
+    "a skipped createRequire write",
+    `import { createRequire } from "node:module"; let require = () => "local"; if (false) require = createRequire(import.meta.url); require("./ghost.cjs");`,
+    "./ghost.cjs",
+  ],
+  [
+    "a class static field write before its computed key in source order",
+    `var require; class C { static value = (require = () => "local"); [require("./computed-key.cjs")]() {} }`,
+    "./computed-key.cjs",
+  ],
+  [
+    "a loop condition write before a later call",
+    `var require; while ((require = () => "local", false)) {} require("./after-loop.cjs");`,
+    "./after-loop.cjs",
+  ],
+])("preserves uncertainty for %s", (_label, source, specifier) => {
+  const analysis = analyzeJavaScriptStaticSource(source);
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier }),
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({ kind: "require", specifier: null }),
+  );
+});
+
+it("keeps a proven createRequire binding", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    import { createRequire as makeRequire } from "node:module";
+    const require = makeRequire(import.meta.url);
+    require("./created.cjs");
+  `);
+  expect(analysis.references).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ specifier: "./created.cjs" }),
+    ]),
+  );
+});
+
+it("recognizes only factory loader calls and supported bind references", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    globalThis.webpackChunkApp.push([[1], {
+      "factory": function (module, exports, loader) {
+        loader.resolve("./not-a-dependency.cjs");
+        loader("./dependency.cjs");
+        loader.bind(module, "./bound-dependency.cjs");
+      }
+    }]);
+  `);
+  expect(analysis.references.map(({ specifier }) => specifier)).toEqual(
+    expect.arrayContaining(["./dependency.cjs", "./bound-dependency.cjs"]),
+  );
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "./not-a-dependency.cjs" }),
+  );
+});
+
+it("keeps reassigned factory loaders unknown instead of resolving imports", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    globalThis.webpackChunkApp.push([[1], {
+      "factory": function (module, exports, loader) {
+        loader = userInput;
+        loader("./uncertain.cjs");
+      }
+    }]);
+  `);
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "./uncertain.cjs" }),
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({ kind: "require", specifier: null }),
+  );
+});
+
+it("keeps a reassigned function named require unknown", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    function require() { return userInput; }
+    require = replacement;
+    require("./uncertain.cjs");
+  `);
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "./uncertain.cjs" }),
+  );
+  expect(analysis.references).toContainEqual(
+    expect.objectContaining({ kind: "require", specifier: null }),
+  );
+});
+
+it("does not treat a shadowed webpack loader name as bundler ownership", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    function local(__webpack_require__) {
+      __webpack_require__("./ghost.cjs");
+      __webpack_require__.e("ghost-chunk");
+    }
+  `);
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "./ghost.cjs" }),
+  );
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "chunk:ghost-chunk" }),
+  );
+});
+
+it("uses recovered factory and runtime loader identities for webpack imports and chunks", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    globalThis.webpackChunkApp.push([[1], {
+      "factory": function (module, exports, __webpack_require__) {
+        __webpack_require__("./factory-dependency.cjs");
+        __webpack_require__.e("factory-chunk");
+      }
+    }, function (__webpack_require__) {
+      __webpack_require__("factory");
+      __webpack_require__.e("runtime-chunk");
+    }]);
+  `);
+  expect(analysis.references.map(({ specifier }) => specifier)).toEqual(
+    expect.arrayContaining([
+      "./factory-dependency.cjs",
+      "chunk:factory-chunk",
+      "chunk:runtime-chunk",
+    ]),
+  );
+  expect(analysis.bundler_registrations[0]?.async_chunk_keys).toEqual(
+    expect.arrayContaining(["factory-chunk", "runtime-chunk"]),
+  );
+});
+
+it("does not attribute a shadowed factory loader parameter to async chunks", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    globalThis.webpackChunkApp.push([[1], {
+      "factory": function (module, exports, loader) {
+        function local(__webpack_require__) {
+          __webpack_require__.e("ghost-chunk");
+        }
+        loader.e("real-chunk");
+      }
+    }]);
+  `);
+  expect(analysis.bundler_registrations[0]?.async_chunk_keys).toEqual([
+    "real-chunk",
+  ]);
+  expect(analysis.references).not.toContainEqual(
+    expect.objectContaining({ specifier: "chunk:ghost-chunk" }),
+  );
+});
+
 it("does not confuse a shadowed dispatch table with the outer module table", () => {
   const analysis = analyzeJavaScriptStaticSource(`(() => {
     const modules = { 17(module) { module.exports = require("electron"); } };
@@ -106,6 +310,197 @@ it("only attributes bootstrap entries to the recovered loader binding", () => {
     { entry_module_keys: ["17"] },
   ]);
 });
+
+const queuedWebpackEntry =
+  'var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));';
+const drainedWebpackEntry = `${queuedWebpackEntry}
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`;
+const webpackStartupFunction = `__webpack_require__.x = () => {
+    ${drainedWebpackEntry}
+    return __webpack_exports__;
+  };`;
+
+it.each([
+  ["an onChunksLoaded callback followed by a drain", drainedWebpackEntry, true],
+  [
+    "the dispatched startup function",
+    `${webpackStartupFunction}
+    var __webpack_exports__ = __webpack_require__.x();`,
+    true,
+  ],
+  [
+    "a startup function dispatched after runtime helpers",
+    `${webpackStartupFunction}
+    (() => { __webpack_require__.d = (exports, getters) => {}; })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+    true,
+  ],
+  ...[
+    "return next();",
+    "return __webpack_require__.e(96).then(next);",
+    "return Promise.all([__webpack_require__.e(96), __webpack_require__.e(97)]).then(next);",
+  ].map(
+    (delegation) =>
+      [
+        `a startup function wrapped with ${delegation}`,
+        `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => { ${delegation} };
+    })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+        true,
+      ] as const,
+  ),
+  [
+    "an onChunksLoaded callback queued before another entry",
+    `${queuedWebpackEntry}
+    __webpack_require__.O(undefined, ["vendors"], () => {});
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
+    true,
+  ],
+  [
+    "a startup function assigned and dispatched in a comma expression",
+    "__webpack_require__.x = () => __webpack_require__(17), __webpack_require__.x();",
+    true,
+  ],
+  [
+    "an onChunksLoaded result drained within a comma expression",
+    `${queuedWebpackEntry}
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__), globalThis.result = __webpack_exports__;`,
+    true,
+  ],
+  [
+    "an onChunksLoaded registration and drain in separate initializers",
+    'var queued = __webpack_require__.O(undefined, ["vendors"], () => __webpack_require__(17)), drained = __webpack_require__.O(queued);',
+    true,
+  ],
+  [
+    "a comma expression dispatch before assignment",
+    "__webpack_require__.x(), __webpack_require__.x = () => __webpack_require__(17);",
+    false,
+  ],
+  [
+    "a conditional dispatch after startup assignment",
+    "__webpack_require__.x = () => __webpack_require__(17), flag && __webpack_require__.x();",
+    false,
+  ],
+  [
+    "a comma expression replacement before dispatch",
+    '__webpack_require__.x = () => __webpack_require__(17), Reflect.set(__webpack_require__, "x", () => {}), __webpack_require__.x();',
+    false,
+  ],
+  [
+    "a startup wrapper that never reaches its delegation",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => { if (false) return next(); };
+    })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a dispatch statement after the bootstrap has returned",
+    `${webpackStartupFunction}
+    return;
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function dispatched as the bootstrap return value",
+    `${webpackStartupFunction}
+    return __webpack_require__.x();`,
+    true,
+  ],
+  ["registration without a drain", queuedWebpackEntry, false],
+  ["a startup function without dispatch", webpackStartupFunction, false],
+  [
+    "a startup function replaced before dispatch",
+    `${webpackStartupFunction}
+    __webpack_require__.x = () => {};
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function replaced by a helper before dispatch",
+    `${webpackStartupFunction}
+    (() => { __webpack_require__.x = () => {}; })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function deleted before dispatch",
+    `${webpackStartupFunction}
+    delete __webpack_require__.x;
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function wrapped without delegation",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => {};
+    })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function passed to an observer by its wrapper",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      var observed;
+      var observe = (startup) => { observed = startup; };
+      __webpack_require__.x = () => { observe(next); };
+    })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function replaced through Reflect.set before dispatch",
+    `${webpackStartupFunction}
+    Reflect.set(__webpack_require__, "x", () => {});
+    var __webpack_exports__ = __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "an onChunksLoaded runtime replaced before the drain",
+    `${queuedWebpackEntry}
+    __webpack_require__.O = () => {};
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
+    false,
+  ],
+] as const)(
+  "tracks webpack startup entries from %s",
+  (_label, startup, runs) => {
+    const analysis = analyzeJavaScriptStaticSource(`(() => {
+    var __webpack_modules__ = {
+      17: (module) => { module.exports = require("electron"); }
+    };
+    var __webpack_module_cache__ = {};
+    function __webpack_require__(moduleId) {
+      var cachedModule = __webpack_module_cache__[moduleId];
+      if (cachedModule !== undefined) return cachedModule.exports;
+      var module = __webpack_module_cache__[moduleId] = { exports: {} };
+      __webpack_modules__[moduleId](module, module.exports, __webpack_require__);
+      return module.exports;
+    }
+    __webpack_require__.helper = (id) => __webpack_require__(id);
+    var runtime = {};
+    runtime.x = (id) => __webpack_require__(id);
+    ${startup}
+  })();`);
+    expect(analysis.bundler_registrations).toMatchObject([
+      {
+        runtime_require_name: "__webpack_require__",
+        entry_module_keys: runs ? ["17"] : [],
+        unknown_entry_module_keys: 0,
+      },
+    ]);
+  },
+);
 
 it("preserves first insertion precedence and inclusive interval bounds", () => {
   const nested = new JavaScriptModuleRangeIndex(100);

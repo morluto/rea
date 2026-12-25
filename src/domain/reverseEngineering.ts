@@ -1,0 +1,160 @@
+import { timerDurationMsSchema } from "./analysisResourceLimits.js";
+import type { AnalysisControlLimit } from "./analysisSettings.js";
+import { z } from "zod";
+import { constants as bufferConstants } from "node:buffer";
+import { commandEvidenceDetailSchema } from "./commandObservation.js";
+import type { EvidenceProvider } from "./evidence.js";
+import { localPathStringSchema } from "./localPath.js";
+import { RAW_BINARY_ENTRY_POINT } from "./rawBinary.js";
+import { rejectUnpairedSurrogates } from "./stringPatterns.js";
+
+export const DEFAULT_REVERSE_COMMAND_TIMEOUT_MS = 120_000;
+
+export const DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_REVERSE_COMMAND_OUTPUT_BYTES = Math.floor(
+  (bufferConstants.MAX_STRING_LENGTH - 1024 * 1024) / (2 * 6),
+);
+export const reverseCommandOutputLimit = (
+  bytes: number,
+): AnalysisControlLimit => ({
+  control_kind: "parameter",
+  parameter: "max_output_bytes",
+  effective_value: bytes,
+  unit: "bytes",
+  minimum: 1,
+  maximum: MAX_REVERSE_COMMAND_OUTPUT_BYTES,
+  default_value: DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+  applies_at: "next_call",
+});
+const reverseCommandOutputBytesSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_REVERSE_COMMAND_OUTPUT_BYTES)
+  .exactOptional()
+  .describe(
+    `Combined stdout/stderr byte budget before decoding (default ${String(DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES)}, range 1..${String(MAX_REVERSE_COMMAND_OUTPUT_BYTES)}). Applies on the next call without restarting REA. The maximum reserves JSON-escaping space for both Evidence mirrors under Node's single-string ceiling. Reaching it stops collection and requests provider termination; completion remains unknown. Confirm effects and cleanup before repeating a command. Does not raise the MCP client's receive buffer.`,
+  );
+
+const reverseCommandTimeoutSchema = timerDurationMsSchema
+  .exactOptional()
+  .describe(
+    "Wall-clock budget in milliseconds. Target preflight shares one budget across stat and digest, and the one-shot command receives that budget again (default 120000 each). Omitted means 120000. Applies on the next call. Output admission is separately controlled by max_output_bytes; does not raise Ghidra or Hopper startup deadlines or debugger session deadlines.",
+  );
+
+const commandExecutionFields = {
+  command_timeout_ms: reverseCommandTimeoutSchema,
+  max_output_bytes: reverseCommandOutputBytesSchema,
+};
+
+export const OBJDUMP_ARTIFACT_OPERATIONS = [
+  "file_headers",
+  "section_headers",
+  "symbols",
+  "relocations",
+  "dwarf",
+  "disassemble",
+  "disassemble_all",
+] as const;
+
+const objdumpArtifactInputSchema = z
+  .object({
+    path: localPathStringSchema,
+    operation: z.enum(OBJDUMP_ARTIFACT_OPERATIONS).exclude(["disassemble"]),
+    follow_debug_links: z.boolean().default(false),
+    ...commandExecutionFields,
+  })
+  .strict();
+
+const objdumpDisassemblyInputSchema = objdumpArtifactInputSchema.extend({
+  operation: z.literal("disassemble"),
+  symbol: rejectUnpairedSurrogates(
+    z
+      .string()
+      .min(1)
+      .regex(/^[^\x00]*$/u),
+    "Symbol must be well-formed Unicode.",
+  )
+    .describe(
+      "Native symbol to disassemble, expressed as well-formed Unicode. Matching and symbol boundaries follow the selected executable; omitted means all code sections.",
+    )
+    .optional(),
+});
+
+const objdumpArchitecturesInputSchema = z.strictObject({
+  operation: z.literal("architectures"),
+  ...commandExecutionFields,
+});
+
+export const objdumpInputSchema = z.discriminatedUnion("operation", [
+  objdumpArtifactInputSchema.extend({ detail: commandEvidenceDetailSchema }),
+  objdumpDisassemblyInputSchema.extend({ detail: commandEvidenceDetailSchema }),
+  objdumpArchitecturesInputSchema.extend({
+    detail: commandEvidenceDetailSchema,
+  }),
+]);
+
+const rizinNameSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9_.+\-]*$/u,
+    "must be a Rizin name: letters, digits, '_', '.', '+' or '-', starting with a letter or digit",
+  );
+
+const RIZIN_ASM_BITS = [4, 8, 16, 32, 64] as const;
+
+export const rizinInputSchema = z
+  .object({
+    path: localPathStringSchema,
+    command: z
+      .string()
+      .min(1)
+      .refine(
+        (value) => !/[\r\n\u0000]/u.test(value),
+        "A single command line is required",
+      ),
+    asm_arch: rizinNameSchema
+      .exactOptional()
+      .describe(
+        "Rizin arch plugin, passed as -a, such as arm. Plugins differ between builds; e asm.arch=? lists them.",
+      ),
+    asm_bits: z
+      .literal(RIZIN_ASM_BITS)
+      .exactOptional()
+      .describe(
+        "Rizin asm.bits, passed as -b: 4, 8, 16, 32 or 64, such as 16 for Thumb. Omitted, Rizin's default applies.",
+      ),
+    asm_cpu: rizinNameSchema
+      .exactOptional()
+      .describe(
+        "Rizin asm.cpu, passed as -e asm.cpu=, such as cortexm; e asm.cpu=? lists those of the selected arch.",
+      ),
+    base_address: z
+      .string()
+      .regex(RAW_BINARY_ENTRY_POINT, {
+        message: "base_address must be a hexadecimal address of the form 0x…",
+      })
+      .exactOptional()
+      .describe(
+        "Address of file offset 0. REA passes -n and -m, so Rizin maps the file there as a raw image, reads no format headers, and keeps its default decoder unless asm_arch and asm_bits select one.",
+      ),
+    ...commandExecutionFields,
+  })
+  .strict();
+
+export type ObjdumpSelection =
+  | z.input<typeof objdumpArtifactInputSchema>
+  | z.input<typeof objdumpDisassemblyInputSchema>
+  | z.input<typeof objdumpArchitecturesInputSchema>;
+export type RizinInput = z.output<typeof rizinInputSchema>;
+
+export interface ProviderToolIdentification {
+  readonly identity: EvidenceProvider;
+  readonly limitations: readonly string[];
+}
+
+export interface ProviderVersionProbe {
+  readonly arguments: readonly string[];
+  readonly identify: (banner: string) => ProviderToolIdentification | undefined;
+  readonly assumedIdentity: string;
+}

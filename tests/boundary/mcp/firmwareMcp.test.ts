@@ -1,13 +1,11 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it as test, onTestFinished } from "vitest";
 import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwareToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import {
-  firmwareFixture,
-  assertFirmwareCleanup,
-} from "../../fixtures/firmware/provider.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { firmwareFixture } from "../../fixtures/firmware/provider.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const it = test.skipIf(process.platform !== "linux");
 
@@ -22,16 +20,15 @@ it("executes named firmware contracts with inline Evidence and no native binary 
       firmwareAnalysis: fixture.provider,
     },
   );
-  const client = new Client({ name: "firmware-regression", version: "1" });
+  const client = await linkFixtureClient(server, {
+    name: "firmware-regression",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = await client.listTools();
   for (const contract of FIRMWARE_TOOL_CONTRACTS) {
     expect(
@@ -52,5 +49,5 @@ it("executes named firmware contracts with inline Evidence and no native binary 
     expect(evidence.operation).toBe(contract.name);
     expect(evidence.raw_result).not.toBeNull();
   }
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });

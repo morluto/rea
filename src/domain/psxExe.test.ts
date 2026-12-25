@@ -1,92 +1,151 @@
 import { describe, expect, it } from "vitest";
-import { parseExecutableHeader } from "./binaryTarget.js";
-import { parsePsxExeHeader } from "./psxExe.js";
 
-const fixture = (): Buffer => {
-  const bytes = Buffer.alloc(4096);
-  bytes.write("PS-X EXE");
-  bytes.writeUInt32LE(0x80010010, 0x10);
-  bytes.writeUInt32LE(0x80010000, 0x18);
-  bytes.writeUInt32LE(2048, 0x1c);
-  bytes.writeUInt32LE(0x801fff00, 0x30);
-  bytes.writeUInt32LE(0xf0, 0x34);
-  return bytes;
-};
+import { recognizeFullBuffer as recognize } from "../../tests/fixtures/artifactFormatRecognition.js";
+import { psxExeMetadataSchema } from "./formatMetadata/psxExeMetadata.js";
+import { parsePsxExe, PSX_EXE_MAGIC } from "./psxExe.js";
+import { psxExe } from "./psxExe.fixture.js";
 
-describe("PS-X EXE declarations", () => {
-  it("recognizes content without a filename and preserves distinct load, entry and stack fields", () => {
-    const result = parseExecutableHeader(fixture(), "arm64");
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value).toMatchObject({
-      format: "psx-exe",
-      architecture: "mips",
-      psx: {
-        loadAddress: 0x80010000,
-        entryPoint: 0x80010010,
-        payloadSize: 2048,
-        stackBase: 0x801fff00,
-        stackOffset: 0xf0,
+const parse = (exe: Buffer) => parsePsxExe(exe, exe.length);
+
+describe("PS-X EXE header", () => {
+  it("reports every header field with complete coverage", () => {
+    const image = parse(psxExe());
+    expect(image.limitations).toEqual([]);
+    expect(psxExeMetadataSchema.parse(image.metadata)).toEqual({
+      kind: "psx-exe",
+      file_bytes: 0x1800,
+      initial_pc: 0x8001_0080,
+      initial_gp: 0x8003_8000,
+      text: { address: 0x8001_0000, size: 0x1000 },
+      data: { address: 0x8002_0000, size: 0x100 },
+      bss: { address: 0x8003_0000, size: 0x200 },
+      stack: { base: 0x801f_ff00, offset: 0xf0 },
+      initial_sp: 0x801f_fff0,
+      region_marker: "Sony Computer Entertainment Inc. for North America area",
+      region: "north-america",
+      declared_file_bytes: 0x1800,
+      size_agrees: true,
+    });
+    expect(image.entries).toEqual([
+      {
+        path: "header.bin",
+        offset: 0,
+        length: 0x800,
+        metadata: { kind: "psx-exe-entry", role: "header", load_address: null },
       },
+      {
+        path: "text.bin",
+        offset: 0x800,
+        length: 0x1000,
+        metadata: {
+          kind: "psx-exe-entry",
+          role: "text",
+          load_address: 0x8001_0000,
+        },
+      },
+    ]);
+  });
+
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+    "keeps the marker %s without naming a region",
+    (marker) => {
+      const image = parse(psxExe({ marker }));
+      expect(image.metadata).toMatchObject({
+        region_marker: marker,
+        region: null,
+      });
+      expect(() => structuredClone(image.metadata)).not.toThrow();
+    },
+  );
+
+  it("keeps an unlicensed marker without naming a region, and a zero stack base unset", () => {
+    const image = parse(psxExe({ marker: "homebrew", stackBase: 0 }));
+    expect(image.metadata).toMatchObject({
+      region_marker: "homebrew",
+      region: null,
+      initial_sp: null,
     });
   });
-  it("rejects BSS that aliases initialized payload through KSEG1", () => {
-    const bytes = fixture();
-    bytes.writeUInt32LE(0xa0010010, 0x28);
-    bytes.writeUInt32LE(64, 0x2c);
-    expect(parsePsxExeHeader(bytes, bytes.length).ok).toBe(false);
-  });
-  it("checks full file size independently from header probe size", () => {
-    const bytes = fixture().subarray(0, 2048);
-    expect(parsePsxExeHeader(bytes, 4096).ok).toBe(true);
-    expect(parsePsxExeHeader(bytes, 4095).ok).toBe(false);
-    expect(parsePsxExeHeader(bytes.subarray(0, 2047), 4096).ok).toBe(false);
-  });
-  it.each([
-    [0x1c, 0],
-    [0x1c, 0xffffffff],
-    [0x18, 0xfffffff0],
-    [0x10, 0x80010001],
-    [0x10, 0x80010800],
-    [0x18, 0x1f800000],
-    [0x34, 0xffffffff],
-  ])("rejects invalid field at %i", (offset, value) => {
-    const bytes = fixture();
-    bytes.writeUInt32LE(value, offset);
-    expect(parsePsxExeHeader(bytes, bytes.length).ok).toBe(false);
-  });
-  it("rejects overlapping BSS and retains a valid disjoint BSS declaration", () => {
-    const bytes = fixture();
-    bytes.writeUInt32LE(0x80010010, 0x28);
-    bytes.writeUInt32LE(64, 0x2c);
-    expect(parsePsxExeHeader(bytes, bytes.length).ok).toBe(false);
-    bytes.writeUInt32LE(0x80010800, 0x28);
-    const result = parsePsxExeHeader(bytes, bytes.length);
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.bssSize).toBe(64);
-  });
-});
 
-it("rejects high-bit signature aliases in both parsers and inventory", () => {
-  const bytes = fixture();
-  Buffer.from("d0d3add8a0c5d8c5", "hex").copy(bytes);
-  expect(parsePsxExeHeader(bytes, bytes.length).ok).toBe(false);
-  expect(parseExecutableHeader(bytes, "arm64").ok).toBe(false);
-});
-it("retains PS-X identity in artifact inventory and bounds unused trailing sectors", () => {
-  const bytes = fixture();
-  expect(parsePsxExeHeader(bytes, 4097).ok).toBe(false);
-  bytes.writeUInt32LE(1025, 0x1c);
-  expect(parsePsxExeHeader(bytes, 4096).ok).toBe(true);
-  expect(parsePsxExeHeader(bytes, 4097).ok).toBe(false);
-  expect(parsePsxExeHeader(bytes, 0x100000000).ok).toBe(false);
-});
+  it("clips text.bin to a truncated file and names the offset where it ends", () => {
+    const image = parse(psxExe({ textSize: 0x1000, textBytes: 0x600 }));
+    expect(image.metadata.size_agrees).toBe(false);
+    expect(image.entries[1]?.length).toBe(0x600);
+    expect(image.limitations).toEqual([
+      "The header declares 4096 text bytes ending at offset 0x1800; the file ends at offset 0xe00, 2560 bytes short, so text.bin holds 1536 bytes.",
+    ]);
+  });
 
-it.each([1, 2, 3, 1025])(
-  "rejects an entry shorter than one instruction with payload %i",
-  (payload) => {
-    const bytes = fixture();
-    bytes.writeUInt32LE(payload, 0x1c);
-    bytes.writeUInt32LE(0x80010000 + (payload === 1025 ? 1024 : 0), 0x10);
-    expect(parsePsxExeHeader(bytes, bytes.length).ok).toBe(false);
-  },
-);
+  it("names trailing bytes and an unaligned text size", () => {
+    const image = parse(psxExe({ textSize: 0x900, textBytes: 0x1000 }));
+    expect(image.metadata.size_agrees).toBe(false);
+    expect(image.entries[1]?.length).toBe(0x900);
+    expect(image.limitations).toEqual([
+      "The header declares 2304 text bytes ending at offset 0x1100; the 1792 bytes from there to the end of the file are outside the text image.",
+      "The text size 0x900 is not a multiple of 2048 bytes, the sector size the BIOS loader reads.",
+    ]);
+  });
+
+  it("omits text.bin when the file is only a header", () => {
+    const image = parse(psxExe({ textSize: 0x800, textBytes: 0 }));
+    expect(image.entries.map((entry) => entry.path)).toEqual(["header.bin"]);
+    expect(image.limitations.join(" ")).toContain("no text.bin is served");
+  });
+
+  it("refuses a non-integer file size", () => {
+    for (const fileSize of [Number.NaN, -1, 1.5])
+      expect(() => parsePsxExe(psxExe(), fileSize)).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({ kind: "malformed" }),
+        }),
+      );
+  });
+
+  it("refuses a header cut short with the offset where the file ends", () => {
+    const exe = psxExe().subarray(0, 0x100);
+    expect(() => parse(exe)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "psx-exe",
+          offset: 0x100,
+        }),
+      }),
+    );
+    expect(recognize(exe)).toMatchObject({
+      state: "recognized",
+      format: "psx-exe",
+    });
+  });
+
+  it("recognizes a magic-only header so the reader reports the missing bytes", () => {
+    const exe = psxExe().subarray(0, PSX_EXE_MAGIC.length);
+    expect(recognize(exe)).toMatchObject({
+      state: "recognized",
+      format: "psx-exe",
+    });
+    expect(() => parse(exe)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "psx-exe",
+          offset: PSX_EXE_MAGIC.length,
+          extent: {
+            availableBytes: PSX_EXE_MAGIC.length,
+            requiredBytes: 0x800,
+          },
+        }),
+      }),
+    );
+  });
+
+  it("recognizes the magic and nothing without it", () => {
+    expect(recognize(psxExe())).toMatchObject({
+      state: "recognized",
+      format: "psx-exe",
+    });
+    const other = psxExe();
+    other.write("PS-X EXF", 0, "latin1");
+    expect(recognize(other)).toBeUndefined();
+  });
+});
