@@ -543,6 +543,10 @@ time. `process_events` is `unknown` unless both captures have complete coverage,
 absent when neither capture observed events.
 When PID normalization is enabled, observed descendant PIDs in image names
 are replaced with `<pid>`.
+
+The journal records process-tree events together during finalization. It
+preserves their order within that stream. A trace constraint that depends on
+their order relative to other observations can return `unknown`.
 Events describe what happened; they never authorize REA to signal a process.
 Cleanup continues to use the ownership checks described below.
 

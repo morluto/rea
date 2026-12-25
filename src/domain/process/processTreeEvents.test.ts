@@ -8,6 +8,7 @@ import {
 } from "./processCapture.fixture.js";
 import type { UnverifiedProcessCapture } from "./processCapture.js";
 import { processCaptureComparisonSchema } from "./processComparison.js";
+import { processTraceSpecificationSchema } from "./processTraceSpecification.js";
 import type {
   ProcessTreeEvent,
   ProcessTreeObservation,
@@ -76,6 +77,37 @@ const capture = (tree?: ProcessTreeObservation): UnverifiedProcessCapture => ({
   ...emptyUnverifiedProcessCapture(),
   ...(tree === undefined ? {} : { process_tree: tree }),
 });
+const journal = (tree: ProcessTreeObservation) => ({
+  ...capture(tree),
+  event_journal: (
+    [
+      ["filesystem_checkpoints", 0],
+      ["lifecycle", 0],
+      ["lifecycle", 1],
+      ...tree.events.map((_, index) => ["process_tree_events", index] as const),
+      ["filesystem_checkpoints", 1],
+    ] as const
+  ).map(([collection, index], capture_order) => ({
+    capture_order,
+    collection,
+    index,
+  })),
+});
+const childOrder = { before: "born", after: "gone" };
+const lifecycleOrder = { before: "root-exit", after: "settled" };
+const unorderedWithRootExit = [
+  { events: ["born", "root-exit"] },
+  { events: ["gone", "root-exit"] },
+];
+const unorderedWithSettlement = [
+  { events: ["born", "settled"] },
+  { events: ["gone", "settled"] },
+];
+const independentStreams = {
+  kind: "partial_order",
+  happens_before: [childOrder, lifecycleOrder],
+  unordered_groups: [...unorderedWithRootExit, ...unorderedWithSettlement],
+} as const;
 const compare = (
   left: ProcessTreeObservation | undefined,
   right: ProcessTreeObservation | undefined,
@@ -304,23 +336,6 @@ describe("comparison", () => {
       events: [spawn, { ...exit, at_ms: 30 }],
     };
     expect(compare(child, later).process_events).toBe("unchanged");
-    const journal = (tree: ProcessTreeObservation) => ({
-      ...capture(tree),
-      event_journal: (
-        [
-          ["filesystem_checkpoints", 0],
-          ["lifecycle", 0],
-          ["lifecycle", 1],
-          ["process_tree_events", 0],
-          ["process_tree_events", 1],
-          ["filesystem_checkpoints", 1],
-        ] as const
-      ).map(([collection, index], capture_order) => ({
-        capture_order,
-        collection,
-        index,
-      })),
-    });
     const traceSpecification = {
       events: [
         { id: "born", exact: spawn },
@@ -360,6 +375,148 @@ describe("comparison", () => {
     });
   });
 
+  it.each([
+    [
+      "child before root",
+      {
+        kind: "partial_order",
+        happens_before: [
+          childOrder,
+          { before: "gone", after: "root-exit" },
+          lifecycleOrder,
+        ],
+      },
+      "unknown",
+    ],
+    [
+      "root before child",
+      {
+        kind: "partial_order",
+        happens_before: [
+          lifecycleOrder,
+          { before: "settled", after: "born" },
+          childOrder,
+        ],
+      },
+      "unknown",
+    ],
+    [
+      "child not before root",
+      {
+        ...independentStreams,
+        not_before: [{ event: "gone", anchor: "root-exit" }],
+        unordered_groups: [
+          { events: ["born", "root-exit"] },
+          ...unorderedWithSettlement,
+        ],
+      },
+      "unknown",
+    ],
+    [
+      "mixed prefix",
+      { ...independentStreams, prefix: ["root-exit"] },
+      "unknown",
+    ],
+    ["mixed suffix", { ...independentStreams, suffix: ["gone"] }, "unknown"],
+    ["known tree order in a mixed trace", independentStreams, "pass"],
+    [
+      "a known violation even when another edge is unknown",
+      {
+        kind: "partial_order",
+        happens_before: [
+          lifecycleOrder,
+          { before: "settled", after: "gone" },
+          { before: "gone", after: "born" },
+        ],
+      },
+      "fail",
+    ],
+    [
+      "mixed ordered variant",
+      {
+        kind: "finite_traces",
+        variants: [
+          { id: "ordered", trace: ["born", "gone", "root-exit", "settled"] },
+        ],
+      },
+      "unknown",
+    ],
+    [
+      "mixed unordered variant",
+      {
+        kind: "finite_traces",
+        variants: [
+          {
+            id: "unordered",
+            trace: [{ unordered: ["born", "gone", "root-exit", "settled"] }],
+          },
+        ],
+      },
+      "pass",
+    ],
+    [
+      "mixed unordered alternative after an ordered candidate",
+      {
+        kind: "finite_traces",
+        variants: [
+          { id: "ordered", trace: ["born", "gone", "root-exit", "settled"] },
+          {
+            id: "unordered",
+            trace: [{ unordered: ["born", "gone", "root-exit", "settled"] }],
+          },
+        ],
+      },
+      "pass",
+    ],
+    [
+      "mixed variant with impossible tree order",
+      {
+        kind: "finite_traces",
+        variants: [
+          { id: "reversed", trace: ["gone", "root-exit", "born", "settled"] },
+        ],
+      },
+      "fail",
+    ],
+  ] as const)(
+    "evaluates %s without treating journal insertion as event time",
+    (_case, language, status) => {
+      const recorded = journal(child);
+      const traceSpecification = processTraceSpecificationSchema.parse({
+        events: [
+          { id: "born", source: "process_events", exact: spawn },
+          { id: "gone", source: "process_events", exact: exit },
+          {
+            id: "root-exit",
+            source: "lifecycle",
+            exact: { event: "exit", ...recorded.exit },
+          },
+          {
+            id: "settled",
+            source: "lifecycle",
+            exact: { event: "settlement", ...recorded.settlement },
+          },
+        ],
+        language,
+      });
+      const { trace } = compareUnverifiedProcessCaptures(recorded, recorded, {
+        traceSpecification,
+      });
+      expect(trace?.left.status).toBe(status);
+      if (status === "unknown") {
+        expect(trace?.diagnostic).toMatchObject({
+          message: expect.stringContaining(
+            "order relative to other observations",
+          ),
+          locations: expect.arrayContaining([
+            expect.objectContaining({ collection: "process_tree_events" }),
+            expect.objectContaining({ collection: "lifecycle" }),
+          ]),
+        });
+      }
+    },
+  );
+
   it("rejects a stored result whose status ignores the event dimension", () => {
     const result = compare(empty, child);
     expect(
@@ -368,6 +525,53 @@ describe("comparison", () => {
         status: "unchanged",
       }).success,
     ).toBe(false);
+  });
+
+  it("attributes a missing optional event in a mixed variant to its own stream", () => {
+    const complete = journal(child);
+    const missingExit = journal({ coverage: observed, events: [spawn] });
+    const traceSpecification = processTraceSpecificationSchema.parse({
+      events: [
+        { id: "born", source: "process_events", exact: spawn },
+        {
+          id: "gone",
+          source: "process_events",
+          exact: exit,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "root-exit",
+          source: "lifecycle",
+          exact: { event: "exit", ...complete.exit },
+        },
+        {
+          id: "settled",
+          source: "lifecycle",
+          exact: { event: "settlement", ...complete.settlement },
+        },
+      ],
+      language: {
+        kind: "finite_traces",
+        variants: [
+          {
+            id: "all",
+            trace: [{ unordered: ["born", "gone", "root-exit", "settled"] }],
+          },
+        ],
+      },
+    });
+    expect(
+      compareUnverifiedProcessCaptures(complete, missingExit, {
+        traceSpecification,
+      }),
+    ).toMatchObject({
+      exit: "unchanged",
+      process_events: "changed",
+      trace: {
+        verdict: "different",
+        diagnostic: { side: "right", event_ids: ["gone"] },
+      },
+    });
   });
 });
 
