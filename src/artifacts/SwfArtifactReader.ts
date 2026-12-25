@@ -19,12 +19,15 @@ import {
 const movieRegions = (movie: SwfMovie) => {
   const region = (
     path: string,
-    { metadata, bytes }: SwfMovie["scripts" | "binaryData" | "sounds"][number],
+    {
+      metadata,
+      bytes,
+    }: SwfMovie["scripts" | "binaryData" | "sounds" | "shapes"][number],
+    derived = false,
   ) => ({
     path,
     byteOffset:
-      movie.metadata.signature === "FWS" &&
-      !(metadata.kind === "swf-sound" && metadata.wave_rate_hz !== undefined)
+      movie.metadata.signature === "FWS" && !derived
         ? metadata.normalized_payload_offset
         : null,
     formatMetadata: metadata,
@@ -47,8 +50,17 @@ const movieRegions = (movie: SwfMovie) => {
       region(
         `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
         entry,
+        entry.metadata.wave_rate_hz !== undefined,
       ),
     ),
+    ...movie.shapes.map((entry, index) => {
+      const svg = entry.metadata.conversion === "svg";
+      return region(
+        "shapes/" + String(index + 1) + (svg ? ".svg" : ".bin"),
+        entry,
+        svg,
+      );
+    }),
   ];
 };
 

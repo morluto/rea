@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { swfShape } from "../../tests/fixtures/swfShape.js";
 
 import {
   traceAbc,
@@ -30,12 +31,9 @@ const decode = (
   bytes: Uint8Array,
   fileBytes = bytes.length,
   expandedBytes?: number,
+  limits: SwfReaderLimits = DEFAULT_SWF_READER_LIMITS,
 ) => {
-  const decoder = createSwfDecoder(
-    fileBytes,
-    DEFAULT_SWF_READER_LIMITS,
-    expandedBytes,
-  );
+  const decoder = createSwfDecoder(fileBytes, limits, expandedBytes);
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
@@ -310,6 +308,140 @@ describe("SWF tag stream", () => {
   it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
   });
+});
+
+it.each([2, 22, 32, 83] as const)(
+  "exports solid fills and round strokes for shape tag %i",
+  (code) => {
+    const result = decode(
+      swfMovie([swfShape(code, { stroke: true, rule: 4 })]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const entry = result.value.shapes[0]!;
+    expect(entry.metadata).toMatchObject({
+      kind: "swf-shape",
+      character_id: 41,
+      tag_code: code,
+      conversion: "svg",
+    });
+    const svg = entry.bytes.toString();
+    expect(svg).toContain('width="52" height="32" viewBox="-20 -20 1040 640"');
+    expect(svg).toContain('fill="#1464b4"');
+    expect(svg).toContain('stroke="#321428"');
+    expect(svg).toContain('stroke-width="40"');
+    expect(svg).toContain("M0 0L1000 0L1000 600L0 600L0 0Z");
+    expect(svg.includes("opacity=")).toBe(code === 32 || code === 83);
+    expect(svg).toContain(
+      code === 83 ? 'fill-rule="nonzero"' : 'fill-rule="evenodd"',
+    );
+  },
+);
+
+it("reverses left-hand fills and preserves the quadratic control point", () => {
+  const result = decode(
+    swfMovie([swfShape(32, { reverse: true, curved: true })]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const svg = result.value.shapes[0]!.bytes.toString();
+  expect(svg).toContain('viewBox="0 -50 1000 650"');
+  expect(svg).toContain("Q500 -100 0 0");
+});
+
+it("keeps the stroke around a curve outside the DefineShape4 edge bounds", () => {
+  const parsed = decode(
+    swfMovie([swfShape(83, { stroke: true, curved: true })]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes[0]!.bytes.toString()).toContain(
+    'viewBox="-20 -70 1040 690"',
+  );
+});
+
+it("preserves the complete tag payload when a vector preview is unavailable", () => {
+  const unsupported = swfShape(32, { fill: 0x40 });
+  const data = swfMovie([
+    unsupported,
+    swfShape(22, { open: true }),
+    swfTag(2, Buffer.of(1)),
+    swfShape(32),
+  ]);
+  const result = decode(data);
+  if (!result.ok) throw new Error(result.error.message);
+  const shapes = result.value.shapes;
+  expect(shapes.map((s) => s.metadata.conversion)).toEqual([
+    "unsupported",
+    "malformed",
+    "malformed",
+    "svg",
+  ]);
+  expect(shapes[0]?.bytes.equals(unsupported.subarray(2))).toBe(true);
+  expect(shapes[2]?.metadata.character_id).toBeNull();
+  const limited = decode(data, data.length, 15);
+  if (!limited.ok) throw new Error(limited.error.message);
+  expect(limited.value.shapes[3]?.metadata).toMatchObject({
+    conversion: "limited",
+    conversion_limits: [
+      { parameter: "artifact_limits.expanded_bytes", effective: 15 },
+    ],
+  });
+});
+
+it("identifies the exhausted shape work allowance without discarding the tag", () => {
+  const tag = swfShape(32);
+  const data = swfMovie([tag]);
+  const result = decode(data, data.length, undefined, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    tag_count: 3,
+  });
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes[0]).toMatchObject({
+    metadata: {
+      conversion: "limited",
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.swf.tag_count",
+          effective: 3,
+          required_at_least: 4,
+        },
+      ],
+    },
+    bytes: tag.subarray(2),
+  });
+});
+
+it("reports both media controls when neither can fit the SVG", () => {
+  const data = swfMovie([swfShape(32)]);
+  const parsed = decode(data, data.length, data.length, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: data.length,
+  });
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const controls = parsed.value.shapes[0]!.metadata.conversion_limits!;
+  expect(controls.map(({ parameter }) => parameter)).toEqual([
+    "artifact_limits.swf.movie_bytes",
+    "artifact_limits.expanded_bytes",
+  ]);
+  for (const control of controls) {
+    expect(control.effective).toBe(data.length);
+    expect(control.required_at_least).toBeGreaterThan(data.length);
+  }
+});
+
+it("counts the inflated body once when reporting the expansion required for a shape", () => {
+  const tags = [swfShape(32)];
+  const stored = swfMovie(tags);
+  const packed = swfMovie(tags, "CWS");
+  const inflated = stored.length - 8;
+  const minimum = (data: Buffer, effective: number) => {
+    const result = decode(data, data.length, effective);
+    if (!result.ok) throw new Error(result.error.message);
+    const controls = result.value.shapes[0]!.metadata.conversion_limits!;
+    expect(controls).toMatchObject([
+      { parameter: "artifact_limits.expanded_bytes", effective },
+    ]);
+    return controls[0]!.required_at_least;
+  };
+  expect(minimum(packed, inflated + 10)).toBe(inflated + minimum(stored, 10));
 });
 
 const pcm = (flags: number, frames: number, samples: number[], id = 1) =>
