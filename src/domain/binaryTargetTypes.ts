@@ -5,6 +5,7 @@ import type {
   RawEntryIsaMode,
 } from "./architectureVariant.js";
 import type { TargetFormatsOfKind } from "./targetFormats.js";
+import type { JvmClassMetadata } from "./formatMetadata/jvmClassMetadata.js";
 import type { BundleExecutableSelection } from "./apple/bundleExecutableProvenance.js";
 import {
   EF_MIPS_32BITMODE,
@@ -327,6 +328,15 @@ type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
     readonly managed?: never;
   };
 
+export interface MachODebugCompanion {
+  readonly sourcePath: string;
+  readonly memberPath: string;
+  readonly memberSha256: string;
+  readonly memberSizeBytes: number;
+  readonly memberSlice?: UniversalMachOSlice;
+  readonly uuid: string;
+}
+
 export type BinaryTarget =
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
   | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
@@ -346,9 +356,17 @@ export type BinaryTarget =
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
+      readonly debugCompanion?: MachODebugCompanion;
     })
   | (ExecutableTarget & {
-      readonly format: "mach-o" | "dos-mz" | "dos-com";
+      readonly format: "mach-o";
+      readonly universalSlice?: never;
+      readonly executableRole?: never;
+      readonly managed?: never;
+      readonly debugCompanion?: MachODebugCompanion;
+    })
+  | (ExecutableTarget & {
+      readonly format: "dos-mz" | "dos-com";
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
@@ -360,6 +378,7 @@ export type BinaryTarget =
       readonly universalContainerKind?: "fat32" | "fat64";
       readonly executableRole?: never;
       readonly managed?: never;
+      readonly debugCompanion?: MachODebugCompanion;
     })
   | (BinaryTargetIdentity & {
       readonly kind: "executable";
@@ -430,7 +449,13 @@ export type BinaryTarget =
   | (BinaryTargetIdentity &
       NonExecutableMetadata & {
         readonly kind: "artifact";
-        readonly format: TargetFormatsOfKind<"artifact">;
+        readonly format: Exclude<TargetFormatsOfKind<"artifact">, "jvm-class">;
+      })
+  | (BinaryTargetIdentity &
+      NonExecutableMetadata & {
+        readonly kind: "artifact";
+        readonly format: "jvm-class";
+        readonly jvmClass: JvmClassMetadata;
       });
 
 export interface EspFlashTargetSelection {

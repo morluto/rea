@@ -5,6 +5,7 @@ import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type {
   AmbiguousSelector,
   HostCapacityAdmission,
+  HostCapacityBudget,
 } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
 import {
@@ -149,6 +150,24 @@ export const measuredHeapConstraint = (
     },
   );
 
+export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
+  code: "unreadable_output",
+  category: "execution_failure",
+  retry: "never",
+} as const;
+
+export const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+  "Review the reported details and any captured provider output. Correct the cause before retrying.";
+
+export const ANALYSIS_CANCELLED_CLASSIFICATION = {
+  code: "cancelled",
+  category: "cancelled",
+  retry: "same_call",
+} as const;
+
+export const RESTART_CANCELLED_ANALYSIS =
+  "Start the analysis again when ready.";
+
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
 ): ResourceConstraintRecovery => {
@@ -212,6 +231,30 @@ export const fixedCeilingConstraint = (
     retryable: false,
     fixedAllowance: ceiling,
   });
+
+export const hostFileCapacityConstraint = (
+  operation: string,
+  reason: string,
+  budget: HostCapacityBudget,
+  cause: Error & { readonly path: string; readonly observedBytes: bigint },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    { max_bytes: budget.effectiveBytes, path: cause.path },
+    {
+      cause,
+      hostCapacity: {
+        ...budget,
+        representation: "file",
+        requiredBytes:
+          cause.observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+            ? `${cause.observedBytes}`
+            : Number(cause.observedBytes),
+      },
+    },
+  );
 
 export const parameterFileSizeConstraint = (
   operation: string,
@@ -376,6 +419,13 @@ export type ResourceConstraintRecovery =
 
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
 export type AnalysisInputErrorOptions = AnalysisErrorOptions &
@@ -439,6 +489,7 @@ export interface AnalysisInputIssue {
     | "invalid_value"
     | "invalid_format";
   readonly message?: string;
+  readonly argumentRemediation?: string;
   readonly expected?: JsonValue;
   readonly observed?: JsonValue;
   readonly minimum?: number;
@@ -466,6 +517,16 @@ export class AnalysisOutputError extends AnalysisError {
     this.userMessage = options?.userMessage;
     this.remediationAction = options?.remediationAction;
     this.cleanupOnly = options?.cleanupOnly ?? false;
+  }
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation:
+        this.remediationAction ??
+        this.userMessage ??
+        REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
   }
 }
 
@@ -522,6 +583,13 @@ export class AnalysisCancelledError extends AnalysisError {
   ) {
     super(`Analysis operation was cancelled: ${operation}`, options);
     this.userMessage = options?.userMessage;
+  }
+
+  override ownPresentation() {
+    return {
+      ...ANALYSIS_CANCELLED_CLASSIFICATION,
+      remediation: this.userMessage ?? RESTART_CANCELLED_ANALYSIS,
+    };
   }
 }
 

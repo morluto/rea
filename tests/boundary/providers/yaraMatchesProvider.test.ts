@@ -18,7 +18,9 @@ import { YaraMatchesService } from "../../../src/application/yara/YaraMatchesSer
 import {
   primaryAnalysisError,
   resolvedAnalysisError,
+  type AnalysisError,
 } from "../../../src/domain/analysisErrorBase.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../src/domain/result.js";
 import {
@@ -84,6 +86,49 @@ const fixture = async (mode: string) => {
   });
   return { root, command, sample, rule, args, service };
 };
+
+const expectRetainedMatches = (error: AnalysisError) => {
+  const { operation, normalized_result } = error.partialObservation as Evidence;
+  expect(operation).toBe("inspect_yara_matches");
+  expect(
+    yaraMatchesSchema.parse(normalized_result).matches.map(({ rule }) => rule),
+  ).toEqual(["Packed", "Plain"]);
+};
+const observedCleanupLauncher =
+  (onCleanup: () => void): YaraLauncher =>
+  async (spawn) => {
+    const launched = await interpreterLauncher(spawn);
+    return {
+      ...launched,
+      cleanup: async () => {
+        onCleanup();
+        return cleanupOwnedProcessGroup(launched.ownership);
+      },
+    };
+  };
+const observedSnapshotService = (
+  command: string,
+  mode: string,
+  onClose: () => void,
+) =>
+  new YaraMatchesService(
+    new YaraMatchesProvider({
+      environment: { ...process.env, YARA_STUB_MODE: mode },
+      selectCommand: () => ok(command),
+      launcher: interpreterLauncher,
+      createRuntime: async () => {
+        const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
+        return {
+          path: real.path,
+          close: async () => {
+            onClose();
+            return real.close();
+          },
+        };
+      },
+    }),
+    process.env,
+  );
 
 describe("inspect_yara_matches with a yara stand-in", () => {
   it("binds matches to the file and rule digests and passes argv without a shell", async () => {
@@ -175,8 +220,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(result.ok).toBe(true);
     expect(JSON.parse(await readFile(args, "utf8")).args).toContain("-f");
     if (result.ok)
-      expect(result.value.limitations).toContainEqual(
-        expect.stringContaining("lower bounds"),
+      expect(result.value.limitations).toContain(
+        "Fast scanning may omit repeated string matches, so string match counts are lower bounds.",
       );
   });
 
@@ -316,16 +361,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   it("preserves malformed yara output as primary error when cancelled during process cleanup", async () => {
     const { command, sample, rule } = await fixture("garbage");
     const controller = new AbortController();
-    const launcher: YaraLauncher = async (spawn) => {
-      const launched = await interpreterLauncher(spawn);
-      return {
-        ...launched,
-        cleanup: async () => {
-          controller.abort("cancelled during process cleanup");
-          return cleanupOwnedProcessGroup(launched.ownership);
-        },
-      };
-    };
+    const launcher = observedCleanupLauncher(() =>
+      controller.abort("cancelled during process cleanup"),
+    );
     const service = stubService(
       command,
       { ...process.env, YARA_STUB_MODE: "garbage" },
@@ -746,18 +784,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (first.ok) return;
     expect(first.error.cleanupIncomplete).toBe(true);
     expect(firstRootPath).toBeDefined();
-    const partialEvidence = first.error.partialObservation as {
-      normalized_result?: unknown;
-      operation?: string;
-    };
-    expect(partialEvidence?.operation).toBe("inspect_yara_matches");
-    const retainedReport = yaraMatchesSchema.parse(
-      partialEvidence?.normalized_result,
-    );
-    expect(retainedReport.matches.map((match) => match.rule)).toEqual([
-      "Packed",
-      "Plain",
-    ]);
+    expectRetainedMatches(first.error);
     const second = await service.inspect({ path: sample, rule_paths: [rule] });
     expect(second.ok, JSON.stringify(second)).toBe(true);
     expect(firstCloseAttempts).toBe(2);
@@ -771,22 +798,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   it("retains completed Evidence when cancelled during snapshot directory removal", async () => {
     const { command, sample, rule } = await fixture("match");
     const controller = new AbortController();
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "match" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
-      createRuntime: async () => {
-        const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
-        return {
-          path: real.path,
-          close: async () => {
-            controller.abort("cancelled during cleanup");
-            return real.close();
-          },
-        };
-      },
+    const service = observedSnapshotService(command, "match", () => {
+      controller.abort("cancelled during cleanup");
     });
-    const service = new YaraMatchesService(provider, process.env);
     const result = await service.inspect(
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
@@ -795,39 +809,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cleanupIncomplete).toBe(false);
-    const partialEvidence = result.error.partialObservation as {
-      normalized_result?: unknown;
-      operation?: string;
-    };
-    expect(partialEvidence?.operation).toBe("inspect_yara_matches");
-    const retainedReport = yaraMatchesSchema.parse(
-      partialEvidence?.normalized_result,
-    );
-    expect(retainedReport.matches.map((match) => match.rule)).toEqual([
-      "Packed",
-      "Plain",
-    ]);
+    expectRetainedMatches(result.error);
   });
 
   it("preserves primary error and attaches caller cancellation when cancelled during snapshot directory removal", async () => {
     const { command, sample, rule } = await fixture("compile");
     const controller = new AbortController();
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "compile" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
-      createRuntime: async () => {
-        const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
-        return {
-          path: real.path,
-          close: async () => {
-            controller.abort("cancelled during snapshot removal");
-            return real.close();
-          },
-        };
-      },
+    const service = observedSnapshotService(command, "compile", () => {
+      controller.abort("cancelled during snapshot removal");
     });
-    const service = new YaraMatchesService(provider, process.env);
     const result = await service.inspect(
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
@@ -850,26 +840,13 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { command, sample, rule } = await fixture("compile");
     const controller = new AbortController();
     let closeAttempts = 0;
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "compile" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
-      createRuntime: async () => {
-        const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
-        return {
-          path: real.path,
-          close: async () => {
-            closeAttempts += 1;
-            if (closeAttempts === 1) {
-              controller.abort("cancelled during failing snapshot removal");
-              throw new Error("injected snapshot removal failure");
-            }
-            return real.close();
-          },
-        };
-      },
+    const service = observedSnapshotService(command, "compile", () => {
+      closeAttempts += 1;
+      if (closeAttempts === 1) {
+        controller.abort("cancelled during failing snapshot removal");
+        throw new Error("injected snapshot removal failure");
+      }
     });
-    const service = new YaraMatchesService(provider, process.env);
     const result = await service.inspect(
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
@@ -915,18 +892,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(first.ok).toBe(false);
     if (first.ok) return;
     expect(first.error.cleanupIncomplete).toBe(true);
-    const partialEvidence = first.error.partialObservation as {
-      normalized_result?: unknown;
-      operation?: string;
-    };
-    expect(partialEvidence?.operation).toBe("inspect_yara_matches");
-    const retainedReport = yaraMatchesSchema.parse(
-      partialEvidence?.normalized_result,
-    );
-    expect(retainedReport.matches.map((match) => match.rule)).toEqual([
-      "Packed",
-      "Plain",
-    ]);
+    expectRetainedMatches(first.error);
     await expect(service.close()).resolves.toBeUndefined();
     expect(cleanupAttempts).toBe(2);
     expect(first.error.cleanupIncomplete).toBe(false);
@@ -935,16 +901,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   it("retains completed Evidence when cancelled during yara process cleanup", async () => {
     const { command, sample, rule } = await fixture("match");
     const controller = new AbortController();
-    const launcher: YaraLauncher = async (spawn) => {
-      const launched = await interpreterLauncher(spawn);
-      return {
-        ...launched,
-        cleanup: async () => {
-          controller.abort("cancelled during process cleanup");
-          return cleanupOwnedProcessGroup(launched.ownership);
-        },
-      };
-    };
+    const launcher = observedCleanupLauncher(() =>
+      controller.abort("cancelled during process cleanup"),
+    );
     const service = stubService(
       command,
       { ...process.env, YARA_STUB_MODE: "match" },
@@ -958,33 +917,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cleanupIncomplete).toBe(false);
-    const partialEvidence = result.error.partialObservation as {
-      normalized_result?: unknown;
-      operation?: string;
-    };
-    expect(partialEvidence?.operation).toBe("inspect_yara_matches");
-    const retainedReport = yaraMatchesSchema.parse(
-      partialEvidence?.normalized_result,
-    );
-    expect(retainedReport.matches.map((match) => match.rule)).toEqual([
-      "Packed",
-      "Plain",
-    ]);
+    expectRetainedMatches(result.error);
   });
 
   it("does not retain unverified matches on process cleanup cancellation when a rule snapshot changed", async () => {
     const { command, sample, rule } = await fixture("mutate-rule");
     const controller = new AbortController();
-    const launcher: YaraLauncher = async (spawn) => {
-      const launched = await interpreterLauncher(spawn);
-      return {
-        ...launched,
-        cleanup: async () => {
-          controller.abort("cancelled during process cleanup");
-          return cleanupOwnedProcessGroup(launched.ownership);
-        },
-      };
-    };
+    const launcher = observedCleanupLauncher(() =>
+      controller.abort("cancelled during process cleanup"),
+    );
     const service = stubService(
       command,
       { ...process.env, YARA_STUB_MODE: "mutate-rule" },
@@ -1066,18 +1007,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cleanupIncomplete).toBe(false);
-    const partialEvidence = result.error.partialObservation as {
-      normalized_result?: unknown;
-      operation?: string;
-    };
-    expect(partialEvidence?.operation).toBe("inspect_yara_matches");
-    const retainedReport = yaraMatchesSchema.parse(
-      partialEvidence?.normalized_result,
-    );
-    expect(retainedReport.matches.map((match) => match.rule)).toEqual([
-      "Packed",
-      "Plain",
-    ]);
+    expectRetainedMatches(result.error);
   });
 
   it("does not retain unverified matches when cancelled during final snapshot verification after a rule snapshot changed", async () => {
@@ -1738,6 +1668,10 @@ const yaraXFixture = async (
   rules: readonly (keyof typeof YARA_X_RECORDED_RULES)[],
 ) => {
   const root = await createTestTempDirectory("rea-yara-x-provider-");
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module" }),
+  );
   const command = await writeYaraXStub(root);
   const sample = join(root, "sample.bin");
   await writeFile(sample, SAMPLE);

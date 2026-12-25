@@ -2,7 +2,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { realpath, stat } from "node:fs/promises";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { basename, dirname, join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lt, valid } from "semver";
 
@@ -11,6 +11,7 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
+  GLOBAL_NPM_OPTIONS,
   updateInstallCommand,
   type BunInstallation,
   type NpmInstallation,
@@ -39,40 +40,22 @@ export const detectNpmInstallation = async (
   packageRoot: string,
   host: NpmInstallationHost,
 ): Promise<NpmInstallation | undefined> => {
-  let canonicalPackageRoot: string;
   try {
-    canonicalPackageRoot = await host.canonicalPath(packageRoot);
-  } catch (cause: unknown) {
-    void cause;
-    return undefined;
-  }
-  try {
+    const canonicalPackageRoot = await host.canonicalPath(packageRoot);
     const npmRoot = await host.globalRoot();
     const globalPackageRoot = await host.canonicalPath(
       resolve(npmRoot, PRODUCT_IDENTITY.packageName),
     );
-    if (canonicalPackageRoot === globalPackageRoot) {
-      const prefix = await host.globalPrefix();
-      return prefix.length === 0
-        ? undefined
-        : { manager: "npm", prefix, packageRoot: canonicalPackageRoot };
-    }
+    if (canonicalPackageRoot !== globalPackageRoot) return undefined;
+
+    const prefix = await host.globalPrefix();
+    return prefix.length === 0
+      ? undefined
+      : { manager: "npm", prefix, packageRoot: canonicalPackageRoot };
   } catch (cause: unknown) {
     void cause;
-  }
-  const nodeModules = dirname(canonicalPackageRoot);
-  const library = dirname(nodeModules);
-  if (
-    basename(canonicalPackageRoot) !== PRODUCT_IDENTITY.packageName ||
-    basename(nodeModules) !== "node_modules" ||
-    basename(library) !== "lib"
-  )
     return undefined;
-  return {
-    manager: "npm",
-    prefix: dirname(library),
-    packageRoot: canonicalPackageRoot,
-  };
+  }
 };
 
 const nonemptyEnvironment = (value: string | undefined): string | undefined =>
@@ -140,9 +123,9 @@ const npmLatestVersionCommand = (
 ): readonly string[] => [
   "npm",
   "view",
-  "--global",
+  ...GLOBAL_NPM_OPTIONS,
   ...(installation === undefined ? [] : ["--prefix", installation.prefix]),
-  PRODUCT_IDENTITY.packageName,
+  PRODUCT_IDENTITY.packageSpecifier,
   "dist-tags.latest",
   "--json",
   "--fetch-retries=0",
@@ -209,17 +192,27 @@ export const systemUpdateHost = (
     return result.value;
   };
   return {
-    installation: async () =>
-      (await detectBunInstallation(
-        packageRoot,
-        bunGlobalDirectory(environment, platform),
-        { canonicalPath: realpath, isFile },
-      )) ??
-      detectNpmInstallation(packageRoot, {
-        canonicalPath: realpath,
-        globalRoot: () => requireOutput(["npm", "root", "--global"]),
-        globalPrefix: () => requireOutput(["npm", "prefix", "--global"]),
-      }),
+    installation: async () => {
+      if (
+        platform === "linux" &&
+        posix.normalize(packageRoot).startsWith("/nix/store/")
+      )
+        return { manager: "nix" };
+      return (
+        (await detectBunInstallation(
+          packageRoot,
+          bunGlobalDirectory(environment, platform),
+          { canonicalPath: realpath, isFile },
+        )) ??
+        detectNpmInstallation(packageRoot, {
+          canonicalPath: realpath,
+          globalRoot: () =>
+            requireOutput(["npm", "root", ...GLOBAL_NPM_OPTIONS]),
+          globalPrefix: () =>
+            requireOutput(["npm", "prefix", ...GLOBAL_NPM_OPTIONS]),
+        })
+      );
+    },
     latestVersion: async (installation) => {
       const context = packageManagerContext(installation, environment);
       if (installation?.manager === "bun") {

@@ -1,4 +1,3 @@
-// REA's packaged, read-only Ghidra headless bridge.
 // @category REA
 
 import java.io.BufferedReader;
@@ -152,6 +151,7 @@ import ghidra.program.model.pcode.VarnodeAST;
 import ghidra.program.util.ContextEvaluatorAdapter;
 import ghidra.program.util.SymbolicPropogator;
 import ghidra.program.util.VarnodeContext;
+import ghidra.util.SystemUtilities;
 import ghidra.util.UndefinedFunction;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
@@ -172,6 +172,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
     private final Map<FileBytes, Boolean> targetSourceIdentity = new IdentityHashMap<>();
     private final Map<FileBytes, String> originalFileBytesSha256 = new IdentityHashMap<>();
+    private Boolean artifactLacksEntryName;
     private final NavigableMap<Address, LoaderInitializedRelocation> loaderInitializedRelocations =
         new TreeMap<>();
     private String admittedTargetSha256;
@@ -265,6 +266,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private int decompileTimeoutSeconds;
     private Integer decompileMaxPayloadMiB;
     private static final int MAX_DECOMPILE_PAYLOAD_MIB = Integer.MAX_VALUE >> 20;
+    private static final String PAYLOAD_EXHAUSTED_DIAGNOSTIC = "Response buffer size exceeded";
+    private static final String UNSTRUCTURED_PTRSUB_DIAGNOSTIC = "PTRSUB off of non structured pointer type";
     private ValueFlowLimits valueFlowLimits = defaultValueFlowLimits();
     private List<String> entryContextRegisters = List.of();
     private static final Set<String> ENTRY_CONTEXT_REGISTERS = Set.of("TMode");
@@ -528,7 +531,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
         }
         catch (InterruptedException exception) {
-            // The handler finished with this connection.
         }
     }
 
@@ -700,6 +702,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
             method.equals("set_address_name") || method.equals("set_addresses_names");
     }
 
+    private void finishEdit(int transaction, boolean commit, long beforeEdit) {
+        currentProgram.endTransaction(transaction, commit);
+        if (!commit && beforeEdit == checkpointModification)
+            checkpointModification = currentProgram.getModificationNumber();
+    }
+
     private JsonObject checkpointProgram(JsonObject params, SessionDescriptor descriptor) throws Exception {
         requireKeys(params, Set.of("path", "force"));
         if (descriptor.readOnly())
@@ -756,6 +764,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             result.addProperty("existing_project", true);
         } else result.addProperty("analysis_complete", !timedOut);
         result.addProperty("analysis_timed_out", timedOut);
+        result.addProperty("analysis_threads", SystemUtilities.getDefaultThreadPoolSize());
         result.add("capabilities", GSON.toJsonTree(
             java.util.Arrays.stream(CAPABILITIES)
                 .filter(value -> !readOnly || !isMutatingOperation(value))
@@ -2319,6 +2328,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         int signatureBound = callerCTextBound(
             params, "signature_max_utf16", DEFAULT_FUNCTION_SIGNATURE_UTF16, MAX_FUNCTION_SIGNATURE_UTF16);
         int parenthesisBound = callerParenthesisBound(params);
+        long beforeEdit = currentProgram.getModificationNumber();
         int transaction = currentProgram.startTransaction("REA function annotations");
         boolean commit = false;
         try {
@@ -2371,7 +2381,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure("invalid_function_name", "Invalid function name at " + canonicalAddress(entry) + ": " + safeMessage(exception));
         }
         finally {
-            currentProgram.endTransaction(transaction, commit);
+            finishEdit(transaction, commit, beforeEdit);
             invalidateSymbolAndDecompilerCaches();
         }
     }
@@ -2384,7 +2394,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final int MIN_C_PARENTHESIS_DEPTH = 1;
     private static final int DEFAULT_C_PARENTHESIS_DEPTH = 8;
     private static final int MAX_C_PARENTHESIS_DEPTH = 12;
-    private record ParsedCallerC(CParser parser, JsonArray droppedQualifiers, Set<String> soleParameterIdentifiers) {}
+    private record ParsedCallerC(CParser parser, JsonArray droppedQualifiers, Set<String> soleParameterIdentifiers,
+        CToken groupedName) {}
     private static final CategoryPath CALLER_DEFINED_TYPES = new CategoryPath("/rea_caller_defined");
     private record UnappliedCToken(Pattern spelling, String construct, String droppedQualifier) {
         boolean refused() { return droppedQualifier == null; }
@@ -2410,8 +2421,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "the attribute or extension %s"),
         refusedC("\\[\\[", "a [[...]] attribute"),
         refusedC("static|extern|register|auto|_Thread_local|thread_local|_*(?:inline|forceinline)_*", "the specifier %s"),
-        // Pragma operators, assertions and lexer states whose text is skipped.
-        // Ghidra applies a pack through the operator but skips any other pragma; REA admits one spelling.
         refusedC("__pragma|_Pragma", "the pragma operator %s (write #pragma pack instead)"),
         refusedC("_Static_assert|static_assert", "the static assertion %s (Ghidra does not store it)"),
         refusedC("@", "an Objective-C @ directive (Ghidra skips its text)"),
@@ -2527,7 +2536,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private record AdmittedCallerC(JsonArray droppedQualifiers, boolean terminated, boolean endsInLineComment,
-        Set<String> soleParameterIdentifiers) {}
+        Set<String> soleParameterIdentifiers, CToken groupedName) {}
 
     private static final Pattern PACK_VALUE = Pattern.compile("0|[1-9][0-9]*");
 
@@ -2541,15 +2550,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
     }
 
-    /**
-     * Whether Ghidra 12.2's PragmaSpecifier applies these #pragma pack operands
-     * as C does, tracking the labels pushed so far. It ignores a bare (push),
-     * so its pop would restore nothing; a pop with nothing pushed keeps the
-     * current packing; and a plain pop keeps popping past labelled entries
-     * until it finds an unlabelled one. Admitted: (), (n), (push, n),
-     * (push, id), (push, id, n), (pop) over an unlabelled push and
-     * (pop, id) over a push of id.
-     */
     private static boolean appliedPackOperands(List<CToken> operands, ArrayDeque<String> labels) {
         List<String> texts = operands.stream().map(CToken::text).toList();
         java.util.function.Predicate<String> value = ReaGhidraBridge::ghidraPackDecimal;
@@ -2584,12 +2584,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
     }
 
-    /**
-     * Admit one directive from the tokens after its #. Only a declarations
-     * text's #pragma pack in a form Ghidra applies is admitted. C.jj reads
-     * "#pragma" as one token and "#" followed by a space as a line marker
-     * whose text it skips, so the name must follow # directly.
-     */
     private static void admitCallerCDirective(
             CTokenizer tokens, CToken hash, String field, boolean declarations, String code, ArrayDeque<String> packLabels) {
         CToken first = tokens.next(true);
@@ -2699,13 +2693,24 @@ public final class ReaGhidraBridge extends HeadlessScript {
         };
     }
 
-    /**
-     * Tokenize caller C once, before the parser sees it: bound parenthesis
-     * nesting and refuse every construct Ghidra's parser accepts and drops.
-     * A declarations text may hold only struct, union, enum and typedef
-     * definitions and #pragma pack, with parentheses only in a member's or
-     * typedef's function-pointer declarator; a signature holds one prototype.
-     */
+    private static final String FUNCTION_RESULT = "a function that returns a function";
+
+    private static CToken groupedFunctionName(List<CToken> group, CToken opening, String field, String code) {
+        CToken name = null;
+        for (CToken token : group) {
+            if (token.is("(") || token.is(")") || C_CALLING_CONVENTION.matcher(token.text()).matches()) continue;
+            if (name == null && token.is("*"))
+                throw refusedConstruct(code, field, "a function-pointer declarator", token.line(), token.column());
+            if (name != null && token.is("["))
+                throw refusedConstruct(code, field, "an array declarator", token.line(), token.column());
+            if (name != null || !token.isIdentifier())
+                throw refusedConstruct(code, field, FUNCTION_RESULT, opening.line(), opening.column());
+            name = new CToken(token.text(), opening.line(), opening.column());
+        }
+        if (name == null) throw refusedConstruct(code, field, FUNCTION_RESULT, opening.line(), opening.column());
+        return name;
+    }
+
     private static AdmittedCallerC admitCallerC(
             String text, String field, boolean declarations, String code, int maxParenthesisDepth) {
         final int start = 0, tag = 1, named = 2, body = 3, afterBody = 4, typedef = 5;
@@ -2719,7 +2724,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String definition = "";
         boolean ended = false;
         CTokenizer tokens = new CTokenizer(text, field, code);
-        // Labels of the #pragma pack pushes admitted so far, innermost first.
         ArrayDeque<String> packLabels = new ArrayDeque<>();
         ArrayDeque<Boolean> enumBodies = new ArrayDeque<>();
         boolean enumPending = false;
@@ -2734,6 +2738,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean functionParameters = false;
         List<CToken> slot = new ArrayList<>();
         Set<String> soleParameters = new HashSet<>();
+        List<CToken> group = new ArrayList<>();
+        CToken groupedName = null;
+        boolean severalDeclarators = false;
         for (CToken next = tokens.next(false); next != null; next = tokens.next(false)) {
             String token = next.text();
             int line = next.line(), column = next.column();
@@ -2793,6 +2800,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     throw refusedConstruct(code, field, "a default argument or initializer", line, column);
                 if (previous.equals("(") && token.equals("*"))
                     throw refusedConstruct(code, field, "a function-pointer declarator", line, column);
+                if (parentheses == 0 && token.equals("["))
+                    throw refusedConstruct(code, field, "an array declarator", line, column);
+                if (slotOpen) group.add(next);
+                if (parentheses == 0 && token.equals(",")) severalDeclarators = true;
+                if (parentheses == 1 && previous.equals(")") && token.equals("(") && !severalDeclarators) {
+                    if (groupedName != null)
+                        throw refusedConstruct(code, field, FUNCTION_RESULT, line, column);
+                    groupedName = groupedFunctionName(group, next, field, code);
+                }
                 if (token.equals(";")) ended = true;
                 previous = token;
                 continue;
@@ -2899,7 +2915,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure("parenthesis_depth_limit", field + " nests parentheses " + deepest +
                 " levels deep, first beyond " + maxParenthesisDepth + " at line " + beyondLine + ", column " + beyondColumn,
                 null, deepest);
-        return new AdmittedCallerC(dropped, ended, tokens.endsInLineComment, soleParameters);
+        return new AdmittedCallerC(dropped, ended, tokens.endsInLineComment, soleParameters, groupedName);
     }
 
     private static final int MAX_C_TYPE_DEPTH = 256;
@@ -3045,7 +3061,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 parser.getComposites(), parser.getEnums(), parser.getTypes(), parser.getFunctions()))
             for (Map.Entry<String, DataType> parsedType : parsedTypes.entrySet())
                 requireBoundedTypeDepth(parsedType.getValue(), parsedType.getKey(), field);
-        return new ParsedCallerC(parser, admitted.droppedQualifiers(), admitted.soleParameterIdentifiers());
+        return new ParsedCallerC(
+            parser, admitted.droppedQualifiers(), admitted.soleParameterIdentifiers(), admitted.groupedName());
     }
 
     private void requireUnambiguousType(DataType type) {
@@ -3106,6 +3123,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             !(functions.values().iterator().next() instanceof FunctionDefinitionDataType prototype))
             throw new RequestFailure(code, "signature must be one C function prototype without function-pointer parameters; found " +
                 functions.size() + " function declarators");
+        CToken grouped = parsed.groupedName();
+        if (grouped != null && !grouped.text().equals(prototype.getName()))
+            throw refusedConstruct(code, "signature", FUNCTION_RESULT, grouped.line(), grouped.column());
         requireCallerParameters(prototype, parsed.soleParameterIdentifiers(), "signature", code);
         for (ParameterDefinition parameter : prototype.getArguments())
             requireUnambiguousType(parameter.getDataType());
@@ -3224,6 +3244,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String declarations = requireText(params, "declarations");
         int lengthBound = callerCTextBound(
             params, "declarations_max_utf16", DEFAULT_TYPE_DECLARATIONS_UTF16, MAX_TYPE_DECLARATIONS_UTF16);
+        long beforeEdit = currentProgram.getModificationNumber();
         int transaction = currentProgram.startTransaction("REA data type definitions");
         boolean commit = false;
         try {
@@ -3323,7 +3344,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure(code, "Ghidra refused the declarations: " + safeMessage(exception));
         }
         finally {
-            currentProgram.endTransaction(transaction, commit);
+            finishEdit(transaction, commit, beforeEdit);
         }
     }
 
@@ -3909,6 +3930,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private String applyAddressName(AddressNameTarget target) {
         Address address = target.address();
+        long beforeEdit = currentProgram.getModificationNumber();
         int transaction = currentProgram.startTransaction("REA address name");
         boolean commit = false;
         try {
@@ -3933,7 +3955,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return "duplicate_name";
         }
         finally {
-            currentProgram.endTransaction(transaction, commit);
+            finishEdit(transaction, commit, beforeEdit);
         }
     }
 
@@ -3973,7 +3995,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     .add(new AddressNameRequest(entry.getKey(), address, entry.getValue()));
             }
             catch (RequestFailure failure) {
-                // The key keeps its own invalid_address outcome below.
             }
             addressesByKey.put(entry.getKey(), address);
         }
@@ -4287,7 +4308,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return GSON.toJsonTree(canonicalAddress(resolveProcedure(requireString(params, "procedure")).getEntryPoint()));
     }
 
-    private JsonObject containingProcedure(JsonObject params) {
+    private JsonObject containingProcedure(JsonObject params) throws Exception {
         requireKeys(params, Set.of("document", "address"));
         requireDocument(params);
         Address query = requireAddress(params, "address");
@@ -4356,9 +4377,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 }
             }
         } else {
-            // A selective search must not materialize and retain the full
-            // string inventory for one ad-hoc query; scan defined data and
-            // keep only matches, in the inventory's deterministic order.
             DataIterator dataItems = currentProgram.getListing().getDefinedData(true);
             while (dataItems.hasNext()) {
                 monitor.checkCancelled();
@@ -4753,7 +4771,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return functionAtOrContaining(address) == null ? address : null;
     }
 
-    private JsonObject nonProcedureIdentity(Address address) {
+    private JsonObject nonProcedureIdentity(Address address) throws Exception {
         JsonObject result = new JsonObject();
         result.addProperty("address", canonicalAddress(address));
         Symbol symbol = currentProgram.getSymbolTable().getPrimarySymbol(address);
@@ -5910,8 +5928,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
         if (!bounded) return null;
 
-        // Every fact above holds only on one straight-line fall-through path
-        // with no other entry into the window.
         int windowStart = Math.min(Math.min(tablePageIndex, baseIndex), compareIndex);
         for (int index = windowStart + 1; index <= branchIndex; index += 1) {
             monitor.checkCancelled();
@@ -5991,7 +6007,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return instruction.getMnemonicString().toUpperCase(Locale.ROOT);
     }
 
-    /** Index of the last instruction before {@code before} that writes {@code register}, or -1. */
     private static int latestWriter(List<Instruction> instructions, int before, String register) {
         for (int index = before - 1; index >= 0; index -= 1) {
             for (Object result : instructions.get(index).getResultObjects()) {
@@ -6137,12 +6152,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             );
         }
         if (!results.decompileCompleted()) {
+            String diagnostic = diagnosticMessage(results.getErrorMessage());
             throw new RequestFailure(
                 "decompile_failed",
-                "Ghidra decompilation failed: " + diagnosticMessage(results.getErrorMessage()) +
-                ". The effective native decompiler payload allowance is " +
-                decompiler.getOptions().getMaxPayloadMBytes() +
-                " MiB. " + decompilePayloadRecovery()
+                "Ghidra decompilation failed: " + diagnostic + "." + decompileFailureRecovery(diagnostic)
             );
         }
         decompileResults.put(key, new SoftReference<>(results));
@@ -6270,7 +6283,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException failure) {
-            // A worker that cannot open or run leaves its functions to their requests.
         } finally {
             if (task != null) completeDecompileAhead(task, null);
             if (worker != null) worker.dispose();
@@ -6373,11 +6385,23 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Integer maxPayloadMiB
     ) {}
 
+    private String decompileFailureRecovery(String diagnostic) {
+        if (diagnostic.contains(PAYLOAD_EXHAUSTED_DIAGNOSTIC))
+            return " The effective native decompiler payload allowance is " +
+                decompiler.getOptions().getMaxPayloadMBytes() + " MiB. " + decompilePayloadRecovery();
+        if (diagnostic.contains(UNSTRUCTURED_PTRSUB_DIAGNOSTIC))
+            return " This is a defect in Ghidra's decompiler, not a limit REA can raise. Ghidra 12.2 is known to fail this way when " +
+                "one variable is used as both a structure pointer and a function pointer (NationalSecurityAgency/ghidra#10375). " +
+                "If this session allows annotations, changing this function's structure-pointer parameters to void * with the " +
+                "annotate_native_function signature field and decompiling again may avoid it.";
+        return "";
+    }
+
     private String decompilePayloadRecovery() {
         int effective = decompiler.getOptions().getMaxPayloadMBytes();
         if (effective >= MAX_DECOMPILE_PAYLOAD_MIB)
-            return "If the diagnostic reports payload exhaustion, the native payload allowance is already at its supported maximum; no higher value is accepted. Use analyze_function for available listing facts or explicitly select a smaller function for decompilation.";
-        return "If the diagnostic reports payload exhaustion, in MCP raise ghidra.decompile_max_payload_mib with update_analysis_settings " +
+            return "The native payload allowance is already at its supported maximum; no higher value is accepted. Use analyze_function for available listing facts or explicitly select a smaller function for decompilation.";
+        return "In MCP, raise ghidra.decompile_max_payload_mib with update_analysis_settings " +
             "(integer MiB from 1 to " + MAX_DECOMPILE_PAYLOAD_MIB +
             ") and repeat the selected operation on this Program without restarting REA. " +
             "For a one-shot CLI retry, set REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB to a larger MiB value in the environment that starts the next rea invocation, then repeat the selected operation; the previous invocation's Program is no longer active. " +
@@ -6938,7 +6962,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return scope;
     }
 
-    private JsonArray referenceEdges(List<Reference> references) {
+    private JsonArray referenceEdges(List<Reference> references) throws Exception {
         return referenceEdges(references, new HashMap<>(), new HashMap<>());
     }
 
@@ -6946,7 +6970,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         List<Reference> references,
         Map<Address, Function> resolvedFunctions,
         Map<Address, JsonObject> procedureIdentities
-    ) {
+    ) throws Exception {
         JsonArray result = new JsonArray();
         for (Reference reference : references) {
             result.add(referenceEdge(reference, resolvedFunctions, procedureIdentities));
@@ -6958,7 +6982,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Reference reference,
         Map<Address, Function> resolvedFunctions,
         Map<Address, JsonObject> procedureIdentities
-    ) {
+    ) throws Exception {
         JsonObject result = new JsonObject();
         Address fromAddress = reference.getFromAddress();
         Address toAddress = reference.getToAddress();
@@ -6987,7 +7011,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return cache.get(address);
     }
 
-    private static JsonObject cachedProcedureIdentity(Map<Address, JsonObject> cache, Function function) {
+    private JsonObject cachedProcedureIdentity(Map<Address, JsonObject> cache, Function function)
+        throws Exception {
         Address entry = function.getEntryPoint();
         JsonObject identity = cache.get(entry);
         if (identity == null) {
@@ -7060,7 +7085,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    private JsonArray procedureIdentities(Set<Function> functions) {
+    private JsonArray procedureIdentities(Set<Function> functions) throws Exception {
         List<Function> ordered = new ArrayList<>(functions);
         ordered.sort(Comparator.comparing(Function::getEntryPoint));
         JsonArray result = new JsonArray();
@@ -7717,7 +7742,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    private static JsonObject procedureIdentity(Function function) {
+    private JsonObject procedureIdentity(Function function) throws Exception {
         JsonObject result = new JsonObject();
         result.addProperty("address", canonicalAddress(function.getEntryPoint()));
         result.addProperty("name", procedureName(function));
@@ -7973,17 +7998,34 @@ public final class ReaGhidraBridge extends HeadlessScript {
         });
     }
 
-    private static SymbolFacts symbolFacts(Symbol symbol) {
+    private SymbolFacts symbolFacts(Symbol symbol) throws Exception {
         return new SymbolFacts(
             symbol.isPrimary(),
             symbol.isDynamic(),
             symbol.isExternal(),
             normalizedSymbolType(symbol),
-            normalizedSource(symbol.getSource())
+            normalizedSource(symbol.getSource()),
+            namedByLoader(symbol) ? ReaGhidraLoaderEntry.ROLE : null
         );
     }
 
-    private static JsonObject symbolMetadata(Symbol symbol) {
+    private boolean namedByLoader(Symbol symbol) throws Exception {
+        if (symbol.getSource() != SourceType.IMPORTED || !symbol.isGlobal() ||
+            !ReaGhidraLoaderEntry.NAME.equals(symbol.getName()) ||
+            !currentProgram.getSymbolTable().isExternalEntryPoint(symbol.getAddress())) return false;
+        if (artifactLacksEntryName == null) {
+            artifactLacksEntryName = false;
+            for (FileBytes source : currentProgram.getMemory().getAllFileBytes())
+                if (isTargetSource(source)) {
+                    artifactLacksEntryName = ReaGhidraLoaderEntry.artifactLacksName(
+                        currentProgram.getExecutableFormat(), source);
+                    break;
+                }
+        }
+        return artifactLacksEntryName;
+    }
+
+    private JsonObject symbolMetadata(Symbol symbol) throws Exception {
         return symbolFacts(symbol).toJson();
     }
 
@@ -8502,12 +8544,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
         @Override
         public void flush() {
-            // Caller issues writer.newLine() + writer.flush() once at frame end.
         }
 
         @Override
         public void close() {
-            // Socket writer outlives one response frame.
         }
     }
 
@@ -8560,7 +8600,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean dynamic,
         boolean external,
         String type,
-        String source
+        String source,
+        String loaderRole
     ) implements InventoryFacts {
         @Override
         public JsonObject toJson() {
@@ -8570,6 +8611,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             facts.addProperty("external", external);
             facts.addProperty("type", type);
             facts.addProperty("source", source);
+            if (loaderRole != null) facts.addProperty("loader_role", loaderRole);
             return facts;
         }
 
@@ -8581,6 +8623,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             out.name("external").value(external);
             out.name("type").value(type);
             out.name("source").value(source);
+            if (loaderRole != null) out.name("loader_role").value(loaderRole);
             out.endObject();
         }
     }

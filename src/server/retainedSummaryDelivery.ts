@@ -1,14 +1,12 @@
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
-import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
+import { projectCompletedRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 import { requireAnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ok } from "../domain/result.js";
 
 type Parameters = Readonly<Record<string, JsonValue>>;
-
-export const RETAINED_SUMMARY_VIEW_TOOL = "inspect_analysis_view";
 
 export const retainedSummaryDelivery = (
   operation: string,
@@ -26,9 +24,18 @@ export const retainedSummaryDelivery = (
       parameters.detail === "summary"
         ? requireAnalysisViewRetention(operation, retention)
         : ok(null),
-    projectEvidence: (parameters: Parameters, evidence: Evidence) =>
+    projectEvidence: async (
+      parameters: Parameters,
+      evidence: Evidence,
+      signal?: AbortSignal,
+    ) =>
       parameters.detail === "summary"
-        ? summarizeRetainedAnalysis(evidence, retention)
+        ? projectCompletedRetainedAnalysis(
+            evidence,
+            retention,
+            { kind: "summary" },
+            signal,
+          )
         : ok(evidence),
   };
 };

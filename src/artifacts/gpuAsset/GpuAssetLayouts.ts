@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../../domain/nonzeroByteCounts.js";
 import {
   fitRegions,
   malformed,
@@ -16,6 +17,7 @@ import type {
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
+import { truncatedInput } from "../../domain/parseFailure.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
 import { asRecord } from "../../kernel/isRecord.js";
@@ -98,7 +100,7 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
   ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
   ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
-  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115], 1, 1, 2),
+  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
   ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
@@ -143,7 +145,10 @@ export const ddsLayout = (
   fileSize: number,
 ): GpuAssetLayout<DdsMetadata> => {
   if (header.length < 128)
-    throw malformed("dds", "DDS_HEADER is shorter than 124 bytes", 4);
+    throw truncatedInput("dds", "DDS header is cut off", {
+      offset: 4,
+      extent: { availableBytes: header.length, requiredBytes: 128 },
+    });
   const fields = new BinaryReader(header, true, "dds");
   const u32 = (at: number) => fields.u32(at);
   if (u32(76) !== 32)
@@ -153,7 +158,10 @@ export const ddsLayout = (
     (pfFlags & DDPF_FOURCC) !== 0 ? header.toString("latin1", 84, 88) : null;
   const hasDx10 = fourCc === "DX10";
   if (hasDx10 && header.length < 148)
-    throw malformed("dds", "DDS_HEADER_DXT10 is cut off", 128);
+    throw truncatedInput("dds", "DDS_HEADER_DXT10 is cut off", {
+      offset: 128,
+      extent: { availableBytes: header.length, requiredBytes: 148 },
+    });
   const dx10 = hasDx10
     ? {
         dxgi_format: u32(128),
@@ -307,7 +315,10 @@ export const glbLayout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<GlbMetadata>> => {
   if (header.length < 12)
-    throw malformed("glb", "GLB header is shorter than 12 bytes", 0);
+    throw truncatedInput("glb", "GLB header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 12 },
+    });
   const fields = new BinaryReader(header, true, "glb");
   const version = fields.u32(4);
   const declaredLength = fields.u32(8);
@@ -511,7 +522,10 @@ export const ktxLayout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<KtxMetadata>> => {
   if (header.length < 64)
-    throw malformed("ktx", "KTX header is shorter than 64 bytes", 0);
+    throw truncatedInput("ktx", "KTX header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 64 },
+    });
   const marker = new BinaryReader(header, true, "ktx").u32(12);
   const endianness =
     marker === 0x04030201
@@ -546,6 +560,7 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
+  const paddingCounts = new NonzeroByteCounts();
   const cube = faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
@@ -555,13 +570,22 @@ export const ktxLayout = async (
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
     regions.push(ktxLevel(levelsRead, at + 4, stored));
-    at += 4 + stored + ((4 - (stored % 4)) % 4);
+    const paddingStart = at + 4 + stored;
+    at = paddingStart + ((4 - (stored % 4)) % 4);
+    if (at === paddingStart || paddingStart >= fileSize) continue;
+    const padding = await read(paddingStart, at - paddingStart);
+    paddingCounts.observe(padding, paddingStart);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
   const missingLevels = levelsRead < storedLevels;
   if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
+    );
+  const hasNonzeroPadding = paddingCounts.firstNonzero !== undefined;
+  if (hasNonzeroPadding)
+    fit.limitations.push(
+      `${String(paddingCounts.nonzeroBytes)} nonzero byte(s) in KTX mip padding, the first at offset ${String(paddingCounts.firstNonzero)}, were not exposed as entries.`,
     );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
@@ -585,7 +609,7 @@ export const ktxLayout = async (
     },
     regions: fit.regions,
     limitations: fit.limitations,
-    regionsExamined: "complete",
+    regionsExamined: hasNonzeroPadding ? "unknown" : "complete",
   };
 };
 
@@ -616,10 +640,68 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [184, 16],
 ];
 
-const ktx2LevelAlignment = (vkFormat: number): number | undefined =>
-  vkFormat === 0
-    ? undefined
-    : KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
+const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
+  first: number,
+  last: number,
+  alignment: number,
+])[] = [
+  [1000054000, 1000054007, 8],
+  [1000066000, 1000066013, 16],
+  [1000156000, 1000156001, 4],
+  [1000156007, 1000156008, 4],
+  [1000156009, 1000156011, 8],
+  [1000156017, 1000156018, 4],
+  [1000156019, 1000156021, 8],
+  [1000156027, 1000156028, 8],
+  [1000288000, 1000288029, 16],
+  [1000340000, 1000340001, 4],
+  [1000460000, 1000460003, 4],
+  [1000464000, 1000464000, 4],
+  [1000470000, 1000470001, 4],
+  [1000609000, 1000609001, 4],
+  [1000609002, 1000609002, 8],
+  [1000609003, 1000609004, 4],
+  [1000609005, 1000609005, 8],
+  [1000609006, 1000609007, 4],
+  [1000609008, 1000609008, 8],
+  [1000609009, 1000609010, 4],
+  [1000609011, 1000609011, 8],
+];
+
+const ktx2LevelAlignment = async (
+  vkFormat: number,
+  dfd: { readonly offset: number; readonly length: number },
+  read: AssetRead,
+): Promise<number | undefined> => {
+  if (vkFormat !== 0)
+    return (
+      KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1] ??
+      KTX2_EXTENSION_LEVEL_ALIGNMENTS.find(
+        ([first, last]) => vkFormat >= first && vkFormat <= last,
+      )?.[2]
+    );
+  const sizeWordBytes = 4;
+  const basicHeaderBytes = 24;
+  const prefixBytes = sizeWordBytes + basicHeaderBytes;
+  if (dfd.length < prefixBytes) return undefined;
+  const block = await read(dfd.offset, prefixBytes);
+  if (block.length < prefixBytes) return undefined;
+  const fields = new BinaryReader(block, true, "ktx2");
+  const blockBytes = fields.u16(10);
+  const texelBlockBytes = fields.u8(20);
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 ||
+    fields.u16(8) !== 2 ||
+    blockBytes < basicHeaderBytes ||
+    blockBytes > dfd.length - sizeWordBytes ||
+    texelBlockBytes === 0
+  )
+    return undefined;
+  return texelBlockBytes % 4 === 0
+    ? texelBlockBytes
+    : texelBlockBytes * (texelBlockBytes % 2 === 0 ? 2 : 4);
+};
 
 const ktx2ExtentLimitations = async (
   headerEnd: number,
@@ -686,11 +768,10 @@ export const ktx2Layout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<Ktx2Metadata>> => {
   if (header.length < 80)
-    throw malformed(
-      "ktx2",
-      "KTX2 header and index are shorter than 80 bytes",
-      0,
-    );
+    throw truncatedInput("ktx2", "KTX2 header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 80 },
+    });
   const fields = new BinaryReader(header, true, "ktx2");
   const u64 = (
     reader: BinaryReader,
@@ -710,7 +791,13 @@ export const ktx2Layout = async (
   const indexOffset = 80;
   const index = await read(indexOffset, levels * 24);
   if (index.length < levels * 24)
-    throw malformed("ktx2", "KTX2 level index is cut off", indexOffset);
+    throw truncatedInput("ktx2", "KTX2 level index is cut off", {
+      offset: indexOffset,
+      extent: {
+        availableBytes: indexOffset + index.length,
+        requiredBytes: indexOffset + levels * 24,
+      },
+    });
   const indexFields = new BinaryReader(index, true, "ktx2");
   const levelRows = Array.from({ length: levels }, (_, level) => ({
     offset: u64(indexFields, indexOffset, level * 24, "level byteOffset"),
@@ -755,7 +842,9 @@ export const ktx2Layout = async (
     headerEnd,
     fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
     fileSize,
-    scheme === 0 ? ktx2LevelAlignment(fields.u32(12)) : undefined,
+    scheme === 0
+      ? await ktx2LevelAlignment(fields.u32(12), dfd, read)
+      : undefined,
     regions,
     read,
   );

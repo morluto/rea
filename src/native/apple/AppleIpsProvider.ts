@@ -4,6 +4,7 @@ import {
   projectStableArtifactFailure,
   closeArtifactScope,
   readStableArtifact,
+  readAdmittedRange,
   withStableArtifactHandle,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -111,7 +112,12 @@ export class AppleIpsProvider implements AppleIpsPort {
                 ? Promise.resolve(
                     joinHandle.prefix.subarray(offset, offset + length),
                   )
-                : joinHandle.readRange(offset, length);
+                : readAdmittedRange(
+                    "IPS Mach-O join",
+                    joinHandle,
+                    offset,
+                    length,
+                  );
             candidateJoin = {
               ...report,
               join: await resolveAppleIpsJoin(
@@ -121,10 +127,6 @@ export class AppleIpsProvider implements AppleIpsPort {
                   sha256: joinHandle.sha256,
                   size: joinHandle.size,
                   readRange: readJoinRange,
-                },
-                {
-                  path: joinPath,
-                  max_join_bytes: input.max_join_bytes,
                 },
                 read,
               ),

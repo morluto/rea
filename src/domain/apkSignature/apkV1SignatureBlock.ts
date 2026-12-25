@@ -102,6 +102,19 @@ const expectTag = (
   return tlv;
 };
 
+const octetStringFragments = (tlv: Asn1BerNode, what: string): Uint8Array => {
+  const pieces: Uint8Array[] = [];
+  for (const child of tlv.children) {
+    if (child.tag === TAG.octetString) pieces.push(child.content);
+    else if (child.tag === 0x24) pieces.push(octetStringFragments(child, what));
+    else
+      throw malformed(
+        `${what} has non-OCTET STRING fragment tag 0x${child.tag.toString(16)}`,
+      );
+  }
+  return Buffer.concat(pieces);
+};
+
 const expectOctetString = (
   tlv: Asn1BerNode | undefined,
   what: string,
@@ -112,17 +125,7 @@ const expectOctetString = (
     throw malformed(
       `${what} has tag 0x${tlv.tag.toString(16)}, expected 0x4 or 0x24`,
     );
-  const validateFragments = (node: Asn1BerNode): void => {
-    for (const child of node.children) {
-      if (child.tag === TAG.octetString) continue;
-      if (child.tag === 0x24) validateFragments(child);
-      else
-        throw malformed(
-          `${what} has non-OCTET STRING fragment tag 0x${child.tag.toString(16)}`,
-        );
-    }
-  };
-  validateFragments(tlv);
+  octetStringFragments(tlv, what);
   return tlv;
 };
 
@@ -348,8 +351,11 @@ const signerInfo = (
           (issuerKey !== null && identity.issuerKey === issuerKey)) &&
         equalBytes(identity.serialIdentity, serialIdentity),
     );
-  } else if (sid?.tag === TAG.context0Primitive) {
-    const keyId = sid.content;
+  } else if (sid?.tag === TAG.context0Primitive || sid?.tag === TAG.context0) {
+    const keyId =
+      sid.tag === TAG.context0Primitive
+        ? sid.content
+        : octetStringFragments(sid, `${what} subjectKeyIdentifier`);
     identifiedBy = "subject-key-identifier";
     certificate = matchingCertificate(
       identities,

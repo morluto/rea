@@ -122,7 +122,7 @@ export const checkedArtifactMemberStream = (
 };
 
 export const ownArtifactStream = (
-  source: Readable,
+  source: Readable | undefined,
   output: Transform,
   {
     scope,
@@ -148,7 +148,7 @@ export const ownArtifactStream = (
   }
   let producerComplete = false;
   let sourceRetired = false;
-  const upstream: Readable = decode ?? source;
+  const upstream = decode ?? source;
   const cancelRetiredSourceDecode = (): boolean => {
     if (
       decode === undefined ||
@@ -163,7 +163,9 @@ export const ownArtifactStream = (
   };
   const canRetireOnAbort = (): boolean =>
     producerComplete ||
-    (upstream.readableEnded && !upstream.errored && output.writableLength > 0);
+    (upstream?.readableEnded === true &&
+      !upstream.errored &&
+      output.writableLength > 0);
   const onAbort = (): void => {
     if (cancelRetiredSourceDecode()) return;
     if (!canRetireOnAbort() || output.destroyed) return;
@@ -177,18 +179,18 @@ export const ownArtifactStream = (
       streams?.delete(output);
       if (decode !== undefined) streams?.delete(decode);
       listener?.[Symbol.dispose]();
-      upstream.removeListener("end", onUpstreamEnd);
+      upstream?.removeListener("end", onUpstreamEnd);
       resolve();
     });
   });
   if (decode !== undefined)
-    source.once("close", () => {
+    source?.once("close", () => {
       sourceRetired = true;
       cancelRetiredSourceDecode();
     });
   const listener =
     signal === undefined ? undefined : addAbortListener(signal, onAbort);
-  upstream.once("end", onUpstreamEnd);
+  upstream?.once("end", onUpstreamEnd);
   if (isAborted(signal)) onAbort();
   output.once("finish", () => {
     producerComplete = true;
@@ -198,13 +200,18 @@ export const ownArtifactStream = (
     .run(async () => {
       await Promise.all([
         new Promise<void>((resolve) => {
-          const onPipeline = (): void => {
+          const done = (): void => {
             producerComplete = true;
             if (isAborted(signal)) onAbort();
             resolve();
           };
-          if (decode === undefined) pipeline(source, output, onPipeline);
-          else pipeline(source, decode, output, onPipeline);
+          if (source === undefined)
+            process.nextTick(() => {
+              if (output.destroyed) resolve();
+              else output.end(() => resolve());
+            });
+          else if (decode === undefined) pipeline(source, output, done);
+          else pipeline(source, decode, output, done);
         }),
         retired,
       ]);

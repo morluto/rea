@@ -102,6 +102,7 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
         reason: "limit",
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
+          required_value: size * members.length,
           effective_value: expect.any(Number),
           can_increase: true,
         },

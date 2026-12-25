@@ -1,4 +1,3 @@
-/* Fixed instruction oracle, independent of the compiler's C code generation. */
 .section .text
 .option norvc
 .global rea_riscv_probe

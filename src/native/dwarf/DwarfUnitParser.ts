@@ -10,6 +10,10 @@ import {
 } from "../../domain/native/dwarfUnits.js";
 import { DwarfAbbrevCache, type DwarfAbbrevEntry } from "./DwarfAbbrev.js";
 import { DwarfCursor, readInitialLength } from "./DwarfReader.js";
+import type {
+  DwarfFieldRelocator,
+  DwarfRelocationTarget,
+} from "./ElfDebugRelocations.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 
 const DW_AT_NAME = 0x03;
@@ -46,7 +50,7 @@ export interface DwarfInfoInput {
   readonly infoFileOffset: number | null;
   readonly pageOffset: number;
   readonly pageLimit: number;
-  readonly debugRelocationsUnapplied?: boolean;
+  readonly relocate?: DwarfFieldRelocator;
 }
 
 export interface DwarfInfoWalk {
@@ -68,7 +72,12 @@ type FormValue =
   | { readonly kind: "strx"; readonly index: number }
   | { readonly kind: "gnu-str-index"; readonly index: number }
   | { readonly kind: "supplementary" }
-  | { readonly kind: "constant"; readonly value: bigint }
+  | {
+      readonly kind: "constant";
+      readonly value: bigint;
+      readonly width?: number;
+    }
+  | { readonly kind: "unapplied" }
   | { readonly kind: "skip" }
   | { readonly kind: "unusable" }
   | { readonly kind: "capped" };
@@ -82,6 +91,7 @@ interface FormFailureResult {
 const FORM_SKIP: FormValue = Object.freeze({ kind: "skip" });
 const FORM_SUPPLEMENTARY: FormValue = Object.freeze({ kind: "supplementary" });
 const FORM_UNUSABLE: FormValue = Object.freeze({ kind: "unusable" });
+const FORM_UNAPPLIED: FormValue = Object.freeze({ kind: "unapplied" });
 const FORM_CAPPED: FormValue = Object.freeze({ kind: "capped" });
 const FORM_FLAG_TRUE: FormValue = Object.freeze({
   kind: "constant",
@@ -144,6 +154,7 @@ export const parseDwarfCompileUnits = (
             payloadOffset,
             payloadOffset + framed.payloadLength,
           ),
+          payloadOffset,
           start,
           framed.offsetSize,
           framed.totalLength,
@@ -207,6 +218,7 @@ const UNRESOLVED_NUMBER: DwarfNumberFact = Object.freeze({
 
 const parseUnit = (
   payload: Buffer,
+  payloadOffset: number,
   offset: number,
   offsetSize: 4 | 8,
   length: number,
@@ -270,7 +282,24 @@ const parseUnit = (
     );
     return draft;
   }
-  draft.abbrev_offset = abbrevField;
+  const abbrevOffset =
+    input.relocate === undefined
+      ? BigInt(abbrevField)
+      : input.relocate({
+          section: ".debug_info",
+          offset: payloadOffset + cursor.offset - offsetSize,
+          width: offsetSize,
+          stored: BigInt(abbrevField),
+          target: ".debug_abbrev",
+        });
+  if (abbrevOffset !== null && abbrevOffset > BigInt(Number.MAX_SAFE_INTEGER)) {
+    issue(
+      "value_out_of_range",
+      "Abbreviation offset exceeds the exact integer range",
+    );
+    return draft;
+  }
+  draft.abbrev_offset = abbrevOffset === null ? null : Number(abbrevOffset);
   if (version < 5) {
     const addressSize = cursor.u8();
     if (addressSize === null) {
@@ -313,16 +342,15 @@ const parseUnit = (
     issue("abbrev_unavailable", ".debug_abbrev was not available");
     return draft;
   }
-  if (
-    input.debugRelocationsUnapplied === true &&
-    (draft.abbrev_offset !== 0 || !abbrev.holdsOneTable())
-  ) {
-    draft.abbrev_offset = null;
-    issue(
-      "unapplied_relocation",
-      "Abbreviation offset is an unapplied ET_REL relocation, so no table can be selected",
-    );
-    return draft;
+  if (draft.abbrev_offset === null) {
+    if (abbrevField !== 0 || !abbrev.holdsOneTable()) {
+      issue(
+        "unapplied_relocation",
+        "Abbreviation offset is an unapplied ET_REL relocation, so no table can be selected",
+      );
+      return draft;
+    }
+    draft.abbrev_offset = 0;
   }
   if (draft.abbrev_offset > input.abbrev.length) {
     issue(
@@ -340,7 +368,7 @@ const parseUnit = (
     issue("abbrev_malformed", table.message);
     return draft;
   }
-  readDie(cursor, table.entries, draft, input, issue, work);
+  readDie(cursor, payloadOffset, table.entries, draft, input, issue, work);
   return draft;
 };
 
@@ -397,8 +425,54 @@ const reportFormFailure = (
   else issue("truncated_die", "DIE attribute value is truncated");
 };
 
+type BaseAvailability =
+  | "absent"
+  | "unknown"
+  | "present"
+  | "invalid"
+  | "unapplied";
+
+const relocationTarget = (
+  slot: number,
+  value: FormValue,
+): DwarfRelocationTarget | null => {
+  if (value.kind === "string-ref")
+    return value.section === "str" ? ".debug_str" : ".debug_line_str";
+  if (value.kind !== "constant") return null;
+  if (slot === SLOT_STMT_LIST) return ".debug_line";
+  return slot === SLOT_STR_OFFSETS_BASE ? ".debug_str_offsets" : null;
+};
+
+const relocateForm = (
+  slot: number,
+  value: FormValue,
+  end: number,
+  offsetSize: 4 | 8,
+  relocate: DwarfFieldRelocator | undefined,
+): FormValue => {
+  const target = relocationTarget(slot, value);
+  if (relocate === undefined || target === null) return value;
+  const reference = value.kind === "string-ref";
+  if (!reference && value.kind !== "constant") return value;
+  const width = reference ? offsetSize : value.width;
+  if (width === undefined) return value;
+  const relocated = relocate({
+    section: ".debug_info",
+    offset: end - width,
+    width,
+    stored: reference ? BigInt(value.offset) : value.value,
+    target,
+  });
+  if (relocated === null) return FORM_UNAPPLIED;
+  if (!reference) return { kind: "constant", value: relocated, width };
+  return relocated > BigInt(Number.MAX_SAFE_INTEGER)
+    ? FORM_UNUSABLE
+    : { ...value, offset: Number(relocated) };
+};
+
 const readDie = (
   cursor: DwarfCursor,
+  payloadOffset: number,
   entries: ReadonlyMap<number, DwarfAbbrevEntry>,
   draft: UnitDraft,
   input: DwarfInfoInput,
@@ -468,15 +542,22 @@ const readDie = (
       break;
     }
     const slot = wantedFactSlot(attribute.name);
-    if (slot >= 0) facts[slot] = read;
+    if (slot >= 0)
+      facts[slot] = relocateForm(
+        slot,
+        read,
+        payloadOffset + cursor.offset,
+        draft.offset_size,
+        input.relocate,
+      );
   }
   draft.die_complete = stop === entry.attributes.length;
   let base: number | null = null;
-  let baseAvailability: "absent" | "unknown" | "present" | "invalid" = "absent";
+  let baseAvailability: BaseAvailability = "absent";
   const baseFact = facts[SLOT_STR_OFFSETS_BASE]!;
   if (baseFact === "unknown") baseAvailability = "unknown";
-  else if (baseFact === "absent" || input.debugRelocationsUnapplied === true)
-    baseAvailability = "absent";
+  else if (baseFact === "absent") baseAvailability = "absent";
+  else if (baseFact.kind === "unapplied") baseAvailability = "unapplied";
   else if (baseFact.kind === "constant") {
     if (
       baseFact.value < 0n ||
@@ -507,11 +588,7 @@ const readDie = (
     draft.language.state === "present" && draft.language.value !== null
       ? dwarfLanguageName(draft.language.value)
       : null;
-  const stmtList = facts[SLOT_STMT_LIST]!;
-  draft.stmt_list =
-    input.debugRelocationsUnapplied === true
-      ? unappliedSectionOffset(stmtList, issue)
-      : resolveNumber(stmtList, issue);
+  draft.stmt_list = resolveNumber(facts[SLOT_STMT_LIST]!, issue);
 };
 
 const mergeDwoName = (
@@ -537,7 +614,7 @@ const resolveString = (
   draft: UnitDraft,
   input: DwarfInfoInput,
   base: number | null,
-  baseAvailability: "absent" | "unknown" | "present" | "invalid",
+  baseAvailability: BaseAvailability,
   issue: (code: DwarfUnitIssueCode, detail: string) => void,
 ): DwarfStringFact => {
   if (fact === "absent") return ABSENT_STRING;
@@ -546,29 +623,27 @@ const resolveString = (
     case "string":
       return presentString(fact.raw, issue);
     case "string-ref":
+      return presentString(
+        lookupString(
+          fact.section === "line_str" ? input.lineStr : input.str,
+          fact.offset,
+          issue,
+        ),
+        issue,
+      );
     case "strx":
     case "gnu-str-index":
-      if (input.debugRelocationsUnapplied === true) {
-        issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
-        return UNRESOLVED_STRING;
-      }
-      return fact.kind === "string-ref"
-        ? presentString(
-            lookupString(
-              fact.section === "line_str" ? input.lineStr : input.str,
-              fact.offset,
-              issue,
-            ),
-            issue,
-          )
-        : resolveIndexedString(
-            fact,
-            draft,
-            input,
-            base,
-            baseAvailability,
-            issue,
-          );
+      return resolveIndexedString(
+        fact,
+        draft,
+        input,
+        base,
+        baseAvailability,
+        issue,
+      );
+    case "unapplied":
+      issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
+      return UNRESOLVED_STRING;
     case "supplementary":
       issue(
         "supplementary_string",
@@ -595,7 +670,7 @@ const resolveIndexedString = (
   draft: UnitDraft,
   input: DwarfInfoInput,
   base: number | null,
-  baseAvailability: "absent" | "unknown" | "present" | "invalid",
+  baseAvailability: BaseAvailability,
   issue: (code: DwarfUnitIssueCode, detail: string) => void,
 ): DwarfStringFact => {
   if (baseAvailability === "invalid") {
@@ -608,6 +683,10 @@ const resolveIndexedString = (
   if (baseAvailability === "unknown") {
     issue("string_unresolved", "DW_AT_str_offsets_base was not decoded");
     return UNKNOWN_STRING;
+  }
+  if (baseAvailability === "unapplied") {
+    issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
+    return UNRESOLVED_STRING;
   }
   const gnu = fact.kind === "gnu-str-index";
   const origin =
@@ -628,7 +707,12 @@ const resolveIndexedString = (
     draft.offset_size,
     input.little,
     gnu && (draft.version ?? 5) < 5,
+    input.relocate,
   );
+  if (strOffset === "unapplied") {
+    issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
+    return UNRESOLVED_STRING;
+  }
   if (typeof strOffset !== "number") {
     issue(
       "string_unresolved",
@@ -690,7 +774,8 @@ const indexedDebugStrOffset = (
   offsetSize: 4 | 8,
   little: boolean,
   headerless: boolean,
-): number | "missing" | "out-of-range" => {
+  relocate: DwarfFieldRelocator | undefined,
+): number | "missing" | "out-of-range" | "unapplied" => {
   if (section === null) return "missing";
   let end = section.length;
   if (!headerless) {
@@ -717,21 +802,22 @@ const indexedDebugStrOffset = (
   if (entry < 0 || entry > end - offsetSize) return "out-of-range";
   const entryCursor = new DwarfCursor(section, little);
   entryCursor.offset = entry;
-  if (offsetSize === 4) return entryCursor.u32() ?? "out-of-range";
-  const value = entryCursor.u64();
-  if (value === null || value > BigInt(Number.MAX_SAFE_INTEGER))
-    return "out-of-range";
-  return Number(value);
-};
-
-const unappliedSectionOffset = (
-  fact: FormValue | "absent" | "unknown",
-  issue: (code: DwarfUnitIssueCode, detail: string) => void,
-): DwarfNumberFact => {
-  if (fact === "absent") return ABSENT_NUMBER;
-  if (fact === "unknown") return UNKNOWN_NUMBER;
-  issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
-  return UNRESOLVED_NUMBER;
+  const stored = entryCursor.fixed(offsetSize);
+  if (stored === null) return "out-of-range";
+  const value =
+    relocate === undefined
+      ? stored
+      : relocate({
+          section: ".debug_str_offsets",
+          offset: entry,
+          width: offsetSize,
+          stored,
+          target: ".debug_str",
+        });
+  if (value === null) return "unapplied";
+  return value > BigInt(Number.MAX_SAFE_INTEGER)
+    ? "out-of-range"
+    : Number(value);
 };
 
 const resolveNumber = (
@@ -740,6 +826,10 @@ const resolveNumber = (
 ): DwarfNumberFact => {
   if (fact === "absent") return ABSENT_NUMBER;
   if (fact === "unknown") return UNKNOWN_NUMBER;
+  if (fact.kind === "unapplied") {
+    issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
+    return UNRESOLVED_NUMBER;
+  }
   if (fact.kind !== "constant") {
     issue(
       "value_unresolved",
@@ -766,18 +856,24 @@ const skipForm = (cursor: DwarfCursor, size: number): FormValue | null =>
 const constantForm = (cursor: DwarfCursor, size: number): FormValue | null => {
   if (size === 1) {
     const value = cursor.u8();
-    return value === null ? null : { kind: "constant", value: BigInt(value) };
+    return value === null
+      ? null
+      : { kind: "constant", value: BigInt(value), width: size };
   }
   if (size === 2) {
     const value = cursor.u16();
-    return value === null ? null : { kind: "constant", value: BigInt(value) };
+    return value === null
+      ? null
+      : { kind: "constant", value: BigInt(value), width: size };
   }
   if (size === 4) {
     const value = cursor.u32();
-    return value === null ? null : { kind: "constant", value: BigInt(value) };
+    return value === null
+      ? null
+      : { kind: "constant", value: BigInt(value), width: size };
   }
   const value = cursor.fixed(size);
-  return value === null ? null : { kind: "constant", value };
+  return value === null ? null : { kind: "constant", value, width: size };
 };
 
 const blockLengthForm = (

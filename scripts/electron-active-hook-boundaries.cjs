@@ -248,6 +248,20 @@ const createElectronActiveBoundaryPatches = ({
     }
   };
 
+  const patchMediaAccess = (systemPreferences) => {
+    if (typeof systemPreferences?.askForMediaAccess !== "function") return;
+    systemPreferences.askForMediaAccess = function blockedMediaAccess(...args) {
+      recordRuntime("permission", "askForMediaAccess", "blocked", {
+        argument_shape_values: args,
+        error: true,
+      });
+      const mediaType = args[0];
+      if (mediaType !== "microphone" && mediaType !== "camera")
+        return Promise.reject(new Error("Invalid media type"));
+      return Promise.resolve(false);
+    };
+  };
+
   const patchNativeAddonLoading = () => {
     const original = process.dlopen;
     if (typeof original !== "function") return;
@@ -407,6 +421,7 @@ const createElectronActiveBoundaryPatches = ({
     patchChildProcess,
     patchContextBridge,
     patchIpcRenderer,
+    patchMediaAccess,
     patchNativeAddonLoading,
     patchSession,
     patchSessionManager,

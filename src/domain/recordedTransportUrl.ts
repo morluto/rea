@@ -106,9 +106,13 @@ export const parseRecordedTransportUrl = (
 
 export const stripRecordedTransportUrlUserInfo = (
   value: string,
+  credentialBaseUrl?: string,
 ): string | null => {
   if (!value.includes("@")) return value;
-  const { credentials } = parseRecordedTransportUrl(value);
+  const { credentials } = parseRecordedTransportUrl(
+    value,
+    credentialBaseUrl === undefined ? undefined : { credentialBaseUrl },
+  );
   if (credentials === "ambiguous") return null;
   if (credentials === null) return value;
   return value.slice(0, credentials.start) + value.slice(credentials.end);
@@ -140,6 +144,30 @@ function* queryFields(
     if (equals >= 0 && equals < start) equals = query.indexOf("=", start);
   }
 }
+
+export const mapRecordedUrlQueryValues = (
+  value: string,
+  mapValue: (raw: string) => string,
+): string => {
+  const start = value.indexOf("?");
+  const hash = value.indexOf("#");
+  if (start < 0 || (hash >= 0 && hash < start) || !URL.canParse(value))
+    return value;
+  const query = value.slice(start, hash < 0 ? value.length : hash);
+  const parts: string[] = [];
+  let offset = 0;
+  for (const [, nameEnd, end] of queryFields(query)) {
+    if (nameEnd === end) continue;
+    const valueStart = nameEnd + 1;
+    const raw = query.slice(valueStart, end);
+    const mapped = mapValue(raw);
+    if (mapped === raw) continue;
+    parts.push(query.slice(offset, valueStart), mapped);
+    offset = end;
+  }
+  if (offset === 0) return value;
+  return value.slice(0, start) + parts.join("") + value.slice(start + offset);
+};
 
 export function* iterateUrlQueryParameters(
   query: string,

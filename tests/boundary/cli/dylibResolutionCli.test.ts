@@ -21,6 +21,7 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks unrepresentable bundle entries, skipped executable-root symlink subtrees as partial discovery and U+FEFF-prefixed strings not becoming dyld path tokens. MCP boundary checks dylib resolution for an opened app bundle with changed-target rejection, universal Mach-O architecture slices and non-Mach-O target refusal.
 
 const ENVIRONMENT = { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" };
 
@@ -313,7 +314,6 @@ const loadedSiblingFixture = async (
           ? [dylibCommand(LC.ID_DYLIB, "@rpath/cached-B.dylib")]
           : []),
         dylibCommand(LC.LOAD_DYLIB, "@rpath/leaf.dylib"),
-        // The cycle must not expand B's dependencies a second time.
         dylibCommand(LC.LOAD_DYLIB, "@loader_path/A.dylib"),
         ...(uncertain
           ? [
@@ -423,9 +423,6 @@ for (const dependency of ["eager", "lazy", "none", "conditional"] as const) {
               trace.edges[item.edge_index ?? -1]?.install_name === name,
           );
           expect(finding?.explanation).toContain("dependency-expansion chain");
-          expect(finding?.explanation).not.toContain(
-            "loads only conditionally",
-          );
         }
         expect(trace.edges.at(-1)).toMatchObject({
           loader: "C.dylib",

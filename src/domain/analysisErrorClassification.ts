@@ -1,7 +1,9 @@
 import {
+  ANALYSIS_CANCELLED_CLASSIFICATION,
   AnalysisCapabilityUnavailableError,
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
+  UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
 } from "./analysisErrorCore.js";
 import {
   TARGET_FAILURE_KINDS,
@@ -69,16 +71,8 @@ const classified = (
 ): AnalysisErrorClassification => ({ code, category, retry });
 
 const STATIC_ERROR_CLASSIFICATIONS = {
-  AnalysisProtocolError: classified(
-    "unreadable_output",
-    "execution_failure",
-    "never",
-  ),
-  AnalysisOutputError: classified(
-    "unreadable_output",
-    "execution_failure",
-    "never",
-  ),
+  AnalysisProtocolError: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+  AnalysisOutputError: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
   AnalysisInputError: classified(
     "invalid_request",
     "invalid_input",
@@ -99,7 +93,7 @@ const STATIC_ERROR_CLASSIFICATIONS = {
     "unsupported_provider",
     "never",
   ),
-  AnalysisCancelledError: classified("cancelled", "cancelled", "same_call"),
+  AnalysisCancelledError: ANALYSIS_CANCELLED_CLASSIFICATION,
   AnalysisTimeoutError: classified("provider_timeout", "timeout", "same_call"),
   AnalysisResourceConstraintError: classified(
     "resource_constraint",
@@ -249,6 +243,12 @@ const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
   Record<UnknownRegistryError["reason"], AnalysisErrorClassification>
 >;
 
+const PROVIDER_CONFIGURATION_REFUSED = classified(
+  "provider_unavailable",
+  "unavailable",
+  "change_first",
+);
+
 const PROVIDER_SELECTION_CLASSIFICATIONS = {
   unknown_provider: classified(
     "capability_unavailable",
@@ -299,6 +299,11 @@ const BINARY_TARGET_CLASSIFICATIONS = {
     "invalid_input",
     "change_first",
   ),
+  debug_companion_rejected: classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   bundle_type_unsupported: unavailableBinaryTarget("unsupported_target"),
   bundle_info_plist_decode_budget_exceeded:
     unavailableBinaryTarget("unavailable"),
@@ -317,7 +322,9 @@ const binaryTargetClassification = (
   readPermissionDenied: boolean,
 ): AnalysisErrorClassification => {
   const base = BINARY_TARGET_CLASSIFICATIONS[constraint];
-  return readPermissionDenied && constraint !== "load_selection_rejected"
+  return readPermissionDenied &&
+    constraint !== "load_selection_rejected" &&
+    constraint !== "debug_companion_rejected"
     ? { ...base, code: "access_denied" }
     : base;
 };
@@ -400,8 +407,6 @@ const EVIDENCE_REFERENCE_MISSING = classified(
   "change_first",
 );
 
-const CANCELLED = classified("cancelled", "cancelled", "same_call");
-
 const PROCESS_CAPTURE_FAILED = classified(
   "process_capture_failed",
   "execution_failure",
@@ -446,10 +451,17 @@ export const classifyAnalysisError = (
       retry: targetFailureRetryClass(error.failure),
     };
   if (error instanceof ProviderSelectionError)
-    return PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
+    return error.reason === "provider_unavailable" &&
+      error.rejections.some(
+        ({ providerId, code }) =>
+          providerId === error.requestedProviderId &&
+          code === "open_options_invalid",
+      )
+      ? PROVIDER_CONFIGURATION_REFUSED
+      : PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
   if (error instanceof BrowserObservationError)
     return error.userCategory === "cancelled"
-      ? CANCELLED
+      ? ANALYSIS_CANCELLED_CLASSIFICATION
       : BROWSER_OBSERVATION_CLASSIFICATIONS[error.reason];
   if (error instanceof ArtifactOperationError) {
     const admission = (
@@ -495,7 +507,7 @@ export const classifyAnalysisError = (
     return UNKNOWN_REGISTRY_CLASSIFICATIONS[error.reason];
   if (error._tag === "ProcessCaptureError")
     return error.userCategory === "cancelled"
-      ? CANCELLED
+      ? ANALYSIS_CANCELLED_CLASSIFICATION
       : "retryable" in error && error.retryable === true
         ? { ...PROCESS_CAPTURE_FAILED, retry: "same_call" }
         : PROCESS_CAPTURE_FAILED;
@@ -619,7 +631,7 @@ export const analysisErrorCatalogue =
     catalogueRow(
       "BrowserObservationError",
       "caused by cancellation",
-      CANCELLED,
+      ANALYSIS_CANCELLED_CLASSIFICATION,
     ),
     ...reasonRows("EvidenceFileError", EVIDENCE_FILE_CLASSIFICATIONS),
     catalogueRow(
@@ -633,7 +645,16 @@ export const analysisErrorCatalogue =
       EVIDENCE_REFERENCE_MISSING,
     ),
     catalogueRow("ProcessCaptureError", "", PROCESS_CAPTURE_FAILED),
-    catalogueRow("ProcessCaptureError", "caused by cancellation", CANCELLED),
+    catalogueRow(
+      "ProcessCaptureError",
+      "caused by cancellation",
+      ANALYSIS_CANCELLED_CLASSIFICATION,
+    ),
     ...reasonRows("ProviderSelectionError", PROVIDER_SELECTION_CLASSIFICATIONS),
+    catalogueRow(
+      "ProviderSelectionError",
+      "requested provider has invalid settings",
+      PROVIDER_CONFIGURATION_REFUSED,
+    ),
     ...reasonRows("UnknownRegistryError", UNKNOWN_REGISTRY_CLASSIFICATIONS),
   ];

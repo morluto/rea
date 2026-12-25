@@ -7,6 +7,7 @@ import {
 } from "./ProcessOwnership.js";
 import { createSystemProcessOwnershipHost } from "./ProcessOwnershipObservation.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
+import { processRow } from "./ProcessOwnership.fixture.js";
 
 const observedIdentity = (entry: ProcessTableEntry, identity: string) => ({
   state: "readable" as const,
@@ -29,13 +30,7 @@ it.each([
 ] as const)(
   "revalidates a retained owner with %s observations during non-sweep cleanup",
   async (nativeState) => {
-    const row: ProcessTableEntry = {
-      pid: 101,
-      parentPid: 1,
-      processGroupId: 101,
-      state: "S",
-      command: "retained-owner",
-    };
+    const row: ProcessTableEntry = processRow(101, 1, 101, "retained-owner");
     const evidenceOwner = new ProcessOwnershipEvidenceOwner();
     const identity = observedIdentity(row, "start-101");
     evidenceOwner.reconcile(
@@ -139,13 +134,7 @@ it.each([
 );
 
 it("keeps an unresolved earlier generation unknown when a later unrelated process has a foreign marker", async () => {
-  const row: ProcessTableEntry = {
-    pid: 920,
-    parentPid: 1,
-    processGroupId: 920,
-    state: "S",
-    command: "unrelated",
-  };
+  const row: ProcessTableEntry = processRow(920, 1, 920, "unrelated");
   let readable = false;
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
   const signalGroup = vi.fn();
@@ -186,13 +175,7 @@ it("keeps an unresolved earlier generation unknown when a later unrelated proces
 it.each([undefined, "run-token"])(
   "validates a current generation with token %s when its baseline identity was unknown",
   async (runId) => {
-    const row: ProcessTableEntry = {
-      pid: 909,
-      parentPid: 1,
-      processGroupId: 909,
-      state: "S",
-      command: "foreign-process",
-    };
+    const row: ProcessTableEntry = processRow(909, 1, 909, "foreign-process");
     const environment = vi.fn(() =>
       Promise.resolve(runId === undefined ? {} : { REA_PROCESS_RUN_ID: runId }),
     );
@@ -236,13 +219,12 @@ describe("Linux process start identities", () => {
       const host = createSystemProcessOwnershipHost("linux", {});
       expect(host.processIdentities).toBeDefined();
       expect(host.captureBaseline).toBeDefined();
-      const observedProcess = {
-        pid: process.pid,
-        parentPid: process.ppid,
-        processGroupId: process.pid,
-        state: "S",
-        command: process.execPath,
-      } satisfies ProcessTableEntry;
+      const observedProcess = processRow(
+        process.pid,
+        process.ppid,
+        process.pid,
+        process.execPath,
+      ) satisfies ProcessTableEntry;
       const identities = await host.processIdentities?.(
         [observedProcess],
         undefined,
@@ -272,13 +254,12 @@ describe("Linux process start identities", () => {
 });
 
 it("validates and cleans an exact-token owner without a capture baseline", async () => {
-  const process: ProcessTableEntry = {
-    pid: 904,
-    parentPid: 1,
-    processGroupId: 904,
-    state: "S",
-    command: "generic-darwin-owner",
-  };
+  const process: ProcessTableEntry = processRow(
+    904,
+    1,
+    904,
+    "generic-darwin-owner",
+  );
   let live = true;
   const signalGroup = vi.fn(() => {
     live = false;
@@ -457,13 +438,12 @@ it
 it.each(["omitted", "throws"] as const)(
   "keeps a matching token unresolved when the first native identity is %s",
   async (firstRead) => {
-    const row: ProcessTableEntry = {
-      pid: 907,
-      parentPid: 1,
-      processGroupId: 907,
-      state: "S",
-      command: "identity-read-failure-candidate",
-    };
+    const row: ProcessTableEntry = processRow(
+      907,
+      1,
+      907,
+      "identity-read-failure-candidate",
+    );
     let identityReads = 0;
     const host: ProcessOwnershipHost = {
       platform: "linux",
@@ -508,13 +488,7 @@ it.each(["omitted", "throws"] as const)(
 );
 
 it("keeps a matching-token replacement through omission and retries cleanup only with fresh identity proof", async () => {
-  const row: ProcessTableEntry = {
-    pid: 913,
-    parentPid: 1,
-    processGroupId: 913,
-    state: "S",
-    command: "replacement-owner",
-  };
+  const row: ProcessTableEntry = processRow(913, 1, 913, "replacement-owner");
   let listed = true;
   let replaced = false;
   let identityUnavailable = false;
@@ -598,13 +572,12 @@ it("keeps a matching-token replacement through omission and retries cleanup only
 });
 
 it("retains a scoped unknown generation when a later table omits its PID", async () => {
-  const row: ProcessTableEntry = {
-    pid: 101,
-    parentPid: 100,
-    processGroupId: 100,
-    state: "S",
-    command: "identity-unavailable-related-process",
-  };
+  const row: ProcessTableEntry = processRow(
+    101,
+    100,
+    100,
+    "identity-unavailable-related-process",
+  );
   const tables = [[row], []] as const;
   let tableRead = 0;
   let identityReads = 0;
@@ -703,13 +676,12 @@ it("retains a scoped unknown generation when a later table omits its PID", async
 });
 
 it("requires a scoped current relation before exempting a withheld token", async () => {
-  const row: ProcessTableEntry = {
-    pid: 908,
-    parentPid: 1,
-    processGroupId: 908,
-    state: "S",
-    command: "opaque-unrelated-process",
-  };
+  const row: ProcessTableEntry = processRow(
+    908,
+    1,
+    908,
+    "opaque-unrelated-process",
+  );
   const verify = async (scoped: boolean, nativeRelation: boolean) => {
     const host: ProcessOwnershipHost = {
       platform: "darwin",
@@ -778,13 +750,12 @@ it("requires a scoped current relation before exempting a withheld token", async
 });
 
 it("retains related scope when a same-generation process reparents during its first token read", async () => {
-  const row: ProcessTableEntry = {
-    pid: 909,
-    parentPid: 100,
-    processGroupId: 100,
-    state: "S",
-    command: "reparented-withheld-process",
-  };
+  const row: ProcessTableEntry = processRow(
+    909,
+    100,
+    100,
+    "reparented-withheld-process",
+  );
   let identityReads = 0;
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
   const host: ProcessOwnershipHost = {
@@ -856,13 +827,12 @@ it("retains related scope when a same-generation process reparents during its fi
 it.each([undefined, "foreign-token"] as const)(
   "does not treat a readable %s token as exonerating a related generation that moved during its first read",
   async (observedRunId) => {
-    const row: ProcessTableEntry = {
-      pid: 909,
-      parentPid: 100,
-      processGroupId: 100,
-      state: "S",
-      command: "reparented-cleared-token-process",
-    };
+    const row: ProcessTableEntry = processRow(
+      909,
+      100,
+      100,
+      "reparented-cleared-token-process",
+    );
     let identityReads = 0;
     const evidenceOwner = new ProcessOwnershipEvidenceOwner();
     const signalGroup = vi.fn();
@@ -929,20 +899,18 @@ it.each([undefined, "foreign-token"] as const)(
 it.skipIf(typeof process.getuid !== "function")(
   "cleans verified owners and records unrelated opaque candidates as unverified",
   async () => {
-    const owned: ProcessTableEntry = {
-      pid: 905,
-      parentPid: 1,
-      processGroupId: 905,
-      state: "S",
-      command: "owned-detached-child",
-    };
-    const opaque: ProcessTableEntry = {
-      pid: 906,
-      parentPid: 1,
-      processGroupId: 906,
-      state: "S",
-      command: "/usr/bin/unrelated-process",
-    };
+    const owned: ProcessTableEntry = processRow(
+      905,
+      1,
+      905,
+      "owned-detached-child",
+    );
+    const opaque: ProcessTableEntry = processRow(
+      906,
+      1,
+      906,
+      "/usr/bin/unrelated-process",
+    );
     const malformed: ProcessTableEntry = {
       ...opaque,
       pid: 907,
@@ -1032,27 +1000,9 @@ describe("capture-local process identity baselines", () => {
   it("checks reused and unknown PIDs while skipping unchanged identities", async () => {
     const tokenReads: number[][] = [];
     const processes: readonly ProcessTableEntry[] = [
-      {
-        pid: 899,
-        parentPid: 1,
-        processGroupId: 899,
-        state: "S",
-        command: "stable",
-      },
-      {
-        pid: 900,
-        parentPid: 1,
-        processGroupId: 900,
-        state: "S",
-        command: "reused",
-      },
-      {
-        pid: 902,
-        parentPid: 1,
-        processGroupId: 902,
-        state: "S",
-        command: "unknown",
-      },
+      processRow(899, 1, 899, "stable"),
+      processRow(900, 1, 900, "reused"),
+      processRow(902, 1, 902, "unknown"),
     ];
     const host: ProcessOwnershipHost = {
       listProcesses: () => Promise.resolve(processes),
@@ -1111,13 +1061,12 @@ describe("capture-local process identity baselines", () => {
 
   it("revalidates fallback environment owners before signaling after PID reuse", async () => {
     let identityReads = 0;
-    const process: ProcessTableEntry = {
-      pid: 910,
-      parentPid: 1,
-      processGroupId: 910,
-      state: "S",
-      command: "fallback-environment-owner",
-    };
+    const process: ProcessTableEntry = processRow(
+      910,
+      1,
+      910,
+      "fallback-environment-owner",
+    );
     const signalGroup = vi.fn();
     const host: ProcessOwnershipHost = {
       listProcesses: () => Promise.resolve([process]),
@@ -1159,13 +1108,12 @@ describe("capture-local process identity baselines", () => {
 });
 
 it("retains initially related scope when bounded token retries later move out of scope", async () => {
-  const process: ProcessTableEntry = {
-    pid: 921,
-    parentPid: 919,
-    processGroupId: 919,
-    state: "S",
-    command: "retry-reparented-candidate",
-  };
+  const process: ProcessTableEntry = processRow(
+    921,
+    919,
+    919,
+    "retry-reparented-candidate",
+  );
   const tokenReads: number[][] = [];
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
   let tokenAttempt = 0;
@@ -1244,13 +1192,12 @@ it("retains initially related scope when bounded token retries later move out of
 });
 
 it("rechecks retained related generations when a later table omits them", async () => {
-  const process: ProcessTableEntry = {
-    pid: 920,
-    parentPid: 919,
-    processGroupId: 919,
-    state: "S",
-    command: "retained-related-candidate",
-  };
+  const process: ProcessTableEntry = processRow(
+    920,
+    919,
+    919,
+    "retained-related-candidate",
+  );
   const tables = [[process], []] as const;
   let tableRead = 0;
   const tokenReads: number[][] = [];
@@ -1345,13 +1292,12 @@ it("rechecks retained related generations when a later table omits them", async 
 it("revalidates identity after the final environment token read", async () => {
   let environmentReads = 0;
   let reusedDuringFinalRead = false;
-  const process: ProcessTableEntry = {
-    pid: 912,
-    parentPid: 1,
-    processGroupId: 912,
-    state: "S",
-    command: "reused-during-final-token-read",
-  };
+  const process: ProcessTableEntry = processRow(
+    912,
+    1,
+    912,
+    "reused-during-final-token-read",
+  );
   const signalGroup = vi.fn();
   const host: ProcessOwnershipHost = {
     listProcesses: () => Promise.resolve([process]),
@@ -1396,13 +1342,12 @@ it("revalidates identity after the final environment token read", async () => {
 
 it("fails closed when candidate PIDs change identity during token reading", async () => {
   let identityReads = 0;
-  const process: ProcessTableEntry = {
-    pid: 911,
-    parentPid: 1,
-    processGroupId: 911,
-    state: "S",
-    command: "reused-during-token-read",
-  };
+  const process: ProcessTableEntry = processRow(
+    911,
+    1,
+    911,
+    "reused-during-token-read",
+  );
   const processes = [process, { ...process, pid: 912, processGroupId: 912 }];
   const listProcesses = vi.fn(async () => processes);
   const host: ProcessOwnershipHost = {
@@ -1454,13 +1399,12 @@ it("fails closed when candidate PIDs change identity during token reading", asyn
 });
 
 it("uses the launcher's native relation instead of stale process-table fields", async () => {
-  const row = {
-    pid: 100,
-    parentPid: 999,
-    processGroupId: 999,
-    state: "S",
-    command: "/owned/hopper",
-  } satisfies ProcessTableEntry;
+  const row = processRow(
+    100,
+    999,
+    999,
+    "/owned/hopper",
+  ) satisfies ProcessTableEntry;
   const signalGroup = vi.fn();
   const host: ProcessOwnershipHost = {
     listProcesses: () => Promise.resolve([row]),
@@ -1503,13 +1447,12 @@ it("uses the launcher's native relation instead of stale process-table fields", 
 });
 
 it("does not settle a live launcher from stale table ancestry when native relation mismatches", async () => {
-  const row = {
-    pid: 100,
-    parentPid: 1,
-    processGroupId: 100,
-    state: "S",
-    command: "/owned/hopper",
-  } satisfies ProcessTableEntry;
+  const row = processRow(
+    100,
+    1,
+    100,
+    "/owned/hopper",
+  ) satisfies ProcessTableEntry;
   const signalGroup = vi.fn();
   const host: ProcessOwnershipHost = {
     listProcesses: () => Promise.resolve([row]),
@@ -1553,13 +1496,12 @@ it("does not settle a live launcher from stale table ancestry when native relati
 it("refuses to signal when PID identity changes after token validation", async () => {
   const signalGroup = vi.fn();
   let identityReads = 0;
-  const process: ProcessTableEntry = {
-    pid: 903,
-    parentPid: 1,
-    processGroupId: 903,
-    state: "S",
-    command: "reused-before-signal",
-  };
+  const process: ProcessTableEntry = processRow(
+    903,
+    1,
+    903,
+    "reused-before-signal",
+  );
   const host: ProcessOwnershipHost = {
     listProcesses: () => Promise.resolve([process]),
     environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),

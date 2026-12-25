@@ -106,6 +106,8 @@ const fixture = async (
   } = {},
 ) => {
   const calls = vi.fn<(n: number, context: ServerContext) => void>();
+  const validated = vi.fn<(n: number) => void>();
+  const canonicalInput = input.superRefine(({ n }) => validated(n));
   const closed = vi.fn();
   let loads = 0;
   const canonicalOutput = options.unionOutput
@@ -140,7 +142,7 @@ const fixture = async (
         target.registerTool(
           "fixture",
           {
-            inputSchema: input,
+            inputSchema: canonicalInput,
             outputSchema: canonicalOutput,
             _meta: familyMeta,
           },
@@ -209,6 +211,7 @@ const fixture = async (
     client,
     serverTransport,
     calls,
+    validated,
     closed,
     loads: () => loads,
   };
@@ -395,7 +398,12 @@ it("discovers without initialization, then shares one canonical runtime and pres
     expect((await a).structuredContent).toEqual({ n: 3 });
     expect((await b).structuredContent).toEqual({ n: 7 });
     expect(f.loads()).toBe(1);
-    expect(f.calls.mock.calls[0]?.[1].mcpReq._meta?.caller).toBe("retained");
+    expect(f.calls).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        mcpReq: expect.objectContaining({ _meta: { caller: "retained" } }),
+      }),
+    );
     expect(await f.client.listTools()).toEqual(before);
     expect(changed).not.toHaveBeenCalled();
     const invalid = await f.client.callTool({
@@ -521,48 +529,74 @@ it("does not execute a tool cancelled while canonical loading is pending", async
   }
 });
 
-it("keeps an independent caller alive when its peer cancels during shared loading", async () => {
+it.each(["cold", "loaded"] as const)(
+  "keeps %s deferred requests tracked through execution",
+  async (stage) => {
+    const executing = phaseGate();
+    const f = await fixture({ execute: () => executing.hold() });
+    f.server.enableRequestTracking();
+    if (stage === "loaded") await f.server.ensureRuntime();
+    const pending = f.client.callTool({ name: "fixture", arguments: { n: 7 } });
+    try {
+      await executing.reached(pending, "deferred execution");
+      expect(await f.server.drainRequests(0)).toBe(false);
+    } finally {
+      executing.release();
+      await pending;
+    }
+    expect(f.validated.mock.calls).toEqual([[7]]);
+    expect(f.calls).toHaveBeenCalledTimes(1);
+    expect(await f.server.drainRequests(0)).toBe(true);
+  },
+);
+
+it("releases a cancelled request while its peer still waits for shared loading", async () => {
   const startup = phaseGate();
   const f = await fixture({ startup });
-  const secondRequest = phaseArrival();
+  f.server.enableRequestTracking();
+  const observe = vi.spyOn(f.server, "runRequest");
   const cancelled = phaseArrival();
-  let toolCalls = 0;
   const previous = f.serverTransport.onmessage;
   f.serverTransport.onmessage = (message, extra) => {
     previous?.(message, extra);
-    if (
-      "method" in message &&
-      message.method === "tools/call" &&
-      ++toolCalls === 2
-    )
-      secondRequest.arrive();
     if ("method" in message && message.method === "notifications/cancelled")
       cancelled.arrive();
   };
   const controller = new AbortController();
   const a = f.client
-    .callTool({ name: "fixture", arguments: {} }, { signal: controller.signal })
+    .callTool(
+      { name: "fixture", arguments: { n: 7 } },
+      { signal: controller.signal },
+    )
     .catch(() => undefined);
   const pending: Promise<unknown>[] = [a];
   try {
     await startup.reached(a, "shared initialization");
     const b = f.client.callTool({ name: "fixture", arguments: { n: 8 } });
     pending.push(b);
-    await secondRequest.reached(b, "independent caller admission");
+    await waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
     controller.abort();
     await cancelled.reached(
       f.server.ensureRuntime(),
       "peer cancellation notification",
     );
+    await waitFor(() =>
+      expect(observe.mock.settledResults[0]?.type).toBe("rejected"),
+    );
+    expect(await f.server.drainRequests(0)).toBe(false);
+    expect(f.validated).not.toHaveBeenCalled();
     startup.release();
     await a;
     expect((await b).structuredContent).toEqual({ n: 8 });
+    expect(f.validated.mock.calls).toEqual([[8]]);
+    expect(await f.server.drainRequests(0)).toBe(true);
     expect(f.calls).toHaveBeenCalledTimes(1);
     expect(f.loads()).toBe(1);
   } finally {
     controller.abort();
     startup.release();
     await Promise.allSettled([...pending, f.server.ensureRuntime()]);
+    observe.mockRestore();
     if (previous === undefined) delete f.serverTransport.onmessage;
     else f.serverTransport.onmessage = previous;
   }

@@ -21,6 +21,7 @@ cliTest(
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("./", undefined, { directory: true });
     await writer.add("././nested/", undefined, { directory: true });
+    await writer.add("plain/", undefined, { directory: true });
     await writer.add("././nested/data.txt", new TextReader("retained bytes"));
     await writeFile(archivePath, await writer.close());
 
@@ -37,9 +38,13 @@ cliTest(
     const inventory = artifactInventoryResultSchema.parse(
       inventoryEvidence.normalized_result,
     );
-    expect(
-      inventory.occurrences.map(({ logical_path }) => logical_path),
-    ).toContain("nested/data.txt");
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        logical_path: "plain",
+        source_path: "plain/",
+        entry_kind: "directory",
+      }),
+    );
     expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: "nested/data.txt",

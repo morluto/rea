@@ -42,6 +42,8 @@ import {
   detachedJsonValueSchema,
   jsonObjectSchema,
   jsonValueSchema,
+  ownedJsonObjectSchema,
+  ownedJsonValueSchema,
   jsonValueValidationIssue,
   jsonValueValidationSteps,
   type JsonValue,
@@ -262,6 +264,12 @@ export const validateAnalysisProfileProvider = (
 export const evidenceSchema = evidenceBaseSchema.superRefine(
   validateAnalysisProfileProvider,
 );
+
+export const ownedEvidenceSchema = evidenceSchema.safeExtend({
+  parameters: ownedJsonObjectSchema,
+  raw_result: ownedJsonValueSchema.nullable(),
+  normalized_result: ownedJsonValueSchema,
+});
 
 export const detachedEvidenceSchema = evidenceBaseSchema
   .safeExtend({

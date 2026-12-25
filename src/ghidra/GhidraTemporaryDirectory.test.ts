@@ -27,10 +27,9 @@ const dotFreeTemporaryParent = async (): Promise<string> => {
 let resources = createInspectionResources();
 let directory: string;
 beforeEach(async () => {
-  directory = await createTestTempDirectory(
-    "rea-ghidra-probe-",
-    await dotFreeTemporaryParent(),
-  );
+  directory = await createTestTempDirectory("rea-ghidra-probe-", {
+    parent: await dotFreeTemporaryParent(),
+  });
   for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, directory);
 });
 afterEach(async () => {

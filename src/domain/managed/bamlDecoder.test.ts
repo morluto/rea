@@ -434,6 +434,21 @@ it("refuses input that is not a complete BAML 0.96 stream", () => {
   });
 });
 
+it("reports a short MSBAML header as truncated", () => {
+  expect(failure(bamlHeader().subarray(0, 20))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 20, requiredBytes: 28 },
+  });
+  expect(failure(bamlHeader().subarray(0, 12))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 12, requiredBytes: 16 },
+  });
+});
+
 it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
     kind: "limit",
@@ -574,4 +589,27 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     kind: "malformed",
     field: "DeferableContentStart",
   });
+});
+
+it("counts the next byte needed at the end of a BAML stream or in a size prefix", () => {
+  const prefix = Buffer.concat([bamlHeader(), baml.documentStart()]);
+  expect(failure(prefix)).toMatchObject({
+    kind: "truncated",
+    field: "DocumentEnd",
+    offset: prefix.length,
+    extent: { availableBytes: 0, requiredBytes: 1 },
+  });
+  for (const size of [
+    Buffer.alloc(0),
+    Buffer.of(0x80),
+    Buffer.of(0x80, 0x80),
+  ]) {
+    const bytes = Buffer.concat([prefix, Buffer.of(5), size]);
+    expect(failure(bytes)).toMatchObject({
+      kind: "truncated",
+      field: "record.size",
+      offset: prefix.length + 1,
+      extent: { availableBytes: size.length, requiredBytes: size.length + 1 },
+    });
+  }
 });

@@ -728,6 +728,41 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
+it.each([
+  ["without tensors", [], "empty legacy storage key list"],
+  ["with tensors", SAMPLE_TENSORS, "last legacy storage"],
+] as const)(
+  "reports a second torch.save appended to a legacy file %s",
+  async (_name, tensors, owner) => {
+    const { bytes: first } = legacyCheckpointFixture({ tensors });
+    const { bytes: second } = legacyCheckpointFixture();
+    const alone = await inspected(first);
+    expect(alone.tensors).toHaveLength(tensors.length);
+    expect(alone.limitations.join()).not.toContain("follow the");
+
+    const report = await inspected(Buffer.concat([first, second]));
+    expect(report.tensors).toEqual(alone.tensors);
+    expect(report.limitations).toEqual([
+      ...alone.limitations,
+      `${String(second.length)} byte(s) follow the ${owner} and were not interpreted.`,
+    ]);
+  },
+);
+
+it("does not count bytes after legacy storages it cannot locate", async () => {
+  const { bytes } = legacyCheckpointFixture();
+  const storage = Buffer.from("FloatStorage");
+  const storageOffset = bytes.indexOf(storage);
+  expect(storageOffset).toBeGreaterThanOrEqual(0);
+  bytes.write("OtherStorage", storageOffset);
+
+  const { limitations } = await inspected(bytes);
+  expect(limitations).toContain(
+    "Legacy storage 0 has unknown element size; file offsets of it and 1 later storage(s) are unknown.",
+  );
+  expect(limitations.join()).not.toContain("follow the");
+});
+
 it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
   const { bytes, dataStart } = legacyCheckpointFixture();
   const key = Buffer.from("little_endian");
@@ -1100,6 +1135,81 @@ it.each([
   });
 });
 
+it("reports a lone pickle protocol marker as a truncated pickle header", async () => {
+  const error = await refusal(Buffer.from([0x80]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      reason: "Pickle PROTO at file offset 0 is truncated",
+      failure_kind: "truncated",
+      format: "model",
+      offset: 0,
+    },
+  });
+});
+
+it("keeps a one-byte non-pickle prefix unrecognized", async () => {
+  const error = await refusal(Buffer.from([0x7f]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      failure_kind: "unrecognized",
+      format: "model",
+      reason: "File does not contain a GGUF or safetensors header",
+    },
+  });
+});
+
+it.each([1, 2, 3])(
+  "reports a model artifact cut to %i ZIP signature bytes as truncated",
+  async (length) => {
+    const { result } = await inspect(
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]).subarray(0, length),
+    );
+    if (result.ok) throw new Error("Cut ZIP signature was admitted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        detail: "File ends inside the four-byte ZIP local header signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: length,
+        required_bytes: 4,
+      },
+    });
+  },
+);
+
+it("keeps a longer file that only starts like a ZIP signature unrecognized", async () => {
+  const { result } = await inspect(
+    Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]),
+  );
+  if (result.ok) throw new Error("Non-checkpoint prefix was admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: {
+      kind: "unrecognized",
+      format: "model",
+      detail: "File does not contain a GGUF or safetensors header",
+    },
+  });
+});
+
 it("names the archive record of a malformed opcode inside data.pkl", async () => {
   const error = await refusal(
     pytorchZipFixture({
@@ -1114,6 +1224,41 @@ it("names the archive record of a malformed opcode inside data.pkl", async () =>
     },
   });
 });
+
+it.each(["little\n", " little", "big\r\n", "Big"])(
+  "refuses a byteorder record of %j, which torch.load rejects",
+  async (byteorder) => {
+    const error = await refusal(pytorchZipFixture({ byteorder }));
+    expect(error).toMatchObject({
+      details: { failure_kind: "malformed" },
+    });
+    expect(error.message).toContain(
+      `PyTorch byteorder record states ${JSON.stringify(byteorder)}; expected little or big`,
+    );
+  },
+);
+
+it.each([
+  {
+    name: "absent",
+    options: { omit: ["archive/byteorder"] },
+    limitation:
+      "The archive omits the byteorder record. Its byte order is unknown.",
+  },
+  {
+    name: "oversized",
+    options: { byteorder: "x".repeat(4097) },
+    limitation:
+      "PyTorch archive record archive/byteorder exceeds 4096 bytes; its value was not read.",
+  },
+])(
+  "reports unknown byte order when the record is $name",
+  async ({ options, limitation }) => {
+    const report = await inspected(pytorchZipFixture(options));
+    expect(report.byte_order).toBeNull();
+    expect(report.limitations).toContain(limitation);
+  },
+);
 
 it("refuses a referenced storage record the archive lacks", async () => {
   const error = await refusal(pytorchZipFixture({ omit: ["archive/data/1"] }));
@@ -1419,6 +1564,54 @@ it("marks tensor coverage partial when a rebuild call cannot be read", async () 
     tensor_ranges: "partial",
   });
 });
+
+it.each([
+  {
+    case: "references constant storages",
+    constants: [
+      ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/constants/0", Buffer.alloc(24)],
+      ["archive/constants/1", Buffer.alloc(8)],
+    ],
+  },
+  {
+    case: "is the empty tuple torch.jit.save writes without constant tensors",
+    constants: [
+      ["archive/constants.pkl", pickle(op.proto(2), op.emptyTuple, op.stop)],
+    ],
+  },
+] as const)(
+  "keeps data tensors available at the data opcode budget when constants.pkl $case",
+  async ({ constants }) => {
+    const members = [
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ["archive/version", Buffer.from("3\n")],
+    ] as const;
+    const control = await inspected(storedZip(members));
+    expect(control.coverage).toMatchObject({
+      storage_sizes: "complete",
+      tensor_ranges: "complete",
+    });
+    const opcodeBudget = control.pickle?.streams[0]?.opcode_count;
+    if (opcodeBudget === undefined)
+      throw new Error("Missing data pickle facts");
+    const report = await inspected(storedZip([...members, ...constants]), {
+      max_pickle_opcodes: opcodeBudget,
+    });
+    expect(report.tensors.map((row) => row.name)).toEqual(
+      control.tensors.map((row) => row.name),
+    );
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "REA skipped archive/constants.pkl. Tensor and storage coverage excludes that stream.",
+    );
+  },
+);
 
 it("classifies a model whose first positional read returns fewer bytes", async () => {
   const root = await createTestTempDirectory("rea-model-short-peek-");
@@ -1840,4 +2033,89 @@ it("scans a long backslash run in UNICODE text once", async () => {
     pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),
   );
   expect(report.format).toBe("pickle");
+});
+
+it.each([
+  ["BININT", Buffer.of(0x4a, 1, 2), 5],
+  ["BINUNICODE length", Buffer.of(0x58, 5, 0), 5],
+  ["BINUNICODE payload", Buffer.of(0x58, 5, 0, 0, 0, 97, 98), 10],
+  ["FRAME payload", Buffer.of(0x95, 4, 0, 0, 0, 0, 0, 0, 0, 0x4e), 13],
+] as const)(
+  "measures a short %s from the opcode start",
+  async (_, operand, required) => {
+    const error = await refusal(pickle(op.proto(4), operand));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        offset: 2,
+        available_bytes: operand.length,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it.each([
+  [0, 0, 8, "storage_count"],
+  [0, 7, 8, "storage_count"],
+  [0, 8, 32, "storage_record"],
+  [0, 31, 32, "storage_record"],
+  [32, 7, 8, "storage_count"],
+] as const)(
+  "bounds a legacy storage at relative offset %i with %i bytes available",
+  async (relative, available, required, field) => {
+    const { bytes, dataStart } = legacyCheckpointFixture();
+    const offset = dataStart + relative;
+    const error = await refusal(bytes.subarray(0, offset + available));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset,
+        field,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
+  const elements = BigInt(Number.MAX_SAFE_INTEGER) - 6n;
+  const dataPickle = pickle(
+    op.proto(2),
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "ByteStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.long1(elements),
+    op.none,
+    op.tuple,
+    op.binpersid,
+    op.stop,
+  );
+  const { bytes, dataStart } = legacyCheckpointFixture({
+    dataPickle,
+    tensors: [
+      {
+        name: "weight",
+        storage: "0",
+        storageType: "ByteStorage",
+        elements: 0,
+        shape: [0],
+        stride: [1],
+      },
+    ],
+  });
+  bytes.writeBigUInt64LE(elements, dataStart);
+  const { details } = await refusal(bytes);
+  expect(details).toMatchObject({
+    failure_kind: "truncated",
+    format: "model",
+    field: "storage_record",
+    offset: dataStart,
+  });
+  expect(details).not.toHaveProperty("available_bytes");
+  expect(details).not.toHaveProperty("required_bytes");
 });

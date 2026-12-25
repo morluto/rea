@@ -1,5 +1,5 @@
 import { crc32 } from "node:zlib";
-import { hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { EVTX_FILE_HEADER_BYTES, hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { readEvtxEventXml } from "./eventXml.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -16,7 +16,6 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
-const FILE_HEADER_BYTES = 128;
 const NO_HEADER_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
@@ -42,23 +41,16 @@ interface DecodeState {
 const digest = (prefix: string, ...parts: (string | number)[]) =>
   `${prefix}_${sha256Hex(parts.join("\u0000"))}`;
 
-const readers = new WeakMap<Buffer, BinaryReader>();
+const reader = (bytes: Buffer): BinaryReader =>
+  new BinaryReader(bytes, true, "evtx");
 
-const reader = (bytes: Buffer): BinaryReader => {
-  const cached = readers.get(bytes);
-  if (cached !== undefined) return cached;
-  const created = new BinaryReader(bytes, true, "evtx");
-  readers.set(bytes, created);
-  return created;
-};
+const timestampMilliseconds = (ticks: bigint): number | null =>
+  ticks === 0n ? null : Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
 
-const readRecordId = (reading: BinaryReader, offset: number): string =>
-  reading.word(offset, 64).toString();
-
-const timestamp = (bytes: Buffer, offset: number) => {
-  const ticks = reader(bytes).word(offset, 64);
-  if (ticks === 0n) return { milliseconds: null, iso: null };
-  const milliseconds = Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
+const timestamp = (reading: BinaryReader, offset: number) => {
+  const ticks = reading.word(offset, 64);
+  const milliseconds = timestampMilliseconds(ticks);
+  if (milliseconds === null) return { milliseconds, iso: null };
   const fraction = (ticks % 10_000_000n).toString().padStart(7, "0");
   return {
     milliseconds,
@@ -99,9 +91,8 @@ const readChunk = (
   state: DecodeState,
 ): EvtxArchive["chunks"][number] => {
   let cursor = CHUNK_HEADER_BYTES;
-  let first: string | null = null;
-  let last: string | null = null;
-  let firstTs: number | null = null;
+  let firstRecordId: bigint | null = null;
+  let lastRecordId: bigint | null = null;
   let events = 0;
   let truncation: string | null = null;
   const startOrdinal = state.records;
@@ -156,15 +147,14 @@ const readChunk = (
       break;
     }
     const recordOrdinal = startOrdinal + events;
-    const recordIdValue = reading.word(cursor + 8, 64);
-    const recordId = recordIdValue.toString();
-    if (state.maxRecordId === null || recordIdValue > state.maxRecordId)
-      state.maxRecordId = recordIdValue;
+    const recordId = reading.word(cursor + 8, 64);
+    if (state.maxRecordId === null || recordId > state.maxRecordId)
+      state.maxRecordId = recordId;
     if (
       recordOrdinal >= state.offset &&
       state.events.length < state.maxRecords
     ) {
-      const written = timestamp(chunk, cursor + 16);
+      const written = timestamp(reading, cursor + 16);
       const xmlStart = cursor + RECORD_HEADER_BYTES;
       const xmlEnd = cursor + size - 4;
       const xml =
@@ -186,7 +176,7 @@ const readChunk = (
         ordinal: recordOrdinal,
         chunk_number: chunkNumber,
         chunk_offset: cursor,
-        event_record_id: recordId,
+        event_record_id: recordId.toString(),
         header_timestamp_ms: written.milliseconds,
         header_timestamp: written.iso,
         record_bytes: size,
@@ -219,11 +209,8 @@ const readChunk = (
             : null,
       });
     }
-    if (events === 0) {
-      first = recordId;
-      firstTs = timestamp(chunk, cursor + 16).milliseconds;
-    }
-    last = recordId;
+    if (events === 0) firstRecordId = recordId;
+    lastRecordId = recordId;
     lastCursor = cursor;
     events += 1;
     cursor += size;
@@ -251,12 +238,12 @@ const readChunk = (
     );
   state.records += events;
   const stated = {
-    first: readRecordId(reading, 0x18),
-    last: readRecordId(reading, 0x20),
+    first: reading.word(0x18, 64),
+    last: reading.word(0x20, 64),
   };
   const observed = {
-    first,
-    last: truncation === null && !unexamined ? last : null,
+    first: firstRecordId,
+    last: truncation === null && !unexamined ? lastRecordId : null,
   };
   for (const endpoint of RECORD_ENDPOINTS) {
     const seen = observed[endpoint];
@@ -268,7 +255,7 @@ const readChunk = (
         `${endpoint}-record-id-mismatch`,
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the ${endpoint} record reads ${seen}.`,
       );
-    else if (validOffset && empty && stated[endpoint] !== "0")
+    else if (validOffset && empty && stated[endpoint] !== 0n)
       diagnose(
         state,
         chunkNumber,
@@ -277,18 +264,20 @@ const readChunk = (
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the chunk contains no records.`,
       );
   }
-  const lastTs =
-    truncation === null && !unexamined && events > 0
-      ? timestamp(chunk, lastCursor + 16).milliseconds
-      : null;
   return {
     chunk_number: chunkNumber,
     ordinal,
     bytes: chunk.length,
-    first_event_record_id: first,
-    last_event_record_id: truncation === null && !unexamined ? last : null,
-    first_timestamp_ms: firstTs,
-    last_timestamp_ms: lastTs,
+    first_event_record_id: observed.first?.toString() ?? null,
+    last_event_record_id: observed.last?.toString() ?? null,
+    first_timestamp_ms:
+      observed.first === null
+        ? null
+        : timestampMilliseconds(reading.word(CHUNK_HEADER_BYTES + 16, 64)),
+    last_timestamp_ms:
+      observed.last === null
+        ? null
+        : timestampMilliseconds(reading.word(lastCursor + 16, 64)),
     events,
     checksum: chunkHeaderChecksum(chunk, reading),
   };
@@ -415,7 +404,7 @@ export const parseEvtxArchive = (
       ),
       limitations: [...limitations],
     });
-  if (!hasEvtxHeader(bytes)) {
+  if (!hasEvtxHeader(bytes, artifact.bytes)) {
     diagnose(
       state,
       null,
@@ -425,12 +414,12 @@ export const parseEvtxArchive = (
     );
     return finish();
   }
-  if (bytes.length < FILE_HEADER_BYTES) {
+  if (bytes.length < EVTX_FILE_HEADER_BYTES) {
     diagnose(
       state,
       null,
       null,
-      "invalid-header",
+      "truncated-header",
       "The EVTX file header is truncated before its 128-byte extent.",
     );
     return finish();
@@ -438,7 +427,7 @@ export const parseEvtxArchive = (
   const header = reader(bytes);
   const headerBlockBytes = header.u16(0x28);
   const declaredChunkCount = header.u32(0x2a);
-  if (headerBlockBytes < FILE_HEADER_BYTES)
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES)
     diagnose(
       state,
       null,
@@ -472,7 +461,7 @@ export const parseEvtxArchive = (
       "The file header marks the log full; if it wrapped, earlier records may have been overwritten and file order may not be oldest first.",
     ];
   const chunkCount =
-    headerBlockBytes < FILE_HEADER_BYTES
+    headerBlockBytes < EVTX_FILE_HEADER_BYTES
       ? 0
       : Math.max(
           0,
@@ -504,7 +493,7 @@ export const parseEvtxArchive = (
       "chunk-number-mismatch",
       `The file header states first and last chunk numbers ${firstChunkNumber} and ${lastChunkNumber}, which do not span the declared ${declaredChunkCount} chunk(s).`,
     );
-  if (headerBlockBytes < FILE_HEADER_BYTES) return finish();
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES) return finish();
   const headerDiagnostics = state.diagnostics.length;
   if (declaredChunkCount !== usedSlotCount)
     diagnose(

@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { nativeDocumentNameSchema } from "./nativeDocument.js";
 import { nativeReferenceMmioSchema } from "./nativeReferenceMmio.js";
 
 export const nativeInstructionInputSchema = z.strictObject({
   address: z.string().min(1),
-  document: z.string().optional(),
+  document: nativeDocumentNameSchema.optional(),
 });
 const baseReference = z.strictObject({
   target_address: z.string(),

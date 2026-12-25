@@ -394,12 +394,17 @@ interface AddEdgeContext {
 }
 
 const addEdge = (context: AddEdgeContext): void => {
-  const key = `edge\0${context.script.script_key}\0${context.kind}\0${context.specifier}`;
+  const specifier = sanitizeEndpointCandidate(
+    context.specifier,
+    context.script.url,
+  );
+  if (specifier === null) return;
+  const key = `edge\0${context.script.script_key}\0${context.kind}\0${specifier}`;
   addFindingOnce(context.accumulator, key, () =>
     context.accumulator.edges.push({
       from_script_key: context.script.script_key,
       kind: context.kind,
-      specifier: context.specifier,
+      specifier,
       resolved_url:
         context.kind === "worker_import" ||
         isUrlLikeModuleSpecifier(context.specifier)

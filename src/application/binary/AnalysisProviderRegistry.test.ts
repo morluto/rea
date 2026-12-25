@@ -482,6 +482,49 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
   });
 });
 
+describe("analysis provider registry: target recovery", () => {
+  it.each([
+    {
+      available: ["zeta", "ghidra"],
+      recovery:
+        "Choose another provider (ghidra, zeta) or open a supported extracted binary.",
+    },
+    {
+      available: [],
+      recovery:
+        "No other available provider has confirmed support for it. Open a supported extracted binary.",
+    },
+  ])(
+    "offers only available providers with confirmed support ($available)",
+    async ({ available, recovery }) => {
+      const candidates = [
+        candidate("hopper", { targetSupport: "unsupported" }),
+        candidate("ida", { available: false }),
+        candidate("kuna", { targetSupport: "unknown" }),
+        candidate("other", { targetSupport: "unsupported" }),
+        ...available.map((id) => candidate(id)),
+      ];
+      const registry = new AnalysisProviderRegistry(
+        candidates.map(({ provider }) => provider),
+      );
+      const selected = await registry.select(DATABASE_TARGET, "hopper");
+      if (selected.ok) throw new Error("Unsupported requested provider bound");
+      expect(selected.error).toBeInstanceOf(ProviderSelectionError);
+      expect(selected.error).toMatchObject({
+        reason: "target_unsupported",
+        requestedProviderId: "hopper",
+        candidateIds: ["hopper", "ida", "kuna", "other", ...available].sort(),
+      });
+      const projected = projectAnalysisError(selected.error);
+      expect(projected.message).toBe(
+        `The selected analysis provider does not support this target. ${recovery}`,
+      );
+      expect(projected.remediation.action).toBe(projected.message);
+      expect(candidates.flatMap(({ created }) => created)).toEqual([]);
+    },
+  );
+});
+
 describe("analysis provider registry: rejection diagnostics", () => {
   it("keeps automatic ambiguity visible with usable and rejected candidates", async () => {
     const alpha = candidate("alpha");
@@ -951,6 +994,7 @@ const candidate = (
     readonly available?: boolean;
     readonly unconfigured?: boolean;
     readonly unsupportedHost?: boolean;
+    readonly targetSupport?: ProviderTargetSupport["status"];
     readonly profile?: "resolved" | "missing" | "error";
   } = {},
 ): CandidateFixture => {
@@ -985,20 +1029,31 @@ const candidate = (
               : "Repair the fixture provider.",
             diagnostics: { executable_path: `/opt/${id}/bin/analyze` },
           },
-    inspectTargetSupport: (target): ProviderTargetSupport =>
-      target.kind === "database"
-        ? {
-            status: "supported",
-            code: null,
-            reason: null,
-            diagnostics: { target_kind: target.kind },
-          }
-        : {
-            status: "unsupported",
-            code: "target_kind_unsupported",
-            reason: `${id} only accepts analysis databases in this fixture`,
-            diagnostics: { target_kind: target.kind },
-          },
+    inspectTargetSupport: (target): ProviderTargetSupport => {
+      const support =
+        options.targetSupport ??
+        (target.kind === "database" ? "supported" : "unsupported");
+      if (support === "unknown")
+        return {
+          status: "unknown",
+          code: null,
+          reason: `${id} has not evaluated this target`,
+          diagnostics: { target_kind: target.kind },
+        };
+      if (support === "supported")
+        return {
+          status: "supported",
+          code: null,
+          reason: null,
+          diagnostics: { target_kind: target.kind },
+        };
+      return {
+        status: "unsupported",
+        code: "target_kind_unsupported",
+        reason: `${id} only accepts analysis databases in this fixture`,
+        diagnostics: { target_kind: target.kind },
+      };
+    },
     resolveAnalysisProfile: () => {
       if (options.profile === "error")
         return Promise.resolve(
@@ -1091,9 +1146,10 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(failure.cause).toBe(refusal);
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
-      message: refusal.message,
+      message: `${refusal.message} No other available provider has confirmed support for it. Open a supported extracted binary.`,
       remediation: {
-        action: expect.stringContaining("Use open_binary for this target."),
+        action:
+          "The selected target's fixture form is outside what resolve_analysis_profile reads. Use open_binary for this target. No other available provider has confirmed support for it. Open a supported extracted binary.",
       },
       details: {
         selection_reason: "target_unsupported",
@@ -1110,6 +1166,44 @@ describe("analysis provider registry: explicit profile refusals", () => {
         partial_observation: partial,
         diagnostics: { extension: "fixture" },
       },
+    });
+  });
+
+  it("carries live target-refusal recovery plus only supporting alternatives", async () => {
+    const refusal = unsupportedTarget(
+      "resolve_analysis_profile",
+      DATABASE_TARGET.path,
+      "fixture",
+      reason,
+      { related: { operations: ["open_binary"] } },
+    );
+    const hopper = candidate("hopper");
+    const ida = candidate("ida", { available: false });
+    const kuna = candidate("kuna", { targetSupport: "unknown" });
+    const registry = new AnalysisProviderRegistry([
+      {
+        ...candidate("ghidra").provider,
+        resolveAnalysisProfile: async () => err(refusal),
+      },
+      hopper.provider,
+      ida.provider,
+      kuna.provider,
+    ]);
+    const selected = await registry.select(DATABASE_TARGET, "ghidra");
+    if (selected.ok) throw new Error("Expected a profile refusal");
+    const projected = projectAnalysisError(selected.error);
+    expect(projected.message).toBe(
+      `${refusal.message} Choose another provider (hopper) or open a supported extracted binary.`,
+    );
+    expect(projected.remediation.action).toContain(
+      "Use open_binary for this target.",
+    );
+    expect(projected.remediation.action).toContain("hopper");
+    expect(projected.remediation.action).not.toContain("ida");
+    expect(projected.remediation.action).not.toContain("kuna");
+    expect(projected.details).toMatchObject({
+      selection_reason: "target_unsupported",
+      requested_provider_id: "ghidra",
     });
   });
 

@@ -55,8 +55,23 @@ export const compileInventoryPathGlob = (
   }
   const segments = glob.split("/").map((segment) => {
     if (segment === "**") return segment;
-    if (!segment.includes("*") && !segment.includes("?"))
-      return (part: string) => part === segment;
+    if (segment === "*") return () => true;
+    if (!segment.includes("?")) {
+      const star = segment.indexOf("*");
+      if (star === -1) return (part: string) => part === segment;
+      if (
+        star === segment.lastIndexOf("*") &&
+        !/\p{Surrogate}/u.test(segment)
+      ) {
+        const prefix = segment.slice(0, star);
+        const suffix = segment.slice(star + 1);
+        const minimumLength = prefix.length + suffix.length;
+        return (part: string) =>
+          part.length >= minimumLength &&
+          part.startsWith(prefix) &&
+          part.endsWith(suffix);
+      }
+    }
     const pattern = Array.from(segment);
     return (part: string) => matchSegment(pattern, Array.from(part));
   });

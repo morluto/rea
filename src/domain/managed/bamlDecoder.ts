@@ -232,18 +232,35 @@ export const decodeBaml = (
       extent: { availableBytes: bytes.length, requiredBytes: 4 },
     });
   const featureBytes = reader.u32(0);
-  const featureEnd = 4 + featureBytes + ((4 - (featureBytes % 4)) % 4);
-  if (featureBytes !== 12 || bytes.length < featureEnd + 12)
+  if (featureBytes !== 12)
     throw malformedInput(
       BAML_FORMAT,
       "The file does not start with an MSBAML header",
       { offset: 0, field: "header" },
     );
-  if (reader.range(4, 12, "header").toString("utf16le") !== "MSBAML")
+  const featureEnd = 4 + featureBytes;
+  if (bytes.length < featureEnd)
+    throw truncatedInput(BAML_FORMAT, "The BAML header feature is truncated", {
+      offset: 4,
+      field: "header",
+      extent: { availableBytes: bytes.length, requiredBytes: featureEnd },
+    });
+  if (reader.range(4, featureBytes, "header").toString("utf16le") !== "MSBAML")
     throw malformedInput(BAML_FORMAT, "The header feature is not MSBAML", {
       offset: 4,
       field: "header",
     });
+  const headerBytes = featureEnd + 12;
+  if (bytes.length < headerBytes)
+    throw truncatedInput(
+      BAML_FORMAT,
+      `The BAML header needs ${String(headerBytes)} bytes; the file has ${String(bytes.length)}`,
+      {
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: headerBytes },
+      },
+    );
   const version = (at: number) =>
     `${String(reader.u16(at))}.${String(reader.u16(at + 2))}`;
   const format = {
@@ -560,6 +577,10 @@ export const decodeBaml = (
           ? truncatedInput(BAML_FORMAT, `${String(name)} size is truncated`, {
               offset: dataStart,
               field: "record.size",
+              extent: {
+                availableBytes: bytes.length - dataStart,
+                requiredBytes: bytes.length - dataStart + 1,
+              },
             })
           : malformedInput(
               BAML_FORMAT,
@@ -959,6 +980,7 @@ export const decodeBaml = (
       {
         offset,
         field: "DocumentEnd",
+        extent: { availableBytes: 0, requiredBytes: 1 },
       },
     );
 

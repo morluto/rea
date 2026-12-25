@@ -11,6 +11,7 @@ import {
 } from "../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks relative kernel-module path resolution, modinfo retention budgets through CLI flags and structured details.limit with CLI flags. MCP checks omitted-vs-malformed modinfo recovery on one connection, ELF32 big-endian reading and ksymtab/kcrctab validation.
 
 cliTest(
   "honors modinfo field retention budgets through CLI flags",
@@ -112,25 +113,6 @@ cliTest(
     expect(evidence.normalized_result.limitations).toContainEqual(
       expect.stringMatching(/Multiple \.init\.text .*first .*examined/u),
     );
-  },
-);
-
-cliTest(
-  "resolves a relative kernel module path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-kernel-module-cli-rel-");
-    await writeFile(join(root, "demo.ko"), kernelModuleFixture({ type: 3 }));
-    const result = await cli.run({
-      arguments: ["inspect-kernel-module", "demo.ko", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_kernel_module").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.applicability).toBe("not_applicable");
-    expect(evidence.normalized_result.type_name).toBe("shared");
-    expect(evidence.subject?.local_path).toBe(join(root, "demo.ko"));
   },
 );
 

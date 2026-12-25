@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -14,9 +15,13 @@ import {
 const cacheFile = (root: string) =>
   `${root}/incur/updates/${encodeURIComponent(PRODUCT_IDENTITY.packageName)}.json`;
 
-cliTest(
-  "the detached update check takes precedence over installation and records the latest version",
-  async ({ cli }) => {
+cliTest.for([
+  "npm_config_registry",
+  "NPM_CONFIG_REGISTRY",
+  "Npm_Config_Registry",
+])(
+  "the detached update check honors %s and records the latest version before installation",
+  async (registryVariable, { cli }) => {
     const workspace = await createTestWorkspace("rea-update-check-");
     const requests: string[] = [];
     const registry = createServer((request, response) => {
@@ -36,7 +41,10 @@ cliTest(
           XDG_CACHE_HOME: workspace.path("cache"),
           npm_config_cache: workspace.path("npm-cache"),
           npm_config_prefix: workspace.path("npm-prefix"),
-          npm_config_registry: `http://127.0.0.1:${port}/`,
+          [registryVariable]: `http://127.0.0.1:${port}/`,
+          NODE_USE_ENV_PROXY: "1",
+          HTTPS_PROXY: "http://127.0.0.1:9/",
+          NO_PROXY: "127.0.0.1",
         },
       });
       expect(result).toMatchObject({ exitCode: 0, stdout: "", stderr: "" });
@@ -47,6 +55,9 @@ cliTest(
         await readFile(cacheFile(workspace.path("cache")), "utf8"),
       ) as { readonly checkedAt: unknown; readonly latest: unknown };
       expect(cache).toEqual({
+        registryKey: createHash("sha256")
+          .update(`http://127.0.0.1:${port}/`)
+          .digest("hex"),
         checkedAt: expect.any(Number),
         latest: "999.1.0",
       });

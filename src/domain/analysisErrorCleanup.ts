@@ -15,9 +15,12 @@ export const analysisErrorWithCleanupFailure = (
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
+  cleanupPresentation = cleanup,
 ): AnalysisError =>
   new ProviderAdapterError(
-    cleanup instanceof ProviderAdapterError ? cleanup.providerId : "rea",
+    cleanupPresentation instanceof ProviderAdapterError
+      ? cleanupPresentation.providerId
+      : "rea",
     operation,
     {
       cleanupPrimary: primary,
@@ -26,7 +29,10 @@ export const analysisErrorWithCleanupFailure = (
         "Analysis failed and cleanup remains incomplete.",
         { cause: primary },
       ),
-      ...composedCallerGuidance({ message: primary, remediation: cleanup }),
+      ...composedCallerGuidance({
+        message: primary,
+        remediation: cleanupPresentation,
+      }),
       ...(primary.capturedOutput === undefined
         ? {}
         : { capturedOutput: primary.capturedOutput }),
@@ -35,8 +41,8 @@ export const analysisErrorWithCleanupFailure = (
         : { partialObservation: primary.partialObservation }),
       cleanup: {
         reason:
-          cleanup.cleanup?.reason ??
-          analysisErrorUserMessage(cleanup, "invocation"),
+          cleanupPresentation.cleanup?.reason ??
+          analysisErrorUserMessage(cleanupPresentation, "invocation"),
         resources: [
           ...new Set([
             ...(primary.cleanupIncomplete ? primary.cleanupResources : []),
@@ -52,7 +58,7 @@ export const analysisErrorWithCleanupFailure = (
             ? {}
             : { capturedOutput: "omit" as const }),
         },
-        cleanup_error: { error: cleanup },
+        cleanup_error: { error: cleanupPresentation },
       }),
     },
   );
@@ -186,9 +192,11 @@ export const providerCleanupErrorFromCloseRejections = (
 
 export const withInheritedCleanupOwnership = <Failure extends AnalysisError>(
   failure: Failure,
-  owner: AnalysisError,
+  ...owners: [AnalysisError, ...AnalysisError[]]
 ): Failure =>
-  owner.cleanupIncomplete ? failure.bindCleanupDependencies([owner]) : failure;
+  owners.some((owner) => owner.cleanupIncomplete)
+    ? failure.bindCleanupDependencies(owners)
+    : failure;
 
 export const withProjectedCleanupResources = <Failure extends AnalysisError>(
   failure: Failure,
