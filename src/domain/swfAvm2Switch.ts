@@ -127,7 +127,7 @@ export class Avm2Switch {
     return true;
   }
 
-  #skipDeadJump(input: AbcCursor, next?: number) {
+  #skipDeadJump(input: AbcCursor, next?: number, allowNext = false) {
     const jump = input.offset;
     const length = input.reader.bytes.length;
     if (next !== undefined && jump + 4 !== next)
@@ -136,6 +136,7 @@ export class Avm2Switch {
     if (jump + 4 > length) throw new ScriptStop("malformed", jump);
     const target = jump + 4 + input.signed24();
     if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
+    if (allowNext && target === next) return;
     if (this.#end !== undefined && target > this.#end)
       throw new ScriptStop("unsupported", jump);
     if (
@@ -152,6 +153,17 @@ export class Avm2Switch {
     const body = source.statements.splice(this.#mark).join("\n");
     this.#lines.push(...labels, "    " + body.replaceAll("\n", "\n    "));
     return this.#arms[this.#index]?.[0];
+  }
+
+  continueToTest(input: AbcCursor, test: number) {
+    const end = typeof this.#exit === "number" ? this.#exit : this.#end;
+    const next = this.#arms[this.#index + 1]?.[0];
+    if (end === undefined || end >= test || next === undefined) return false;
+    if (input.offset > next) throw new ScriptStop("malformed", next);
+    if (input.offset < next) this.#skipDeadJump(input, next, true);
+    this.source.emit("continue;");
+    this.#closeArm();
+    return true;
   }
 
   breakTo(input: AbcCursor, target: number) {

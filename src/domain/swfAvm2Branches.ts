@@ -408,6 +408,11 @@ export class Avm2Branches {
       return;
     }
     if (this.#switch) {
+      if (op === 0x10 && this.#loop?.test === target && !this.#guardJoin) {
+        if (parent?.end === input.offset && !parent.depth)
+          return source.emit("continue;");
+        if (!parent && this.#switch.continueToTest(input, target)) return;
+      }
       if (op === 0x10 && !parent) {
         if (this.#guardJoin)
           throw new ScriptStop("unsupported", this.#guardJoin.jump);

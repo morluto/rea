@@ -873,6 +873,8 @@ returns `limited`.
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
+A guard or nested case that jumps directly to the test can use `continue`
+to skip the statements between the switch and the test.
 A case can have a loop of its own. The loop body and test must both fit
 before the next case or shared exit, and the test must branch back to
 the loop's label.
