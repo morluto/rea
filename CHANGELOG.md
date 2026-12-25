@@ -1228,6 +1228,8 @@
 
 - Run packaged Windows, binary-layout, EVM and Ghidra checks when their shared MCP verifier helper changes. [#740](https://github.com/morluto/rea/issues/740).
 
+- Run each hosted verifier that uses the shared run helper when that helper changes. [#2190](https://github.com/morluto/rea/issues/2190).
+
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
 
 - Run type-aware lint on changed website scripts during pull request checks and keep the full diagnostics.
