@@ -55,6 +55,7 @@ export {
   truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  assertArtifactReadLength,
   readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,

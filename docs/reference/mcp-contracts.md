@@ -2092,6 +2092,11 @@ reported only when its owning ledger confirms it; an inline result with
 observation cannot fit the MCP response, its corresponding `_omitted` detail
 reports the delivery limit. Cleanup failure and other completed source failures
 remain visible separately.
+When a client cancels a completed `compare_artifacts` or
+`compare_wasm_interfaces` request during finalization, typed cancellation
+remains the primary error. If a source write fails, the write error appears in
+`details.secondary_failures`. The completed comparison uses the same
+source-closure recovery.
 A composite request that completes one argument's observation before another
 step fails reports it in `details.argument_observations` as
 `{argument, observation}`, named by the composite's input field, beside the
@@ -2977,12 +2982,14 @@ available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
 that names the `discover_tools` call to load it. If an exact name belongs to
 an excluded family, both the direct call and `discover_tools` explain how to
-include that family. Ask the user before changing the selection. For a single
-excluded family, the suggested pack covers it and the current selection.
-For example, requesting a session tool with only `javascript-runtime` selected
-suggests `web`. If no single specialist pack fits, add the missing family
-directly or choose `all` for the full catalog. A rejected list of names loads
-nothing. Retry with only in-scope names, or search with `query` to find an
+include that family. Ask the user before changing the selection. When one focused
+pack covers the current selection and all the missing families, REA
+suggests it. For example, with only `session` selected, asking for
+`inspect_web_page` and `inspect_electron_page` together suggests `web`.
+If no focused pack fits, add the missing families to the current list.
+For a single missing family, REA also offers `all` in that case.
+
+A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.

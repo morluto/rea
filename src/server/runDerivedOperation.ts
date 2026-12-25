@@ -35,18 +35,13 @@ export const runDerivedOperation = async <Value>(
   }
   const cancelledCompletion = (): AnalysisResultWithSources<Value> => {
     const completed = retainCompleted?.(value);
-    return withEvidenceSources(
-      err(
-        cancelledBy(
-          operation,
-          context.mcpReq.signal,
-          completed === undefined
-            ? {}
-            : { partialObservation: completed.evidence },
-        ),
-      ),
-      completed?.sources ?? [],
-    );
+    const failure = err(cancelledBy(operation, context.mcpReq.signal));
+    return completed === undefined
+      ? failure
+      : withEvidenceSources(
+          { ...failure, completedEvidence: completed.evidence },
+          completed.sources,
+        );
   };
   await progress.report({
     phase: "compute",

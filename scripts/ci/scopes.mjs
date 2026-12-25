@@ -103,6 +103,7 @@ const CLI_LAUNCHER_INPUTS = [
 ];
 
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
+const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 
 const PATH_SCOPES = {
   python: [
@@ -111,6 +112,7 @@ const PATH_SCOPES = {
     "scripts/run-python-tests.py",
   ],
   packet_capture: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     UBUNTU_ARCHIVE_ACTION,
     HOST_APT_PACKAGES_ACTION,
@@ -142,6 +144,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-packet-capture.yml",
   ],
   signal_recording: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     "tests/boundary/signals/**",
     "tests/boundary/cli/signalCleanup.test.ts",
@@ -161,6 +164,7 @@ const PATH_SCOPES = {
     HOST_APT_PACKAGES_ACTION,
   ],
   readiness: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     "tests/conformance/readiness/**",
     "scripts/verify-reconstruction-readiness.mjs",
@@ -427,7 +431,7 @@ const PATH_SCOPES = {
     "scripts/lib/verify-package-listing.mjs",
     "scripts/lib/verifier-cleanup.mjs",
     "scripts/lib/verifier-fixture.mjs",
-    "scripts/lib/verifier-run.mjs",
+    VERIFIER_RUN,
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
     "scripts/package-portable-windows.mjs",
@@ -601,6 +605,7 @@ const PATH_SCOPES = {
     ".github/workflows/sqlite-runtime.yml",
   ],
   browser: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-browser.yml",
     ...CHROME_VERIFICATION_ACTIONS,
@@ -656,6 +661,7 @@ const PATH_SCOPES = {
     "src/contracts/toolEffects.ts",
   ],
   binary_layout: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-binary-layout.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
@@ -692,6 +698,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/binary-layout*",
   ],
   evm: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-evm-interface.yml",
     "src/evm/**",
@@ -725,6 +732,7 @@ const PATH_SCOPES = {
     "third_party/evmole/**",
   ],
   apk_signature: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-apk-signature.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
@@ -774,6 +782,7 @@ const PATH_SCOPES = {
     "third_party/wakaru",
   ],
   recorded_crash: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-recorded-crash.yml",
     ".github/actions/install-verifier-package/**",
@@ -805,6 +814,7 @@ const PATH_SCOPES = {
     "third_party/pwndbg/**",
   ],
   web_network: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-network-captures.yml",
     "scripts/ci/install-npm-toolchain.mjs",
@@ -839,6 +849,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/generate-mitmproxy-capture.py",
   ],
   web_runtime: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-runtime.yml",
     ...CHROME_VERIFICATION_ACTIONS,
@@ -873,6 +884,7 @@ const PATH_SCOPES = {
     "src/cli.ts",
   ],
   web_source_map: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-source-map.yml",
     ...CHROME_VERIFICATION_ACTIONS,
@@ -903,6 +915,7 @@ const PATH_SCOPES = {
     "src/resources/readStableArtifact.ts",
   ],
   agentenv: [
+    VERIFIER_RUN,
     ".github/workflows/real-agentenv.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-agentenv-environment.mjs",
@@ -929,6 +942,7 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ...GHIDRA_ARM_INPUTS,
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
@@ -954,6 +968,7 @@ const PATH_SCOPES = {
     ".github/workflows/ghidra-bridge-sources.yml",
   ],
   go_binary: [
+    VERIFIER_RUN,
     ".github/workflows/real-go-binary.yml",
     "src/go/**",
     "src/domain/go/**",

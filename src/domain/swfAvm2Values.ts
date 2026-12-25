@@ -27,7 +27,7 @@ export const integerLiteral = (
     case 0x24:
       return { value: String((input.byte() << 24) >> 24), type: "int" };
     case 0x25:
-      return { value: String((input.uint() << 16) >> 16), type: "int" };
+      return { value: String(input.signedShort()), type: "int" };
     case 0x2d:
       return { value: String(input.index(pools.integers, false)), type: "int" };
     case 0x2e:

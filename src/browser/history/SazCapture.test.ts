@@ -116,3 +116,42 @@ it("reports a SAZ archive past the session member count as a count", async () =>
     },
   });
 });
+
+const sazRequest = async (requestLine: string) => {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useWebWorkers: false,
+  });
+  await writer.add(
+    "raw/1_c.txt",
+    new TextReader(`${requestLine}\r\nHost: example.test\r\n\r\n`),
+  );
+  const root = await createTestTempDirectory("rea-saz-request-line-");
+  const path = join(root, "capture.saz");
+  await writeFile(path, Buffer.from(await writer.close()));
+  return decodeSazCapture(path, []);
+};
+
+it.each(["/café", "/voilà", "/中", "/加"])(
+  "reads a request whose URL holds the raw UTF-8 bytes of %s",
+  async (target) => {
+    const capture = await sazRequest(`GET ${target} HTTP/1.1`);
+    expect(capture.records[0]?.reported).toMatchObject({
+      request: {
+        method: "GET",
+        url: Buffer.from(target).toString("latin1"),
+        http_version: "HTTP/1.1",
+      },
+    });
+  },
+);
+
+it.each(["\t", "\v", "\f", "\r", " "])(
+  "still rejects a request URL split by whitespace %j",
+  async (separator) => {
+    await expect(
+      sazRequest(`GET /a${separator}b HTTP/1.1`),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("start line is malformed"),
+    });
+  },
+);
