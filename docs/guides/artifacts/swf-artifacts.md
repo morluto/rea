@@ -1071,6 +1071,12 @@ mask. If it does not fit, the whole tag payload stays in a `.bin` file with
 alone needs no copy. An uncompressed movie can still report a direct
 `source_location` for those bytes.
 
+The minimum movie versions are SWF 2 for `DefineBitsJPEG2`, SWF 3 for
+`DefineBitsJPEG3` and SWF 10 for `DefineBitsJPEG4`. In an older movie,
+a complete image tag stays in one file such as `images/1.bin` with
+`conversion: "unsupported"`. It includes the character ID and any
+opacity data. A missing image payload still reports `malformed`.
+
 An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
