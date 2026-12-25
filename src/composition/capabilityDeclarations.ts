@@ -62,6 +62,7 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_ABI_PAYLOAD_PROVIDER,
   SOLIDITY_METADATA_BINDING_PROVIDER,
   SOLIDITY_SOURCE_MAP_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
@@ -316,6 +317,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(SOLIDITY_SOURCE_MAP_PROVIDER, {
         group: "SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityAbiPayload: {
+    providers: [
+      providerBinding(SOLIDITY_ABI_PAYLOAD_PROVIDER, {
+        group: "SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS",
       }),
     ],
   },

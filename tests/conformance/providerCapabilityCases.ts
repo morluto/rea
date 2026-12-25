@@ -78,6 +78,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   soliditySourceMap: {
     cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
   },
+  solidityAbiPayload: {
+    cases: ["tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts"],
+  },
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },

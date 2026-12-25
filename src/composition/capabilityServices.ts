@@ -32,6 +32,7 @@ import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
+import { createSolidityAbiPayloadService } from "./solidityAbiPayload.js";
 import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
 import { createSoliditySourceMapService } from "./soliditySourceMap.js";
 import {
@@ -317,6 +318,7 @@ const modules = {
     apkSignatureModule.create(environment, options.apkSignature),
   ),
   soliditySourceMap: service(() => createSoliditySourceMapService()),
+  solidityAbiPayload: service(() => createSolidityAbiPayloadService()),
   solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>

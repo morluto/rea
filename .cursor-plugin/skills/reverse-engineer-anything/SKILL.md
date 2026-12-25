@@ -267,6 +267,9 @@ explicit path or endpoint and do not need it.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
   - Solidity source lines for bytecode PCs. `map_solidity_source`.
     [source mapping guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md#map-bytecode-pcs-to-source).
+  - Solidity calldata, return, revert or log decoding with a local ABI.
+    `decode_solidity_abi_payload`.
+    [ABI payload guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-abi-payloads.md).
   - Go binaries. `inspect_go_binary`.
     [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
   - Rust binaries. `inspect_rust_binary`.

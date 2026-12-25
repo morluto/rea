@@ -167,6 +167,8 @@
 
 - Report available and required decoded bytes for truncated UnityFS blocks-info tables and directory node fields.
 
+- Decode local Solidity calldata, return data, revert data and event logs with an ABI you select, keeping every matching entry instead of guessing. [#2391](https://github.com/morluto/rea/issues/2391).
+
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 
 - Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).

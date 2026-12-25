@@ -1950,6 +1950,14 @@ it.each([
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
+  ...scopeCases(
+    { code: true, evm: true, browser: false, package: false },
+    "scripts/verify-solidity-abi.mjs",
+    "scripts/fixtures/solidity-abi.sol",
+    "src/composition/solidityAbiPayload.ts",
+    "src/composition/solidityMetadata.ts",
+    "src/composition/soliditySourceMap.ts",
+  ),
   [
     "scripts/lib/verifier-mcp-owner.mjs",
     {

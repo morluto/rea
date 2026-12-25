@@ -1478,6 +1478,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("src/evm/SoliditySourceMapProvider.test.ts"),
   ),
+  "rea-solidity-abi-payload": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts",
+        "decodes the same ABI payload through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/SolidityAbiPayloadProvider.test.ts"),
+  ),
   "rea-solidity-metadata": inProcess(
     covered(
       test(
