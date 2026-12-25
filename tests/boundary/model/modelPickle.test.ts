@@ -2046,8 +2046,7 @@ it.each([
 );
 
 it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
-  // The payload fits a safe integer, but its eight-byte count makes the record 2^53 + 1 bytes.
-  const elements = (1n << 53n) - 7n;
+  const elements = BigInt(Number.MAX_SAFE_INTEGER) - 6n;
   const dataPickle = pickle(
     op.proto(2),
     op.mark,
