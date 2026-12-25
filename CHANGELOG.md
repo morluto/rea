@@ -1487,6 +1487,8 @@
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
+- Stop scanning retained Evidence and capture IDs when the caller cancels MCP prompt completion. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Honor MCP procedure completion cancellation while scanning large procedure inventories.
 
 - Stop scanning retained artifact IDs when the caller cancels MCP prompt completion. [#1065](https://github.com/morluto/rea/issues/1065).
