@@ -10,7 +10,7 @@ import {
   type ContractCommandContext,
 } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 
 export const browserTargetProjection = {
   positionals: ["cdp_endpoint", "target_id"],
@@ -54,5 +54,5 @@ export const observeThroughBrowser =
       provider.identity().id,
       contract.name,
       signal,
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromProjection);
   };

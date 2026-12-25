@@ -76,7 +76,15 @@ it("admits a real serialized header only when its complete extent exists", async
       `truncated at byte ${length}`,
     ).rejects.toMatchObject({
       reason: "truncated",
-      parseFailure: { kind: "truncated", format: "asar" },
+      parseFailure: {
+        kind: "truncated",
+        format: "asar",
+        offset: length < 16 ? 0 : 8,
+        extent:
+          length < 16
+            ? { availableBytes: length, requiredBytes: 16 }
+            : { availableBytes: length - 8, requiredBytes: headerBytes },
+      },
     });
   }
   await writeFile(archive, original.subarray(0, headerEnd));

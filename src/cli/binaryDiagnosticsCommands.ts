@@ -1,6 +1,6 @@
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   withEvidenceCallerInputPath,
   type Evidence,
@@ -541,8 +541,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -574,8 +579,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
