@@ -54,11 +54,12 @@ export class Avm2Switch {
     if (source.stack.length) throw new ScriptStop("unsupported", source.offset);
   }
 
+  get #continuation() {
+    return this.#exit?.returnsVoid ? undefined : this.#exit?.target;
+  }
+
   get #boundary() {
-    return (
-      this.#arms[this.#index + 1]?.[0] ??
-      (this.#exit?.returnsVoid ? undefined : this.#exit?.target)
-    );
+    return this.#arms[this.#index + 1]?.[0] ?? this.#continuation;
   }
 
   isFinalExit(target: number) {
@@ -156,9 +157,14 @@ export class Avm2Switch {
   }
 
   continueToTest(input: AbcCursor, test: number) {
-    const end = typeof this.#exit === "number" ? this.#exit : this.#end;
+    const end = this.#continuation ?? this.#end;
+    if (end === undefined || end >= test) return false;
     const next = this.#arms[this.#index + 1]?.[0];
-    if (end === undefined || end >= test || next === undefined) return false;
+    if (next === undefined) {
+      if (this.#continuation !== input.offset) return false;
+      this.source.emit("continue;");
+      return true;
+    }
     if (input.offset > next) throw new ScriptStop("malformed", next);
     if (input.offset < next) this.#skipDeadJump(input, next, true);
     this.source.emit("continue;");
