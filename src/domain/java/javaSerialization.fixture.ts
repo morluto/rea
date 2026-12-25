@@ -30,6 +30,7 @@ export const javaClass = ({
   uid = 1n,
   flags = 2,
   fields = [],
+  annotation = Buffer.alloc(0),
   superClass = Buffer.from([0x70]),
 }: {
   readonly name: string;
@@ -40,6 +41,7 @@ export const javaClass = ({
     name: string,
     type?: Buffer,
   ])[];
+  readonly annotation?: Buffer;
   readonly superClass?: Buffer;
 }): Buffer => {
   const serial = Buffer.alloc(8);
@@ -54,6 +56,7 @@ export const javaClass = ({
       utf(field),
       type ?? Buffer.alloc(0),
     ]),
+    annotation,
     Buffer.from([0x78]),
     superClass,
   ]);

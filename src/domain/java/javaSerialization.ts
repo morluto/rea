@@ -270,7 +270,7 @@ class JavaStreamWalker {
         return;
       case TC.class:
         this.#counts.class_object_count++;
-        this.#classDescriptor(() => void this.#assign(VALUE));
+        this.#classDescriptor(() => void this.#assign(VALUE), true);
         return;
       case TC.enum:
         this.#counts.enum_count++;
@@ -358,7 +358,7 @@ class JavaStreamWalker {
     );
   }
 
-  #classDescriptor(take: TakeClass): void {
+  #classDescriptor(take: TakeClass, allowUnfinished = false): void {
     const offset = this.#position;
     const code = this.#u8("type code");
     switch (code) {
@@ -367,7 +367,10 @@ class JavaStreamWalker {
         return;
       case TC.reference: {
         const handle = this.#reference();
-        if (handle.kind !== "class" || !handle.descriptor.complete)
+        if (
+          handle.kind !== "class" ||
+          !(allowUnfinished || handle.descriptor.complete)
+        )
           throw this.#malformed(
             "reference does not name a finished class descriptor",
             offset,

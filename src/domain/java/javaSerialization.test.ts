@@ -209,6 +209,32 @@ describe("Java serialization partial and invalid streams", () => {
     expect(limitations).toHaveLength(1);
   });
 
+  it("reads a class object written inside its own annotation", async () => {
+    const { metadata, limitations } = await parse(
+      javaStream(
+        0x76,
+        javaClass({
+          name: "Annotated",
+          annotation: Buffer.concat([Buffer.from([0x76]), javaReference(0)]),
+          superClass: javaClass({ name: "Base" }),
+        }),
+        javaReference(1),
+        javaReference(3),
+      ),
+    );
+    expect(limitations).toEqual([]);
+    expect(metadata).toMatchObject({
+      class_object_count: 2,
+      reference_count: 3,
+    });
+    expect(
+      metadata.classes.map(({ name, super_handle }) => [name, super_handle]),
+    ).toEqual([
+      ["Annotated", 0x7e0002],
+      ["Base", null],
+    ]);
+  });
+
   it.each([
     ["a cut string", javaStream(0x74, 0, 9, 1), "truncated"],
     [
@@ -223,6 +249,17 @@ describe("Java serialization partial and invalid streams", () => {
       javaStream(
         0x73,
         javaClass({ name: "Loop", superClass: javaReference(0) }),
+      ),
+      "malformed",
+    ],
+    [
+      "an instance of a class that is being declared",
+      javaStream(
+        0x76,
+        javaClass({
+          name: "Early",
+          annotation: Buffer.concat([Buffer.from([0x73]), javaReference(0)]),
+        }),
       ),
       "malformed",
     ],
