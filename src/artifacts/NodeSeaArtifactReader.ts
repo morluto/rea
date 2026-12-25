@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import type { NodeSeaAdmission } from "./nodeSea/NodeSeaAdmission.js";
 import {
   DEFAULT_NODE_SEA_READER_LIMITS,
@@ -78,8 +79,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     )
       return this.#admission;
     const location = await locateNodeSea(
-      source.handle,
-      source.initial.size,
+      artifactFileByteSource(source.handle, source.initial.size, signal),
       signal,
       this.limits,
     );

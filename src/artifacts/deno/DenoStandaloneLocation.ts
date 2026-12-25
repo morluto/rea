@@ -1,3 +1,4 @@
+import type { ByteSource } from "../../domain/byteSource.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
 import { BinaryReader, hasElfMagic } from "../../domain/binaryContainer.js";
 import { hasDosMzMagic } from "../../domain/dosMz.js";
@@ -6,9 +7,9 @@ import {
   hashArtifactRange,
   uniqueArtifactRanges,
   type ArtifactCarrierRange,
+  type ArtifactRangeCarrier,
   readArtifactRange as readExact,
 } from "../ArtifactCarrierRange.js";
-import type { FileHandle } from "node:fs/promises";
 
 import {
   machoSectionBacking,
@@ -119,23 +120,19 @@ interface SliceScan {
   readonly unread: string | null;
 }
 
-interface Carrier {
-  readonly handle: FileHandle;
-  readonly fileSize: number;
-  readonly signal: AbortSignal | undefined;
+interface Carrier extends ArtifactRangeCarrier {
   readonly archive:
     | { readonly start: number; readonly end: number }
     | undefined;
 }
 
 export const locateDenoStandalone = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
   signal?: AbortSignal,
   archive?: { readonly start: number; readonly end: number },
 ): Promise<DenoStandaloneProbe> => {
   try {
-    const location = await findDenoSection(handle, fileSize, signal, archive);
+    const location = await findDenoSection(source, signal, archive);
     return location === undefined
       ? { status: "absent" }
       : { status: "present", location };
@@ -153,13 +150,13 @@ export const locateDenoStandalone = async (
 };
 
 const findDenoSection = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
   signal?: AbortSignal,
   archive?: { readonly start: number; readonly end: number },
 ): Promise<DenoStandaloneLocation | undefined> => {
+  const fileSize = source.size;
   if (!Number.isSafeInteger(fileSize) || fileSize < 4) return undefined;
-  const carrier: Carrier = { handle, fileSize, signal, archive };
+  const carrier: Carrier = { source, signal, archive };
   const prefix = await readExact(carrier, 0, Math.min(fileSize, 64));
   if (prefix === undefined || prefix.length < 4) return undefined;
   const thin = readMachoHeaderPrefixFacts(prefix).format;
@@ -180,11 +177,12 @@ const findDenoSection = async (
 const locateMachO = async (carrier: Carrier): Promise<SectionRange[]> => {
   const readAt: ReadAt = async (offset, length) =>
     (await readExact(carrier, offset, length)) ?? Buffer.alloc(0);
-  const container = await readMachoContainer(readAt, carrier.fileSize);
+  const container = await readMachoContainer(readAt, carrier.source.size);
   if (container.kind !== "thin" && container.kind !== "fat") return [];
   if (container.kind === "thin")
-    return (await locateMachOSlice(carrier, readAt, 0, carrier.fileSize, null))
-      .found;
+    return (
+      await locateMachOSlice(carrier, readAt, 0, carrier.source.size, null)
+    ).found;
   const found: SectionRange[] = [];
   const unread: string[] = [];
   const scan = async (
@@ -294,7 +292,7 @@ const locateMachOSlice = async (
       if (decodeMachoFixedName(record.nameBytes) !== SECTION_NAME) continue;
       confirmed = true;
       found.push(
-        denoSectionRange(record, segment, base, sliceSize, carrier.fileSize),
+        denoSectionRange(record, segment, base, sliceSize, carrier.source.size),
       );
     }
     if (segment.sectionCount <= fitting) return;
@@ -495,9 +493,9 @@ interface ElfNoteWalk {
 }
 
 const locateElfNotes = async (carrier: Carrier): Promise<SectionRange[]> => {
-  const prefix = await readExact(carrier, 0, Math.min(carrier.fileSize, 64));
+  const prefix = await readExact(carrier, 0, Math.min(carrier.source.size, 64));
   if (prefix === undefined) return [];
-  const header = readElfFixedHeader(prefix, carrier.fileSize);
+  const header = readElfFixedHeader(prefix, carrier.source.size);
   if (!header.ok) return [];
   const headerBytes =
     prefix.length >= header.value.headerSize
@@ -543,8 +541,8 @@ const locateElfNotes = async (carrier: Carrier): Promise<SectionRange[]> => {
     if (
       offset < 0n ||
       length < 0n ||
-      offset > BigInt(carrier.fileSize) ||
-      length > BigInt(carrier.fileSize) - offset
+      offset > BigInt(carrier.source.size) ||
+      length > BigInt(carrier.source.size) - offset
     ) {
       damaged("ELF note table is truncated");
       return;
@@ -644,7 +642,8 @@ const readElfHeaderTable = async (
   if (table.count === 0) return undefined;
   const bytes = table.count * canonicalWidth;
   const body =
-    table.width === canonicalWidth && table.offset <= BigInt(carrier.fileSize)
+    table.width === canonicalWidth &&
+    table.offset <= BigInt(carrier.source.size)
       ? await readExact(carrier, Number(table.offset), bytes)
       : undefined;
   if (body === undefined)
@@ -784,7 +783,7 @@ const readSuiRange = async (
     return undefined;
   const length = descriptorLength - 2 - nameLength;
   const offset = descriptorOffset + 2 + nameLength;
-  if (offset > carrier.fileSize || length > carrier.fileSize - offset)
+  if (offset > carrier.source.size || length > carrier.source.size - offset)
     throw denoCarrierFailure("ELF SUI descriptor is truncated");
   return { offset, length, embedding: "elf-note" };
 };
@@ -797,7 +796,7 @@ const locatePeResources = async (
   try {
     payloads = await locatePeResourcePayloads(
       prefix,
-      carrier.fileSize,
+      carrier.source.size,
       (offset, length) => readExact(carrier, offset, length),
       RT_RCDATA,
       RESOURCE_NAME,
@@ -843,7 +842,7 @@ const collapseRanges = async (
       throw conflict();
     // Disjoint copies fit in the carrier. Overlapping declarations must not
     // multiply payload reads beyond one carrier's worth of verification work.
-    let remainingBytes = carrier.fileSize;
+    let remainingBytes = carrier.source.size;
     let chosenHash: string | undefined;
     for (const range of unique) {
       if (range.length > remainingBytes)

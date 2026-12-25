@@ -59,6 +59,8 @@
 
 - Report incomplete reads of ELF debug sections as read failures so a short read cannot supply a partial alternate build ID or make a valid debug link look malformed.
 
+- Inspect embedded executable package metadata directly from archive member bytes during release audits, avoiding a temporary executable copy. [#23932](https://github.com/morluto/rea/pull/23932). Thanks @rishikeshgowdakk.
+
 - Defer analysis startup while an MCP client discovers tools over stdio with both a family selection and on-demand loading. [#13275](https://github.com/morluto/rea/issues/13275).
 
 - Treat incomplete PE load configuration reads as file read failures, including reads of the image headers and callback table. [#24457](https://github.com/morluto/rea/pull/24457). Thanks @xu91102.

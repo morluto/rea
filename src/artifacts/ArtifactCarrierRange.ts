@@ -1,12 +1,11 @@
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../domain/byteSource.js";
 import { createHash } from "node:crypto";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { abortIfNeeded, assertArtifactReadLength } from "../resources/index.js";
+import { readExactArtifactSource } from "./ArtifactFileRange.js";
+import { abortIfNeeded } from "../resources/index.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
-interface ArtifactRangeCarrier {
-  readonly handle: FileHandle;
-  readonly fileSize: number;
+export interface ArtifactRangeCarrier {
+  readonly source: ByteSource;
   readonly signal: AbortSignal | undefined;
 }
 
@@ -37,16 +36,18 @@ export const readArtifactRange = async (
   abortIfNeeded(carrier.signal);
   if (
     !isSafeByteRange(offset, length) ||
-    offset > carrier.fileSize ||
-    length > carrier.fileSize - offset
+    offset > carrier.source.size ||
+    length > carrier.source.size - offset
   )
     return undefined;
-  const bytes = await readFileHandleRange(carrier.handle, offset, length, () =>
-    abortIfNeeded(carrier.signal),
+  return readExactArtifactSource(
+    "Artifact carrier",
+    carrier.source,
+    offset,
+    length,
+    carrier.source.size,
+    carrier.signal,
   );
-  abortIfNeeded(carrier.signal);
-  assertArtifactReadLength("Artifact carrier", offset, length, bytes.length);
-  return bytes;
 };
 
 export const hashArtifactRange = async (
