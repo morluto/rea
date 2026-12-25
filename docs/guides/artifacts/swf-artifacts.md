@@ -1078,8 +1078,9 @@ The script accepts one file up to 8 MiB and a normalized movie up to
 16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
 browser and supplies the movie from memory. The page runs offline, with
 host scripting, network access and downloads disabled. The preview has a
-20-second timeout and closes the browser on exit. Ruffle may render
-differently from Flash Player. Movies that need external assets or user
+20-second timeout and closes the browser on exit. The preview requests
+WebGL because Ruffle's Canvas renderer can darken translucent bitmaps.
+Ruffle may render differently from Flash Player. Movies that need external assets or user
 input may show a blank or incomplete frame.
 
 ## Limits
