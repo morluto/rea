@@ -1,3 +1,4 @@
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
@@ -17,12 +18,15 @@ import {
   evidenceRecordSelectionSchema,
   type EvidenceRecordFilters,
 } from "../../../src/domain/evidenceRecordSummary.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+import { waitFor } from "../../support/testWait.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -97,10 +101,13 @@ const connect = async (
   if (definitions.length !== 1 || definitions[0]?.outputSchema === undefined)
     throw new Error("Expected one advertised evidence-bundle output schema");
   const toolDefinition = definitions[0];
-  const reply = (args: Record<string, unknown>) =>
+  const reply = (args: Record<string, unknown>, signal?: AbortSignal) =>
     client.callTool(
       { name: "get_evidence_bundle", arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(toolDefinition) },
+      {
+        toolDefinition: withCanonicalOutputSchema(toolDefinition),
+        ...(signal === undefined ? {} : { signal }),
+      },
     );
   const select = async (args: Record<string, unknown>) => {
     const result = await reply({ detail: "records", ...args });
@@ -114,6 +121,136 @@ const connect = async (
   };
   return { client, session, reply, select };
 };
+
+it("stops scanning filtered record pages on SDK cancellation and serves the same page on retry", async () => {
+  const records = Array.from({ length: 768 }, (_, index) =>
+    annotation("a", "entry_" + index),
+  );
+  const { client, session, reply, select } = await connect({ records });
+  const args = { filters: { target_sha256: target("a").sha256 }, limit: 1 };
+  const expected = await select(args);
+  expect(expected.selection).toMatchObject({
+    total_retained_records: records.length,
+    matching_records: records.length,
+    records: canonical(records).slice(0, 1),
+    next_offset: 1,
+  });
+
+  const controller = new AbortController();
+  const inspection = session.evidenceInspectionRecords.bind(session);
+  const ordered = inspection().records;
+  const first = ordered[0]!;
+  const last = ordered.at(-1)!;
+  const readFirstSubject = vi
+    .fn(() => first.subject)
+    .mockImplementationOnce(() => {
+      setImmediate(() => controller.abort(new Error("cancelled record scan")));
+      return first.subject;
+    });
+  const readLastSubject = vi.fn(() => last.subject);
+  const readers = new Map([
+    [first.evidence_id, readFirstSubject],
+    [last.evidence_id, readLastSubject],
+  ]);
+  const roster = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockImplementation((operation) => {
+      const snapshot = inspection(operation);
+      return {
+        ...snapshot,
+        records: snapshot.records.map((record) => {
+          const readSubject = readers.get(record.evidence_id);
+          return readSubject === undefined
+            ? record
+            : {
+                ...record,
+                get subject() {
+                  return readSubject();
+                },
+              };
+        }),
+      };
+    });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  try {
+    const outcome = await reply(
+      { detail: "records", ...args },
+      controller.signal,
+    ).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await client.ping();
+    expect(readLastSubject).not.toHaveBeenCalled();
+    expect(readFirstSubject).toHaveBeenCalledOnce();
+    expect(outcome).toMatchObject({
+      message: expect.stringContaining("cancelled record scan"),
+    });
+    await waitFor(() =>
+      expect(delivery.mock.calls[0]?.[0]).toBeInstanceOf(
+        AnalysisCancelledError,
+      ),
+    );
+    expect(await select(args)).toEqual(expected);
+    expect(readLastSubject).toHaveBeenCalledOnce();
+  } finally {
+    delivery.mockRestore();
+    roster.mockRestore();
+  }
+});
+
+it("keeps record counts and link membership on the same snapshot across a filtered scan", async () => {
+  const records = Array.from({ length: 300 }, (_, index) =>
+    createEvidence(target("a"), GHIDRA, {
+      operation: "annotate_native_function",
+      parameters: { procedure: "entry_" + index },
+      result: { index },
+      evidenceLinks: [pseudocode.evidence_id, unretainedSource.evidence_id],
+    }),
+  );
+  const { session, select } = await connect({
+    records: [...records, pseudocode],
+  });
+  const inspection = session.evidenceInspectionRecords.bind(session);
+  const roster = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockImplementationOnce((operation) => {
+      const snapshot = inspection(operation);
+      setImmediate(() => session.recordEvidence(unretainedSource));
+      return snapshot;
+    });
+  const args = { filters: { operation: "annotate_native_function" }, limit: 1 };
+  try {
+    const first = (await select(args)).selection;
+    expect(first).toMatchObject({
+      total_retained_records: records.length + 1,
+      matching_records: records.length,
+      missing_evidence_links: [unretainedSource.evidence_id],
+      records: canonical(records).slice(0, 1),
+      next_offset: 1,
+    });
+    expect((await select(args)).selection).toEqual({
+      ...first,
+      total_retained_records: records.length + 2,
+      missing_evidence_links: [],
+    });
+    expect(
+      (await select({ ...args, offset: records.length })).selection,
+    ).toMatchObject({
+      matching_records: records.length,
+      records: [],
+      next_offset: null,
+    });
+    expect(roster.mock.calls).toEqual(
+      Array.from({ length: 3 }, () => [args.filters.operation]),
+    );
+  } finally {
+    roster.mockRestore();
+  }
+});
 
 it("finds saved edits by the refreshed procedure identity across all record selections", async () => {
   const procedure = { address: "CODE:0x40", name: "renamed" };

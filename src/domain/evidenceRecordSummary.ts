@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { selectViewRows } from "./analysisView/selectViewRows.js";
+import { selectViewRowsSteps } from "./analysisView/selectViewRows.js";
 import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
@@ -202,10 +202,15 @@ interface EvidenceRecordPage {
 export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
+  captureEvidenceMembership(): EvidenceMembershipSnapshot;
   ownsEvidenceMembership?(records: readonly Evidence[]): boolean;
   investigationStatistics(): InvestigationStatistics;
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
+
+export type EvidenceMembershipSnapshot = () =>
+  | { has(id: string): boolean }
+  | Iterable<string>;
 
 type EvidenceRecordSource =
   | EvidenceInspectionRecords
@@ -427,11 +432,25 @@ export type EvidenceRecordSelection = z.infer<
   typeof evidenceRecordSelectionSchema
 >;
 
+const EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL = 256;
+
 export const selectEvidenceRecords = (
+  source: EvidenceRecordSource,
+  filters?: EvidenceRecordFilters,
+  page?: EvidenceRecordPage,
+): EvidenceRecordSelection => {
+  const step = selectEvidenceRecordSteps(source, filters, page).next();
+  if (!step.done)
+    throw new Error("Synchronous Evidence record selection yielded");
+  return step.value;
+};
+
+export function* selectEvidenceRecordSteps(
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   page: EvidenceRecordPage = {},
-): EvidenceRecordSelection => {
+  cooperative = false,
+): Generator<void, EvidenceRecordSelection> {
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
@@ -443,17 +462,45 @@ export const selectEvidenceRecords = (
     offset >= 0 &&
     Number.isSafeInteger(limit) &&
     limit >= 0;
-  const { rows: records, total: matching } = selectViewRows(
+  const steps = selectViewRowsSteps(
     bundle.records,
     { offset, limit },
     unfiltered
       ? undefined
       : (evidence) => matchEvidence(evidence, filters) !== false,
     (evidence) => evidence,
+    undefined,
+    cooperative ? EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL : undefined,
   );
-  const missing = records.flatMap(({ evidence_links: links }) =>
-    links.filter((link) => !bundle.hasEvidence(link)),
+  let selection = steps.next();
+  const membership =
+    selection.done || !("evidenceForAnalysis" in source)
+      ? undefined
+      : source.captureEvidenceMembership();
+  while (!selection.done) {
+    yield;
+    selection = steps.next();
+  }
+  const { rows: records, total: matching } = selection.value;
+  const missing = new Set(
+    records.flatMap(({ evidence_links }) => evidence_links),
   );
+  const retained = missing.size > 0 ? membership?.() : undefined;
+  if (retained === undefined) {
+    for (const id of missing) if (bundle.hasEvidence(id)) missing.delete(id);
+  } else if ("has" in retained) {
+    for (const id of missing) if (retained.has(id)) missing.delete(id);
+  } else {
+    let remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+    for (const id of retained) {
+      missing.delete(id);
+      if (missing.size === 0) break;
+      if (--remaining === 0) {
+        remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+        yield;
+      }
+    }
+  }
   return {
     kind: "evidence-record-selection",
     filters: selected,
@@ -463,10 +510,10 @@ export const selectEvidenceRecords = (
     limit,
     next_offset: nextOffset(offset + records.length, matching),
     records,
-    missing_evidence_links: uniqueSorted(missing),
+    missing_evidence_links: uniqueSorted([...missing]),
     limitations: [...EVIDENCE_RECORD_SELECTION_LIMITATIONS],
   };
-};
+}
 
 export const evidenceLinkTraversalSchema = z.enum([
   "direct",
@@ -560,8 +607,6 @@ type EvidenceLinkOptions = EvidenceRecordPage & {
   readonly linkedEvidenceId?: string | undefined;
 };
 
-const EVIDENCE_LINK_CHECKPOINT_INTERVAL = 256;
-
 export function* inspectEvidenceLinkSteps(
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
@@ -587,14 +632,14 @@ export function* inspectEvidenceLinkSteps(
         readonly byId: ReadonlyMap<string, Evidence>;
       }
     | undefined;
-  let remaining = EVIDENCE_LINK_CHECKPOINT_INTERVAL;
+  let remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
   const checkpoint = () => cooperative && --remaining === 0;
   const getEvidence = (id: string) =>
     snapshot === undefined ? bundle.getEvidence(id) : snapshot.byId.get(id);
   const hasEvidence = (id: string) =>
     snapshot === undefined ? bundle.hasEvidence(id) : snapshot.byId.has(id);
   function* pause(): Generator<void> {
-    remaining = EVIDENCE_LINK_CHECKPOINT_INTERVAL;
+    remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
     if (snapshot !== undefined || !("evidenceForAnalysis" in source)) {
       yield;
       return;
@@ -605,7 +650,7 @@ export function* inspectEvidenceLinkSteps(
     for (const record of records) {
       byId.set(record.evidence_id, record);
       if (checkpoint()) {
-        remaining = EVIDENCE_LINK_CHECKPOINT_INTERVAL;
+        remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
         yield;
       }
     }
