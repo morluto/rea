@@ -159,6 +159,7 @@ class AmfReader {
           return;
         }
         case 11: {
+          refs.push(index);
           put("date", this.#double());
           this.#short();
           return;
@@ -166,6 +167,7 @@ class AmfReader {
         case 12:
           return put("string", this.#text(this.#word()));
         case 15:
+          refs.push(index);
           return put("xml", this.#text(this.#word()));
         default:
           throw new InvalidPacket();
@@ -216,9 +218,9 @@ export const readAmfPacket = (
     if (budget.tryCharge(jsonValueByteLength(amf, budget.remaining)))
       return { amf };
   } catch (cause) {
-    if (!(
-      cause instanceof InvalidPacket || cause instanceof BinaryFormatFailure
-    ))
+    if (
+      !(cause instanceof InvalidPacket || cause instanceof BinaryFormatFailure)
+    )
       throw cause;
   }
   return {};

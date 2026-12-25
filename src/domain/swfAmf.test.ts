@@ -27,18 +27,31 @@ it("keeps duplicate properties, array positions and cycles as ordered fields", (
   ]);
 });
 
-it("uses only AMF0 complex objects for reference indices", () => {
+it("counts AMF0 dates and XML in reference indices", () => {
   const value = packet(
     "0a00000004" +
       "0b00000000000000000000" +
       "0f00000000" +
       "03000009" +
-      "070001",
+      "070003",
   );
   expect(read(value)?.messages[0]?.values[4]).toMatchObject({
     kind: "reference",
     value: 3,
   });
+});
+
+it.each([
+  ["date", "0b00000000000000000000", "date", 0],
+  ["xml", "0f000000043c782f3e", "xml", "<x/>"],
+])("keeps an AMF0 reference to a %s", (_, value, kind, referenced) => {
+  expect(
+    read(packet("0a00000002" + value + "070001"))?.messages[0]?.values,
+  ).toEqual([
+    { parent: null, key: null, kind: "array", value: 2 },
+    { parent: 0, key: 0, kind, value: referenced },
+    { parent: 0, key: 1, kind: "reference", value: 1 },
+  ]);
 });
 
 it("keeps headers separate and starts a new table for each value body", () => {
