@@ -22,7 +22,7 @@ export const SQLITE_INSPECTION_REASONS = [
   "unsupported",
   "unavailable",
   "output-limit",
-  "memory",
+  "sqlite-nomem",
 ] as const;
 export type SqliteInspectionReason = (typeof SQLITE_INSPECTION_REASONS)[number];
 export const SQLITE_STRUCTURED_INSPECTION_REASONS = [
@@ -60,6 +60,12 @@ export class SqliteColumnLimitFailure extends SqliteInspectionFailure {
     super("column-limit", message);
   }
 }
+export const SQLITE_ERROR = 1;
+export const SQLITE_NOMEM = 7;
+export const SQLITE_CORRUPT = 11;
+export const SQLITE_TOOBIG = 18;
+export const SQLITE_NOTADB = 26;
+
 export const sqlitePrimaryResultCode = (cause: unknown): number | undefined =>
   cause instanceof Error &&
   "errcode" in cause &&

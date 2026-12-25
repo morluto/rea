@@ -47,7 +47,10 @@ export const createPromptCompletionSource = (
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
-      return session?.listUnresolvedUnknownIds(prefix) ?? [];
+      return (
+        session?.listUnresolvedUnknownIds(prefix, currentMcpRequestSignal()) ??
+        []
+      );
     if (kind === "manifest" || kind === "occurrence")
       return inventoryCandidates(kind, session, prefix);
     const prefixIsAscii = isAscii(prefix);
