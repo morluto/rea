@@ -587,6 +587,15 @@ export const createGhidraProviderClient = (input: {
         `The committed profile pins its import language, ${pinnedLanguage.languageId}; REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID cannot be combined with it. Reopen the target without the override.`,
       ),
     );
+  const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
+    target,
+    committedProfile.parameters,
+    project !== undefined &&
+      committedProfile.parameters.import_mode ===
+        "existing-project-private-copy",
+  );
+  if (mipsProfileMismatch !== null)
+    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,
@@ -600,18 +609,9 @@ export const createGhidraProviderClient = (input: {
     return err(
       ghidraProfileConflict(
         "open_binary",
-        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
+        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ, or another REA version resolved the profile; reopen the target to resolve a new profile.",
       ),
     );
-  const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
-    target,
-    committedProfile.parameters,
-    project !== undefined &&
-      committedProfile.parameters.import_mode ===
-        "existing-project-private-copy",
-  );
-  if (mipsProfileMismatch !== null)
-    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
   const importLanguage = parameterLanguage;
   const disabledAnalyzers = ghidraProfileDisabledAnalyzers(
     committedProfile.parameters,

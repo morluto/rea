@@ -73,13 +73,16 @@ const MIPS_TYPE_NAMES: ReadonlyMap<number, string> = new Map([
   [MIPS_ET_REL, "rel"],
 ]);
 
+const declaresStandardO32 = ({ elfClass, flags }: MipsElfMetadata): boolean =>
+  elfClass === 32 &&
+  (flags & (EF_MIPS_ABI | EF_MIPS_ABI2 | EF_MIPS_ARCH_ASE | EF_MIPS_MACH)) ===
+    EF_MIPS_ABI_O32;
+
 const hasStandardO32Header = (metadata: MipsElfMetadata): boolean => {
-  const { elfClass, flags, type } = metadata;
+  const { flags, type } = metadata;
   const arch = (flags & EF_MIPS_ARCH) >>> 0;
   return (
-    elfClass === 32 &&
-    (flags & (EF_MIPS_ABI | EF_MIPS_ABI2 | EF_MIPS_ARCH_ASE | EF_MIPS_MACH)) ===
-      EF_MIPS_ABI_O32 &&
+    declaresStandardO32(metadata) &&
     headerIsa(metadata) !== undefined &&
     (type === MIPS_ET_EXEC ||
       type === MIPS_ET_DYN ||
@@ -159,7 +162,7 @@ const isGhidraMipsRecordlessO32Target = (target: BinaryTarget): boolean =>
   target.architecture === "mips" &&
   recordlessO32FloatAbi(target.mips) !== undefined;
 
-export const isGhidraMipsPinnedO32Target = (target: BinaryTarget): boolean =>
+const isGhidraMipsPinnedO32Target = (target: BinaryTarget): boolean =>
   isGhidraMipsRecordlessO32Target(target) ||
   (target.kind === "executable" &&
     target.architecture === "mips" &&
@@ -233,7 +236,9 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
       fpAbi !== MIPS_FP_ABI_FPXX
     )
       return `GNU floating-point ABI attribute value ${fpAbi} is unsupported without a MIPS ABI flags record.`;
-    if (fpAbi === MIPS_FP_ABI_SOFT && !hasStandardO32Header(metadata))
+    if (fpAbi === MIPS_FP_ABI_FPXX && !supportsFpxx(metadata))
+      return FPXX_ON_MIPS1;
+    if (fpAbi === MIPS_FP_ABI_SOFT && !declaresStandardO32(metadata))
       return "A GNU soft-float declaration without a MIPS ABI flags record is supported only for standard instructions under a header that declares o32.";
   }
   return null;
@@ -256,7 +261,7 @@ export const ghidraMipsUnsupportedReason = (
     (dynamic.declaresPie === true ||
       (metadata.hasInterpreter === true && dynamic.declaresSoname !== true))
   )
-    return "MIPS32 position-independent executables need separate load verification; this lane verifies shared libraries.";
+    return "MIPS position-independent executables need separate load verification; this lane verifies shared libraries.";
   if (metadata.elfClass !== 32)
     return "This Ghidra MIPS lane supports ELF32 only; MIPS64 and n64 remain unsupported.";
   const gnuAttributesReason =
@@ -330,15 +335,15 @@ export const ghidraMipsUnsupportedReason = (
   if (standardShared) {
     const load = metadata.sharedLoad;
     if (load === undefined || load.status !== "complete")
-      return `MIPS32 shared images require complete dynamic relocation inspection. ${load?.reason ?? "The source declarations have not been inspected."}`;
+      return `MIPS shared images require complete dynamic relocation inspection. ${load?.reason ?? "The source declarations have not been inspected."}`;
     if (
       load.relocationTypes.some(
         (type) => !MIPS_STANDARD_SHARED_RELOCATIONS.has(type),
       )
     )
-      return "This MIPS32 shared-image lane verifies R_MIPS_NONE, R_MIPS_REL32 and the R_MIPS_TLS_DTPMOD32/DTPREL32/TPREL32 loader slots only; other dynamic relocation types require separate verification.";
+      return "This MIPS shared-image lane verifies R_MIPS_NONE, R_MIPS_REL32 and the R_MIPS_TLS_DTPMOD32/DTPREL32/TPREL32 loader slots only; other dynamic relocation types require separate verification.";
     if (load.prelinkBase !== null)
-      return "This MIPS32 shared image ends with a prelink trailer, which Ghidra prefers over its PT_LOAD link base; prelinked placement requires separate verification.";
+      return "This MIPS shared image ends with a prelink trailer, which Ghidra prefers over its PT_LOAD link base; prelinked placement requires separate verification.";
   }
   const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
   if (incomplete !== null) return incomplete;
@@ -347,11 +352,6 @@ export const ghidraMipsUnsupportedReason = (
     return "The MIPS ABI flags record has not been inspected. Recordless analysis requires confirmed absence.";
   if (abi === null) {
     if (shared || recordlessO32FloatAbi(metadata) !== undefined) return null;
-    if (
-      metadata.gnuAttributes?.fpAbi === MIPS_FP_ABI_FPXX &&
-      !supportsFpxx(metadata)
-    )
-      return FPXX_ON_MIPS1;
     return earlierRelocatable
       ? "The declared-o32 MIPS32 Release 1 relocatable lane requires a GNU soft-float attribute when the ABI flags record is absent."
       : "MIPS32 Release 2 relocatable objects require an explicit, supported GNU floating-point ABI attribute when the ABI flags record is absent.";

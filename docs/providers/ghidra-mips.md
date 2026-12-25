@@ -128,13 +128,12 @@ so REA refuses it on a MIPS-I file.
 Without the ABI flags record, the exact ISA revision remains unverified. The
 real Ghidra fixtures for this encoding cover Release 2.
 
-An executable or shared library with neither an ABI flags record nor a GNU
-attribute, or with the value 0 (`ANY`), doesn't say how it passes floating-point
-values. REA opens it with Ghidra's default o32 model, which can use floating-point
-registers, leaves `mips_fp_abi_basis` out of the profile, and says so in Evidence.
-If the program was built for software floating point, its `float` and `double`
-arguments and results may be wrong in pseudocode. Relocatable objects still need the
-declaration.
+An executable or shared library without an ABI flags record doesn't say how it passes
+floating-point values when it also has no GNU attribute, or has the value 0 (`ANY`).
+REA opens it with Ghidra's default o32 model, which can use floating-point registers,
+leaves `mips_fp_abi_basis` out of the profile, and says so in Evidence. If the program
+was built for software floating point, its `float` and `double` arguments and results
+may be wrong in pseudocode. Relocatable objects still need the declaration.
 
 ELF32 relocatables (`ET_REL`) with explicit o32 and the
 `EF_MIPS_ARCH_32` encoding for MIPS32 Release 1 also qualify when complete
@@ -151,8 +150,9 @@ specification at import. A matching `REA_GHIDRA_LANGUAGE_ID` setting with no
 compiler override uses the same verified compiler. The existing o32 soft-float
 storage policy applies when selected. For FPXX the analysis uses the 32-bit
 compatible register mode.
-The profile records `mips_abi_basis: declared-o32-header` and
-`mips_fp_abi_basis: gnu-attribute`, and preserves the missing record as null.
+The profile records `mips_abi_basis: declared-o32-header`, adds
+`mips_fp_abi_basis: gnu-attribute` when the attribute states the calling convention,
+and preserves the missing record as null.
 Fields specific to the missing record remain unrecorded. The other legacy
 executable profiles still report floating-point storage as unverified.
 Unknown record values remain available for diagnosis. Calling-convention checks

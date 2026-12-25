@@ -139,6 +139,18 @@ describe("bounded Ghidra MIPS admission", () => {
   it.each([
     [{ flags: 0x1005, type: 1 }, "MIPS-I relocatable objects"],
     [{ flags: 0x10001005, type: 1 }, "MIPS-II relocatable objects"],
+    [
+      {
+        flags: 0x10001005,
+        type: 1,
+        gnuAttributes: { fpAbi: 3, msa: null },
+      },
+      "MIPS-II relocatable objects",
+    ],
+    [
+      { flags: 0x7, gnuAttributes: { fpAbi: 5, msa: null } },
+      "needs MIPS-II or later",
+    ],
     [{ flags: 0x50001807 }, "option bits 0x800"],
     [{ flags: 0x50001107 }, "option bits 0x100"],
     [{ flags: 0x50001047 }, "option bits 0x40"],
@@ -1386,7 +1398,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
           { ...profile.parameters, mips_fp_abi_basis: undefined },
           false,
         ),
-      ).toContain("different target");
+      ).toContain("a different target or by another REA version");
     },
   );
 
@@ -1464,6 +1476,22 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     [
       "a MIPS-II file with an ABI flags record",
       { flags: 0x10001007, ...abi({ isaLevel: 2, isaRevision: 0 }) },
+    ],
+    [
+      "a MIPS16 shared library",
+      {
+        type: 3,
+        flags: 0x74001005,
+        ...abi({ ases: 0x400 }),
+        sharedLoad: {
+          status: "complete",
+          relocationCount: 0,
+          relocationTypes: [],
+          symbolRelativeCount: 0,
+          loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
+          prelinkBase: null,
+        },
+      },
     ],
   ])(
     "requires the default compiler and one analysis thread in the handshake with a matching language-only override for %s",
