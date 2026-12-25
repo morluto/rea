@@ -107,7 +107,9 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       footerResult.degraded ||
       header.unexposedLayoutBytes ||
       tableResult.table?.unexposedSectionBytes === true ||
+      tableResult.table?.undecodedEntryBytes === true ||
       footerResult.avb.undecodedTrailingBytes > 0 ||
+      footerResult.avb.reservedNonZero ||
       gapLimitations.length > 0;
     return {
       entries: [...entries.values()],

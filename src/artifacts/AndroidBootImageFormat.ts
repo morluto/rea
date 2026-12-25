@@ -118,6 +118,7 @@ export interface VendorRamdiskTableParse {
   readonly components: readonly AndroidBootComponentPlan[];
   readonly limitations: readonly string[];
   readonly unexposedSectionBytes: boolean;
+  readonly undecodedEntryBytes: boolean;
 }
 
 export interface AvbFooterFacts {
@@ -129,6 +130,7 @@ export interface AvbFooterFacts {
   readonly vbmetaOffset: number | null;
   readonly vbmetaSize: number | null;
   readonly undecodedTrailingBytes: number;
+  readonly reservedNonZero: boolean;
   readonly limitations: readonly string[];
 }
 
@@ -628,6 +630,9 @@ const parseLegacyBoot = (
     ramdiskSize,
     secondSize,
     ...tail,
+    unexposedLayoutBytes:
+      (tail.unexposedLayoutBytes ?? false) ||
+      (headerVersion > 0 && headerSize > structSize),
     components,
     dataEnd,
     imageEnd,
@@ -693,6 +698,7 @@ const parseModernBoot = (
     dataEnd,
     imageEnd: cursor,
     limitations,
+    unexposedLayoutBytes: headerSize > structSize,
   });
 };
 
@@ -852,7 +858,7 @@ const parseVendorHeader = (
     dataEnd,
     imageEnd: cursor,
     limitations,
-    unexposedLayoutBytes: sectionUnexposed,
+    unexposedLayoutBytes: sectionUnexposed || headerSize > structSize,
     tableRange,
     vendorRamdiskSection: section,
   });
@@ -960,7 +966,8 @@ const readVendorRamdiskTable = (
   const components: AndroidBootComponentPlan[] = [];
   const used = new Set<string>();
   const empty: number[] = [];
-  let longer = false;
+  const longer =
+    input.entryCount > 0 && input.entrySize > VENDOR_RAMDISK_ENTRY_SIZE;
   let firstOverrunIndex: number | null = null;
   for (let index = 0; index < input.entryCount; index += 1) {
     const base = index * input.entrySize;
@@ -979,7 +986,6 @@ const readVendorRamdiskTable = (
     const decoded = decodeField(
       table.subarray(base + 12, base + 12 + RAMDISK_NAME_SIZE),
     );
-    if (input.entrySize > VENDOR_RAMDISK_ENTRY_SIZE) longer = true;
     components.push(
       component(
         "vendor-ramdisk",
@@ -1037,7 +1043,12 @@ const readVendorRamdiskTable = (
     limitations.push(
       "Vendor ramdisk section bytes outside the ramdisk table were not exposed as entries.",
     );
-  return { components, limitations, unexposedSectionBytes };
+  return {
+    components,
+    limitations,
+    unexposedSectionBytes,
+    undecodedEntryBytes: longer,
+  };
 };
 
 export const parseVendorRamdiskTable = (
@@ -1058,6 +1069,7 @@ export const absentAvbFooter = (
   vbmetaOffset: null,
   vbmetaSize: null,
   undecodedTrailingBytes,
+  reservedNonZero: false,
   limitations,
 });
 
@@ -1155,6 +1167,22 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
     formatError(
       `AVB original image size ${originalImageSize} ends before boot image components at ${input.dataEnd}`,
     );
+  const reserved = tail.subarray(36, AVB_FOOTER_SIZE);
+  let reservedNonzeroCount = 0;
+  let firstReservedNonzeroOffset: number | null = null;
+  for (let index = 0; index < reserved.length; index += 1) {
+    if (reserved[index] !== 0) {
+      reservedNonzeroCount += 1;
+      firstReservedNonzeroOffset ??=
+        input.fileSize - AVB_FOOTER_SIZE + 36 + index;
+    }
+  }
+  const limitations =
+    firstReservedNonzeroOffset === null
+      ? []
+      : [
+          `${String(reservedNonzeroCount)} nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(firstReservedNonzeroOffset)}, were not decoded.`,
+        ];
   return {
     present: true,
     footerSize: AVB_FOOTER_SIZE,
@@ -1164,7 +1192,8 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
     vbmetaOffset,
     vbmetaSize,
     undecodedTrailingBytes: 0,
-    limitations: [],
+    reservedNonZero: firstReservedNonzeroOffset !== null,
+    limitations,
   };
 };
 
