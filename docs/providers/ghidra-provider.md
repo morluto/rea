@@ -92,6 +92,20 @@ provider stays bound to the target; runtime failure never selects another
 provider automatically. The contracts below describe Ghidra observations,
 not equivalence with another engine's pseudocode or analysis database.
 
+## Compiled bridge cache
+
+Ghidra compiles REA's Java bridge when a session starts. On Linux and macOS, REA
+keeps the compiled classes in `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge`
+(`~/Library/Caches/rea/ghidra-bridge` on macOS) and copies them into later
+sessions, so only the first start compiles them. The cache holds no target data.
+
+REA compiles the bridge again when the bridge sources, a library in the Ghidra
+installation, the Ghidra release or the JDK changes. It keeps the eight most
+recently used builds. If the directory is missing, unwritable, or writable by
+other accounts, the session starts without the cache. You can delete the
+directory at any time; `rea uninstall --purge-data` also removes it. Windows
+sessions compile the bridge on every start.
+
 ## Request payload ceiling
 
 Ghidra requests use `REA_BRIDGE_MAX_REQUEST_BYTES`: default 16 MiB, with a
@@ -161,10 +175,19 @@ is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit values are 1..2047 MiB to
 avoid overflow in Ghidra's signed integer byte conversion. Omission or runtime
 `null` preserves the installed provider's default. Changes apply before the
 next native decompile, and native option changes clear its old cached function
-state. A failed decompile preserves the original diagnostic and reports the
-effective payload allowance; payload recovery applies only when that diagnostic
+state. A failed decompile preserves the original diagnostic. REA reports the
+effective payload allowance and how to raise it only when that diagnostic
 identifies payload exhaustion. Raising these controls does not raise the MCP
 client's deadline or receive buffer.
+
+`Low-level Error: PTRSUB off of non structured pointer type` is a defect in
+Ghidra's decompiler that no REA setting changes. Ghidra 12.2 is known to fail
+this way when one variable is used as both a structure pointer and a function
+pointer ([ghidra#10375](https://github.com/NationalSecurityAgency/ghidra/issues/10375)).
+`analyze_function` still returns the function's assembly, callers, callees,
+references and basic blocks. In a session that allows annotations, changing the
+function's structure-pointer parameters to `void *` with the
+`annotate_native_function` `signature` field and decompiling again may avoid it.
 
 ## C text for signatures and type definitions
 
@@ -673,6 +696,39 @@ page. These blocks are never searched. Cancellation returns a typed error.
 See [Active request cancellation](#active-request-cancellation) for session
 behavior.
 Hopper byte search remains unavailable until its implementation is verified.
+
+## Byte signatures
+
+`derive_byte_signature`
+(`rea derive-byte-signature PATH 0x401000 --provider ghidra`) builds a pattern
+for the instructions at an address and compares it with all loaded, initialized,
+non-overlay memory. Use it to find the same code in another build, where
+addresses have shifted. See
+[Find a function in another build](../guides/native/native-investigation.md#find-a-function-in-another-build).
+
+The signature starts at the address and grows one instruction at a time, from
+`min_length` (default 16 bytes) until nothing else matches. It stops at
+`max_length` (default 64) or at the end of the function. If other places still
+match, `status` is `ambiguous`, `competing` lists up to 100 of them, and
+`limited_by` says which end was reached.
+
+Bits that encode an address stay open, because they change when code or data
+moves. `variable_bytes` gives the reason for each range:
+
+- `relocation`: the image has a relocation there.
+- `absolute_address`: the instruction contains the full address.
+- `pc_relative`: the instruction contains a distance to the target, as in most
+  calls and branches.
+- `address_part`: the instruction contains part of an address, such as an ARM64
+  `adrp` page or the offset added to it.
+
+Other numbers stay fixed. Ghidra reports which bits belong to an operand, so a
+register in the same operand can be open too. When only part of a byte is fixed,
+`mask` is set; pass it to `search_bytes` with `pattern`.
+
+An address built from two shifted halves, such as MIPS `lui` or ARM `movt`, can
+keep its upper half fixed. The signature is still correct for this image, but it
+may find nothing in a build that moved the data.
 
 ## Instruction search
 

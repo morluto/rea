@@ -430,7 +430,7 @@ question is which kernel version it is or how it was configured. No
 equivalent is `inspect-kernel-build-config PATH`; pass `name` for one exact
 `CONFIG_*` option and `offset`/`limit` to page the rest. Preserve the banner
 version, builder, and compiler, the config SHA-256 and option count, and each
-entry's value kind (`y`, `m`, `string`, `number`, `not_set`). A config is
+entry's value kind (`y`, `m`, `string`, `number`, `empty`, `not_set`). A config is
 accepted only when `IKCFG_ST` is immediately followed by a valid gzip member
 and `IKCFG_ED`, so an ordinary `IKCFG_ST` string is not a config. Offsets with
 `space: "inflated_payload"` are positions in an inflated bzImage payload, not
@@ -871,6 +871,15 @@ not combine constants split across instructions, so no match is not proof of
 absence. `truncated: true` means the instruction budget stopped the page;
 continue with `next_cursor`.
 
+To find a known function in another build with Ghidra, call
+`derive_byte_signature` on its entry in the old build, then `search_bytes` with
+the returned `pattern`, and `mask` unless null, in the new one. One match is the new address;
+no match means the instructions changed, not that the function is gone.
+
+`xrefs` covers one address. To find code that uses any byte of a table or
+string, call Ghidra `procedure_references` with its address, `direction:
+"incoming"` and `size`; each edge keeps the exact byte it targets.
+
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero
 does not establish the slot's later runtime value. Follow `xrefs` and the relevant
@@ -1238,6 +1247,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md)
 - [Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md)
 - [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/anvil-regions.md)
 - [Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md)
 
 ### Console ROMs and executables

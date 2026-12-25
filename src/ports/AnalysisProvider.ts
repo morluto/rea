@@ -250,6 +250,11 @@ export interface ProviderRuntimeLineageSnapshot {
   readonly observation: ProcessLineageObservation;
 }
 
+export interface ProviderCommandCleanup {
+  readonly providerId: string;
+  readonly unconfirmedStops: number;
+}
+
 export interface ProviderRequestActivitySnapshot {
   readonly provider: ProviderIdentity;
   readonly active: {
@@ -270,6 +275,7 @@ export interface AnalysisClient extends AnalysisOperationPort {
   sessionResets?(): readonly ProviderSessionReset[];
   runtimeLineageSnapshots?(): readonly ProviderRuntimeLineageSnapshot[];
   requestActivitySnapshots?(): readonly ProviderRequestActivitySnapshot[];
+  pendingCommandStops?(): readonly ProviderCommandCleanup[];
   reuseReadiness?(): "ready" | "blocked" | "unknown";
   operationHealthSnapshot?(): ProviderOperationHealth | undefined;
   unsavedCloseReport?(): EngineCloseReport | null;
@@ -405,7 +411,8 @@ export type ProviderTargetSupport =
         | "target_format_unsupported"
         | "architecture_unsupported"
         | "target_role_unsupported"
-        | "managed_target_unsupported";
+        | "managed_target_unsupported"
+        | "function_bounds_unsupported";
       readonly reason: string;
       readonly diagnostics: Readonly<Record<string, JsonValue>>;
     };
@@ -416,6 +423,7 @@ export interface AnalysisProviderReadinessSnapshot {
 }
 
 export interface AnalysisProviderCandidate extends AnalysisProvider {
+  readonly acceptsFunctionBounds?: true;
   resolveAnalysisProfile(
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,

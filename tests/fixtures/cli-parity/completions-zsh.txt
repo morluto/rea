@@ -6,10 +6,15 @@ _incur_complete_rea() {
     local completions=("${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
+        export _COMPLETE_ZSH_FILE_FALLBACK=1
         "rea" -- "${words[@]}" 2>/dev/null
     )}")
-    if [[ -n $completions ]]; then
-        _describe 'values' completions -S ''
+    if [[ ${completions[1]-} == ':rea-file-fallback' ]]; then
+        _files
+    elif [[ -n $completions ]]; then
+        _describe 'values' completions
+    elif [[ ${words[CURRENT]} != -* ]]; then
+        _files
     fi
 }
 compdef _incur_complete_rea rea

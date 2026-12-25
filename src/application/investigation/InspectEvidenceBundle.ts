@@ -1,16 +1,24 @@
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+  type AnalysisCancelledError,
+} from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
+  inspectEvidenceLinkSteps,
+  selectEvidenceRecordSteps,
   selectEvidenceRecords,
   type EvidenceRecordLookup,
   summarizeEvidenceBundle,
+  summarizeEvidenceBundleSteps,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
 } from "../../domain/evidenceRecordSummary.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
@@ -22,7 +30,23 @@ const DELIVERY_FIELDS = [
   ["link_status", ["links"]],
 ] as const;
 
-export const inspectEvidenceBundle = (
+const inspectWithCancellation = async <Inspection>(
+  steps: Generator<void, Inspection>,
+  signal: AbortSignal,
+): Promise<Result<Inspection, AnalysisCancelledError>> => {
+  try {
+    while (!signal.aborted) {
+      const step = steps.next();
+      if (step.done) return ok(step.value);
+      await dispatchQueuedInterrupts();
+    }
+    return err(cancelledBy("get_evidence_bundle", signal));
+  } finally {
+    steps.return(undefined as never);
+  }
+};
+
+export const inspectEvidenceBundle = async (
   source:
     | EvidenceBundle
     | (EvidenceRecordLookup & {
@@ -37,12 +61,15 @@ export const inspectEvidenceBundle = (
     readonly linked_evidence_id?: string | undefined;
     readonly link_status?: "missing" | "retained" | "all" | undefined;
   },
-): Result<
-  | EvidenceBundle
-  | EvidenceBundleSummary
-  | EvidenceRecordSelection
-  | EvidenceLinkInspection,
-  AnalysisInputError
+  signal?: AbortSignal,
+): Promise<
+  Result<
+    | EvidenceBundle
+    | EvidenceBundleSummary
+    | EvidenceRecordSelection
+    | EvidenceLinkInspection,
+    AnalysisInputError | AnalysisCancelledError
+  >
 > => {
   if (options.detail === "complete" && options.filters !== undefined)
     return err(
@@ -86,16 +113,30 @@ export const inspectEvidenceBundle = (
         : source,
     );
   if (options.detail === "summary")
-    return ok(summarizeEvidenceBundle(source, options.filters, options));
+    return signal === undefined
+      ? ok(summarizeEvidenceBundle(source, options.filters, options))
+      : inspectWithCancellation(
+          summarizeEvidenceBundleSteps(source, options.filters, options, true),
+          signal,
+        );
   if (options.detail === "records")
-    return ok(selectEvidenceRecords(source, options.filters, options));
-  return ok(
-    inspectEvidenceLinks(source, options.filters, {
-      traversal: options.traversal,
-      linkedEvidenceId: options.linked_evidence_id,
-      linkStatus: options.link_status,
-      offset: options.offset,
-      limit: options.limit,
-    }),
+    return signal === undefined
+      ? ok(selectEvidenceRecords(source, options.filters, options))
+      : inspectWithCancellation(
+          selectEvidenceRecordSteps(source, options.filters, options, true),
+          signal,
+        );
+  const linkOptions = {
+    traversal: options.traversal,
+    linkedEvidenceId: options.linked_evidence_id,
+    linkStatus: options.link_status,
+    offset: options.offset,
+    limit: options.limit,
+  };
+  if (signal === undefined)
+    return ok(inspectEvidenceLinks(source, options.filters, linkOptions));
+  return inspectWithCancellation(
+    inspectEvidenceLinkSteps(source, options.filters, linkOptions, true),
+    signal,
   );
 };

@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { buildSyntheticJavaScriptApplicationGraph } from "../javascript/javascriptApplicationGraph.fixture.js";
 import {
   javascriptFactGroupsViewRequestSchema,
-  projectJavaScriptFactGroups,
+  projectJavaScriptFactGroupSteps,
 } from "./javascriptFactsView.js";
 
 const factNodes = (
@@ -26,14 +27,16 @@ const page = (
   limit: number,
   group_by = ["channel"],
 ) =>
-  projectJavaScriptFactGroups(
-    nodes,
-    javascriptFactGroupsViewRequestSchema.parse({
-      kind: "javascript-fact-groups",
-      group_by,
-      offset,
-      limit,
-    }),
+  completeSteps(
+    projectJavaScriptFactGroupSteps(
+      nodes,
+      javascriptFactGroupsViewRequestSchema.parse({
+        kind: "javascript-fact-groups",
+        group_by,
+        offset,
+        limit,
+      }),
+    ),
   );
 
 it("returns the same fact groups for shallow and deep pages as for a full sort", () => {

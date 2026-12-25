@@ -22,6 +22,12 @@ export const PE_RESOURCES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const WINDOWS_MINIDUMP_PROVIDER = Object.freeze({
+  id: "rea-windows-minidump",
+  name: "REA Windows minidump parser",
+  version: "1",
+} as const);
+
 export const PE_CERTIFICATES_PROVIDER = Object.freeze({
   id: "rea-pe-certificates",
   name: "REA PE certificate parser",
@@ -61,6 +67,12 @@ export const ELF_NOTES_PROVIDER = Object.freeze({
 export const DWARF_UNITS_PROVIDER = Object.freeze({
   id: "rea-dwarf-units",
   name: "REA DWARF compile-unit parser",
+  version: "1",
+} as const);
+
+export const DELPHI_MAP_PROVIDER = Object.freeze({
+  id: "rea-delphi-map",
+  name: "REA Delphi MAP parser",
   version: "1",
 } as const);
 
@@ -270,6 +282,12 @@ export const FIRMWARE_MMIO_PROVIDER = Object.freeze({
 export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   id: "rea-firmware-vector-table",
   name: "REA firmware vector table decoder",
+  version: "1",
+} as const);
+
+export const SOLIDITY_SOURCE_MAP_PROVIDER = Object.freeze({
+  id: "rea-solidity-source-map",
+  name: "REA offline Solidity source mapper",
   version: "1",
 } as const);
 

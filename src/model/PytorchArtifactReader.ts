@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { createHash, type Hash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
@@ -12,6 +13,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
+import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -20,6 +22,7 @@ import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
   throwZipPackageFailure,
+  zipPackageConstraint,
   ZipArtifactReader,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -32,10 +35,7 @@ import {
   rejectForeignZip,
   rejectModel,
 } from "./ModelFormat.js";
-import {
-  operationZipMemberCount,
-  zipMemberCountConstraint,
-} from "../config/artifactMemberCount.js";
+import { operationZipMemberCount } from "../config/artifactMemberCount.js";
 import {
   pickleFacts,
   placeTensors,
@@ -321,6 +321,7 @@ export const readPickleFile = async (
           { offset: keysStart },
         );
     let position = headerEnd;
+    let located = true;
     for (const [index, item] of keyList.items.entries()) {
       const key = item.kind === "str" ? item.value : "";
       const reference = references.get(key);
@@ -335,13 +336,18 @@ export const readPickleFile = async (
         limitations.push(
           `Legacy storage ${key} has unknown element size; file offsets of it and ${String(keyList.items.length - index - 1)} later storage(s) are unknown.`,
         );
+        located = false;
         break;
       }
       if (position + 8 > size)
         throw truncatedInput(
           MODEL_FORMAT,
           `Legacy storage ${key} element count at file offset ${String(position)} is truncated`,
-          { offset: position },
+          {
+            offset: position,
+            field: "storage_count",
+            extent: { availableBytes: size - position, requiredBytes: 8 },
+          },
         );
       const countBytes = await prefix.readAt(position, 8);
       const elements = new BinaryReader(countBytes, true, MODEL_FORMAT).word(
@@ -358,12 +364,24 @@ export const readPickleFile = async (
           { offset: position },
         );
       const bytes = elements * BigInt(itemsize);
-      const end = BigInt(position) + 8n + bytes;
+      const recordBytes = 8n + bytes;
+      const end = BigInt(position) + recordBytes;
       if (end > BigInt(size))
         throw truncatedInput(
           MODEL_FORMAT,
           `Legacy storage ${key} at file offset ${String(position)} extends past the end of the file`,
-          { offset: position },
+          {
+            offset: position,
+            field: "storage_record",
+            ...(recordBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? {
+                  extent: {
+                    availableBytes: size - position,
+                    requiredBytes: Number(recordBytes),
+                  },
+                }
+              : {}),
+          },
         );
       records.set(key, {
         record: null,
@@ -372,11 +390,11 @@ export const readPickleFile = async (
         declaredElements: elements,
       });
       position = Number(end);
-      if (index === keyList.items.length - 1 && position < size)
-        limitations.push(
-          `${String(size - position)} byte(s) follow the last legacy storage and were not interpreted.`,
-        );
     }
+    if (located && position < size)
+      limitations.push(
+        `${String(size - position)} byte(s) follow the ${keyList.items.length === 0 ? "empty legacy storage key list" : "last legacy storage"} and were not interpreted.`,
+      );
     if (byteOrder === null)
       limitations.push(
         "The legacy sys_info record does not state little_endian; storage byte order is unknown.",
@@ -518,11 +536,35 @@ export const readPytorchZip = async (
       retain,
     );
   } catch (cause) {
-    const count =
-      cause instanceof ArtifactReaderFailure
-        ? zipMemberCountConstraint(MODEL_OPERATION, cause, memberCount)
-        : undefined;
-    if (count !== undefined) throw count;
+    if (cause instanceof ArtifactReaderFailure && cause.reason === "limit") {
+      const refusal = zipPackageConstraint(
+        MODEL_OPERATION,
+        cause,
+        memberCount,
+        fixedAllowanceOptions(
+          "The PyTorch ZIP expansion allowance (derived from the archive size)",
+          "parser",
+        ).fixedAllowance,
+      );
+      if (refusal !== undefined) throw refusal;
+      throw fixedCeilingConstraint(
+        MODEL_OPERATION,
+        "memory",
+        cause.message,
+        fixedAllowanceOptions(
+          "The PyTorch ZIP metadata read allowance",
+          "parser",
+          {
+            limit: MODEL_REPORT_BYTES,
+            unit: "bytes",
+          },
+        ).fixedAllowance,
+        {
+          cause,
+          reportedLimits: { max_metadata_read_bytes: MODEL_REPORT_BYTES },
+        },
+      );
+    }
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable"

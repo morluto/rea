@@ -49,6 +49,7 @@ export const projectJvmSourceView = createSummaryReportProjector(
 
 export const prepareJvmSourceSummary = (view: SummaryAnalysisView) =>
   createAnalysisViewProjection(
+    view,
     (parent) => projectJvmSourceView(parent, view),
     sealViewWith(jvmSourceSummaryViewResultSchema),
   );

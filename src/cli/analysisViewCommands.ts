@@ -1,3 +1,4 @@
+import { logCliResult, cliOutcomeFromProjection } from "../cliLogging.js";
 import { z } from "zod";
 
 import { ArtifactResourceScope } from "../resources/index.js";
@@ -11,7 +12,6 @@ import {
 } from "../contracts/sessionToolSchemas.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logCliResult } from "../cliLogging.js";
 import { err } from "../domain/result.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { Logger } from "pino";
@@ -134,11 +134,10 @@ export const registerAnalysisViewCommands = (
         signal,
       );
       if (result.ok) await renewReadRetainedEvidence(document, bundlePath);
-      return result.ok
-        ? result.value
-        : bundlePath === undefined
-          ? { error: "Application workflow failed", ...result.error }
-          : result.error;
+      return cliOutcomeFromProjection(
+        result,
+        bundlePath === undefined ? "Application workflow failed" : undefined,
+      );
     },
   );
 };
