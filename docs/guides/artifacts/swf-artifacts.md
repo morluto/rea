@@ -611,6 +611,21 @@ value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
 be outside any conditional arm within the loop. REA stops tracking the
 new local at the loop test, which can run before the first iteration.
 
+An XML filter such as `rows.(@key == "yes")` can compile to a loop.
+`AVM2.checkfilter(rows)` checks the input. Each iteration saves the
+current row, then `AVM2.pushwith(local4)` adds it to the lookup scope.
+For example, `AVM2.getlex(AVM2.attribute(2, "key"))` reads the attribute
+named by ABC entry 2. A child named `key` would use a different entry
+and omit the `attribute` wrapper.
+
+A matching row can produce
+`AVM2.setproperty(local5, AVM2.multinameL(3, local3), local4);`.
+The destination is `local5`, entry 3 supplies the namespace set,
+`local3` supplies the runtime index and `local4` holds the row.
+`AVM2.popscope()` restores the previous scope before the next loop test.
+REA requires the write to use the saved row and the filter branches to
+meet at the scope exit. It leaves the namespace choice to the runtime.
+
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
 scope. `AVM2.newfunction(11)` creates a closure over the current scope.
