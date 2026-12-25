@@ -359,7 +359,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               }
             : message;
         const recovered = await this.recoverProtocolError(reply, tool, request);
-        if (toolList?.cancellation.signal.aborted === true) return;
+        if (
+          (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
+        )
+          return;
         const advertised =
           toolList !== undefined && id !== undefined
             ? presentOutputSchemasForToolsList(
