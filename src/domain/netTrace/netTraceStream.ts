@@ -234,9 +234,10 @@ export interface NetTraceEventType {
 
 export function* readEventType(
   cursor: NetTraceCursor,
+  metadataId: number,
 ): Generator<void, NetTraceEventType> {
   return {
-    metadataId: cursor.u32(),
+    metadataId,
     providerName: yield* cursor.utf16Span(),
     eventId: cursor.i32(),
     eventName: yield* cursor.utf16Span(),

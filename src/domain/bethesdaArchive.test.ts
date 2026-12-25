@@ -53,6 +53,20 @@ describe("Bethesda archive recognition", () => {
   });
 });
 
+it("normalizes a BA2 logical path and preserves its stored name", async () => {
+  const storedName = "textures/cafe\u0301.dds";
+  const layout = await parse(
+    ba2Fixture([{ path: storedName, content: TEXT }], { nameEncoding: "utf8" }),
+  );
+  expect(layout.entries).toMatchObject([
+    {
+      path: "textures/caf\u00e9.dds",
+      sourcePath: storedName,
+      metadata: { stored_name: storedName },
+    },
+  ]);
+});
+
 describe("BSA layout", () => {
   it.each([103, 104, 105])("reads version %i tables", async (version) => {
     const layout = await parse(bsaFixture(FILES, { version }));

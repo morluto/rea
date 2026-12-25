@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   block,
   eventBlock,
+  exceptionThrownPayload,
+  exceptionThrownType,
   metadataBlock,
   netTrace,
   RUNTIME_PROVIDER,
@@ -20,11 +22,16 @@ import {
 } from "./netTrace.js";
 import { parseNetTraceSteps } from "./parseNetTrace.js";
 
-const parse = (bytes: Buffer, offset = 0, maxEvents = 100) => {
+const parse = (
+  bytes: Buffer,
+  offset = 0,
+  maxEvents = 100,
+  exceptionPayloadBytes?: number,
+) => {
   const steps = parseNetTraceSteps(
     bytes,
     { path: "/t.nettrace", sha256: "a".repeat(64), bytes: bytes.length },
-    { offset, maxEvents },
+    { offset, maxEvents, exceptionPayloadBytes },
   );
   let step = steps.next();
   while (!step.done) step = steps.next();
@@ -526,5 +533,181 @@ describe("parseNetTrace", () => {
     expect(trace.summary.unknown_metadata_events).toBe(
       NETTRACE_MAX_DIAGNOSTICS + 5,
     );
+  });
+});
+
+describe("NetTrace exception payloads", () => {
+  it.each([
+    [4, 4, "0xfedcba98"],
+    [5, 8, "0xfedcba9876543210"],
+  ] as const)(
+    "uses the recorded pointer width in trace version %i",
+    (version, pointerBytes, pointer) => {
+      const payload = exceptionThrownPayload({ pointerBytes });
+      const bytes = traceStream(
+        [
+          metadataBlock([exceptionThrownType]),
+          eventBlock([{ sequence: 1, payload }]),
+        ],
+        { version, pointerBytes },
+      );
+      const opaque = parse(bytes);
+      expect(opaque.events[0]).not.toHaveProperty("exception_payload");
+      expect(opaque.source_coverage.payloads).toBe("not-decoded");
+      const trace = parse(bytes, 0, 1, payload.length);
+      expect(trace.events[0]?.exception_payload).toEqual({
+        status: "decoded",
+        exception_type: "System.InvalidOperationException",
+        exception_message: "fixture café 🚦",
+        instruction_pointer: pointer,
+        hresult: "0x80131509",
+        flags: 16,
+        clr_instance_id: 2,
+      });
+      expect(trace.source_coverage.payloads).toMatchObject({
+        scope: "runtime-exceptions-on-page",
+        decoded: 1,
+        unavailable: 0,
+        max_exception_payload_bytes: payload.length,
+      });
+    },
+  );
+
+  it("keeps late metadata unknown and rejects conflicting event identities", () => {
+    const payload = exceptionThrownPayload();
+    const bytes = traceStream([
+      eventBlock([{ metadataId: 4, sequence: 1, payload }]),
+      metadataBlock([
+        exceptionThrownType,
+        { ...exceptionThrownType, id: 2, version: 2 },
+        { ...exceptionThrownType, id: 3, provider: "Other" },
+        { ...exceptionThrownType, id: 4 },
+      ]),
+      eventBlock([
+        { sequence: 2, payload },
+        { metadataId: 2, sequence: 3, payload },
+        { metadataId: 3, sequence: 4, payload },
+      ]),
+      metadataBlock([{ ...exceptionThrownType, eventId: 81 }]),
+      eventBlock([
+        { sequence: 5, payload },
+        { metadataId: 4, sequence: 6, payload },
+      ]),
+    ]);
+    const trace = parse(bytes, 0, 6, payload.length);
+    expect(
+      trace.events.map(({ exception_payload }) => exception_payload?.status),
+    ).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "decoded",
+    ]);
+    expect(
+      trace.event_types.map(({ metadata_id, events }) => [metadata_id, events]),
+    ).toEqual([
+      [2, 1],
+      [3, 1],
+      [4, 1],
+    ]);
+    expect(trace.summary.unknown_metadata_events).toBe(3);
+    expect(trace.diagnostics.map(({ code }) => code)).toContain(
+      "conflicting-metadata",
+    );
+    expect(trace.source_coverage.status).toBe("partial");
+  });
+
+  it("keeps an ID unresolved after an incomplete replacement definition", () => {
+    const payload = exceptionThrownPayload();
+    const incomplete = Buffer.concat([u32(1), utf16("Other"), u32(81)]);
+    const bytes = traceStream([
+      metadataBlock([exceptionThrownType, { ...exceptionThrownType, id: 2 }]),
+      eventBlock([{ sequence: 1, payload }]),
+      metadataBlock([incomplete]),
+      eventBlock([{ sequence: 2, payload }]),
+      metadataBlock([incomplete]),
+      metadataBlock([exceptionThrownType]),
+      eventBlock([
+        { sequence: 3, payload },
+        { metadataId: 2, sequence: 4, payload },
+      ]),
+    ]);
+    const trace = parse(bytes, 0, 4, payload.length);
+    expect(trace.events.map(({ metadata_id }) => metadata_id)).toEqual([
+      1, 1, 1, 2,
+    ]);
+    expect(
+      trace.events.map(({ exception_payload }) => exception_payload?.status),
+    ).toEqual([undefined, undefined, undefined, "decoded"]);
+    expect(trace.event_types.map(({ metadata_id }) => metadata_id)).toEqual([
+      2,
+    ]);
+    expect(trace.summary.unknown_metadata_events).toBe(3);
+    expect(trace.source_coverage).toMatchObject({
+      status: "partial",
+      payloads: { decoded: 1, unavailable: 0 },
+    });
+    expect(trace.diagnostics.map(({ code }) => code)).toEqual([
+      "malformed-block",
+      "malformed-block",
+    ]);
+  });
+
+  it("reports payload failures without losing event headers or subsequent events", () => {
+    const payload = exceptionThrownPayload();
+    const bytes = traceStream([
+      metadataBlock([exceptionThrownType]),
+      eventBlock([
+        { sequence: 1, payload: payload.subarray(0, -1) },
+        { sequence: 2, payload: Buffer.concat([payload, Buffer.of(42)]) },
+        { sequence: 3, payload },
+      ]),
+    ]);
+    const trace = parse(bytes, 0, 3, payload.length * 3);
+    expect(
+      trace.events.map(({ exception_payload }) => exception_payload?.status),
+    ).toEqual(["truncated", "malformed", "decoded"]);
+    expect(trace.source_coverage).toMatchObject({
+      status: "complete-within-scope",
+      payloads: { decoded: 1, unavailable: 2 },
+    });
+    const unknownWidth = parse(
+      traceStream(
+        [
+          metadataBlock([exceptionThrownType]),
+          eventBlock([{ sequence: 1, payload }]),
+        ],
+        { pointerBytes: 6 },
+      ),
+      0,
+      1,
+      payload.length,
+    );
+    expect(unknownWidth.events[0]?.exception_payload).toEqual({
+      status: "unsupported-pointer-width",
+    });
+  });
+
+  it("charges only payloads on the selected page and reports budget exhaustion", () => {
+    const payload = exceptionThrownPayload();
+    const bytes = traceStream([
+      metadataBlock([exceptionThrownType]),
+      eventBlock([1, 2, 3].map((sequence) => ({ sequence, payload }))),
+    ]);
+    const trace = parse(bytes, 1, 2, payload.length);
+    expect(trace.events.map(({ ordinal }) => ordinal)).toEqual([1, 2]);
+    expect(trace.events[0]?.exception_payload?.status).toBe("decoded");
+    expect(trace.events[1]?.exception_payload).toEqual({
+      status: "byte-budget-exceeded",
+      remaining_bytes: 0,
+    });
+    expect(trace.source_coverage.payloads).toMatchObject({
+      decoded: 1,
+      unavailable: 1,
+    });
+    const retry = parse(bytes, 2, 1, payload.length);
+    expect(retry.events[0]?.exception_payload?.status).toBe("decoded");
   });
 });

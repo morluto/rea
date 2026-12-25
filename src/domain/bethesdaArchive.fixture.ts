@@ -116,11 +116,13 @@ export const ba2Fixture = (
     type = "GNRL",
     compression = 0,
     names = true,
+    nameEncoding = "latin1",
   }: {
     readonly version?: number;
     readonly type?: string;
     readonly compression?: number;
     readonly names?: boolean;
+    readonly nameEncoding?: "latin1" | "utf8";
   } = {},
 ): Buffer => {
   const extra =
@@ -157,9 +159,10 @@ export const ba2Fixture = (
     ...data,
     ...(names
       ? files.map((file) => {
+          const name = Buffer.from(file.path, nameEncoding);
           const length = Buffer.alloc(2);
-          length.writeUInt16LE(file.path.length);
-          return Buffer.concat([length, Buffer.from(file.path, "latin1")]);
+          length.writeUInt16LE(name.length);
+          return Buffer.concat([length, name]);
         })
       : []),
   ]);

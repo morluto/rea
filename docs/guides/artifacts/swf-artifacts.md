@@ -1,9 +1,9 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
-its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
-(LZMA, SWF 13 and later).
+list vector shapes, event sounds, audio streams, binary data and ActionScript
+blocks from the movie and its sprites. The reader inventories FWS (stored),
+CWS (zlib) and ZWS (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
 `.swf` extension cannot identify a movie from a single byte.
@@ -283,6 +283,11 @@ the start of a statement with an empty stack. For example,
 `do { i++; } while ((i < 5));` increments the counter before testing it.
 The body must be a straight sequence of statements without a constant
 pool change or register store.
+
+MTASC can place a register update before the loop test and skip it on
+entry. REA prints the step in a `for` header when the back edge returns
+to that exact update. The initializer stays before the loop. A step that
+writes back to the same register can appear as `register2++` or `register2--`.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
@@ -668,6 +673,11 @@ after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
+For sparse case values, Haxe can emit a chain of comparisons instead
+of a switch table. A matching arm can leave the loop or continue to
+its test. If a second jump follows that exit, it must reach the same
+join as the preceding arm.
+
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
 mismatch, the listing joins the tests with `||` in their original order.
@@ -868,7 +878,9 @@ A conditional return or throw stays inside its guard. Any jump skipped after tha
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 In nested switches, a skipped jump can also land on the enclosing arm's
-own verified jump immediately before the next label.
+own verified jump immediately before the next label. The final inner case
+can end at that jump when an earlier outer `break` proves the destination.
+A label that points directly at the jump has an empty body.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
 through the inner table returns or throws. An inner `break` resumes the
@@ -879,6 +891,10 @@ returns `limited`.
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
+A guard or nested case that jumps directly to the test can use `continue`
+to skip the statements between the switch and the test. A final case can
+do this when an earlier case identifies the next instruction as the switch
+exit. The listing resumes the enclosing case there.
 A case can have a loop of its own. The loop body and test must both fit
 before the next case or shared exit, and the test must branch back to
 the loop's label.
@@ -890,6 +906,38 @@ to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups an
 statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
+
+### Extract embedded images
+
+Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
+tag gets an occurrence such as `images/1.jpeg` in definition order.
+SWF 8 and later can also carry PNG or GIF89a data here. Select the
+occurrence by its `occurrence_id` to save the encoded bytes directly.
+REA checks the image header, dimensions and end marker without decoding
+the pixels. This does not establish that every scan or frame is intact.
+
+For `conversion: "embedded"`, the payload starts at the image signature.
+A pre-SWF 8 JPEG can have a stray end and start marker pair before the
+real start. REA skips that pair. Only an uncompressed movie can report
+a direct `source_location`. An unrecognized format or invalid header
+leaves the complete tag payload in a `.bin` file with `conversion` set to
+`unsupported` or `malformed`. At matching paths, artifact comparison
+checks the tag code, character ID and any JPEG4 deblocking setting and
+ignores the offset. For separate opacity data, it also checks dimensions.
+
+[`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
+and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
+may store opacity separately from the JPEG. Select both `images/1.jpeg`
+and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
+contains the original compressed bytes. Its declared dimensions come from
+the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
+Extraction preserves the stream even if it cannot be inflated.
+
+The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
+256 for the fixed-point value. REA does not apply this filter. A split
+outside the tag or an extra alpha plane on a PNG or GIF leaves the full
+tag payload available as `.bin`. The filter setting remains available on a
+rejected image if both bytes are present.
 
 ### Extract vector shapes
 
@@ -905,7 +953,12 @@ Its `character_id` identifies the symbol inside the movie.
 The SVG represents the shape in its local coordinate system. The view box
 uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
 and its size uses 20 twips per logical pixel. Straight and quadratic edges,
-solid fills, alpha, winding rules and simple round strokes are supported.
+solid fills, alpha and winding rules are supported. `DefineShape4` strokes
+can use round, flat or square caps, round, bevel or miter joins, and
+solid or gradient paint. Matching endpoints can stay open. A stroke
+with scaling disabled on both axes uses a fixed width in pixels.
+Different caps at opposite ends, pixel hinting and scaling on just one
+axis require the raw shape.
 For linear and radial gradients, REA maps the
 [gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
 through the shape's matrix. `DefineShape4` can also specify a focal point,
@@ -953,6 +1006,12 @@ their original sound data in `audio/42.bin`. The same fallback applies
 when generating a WAV would exceed the movie's shared media allowance.
 That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
 remaining after decompressing the movie.
+When the WAV would exceed that allowance, `conversion_limits` on the
+original sound lists each blocking parameter, its effective value and
+the minimum needed for this sound, including earlier conversions and WAV
+padding. Raise the listed values within the supported range and inspect
+again. Unsupported formats and mismatched sample counts keep their raw
+data without a limit warning.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
@@ -960,6 +1019,32 @@ Artifact comparison checks these fields and `seek_samples` at matching
 logical paths. A codec may ignore some of these fields. REA does not
 validate individual MP3 frames or apply playback effects. Only stored
 media in an uncompressed FWS movie gets a physical `source_location`.
+
+### Extract streaming audio
+
+For each block, artifact comparison checks the header code, sprite ID,
+frame, format, rate code, sample size, channels, samples per block,
+latency, sample count and seek count. Offsets can differ.
+
+Select `audio/streams/1/3.bin` to extract the first stream's block for
+frame 3. The first number counts readable
+`SoundStreamHead` and `SoundStreamHead2` tags in definition order across all
+timelines, starting at 1. A sprite has
+its own stream and frame count. Check `sprite_id` for the sprite's
+character ID. A null value identifies the main timeline.
+
+Each entry contains the [stored codec data](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=185)
+from one `SoundStreamBlock`. MP3 entries exclude the four bytes for
+`sample_count` and signed `seek_samples`. Read those fields in the block's
+`format_metadata`. The stream header declares an average `samples_per_block`
+and, for MP3, a signed `latency_seek`. A block may contain zero samples.
+
+If an MP3 block has fewer than four bytes, REA keeps the entire block.
+Missing counts are null and artifact comparison marks those fields as
+unreadable. A damaged header ends the previous stream. REA skips blocks
+without a readable header on their timeline and keeps only the first block
+per frame in each stream. These cases mark coverage as `unknown` and leave
+later entries available when the tag boundaries are intact.
 
 ### Extract binary data
 

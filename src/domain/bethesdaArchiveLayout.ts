@@ -1,4 +1,5 @@
 import { BinaryReader } from "./binaryContainer.js";
+import { logicalPathNfc } from "./artifactIdentity.js";
 import type {
   BethesdaArchiveEntryMetadata,
   BethesdaArchiveMetadata,
@@ -142,7 +143,10 @@ export const finishLayout = (
   const names = records.map((record) => decodeName(record.name));
   const used = new Set<string>();
   const storedPaths = names.map(({ name }) => {
-    const path = name?.replaceAll("\\", "/");
+    const path =
+      name === undefined
+        ? undefined
+        : logicalPathNfc(name.replaceAll("\\", "/"));
     const key = path?.toLowerCase();
     if (
       path === undefined ||

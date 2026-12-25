@@ -110,47 +110,49 @@ describe("Bethesda archive reader", () => {
   });
 });
 
-it("inventories and extracts members through the registered workflows", async () => {
-  const path = await createTestTempFile(
-    "rea-bethesda-",
-    "data.bsa",
-    bsaFixture(FILES),
-  );
-  const snapshot = await scanCanonicalArtifactInventory(path);
-  expect(snapshot.coverage.status).toBe("complete");
-  expect(
-    snapshot.occurrences.map((row) => [
-      row.logical_path,
-      row.format_metadata?.kind,
-    ]),
-  ).toEqual(
-    expect.arrayContaining([
-      [".", "bethesda-archive"],
-      ["a/stored.txt", "bethesda-archive-entry"],
-      ["a/packed.bin", "bethesda-archive-entry"],
-    ]),
-  );
-  expect(
-    snapshot.occurrences.find((row) => row.logical_path === "a/packed.bin")
-      ?.source_location?.length,
-  ).toBe(deflateSync(LARGE).length);
+it.each([
+  ["BSA", "data.bsa", bsaFixture(FILES, { flags: 0x102 })],
+  ["BA2", "data.ba2", ba2Fixture(FILES)],
+] as const)(
+  "inventories and extracts %s members through the registered workflows",
+  async (_format, name, bytes) => {
+    const path = await createTestTempFile("rea-bethesda-", name, bytes);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("complete");
+    expect(
+      snapshot.occurrences.map((row) => [
+        row.logical_path,
+        row.format_metadata?.kind,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [".", "bethesda-archive"],
+        ["a/stored.txt", "bethesda-archive-entry"],
+        ["a/packed.bin", "bethesda-archive-entry"],
+      ]),
+    );
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "a/packed.bin")
+        ?.source_location?.length,
+    ).toBe(deflateSync(LARGE).length);
 
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const { output_root: root } = await extractArtifact({
-      inputPath: path,
-      inputFormat: "bethesda-archive",
-      outputRoot: join(dirname(path), "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    for (const [name, expected] of [
-      ["a/stored.txt", Buffer.from("stored")],
-      ["a/packed.bin", LARGE],
-    ] as const)
-      expect((await readFile(join(root, name))).equals(expected)).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
-});
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const { output_root: root } = await extractArtifact({
+        inputPath: path,
+        inputFormat: "bethesda-archive",
+        outputRoot: join(dirname(path), "out"),
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+      for (const [name, expected] of [
+        ["a/stored.txt", Buffer.from("stored")],
+        ["a/packed.bin", LARGE],
+      ] as const)
+        expect((await readFile(join(root, name))).equals(expected)).toBe(true);
+    } finally {
+      await resourceScope.close();
+    }
+  },
+);

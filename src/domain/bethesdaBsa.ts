@@ -234,9 +234,17 @@ const bsaName = (
       ? embedded
       : Buffer.concat([directory, SEPARATOR, embedded]);
   }
-  return directory === undefined || directory.length === 0
+  if (directory !== undefined && directory.length > 0)
+    return Buffer.concat([directory, SEPARATOR, file]);
+  if (embedded === undefined || /[\\/]/u.test(file.toString("latin1")))
+    return file;
+  const separator = Math.max(
+    embedded.lastIndexOf(SEPARATOR),
+    embedded.lastIndexOf("/"),
+  );
+  return separator < 0
     ? file
-    : Buffer.concat([directory, SEPARATOR, file]);
+    : Buffer.concat([embedded.subarray(0, separator + 1), file]);
 };
 
 const withoutTerminator = (bytes: Buffer): Buffer =>

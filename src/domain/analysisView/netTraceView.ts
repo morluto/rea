@@ -56,7 +56,9 @@ export const projectNetTraceView = createSummaryReportProjector(
       }),
       limitations: boundedViewLimitations(parent, report.limitations),
       unknowns: [
-        "Event payloads are not decoded and stacks are not resolved.",
+        report.source_coverage.payloads === "not-decoded"
+          ? "Event payloads are not decoded and stacks are not resolved."
+          : "Stacks are not resolved.",
         ...diagnostics.items.map(({ code, message }) => `${code}: ${message}`),
         ...(diagnostics.omitted === 0
           ? []
