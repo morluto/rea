@@ -5,6 +5,8 @@
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Keep ISO 9660 images recognizable when their system area starts with `NSO0` and contains no complete Switch executable layout. [#16515](https://github.com/morluto/rea/issues/16515).
+
 - Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 
 - List the code that uses an Objective-C `@"literal"` in `trace_feature` and `rea trace`. Before, the trace stopped at the data record between the code and the text. [#5344](https://github.com/morluto/rea/issues/5344).

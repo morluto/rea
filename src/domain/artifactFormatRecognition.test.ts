@@ -16,7 +16,7 @@ import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
-import { buildNro } from "./switchExecutable.fixture.js";
+import { buildNro, buildNso } from "./switchExecutable.fixture.js";
 import {
   dotnetResourcesFile,
   resourceString,
@@ -793,6 +793,21 @@ it.each([
     },
     fallback: recognizedFormat("nro"),
   },
+  {
+    label: "an NSO signature without stored segments",
+    prepare: (bytes: Buffer) => {
+      bytes.write("NSO0", 0, "ascii");
+    },
+    fallback: recognizedFormat("nso"),
+  },
+  {
+    label: "an NSO segment extending beyond the file",
+    prepare: (bytes: Buffer) => {
+      buildNso().copy(bytes);
+      bytes.writeUInt32LE(bytes.length, 0x60);
+    },
+    fallback: recognizedFormat("nso"),
+  },
 ])(
   "keeps $label until a pending ISO descriptor is resolved",
   ({ prepare, fallback }) => {
@@ -803,6 +818,10 @@ it.each([
       fileSize: bytes.length,
       espFlashLayout: false,
     };
+    const descriptor = bytes.subarray(
+      ISO9660_DESCRIPTOR_OFFSET,
+      ISO9660_DESCRIPTOR_OFFSET + 7,
+    );
     const pending = recognizeArtifactFormat(input);
     expect(pending).toMatchObject({ state: "needs-input", format: "iso9660" });
     const resume = (descriptor: Uint8Array) =>
@@ -813,15 +832,16 @@ it.each([
         },
         pending,
       );
-    expect(
-      resume(
-        bytes.subarray(
-          ISO9660_DESCRIPTOR_OFFSET,
-          ISO9660_DESCRIPTOR_OFFSET + 7,
-        ),
-      ),
-    ).toMatchObject(recognizedFormat("iso9660"));
+    expect(resume(descriptor)).toMatchObject(recognizedFormat("iso9660"));
     expect(resume(Buffer.alloc(7))).toMatchObject(fallback);
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: input.prefix,
+        fileSize: input.fileSize,
+        iso9660Descriptor: descriptor,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("iso9660");
   },
 );
 
@@ -1014,12 +1034,18 @@ it.each(["readme.txt", "report--NRO0"])(
   },
 );
 
-it("recognizes a complete NRO without reading an unrelated ISO descriptor", () => {
-  const prefix = buildNro();
-  expect(recognizeArtifactFormat({ prefix, fileSize: 65536 })).toMatchObject(
-    recognizedFormat("nro"),
-  );
-});
+it.each([
+  ["nro", buildNro],
+  ["nso", buildNso],
+] as const)(
+  "recognizes a complete %s without reading an unrelated ISO descriptor",
+  (format, build) => {
+    const prefix = build();
+    expect(recognizeArtifactFormat({ prefix, fileSize: 65536 })).toMatchObject(
+      recognizedFormat(format),
+    );
+  },
+);
 
 it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {
   const plainAr = arArchive([
