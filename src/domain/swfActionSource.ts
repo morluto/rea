@@ -1,6 +1,7 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { readAvm1Enumeration } from "./swfAvm1Enumeration.js";
 import { readAvm1Try } from "./swfAvm1Try.js";
 import {
   readAvm1Switch,
@@ -661,7 +662,7 @@ export const inferAvm1 = (
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
-      loop?: { step: number; exit: number },
+      loop?: { step: number; exit?: number },
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
@@ -717,6 +718,44 @@ export const inferAvm1 = (
           if (cursor !== end || kind === "branch" || kind === "alternate")
             throw new ScriptStop("malformed", offset);
           return { source: source.finish() };
+        }
+        if (code === 0x55 && version >= 6) {
+          if (
+            !bindings.parent ||
+            !bindings.limit ||
+            bindings.registers.has(0) ||
+            source.stack.length !== 1
+          )
+            throw new ScriptStop("unsupported", offset);
+          const object = source.pop();
+          const enumeration = readAvm1Enumeration(reader, cursor, end);
+          const name = new ScriptExpressions(budget);
+          name.offset = enumeration.binding;
+          readOperands(0x96, enumeration.key, version, name, pool, bindings);
+          if (name.stack.length !== 1)
+            throw new ScriptStop("unsupported", offset);
+          const key = bindingName(
+            variable(identifier(name.pop(), offset), bindings, offset),
+            offset,
+            bindings.caseInsensitive,
+          );
+          const body = translate(
+            enumeration.body,
+            enumeration.exit,
+            depth + 1,
+            pool,
+            "branch",
+            bindings,
+            { step: cursor },
+          );
+          if (body.jump !== cursor) throw new ScriptStop("unsupported", offset);
+          source.emit(
+            `for (var ${key} in ${object.text}) ${braced(body.source)}`,
+          );
+          cursor = enumeration.exit;
+          straightLineStart = cursor;
+          write = undefined;
+          continue;
         }
         if (code === 0x4c && version >= 6) {
           if (source.stack.length !== 1)
@@ -948,6 +987,7 @@ export const inferAvm1 = (
             step = undefined;
           } else if (
             loop &&
+            skipped.jump !== undefined &&
             (skipped.jump === loop.step || skipped.jump === loop.exit)
           ) {
             const transfer =
