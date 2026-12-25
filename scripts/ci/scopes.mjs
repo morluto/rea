@@ -833,6 +833,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/web-source-map-toolchain/**",
     "src/javascript/sourceMaps/**",
     "src/browser/assets/**",
+    "src/domain/sourceMapLimits.ts",
     "src/domain/webSource*.ts",
     "src/domain/webScript*.ts",
     "src/application/WebSourceLocation*.ts",
