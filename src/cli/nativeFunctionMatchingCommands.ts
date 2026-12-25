@@ -1,4 +1,4 @@
-import { cliFailureOutcome } from "../cliLogging.js";
+import { cliFailureOutcome, cliOutcomeFromProjection } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { z } from "zod";
 import type { Logger } from "pino";
@@ -8,7 +8,7 @@ import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { FUNCTION_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
 import type { Evidence } from "../domain/evidence.js";
 import { cliEvidenceDeliveryInputError } from "./analysisEvidenceDeliveryOptions.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { admittedContractInput } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
@@ -79,7 +79,7 @@ export const registerNativeFunctionMatchingCommands = (
         delivery.operation,
         signal,
       );
-      return publishCliAnalysisEvidence(complete, {
+      return publishCliEvidenceOutcome(cliOutcomeFromProjection(complete), {
         ...delivery,
         sourceEvidence: sources,
       });

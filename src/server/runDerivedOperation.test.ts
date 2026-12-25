@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { runDerivedOperation } from "./runDerivedOperation.js";
-import { ok } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -156,17 +156,24 @@ describe("derived MCP operation progress and cancellation", () => {
     },
   );
 
-  it("preserves a tagged integrity failure instead of replacing it with invalid input", async () => {
-    const failure = new EvidenceIntegrityError(
-      "Source Evidence does not match its digest",
-    );
-    const result = await runDerivedOperation(
-      context(new AbortController()),
-      "compare_artifacts",
-      () => {
-        throw failure;
-      },
-    );
-    expect(result).toEqual({ ok: false, error: failure });
-  });
+  it.each(["throws", "rejects", "returns", "resolves"] as const)(
+    "preserves the tagged integrity failure when the computation %s",
+    async (outcome) => {
+      const failure = new EvidenceIntegrityError(
+        "Source Evidence does not match its digest",
+      );
+      const result = await runDerivedOperation(
+        context(new AbortController()),
+        "compare_artifacts",
+        () => {
+          if (outcome === "throws") throw failure;
+          if (outcome === "rejects") return Promise.reject(failure);
+          if (outcome === "returns") return err(failure);
+          return Promise.resolve(err(failure));
+        },
+      );
+      if (result.ok) throw new Error("Expected an integrity failure");
+      expect(result.error).toBe(failure);
+    },
+  );
 });

@@ -32,8 +32,7 @@ export const runDerivedOperation = async <Value>(
     return err(cancelledBy(operation, context.mcpReq.signal));
   let value: Value;
   try {
-    const computed = compute();
-    const result = computed instanceof Promise ? await computed : computed;
+    const result = await compute();
     if (!result.ok) return result;
     value = result.value;
   } catch (cause: unknown) {

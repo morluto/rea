@@ -1,4 +1,5 @@
 import { swfAdpcm } from "./swfAdpcm.js";
+import type { Budget } from "./budget.js";
 import {
   mediaLimit,
   reserve,
@@ -49,34 +50,25 @@ export const readSwfSound = (
 
 const rates = [5512, 11025, 22050, 44100] as const;
 
-export const exportSwfSound = (
-  sound: SwfSound,
-  budgets: SwfMediaBudgets,
-): SwfSound => {
-  const { metadata, bytes } = sound;
-  const {
-    sound_format: format,
-    channels,
-    sample_bits: bits,
-    sample_count: frames,
-  } = metadata;
-  const adpcm =
-    format === 1 && bits === 16 ? swfAdpcm(bytes, frames, channels) : undefined;
-  if (!adpcm && format !== 3 && !(format === 0 && bits === 8)) return sound;
-  const width = (bits / 8) * channels;
-  const dataBytes = frames * width;
-  if (!adpcm && dataBytes !== bytes.length) return sound;
-  const rate = rates[metadata.rate_code]!;
-  const length = 44 + dataBytes + (dataBytes % 2);
-  try {
-    reserve(budgets.output, length, mediaLimit);
-  } catch (cause) {
-    return {
-      bytes,
-      metadata: { ...metadata, conversion_limits: stoppedBy(cause, budgets) },
-    };
-  }
+type Encoding = ReturnType<typeof soundEncoding>;
 
+export const pcmWidth = (encoding: Encoding) => {
+  const { sound_format: format, sample_bits: bits, channels } = encoding;
+  return format === 3 || (format === 0 && bits === 8)
+    ? (bits / 8) * channels
+    : undefined;
+};
+
+export const swfWave = (
+  encoding: Encoding,
+  dataBytes: number,
+  allowance: Budget,
+) => {
+  const { sample_bits: bits, channels } = encoding;
+  const width = (bits / 8) * channels;
+  const rate = rates[encoding.rate_code]!;
+  const length = 44 + dataBytes + (dataBytes % 2);
+  reserve(allowance, length, mediaLimit);
   const wave = Buffer.alloc(length);
   wave.write("RIFF", 0);
   wave.writeUInt32LE(length - 8, 4);
@@ -90,7 +82,37 @@ export const exportSwfSound = (
   wave.writeUInt16LE(bits, 34);
   wave.write("data", 36);
   wave.writeUInt32LE(dataBytes, 40);
-  if (adpcm) adpcm(wave.subarray(44));
-  else bytes.copy(wave, 44);
-  return { metadata: { ...metadata, wave_rate_hz: rate }, bytes: wave };
+  return { bytes: wave, rate };
+};
+
+export const exportSwfSound = (
+  sound: SwfSound,
+  budgets: SwfMediaBudgets,
+): SwfSound => {
+  const { metadata, bytes } = sound;
+  const {
+    sound_format: format,
+    sample_bits: bits,
+    channels,
+    sample_count: frames,
+  } = metadata;
+  const decoder =
+    format === 1 && bits === 16 ? swfAdpcm(bytes, frames, channels) : undefined;
+  const width = decoder ? 2 * channels : pcmWidth(metadata);
+  if (!width || (!decoder && frames * width !== bytes.length)) return sound;
+  let wave;
+  try {
+    wave = swfWave(metadata, frames * width, budgets.output);
+  } catch (cause) {
+    return {
+      bytes,
+      metadata: { ...metadata, conversion_limits: stoppedBy(cause, budgets) },
+    };
+  }
+  if (decoder) decoder(wave.bytes.subarray(44));
+  else bytes.copy(wave.bytes, 44);
+  return {
+    metadata: { ...metadata, wave_rate_hz: wave.rate },
+    bytes: wave.bytes,
+  };
 };
