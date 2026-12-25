@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report ZBIC-compressed NSO segments as unavailable instead of decoding them as LZ4, so their decoded bytes and hash are not fabricated.
+
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).

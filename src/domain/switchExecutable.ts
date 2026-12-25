@@ -10,7 +10,8 @@ const NRO_MAGIC_OFFSET = 0x10;
 export const SWITCH_SEGMENT_NAMES = ["text", "rodata", "data"] as const;
 export type SwitchSegmentName = (typeof SWITCH_SEGMENT_NAMES)[number];
 
-const NSO_KNOWN_FLAGS = 0x3f;
+const NSO_KNOWN_FLAGS = 0xbf;
+const NSO_USE_ZBIC_COMPRESSION = 0x80;
 const NSO_RESERVED_HEADER_RANGES = [
   { offset: 0x08, size: 4 },
   { offset: 0x6c, size: 28 },
@@ -31,6 +32,7 @@ export interface NsoSegment {
   readonly size: number;
   readonly fileSize: number;
   readonly compressed: boolean;
+  readonly compression: "none" | "lz4" | "zbic";
   readonly hashChecked: boolean;
   readonly sha256: string;
   readonly truncated: boolean;
@@ -153,9 +155,14 @@ export const parseNsoHeader = (
   const segments = SWITCH_SEGMENT_NAMES.map((name, index): NsoSegment => {
     const at = 0x10 + index * 0x10;
     const compressed = (flags & (1 << index)) !== 0;
+    const compression = !compressed
+      ? "none"
+      : (flags & NSO_USE_ZBIC_COMPRESSION) !== 0
+        ? "zbic"
+        : "lz4";
     const size = reader.u32(at + 8);
     const fileOffset = reader.u32(at);
-    const stored = compressed ? reader.u32(0x60 + index * 4) : size;
+    const stored = compression === "none" ? size : reader.u32(0x60 + index * 4);
     return {
       name,
       fileOffset,
@@ -163,6 +170,7 @@ export const parseNsoHeader = (
       size,
       fileSize: stored,
       compressed,
+      compression,
       hashChecked: (flags & (1 << (index + 3))) !== 0,
       sha256: bytes.toString("hex", 0xa0 + index * 0x20, 0xc0 + index * 0x20),
       truncated: fileOffset + stored > fileSize,

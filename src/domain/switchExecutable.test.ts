@@ -43,6 +43,19 @@ it("parses NSO segment headers, flags and the module id", () => {
   expect(parsed.value.segments[0]?.fileSize).toBe(34);
 });
 
+it("marks ZBIC-compressed NSO segments with their compression kind", () => {
+  const bytes = buildNso({ extraFlags: 0x80 });
+  const parsed = parseNsoHeader(bytes, bytes.length);
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.unknownFlags).toBe(0);
+  expect(parsed.value.segments.map((segment) => segment.compression)).toEqual([
+    "zbic",
+    "none",
+    "zbic",
+  ]);
+  expect(parsed.value.segments[0]?.fileSize).toBe(34);
+});
+
 it("keeps unknown NSO flag bits and marks a short segment as truncated", () => {
   const bytes = buildNso({ extraFlags: 0x100, truncateBy: 4 });
   const parsed = parseNsoHeader(bytes, bytes.length);

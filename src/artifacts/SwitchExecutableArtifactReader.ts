@@ -171,10 +171,12 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       onStateChange("failed");
       if (artifactReadCancelledBy(cause, signal))
         throw cancellationFailure(signal.reason);
-      if (!(
-        cause instanceof BinaryFormatFailure ||
-        cause instanceof BinaryResourceFailure
-      ))
+      if (
+        !(
+          cause instanceof BinaryFormatFailure ||
+          cause instanceof BinaryResourceFailure
+        )
+      )
         throw cause;
       await member.verify((verifySignal) => this.verifyCarrier(verifySignal));
       throw malformedArtifactFor("nso", "NSO")(
@@ -227,7 +229,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       ),
       required: header.segments.reduce(
         (total, segment) =>
-          segment.compressed && !segment.truncated
+          segment.compression === "lz4" && !segment.truncated
             ? total + segment.fileSize + segment.size
             : total,
         0,
@@ -364,6 +366,14 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         readonly limit: ArtifactReaderFailure | undefined;
       }
   > {
+    if (segment.compression === "zbic") {
+      const detail = `${segment.name} segment uses ZBIC compression, which is unsupported; its decoded bytes and hash are unavailable.`;
+      return {
+        ok: false,
+        detail,
+        limit: new ArtifactReaderFailure("unavailable", detail),
+      };
+    }
     if (segment.compressed) {
       const { budget, required } = expansion;
       if (!budget.tryCharge(segment.fileSize + segment.size)) {

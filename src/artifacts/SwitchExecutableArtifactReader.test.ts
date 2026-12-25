@@ -199,6 +199,28 @@ it("accounts for stored bytes of compressed empty NSO segments", async () => {
   ).toMatchObject({ file_size: 1, hash_status: "match" });
 });
 
+it("reports ZBIC-compressed NSO segments as unavailable", async () => {
+  const path = await writeCarrier("zbic.nso", buildNso({ extraFlags: 0x80 }));
+  const reader = new SwitchExecutableArtifactReader(path, "nso");
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "text.bin",
+      "rodata.bin",
+      "data.bin",
+    ]);
+    expect(entries[0]?.limitations.join(" ")).toContain(
+      "text segment uses ZBIC compression, which is unsupported; its decoded bytes and hash are unavailable.",
+    );
+    expect(entries[2]?.limitations.join(" ")).toContain(
+      "data segment uses ZBIC compression, which is unsupported; its decoded bytes and hash are unavailable.",
+    );
+    expect(coverage.at(-1)).toMatchObject({ status: "unknown" });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("serves compressed NSO segments as their decompressed bytes", async () => {
   const path = await writeCarrier("main.nso", buildNso());
   const reader = new SwitchExecutableArtifactReader(path, "nso");
