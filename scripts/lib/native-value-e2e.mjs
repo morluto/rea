@@ -12,6 +12,7 @@ import { AnalysisCleanupLease } from "../../dist/resources/AnalysisCleanupLease.
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
+import { readEvidence } from "../../dist/domain/evidenceValidation.js";
 import { analysisProfileSchema } from "../../dist/domain/analysisProfile.js";
 import { nativeValueTraceSchema } from "../../dist/domain/native/nativeValueTrace.js";
 import {
@@ -259,7 +260,9 @@ async function verifyNativeValueAdapters(
     ],
     { env, timeout: 240000, maxBuffer: 72 * 1024 * 1024 },
   );
-  const evidence = parseEvidence(JSON.parse(stdout));
+  const delivered = readEvidence(JSON.parse(stdout));
+  if (!delivered.ok) throw delivered.error;
+  const evidence = delivered.value;
   assert.equal(evidence.operation, "trace_native_values");
   assert.equal(evidence.provider.id, "rea-workflow");
   const workflowProfile = analysisProfileSchema.parse(
