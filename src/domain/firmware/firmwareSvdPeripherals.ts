@@ -194,26 +194,23 @@ const buildSvdIntervalIndex = (
   return built;
 };
 
-interface SvdPeripheralArray {
+interface SvdDimArray {
   readonly count: number;
   readonly increment: bigint;
   readonly names: SvdDimNames;
 }
 
-const readSvdPeripheralArray = (
-  pEl: Element,
-  pName: string,
-): SvdPeripheralArray | null => {
-  const dimText = xmlFirstChildTrimmedText(pEl, "dim");
+const readSvdDimArray = (el: Element, rawName: string): SvdDimArray | null => {
+  const dimText = xmlFirstChildTrimmedText(el, "dim");
   if (dimText === null) {
     return {
       count: 1,
       increment: 0n,
-      names: { lengthAt: () => pName.length, nameAt: () => pName },
+      names: { lengthAt: () => rawName.length, nameAt: () => rawName },
     };
   }
   const dim = parseBigUint(dimText, 0xffff_ffffn);
-  const incText = xmlFirstChildTrimmedText(pEl, "dimIncrement");
+  const incText = xmlFirstChildTrimmedText(el, "dimIncrement");
   const increment = incText === null ? null : parseBigUint(incText);
   if (dim === null || dim === 0n) return null;
   if (dim > 1n && (increment === null || increment === 0n)) return null;
@@ -221,9 +218,9 @@ const readSvdPeripheralArray = (
     count: Number(dim),
     increment: increment ?? 0n,
     names: svdDimNames(
-      pName,
+      rawName,
       Number(dim),
-      xmlFirstChildTrimmedText(pEl, "dimIndex"),
+      xmlFirstChildTrimmedText(el, "dimIndex"),
     ),
   };
 };
@@ -263,7 +260,7 @@ export const parseSvdPeripheralMap = (
   const addInstances = (
     pName: string,
     base: bigint,
-    array: SvdPeripheralArray,
+    array: SvdDimArray,
     template: Omit<RawPeripheral, "name" | "baseAddress">,
   ): SvdPeripheralParseError | null => {
     for (let idx = 0; idx < array.count; idx += 1) {
@@ -309,7 +306,7 @@ export const parseSvdPeripheralMap = (
       }
       continue;
     }
-    const array = readSvdPeripheralArray(pEl, pName);
+    const array = readSvdDimArray(pEl, pName);
     if (array === null) {
       if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
         skipped.push(
@@ -374,14 +371,31 @@ export const parseSvdPeripheralMap = (
           }
           continue;
         }
-        const limitErr = chargeExpandedChars(pName.length + rName.length + 1);
-        if (limitErr !== null) return err(limitErr);
-        if (rOff + byteWidth > ownMaxRegEnd) ownMaxRegEnd = rOff + byteWidth;
-        const prior = ownRegisters.get(rOff);
-        if (prior !== undefined && prior.name !== rName) {
-          ownRegisters.set(rOff, { name: null, sizeBits });
-        } else if (prior === undefined) {
-          ownRegisters.set(rOff, { name: rName, sizeBits });
+        const registerArray = readSvdDimArray(rEl, rName);
+        if (registerArray === null) {
+          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
+            skipped.push(
+              `Skipped CMSIS-SVD <register> array ${rName} in ${pName} without a valid positive <dim> and <dimIncrement>.`,
+            );
+          }
+          continue;
+        }
+        for (let idx = 0; idx < registerArray.count; idx += 1) {
+          const offset = rOff + BigInt(idx) * registerArray.increment;
+          const registerEnd = offset + byteWidth;
+          if (registerEnd > MAX_ADDR_SPACE_END) break;
+          const limitErr = chargeExpandedChars(
+            pName.length + registerArray.names.lengthAt(idx) + 1,
+          );
+          if (limitErr !== null) return err(limitErr);
+          if (registerEnd > ownMaxRegEnd) ownMaxRegEnd = registerEnd;
+          const name = registerArray.names.nameAt(idx);
+          const prior = ownRegisters.get(offset);
+          if (prior !== undefined && prior.name !== name) {
+            ownRegisters.set(offset, { name: null, sizeBits });
+          } else if (prior === undefined) {
+            ownRegisters.set(offset, { name, sizeBits });
+          }
         }
       }
     }
