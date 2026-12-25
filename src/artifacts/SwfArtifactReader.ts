@@ -22,7 +22,9 @@ const movieRegions = (movie: SwfMovie) => {
     {
       metadata,
       bytes,
-    }: SwfMovie["scripts" | "binaryData" | "sounds" | "shapes"][number],
+    }:
+      | SwfMovie["scripts" | "binaryData" | "sounds" | "shapes"][number]
+      | SwfMovie["soundStreams"][number]["blocks"][number],
     derived = false,
   ) => ({
     path,
@@ -44,6 +46,14 @@ const movieRegions = (movie: SwfMovie) => {
       region(
         `scripts/${String(index + 1)}.${entry.metadata.tag_code === 72 || entry.metadata.tag_code === 82 ? "abc" : "avm1"}`,
         entry,
+      ),
+    ),
+    ...movie.soundStreams.flatMap((stream, index) =>
+      stream.blocks.map((entry) =>
+        region(
+          `audio/streams/${String(index + 1)}/${String(entry.metadata.frame)}.bin`,
+          entry,
+        ),
       ),
     ),
     ...movie.sounds.map((entry) =>

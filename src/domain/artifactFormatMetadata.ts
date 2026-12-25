@@ -129,6 +129,7 @@ import {
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
   swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -210,6 +211,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
   swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -577,6 +579,19 @@ const declarationsByKind: {
     unreadable: ({ character_id }) =>
       character_id === null ? ["character_id"] : [],
   },
+  "swf-sound-block": declaredFields(
+    "header_code",
+    "sprite_id",
+    "frame",
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "samples_per_block",
+    "latency_seek",
+    "sample_count",
+    "seek_samples",
+  ),
   "swf-sound": declaredFields(
     "sound_format",
     "rate_code",

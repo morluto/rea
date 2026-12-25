@@ -2620,6 +2620,7 @@ UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elem
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`), SWF shapes (`swf-shape`),
+SWF audio blocks (`swf-sound-block`),
 Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes

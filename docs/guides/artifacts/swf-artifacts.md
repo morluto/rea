@@ -1,9 +1,9 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
-its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
-(LZMA, SWF 13 and later).
+list vector shapes, event sounds, audio streams, binary data and ActionScript
+blocks from the movie and its sprites. The reader inventories FWS (stored),
+CWS (zlib) and ZWS (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
 `.swf` extension cannot identify a movie from a single byte.
@@ -937,6 +937,24 @@ Artifact comparison checks these fields and `seek_samples` at matching
 logical paths. A codec may ignore some of these fields. REA does not
 validate individual MP3 frames or apply playback effects. Only stored
 media in an uncompressed FWS movie gets a physical `source_location`.
+
+### Extract streaming audio
+
+For each block, artifact comparison checks the header code, sprite ID,
+frame, format, rate code, sample size, channels, samples per block,
+latency, sample count and seek count. Offsets can differ.
+
+Select `audio/streams/1/3.bin` to extract the first stream's block for
+frame 3. The first number counts `SoundStreamHead` and `SoundStreamHead2`
+tags in definition order across all timelines, starting at 1. A sprite has
+its own stream and frame count. Check `sprite_id` for the sprite's
+character ID. A null value identifies the main timeline.
+
+Each entry contains the [stored codec data](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=185)
+from one `SoundStreamBlock`. MP3 entries exclude the four bytes for
+`sample_count` and signed `seek_samples`. Read those fields in the block's
+`format_metadata`. The stream header declares an average `samples_per_block`
+and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 ### Extract binary data
 

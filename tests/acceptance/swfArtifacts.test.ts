@@ -593,6 +593,84 @@ cliTest(
 );
 
 cliTest(
+  "extracts stored stream blocks on the movie and sprite timelines",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-blocks-");
+    const frames = Buffer.of(0xff, 0xfb, 0x50, 0x64);
+    const tags = [
+      tag(45, Buffer.of(0xe, 0x2e, 0x80, 4, 0xfb, 0xff)),
+      tag(19, Buffer.concat([Buffer.of(0x80, 4, 0xfb, 0xff), frames])),
+      tag(
+        39,
+        Buffer.concat([
+          Buffer.of(7, 0, 2, 0),
+          tag(18, Buffer.of(0xe, 0x1e, 8, 0)),
+          tag(1),
+          tag(19, Buffer.of(0x40, 0x80)),
+          tag(1),
+          tag(0),
+        ]),
+      ),
+      tag(1),
+    ];
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    for (const signature of ["FWS", "CWS", "ZWS"]) {
+      const path = join(root, signature + ".swf");
+      await writeFile(path, movie(tags, signature));
+      const inspection = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(inspection.exitCode, inspection.stdout + inspection.stderr).toBe(
+        0,
+      );
+      const inventory = readInventory(inspection.json);
+      const first = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/streams/1/1.bin",
+      );
+      const second = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/streams/2/2.bin",
+      );
+      expect(first).toMatchObject({
+        source_location: signature === "FWS" ? { offset: 30, length: 4 } : null,
+        format_metadata: {
+          kind: "swf-sound-block",
+          sprite_id: null,
+          frame: 1,
+          seek_samples: -5,
+          sample_count: 1152,
+        },
+      });
+      expect(second).toMatchObject({
+        format_metadata: {
+          sprite_id: 7,
+          frame: 2,
+          sound_format: 1,
+          seek_samples: null,
+        },
+      });
+      if (!first || !second) throw new Error("Missing stream blocks");
+      expect((await call("open_binary", { path })).isError).not.toBe(true);
+      expect(
+        readInventory((await call("inspect_artifact", {})).structuredContent),
+      ).toEqual(inventory);
+      const output = join(root, signature);
+      const result = await call("extract_artifact", {
+        output_root: output,
+        occurrence_ids: [first.occurrence_id, second.occurrence_id],
+      });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      expect(
+        (await readFile(join(output, first.logical_path))).equals(frames),
+      ).toBe(true);
+      expect([...(await readFile(join(output, second.logical_path)))]).toEqual([
+        64, 128,
+      ]);
+    }
+  },
+);
+
+cliTest(
   "extracts payloads from a movie with bytes appended after it",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-appended-");

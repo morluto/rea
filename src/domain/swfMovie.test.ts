@@ -174,6 +174,107 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   },
 ];
 
+const mp3StreamHead = swfTag(18, Buffer.of(0x0e, 0x2f, 0x80, 4, 0xfe, 0xff));
+const streamBlock = swfTag(19, Buffer.of(0x40, 2, 3, 0, 0xff, 0xfb));
+const spriteStream = (...tags: Buffer[]) =>
+  swfTag(39, Buffer.concat([Buffer.of(11, 0, 2, 0), ...tags, swfTag(END)]));
+
+it("keeps the parent stream across sprite definitions and starts a new stream at the next header", () => {
+  const result = decode(
+    swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      spriteStream(
+        swfTag(45, Buffer.of(0x0f, 0x6a, 2, 0)),
+        swfTag(SHOW_FRAME),
+        swfTag(19, Buffer.of(9, 8, 7)),
+      ),
+      swfTag(19, Buffer.of(0, 0, 0xff, 0xff)),
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(0x0f, 0x30, 1, 0)),
+      swfTag(19, Buffer.of(128)),
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const streams = result.value.soundStreams;
+  expect(streams.map((s) => s.blocks.length)).toEqual([2, 1, 1]);
+  const first = streams[0]!.blocks[0]!;
+  expect(first.metadata).toMatchObject({
+    kind: "swf-sound-block",
+    normalized_header_offset: 16,
+    normalized_tag_offset: 24,
+    normalized_payload_offset: 30,
+    header_code: 18,
+    sprite_id: null,
+    frame: 1,
+    sound_format: 2,
+    channels: 2,
+    rate_code: 3,
+    sample_bits: 16,
+    samples_per_block: 1152,
+    latency_seek: -2,
+    sample_count: 576,
+    seek_samples: 3,
+  });
+  expect([...first.bytes]).toEqual([255, 251]);
+  expect(streams[0]!.blocks[1]).toMatchObject({
+    metadata: { sprite_id: null, frame: 2, sample_count: 0, seek_samples: -1 },
+  });
+  expect(streams[0]!.blocks[1]!.bytes.length).toBe(0);
+  const nested = streams[1]!.blocks[0]!;
+  expect(nested.metadata).toMatchObject({
+    header_code: 45,
+    sprite_id: 11,
+    frame: 2,
+    sound_format: 6,
+    channels: 1,
+    rate_code: 2,
+    sample_count: null,
+    seek_samples: null,
+    latency_seek: null,
+  });
+  expect([...nested.bytes]).toEqual([9, 8, 7]);
+  expect(streams[2]!.blocks[0]!.metadata).toMatchObject({
+    frame: 3,
+    sprite_id: null,
+    sound_format: 3,
+  });
+  const declared = formatMetadataDeclaration(first.metadata);
+  expect(declared).toEqual(
+    formatMetadataDeclaration({
+      ...first.metadata,
+      normalized_header_offset: 60,
+      normalized_tag_offset: 68,
+      normalized_payload_offset: 74,
+    }),
+  );
+  expect(declared).not.toEqual(
+    formatMetadataDeclaration({ ...first.metadata, latency_seek: 3 }),
+  );
+});
+
+it.each([
+  ["missing stream sample count", [swfTag(45, Buffer.of(0x0a, 0x3a, 8))]],
+  ["missing MP3 header latency", [swfTag(18, Buffer.of(0x0f, 0x2f, 1, 0, 0))]],
+  ["missing MP3 seek byte", [mp3StreamHead, swfTag(19, Buffer.of(0, 0, 0))]],
+  ["duplicate block in one frame", [mp3StreamHead, streamBlock, streamBlock]],
+  ["orphan block", [streamBlock]],
+  [
+    "sprite borrowing the parent header",
+    [mp3StreamHead, spriteStream(streamBlock)],
+  ],
+  [
+    "parent borrowing a sprite header",
+    [spriteStream(mp3StreamHead), streamBlock],
+  ],
+] as const)("rejects %s", (_, tags) => {
+  expect(outcome(decode(swfMovie(tags)))).toEqual({
+    ok: false,
+    error: malformed,
+  });
+});
+
 const TAG_REFUSALS: readonly RefusalCase[] = [
   {
     name: "a DefineSound without a complete sample count",

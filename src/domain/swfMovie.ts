@@ -25,6 +25,7 @@ import {
   type SwfShapeRecord,
 } from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
+import { SwfSoundStream } from "./swfSoundStream.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
@@ -42,6 +43,9 @@ const BINARY_DATA_HEADER_BYTES = 6;
 const END = 0;
 const SHOW_FRAME = 1;
 const DEFINE_SOUND = 14;
+const SOUND_STREAM_HEAD = 18;
+const SOUND_STREAM_BLOCK = 19;
+const SOUND_STREAM_HEAD_2 = 45;
 const DEFINE_SPRITE = 39;
 const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
@@ -63,6 +67,7 @@ export interface SwfMovie {
   readonly scripts: readonly SwfScript[];
   readonly sounds: readonly SwfSound[];
   readonly shapes: readonly SwfShape[];
+  readonly soundStreams: readonly SwfSoundStream[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
 }
 
@@ -187,6 +192,7 @@ class SwfTags {
   readonly scripts: SwfScript[] = [];
   readonly sounds = new Map<number, SwfSound>();
   readonly shapes: SwfShapeRecord[] = [];
+  readonly soundStreams: SwfSoundStream[] = [];
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -460,6 +466,8 @@ const readTags = (
         ? shortBody(message, body, required)
         : malformed("SWF control tag crosses its DefineSprite boundary.");
     let frame = 1;
+    let stream: SwfSoundStream | undefined;
+    let blockFrame = 0;
     while (offset < stop) {
       if (!tagBudget.tryCharge(1))
         return limit(
@@ -490,7 +498,34 @@ const readTags = (
         return length === 0 && end === stop
           ? ok(undefined)
           : malformed("SWF End must be empty and finish its tag stream.");
-      if (code === DEFINE_SPRITE) {
+      if (code === SOUND_STREAM_HEAD || code === SOUND_STREAM_HEAD_2) {
+        stream = SwfSoundStream.read(
+          code,
+          body.subarray(offset, end),
+          HEADER_BYTES + tagOffset,
+          spriteId,
+        );
+        if (!stream)
+          return malformed("SWF sound stream header has an invalid length.");
+        tags.soundStreams.push(stream);
+      } else if (code === SOUND_STREAM_BLOCK) {
+        if (!stream || blockFrame === frame)
+          return malformed(
+            "SWF sound block requires a header and its own frame.",
+          );
+        if (
+          !stream.addBlock(
+            frame,
+            HEADER_BYTES + tagOffset,
+            HEADER_BYTES + offset,
+            body.subarray(offset, end),
+          )
+        )
+          return malformed(
+            "SWF MP3 stream block lacks its sample or seek count.",
+          );
+        blockFrame = frame;
+      } else if (code === DEFINE_SPRITE) {
         if (spriteId !== null)
           return malformed(
             "SWF DefineSprite cannot contain another definition.",
@@ -654,6 +689,7 @@ const readMovie = (
     },
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
+    soundStreams: tags.value.soundStreams,
     sounds: Array.from(tags.value.sounds.values(), (sound) =>
       exportSwfSound(sound, media),
     ),
