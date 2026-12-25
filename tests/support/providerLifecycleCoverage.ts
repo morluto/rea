@@ -630,7 +630,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
-          "retries a failed lease release after document, process, and runtime cleanup are confirmed",
+          "keeps only the lease after the process stops when startup cleanup first fails at the %s",
         ),
       ),
     },

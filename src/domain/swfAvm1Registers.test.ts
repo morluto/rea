@@ -224,7 +224,7 @@ it("repeats a register write on every evaluation of a loop test", () => {
   ).toEqual({
     status: "inferred",
     source:
-      "var f = function(x) {\n  play();\n  while (true) {\n    x = (+(x) + 1);\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
+      "var f = function(x) {\n  play();\n  while (true) {\n    x++;\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
   });
 });
 it("keeps chained stores in order inside an empty loop", () => {
@@ -247,7 +247,7 @@ it("keeps chained stores in order inside an empty loop", () => {
   ];
   expect(infer(fn(2, 0, [[1, "x"]], body))).toMatchObject({
     source:
-      "var f = function(x) {\n  while (true) {\n    x = (+(x) + 1);\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
+      "var f = function(x) {\n  while (true) {\n    x++;\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
   });
 });
 it("leaves a discarded store before the loop outside its test", () => {
@@ -263,7 +263,7 @@ it("leaves a discarded store before the loop outside its test", () => {
     ),
   ).toMatchObject({
     source:
-      "var f = function(x) {\n  x = (+(x) + 1);\n  while ((x < 5)) {\n    stop();\n  }\n};",
+      "var f = function(x) {\n  x++;\n  while ((x < 5)) {\n    stop();\n  }\n};",
   });
 });
 

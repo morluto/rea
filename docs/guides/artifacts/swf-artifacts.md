@@ -284,6 +284,11 @@ the start of a statement with an empty stack. For example,
 The body must be a straight sequence of statements without a constant
 pool change or register store.
 
+MTASC can place a register update before the loop test and skip it on
+entry. REA prints the step in a `for` header when the back edge returns
+to that exact update. The initializer stays before the loop. A step that
+writes back to the same register can appear as `register2++` or `register2--`.
+
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
@@ -668,6 +673,11 @@ after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
+For sparse case values, Haxe can emit a chain of comparisons instead
+of a switch table. A matching arm can leave the loop or continue to
+its test. If a second jump follows that exit, it must reach the same
+join as the preceding arm.
+
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
 mismatch, the listing joins the tests with `||` in their original order.
@@ -879,6 +889,10 @@ returns `limited`.
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
+A guard or nested case that jumps directly to the test can use `continue`
+to skip the statements between the switch and the test. A final case can
+do this when an earlier case identifies the next instruction as the switch
+exit. The listing resumes the enclosing case there.
 A case can have a loop of its own. The loop body and test must both fit
 before the next case or shared exit, and the test must branch back to
 the loop's label.
@@ -922,7 +936,12 @@ Its `character_id` identifies the symbol inside the movie.
 The SVG represents the shape in its local coordinate system. The view box
 uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
 and its size uses 20 twips per logical pixel. Straight and quadratic edges,
-solid fills, alpha, winding rules and simple round strokes are supported.
+solid fills, alpha and winding rules are supported. `DefineShape4` strokes
+can use round, flat or square caps, round, bevel or miter joins, and
+solid or gradient paint. Matching endpoints can stay open. A stroke
+with scaling disabled on both axes uses a fixed width in pixels.
+Different caps at opposite ends, pixel hinting and scaling on just one
+axis require the raw shape.
 For linear and radial gradients, REA maps the
 [gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
 through the shape's matrix. `DefineShape4` can also specify a focal point,
