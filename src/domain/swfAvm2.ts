@@ -13,7 +13,7 @@ import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
 import { conversions, stackUpdates } from "./swfAvm2Conversions.js";
-import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
+import { Avm2Locals, storesLocal, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
@@ -430,12 +430,19 @@ export const inferAvm2 = (
             const object = input.uint();
             const index = input.uint();
             const next = body[input.offset];
+            const consumer =
+              next !== undefined && conversions.get(next) === "Boolean"
+                ? body[input.offset + 1]
+                : next;
             if (
               !object ||
               !index ||
               object === index ||
               source.stack.length ||
-              (next !== 0x11 && next !== 0x12 && next !== 0x48)
+              (consumer !== 0x11 &&
+                consumer !== 0x12 &&
+                consumer !== 0x48 &&
+                !storesLocal(consumer))
             )
               return fail("unsupported");
             locals.checkCatchWrite(object);

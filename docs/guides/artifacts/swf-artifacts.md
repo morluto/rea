@@ -488,7 +488,10 @@ to `f` happens before the conversion of `a`.
 
 For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
 `AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
-The listing keeps this operation in a branch condition or a direct return.
+The listing shows this operation in a branch condition, a return or a
+local assignment. A Boolean conversion stays visible. For example,
+`var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
+before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
 reads its value.
 
