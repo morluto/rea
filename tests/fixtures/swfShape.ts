@@ -192,3 +192,80 @@ export const layeredShape = (
     ]),
   );
 };
+
+export const morphShape = (
+  code: 46 | 84,
+  {
+    id = 72,
+    offsetDelta = 0,
+    fewerEdges = false,
+    moveFlag = 1,
+    fillType = 0,
+    flags = 1,
+    startFill = 1,
+    extra = false,
+    stroke = true,
+  } = {},
+) => {
+  const move = (x: number, y: number) =>
+    bits(10, 5) + bits(x, 10) + bits(y, 10);
+  const start =
+    bits(stroke ? 13 : 5, 6) +
+    move(40, 40) +
+    bits(startFill, 2) +
+    (stroke ? "1" : "") +
+    line(false, 800) +
+    line(true, 400) +
+    line(false, -800) +
+    line(true, -400) +
+    "000000";
+  const end =
+    bits(moveFlag, 6) +
+    move(160, 80) +
+    "10" +
+    bits(9, 4) +
+    [300, -60, 300, 60].map((n) => bits(n, 11)).join("") +
+    line(true, 480) +
+    line(false, -600) +
+    (fewerEdges ? "" : line(true, -480)) +
+    "000000";
+  const content = Buffer.concat([
+    Buffer.of(1, fillType, 20, 100, 180, 255, 200, 50, 60, 128),
+    stroke
+      ? Buffer.from([
+          1,
+          40,
+          0,
+          60,
+          0,
+          ...(code === 84 ? [0, 0] : []),
+          0,
+          0,
+          0,
+          255,
+          80,
+          0,
+          10,
+          255,
+        ])
+      : Buffer.of(0),
+    Buffer.of(stroke ? 0x21 : 0x20),
+    pack(start),
+  ]);
+  const offset = Buffer.alloc(4);
+  offset.writeUInt32LE(content.length + offsetDelta);
+  return swfTag(
+    code,
+    Buffer.concat([
+      Buffer.of(id, 0),
+      rect(0, 0),
+      rect(-20, 0),
+      ...(code === 84 ? [rect(0, 0), rect(0, 0), Buffer.of(flags)] : []),
+      offset,
+      content,
+      Buffer.of(0),
+      pack(end),
+      ...(extra ? [Buffer.of(0)] : []),
+    ]),
+  );
+};

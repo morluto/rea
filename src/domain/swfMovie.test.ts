@@ -9,6 +9,7 @@ import {
   swfShape,
   gradientShape,
   layeredShape,
+  morphShape,
 } from "../../tests/fixtures/swfShape.js";
 
 import {
@@ -2499,4 +2500,74 @@ describe("SWF sprite timelines", () => {
       },
     });
   });
+});
+
+it.each([46, 84] as const)(
+  "pairs the edges and shares style changes for morph tag %i",
+  (code) => {
+    const parsed = decode(swfMovie([morphShape(code)]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const pair = parsed.value.morphs[0]!;
+    expect(pair.map((s) => s.metadata.morph_endpoint)).toEqual([
+      "start",
+      "end",
+    ]);
+    for (const shape of pair) {
+      expect(shape.metadata).toMatchObject({
+        kind: "swf-shape",
+        character_id: 72,
+        tag_code: code,
+        conversion: "svg",
+        normalized_tag_offset: TAGS_OFFSET,
+        normalized_payload_offset: TAGS_OFFSET + 6,
+      });
+    }
+    const start = pair[0]!.bytes.toString(),
+      end = pair[1]!.bytes.toString();
+    expect(start).toContain('viewBox="0 0 1000 600"');
+    expect(end).toContain('viewBox="0 -20 1000 620"');
+    expect(start).toContain('fill="#1464b4"');
+    expect(start).toContain('stroke="#000000" stroke-width="40"');
+    expect(start).toContain("M40 40L840 40L840 440L40 440L40 40Z");
+    expect(end).toContain('fill="#c8323c" fill-opacity="0.5019607843137255"');
+    expect(end).toContain('stroke="#50000a" stroke-width="60"');
+    expect(end).toContain("M160 80Q460 20 760 80L760 560L160 560L160 80Z");
+  },
+);
+
+it.each([
+  [{ offsetDelta: -1 }, "malformed"],
+  [{ offsetDelta: 1 }, "malformed"],
+  [{ offsetDelta: 500 }, "malformed"],
+  [{ fewerEdges: true }, "malformed"],
+  [{ moveFlag: 5 }, "malformed"],
+  [{ startFill: 2 }, "malformed"],
+  [{ flags: 4 }, "malformed"],
+  [{ extra: true }, "malformed"],
+  [{ fillType: 0x40 }, "unsupported"],
+] as const)("retains the whole morph payload for %j", (options, reason) => {
+  const tag = morphShape(84, options);
+  const parsed = decode(swfMovie([tag]));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const entries = parsed.value.morphs[0]!;
+  expect(entries).toHaveLength(1);
+  expect(entries[0]!.metadata.conversion).toBe(reason);
+  expect(entries[0]!.metadata.morph_endpoint).toBeUndefined();
+  expect(entries[0]!.bytes.equals(tag.subarray(6))).toBe(true);
+});
+
+it("refunds the first SVG if the second endpoint exceeds the media allowance", () => {
+  const movie = swfMovie([
+    morphShape(84),
+    morphShape(46, { id: 73, stroke: false }),
+  ]);
+  const ref = decode(movie);
+  if (!ref.ok) throw new Error(ref.error.message);
+  const allowance =
+    ref.value.morphs[0]!.reduce((n, s) => n + s.bytes.length, 0) - 1;
+  const parsed = decode(movie, movie.length, allowance);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(
+    parsed.value.morphs.map((pair) => pair.map((s) => s.metadata.conversion)),
+  ).toEqual([["limited"], ["svg", "svg"]]);
 });
