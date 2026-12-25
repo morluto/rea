@@ -366,6 +366,7 @@ const COMPONENT_KEY = [
 ];
 const RESOURCE_KEY = 7;
 const TARGET_ASSEMBLY = 8;
+const DATA_TYPE = 9;
 const targetAssemblyInfo = baml.attributeInfo(
   TARGET_ASSEMBLY,
   knownType("System.Windows.ComponentResourceKey"),
@@ -405,6 +406,15 @@ const RESOURCE_KEY_FORMS = [
     ],
     key: "{ComponentResourceKey local:Theme, Accent}",
   },
+];
+const templateKey = (typeName: string) => [
+  baml.elementStart(knownType("System.Windows.DataTemplateKey")),
+  baml.complexStart(DATA_TYPE),
+  baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+  ...inConstructor(baml.text(typeName)),
+  baml.elementEnd(),
+  baml.complexEnd(),
+  baml.elementEnd(),
 ];
 const RESOURCE_KINDS = ["StaticResource", "DynamicResource"] as const;
 
@@ -570,6 +580,59 @@ it("counts nested key arguments against max_text_bytes", () => {
   });
 });
 
+it("keeps the data types of two template keys apart", () => {
+  const extension = knownType("System.Windows.StaticResourceExtension");
+  const names = ["local:First", "local:Second"];
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      baml.attributeInfo(
+        DATA_TYPE,
+        knownType("System.Windows.DataTemplateKey"),
+        0,
+        "DataType",
+      ),
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      ...names.flatMap((name) => [
+        baml.elementStart(extension),
+        baml.complexStart(RESOURCE_KEY),
+        ...templateKey(name),
+        baml.complexEnd(),
+        baml.elementEnd(),
+      ]),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references.map(({ key }) => key)).toEqual(
+    names.map((name) => `{DataTemplateKey DataType={x:Type ${name}}}`),
+  );
+});
+
+it("shows a stored static resource that has no readable key", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.staticResourceStart(
+          knownType("System.Windows.StaticResourceExtension"),
+        ),
+        baml.staticResourceEnd(),
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.staticResourceId(0),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements.at(-1)?.content).toEqual([
+    "{StaticResource {StaticResource}}",
+  ]);
+});
+
 it("counts nested key property elements against max_text_bytes", () => {
   const depth = 200;
   const start = [
@@ -581,10 +644,11 @@ it("counts nested key property elements against max_text_bytes", () => {
     Array.from({ length: depth }, () => records).flat();
   const document = bamlDocument(
     targetAssemblyInfo,
-    ...repeat(start),
-    ...repeat(end),
+    baml.elementStart(knownType("System.Windows.DynamicResourceExtension")),
+    ...inConstructor(...repeat(start), ...repeat(end)),
+    baml.elementEnd(),
   );
-  expect(decode(document).elements).toHaveLength(depth);
+  expect(decode(document).elements).toHaveLength(depth + 1);
   expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
     kind: "limit",
   });

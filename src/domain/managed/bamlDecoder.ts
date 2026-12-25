@@ -103,7 +103,6 @@ const knownTypeId = (fullName: string): number => {
 };
 const KNOWN = {
   binding: knownTypeId("System.Windows.Data.Binding"),
-  componentResourceKey: knownTypeId("System.Windows.ComponentResourceKey"),
   dynamicResource: knownTypeId("System.Windows.DynamicResourceExtension"),
   staticResource: knownTypeId("System.Windows.StaticResourceExtension"),
   templateBinding: knownTypeId("System.Windows.TemplateBindingExtension"),
@@ -206,7 +205,7 @@ type Frame =
   | {
       readonly kind: "element";
       readonly element: BamlElement;
-      readonly statics: readonly string[] | null;
+      readonly inKey: boolean;
       readonly arguments: string[];
       readonly propertyElements: string[];
     }
@@ -223,7 +222,6 @@ interface KeyEntry {
 interface DeferredSection {
   readonly end: number;
   readonly keys: KeyEntry[];
-  readonly parentDepth: number;
   keyDepth: number;
   values: Map<number, KeyEntry> | null;
   current: KeyEntry | null;
@@ -403,12 +401,8 @@ export const decodeBaml = (
     references.push({ element: element.index, property, kind, key });
   };
   const staticResource = (index: number): string => {
-    const section = deferred.at(-1);
-    const statics =
-      section?.parentDepth === elementFrames.length
-        ? section.current?.statics
-        : currentElement()?.statics;
-    const key = statics?.[index];
+    const entry = deferred.findLast(({ current }) => current !== null)?.current;
+    const key = entry?.statics[index];
     if (key === undefined) unresolved.add(`static resource ${String(index)}`);
     return key ?? `#staticResource${String(index)}`;
   };
@@ -466,7 +460,12 @@ export const decodeBaml = (
     const frame: ElementFrame = {
       kind: "element",
       element,
-      statics: value?.statics ?? parent?.statics ?? null,
+      inKey:
+        role !== "element" ||
+        frames.at(-1)?.kind === "constructor" ||
+        (element.property !== null &&
+          (parent?.inKey === true ||
+            RESOURCE_KEY_PROPERTIES.has(element.property))),
       arguments: [],
       propertyElements: [],
     };
@@ -518,11 +517,7 @@ export const decodeBaml = (
       const argument = extensionText(frame);
       charge(argument);
       owner?.arguments.push(argument);
-    } else if (
-      property !== null &&
-      (owner?.element.role === "key" ||
-        owner?.element.type === typeName(-KNOWN.componentResourceKey))
-    ) {
+    } else if (property !== null && owner?.inKey === true) {
       const argument = `${shortName(property)}=${extensionText(frame)}`;
       charge(argument);
       owner.propertyElements.push(argument);
@@ -869,7 +864,6 @@ export const decodeBaml = (
         deferred.push({
           end: sectionEnd,
           keys: [],
-          parentDepth: elementFrames.length,
           keyDepth: 0,
           values: null,
           current: null,
