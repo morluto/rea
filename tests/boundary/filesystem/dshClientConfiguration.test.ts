@@ -1,6 +1,6 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +25,7 @@ import {
 } from "../../../src/application/SupportedClients.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { clientConfigurationFile } from "../../support/clientConfigurationFile.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand({
@@ -164,29 +165,13 @@ const harnessClient = async () => {
   if (client?.markerPath === undefined)
     throw new Error("missing DeepSeek Harness client");
   await mkdir(client.markerPath, { recursive: true });
-  const backup = `${client.configPath}.rea.backup`;
-  const write = (text: string) => writeFile(client.configPath, text);
+  const file = clientConfigurationFile(home, client, command);
   return {
-    home,
-    client,
-    write,
-    writeRows: (rows: readonly unknown[]) => write(stringifyYaml(rows)),
-    read: () => readFile(client.configPath, "utf8"),
-    readBackup: () => readFile(backup, "utf8"),
-    expectNoBackup: () =>
-      expect(access(backup)).rejects.toMatchObject({ code: "ENOENT" }),
-    inspect: () => inspectClientConfiguration(client, {}, command),
-    setup: async (overrides: Readonly<Record<string, string>> = {}) =>
-      (await configureClientConfiguration(client, overrides, command)).status,
-    uninstall: async () =>
-      (await systemUninstallHost(home).removeClient(client)).status,
-    status: async () =>
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
+    ...file,
+    writeRows: (rows: readonly unknown[]) => file.write(stringifyYaml(rows)),
+    setup: async (environment?: Readonly<Record<string, string>>) =>
+      (await file.setup(environment)).status,
+    uninstall: async () => (await file.uninstall()).status,
   };
 };
 
