@@ -1,9 +1,9 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
-its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
-(LZMA, SWF 13 and later).
+list vector shapes, event sounds, audio streams, binary data and ActionScript
+blocks from the movie and its sprites. The reader inventories FWS (stored),
+CWS (zlib) and ZWS (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
 `.swf` extension cannot identify a movie from a single byte.
@@ -283,6 +283,11 @@ the start of a statement with an empty stack. For example,
 `do { i++; } while ((i < 5));` increments the counter before testing it.
 The body must be a straight sequence of statements without a constant
 pool change or register store.
+
+MTASC can place a register update before the loop test and skip it on
+entry. REA prints the step in a `for` header when the back edge returns
+to that exact update. The initializer stays before the loop. A step that
+writes back to the same register can appear as `register2++` or `register2--`.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
@@ -984,6 +989,12 @@ their original sound data in `audio/42.bin`. The same fallback applies
 when generating a WAV would exceed the movie's shared media allowance.
 That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
 remaining after decompressing the movie.
+When the WAV would exceed that allowance, `conversion_limits` on the
+original sound lists each blocking parameter, its effective value and
+the minimum needed for this sound, including earlier conversions and WAV
+padding. Raise the listed values within the supported range and inspect
+again. Unsupported formats and mismatched sample counts keep their raw
+data without a limit warning.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
@@ -991,6 +1002,32 @@ Artifact comparison checks these fields and `seek_samples` at matching
 logical paths. A codec may ignore some of these fields. REA does not
 validate individual MP3 frames or apply playback effects. Only stored
 media in an uncompressed FWS movie gets a physical `source_location`.
+
+### Extract streaming audio
+
+For each block, artifact comparison checks the header code, sprite ID,
+frame, format, rate code, sample size, channels, samples per block,
+latency, sample count and seek count. Offsets can differ.
+
+Select `audio/streams/1/3.bin` to extract the first stream's block for
+frame 3. The first number counts readable
+`SoundStreamHead` and `SoundStreamHead2` tags in definition order across all
+timelines, starting at 1. A sprite has
+its own stream and frame count. Check `sprite_id` for the sprite's
+character ID. A null value identifies the main timeline.
+
+Each entry contains the [stored codec data](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=185)
+from one `SoundStreamBlock`. MP3 entries exclude the four bytes for
+`sample_count` and signed `seek_samples`. Read those fields in the block's
+`format_metadata`. The stream header declares an average `samples_per_block`
+and, for MP3, a signed `latency_seek`. A block may contain zero samples.
+
+If an MP3 block has fewer than four bytes, REA keeps the entire block.
+Missing counts are null and artifact comparison marks those fields as
+unreadable. A damaged header ends the previous stream. REA skips blocks
+without a readable header on their timeline and keeps only the first block
+per frame in each stream. These cases mark coverage as `unknown` and leave
+later entries available when the tag boundaries are intact.
 
 ### Extract binary data
 

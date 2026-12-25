@@ -112,7 +112,7 @@ export const readWxapkgHeader = async (
   const facts = readWxapkgHeaderFacts(prefix);
   if (facts === undefined) return undefined;
   const indexes = resolveWxapkgIndexLayouts(facts, size);
-  if (!indexes.ok) throw wxapkgIndexLayoutFailure(indexes.error);
+  if (!indexes.ok) throw wxapkgIndexLayoutFailure(indexes.error, size);
   return {
     ...facts,
     layout: { status: "available", indexLayouts: indexes.value },
@@ -121,11 +121,23 @@ export const readWxapkgHeader = async (
 
 const wxapkgIndexLayoutFailure = (
   failure: WxapkgIndexLayoutFailure,
+  availableBytes: number,
 ): ArtifactReaderFailure =>
   wxapkgTruncatedFailure(
     failure._tag === "DataRegionExceedsFile"
       ? "declared data region exceeds the file"
       : "declared member table exceeds the file",
+    failure.requiredBytes === undefined
+      ? undefined
+      : {
+          field:
+            failure._tag === "DataRegionExceedsFile"
+              ? "data_region"
+              : "member_table",
+          offset: 0,
+          availableBytes,
+          requiredBytes: failure.requiredBytes,
+        },
   );
 
 export const readWxapkgFileTable = async (
