@@ -680,6 +680,8 @@
 
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
+- Check the payload size of DDS textures that store a Direct3D 9 format number, such as HDR half-float textures, or packed `UYVY` and `YUY2` pixels. A cut-off file used to be reported as consistent. Thanks @Plastic-time.
+
 - Return exit code zero for a successful environment comparison even when a recorded value contains an error object. [#18940](https://github.com/morluto/rea/issues/18940).
 
 - Return a failing status when a CLI command writes partial output and rejects without an error message. [#22334](https://github.com/morluto/rea/pull/22334). Thanks @ShuaixinHuang.

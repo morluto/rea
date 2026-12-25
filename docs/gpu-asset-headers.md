@@ -28,10 +28,14 @@ Detection reads the bytes, so the file name does not matter:
   their legacy FourCCs `RGBG` and `GRGB`), `expected_payload_bytes` is derived
   from the dimensions, mips, cube faces, array layers and volume depth. Each
   packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
-  four-byte pair for the RGB formats. The size stays null for formats without
+  four-byte pair for packed pairs. The size stays null for formats without
   a derived layout, including planar video, and for rows with a declared
   padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
-  4×4 block, respectively.
+  4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT
+  number in the FourCC field instead of four letters, so an HDR texture in
+  `D3DFMT_A16B16G16R16F` has the FourCC value 113, and `four_cc` reports it as
+  `q` followed by three NUL characters. The size is derived for the numbers 36,
+  110 to 117, and for the packed YUV FourCCs `UYVY` and `YUY2`.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or

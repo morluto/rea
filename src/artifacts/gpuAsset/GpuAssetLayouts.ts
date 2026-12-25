@@ -81,6 +81,9 @@ const storageUnits = (
   return formats.map((format) => [format, unit] as const);
 };
 
+const d3dFormatFourCcs = (...formats: readonly number[]): string[] =>
+  formats.map((format) => String.fromCharCode(format, 0, 0, 0));
+
 const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(70, 72), ...dxgiRange(79, 81)], 4, 4, 8),
   ...storageUnits(["DXT1", "ATI1", "BC4U", "BC4S"], 4, 4, 8),
@@ -103,7 +106,11 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
-  ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
+  ...storageUnits([68, 69, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
+  ...storageUnits(d3dFormatFourCcs(111, 117), 1, 1, 2),
+  ...storageUnits(d3dFormatFourCcs(112, 114), 1, 1, 4),
+  ...storageUnits(d3dFormatFourCcs(36, 110, 113, 115), 1, 1, 8),
+  ...storageUnits(d3dFormatFourCcs(116), 1, 1, 16),
 ]);
 
 const ddsStorageUnit = (
