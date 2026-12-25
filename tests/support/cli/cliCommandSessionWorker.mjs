@@ -109,10 +109,7 @@ try {
 }
 process.exit(0);
 
-async function handle(value) {
-  const request = value;
-  const savedEnv = { ...process.env };
-  const savedCwd = process.cwd();
+async function handle(request) {
   try {
     if (
       request === null ||
@@ -126,15 +123,7 @@ async function handle(value) {
         "CLI session command is missing its arguments, cwd, or environment",
       );
     }
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, request.env);
-    prepareCliProcessEnvironment(
-      process.env,
-      process.platform,
-      packageJson.version,
-    );
-    process.chdir(request.cwd);
-    const result = await runOneShot(request.arguments);
+    const result = await runInRequestContext(request);
     await writeFrame({
       id: request.id,
       pid: process.pid,
@@ -154,9 +143,28 @@ async function handle(value) {
         error instanceof Error ? (error.stack ?? error.message) : String(error),
       fatal: true,
     });
+  }
+}
+
+function replaceEnvironment(environment) {
+  for (const key of Object.keys(process.env)) delete process.env[key];
+  Object.assign(process.env, environment);
+}
+
+async function runInRequestContext(request) {
+  const savedEnv = { ...process.env };
+  const savedCwd = process.cwd();
+  try {
+    replaceEnvironment(request.env);
+    prepareCliProcessEnvironment(
+      process.env,
+      process.platform,
+      packageJson.version,
+    );
+    process.chdir(request.cwd);
+    return await runOneShot(request.arguments);
   } finally {
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, savedEnv);
+    replaceEnvironment(savedEnv);
     process.chdir(savedCwd);
   }
 }

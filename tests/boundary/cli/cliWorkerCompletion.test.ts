@@ -89,18 +89,23 @@ processTest(
       preload,
       `
 import { writeFileSync } from "node:fs";
+const originalCwd = process.cwd();
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = (chunk, ...arguments_) => {
   const frame = Buffer.isBuffer(chunk)
     ? JSON.parse(chunk.subarray(4).toString("utf8"))
     : undefined;
   if (frame?.id !== 1 || frame.fatal === true) return write(chunk, ...arguments_);
+  const restored = {
+    directory: process.cwd() === originalCwd,
+    environment: process.env.REA_WORKER_REQUEST !== "active",
+  };
   const callback = arguments_.find((value) => typeof value === "function");
   const continued = new Promise((resolve) => process.stdin.once("data", resolve));
   return write(chunk, (error) => {
     if (error) callback(error);
     else continued.then(() => {
-      writeFileSync(${JSON.stringify(marker)}, "response completed");
+      writeFileSync(${JSON.stringify(marker)}, JSON.stringify(restored));
       callback();
     });
   });
@@ -125,7 +130,11 @@ process.stdout.write = (chunk, ...arguments_) => {
         id,
         arguments: ["--help"],
         cwd: root,
-        env: { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
+        env: {
+          PATH: process.env.PATH ?? "",
+          REA_LOG_LEVEL: "silent",
+          REA_WORKER_REQUEST: "active",
+        },
       });
     const reader = createCliSessionFrameReader((value: unknown) => {
       const frame = z
@@ -147,7 +156,10 @@ process.stdout.write = (chunk, ...arguments_) => {
     expect(child.exitCode, stderr).toBe(1);
     expect(stderr).toMatch(/JSON/u);
     expect(ids).toEqual([1]);
-    expect(await readFile(marker, "utf8")).toBe("response completed");
+    expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({
+      directory: true,
+      environment: true,
+    });
   },
 );
 
