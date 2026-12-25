@@ -47,8 +47,9 @@ export const decodeHarCapture = (
   const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
-  const { firefoxOmissions } = adaptations;
+  const { firefoxOmissions, negativeTimings } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
+  const negativeTimingEntries = new Set(negativeTimings?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -114,6 +115,11 @@ export const decodeHarCapture = (
         firefoxOmissionEntries.has(ordinal)
           ? [
               `This capture declares ${firefoxOmissions.producer} and leaves out values that HAR requires, in one or more of cache.afterRequest, timings, request.headersSize, response.headersSize or response.content.size. The recorded values are retained; only the validation copy omits the cache entry and fills in the others. A missing value is unknown, and a time of 0 with empty timings is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect or a cached response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
