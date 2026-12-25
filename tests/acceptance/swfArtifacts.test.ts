@@ -368,9 +368,21 @@ cliTest(
       "00030000000100000000ffffffff1104ffffffff",
       "hex",
     );
+    const collection = Buffer.from(
+      "00030000000100000000ffffffff11110300010e0301ffffffff",
+      "hex",
+    );
     await writeFile(
       path,
-      movie([binary(4, valid), binary(5, packet), binary(6, newer)], "CWS"),
+      movie(
+        [
+          binary(4, valid),
+          binary(5, packet),
+          binary(6, newer),
+          binary(7, collection),
+        ],
+        "CWS",
+      ),
     );
     const response = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
@@ -399,6 +411,21 @@ cliTest(
       amf: {
         version: 3,
         messages: [{ values: [{ encoding: 3, kind: "integer", value: -1 }] }],
+      },
+    });
+    expect(inventory.occurrences[4]?.format_metadata).toMatchObject({
+      amf: {
+        version: 3,
+        messages: [
+          {
+            values: [
+              { encoding: 3, kind: "dictionary", value: 1, weak_keys: false },
+              { parent: 0, key: 0, kind: "null" },
+              { parent: 0, key: 1, kind: "vector-uint", fixed: true, value: 1 },
+              { parent: 2, key: 0, kind: "integer", value: 4294967295 },
+            ],
+          },
+        ],
       },
     });
   },
