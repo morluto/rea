@@ -819,6 +819,35 @@ it("compares MetaTrader resource declarations with identical payload bytes", () 
   ).toMatchObject({ status: "unchanged" });
 });
 
+it.each([null, 7])("leaves a missing SWF shape ID unknown against %s", (id) => {
+  const shape = {
+    kind: "swf-shape",
+    tag_code: 32,
+    character_id: null,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(shape, content);
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation({ ...shape, character_id: id }, content),
+    ),
+  ).toMatchObject(unknownAvailabilityChange());
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation({ ...shape, tag_code: 83, character_id: id }, content),
+    ).changes,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ classification: "changed" }),
+    ]),
+  );
+});
+
 it("keeps an unreadable MetaTrader resource name unknown", () => {
   const resource = {
     kind: "mql-program-entry",
@@ -844,6 +873,29 @@ it("keeps an unreadable MetaTrader resource name unknown", () => {
     expect.arrayContaining([
       expect.objectContaining({ classification: "changed" }),
     ]),
+  );
+});
+
+it.each([null, 7])("leaves a missing SWF image ID unknown against %s", (id) => {
+  const image = {
+    kind: "swf-image",
+    tag_code: 21,
+    character_id: null,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+    image_format: null,
+    width: null,
+    height: null,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(image, content);
+  const right = recordObservation({ ...image, character_id: id }, content);
+  expect(compareArtifacts(left, right)).toMatchObject(
+    unknownAvailabilityChange(),
+  );
+  expect(compareArtifacts(right, left)).toMatchObject(
+    unknownAvailabilityChange(),
   );
 });
 

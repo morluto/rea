@@ -69,6 +69,7 @@ import {
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
 import { toolContract } from "../contracts/toolContracts.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   MCP_TRANSPORT_EVIDENCE_LINKS,
@@ -674,6 +675,7 @@ export const bindSessionRecordTools = ({
         "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
+      await dispatchQueuedInterrupts();
       if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
       const imported = session.importEvidenceBundle(loaded.value);

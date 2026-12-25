@@ -428,8 +428,8 @@ const unknownCommandAnswer = (
   );
 };
 
-const completionFailureAnswer = (
-  cli: CliInstance,
+const discoveryFailureAnswer = (
+  command: string,
   global: CliGlobalArguments,
   { started, stdoutIsTerminal }: Invocation,
   failure: { readonly code: string; readonly message: string },
@@ -442,7 +442,7 @@ const completionFailureAnswer = (
   return failureAnswer(
     failure,
     {
-      command: `${cli.name} completions`,
+      command,
       duration: `${Math.round(performance.now() - started)}ms`,
     },
     undefined,
@@ -468,13 +468,14 @@ const discoveryAnswer = (
     return llmsAnswer(cli, global, invocation);
   const completions = integrationIndex(command, cli.name, "completions");
   if (completions >= 0) {
+    const name = `${cli.name} completions`;
     const shell = command[completions + 1];
     if (
       !help &&
       shell !== undefined &&
       !HELP_SHELLS.includes(shell as (typeof HELP_SHELLS)[number])
     )
-      return completionFailureAnswer(cli, global, invocation, {
+      return discoveryFailureAnswer(name, global, invocation, {
         code: "INVALID_SHELL",
         message: redactExplicitText(
           `Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
@@ -482,14 +483,14 @@ const discoveryAnswer = (
         ),
       });
     if (!help && command.length > completions + 2)
-      return completionFailureAnswer(cli, global, invocation, {
+      return discoveryFailureAnswer(name, global, invocation, {
         code: "PARSE_ERROR",
         message:
           "completions expects exactly one shell. Use 'rea completions --help' for usage.",
       });
     return help || shell === undefined
       ? answer(
-          formatCommandHelp(`${cli.name} completions`, {
+          formatCommandHelp(name, {
             description: COMPLETIONS_DESCRIPTION,
             args: z.object({
               shell: z
@@ -525,7 +526,14 @@ const discoveryAnswer = (
   }
   if (flags.has("--version") && !help)
     return answer(PRODUCT_IDENTITY.packageVersion);
-  if (command.length === 0) return answer(rootPage(cli, invocation));
+  if (command.length === 0) {
+    if (flags.has("--schema") && !help)
+      return discoveryFailureAnswer(cli.name, global, invocation, {
+        code: "PARSE_ERROR",
+        message: `--schema requires a command. Use '${cli.name} <command> --schema' or '${cli.name} --llms-full' for all commands.`,
+      });
+    return answer(rootPage(cli, invocation));
+  }
   if (help) {
     const entry = cliCommands(cli).find(({ name }) => name === command[0]);
     if (entry === undefined) return answer(rootPage(cli, invocation));

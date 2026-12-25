@@ -17,7 +17,7 @@ export const registerModelCommands = (
     INSPECT_MODEL_ARTIFACT_CONTRACT,
     {
       description:
-        "Inspect GGUF, safetensors, PyTorch checkpoint or pickle declarations without loading weights or unpickling",
+        "Inspect GGUF, safetensors, safetensors shard indexes, PyTorch checkpoint or pickle declarations without loading weights or unpickling",
       ...pathWithEvidence,
       viewDelivery: {
         invalidJson: "view must be a JSON model page selection",

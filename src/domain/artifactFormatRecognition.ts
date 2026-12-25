@@ -98,7 +98,11 @@ import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js"
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
-import { hasTruncatedTarHeader, recognizeTarPrefix } from "./tarFormat.js";
+import {
+  hasTarMarkerInShortFile,
+  hasTruncatedTarHeader,
+  recognizeTarPrefix,
+} from "./tarFormat.js";
 import {
   endsInsideDdsMagic,
   endsInsideGlbMagic,
@@ -234,7 +238,7 @@ export const recognizeArchiveHeader = ({
   fileSize,
 }: Pick<ArtifactRecognitionInput, "prefix" | "fileSize">) => {
   const tar = recognizeTarPrefix(prefix);
-  if (tar?.state === "recognized")
+  if (tar?.state === "recognized" || hasTruncatedTarHeader(prefix, fileSize))
     return { state: "recognized", format: "tar" } as const;
   if (hasZipSignature(prefix))
     return { state: "recognized", format: "zip" } as const;
@@ -256,10 +260,6 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  ({ prefix, fileSize }) =>
-    hasTruncatedTarHeader(prefix, fileSize)
-      ? { state: "recognized", format: "tar" }
-      : undefined,
   ({ prefix, fileSize }) =>
     hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
       ? { state: "recognized", format: "godot-pck" }
@@ -523,6 +523,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasQualcommMbnHeader(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasTarMarkerInShortFile(prefix, fileSize)
+      ? { state: "recognized", format: "tar" }
       : undefined,
   ({ prefix, fileSize }) =>
     hasAnvilRegionHeader(prefix, fileSize) &&
