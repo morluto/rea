@@ -497,19 +497,6 @@ it("preserves earlier entries when a later member is truncated", async () => {
     arFile(arMember("first.o/", "ok"), arMember("truncated.o/", "x", 30)),
   );
   expect([...result.contents]).toEqual([["first.o", "ok"]]);
-  expect(result.coverage).toMatchObject([
-    {
-      status: "unknown",
-      limitations: [expect.stringContaining("Truncated ar member")],
-    },
-  ]);
-});
-
-it("reports declared and available bytes for a truncated member", async () => {
-  const result = await inspect(
-    arFile(arMember("first.o/", "ok"), arMember("truncated.o/", "x", 30)),
-  );
-  expect([...result.contents]).toEqual([["first.o", "ok"]]);
   expect(result.coverage).toEqual([
     {
       status: "unknown",
