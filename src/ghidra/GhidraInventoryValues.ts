@@ -156,7 +156,10 @@ export const parseGhidraInventoryInput = (
     cause: unknown,
   ): Extract<GhidraInventoryInputAdmission, { readonly ok: false }> => ({
     ok: false,
-    error: analysisInputErrorFromIssues(operation, issues, value, { cause }),
+    error: analysisInputErrorFromIssues(operation, issues, value, {
+      cause,
+      schema: inputSchemas[operation],
+    }),
   });
 
   if (operation === "set_address_name") {

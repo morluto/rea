@@ -40,6 +40,8 @@
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
 - Finish semantic analysis of minified JavaScript with large groups of variables that alias each other, such as the pdf.js OpenJPEG fallback, instead of stopping at the member-mutation limit. [#2498](https://github.com/morluto/rea/issues/2498).
 
+- Honor JavaScript application cancellation while indexing package manifests, before preload discovery starts a source worker. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report Electron windows and other direct Electron calls in Webpack bundles that load chunks on demand, such as Bitwarden desktop, when `electron` is loaded before any chunk can be. [#7253](https://github.com/morluto/rea/issues/7253).
 
 - Keep Electron findings in files that bundle a path setter such as `dot-prop` or `zod`, whose receiver loop previously cast doubt on every `require("electron")`. [#7253](https://github.com/morluto/rea/issues/7253).
@@ -83,6 +85,8 @@
 - Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile, skipping downloads for incompatible optional packages. Edits to [script tests](https://github.com/morluto/rea/pull/23776), other excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers. Thanks @XiaoBinGan.
 
 - Run `nix flake check` to verify the development shell, native npm tools, installed CLI, MCP server, client setup, [Home Manager profile changes](docs/getting-started/installation.md#home-manager) and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
+
+- Suggest the matching argument from the tool’s input fields when a caller mixes up `address` and `procedure` or `pattern` and `query`. Skip the suggestion for nested fields and when the expected argument is already present. [#13302](https://github.com/morluto/rea/issues/13302)
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
@@ -136,7 +140,7 @@
 
 - Read FWS and CWS movies that have extra bytes after the movie instead of refusing the file, and report those bytes as unknown inventory coverage. [#24039](https://github.com/morluto/rea/pull/24039). Thanks @Plastic-time.
 
-- Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can share labels, branch, return or break to a common exit. Follow nested ActionScript 3 switches with their own breaks, including Haxe output with an extra jump after each return. Calls and fallback returns after the switch stay outside its arms.
+- Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can share labels, fall through to the next case, branch, return or break to a common exit. Follow nested ActionScript 3 switches with their own breaks, including Haxe output with an extra jump after each return. Calls and fallback returns after the switch stay outside its arms.
 
 - Keep [ActionScript 3 loop bodies](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) readable when a compiler leaves a jump back to the test after an early return or throw.
 
