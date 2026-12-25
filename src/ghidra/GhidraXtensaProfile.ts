@@ -101,7 +101,7 @@ export const ghidraXtensaProfileParameters = (
 export interface GhidraXtensaLoopReport {
   readonly policy: typeof GHIDRA_XTENSA_LOOPS;
   readonly loops: number;
-  readonly returning: number;
+  readonly repeating: number;
 }
 
 export const ghidraXtensaLoopFailure = (
@@ -120,7 +120,7 @@ export const ghidraXtensaLoopLimitations = (
   report === undefined || report.loops === 0
     ? []
     : [
-        `Xtensa code repeats short stretches with the loop, loopgtz and loopnez instructions. Ghidra 12.2 shows such a stretch once. After analysis, REA connected the end of ${report.returning} of ${report.loops} loops to their start.${report.returning === report.loops ? "" : " A result for a function with one of the others says so."} Pseudocode for a connected loop can test bit 4 of a processor-state value beside the counter. That bit marks exception mode and is 0 in ordinary code.`,
+        `Xtensa code repeats short stretches with the loop, loopgtz and loopnez instructions. Ghidra 12.2 shows such a stretch without the repeat. After analysis, REA connected the end of ${report.repeating} of ${report.loops} loops to their start.${report.repeating === report.loops ? "" : " It leaves out loops that change their own bounds or end in an instruction that would break the connection. A result for a function with one of those says so."} Pseudocode for a connected loop can test bit 4 of a processor-state value beside the counter. That bit marks exception mode and is 0 in ordinary code.`,
       ];
 
 export interface GhidraXtensaCall0Report {

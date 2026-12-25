@@ -218,7 +218,7 @@ const CALL0_REPORT: GhidraXtensaCall0Report = {
 const LOOP_REPORT: GhidraXtensaLoopReport = {
   policy: "loop-back-v1",
   loops: 12,
-  returning: 12,
+  repeating: 12,
 };
 
 const session = (
@@ -455,6 +455,20 @@ describe("Ghidra Xtensa hardware loops", () => {
     },
   );
 
+  it("refuses a profile from before the loop step", async () => {
+    const { profile, client } = await call0Session(target(), undefined);
+    await client.close();
+    const { xtensa_hardware_loops: _, ...parameters } = profile.parameters;
+    expect(_).toBe("loop-back-v1");
+    const stale = ghidra().createClient(target(), { ...profile, parameters });
+    const failed = await stale.execute("health", {});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok)
+      expect(JSON.stringify(projectAnalysisError(failed.error))).toContain(
+        "hardware-loop policy",
+      );
+  });
+
   it("rejects a session that reports no loop step", async () => {
     const { counts, client } = await call0Session(
       target(),
@@ -471,10 +485,10 @@ describe("Ghidra Xtensa hardware loops", () => {
   it("states the loops it left alone, and nothing for code without loops", () => {
     expect(ghidraXtensaLoopLimitations(undefined)).toEqual([]);
     expect(
-      ghidraXtensaLoopLimitations({ ...LOOP_REPORT, loops: 0, returning: 0 }),
+      ghidraXtensaLoopLimitations({ ...LOOP_REPORT, loops: 0, repeating: 0 }),
     ).toEqual([]);
     expect(
-      ghidraXtensaLoopLimitations({ ...LOOP_REPORT, returning: 11 }),
-    ).toEqual([expect.stringMatching(/11 of 12 loops.*one of the others/u)]);
+      ghidraXtensaLoopLimitations({ ...LOOP_REPORT, repeating: 11 }),
+    ).toEqual([expect.stringMatching(/11 of 12 loops.*one of those says so/u)]);
   });
 });

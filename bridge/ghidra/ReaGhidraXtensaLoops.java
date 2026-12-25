@@ -4,10 +4,15 @@ import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.lang.Register;
-import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.FlowOverride;
+import ghidra.program.model.listing.FunctionManager;
 import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.listing.Listing;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.listing.ProgramContext;
+import ghidra.program.model.pcode.PcodeOp;
+import ghidra.program.model.pcode.Varnode;
+import ghidra.program.model.symbol.FlowType;
 import ghidra.program.model.symbol.RefType;
 import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.ReferenceManager;
@@ -15,18 +20,24 @@ import ghidra.program.model.symbol.SourceType;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public final class ReaGhidraXtensaLoops extends GhidraScript {
   static final String REPORT_KEY = "REA Xtensa hardware loops";
   static final String POLICY = "loop-back-v1";
   private static final Set<String> LOOPS = Set.of("loop", "loopgtz", "loopnez");
+  private static final int PADDING_BYTES = 3;
+  private static final Set<String> LOOP_REGISTERS = Set.of("LBEG", "LEND", "LCOUNT");
 
-  private record Loop(Instruction start, Address body, Instruction last) {
-    boolean returns() {
-      return last != null && Arrays.asList(last.getFlows()).contains(body);
+  private record Loop(Address body, Address end, Instruction last) {
+    boolean repeats() {
+      return last != null
+          && Arrays.asList(last.getFlows()).contains(body)
+          && jumpsToLoopStart(last);
     }
   }
 
@@ -38,60 +49,113 @@ public final class ReaGhidraXtensaLoops extends GhidraScript {
     String processor = currentProgram.getLanguage().getProcessor().toString();
     if (!processor.equals("Xtensa"))
       throw new IllegalStateException("Hardware loops require an Xtensa program, not " + processor);
-    List<Loop> loops = loopsIn(currentProgram);
-    Register state = register("PS");
-    Set<Function> owners = new HashSet<>();
-    int returning = 0;
+    List<Loop> loops = new ArrayList<>();
+    Map<Address, Integer> ends = new HashMap<>();
+    for (Instruction instruction : currentProgram.getListing().getInstructions(true)) {
+      monitor.checkCancelled();
+      if (!LOOPS.contains(instruction.getMnemonicString())) continue;
+      Loop loop = loopAt(instruction);
+      loops.add(loop);
+      if (loop.end() != null) ends.merge(loop.end(), 1, Integer::sum);
+    }
+    int repeating = 0;
     for (Loop loop : loops) {
       monitor.checkCancelled();
-      if (!loop.returns() && !close(loop)) continue;
-      returning += 1;
-      Function owner = getFunctionContaining(loop.start().getMinAddress());
-      if (owner != null) owners.add(owner);
-    }
-    for (Function owner : owners) {
-      Address entry = owner.getEntryPoint();
-      currentProgram.getProgramContext().setValue(state, entry, entry, BigInteger.ZERO);
+      if (loop.repeats() || (canRepeat(loop) && ends.get(loop.end()) == 1 && connect(loop)))
+        repeating += 1;
     }
     JsonObject report = new JsonObject();
     report.addProperty("policy", POLICY);
     report.addProperty("loops", loops.size());
-    report.addProperty("returning", returning);
+    report.addProperty("repeating", repeating);
     currentProgram.getOptions(Program.PROGRAM_INFO).setString(REPORT_KEY, report.toString());
-    println("REA Xtensa hardware loops: loops=" + loops.size() + " returning=" + returning);
+    println("REA Xtensa hardware loops: loops=" + loops.size() + " repeating=" + repeating);
   }
 
-  static boolean runsOnceInPseudocode(Instruction instruction) {
-    return LOOPS.contains(instruction.getMnemonicString()) && !loopAt(instruction).returns();
+  static boolean lacksRepeat(Instruction instruction) {
+    return LOOPS.contains(instruction.getMnemonicString()) && !loopAt(instruction).repeats();
   }
 
-  private static Loop loopAt(Instruction instruction) {
-    Address body = instruction.getMaxAddress().next();
-    Address end = instruction.getAddress(1);
-    Instruction last =
-        end == null ? null : instruction.getProgram().getListing().getInstructionBefore(end);
-    boolean isWhole =
-        last != null
-            && body != null
-            && last.getMinAddress().compareTo(body) >= 0
-            && end.equals(last.getMaxAddress().next());
-    return new Loop(instruction, body, isWhole ? last : null);
+  private static Loop loopAt(Instruction loop) {
+    Address body = loop.getMaxAddress().next();
+    Address end = loop.getAddress(1);
+    return new Loop(body, end, body == null || end == null ? null : lastOf(loop, body, end));
   }
 
-  private static List<Loop> loopsIn(Program program) {
-    List<Loop> loops = new ArrayList<>();
-    for (Instruction instruction : program.getListing().getInstructions(true))
-      if (LOOPS.contains(instruction.getMnemonicString())) loops.add(loopAt(instruction));
-    return loops;
+  private static Instruction lastOf(Instruction loop, Address body, Address end) {
+    Listing listing = loop.getProgram().getListing();
+    FunctionManager functions = loop.getProgram().getFunctionManager();
+    Object owner = functions.getFunctionContaining(loop.getMinAddress());
+    Instruction instruction = loop;
+    for (Address at = body; at != null && at.compareTo(end) < 0; ) {
+      instruction = nextIn(listing, instruction, at);
+      if (instruction == null
+          || LOOPS.contains(instruction.getMnemonicString())
+          || usesLoopRegister(instruction)
+          || !Objects.equals(owner, functions.getFunctionContaining(instruction.getMinAddress())))
+        return null;
+      at = instruction.getMaxAddress().next();
+      if (end.equals(at)) return instruction;
+    }
+    return null;
   }
 
-  private boolean close(Loop loop) throws Exception {
-    if (loop.last() == null) return false;
-    Address at = loop.last().getMinAddress();
-    Address end = loop.last().getMaxAddress();
-    String decoded = loop.last().toString();
-    Reference[] kept = loop.last().getReferencesFrom();
-    if (redecode(at, end, true) && decoded.equals(getInstructionAt(at).toString())) {
+  private static Instruction nextIn(Listing listing, Instruction previous, Address at) {
+    Instruction instruction = listing.getInstructionAt(at);
+    if (instruction != null || previous.hasFallthrough()) return instruction;
+    Instruction afterPadding = listing.getInstructionAfter(at);
+    return afterPadding != null && afterPadding.getMinAddress().subtract(at) <= PADDING_BYTES
+        ? afterPadding
+        : null;
+  }
+
+  private static boolean usesLoopRegister(Instruction instruction) {
+    for (int operand = 0; operand < instruction.getNumOperands(); operand++)
+      for (Object value : instruction.getOpObjects(operand))
+        if (value instanceof Register register && LOOP_REGISTERS.contains(register.getName()))
+          return true;
+    return false;
+  }
+
+  private static boolean jumpsToLoopStart(Instruction last) {
+    Address start = last.getProgram().getRegister("LBEG").getAddress();
+    boolean readsStart = false;
+    for (PcodeOp operation : last.getPcode()) {
+      for (Varnode input : operation.getInputs()) readsStart |= input.getAddress().equals(start);
+      if (operation.getOpcode() == PcodeOp.BRANCHIND && readsStart) return true;
+    }
+    return false;
+  }
+
+  private boolean canRepeat(Loop loop) {
+    Instruction last = loop.last();
+    if (last == null
+        || !loop.end().equals(last.getFallThrough())
+        || last.isFallThroughOverridden()
+        || last.getFlowOverride() != FlowOverride.NONE
+        || !currentProgram.getEquateTable().getEquates(last.getMinAddress()).isEmpty()) return false;
+    FlowType flow = last.getFlowType();
+    if (flow.isJump() && flow.isConditional() && !flow.isComputed()) return true;
+    return flow == RefType.FALL_THROUGH
+        && Arrays.stream(last.getPcode()).noneMatch(operation -> leavesTo(operation, loop.end()));
+  }
+
+  private static boolean leavesTo(PcodeOp operation, Address end) {
+    int opcode = operation.getOpcode();
+    return (opcode == PcodeOp.BRANCH || opcode == PcodeOp.CBRANCH)
+        && operation.getInput(0).isAddress()
+        && operation.getInput(0).getAddress().equals(end);
+  }
+
+  private boolean connect(Loop loop) throws Exception {
+    Instruction last = loop.last();
+    Address at = last.getMinAddress();
+    Address end = last.getMaxAddress();
+    String decoded = last.toString();
+    Reference[] kept = last.getReferencesFrom();
+    if (decodeAgain(at, end, BigInteger.ONE)
+        && decoded.equals(getInstructionAt(at).toString())
+        && jumpsToLoopStart(getInstructionAt(at))) {
       restore(kept);
       currentProgram
           .getReferenceManager()
@@ -99,17 +163,16 @@ public final class ReaGhidraXtensaLoops extends GhidraScript {
               at, loop.body(), RefType.CONDITIONAL_COMPUTED_JUMP, SourceType.ANALYSIS, -1);
       return true;
     }
-    if (!redecode(at, end, false))
+    if (!decodeAgain(at, end, BigInteger.ZERO))
       throw new IllegalStateException("The instruction at " + at + " no longer decodes");
     restore(kept);
     return false;
   }
 
-  private boolean redecode(Address at, Address end, boolean loopsBack) throws Exception {
+  private boolean decodeAgain(Address at, Address end, BigInteger loopMode) throws Exception {
     currentProgram.getListing().clearCodeUnits(at, end, false);
     ProgramContext context = currentProgram.getProgramContext();
-    context.setValue(
-        register("loopMode"), at, at, loopsBack ? BigInteger.ONE : BigInteger.ZERO);
+    context.setValue(register("loopMode"), at, at, loopMode);
     context.setValue(register("loopEnd"), at, at, BigInteger.ZERO);
     new DisassembleCommand(at, new AddressSet(at, end), false).applyTo(currentProgram, monitor);
     Instruction instruction = getInstructionAt(at);

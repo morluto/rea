@@ -6953,11 +6953,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
             }
-            if (checkHardwareLoops && ReaGhidraXtensaLoops.runsOnceInPseudocode(instruction) &&
+            if (checkHardwareLoops && ReaGhidraXtensaLoops.lacksRepeat(instruction) &&
                 !retain("The hardware loop at " + canonicalAddress(instruction.getAddress()) +
-                    " repeats the instructions that follow it. Ghidra does not connect its end to its start, " +
-                    "so pseudocode and basic blocks show that code running once. Read the count from the " +
-                    "register that the instruction names.")) return;
+                    " can repeat the instructions that follow it. This analysis does not connect its end to its " +
+                    "start, so pseudocode and basic blocks show that code without the repeat and can leave " +
+                    "other code out. Read the instructions from that address.")) return;
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
                     String seh = borlandSehHandlerLimitation(

@@ -70,11 +70,13 @@ language; family recognition alone does not establish them.
 
 Xtensa code, such as an ESP32's, repeats short stretches with a `loop`, `loopgtz`
 or `loopnez` instruction instead of a jump back. Ghidra 12.2 shows such a stretch
-once ([Ghidra issue 9027](https://github.com/NationalSecurityAgency/ghidra/issues/9027)).
-After a fresh import's analysis, REA connects the end of each loop to its start, so
+without the repeat ([Ghidra issue 9027](https://github.com/NationalSecurityAgency/ghidra/issues/9027)).
+After a fresh import's analysis, REA connects the end of a loop to its start, so
 pseudocode, basic blocks and references show the repeat. A session limitation gives
-the counts. In existing-project mode REA changes nothing, and it cannot connect a loop
-whose end does not decode. A result for a function with such a loop names it.
+the counts. REA leaves a loop alone when its body does not decode in one piece, changes
+the loop's own registers, or ends in an instruction that Ghidra would leave another way.
+Assemblers write the second kind for bodies over 256 bytes. In existing-project mode REA
+changes nothing. A result for a function with such a loop names it.
 
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the

@@ -133,6 +133,7 @@ import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
   ghidraXtensaCall0Failure,
   ghidraXtensaCall0Limitations,
+  GHIDRA_XTENSA_LOOPS,
   ghidraXtensaLoopFailure,
   ghidraXtensaLoopLimitations,
   isGhidraXtensaTarget,
@@ -565,6 +566,18 @@ export const createGhidraProviderClient = (input: {
     );
   const call0 = project === undefined && isGhidraXtensaCall0Target(target);
   const xtensaLoops = project === undefined && isGhidraXtensaTarget(target);
+  if (
+    xtensaLoops !==
+    (committedProfile.parameters.xtensa_hardware_loops === GHIDRA_XTENSA_LOOPS)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the Xtensa hardware-loop policy into the analysis profile before opening the session.",
+        },
+      }),
+    );
   if (
     call0 !==
     (committedProfile.parameters.xtensa_calling_convention ===

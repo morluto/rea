@@ -45,6 +45,7 @@ import {
   XTENSA_FIXTURE_LITERAL,
   XTENSA_FIXTURE_SYMBOLS,
   XTENSA_LOOP_FIXTURE_INSTRUCTIONS,
+  XTENSA_LOOP_FIXTURE_LEFT_ALONE,
   XTENSA_LOOP_FIXTURE_SYMBOLS,
 } from "../tests/conformance/ghidra/xtensa-fixture.mjs";
 import {
@@ -351,9 +352,27 @@ try {
   assert.doesNotMatch(clear.pseudocode, />> 4/u);
   assert.ok(
     (await deliveredLimitations(cleared)).some((item) =>
-      item.includes("connected the end of 1 of 1 loops"),
+      item.includes("connected the end of 1 of 3 loops"),
     ),
   );
+  for (const [procedure, loop] of Object.entries(
+    XTENSA_LOOP_FIXTURE_LEFT_ALONE,
+  )) {
+    const untouched = await evidenceOf("analyze_function", {
+      procedure,
+      detail: "complete",
+    });
+    assert.doesNotMatch(
+      functionDossierSchema.parse(untouched.normalized_result).pseudocode,
+      /\b(?:while|for)\b/u,
+    );
+    assert.ok(
+      untouched.limitations.some((item) =>
+        item.startsWith(`The hardware loop at ${hex(loop)} can repeat`),
+      ),
+      JSON.stringify(untouched.limitations),
+    );
+  }
   const last = await call("inspect_native_instruction", {
     address: hex(XTENSA_LOOP_FIXTURE_INSTRUCTIONS.last),
   });

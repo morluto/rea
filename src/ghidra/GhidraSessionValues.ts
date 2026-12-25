@@ -120,9 +120,9 @@ const sessionInfoSchema = z
       .strictObject({
         policy: z.literal(GHIDRA_XTENSA_LOOPS),
         loops: z.int().nonnegative(),
-        returning: z.int().nonnegative(),
+        repeating: z.int().nonnegative(),
       })
-      .refine(({ loops, returning }) => returning <= loops)
+      .refine(({ loops, repeating }) => repeating <= loops)
       .optional(),
     xtensa_calling_convention: z
       .object({
