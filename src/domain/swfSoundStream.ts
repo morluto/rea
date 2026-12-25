@@ -1,4 +1,5 @@
 import { BinaryReader } from "./binaryContainer.js";
+import type { Budget } from "./budget.js";
 import {
   mediaLimit,
   reserve,
@@ -9,7 +10,7 @@ import type {
   SwfSoundBlockMetadata,
   SwfSoundStreamMetadata,
 } from "./formatMetadata/swfMetadata.js";
-import { soundEncoding } from "./swfSound.js";
+import { pcmWidth, soundEncoding, swfWave } from "./swfSound.js";
 
 interface SoundBlock {
   readonly metadata: SwfSoundBlockMetadata;
@@ -32,6 +33,31 @@ type Header = ReturnType<typeof soundEncoding> &
     | "samples_per_block"
     | "latency_seek"
   >;
+
+const joinBlocks = (
+  blocks: readonly SoundBlock[],
+  header: Header,
+  media: Budget,
+) => {
+  const width = pcmWidth(header);
+  if (header.sound_format !== 2 && !width) return undefined;
+  let size = 0;
+  let samples = 0;
+  for (const block of blocks) {
+    if (width && block.bytes.length % width !== 0) return undefined;
+    size += block.bytes.length;
+    samples += width
+      ? block.bytes.length / width
+      : block.metadata.sample_count!;
+  }
+  if (!size) return undefined;
+  const wave = width ? swfWave(header, size, media) : undefined;
+  if (!wave) reserve(media, size, mediaLimit);
+  const bytes = wave?.bytes ?? Buffer.alloc(size);
+  let offset = wave ? 44 : 0;
+  for (const block of blocks) offset += block.bytes.copy(bytes, offset);
+  return { bytes, rate: wave?.rate, samples };
+};
 
 export class SwfSoundStream {
   readonly blocks: SoundBlock[] = [];
@@ -61,22 +87,16 @@ export class SwfSoundStream {
 
   finish(budgets: SwfMediaBudgets): SwfStreamAudio {
     const { blocks, header } = this;
+    const format = header.sound_format;
     if (
       this.#incomplete ||
-      header.sound_format !== 2 ||
-      header.latency_seek === null ||
-      !blocks.length
+      !blocks.length ||
+      (format !== 0 && format !== 2 && format !== 3)
     )
       return { blocks };
-    let size = 0;
-    let samples = 0;
-    for (const block of blocks) {
-      size += block.bytes.length;
-      samples += block.metadata.sample_count!;
-    }
-    if (!size) return { blocks };
+    let track;
     try {
-      reserve(budgets.output, size, mediaLimit);
+      track = joinBlocks(blocks, header, budgets.output);
     } catch (cause) {
       const limits = stoppedBy(cause, budgets);
       const first = blocks[0]!;
@@ -86,9 +106,8 @@ export class SwfSoundStream {
       };
       return { blocks };
     }
-    const bytes = Buffer.alloc(size);
-    let offset = 0;
-    for (const block of blocks) offset += block.bytes.copy(bytes, offset);
+    if (!track) return { blocks };
+    const { bytes, samples, rate } = track;
     return {
       blocks,
       joined: {
@@ -96,8 +115,8 @@ export class SwfSoundStream {
         metadata: {
           ...header,
           kind: "swf-sound-stream",
-          sound_format: 2,
-          latency_seek: header.latency_seek,
+          sound_format: format,
+          ...(rate ? { wave_rate_hz: rate } : {}),
           first_frame: blocks[0]!.metadata.frame,
           last_frame: blocks.at(-1)!.metadata.frame,
           block_count: blocks.length,
