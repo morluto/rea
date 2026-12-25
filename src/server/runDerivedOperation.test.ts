@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { runDerivedOperation } from "./runDerivedOperation.js";
+import { ok } from "../domain/result.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -43,7 +44,7 @@ describe("derived MCP operation boundary", () => {
         },
       },
       "compare",
-      () => completed,
+      () => ok(completed),
       (value) => value,
     );
     expect(result).toMatchObject({
@@ -79,7 +80,7 @@ describe("derived MCP operation progress and cancellation", () => {
       "compare",
       () => {
         computed = true;
-        return "impossible";
+        return ok("impossible");
       },
     );
 
@@ -99,7 +100,7 @@ describe("derived MCP operation progress and cancellation", () => {
       "compare",
       () => {
         controller.abort(reason);
-        return "must-not-publish";
+        return ok("must-not-publish");
       },
     );
 
@@ -118,7 +119,7 @@ describe("derived MCP operation progress and cancellation", () => {
     const result = await runDerivedOperation(
       context(controller, notifications),
       "compare",
-      () => "complete",
+      () => ok("complete"),
     );
 
     expect(result).toEqual({ ok: true, value: "complete" });
