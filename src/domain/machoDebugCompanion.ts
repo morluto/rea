@@ -52,6 +52,10 @@ export const rebaseMachoParseFailure = (
     ...(failure.failure.field === undefined
       ? {}
       : { field: failure.failure.field }),
+    ...(failure.failure.kind === "truncated" &&
+    failure.failure.extent !== undefined
+      ? { extent: failure.failure.extent }
+      : {}),
     cause: failure,
   };
   return failure.kind === "truncated"
@@ -66,7 +70,13 @@ export const fatSliceRangeParseFailure = (
 ): MachOUuidParseError => {
   const site = { offset: slice.offset, field: "fat_arch" };
   return slice.offset > fileSize || slice.size > fileSize - slice.offset
-    ? truncatedInput(MACHO_FORMAT, reason, site)
+    ? truncatedInput(MACHO_FORMAT, reason, {
+        ...site,
+        extent: {
+          availableBytes: Math.max(0, fileSize - slice.offset),
+          requiredBytes: slice.size,
+        },
+      })
     : malformedInput(MACHO_FORMAT, reason, site);
 };
 
@@ -110,6 +120,7 @@ export function* machoUuidReads(
       truncatedInput(MACHO_FORMAT, "Mach-O header is truncated", {
         offset: 0,
         field: "magic",
+        extent: { availableBytes: imageSize, requiredBytes: 4 },
       }),
     );
   const magicBytes = yield { offset: 0, length: 4 };
@@ -118,6 +129,7 @@ export function* machoUuidReads(
       truncatedInput(MACHO_FORMAT, "Mach-O header is truncated", {
         offset: 0,
         field: "magic",
+        extent: { availableBytes: magicBytes.length, requiredBytes: 4 },
       }),
     );
   const prefix = readMachoHeaderPrefixFacts(magicBytes);
@@ -134,7 +146,11 @@ export function* machoUuidReads(
       truncatedInput(
         MACHO_FORMAT,
         "Mach-O header is truncated before its load commands",
-        { offset: 0, field: "mach_header" },
+        {
+          offset: 0,
+          field: "mach_header",
+          extent: { availableBytes: imageSize, requiredBytes: headerSize },
+        },
       ),
     );
   const header = yield { offset: 0, length: headerSize };
@@ -144,6 +160,7 @@ export function* machoUuidReads(
       truncatedInput(MACHO_FORMAT, declarations.error.message, {
         offset: 0,
         field: "mach_header",
+        extent: declarations.error.extent,
       }),
     );
   if (declarations.value === null)
@@ -160,6 +177,10 @@ export function* machoUuidReads(
         ? truncatedInput(MACHO_FORMAT, tableIssue.message, {
             offset: headerSize,
             field: "sizeofcmds",
+            extent: {
+              availableBytes: imageSize - headerSize,
+              requiredBytes: declarations.value.commandBytes,
+            },
           })
         : malformedInput(MACHO_FORMAT, tableIssue.message, {
             offset: 16,
@@ -179,6 +200,7 @@ export function* machoUuidReads(
         truncatedInput(MACHO_FORMAT, "load command header is truncated", {
           offset: commandOffset,
           field: "load_command",
+          extent: { availableBytes: commandHeader.length, requiredBytes: 8 },
         }),
       );
     const frame = commands.read(commandHeader);
@@ -211,6 +233,10 @@ export function* machoUuidReads(
           truncatedInput(MACHO_FORMAT, "LC_UUID load command is truncated", {
             offset: commandOffset + 8,
             field: "LC_UUID",
+            extent: {
+              availableBytes: payload.length,
+              requiredBytes: UUID_BYTES,
+            },
           }),
         );
       observed = formatUuid(payload);

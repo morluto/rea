@@ -209,6 +209,13 @@ const invalidImage = (failure: MachOUuidParseError): MachOUuidReadFailure => ({
     parse_failure: {
       format: failure.failure.format,
       kind: failure.kind,
+      ...(failure.failure.kind === "truncated" &&
+      failure.failure.extent !== undefined
+        ? {
+            available_bytes: failure.failure.extent.availableBytes,
+            required_bytes: failure.failure.extent.requiredBytes,
+          }
+        : {}),
       ...(failure.failure.offset === undefined
         ? {}
         : { offset: failure.failure.offset }),

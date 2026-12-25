@@ -303,3 +303,60 @@ it.each([
     if (!failed.ok) expect(failed.error.parseFailure).toBe(failed.error.cause);
   },
 );
+
+it.each([
+  ["thin header", thin([]).subarray(0, 12), "mach_header", 0, 12, 32],
+  ["slice magic", fat([{ bytes: Buffer.alloc(1) }]), "magic", 28, 1, 4],
+  [
+    "slice header",
+    fat([{ bytes: thin([]).subarray(0, 31) }]),
+    "mach_header",
+    28,
+    31,
+    32,
+  ],
+  [
+    "slice table",
+    fat([
+      { bytes: thin([uuidCommand(FIRST)]).subarray(0, 48) },
+      thinUuid(SECOND),
+    ]),
+    "sizeofcmds",
+    80,
+    16,
+    24,
+  ],
+  [
+    "slice range",
+    fat([{ bytes: Buffer.alloc(8), size: 56 }]),
+    "fat_arch",
+    28,
+    8,
+    56,
+  ],
+] as const)(
+  "reports byte bounds for a truncated %s in UUID admission",
+  async (_label, bytes, field, offset, availableBytes, requiredBytes) => {
+    expect(await readUuids(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        parseFailure: {
+          failure: {
+            kind: "truncated",
+            field,
+            offset,
+            extent: { availableBytes, requiredBytes },
+          },
+        },
+        diagnostics: {
+          parse_failure: {
+            field,
+            offset,
+            available_bytes: availableBytes,
+            required_bytes: requiredBytes,
+          },
+        },
+      },
+    });
+  },
+);
