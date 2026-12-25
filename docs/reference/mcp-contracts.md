@@ -64,8 +64,8 @@ parent dossier reference. Give `match_native_functions` that reference inside
 `left_observations` or `right_observations`. Its `left` and `right` inputs
 take `list_procedures` Evidence. Use `detail: "complete"` when the complete
 dossier must travel inline. See [retained analysis Evidence](#retained-application-evidence-inputs).
-`inspect_android_jni_bindings` also defaults to a retained summary on MCP.
-Use `view: {kind: "summary"}` to request a summary view.
+`inspect_android_jni_bindings` defaults to a retained summary on MCP when
+you omit `view` and `detail`.
 
 An explicit JavaScript application summary can include a second text block
 with a [fact query](../guides/javascript/javascript-application-workflows.md#retained-file-and-native-facts)
@@ -76,10 +76,11 @@ the summary to receive the example.
 
 ### Page or export a retained record
 
-Use the complete parent's ID in the view source. Follow the producing tool's
-view kind and selector. For example, page retained native pseudocode with
-`inspect_analysis_view` using this argument shape. Substitute the parent
-`evidence_id` from your result.
+Use the complete parent's ID in the view source. For a supported summary
+view, set `view: {kind: "summary"}` on `inspect_analysis_view`. For a page,
+follow the producing tool's view kind and selector. To page retained native
+pseudocode, substitute the parent `evidence_id` in this
+`inspect_analysis_view` request.
 
 ```json
 {
