@@ -48,7 +48,6 @@ import {
   type ToolResultEncoding,
 } from "./toolResultEncoding.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
-import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import {
   AGENT_RESULT_BUDGET_SETTING,
   agentBudgetDelivery,
@@ -61,8 +60,10 @@ import {
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import {
+  DEFAULT_RETAINED_RECOVERY_TOOLS,
   retainedEvidenceLinkCooperatively,
-  retainedEvidencePagingCall,
+  retainedEvidenceRecovery,
+  type RetainedRecoveryTools,
 } from "./retainedEvidenceResource.js";
 import {
   boundedFailureSummary,
@@ -180,27 +181,6 @@ const CONTINUATION_NEXT_CALL: OverflowNextCall = {
     "Call inspect_analysis_view with the supplied continuation arguments to read retained analysis. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed.",
 };
 
-interface RetainedRecoveryTools {
-  readonly page: boolean;
-  readonly exportBundle: boolean;
-}
-
-const EXPORT_EVIDENCE_NEXT_CALL: OverflowNextCall = {
-  operation: "export_evidence_bundle",
-  guidance:
-    "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
-};
-
-const RETAINED_EVIDENCE_GUIDANCE: OverflowNextCall = {
-  guidance:
-    "The Evidence remains retained in this session. The current tool catalog omits Evidence paging and bundle export.",
-};
-
-const EVIDENCE_JSON_NEXT_CALL: OverflowNextCall = {
-  operation: "inspect_analysis_view",
-  guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order; set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages.`,
-};
-
 const retainedEvidenceOverflow = (
   retainedEvidenceId: string,
   facts: Readonly<Record<string, JsonValue>>,
@@ -213,12 +193,14 @@ const retainedEvidenceOverflow = (
       evidence_id: retainedEvidenceId,
     },
   };
-  if (!tools.page)
+  const { next, guidance } = retainedEvidenceRecovery(
+    retainedEvidenceId,
+    tools,
+  );
+  if (next?.operation !== INSPECT_ANALYSIS_VIEW_OPERATION)
     return {
       kind: "retained",
-      next: tools.exportBundle
-        ? EXPORT_EVIDENCE_NEXT_CALL
-        : RETAINED_EVIDENCE_GUIDANCE,
+      next: { ...next, guidance },
       facts: located,
     };
   if (facts.continuation !== undefined)
@@ -233,13 +215,12 @@ const retainedEvidenceOverflow = (
             },
       facts: located,
     };
-  const paging = retainedEvidencePagingCall(retainedEvidenceId);
   return {
     kind: "retained",
-    next: EVIDENCE_JSON_NEXT_CALL,
+    next: { operation: next.operation, guidance },
     facts: {
       ...located,
-      continuation: { name: paging.operation, arguments: paging.arguments },
+      continuation: { name: next.operation, arguments: next.arguments },
     },
   };
 };
@@ -287,10 +268,7 @@ export class ToolResultDelivery {
     private readonly noTargetRecovery?: string,
     readonly agentBudgetSeed?: string,
     summarizeEvidence?: EvidenceSummarizer,
-    private readonly retainedRecoveryTools: RetainedRecoveryTools = {
-      page: true,
-      exportBundle: true,
-    },
+    private readonly retainedRecoveryTools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
   ) {
     let selectedSummary = summarizeEvidence;
     this.resolveEvidenceSummary = (fallback) => {
@@ -322,6 +300,10 @@ export class ToolResultDelivery {
       this.resolveEvidenceSummary(),
       tools,
     );
+  }
+
+  retainedEvidenceRecovery(evidenceId: string) {
+    return retainedEvidenceRecovery(evidenceId, this.retainedRecoveryTools);
   }
 
   withDefaultEvidenceSummary(summarizeEvidence: EvidenceSummarizer): this {
