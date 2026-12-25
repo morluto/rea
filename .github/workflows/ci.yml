@@ -452,7 +452,7 @@ jobs:
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
-        run: npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
+        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
