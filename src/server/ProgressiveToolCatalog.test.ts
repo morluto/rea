@@ -49,14 +49,8 @@ const connect = async (
     },
   );
   const forbidden = vi.fn();
-  for (const name of [
-    "binary_session",
-    "alpha_sqlite",
-    "beta_sqlite",
-    "excluded_sqlite",
-    ...bulkNames,
-  ]) {
-    const registration = server.registerTool(
+  const register = (name: string) =>
+    server.registerTool(
       name,
       {
         description: `${name} SQLite database inspection`,
@@ -71,8 +65,11 @@ const connect = async (
         return { content: [] };
       },
     );
-    if (name === "excluded_sqlite") registration.disable();
-  }
+  const session = register("binary_session");
+  register("alpha_sqlite");
+  register("beta_sqlite");
+  register("excluded_sqlite").disable();
+  for (const name of bulkNames) register(name);
   for (const extra of extraTools) {
     server.registerTool(
       extra.name,
@@ -94,7 +91,15 @@ const connect = async (
   client.setNotificationHandler("notifications/tools/list_changed", changed);
   const discover = (args: Record<string, unknown>) =>
     client.callTool({ name: "discover_tools", arguments: args });
-  return { server, client, changed, discover, forbidden, bulkNames };
+  return {
+    server,
+    client,
+    changed,
+    discover,
+    forbidden,
+    bulkNames,
+    session,
+  };
 };
 
 it("bounds both discovery refusals, then loads the same inventory in fitting pages", async () => {
@@ -421,6 +426,12 @@ it("tells a caller that names an unloaded in-scope tool the one call that loads 
     throw new Error(`expected ${name} to fail`);
   };
 
+  const description = f.session.description;
+  const descriptionRead = vi.fn(() => description);
+  Object.defineProperty(f.session, "description", {
+    get: descriptionRead,
+    configurable: true,
+  });
   const unloaded = await fail("alpha_sqlite");
   expect(unloaded).toContain(
     'MCP tool alpha_sqlite is in scope but not loaded on this connection. Call discover_tools with names: ["alpha_sqlite"] to load it',
@@ -428,6 +439,9 @@ it("tells a caller that names an unloaded in-scope tool the one call that loads 
   const excluded = await fail("excluded_sqlite");
   expect(excluded).toContain("disabled");
   expect(excluded).not.toContain("discover_tools");
+  expect(descriptionRead).not.toHaveBeenCalled();
+  expect(await fail("binary-session")).toContain("binary_session");
+  expect(descriptionRead).toHaveBeenCalled();
 
   await f.discover({ names: ["alpha_sqlite"] });
   await expect(
@@ -470,4 +484,24 @@ it("returns ranked matches for multi-word task queries when not every word appea
   );
   expect(unmatched.total_matches).toBe(0);
   expect(unmatched.tools).toEqual([]);
+});
+
+it("truncates a discovery description on a whole Unicode character boundary", async () => {
+  const prefix = "a".repeat(239);
+  const f = await connect({
+    extraTools: [
+      {
+        name: "unicode_description",
+        description: `${prefix}😀 trailing description`,
+      },
+    ],
+  });
+  const page = DISCOVER_TOOLS.outputSchema.parse(
+    (await f.discover({ query: "unicode_description" })).structuredContent,
+  );
+  const description = page.tools.find(
+    (tool) => tool.name === "unicode_description",
+  )?.description;
+  expect(description).toBe(prefix);
+  expect(description).not.toMatch(/[\uD800-\uDFFF]/u);
 });

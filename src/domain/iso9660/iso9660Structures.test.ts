@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { buildIso9660Image } from "./iso9660.fixture.js";
+import { bothEndian32, buildIso9660Image } from "./iso9660.fixture.js";
 import {
   decodeIso9660RecordDate,
   decodeIso9660VolumeDate,
@@ -259,6 +259,38 @@ it("reports image-wide tree coverage as unknown whenever another tree is not wal
   expect(plain.value.limitations).toEqual([
     `The directory tree of the non-Joliet supplementary descriptor at byte ${String(supplementary)} was not walked; files listed only there are not reported.`,
   ]);
+});
+
+it("reports unknown coverage when the image size differs from the declared volume space", () => {
+  const { bytes, layout } = buildIso9660Image();
+  expect(descriptors(bytes)).toMatchObject({
+    ok: true,
+    value: { treeCoverage: "complete", limitations: [] },
+  });
+  for (const tail of [100, ISO9660_SECTOR_BYTES]) {
+    const appended = Buffer.concat([bytes, Buffer.alloc(tail, 0x41)]);
+    expect(descriptors(appended)).toMatchObject({
+      ok: true,
+      value: {
+        treeCoverage: "unknown",
+        limitations: [
+          `${String(tail)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+        ],
+      },
+    });
+  }
+  const declared = Buffer.from(bytes);
+  const blocks = bytes.length / ISO9660_SECTOR_BYTES + 2;
+  bothEndian32(declared, layout.primaryDescriptor + 80, blocks);
+  expect(descriptors(declared)).toMatchObject({
+    ok: true,
+    value: {
+      treeCoverage: "unknown",
+      limitations: [
+        `The primary volume descriptor declares ${String(blocks)} blocks; the image holds ${String(bytes.length)} bytes.`,
+      ],
+    },
+  });
 });
 
 it("fails both-endian disagreement, block size and a missing terminator with their kinds", () => {
@@ -776,3 +808,26 @@ it("reads a root record from the descriptor's fixed 34-byte field", () => {
     },
   });
 });
+
+it.each([0, 12, 2048, 2132])(
+  "locates a short descriptor after %i descriptor bytes",
+  (seen) => {
+    const { bytes } = buildIso9660Image();
+    const length = 32768 + seen;
+    const result = parseIso9660VolumeDescriptors(
+      bytes.subarray(32768, length),
+      length,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          field: "volume_descriptor",
+          offset: seen < 2048 ? length : 34816,
+          extent: { availableBytes: seen % 2048, requiredBytes: 2048 },
+        },
+      },
+    });
+  },
+);

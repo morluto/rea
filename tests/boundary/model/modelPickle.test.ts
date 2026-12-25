@@ -1114,14 +1114,15 @@ it("reports a lone pickle protocol marker as a truncated pickle header", async (
   });
 });
 
-it("keeps a one-byte non-pickle prefix malformed", async () => {
+it("keeps a one-byte non-pickle prefix unrecognized", async () => {
   const error = await refusal(Buffer.from([0x7f]));
   expect(error).toMatchObject({
     code: "unsupported_target",
     details: {
       operation: "inspect_model_artifact",
-      failure_kind: "malformed",
+      failure_kind: "unrecognized",
       format: "model",
+      reason: "File does not contain a GGUF or safetensors header",
     },
   });
 });

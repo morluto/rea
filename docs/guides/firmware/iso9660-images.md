@@ -87,7 +87,12 @@ walked. The primary, Joliet, and other supplementary hierarchies are separate
 and may list different files or extents, so a file present only in a tree that
 was not walked is not reported. REA does not establish that two trees list the
 same files. The inventory's coverage is therefore `complete` only when the
-primary tree is the image's only tree. Otherwise it is `unknown`, with a
+primary tree is the image's only tree and the image ends exactly at the
+declared volume space. Bytes after the declared volume space are not exposed
+as entries; they are named in a limitation with their count and starting
+offset, and coverage is `unknown`. A declared volume larger than the image
+also reports `unknown` coverage with a limitation naming both sizes.
+Otherwise coverage is `unknown`, with a
 limitation naming each tree that was not walked: the primary tree when Joliet
 names are used, a further Joliet descriptor, or a supplementary descriptor
 without Joliet escape sequences. A Joliet descriptor that is not eligible is

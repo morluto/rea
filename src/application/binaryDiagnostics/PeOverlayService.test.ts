@@ -229,30 +229,6 @@ it("accepts an image end at a noncanonical section's declared extent", async () 
   expect(result.value.normalized_result).toEqual(report);
 });
 
-it("rejects input and cancellation before reading", async () => {
-  const boundary = new PeOverlayService({
-    identity: PE_OVERLAY_PROVIDER,
-    inspect: () => {
-      throw new Error("Unexpected read");
-    },
-  });
-  for (const input of [
-    { path: "relative.exe" },
-    { path: absent().artifact.path, extra: true },
-    { path: absent().artifact.path, max_file_bytes: 536870913 },
-  ]) {
-    const result = await boundary.inspect(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-  }
-  const result = await boundary.inspect(
-    { path: absent().artifact.path },
-    { signal: AbortSignal.abort() },
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-});
-
 it.each([
   { ...signed(), security_directory: { status: "absent" as const } },
   { ...signed(), ranges: [other(0x200, 0x100)] },

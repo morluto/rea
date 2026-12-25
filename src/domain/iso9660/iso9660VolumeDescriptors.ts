@@ -347,6 +347,7 @@ const completedSet = (
           field,
         );
   const { offset: _offset, ...facts } = volume;
+  const volumeBytes = volume.volumeSpaceSize * ISO9660_SECTOR_BYTES;
   const unwalked = [
     ...(joliet === null
       ? []
@@ -365,13 +366,20 @@ const completedSet = (
     bootCatalogSector: state.bootCatalogSector,
     descriptorCount,
     treeCoverage:
-      unwalked.length > 0 || state.skippedJoliet.length > 0
+      unwalked.length > 0 ||
+      state.skippedJoliet.length > 0 ||
+      fileSize !== volumeBytes
         ? "unknown"
         : "complete",
     limitations: [
-      ...(volume.volumeSpaceSize * ISO9660_SECTOR_BYTES > fileSize
+      ...(volumeBytes > fileSize
         ? [
             `The primary volume descriptor declares ${String(volume.volumeSpaceSize)} blocks; the image holds ${String(fileSize)} bytes.`,
+          ]
+        : []),
+      ...(fileSize > volumeBytes
+        ? [
+            `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
           ]
         : []),
       ...state.skippedJoliet,
@@ -385,6 +393,13 @@ const completedSet = (
   };
 };
 
+const descriptorExtent = (fileSize: number, start: number) => {
+  const availableBytes = Math.max(0, fileSize - start);
+  return availableBytes < ISO9660_SECTOR_BYTES
+    ? { extent: { availableBytes, requiredBytes: ISO9660_SECTOR_BYTES } }
+    : {};
+};
+
 export const parseIso9660VolumeDescriptors = (
   bytes: Buffer,
   fileSize: number,
@@ -395,7 +410,11 @@ export const parseIso9660VolumeDescriptors = (
       throw truncatedInput(
         ISO9660_FORMAT,
         "ISO 9660 image is truncated: it ends before its first volume descriptor",
-        { offset: fileSize, field: "volume_descriptor" },
+        {
+          offset: fileSize,
+          field: "volume_descriptor",
+          ...descriptorExtent(fileSize, ISO9660_DESCRIPTOR_OFFSET),
+        },
       );
     const state: DescriptorState = {
       primary: undefined,
@@ -412,7 +431,11 @@ export const parseIso9660VolumeDescriptors = (
         throw truncatedInput(
           ISO9660_FORMAT,
           "ISO 9660 image is truncated: the volume descriptor set has no terminator",
-          { offset: base, field: "volume_descriptor" },
+          {
+            offset: base,
+            field: "volume_descriptor",
+            ...descriptorExtent(fileSize, base),
+          },
         );
       const sector = bytes.subarray(
         index * ISO9660_SECTOR_BYTES,

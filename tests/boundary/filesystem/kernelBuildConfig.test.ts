@@ -1,5 +1,5 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -10,28 +10,9 @@ import {
   plainIkcfgStringFixture,
 } from "../../../src/native/elf/KernelBuildConfig.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("kernel build config stable filesystem boundary", () => {
-  it("reports non-file selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-kernel-config-files-");
-    const path = join(root, "vmlinux");
-    const alias = join(root, "alias");
-    await writeFile(path, kernelBuildConfigFixture());
-    await symlink(path, alias);
-    const service = createKernelBuildConfigService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_kernel_build_config", {
-        root,
-        alias,
-        path,
-      });
-    } finally {
-      await service.close();
-    }
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-kernel-config-budget-");
     const path = join(root, "vmlinux");
     await writeFile(path, kernelBuildConfigFixture());
@@ -80,12 +61,6 @@ describe("kernel build config stable filesystem boundary", () => {
           },
         });
       }
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }

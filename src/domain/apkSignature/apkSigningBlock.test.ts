@@ -1,3 +1,4 @@
+import { zipArchive } from "../desktop/zipArchive.fixture.js";
 import { isParseLimit } from "../parseFailureAnalysisError.js";
 import { describe, expect, it } from "vitest";
 import { zip64Tail } from "../../../tests/fixtures/apkSignature/zip64Tail.js";
@@ -138,6 +139,27 @@ describe("APK signing block locator", () => {
         limit: { name: "max_signing_block_pairs", maximum: 4096 },
       },
     });
+    const raised = await locateApkSigningBlockFromReader(
+      bufferByteSource(bytes, 4),
+      tail.value,
+      4097,
+    );
+    expect(raised.ok).toBe(true);
+    if (raised.ok) expect(raised.value?.pairs).toHaveLength(4097);
+    const tightened = await locateApkSigningBlockFromReader(
+      bufferByteSource(bytes, 4),
+      tail.value,
+      1,
+    );
+    expect(tightened).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        failure: {
+          limit: { name: "max_signing_block_pairs", maximum: 1 },
+        },
+      },
+    });
   });
 
   it("returns null when no block magic precedes the central directory", async () => {
@@ -163,15 +185,70 @@ describe("APK signing block locator", () => {
     expect(result.error.kind).toBe("not-a-zip");
   });
 
-  it("calls a ZIP with local headers but no EOCD damaged, not foreign", async () => {
-    const bytes = apkWithBlock([
-      { id: APK_BLOCK_ID.signatureV2, value: [1, 2, 3, 4] },
+  it.each([
+    [40, "data", 0, 40, 45],
+    [60, "directory", 45, 15, 46],
+  ] as const)(
+    "locates an incomplete ZIP record at a %i-byte cut",
+    async (length, field, offset, availableBytes, requiredBytes) => {
+      const bytes = zipArchive([
+        { name: "demo.py", data: "abcdefgh", method: 0 },
+      ]);
+      expect(await parseZipTail(bytes.subarray(0, length))).toMatchObject({
+        ok: false,
+        error: {
+          failure: {
+            kind: "truncated",
+            format: "zip",
+            field,
+            offset,
+            extent: { availableBytes, requiredBytes },
+          },
+        },
+      });
+    },
+  );
+
+  it("keeps a missing directory malformed at an exact entry boundary", async () => {
+    const bytes = zipArchive([
+      { name: "demo.py", data: "abcdefgh", method: 0 },
     ]);
-    bytes.set([0x50, 0x4b, 0x03, 0x04], 0);
-    const result = await parseZipTail(bytes.subarray(0, bytes.length - 22));
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.kind).toBe("malformed-zip");
+    expect(await parseZipTail(bytes.subarray(0, 45))).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip", offset: 45 },
+    });
+  });
+
+  it("keeps the missing-directory diagnosis when the data descriptor is unresolved", async () => {
+    const bytes = zipArchive([
+      { name: "demo.py", data: "abcdefgh", method: 0, flags: 8 },
+    ]);
+    bytes.fill(0, 14, 26);
+    expect(await parseZipTail(bytes.subarray(0, 45))).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip", offset: 45 },
+    });
+  });
+
+  it("does not read outside the ZIP tail window to refine a missing-directory error", async () => {
+    const bytes = zipArchive([
+      { name: "large", data: Buffer.alloc(70000), method: 0 },
+    ]).subarray(0, 70000);
+    const source = bufferByteSource(bytes, 4);
+    const reads: number[] = [];
+    const result = await parseZipTailFromReader({
+      ...source,
+      readRange: (offset, length) => {
+        reads.push(offset);
+        return source.readRange(offset, length);
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip" },
+    });
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toBeGreaterThan(0);
   });
 
   it("refuses a block footer smaller than its own 24 bytes", async () => {

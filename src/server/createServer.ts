@@ -6,6 +6,7 @@ import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import {
   isToolFamilyAdvertised,
   registerToolFamilies,
+  toolFamilyScope,
 } from "../contracts/toolFamilyIds.js";
 import { toolFamilyId } from "../contracts/toolFamilies.js";
 import { SCOPED_NO_TARGET_RECOVERY } from "./recoveryInstructions.js";
@@ -112,8 +113,11 @@ const createMcpServer = (
     {
       capabilities: {},
       maxToolInputElements: configured.value,
-      instructions: serverInstructions(session !== undefined, (tool) =>
-        isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
+      instructions: serverInstructions(
+        session !== undefined,
+        advertisedToolFamilies,
+        (tool) =>
+          isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
       ),
     },
     session === undefined
@@ -199,6 +203,7 @@ export const createServer = (
   const {
     evmInterface,
     solidityMetadata,
+    soliditySourceMap,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -475,6 +480,7 @@ export const createServer = (
         gpuCodeObjects,
         evmInterface,
         solidityMetadata,
+        soliditySourceMap,
         goBinary,
         il2cppMetadata,
         rustBinary,
@@ -701,5 +707,5 @@ const selectAdvertisedToolFamilies = (
 ): ReadonlySet<string> | undefined => {
   const configured = parseMcpToolFamilies(environment.REA_MCP_TOOL_FAMILIES);
   if (!configured.ok) throw configured.error;
-  return configured.value === undefined ? undefined : new Set(configured.value);
+  return toolFamilyScope(configured.value);
 };

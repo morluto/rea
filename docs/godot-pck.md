@@ -93,6 +93,11 @@ an all-zero MD5 that records no claim, stays `unknown` in `metadata` and
 `availability`: the claim's presence differs, and one claim does not prove
 the script changed.
 
+The delta flag is not compared either. A [delta member](#read-a-delta-patch-entry)
+compares by its stored delta, so a patch that stores a whole file and a patch
+that stores a delta for the same file compare as changed. Check the member's
+limitations on each side before you read that as a different file.
+
 ## Extract names that normalize to one path
 
 A single pack can contain two spellings of `res://café.txt`. One stores
@@ -252,6 +257,18 @@ In the second case, extraction succeeds even though the inventory omits
 the removal record. Check `limitations` for the removal count. To determine
 which files remain after applying the patch, consult the base pack and
 patch directory together.
+
+### Read a delta patch entry
+
+Godot 4.6 and later can export a patch pack that stores some files as
+[deltas](https://github.com/godotengine/godot/blob/4.7.1-stable/editor/export/editor_export_platform.cpp#L485-L542)
+against the packs exported before it. Such a member has bit `4` set in
+`format_metadata.flags` and a limitation that says so, and the root reports how
+many there are. Its size, digests and extracted bytes describe the stored
+delta, which starts with `GDDL`, and not the finished file. REA does not apply
+deltas. Godot applies them in load order, so the previous version of the file
+comes from the base pack and every earlier patch. Synthetic packs cover this;
+an actual delta export has not been exercised.
 
 ### Resource limits
 

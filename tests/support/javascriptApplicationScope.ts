@@ -189,3 +189,6 @@ export const reconstructJavaScriptArtifact = (
           progress,
         ),
       );
+
+export const reconstructJavaScriptFixture = (inputPath: string) =>
+  reconstructJavaScriptArtifact({ input_path: inputPath });

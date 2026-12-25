@@ -18,6 +18,7 @@ import {
   zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
+  zipEndHasClassicDirectoryFields,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
   ZIP_EOCD_BYTES,
@@ -60,7 +61,7 @@ export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x07, 0x08],
 ] as const;
 
-const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+export const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
 
 export const hasZipLocalHeader = (bytes: Uint8Array): boolean =>
   ZIP_SIGNATURES[0].every((byte, index) => bytes[index] === byte);
@@ -211,15 +212,7 @@ const trailingDirectory = async (
       };
     }
   }
-  const limits = ZIP_CLASSIC_DIRECTORY_LIMITS;
-  if (
-    !zipEndUsesSingleVolume(classic) ||
-    classic.entriesOnDisk !== classic.totalEntries ||
-    classic.totalEntries === limits.count ||
-    classic.directorySize === limits.size ||
-    classic.directoryOffset === limits.offset
-  )
-    return undefined;
+  if (!zipEndHasClassicDirectoryFields(classic)) return undefined;
   return {
     end,
     size: BigInt(classic.directorySize),
