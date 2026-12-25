@@ -2,6 +2,8 @@ import { logicalPathNfc } from "./artifactIdentity.js";
 import { isPortablePathSegment } from "./portablePathSegment.js";
 
 export const MEMBER_PATH_SEGMENTS = 64;
+const MEMBER_PATH_BYTES = 2_048;
+const MEMBER_SEGMENT_BYTES = 255;
 const MEMBER_PATH_DIRECTORIES = 262_144;
 
 export class MemberPathClaims {
@@ -11,11 +13,17 @@ export class MemberPathClaims {
   constructor(private readonly maxDirectories = MEMBER_PATH_DIRECTORIES) {}
 
   claim(name: string): string | undefined {
+    if (/\p{Surrogate}/u.test(name)) return undefined;
     const path = logicalPathNfc(name);
+    if (Buffer.byteLength(path) > MEMBER_PATH_BYTES) return undefined;
     const segments = path.split("/", MEMBER_PATH_SEGMENTS + 1);
     if (
       segments.length > MEMBER_PATH_SEGMENTS ||
-      !segments.every(isPortablePathSegment)
+      !segments.every(
+        (segment) =>
+          isPortablePathSegment(segment) &&
+          Buffer.byteLength(segment) <= MEMBER_SEGMENT_BYTES,
+      )
     )
       return undefined;
     const key = logicalPathNfc(path.toLowerCase());

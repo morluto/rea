@@ -14,6 +14,7 @@ import { BethesdaArchiveArtifactReader } from "./BethesdaArchiveArtifactReader.j
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 
 const LARGE = Buffer.concat([randomBytes(200_000), Buffer.alloc(200_000)]);
+const ONE_CHUNK = randomBytes(60_000);
 const FILES = [
   { path: "a\\stored.txt", content: Buffer.from("stored") },
   { path: "a\\packed.bin", content: LARGE, compressed: true },
@@ -71,6 +72,13 @@ describe("Bethesda archive reader", () => {
   it.each([
     ["damaged zlib", { packed: Buffer.from("not zlib data") }],
     ["a cut zlib stream", { packed: deflateSync(LARGE).subarray(0, 1000) }],
+    [
+      "another chunk after its zlib stream",
+      {
+        content: ONE_CHUNK,
+        packed: Buffer.concat([deflateSync(ONE_CHUNK), Buffer.alloc(10_000)]),
+      },
+    ],
     [
       "bytes after its zlib stream",
       { packed: Buffer.concat([deflateSync(LARGE), Buffer.alloc(4)]) },

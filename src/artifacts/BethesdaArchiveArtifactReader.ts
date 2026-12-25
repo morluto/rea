@@ -191,7 +191,13 @@ const inflateMember = async function* (
       yield chunk;
       onStateChange("pending");
     }
-    await pumping;
+    await pumping.catch((cause: unknown) => {
+      if (
+        inflate.bytesWritten === compressedSize ||
+        !hasCode(cause, /^ERR_STREAM_PREMATURE_CLOSE$/u)
+      )
+        throw cause;
+    });
     if (inflate.bytesWritten !== compressedSize)
       throw malformed("has bytes after its zlib stream");
     onStateChange("idle");
@@ -208,10 +214,11 @@ const inflateMember = async function* (
   }
 };
 
+const hasCode = (cause: unknown, code: RegExp): boolean =>
+  cause instanceof Error && "code" in cause && code.test(String(cause.code));
+
 const isZlibError = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  /^Z_(?:DATA|BUF)_ERROR$|^Z_NEED_DICT$/u.test(String(cause.code));
+  hasCode(cause, /^Z_(?:DATA|BUF)_ERROR$|^Z_NEED_DICT$/u);
 
 const ALLOWANCES: ReadonlyMap<string, PositionalParserAllowance> = new Map([
   [

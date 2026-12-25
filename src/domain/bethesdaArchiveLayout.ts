@@ -184,7 +184,7 @@ export const finishLayout = (
     );
   if (renamed.length > 0)
     limitations.push(
-      `${String(renamed.length)} Bethesda archive member(s) have a missing, repeated, conflicting, unsafe or too deeply nested name and are listed by index; the first is ${renamed[0]!}.`,
+      `${String(renamed.length)} Bethesda archive member(s) have a missing, repeated, conflicting, unsafe, too long or too deeply nested name and are listed by index; the first is ${renamed[0]!}.`,
     );
   const gaps = unaccountedBytes(0, metadata.file_size, extents);
   if (gaps.firstOffset !== null)
