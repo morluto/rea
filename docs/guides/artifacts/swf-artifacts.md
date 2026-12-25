@@ -289,6 +289,11 @@ This requires a straight-line expression. REA stops if a temporary
 would hide another name or a call would move ahead of a pending read.
 It leaves calls inside object literals and argument lists unsupported.
 
+If the compiler has already saved the results in function registers,
+the array can read those slots directly. Repeated slots keep their
+positions. The reader stops when one array mixes register reads with
+new calls, or when a surrounding expression requires a constant.
+
 MTASC pushes object properties in source order. REA keeps that order so
 recompiling the listing with MTASC preserves the order in which a
 `for…in` loop visits the keys.
