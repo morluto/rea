@@ -5,6 +5,7 @@ import {
   DOCUMENTED_PROVISIONING_KEYS,
   PROVISIONING_PROFILE_FORMAT,
   provisioningDistribution,
+  stringValues,
   type ProvisioningPayload,
   type ProvisioningProfileFacts,
 } from "../../domain/apple/provisioningProfile.js";
@@ -35,6 +36,7 @@ export interface ParsedProvisioningProfile {
   readonly allowlist: {
     readonly source: "der" | "plist";
     readonly entitlements: Entitlements;
+    readonly ambiguous: boolean;
   } | null;
   readonly limitations: readonly string[];
 }
@@ -213,12 +215,6 @@ const entitlementsOf = (payload: ProvisioningPayload): Entitlements | null => {
   return isRecord(value) ? (value as Record<string, JsonValue>) : null;
 };
 
-const stringValues = (value: unknown): string[] | null =>
-  Array.isArray(value) &&
-  value.every((entry): entry is string => typeof entry === "string")
-    ? value
-    : null;
-
 const agreedDistribution = (
   plist: DecodedPropertyList,
   der: DerProfile,
@@ -262,12 +258,17 @@ const cmsFacts = (
 const entitlementAllowlist = (
   der: DerProfile,
   entitlements: Entitlements | null,
+  ambiguous: boolean,
 ): ParsedProvisioningProfile["allowlist"] => {
   if (der.status === "undecodable") return null;
   if (der.status === "absent")
-    return entitlements === null ? null : { source: "plist", entitlements };
+    return entitlements === null
+      ? null
+      : { source: "plist", entitlements, ambiguous };
   const recorded = entitlementsOf(der.list.values);
-  return recorded === null ? null : { source: "der", entitlements: recorded };
+  return recorded === null
+    ? null
+    : { source: "der", entitlements: recorded, ambiguous: false };
 };
 
 export const parseProvisioningProfile = (
@@ -343,7 +344,11 @@ export const parseProvisioningProfile = (
         ),
       ),
     },
-    allowlist: entitlementAllowlist(der, entitlements),
+    allowlist: entitlementAllowlist(
+      der,
+      entitlements,
+      plist.repeatedKeys !== null,
+    ),
     limitations,
   };
 };

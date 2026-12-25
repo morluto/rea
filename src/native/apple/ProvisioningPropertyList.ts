@@ -20,6 +20,7 @@ export interface DecodedPropertyList {
   readonly source: Readonly<Record<string, unknown>>;
   readonly values: Readonly<Record<string, JsonValue>>;
   readonly limitations: readonly string[];
+  readonly repeatedKeys: string | null;
 }
 
 export const projectPropertyList = (source: unknown): DecodedPropertyList => {
@@ -30,6 +31,7 @@ export const projectPropertyList = (source: unknown): DecodedPropertyList => {
     source,
     values: projected.value as Record<string, JsonValue>,
     limitations: projectedScalarLimitations(projected),
+    repeatedKeys: null,
   };
 };
 
@@ -47,6 +49,7 @@ export const decodeProvisioningPropertyList = (
         DECODE_BYTES,
       );
   const projected = projectPropertyList(decoded.value);
+  const repeated = plistDuplicateKeyLimitations(decoded.duplicateKeys);
   const numbers = createPlistNumberProjection(decoded.numberLiterals);
   return {
     source: projected.source,
@@ -57,7 +60,8 @@ export const decodeProvisioningPropertyList = (
     limitations: [
       ...projected.limitations,
       ...numbers.limitations(),
-      ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
+      ...repeated,
     ],
+    repeatedKeys: repeated[0] ?? null,
   };
 };

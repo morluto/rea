@@ -48,7 +48,9 @@ entitlements an app is signed with. An app without a profile returns
 `entitlement_comparison` reads the entitlements from the signature of the main
 executable and checks each one against the profile. All architectures must be
 signed with the same entitlements. Otherwise `status` is `unknown` and `slices`
-shows what each one has.
+shows what each one has. `status` is also `unknown` when a key is declared more
+than once in the property list REA has to rely on, because readers may keep
+different values.
 
 | `result`            | Meaning                                                             |
 | ------------------- | ------------------------------------------------------------------- |

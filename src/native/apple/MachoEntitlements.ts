@@ -1,6 +1,10 @@
 import { decodeDerPropertyList } from "../../domain/apple/derPropertyList.js";
 import type { Entitlements } from "../../domain/apple/provisioningEntitlements.js";
 import type { SignedEntitlementSlice } from "../../domain/apple/provisioningProfile.js";
+import {
+  validateFatSliceIdentity,
+  type FatSliceDeclaration,
+} from "../../domain/apple/machoContainer.js";
 import type { SignedEntitlements } from "../../domain/apple/signedEntitlementComparison.js";
 import { machoArchitectureName } from "../../domain/apple/machoCpuIdentity.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
@@ -43,6 +47,7 @@ interface SliceRange {
   readonly size: number;
   readonly architecture: string;
   readonly issue: string | null;
+  readonly fat: FatSliceDeclaration | null;
 }
 
 const malformed = (detail: string) => malformedInput(FORMAT, detail);
@@ -56,7 +61,9 @@ const sliceRanges = async (
     throw malformedInput("mach-o", "The executable is not a Mach-O file");
   if (container.kind === "issue") throw readFailureError(container.failure);
   if (container.kind === "thin")
-    return [{ offset: 0, size, architecture: "unknown", issue: null }];
+    return [
+      { offset: 0, size, architecture: "unknown", issue: null, fat: null },
+    ];
   const { header, hidden } = container;
   if (hidden?.status === "failed") throw readFailureError(hidden.failure);
   return [
@@ -73,6 +80,7 @@ const sliceRanges = async (
       declaration.cpuSubtype,
     ),
     issue: rangeIssue?.detail ?? null,
+    fat: declaration,
   }));
 };
 
@@ -137,6 +145,7 @@ const readSlice = async (
       Pick<SignedEntitlementSlice, "source" | "forms_agree" | "reason">
     > = {},
     entitlements: Entitlements | null = null,
+    ambiguous = false,
   ): SignedEntitlements => ({
     slice: {
       architecture,
@@ -148,12 +157,18 @@ const readSlice = async (
       ...facts,
     },
     entitlements,
+    ambiguous,
   });
   if (range.issue !== null)
     return result("unreadable", { reason: range.issue });
   try {
     const table = await readSliceCommandTable(readAt, range.offset, range.size);
     if (table.status === "failed") throw readFailureError(table.failure);
+    const conflict =
+      range.fat === null
+        ? null
+        : validateFatSliceIdentity(range.fat, table.header);
+    if (conflict !== null) throw malformed(conflict);
     architecture = machoArchitectureName(
       table.header.cpuType,
       table.header.cpuSubtype,
@@ -182,21 +197,23 @@ const readSlice = async (
         ? undefined
         : projectPropertyList(decodeDerPropertyList(der)).values;
     const text =
-      xml === undefined
-        ? undefined
-        : decodeProvisioningPropertyList(xml).values;
-    const entitlements = binary ?? text;
+      xml === undefined ? undefined : decodeProvisioningPropertyList(xml);
+    const entitlements = binary ?? text?.values;
     if (entitlements === undefined) return result("no-entitlements", {}, {});
     return result(
       "read",
       {
         source: binary === undefined ? "xml" : "der",
         forms_agree:
-          binary === undefined || text === undefined
+          binary === undefined ||
+          text === undefined ||
+          text.repeatedKeys !== null
             ? null
-            : equalJsonValues(binary as JsonValue, text as JsonValue),
+            : equalJsonValues(binary as JsonValue, text.values as JsonValue),
+        reason: text?.repeatedKeys ?? null,
       },
       entitlements,
+      binary === undefined && text?.repeatedKeys != null,
     );
   } catch (cause: unknown) {
     if (!(cause instanceof ParseFailureError)) throw cause;

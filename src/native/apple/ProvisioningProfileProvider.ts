@@ -207,6 +207,11 @@ export class ProvisioningProfileProvider implements ProvisioningProfilePort {
   }
 }
 
+const DECODED_FORMATS = [PROVISIONING_PROFILE_FORMAT, "plist", "xml"];
+
+const isDecodeLimit = (cause: unknown): cause is ParseFailureError<"limit"> =>
+  DECODED_FORMATS.some((format) => isParseLimit(cause, format));
+
 const comparison = async (
   executable: ByteSource,
   profile: ParsedProvisioningProfile | null,
@@ -274,8 +279,7 @@ const failure = (
       path: active.path,
       description: "provisioning profile",
       recognise: (failed) => {
-        if (!isParseLimit(failed, PROVISIONING_PROFILE_FORMAT))
-          return undefined;
+        if (!isDecodeLimit(failed)) return undefined;
         const { name, maximum, required } = failed.failure.limit;
         return parseLimitConstraint(
           OPERATION,
