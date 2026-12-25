@@ -1597,6 +1597,8 @@
 
 - Report fixed-width fields cut by the end of a Deno compile section with their section offset and available and required bytes. [#21186](https://github.com/morluto/rea/pull/21186). Thanks @XiaoBinGan.
 
+- Report unknown coverage when a Nintendo DS header declares more bytes than the image contains. Keep the members that fit in the file. [#24543](https://github.com/morluto/rea/pull/24543). Thanks @XiaoBinGan.
+
 - Report Nintendo DS cartridge headers cut before 512 bytes as truncated once the format is recognized. [#21132](https://github.com/morluto/rea/pull/21132). Thanks @XiaoBinGan.
 
 - List declared Nintendo DS cartridge banners and report invalid ranges or checksums in inventory coverage. [#21702](https://github.com/morluto/rea/pull/21702). Thanks @PCTEJA.

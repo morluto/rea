@@ -412,6 +412,11 @@ export const parseNdsLayout = (
   const regions: NdsRegion[] = [];
   const { metadata } = header;
 
+  if (metadata.header_size > fileSize)
+    limitations.push(
+      `DS header_size ${String(metadata.header_size)} extends past the ${String(fileSize)}-byte file; the header area beyond the file was not read.`,
+    );
+
   for (const [role, binary] of [
     ["arm9", metadata.arm9],
     ["arm7", metadata.arm7],

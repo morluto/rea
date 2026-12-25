@@ -65,6 +65,24 @@ describe("Nintendo DS ROM boundaries", () => {
       });
   });
 
+  it("keeps coverage unknown when the declared header extends past the file", async () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(0x1_0000, 0x84);
+    resealNdsHeader(rom);
+    const result = await read(rom);
+    expect(result.entries.map((entry) => entry.path)).toContain(
+      "data/data/a.bin",
+    );
+    expect(result.coverage).toMatchObject({
+      status: "unknown",
+      limitations: [
+        expect.stringContaining(
+          `DS header_size 65536 extends past the ${String(rom.length)}-byte file`,
+        ),
+      ],
+    });
+  });
+
   it("omits an ARM9 binary that ends past the file", async () => {
     const rom = ndsRomFixture();
     rom.writeUInt32LE(0x10_0000, 0x2c);
