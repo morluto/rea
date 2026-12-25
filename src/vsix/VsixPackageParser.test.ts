@@ -9,15 +9,12 @@ import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { VsixPackageProvider } from "./VsixPackageProvider.js";
 import { ZipReader } from "@zip.js/zip.js";
 
 import {
   inspectVsixPackageInputSchema,
   MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
   MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES,
   VSIX_COMMANDS_CAP,
   vsixPackageSchema,
@@ -374,7 +371,7 @@ it.each([
 });
 
 it("enforces the catalog value budget when a comment contains a quote", async () => {
-  const values = "0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES);
+  const values = "0,".repeat(16);
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
       contributes: {
@@ -387,12 +384,12 @@ it("enforces the catalog value budget when a comment contains a quote", async ()
   });
   const result = await parseVsixPackage(bytes, artifactOf(bytes), {
     ...defaults,
-    max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+    max_json_values: 16,
   });
   expect(result.contributes.commands).toEqual([
     { command: "demo.run", title: "%demo.run.title%" },
   ]);
-  expect(result.limitations.join(" ")).toContain("manifest JSON allowance");
+  expect(result.limitations.join(" ")).toContain("max_json_values (16)");
 });
 
 it.each([null, {}, { message: 42 }, { message: "   " }])(
@@ -978,7 +975,7 @@ it("refuses a vsixmanifest larger than the metadata budget before reading it", a
 
 it("refuses a vsixmanifest with more XML nodes than its tree allowance", async () => {
   const bytes = await vsixPackageFixture({
-    vsixmanifest: `<PackageManifest>${"<x/>".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES)}</PackageManifest>`,
+    vsixmanifest: `<PackageManifest>${"<x/>".repeat(defaults.max_xml_nodes)}</PackageManifest>`,
   });
   await expect(
     parseVsixPackage(bytes, artifactOf(bytes), {
@@ -991,8 +988,8 @@ it("refuses a vsixmanifest with more XML nodes than its tree allowance", async (
       kind: "limit",
       limit: {
         name: "xml_nodes",
-        maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
-        required: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES + 1,
+        maximum: defaults.max_xml_nodes,
+        lowerBound: defaults.max_xml_nodes + 1,
       },
     },
   });
@@ -1010,12 +1007,15 @@ const packageJsonWithMain = (main: string): string =>
     main,
   });
 
-const manyValuesPackageJson = (main: string): string =>
-  `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)}0]}`;
+const manyValuesPackageJson = (main: string, count: number): string =>
+  `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(count)}0]}`;
 
 it("refuses a package.json with more JSON values than its parse allowance", async () => {
   const bytes = await vsixPackageFixture({
-    packageJson: manyValuesPackageJson("./out/extension.js"),
+    packageJson: manyValuesPackageJson(
+      "./out/extension.js",
+      defaults.max_json_values,
+    ),
   });
   await expect(
     parseVsixPackage(bytes, artifactOf(bytes), {
@@ -1028,45 +1028,28 @@ it("refuses a package.json with more JSON values than its parse allowance", asyn
       kind: "limit",
       limit: {
         name: "json_values",
-        maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-        required: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES + 1,
+        maximum: defaults.max_json_values,
+        lowerBound: defaults.max_json_values + 1,
       },
     },
   });
 });
 
-it("reports the package.json value refusal as a fixed parser allowance", async () => {
-  const root = await createTestTempDirectory("rea-vsix-json-values-");
-  const path = join(root, "demo.hello-1.2.3.vsix");
-  await writeFile(
-    path,
-    await vsixPackageFixture({
-      packageJson: manyValuesPackageJson("./out/extension.js"),
-    }),
-  );
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({
-        path,
-        max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      retryable: false,
-      fixedAllowance: {
-        kind: "parser",
-        limit: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-        unit: "values",
-      },
-    });
-    expect(JSON.stringify(projectAnalysisError(result.error))).not.toMatch(
-      /more memory|Raise /,
-    );
-  } finally {
-    await provider.close();
+it("accepts bounded overrides without changing the default VSIX structure budgets", () => {
+  for (const [parameter, maximum] of [
+    ["max_xml_nodes", 1_572_864],
+    ["max_json_values", 2_097_152],
+  ] as const) {
+    expect(defaults[parameter]).toBe(1_048_576);
+    const works = (n: number) =>
+      inspectVsixPackageInputSchema.safeParse({
+        path: defaults.path,
+        [parameter]: n,
+      }).success;
+    expect(works(0)).toBe(false);
+    expect(works(1)).toBe(true);
+    expect(works(maximum)).toBe(true);
+    expect(works(maximum + 1)).toBe(false);
   }
 });
 
@@ -1097,7 +1080,7 @@ it("does not parse or use index files when the directory package.json exceeds th
   const bytes = await vsixPackageFixture({
     packageJson: packageJsonWithMain("./out"),
     extraMembers: {
-      "extension/out/package.json": manyValuesPackageJson("./start.js"),
+      "extension/out/package.json": manyValuesPackageJson("./start.js", 64),
       "extension/out/start.js": "exports.activate = () => {};",
       "extension/out/index.js": "exports.activate = () => {};",
     },
@@ -1105,59 +1088,16 @@ it("does not parse or use index files when the directory package.json exceeds th
   const report = vsixPackageSchema.parse(
     await parseVsixPackage(bytes, artifactOf(bytes), {
       ...defaults,
-      max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+      max_json_values: 64,
     }),
   );
   expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
       "extension/out/package.json",
-      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+      64,
     ),
   );
-});
-
-it("reports the vsixmanifest node refusal as a fixed parser allowance", async () => {
-  const root = await createTestTempDirectory("rea-vsix-xml-nodes-");
-  const path = join(root, "demo.hello-1.2.3.vsix");
-  await writeFile(
-    path,
-    await vsixPackageFixture({
-      vsixmanifest: `<PackageManifest>${"<x/>".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES)}</PackageManifest>`,
-    }),
-  );
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({
-        path,
-        max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      retryable: false,
-      fixedAllowance: {
-        kind: "parser",
-        limit: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
-        unit: "nodes",
-      },
-    });
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      remediation: {
-        action: expect.stringContaining(
-          `${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES)}-node allowance`,
-        ),
-      },
-    });
-    expect(JSON.stringify(projected)).not.toMatch(/more memory|Raise /);
-  } finally {
-    await provider.close();
-  }
 });
 
 it("lists an oversize interesting member without a digest", async () => {

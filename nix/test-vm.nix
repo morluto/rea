@@ -1,5 +1,17 @@
-{ pkgs, rea }:
+{
+  pkgs,
+  rea,
+  nodejs,
+}:
 let
+  package = rea.packages.${pkgs.stdenv.hostPlatform.system}.default;
+  inherit
+    (pkgs.callPackage ./next-profile.nix {
+      inherit nodejs;
+      rea = package;
+    })
+    nextRea
+    ;
   smoke = pkgs.writeShellScript "rea-user-check" ''
     set -euo pipefail
     trap 'echo "REA guest check failed at line $LINENO" >&2' ERR
@@ -56,25 +68,68 @@ let
     cmp user.json .claude.json
     test -s "$HOME/.claude/skills/reverse-engineer-anything/SKILL.md"
   '';
+  generations = pkgs.writeShellScript "rea-generations" ''
+    set -euo pipefail
+    trap 'echo "REA profile generation check failed at line $LINENO" >&2' ERR
+    test "$(id -u)" != 0
+    profile() {
+      nix --offline --extra-experimental-features "nix-command flakes" profile "$@"
+    }
+    profile add ${package}
+    cli="$HOME/.nix-profile/bin/rea"
+    test "$cli" -ef ${package}/bin/rea
+    mkdir -p .local/bin
+    ln -s ../../.nix-profile/bin/rea .local/bin/selected
+    setup() {
+      env -i HOME="$HOME" PATH=/no-ambient-tools "$1" setup \
+        --client claude_code --client codex --client cursor --skill=false --yes --json
+    }
+    setup "$HOME/.local/bin/selected" > setup.json
+    unlink .local/bin/selected
+    jq -e '.status == "ready"' setup.json
+    for file in .claude.json .cursor/mcp.json; do
+      jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' "$file"
+    done
+    grep -Fx "command = \"$cli\"" .codex/config.toml
+    grep -Fx 'args = ["mcp"]' .codex/config.toml
+    sha256sum .claude.json .cursor/mcp.json .codex/config.toml > configs
+    mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
+
+    verify() {
+      test "$cli" -ef "$1/bin/rea"
+      env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
+        "''${command[@]}" doctor --json > mcp.json
+      jq -e '.healthy and .inventory.tools.observed > 0' mcp.json
+      setup "$cli" > again.json
+      jq -e '.status == "ready" and .appliedActions == []' again.json
+      sha256sum -c configs
+    }
+    profile add --priority 1 ${nextRea}
+    verify ${nextRea}
+    profile rollback
+    verify ${package}
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "rea";
   requiredFeatures.kvm = false;
-  globalTimeout = 1200;
+  globalTimeout = 2160;
   nodes.machine = {
     imports = [ rea.nixosModules.default ];
     programs.rea.enable = true;
     users.users.tester.isNormalUser = true;
     users.users.profileuser = {
       isNormalUser = true;
-      packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+      packages = [ package ];
     };
+    users.users.generationuser.isNormalUser = true;
     networking.useDHCP = false;
     environment.systemPackages = [ pkgs.jq ];
     virtualisation = {
       additionalPaths = [
         smoke
         userSmoke
+        generations
       ];
       cores = 3;
       memorySize = 3072;
@@ -91,6 +146,7 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("su - tester -c ${smoke}", timeout=timedelta(minutes=15))
     machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=5))
+    machine.succeed("su - generationuser -c ${generations}", timeout=timedelta(minutes=15))
     machine.succeed("test ! -e /root/.claude.json")
   '';
 }
