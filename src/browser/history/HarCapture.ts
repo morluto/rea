@@ -119,7 +119,7 @@ export const decodeHarCapture = (
           : []),
         ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
           ? [
-              `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect or a cached response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+              `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)

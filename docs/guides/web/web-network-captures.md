@@ -168,13 +168,12 @@ optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 The same writer can report a negative `timings.wait`, or a negative
-`timings.blocked` other than `-1`, for an internal redirect or a cached
-response. It subtracts two clock readings for `wait` and adds to a starting
-value of `-1` for `blocked`, without a lower bound. REA retains those values in
+`timings.blocked` other than `-1`, for an internal redirect, a cached response
+or a request without a response. It calculates both values from clock readings
+without a lower bound. REA retains those values in
 reported Evidence and replaces them only in its validation copy for this
 declared producer. The record's `limitations` say that a negative time is not a
-measurement. Negative values in other timings, or from other producers, remain
-validation failures.
+measurement. The rules for other timings and other producers stay the same.
 Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
 `expires` as `""` for a response cookie without an expiry date:
 [the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)
