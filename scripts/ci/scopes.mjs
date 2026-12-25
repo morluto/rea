@@ -900,6 +900,7 @@ const PATH_SCOPES = {
     "src/go/**",
     "src/domain/go/**",
     "src/domain/dosMz.ts",
+    "src/domain/native/readBinaryContainer.ts",
     "src/application/go/**",
     "src/contracts/go/**",
     "src/composition/go.ts",
