@@ -263,3 +263,20 @@ it("keeps a mapped wrapper callback changed by eval beneath a shadowed name", ()
   expect(timers("")).toEqual([{ kind: "schedule", method: "setTimeout" }]);
   expect(timers('"use strict";')).toEqual([]);
 });
+
+it("keeps a timer after eval removes a with capture and rebinds the outer callback", () => {
+  const timers = (body: string) =>
+    analyzeCommonJsSemanticFixture(`
+      const { setTimeout } = require("node:timers");
+      function run() {
+        let require = "code";
+        with ({ __proto__: null, require: 0 }) { ${body} }
+        setTimeout(require, 0);
+      }
+      run();
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+  expect(timers("void require;")).toEqual([]);
+  expect(timers('eval("delete require; require = () => {}");')).toEqual([
+    { kind: "schedule", method: "setTimeout" },
+  ]);
+});

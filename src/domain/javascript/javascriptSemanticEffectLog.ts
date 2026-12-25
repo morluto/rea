@@ -164,7 +164,12 @@ const opaqueLookupMayTargetBinding = (
   site: t.Node,
   binding: JavaScriptSemanticBindingState,
 ): boolean => {
-  const lookup = semanticBindingLookupAt(state, site, binding.name);
+  const lookup = semanticBindingLookupAt(
+    state,
+    site,
+    binding.name,
+    "opaque-write",
+  );
   return "binding" in lookup && lookup.binding.bindingId === binding.bindingId;
 };
 

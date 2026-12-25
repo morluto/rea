@@ -337,10 +337,13 @@ type SemanticBindingLookup =
         | "implicit-arguments";
     };
 
+type SemanticBindingLookupMode = "read" | "opaque-write";
+
 export const semanticBindingLookupFromScope = (
   scope: JavaScriptSemanticScopeState | undefined,
   name: string,
   state: JavaScriptSemanticAnalysisState,
+  mode: SemanticBindingLookupMode = "read",
 ): SemanticBindingLookup => {
   let uncertain = false;
   while (scope !== undefined) {
@@ -362,8 +365,8 @@ export const semanticBindingLookupFromScope = (
         scope.dynamicWithStatement,
         name,
       );
-      if (lookup === "captures") return { kind: "captured" };
-      if (lookup === "unknown") uncertain = true;
+      if (lookup === "captures" && mode === "read") return { kind: "captured" };
+      if (lookup !== "skips") uncertain = true;
     }
     scope =
       scope.parentScopeId === null
@@ -377,11 +380,13 @@ export const semanticBindingLookupAt = (
   state: JavaScriptSemanticAnalysisState,
   node: t.Node,
   name: string,
+  mode: SemanticBindingLookupMode = "read",
 ): SemanticBindingLookup =>
   semanticBindingLookupFromScope(
     semanticScopeForNode(state, node),
     name,
     state,
+    mode,
   );
 
 export const resolveSemanticBindingFromScope = (
