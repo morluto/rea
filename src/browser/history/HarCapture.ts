@@ -174,7 +174,8 @@ const projectHar = (
           `HAR exceeds max_nesting_depth (${String(maxDepth)} levels).`,
           buildPointer(),
         );
-      if (item instanceof LosslessNumber) return validationNumber(item.value);
+      if (item instanceof LosslessNumber)
+        return validationNumber(item.value, path);
       if (
         typeof item === "string" ||
         item === null ||
@@ -351,10 +352,19 @@ const projectHar = (
   };
 };
 
-const validationNumber = (literal: string): number => {
+const validationNumber = (literal: string, path: readonly string[]): number => {
   const nearest = Number(literal);
+  if (Number.isFinite(nearest)) {
+    if (!Number.isInteger(nearest)) return nearest;
+  } else if (
+    path.length === 5 &&
+    path[0] === "log" &&
+    path[1] === "entries" &&
+    path[3] === "timings"
+  ) {
+    return nearest;
+  }
   if (integerLexeme(literal)) return nearest;
-  if (Number.isFinite(nearest) && !Number.isInteger(nearest)) return nearest;
   return literal.startsWith("-") ? -0.5 : 0.5;
 };
 

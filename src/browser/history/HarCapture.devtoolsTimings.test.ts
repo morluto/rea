@@ -58,20 +58,43 @@ it.each([
   expect(() => decode([timings])).toThrow(expect.objectContaining({ pointer }));
 });
 
-it.each(["wait", "blocked"])(
-  "refuses a %s timing outside the finite number range",
-  (field) => {
-    const { log } = historicalHar();
-    const entry = log.entries[0]!;
-    const timings = { ...entry.timings, [field]: "timing-literal" };
-    const text = JSON.stringify({
-      log: { ...log, creator: DEVTOOLS, entries: [{ ...entry, timings }] },
-    }).replace('"timing-literal"', "-1e309");
-    expect(() => decodeHarCapture(text, [])).toThrow(
+const timingCapture = (field: string, literal: string) => {
+  const { log } = historicalHar();
+  const entry = log.entries[0]!;
+  const timings = { ...entry.timings, [field]: "timing-literal" };
+  return JSON.stringify({
+    log: { ...log, creator: DEVTOOLS, entries: [{ ...entry, timings }] },
+  }).replace('"timing-literal"', literal);
+};
+
+it.each([
+  { field: "wait", literal: "-1e309" },
+  { field: "blocked", literal: "-1e309" },
+  { field: "wait", literal: `-1${"0".repeat(309)}.5` },
+  { field: "blocked", literal: `-1.${"0".repeat(309)}5e309` },
+])(
+  "refuses an overflowing negative $field timing (case %#)",
+  ({ field, literal }) => {
+    expect(() => decodeHarCapture(timingCapture(field, literal), [])).toThrow(
       expect.objectContaining({ pointer: `/log/entries/0/timings/${field}` }),
     );
   },
 );
+
+it.each([
+  { literal: "-1e-400", adapted: true },
+  { literal: "1e309", adapted: false },
+])("retains the original wait time $literal", ({ literal, adapted }) => {
+  const { records } = decodeHarCapture(timingCapture("wait", literal), []);
+  expect(records[0]?.numeric_literals).toContainEqual({
+    pointer: "/timings/wait",
+    producer_type: "json-number",
+    literal,
+  });
+  expect(
+    records[0]?.limitations.some((text) => text.includes(LIMITATION)),
+  ).toBe(adapted);
+});
 
 it("keeps an explicitly sensitive negative time out of the report", () => {
   const { records } = decode([{ wait: -2.75 }], DEVTOOLS, ["-2.75"]);
