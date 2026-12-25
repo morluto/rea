@@ -517,10 +517,12 @@ describe("guided prompt completion from complete inventories", () => {
       "Ａpp",
     ]);
 
-    const malformed = createPromptCompletionSource({
-      execute: () => Promise.resolve(observed(["valid", 1])),
-    });
-    expect(await malformed.complete("document", "")).toEqual([]);
+    for (const invalid of [1, ""]) {
+      const malformed = createPromptCompletionSource({
+        execute: () => Promise.resolve(observed(["valid", invalid])),
+      });
+      expect(await malformed.complete("document", "val")).toEqual([]);
+    }
   });
 });
 
