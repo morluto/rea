@@ -2060,6 +2060,11 @@ it.each([
     "src/ghidra/GhidraBridgeSources.ts",
     { code: true, ghidra_bridge: true, runtime: true, package: true },
   ],
+  ...scopeCases(
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
+    "src/ghidra/GhidraClient.ts",
+    "src/providers/BridgeRuntimeRoots.ts",
+  ),
   [
     "bridge/ghidra/Example.java",
     {
