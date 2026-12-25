@@ -57,6 +57,16 @@ it.each([
 });
 
 it.each([
+  ["a protocol-relative URL", "//user:secret@api.example.test/x"],
+  [
+    "a URL with mixed slashes after the scheme",
+    "https:/\\user@api.example.test/x",
+  ],
+] as const)("emits no request for credentials in %s", (_name, url) => {
+  expect(requestsFor(`fetch(${JSON.stringify(url)})`)).toEqual([]);
+});
+
+it.each([
   [
     "a method removed while the Request dictionary is read",
     'fetch(url, { get cache() { delete this.method; return "default"; }, method: "CONNECT" })',

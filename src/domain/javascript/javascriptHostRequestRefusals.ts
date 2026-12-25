@@ -21,13 +21,13 @@ const carriesCredentials = (url: string): boolean => {
   const parsedText = url
     .replace(/^[\u0000- ]+|[\u0000- ]+$/gu, "")
     .replace(/[\t\n\r]/gu, "");
-  if (
-    !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(parsedText) ||
-    !URL.canParse(parsedText)
-  )
-    return false;
-  const parsed = new URL(parsedText);
-  return parsed.username !== "" || parsed.password !== "";
+  const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/u.exec(parsedText);
+  const authority = parsedText.slice(scheme?.[0].length ?? 0);
+  if (!/^[\\/]{2}/u.test(authority)) return false;
+  const parsed = scheme
+    ? URL.parse(parsedText)
+    : URL.parse(parsedText, "http://base.invalid/");
+  return parsed !== null && (parsed.username !== "" || parsed.password !== "");
 };
 
 const recordHeaderNames = (
