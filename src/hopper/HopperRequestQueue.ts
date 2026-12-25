@@ -66,7 +66,6 @@ interface QueuedRequest {
   abortListener: Disposable | undefined;
   callerState: HopperCallerState;
   stage: HopperWireStage;
-  startedAt: number | undefined;
   heartbeat: NodeJS.Timeout | undefined;
   deadline: NodeJS.Timeout | undefined;
   readonly deadlineAt: number | undefined;
@@ -74,8 +73,9 @@ interface QueuedRequest {
 }
 
 export class HopperRequestQueue {
-  readonly #queue = new SerialBridgeRequests<QueuedRequest>((entry) =>
-    this.#start(entry),
+  readonly #queue = new SerialBridgeRequests<QueuedRequest>(
+    (entry) => this.#start(entry),
+    (entry) => (entry.callerState === "settled" ? null : entry.callerState),
   );
 
   constructor(private readonly send: RequestSender) {}
@@ -115,7 +115,6 @@ export class HopperRequestQueue {
         abortListener: undefined,
         callerState: "waiting",
         stage: "queued",
-        startedAt: undefined,
         heartbeat: undefined,
         deadline: undefined,
         deadlineAt:
@@ -123,9 +122,10 @@ export class HopperRequestQueue {
         timeoutMs,
       };
       if (entry.signal !== undefined)
-        entry.abortListener = addAbortListener(entry.signal, () =>
-          this.#abandon(entry, { kind: "cancelled" }),
-        );
+        entry.abortListener = addAbortListener(entry.signal, () => {
+          if (!this.#expireIfElapsed(entry))
+            this.#abandon(entry, { kind: "cancelled" });
+        });
       if (timeoutMs !== undefined)
         entry.deadline = setTimeout(
           () => this.#abandon(entry, { kind: "timed_out", timeoutMs }),
@@ -198,24 +198,11 @@ export class HopperRequestQueue {
   }
 
   activity(): BridgeRequestActivity | null {
-    const active = this.#queue.active;
-    if (
-      active === undefined ||
-      active.startedAt === undefined ||
-      active.callerState === "settled"
-    )
-      return null;
-    return {
-      requestId: active.id,
-      operation: active.method,
-      elapsedMs: Math.max(0, Math.round(performance.now() - active.startedAt)),
-      callerState: active.callerState,
-      queuedRequests: this.#queue.waiting.length,
-    };
+    return this.#queue.activity();
   }
 
   hasQueued(id: number): boolean {
-    return this.#queue.waiting.some((entry) => entry.id === id);
+    return this.#queue.hasWaiting((entry) => entry.id === id);
   }
 
   #start(entry: QueuedRequest): void {
@@ -228,7 +215,7 @@ export class HopperRequestQueue {
       this.#queue.release(entry);
       return;
     }
-    entry.startedAt = performance.now();
+    this.#queue.admit(entry, entry.id);
     this.#report(entry, `${entry.method} started on Hopper's serial bridge`);
     this.#expireIfElapsed(entry);
     if (this.#queue.active !== entry || entry.callerState !== "waiting") {
@@ -236,12 +223,12 @@ export class HopperRequestQueue {
       return;
     }
     entry.heartbeat = setInterval(() => {
-      if (entry.callerState !== "waiting" || entry.startedAt === undefined)
+      const activity = this.activity();
+      if (activity?.callerState !== "waiting" || this.#queue.active !== entry)
         return;
-      const elapsed = Math.round(performance.now() - entry.startedAt);
       this.#report(
         entry,
-        `${entry.method} is still running in Hopper (${String(elapsed)} ms elapsed)`,
+        `${entry.method} is still running in Hopper (${String(activity.elapsedMs)} ms elapsed)`,
       );
     }, 1_000);
     try {
@@ -339,6 +326,7 @@ export class HopperRequestQueue {
   }
 
   #reportUpdate(entry: QueuedRequest, update: ProgressUpdate): void {
+    if (this.#expireIfElapsed(entry)) return;
     try {
       void Promise.resolve(entry.progress?.report(update)).catch(
         (cause: unknown) => {

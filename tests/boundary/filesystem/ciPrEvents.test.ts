@@ -68,7 +68,7 @@ it("uses only explicit color settings in workflow fixtures", ({
   expect(workflowFixtureEnvironment({ NO_COLOR: "1" }).NO_COLOR).toBe("1");
 });
 
-it("refreshes title validation on edits without checking out PR code or cancelling CI", async () => {
+it("runs title validation on edits and reviews without cancelling other checks", async () => {
   const title = await workflow("pr-title.yml");
   expect(title.on.pull_request).toMatchObject({
     types: ["opened", "synchronize", "reopened", "edited"],
@@ -77,9 +77,7 @@ it("refreshes title validation on edits without checking out PR code or cancelli
     types: ["submitted", "dismissed"],
   });
   expect(title.permissions).toEqual({ "pull-requests": "read" });
-  expect(title.concurrency?.group).not.toBe(
-    (await workflow("ci.yml")).concurrency?.group,
-  );
+  expect(title.concurrency).toBeUndefined();
   const jobs = Object.values(title.jobs);
   expect(jobs).toHaveLength(1);
   expect(jobs[0]?.name).toBe("Conventional PR title");

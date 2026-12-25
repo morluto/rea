@@ -157,48 +157,88 @@ const physicalInventoryAllocation = (
   return { nodeEntries, records };
 };
 
+interface InventoryParseOptions {
+  readonly admitPhysicalInventory?: (
+    allocation: ArtifactInventoryAllocation,
+  ) => void;
+}
+
+type InventoryCheckpoint = () => boolean;
+
+const INVENTORY_CHECKPOINT_ROWS = 1_024;
+
+const inventoryCheckpoint = (): InventoryCheckpoint => {
+  let rows = 0;
+  return () => ++rows % INVENTORY_CHECKPOINT_ROWS === 0;
+};
+
+const finishInventorySteps = <Value>(steps: Generator<void, Value>): Value => {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
 export const parseArtifactInventoryEvidence = (
   input: unknown,
-  options: {
-    readonly admitPhysicalInventory?: (
-      allocation: ArtifactInventoryAllocation,
-    ) => void;
-  } = {},
-): ParsedInventorySet => {
+  options: InventoryParseOptions = {},
+): ParsedInventorySet =>
+  finishInventorySteps(parseArtifactInventoryEvidenceSteps(input, options));
+
+export function* parseArtifactInventoryEvidenceSteps(
+  input: unknown,
+  options: InventoryParseOptions = {},
+): Generator<void, ParsedInventorySet> {
   const carriers = Array.isArray(input) ? input : [input];
   if (carriers.length === 0)
     throw new ArtifactInventoryCarrierError(
       "Artifact inventory requires at least one Evidence carrier",
     );
   options.admitPhysicalInventory?.(physicalInventoryAllocation(carriers));
-  const evidence = carriers.map((carrier) => {
+  const checkpoint = inventoryCheckpoint();
+  const evidence: Evidence[] = [];
+  for (const carrier of carriers) {
     const parsed = readEvidence(carrier);
     if (!parsed.ok) throw parsed.error;
-    return parsed.value;
-  });
+    evidence.push(parsed.value);
+    if (checkpoint()) yield;
+  }
   try {
-    const pageGroups = evidence.map((carrier, index) => {
-      if (carrier.operation === "inventory_artifact")
-        return [parseInventoryEvidencePage(carrier)];
-      if (carrier.operation !== "inspect_artifact")
-        throw new ArtifactInventoryCarrierError(
-          "Artifact inventory requires inventory_artifact or inspect_artifact Evidence",
-          index,
+    const pageGroups: (readonly ArtifactInventoryResult[])[] = [];
+    for (const [index, carrier] of evidence.entries()) {
+      if (carrier.operation === "inventory_artifact") {
+        pageGroups.push([
+          yield* parseInventoryEvidencePage(carrier, checkpoint),
+        ]);
+      } else {
+        if (carrier.operation !== "inspect_artifact")
+          throw new ArtifactInventoryCarrierError(
+            "Artifact inventory requires inventory_artifact or inspect_artifact Evidence",
+            index,
+          );
+        const { normalized_result, subject } = carrier;
+        immutableJsonSnapshotMember(carrier, "normalized_result");
+        const parsed = yield* parseInspectionInventoryPayload(
+          normalized_result,
+          subject,
+          checkpoint,
         );
-      const { normalized_result, subject } = carrier;
-      immutableJsonSnapshotMember(carrier, "normalized_result");
-      return withInventoryValidation(
-        () => parseInspectionInventoryPayload(normalized_result, subject).pages,
-      );
-    });
+        pageGroups.push(parsed.pages);
+      }
+    }
     if (pageGroups.length === 1)
-      return { evidence, inventory: assembleInventoryResults(pageGroups[0]!) };
+      return {
+        evidence,
+        inventory: yield* assembleInventoryResults(pageGroups[0]!, checkpoint),
+      };
     for (const pages of pageGroups)
-      if (pages.length > 1) assembleInventoryResults(pages);
+      if (pages.length > 1) yield* assembleInventoryResults(pages, checkpoint);
     try {
       return {
         evidence,
-        inventory: assembleInventoryResults(pageGroups.flat()),
+        inventory: yield* assembleInventoryResults(
+          pageGroups.flat(),
+          checkpoint,
+        ),
       };
     } catch (cause: unknown) {
       if (!(cause instanceof ArtifactInventoryCompositionError)) throw cause;
@@ -208,43 +248,48 @@ export const parseArtifactInventoryEvidence = (
     }
   } catch (cause: unknown) {
     if (cause instanceof ArtifactInventoryCarrierError) throw cause;
-    if (!(cause instanceof ArtifactInventoryValidationError)) throw cause;
-    throw new EvidenceIntegrityError(cause.message, {
-      cause,
-      userMessage: cause.message,
+    const validation =
+      cause instanceof z.ZodError
+        ? new ArtifactInventoryValidationError(cause.message, { cause })
+        : cause;
+    if (!(validation instanceof ArtifactInventoryValidationError))
+      throw validation;
+    throw new EvidenceIntegrityError(validation.message, {
+      cause: validation,
+      userMessage: validation.message,
     });
   }
-};
-
-const withInventoryValidation = <Value>(parse: () => Value): Value => {
-  try {
-    return parse();
-  } catch (cause: unknown) {
-    if (!(cause instanceof z.ZodError)) throw cause;
-    throw new ArtifactInventoryValidationError(cause.message, { cause });
-  }
-};
+}
 
 export const parseArtifactInspectionInventoryResult = (
   input: unknown,
   subject: Evidence["subject"] | undefined,
 ): ParsedArtifactInspectionInventory => {
-  const parsed = parseInspectionInventoryPayload(input, subject);
+  const checkpoint = inventoryCheckpoint();
+  const parsed = finishInventorySteps(
+    parseInspectionInventoryPayload(input, subject, checkpoint),
+  );
   return {
     inspection: parsed.inspection,
-    inventory: assembleInventoryResults(parsed.pages),
+    inventory: finishInventorySteps(
+      assembleInventoryResults(parsed.pages, checkpoint),
+    ),
     evidenceIds: parsed.evidenceIds,
   };
 };
 
-const parseInspectionInventoryPayload = (
+function* parseInspectionInventoryPayload(
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): {
-  readonly inspection: ArtifactInspectionResult;
-  readonly pages: readonly ArtifactInventoryResult[];
-  readonly evidenceIds: readonly string[];
-} => {
+  checkpoint: InventoryCheckpoint,
+): Generator<
+  void,
+  {
+    readonly inspection: ArtifactInspectionResult;
+    readonly pages: readonly ArtifactInventoryResult[];
+    readonly evidenceIds: readonly string[];
+  }
+> {
   const parsedInspection = parseArtifactInspectionResult(input);
   const inspection =
     parsedInspection !== input && isImmutableJsonSnapshot(input)
@@ -285,9 +330,14 @@ const parseInspectionInventoryPayload = (
         "Artifact inspection substep evidence ID does not match nested Evidence",
       );
     pages.push(
-      parseInventoryEvidencePage(evidence, step.evidence.normalized_result),
+      yield* parseInventoryEvidencePage(
+        evidence,
+        checkpoint,
+        step.evidence.normalized_result,
+      ),
     );
     evidenceIds.push(evidence.evidence_id);
+    if (checkpoint()) yield;
   }
   const firstPage = pages[0];
   if (firstPage === undefined)
@@ -296,7 +346,7 @@ const parseInspectionInventoryPayload = (
     );
   validateInspectionSubject(subject, inspection, firstPage);
   return { inspection, pages, evidenceIds };
-};
+}
 
 const validateInspectionSubject = (
   subject: Evidence["subject"] | undefined,
@@ -322,37 +372,51 @@ const validateInspectionSubject = (
 export const parseArtifactInventoryResult = (
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): InventorySet =>
-  assembleInventoryResults([parseInventoryPage(input, subject)]);
+): InventorySet => {
+  const checkpoint = inventoryCheckpoint();
+  const page = finishInventorySteps(
+    parseInventoryPage(input, subject, checkpoint),
+  );
+  return finishInventorySteps(assembleInventoryResults([page], checkpoint));
+};
 
-const parseInventoryPage = (
+function* parseInventoryPage(
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): ArtifactInventoryResult => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, ArtifactInventoryResult> {
   const parsed = artifactInventoryResultSchema.parse(input);
   const inventory = canBorrowParsedJsonSnapshot(input, parsed)
     ? input
     : isImmutableJsonSnapshot(input)
       ? freezeJsonSnapshot(parsed)
       : parsed;
-  return validateInventoryPage(inventory, subject);
-};
+  return yield* validateInventoryPage(inventory, subject, checkpoint);
+}
 
-const parseInventoryEvidencePage = (
+function* parseInventoryEvidencePage(
   evidence: Evidence,
+  checkpoint: InventoryCheckpoint,
   inspectionPage?: ArtifactInventoryResult,
-): ArtifactInventoryResult => {
+): Generator<void, ArtifactInventoryResult> {
   if (evidence.operation !== "inventory_artifact")
     throw new ArtifactInventoryValidationError(
       "Artifact inventory page must be inventory_artifact Evidence",
     );
-  return withInventoryValidation(() =>
-    inspectionPage !== undefined &&
+  try {
+    return yield* inspectionPage !== undefined &&
     evidence.normalized_result === inspectionPage
-      ? validateInventoryPage(inspectionPage, evidence.subject)
-      : parseInventoryPage(evidence.normalized_result, evidence.subject),
-  );
-};
+      ? validateInventoryPage(inspectionPage, evidence.subject, checkpoint)
+      : parseInventoryPage(
+          evidence.normalized_result,
+          evidence.subject,
+          checkpoint,
+        );
+  } catch (cause: unknown) {
+    if (!(cause instanceof z.ZodError)) throw cause;
+    throw new ArtifactInventoryValidationError(cause.message, { cause });
+  }
+}
 
 export type ArtifactInventorySubject =
   | EvidenceSubjectTarget
@@ -439,10 +503,11 @@ export const validateArtifactInventorySubject = (
     );
 };
 
-const validateInventoryPage = (
+function* validateInventoryPage(
   inventory: ArtifactInventoryResult,
   subject: Evidence["subject"] | undefined,
-): ArtifactInventoryResult => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, ArtifactInventoryResult> {
   validateArtifactInventorySubject(subject, inventory);
   const manifest = inventory.manifest;
   if (manifest.root_artifact_id !== artifactIdForContent(manifest.root_sha256))
@@ -457,6 +522,7 @@ const validateInventoryPage = (
       "Artifact manifest ID does not match its commitment",
     );
   for (const occurrence of inventory.occurrences) {
+    if (checkpoint()) yield;
     if (occurrence.logical_path !== ".") continue;
     if (
       occurrence.artifact_id !== manifest.root_artifact_id ||
@@ -480,19 +546,16 @@ const validateInventoryPage = (
         "Artifact occurrence ID does not match its identity",
       );
   }
-  assertUnique(
-    inventory.nodes.map(({ artifact_id: id }) => id),
-    "node ID",
-  );
-  assertUnique(
-    inventory.occurrences.map(({ occurrence_id: id }) => id),
+  yield* assertUnique(inventory.nodes, "artifact_id", "node ID", checkpoint);
+  yield* assertUnique(
+    inventory.occurrences,
+    "occurrence_id",
     "occurrence ID",
+    checkpoint,
   );
-  assertUnique(
-    inventory.edges.map(({ edge_id: id }) => id),
-    "edge ID",
-  );
-  for (const node of inventory.nodes)
+  yield* assertUnique(inventory.edges, "edge_id", "edge ID", checkpoint);
+  for (const node of inventory.nodes) {
+    if (checkpoint()) yield;
     if (
       node.artifact_id !== artifactIdForNode(node) &&
       !(
@@ -503,8 +566,9 @@ const validateInventoryPage = (
       throw new ArtifactInventoryValidationError(
         "Artifact node ID is not content-addressed",
       );
+  }
   return inventory;
-};
+}
 
 const inventoryHeaderCheck = (first: ArtifactInventoryResult) => {
   const policyJson = canonicalJson(
@@ -557,9 +621,10 @@ const inventoryHeaderCheck = (first: ArtifactInventoryResult) => {
   };
 };
 
-const assembleInventoryResults = (
+function* assembleInventoryResults(
   pages: readonly ArtifactInventoryResult[],
-): InventorySet => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, InventorySet> {
   const first = pages[0];
   if (first === undefined)
     throw new ArtifactInventoryValidationError(
@@ -572,9 +637,12 @@ const assembleInventoryResults = (
   const edges = new Map<string, ArtifactInventoryResult["edges"][number]>();
   for (const page of pages) {
     if (page !== first) checkHeader?.(page);
-    for (const node of page.nodes)
+    for (const node of page.nodes) {
+      if (checkpoint()) yield;
       mergeExact(nodes, node.artifact_id, node, "node");
+    }
     for (const occurrence of page.occurrences) {
+      if (checkpoint()) yield;
       mergeExact(
         occurrences,
         occurrence.occurrence_id,
@@ -582,14 +650,21 @@ const assembleInventoryResults = (
         "occurrence",
       );
     }
-    for (const edge of page.edges)
+    for (const edge of page.edges) {
+      if (checkpoint()) yield;
       mergeExact(edges, edge.edge_id, edge, "edge");
+    }
   }
-  const inventory = orderedInventory(first, pages, {
-    nodes,
-    occurrences,
-    edges,
-  });
+  const inventory = yield* orderedInventory(
+    first,
+    pages,
+    {
+      nodes,
+      occurrences,
+      edges,
+    },
+    checkpoint,
+  );
   if (
     inventory.nodes.length > inventory.manifest.node_count ||
     inventory.occurrences.length > inventory.manifest.occurrence_count ||
@@ -599,6 +674,7 @@ const assembleInventoryResults = (
       "Artifact inventory members exceed their manifest counts",
     );
   for (const edge of inventory.edges) {
+    if (checkpoint()) yield;
     const occurrence = occurrences.get(edge.occurrence_id);
     if (occurrence === undefined) continue;
     if (occurrence.artifact_id === null)
@@ -611,11 +687,11 @@ const assembleInventoryResults = (
       );
   }
   if (inventory.complete)
-    validateCompleteInventory(inventory, nodes, occurrences);
+    yield* validateCompleteInventory(inventory, nodes, occurrences, checkpoint);
   return inventory;
-};
+}
 
-const orderedInventory = (
+function* orderedInventory(
   first: ArtifactInventoryResult,
   pages: readonly ArtifactInventoryResult[],
   values: {
@@ -626,11 +702,14 @@ const orderedInventory = (
       ArtifactInventoryResult["edges"][number]
     >;
   },
-): InventorySet => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, InventorySet> {
   const nodes = sortByStringKey([...values.nodes.values()], "artifact_id");
-  const occurrences = orderOccurrences(first.manifest.root_artifact_id, [
-    ...values.occurrences.values(),
-  ]);
+  const occurrences = yield* orderOccurrences(
+    first.manifest.root_artifact_id,
+    [...values.occurrences.values()],
+    checkpoint,
+  );
   const edges = sortByStringKey([...values.edges.values()], "edge_id");
   const limitations = uniqueSorted(pages.flatMap((page) => page.limitations));
   return {
@@ -652,36 +731,45 @@ const orderedInventory = (
       occurrences.length === first.manifest.occurrence_count &&
       edges.length === first.manifest.edge_count,
   };
-};
+}
 
-const orderOccurrences = (
+function* orderOccurrences(
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
-): ArtifactOccurrence[] => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, ArtifactOccurrence[]> {
   sortByStringKey(occurrences, "logical_path");
   for (let start = 0; start < occurrences.length;) {
+    if (checkpoint()) yield;
     const path = occurrences[start]!.logical_path;
     let end = start + 1;
-    while (occurrences[end]?.logical_path === path) end++;
+    while (occurrences[end]?.logical_path === path) {
+      if (checkpoint()) yield;
+      end++;
+    }
     if (end - start > 1) {
       const group = occurrences.slice(start, end);
-      orderDuplicateOccurrences(rootArtifactId, path, group);
-      for (let index = start; index < end; index++)
+      yield* orderDuplicateOccurrences(rootArtifactId, path, group, checkpoint);
+      for (let index = start; index < end; index++) {
+        if (checkpoint()) yield;
         occurrences[index] = group[index - start]!;
+      }
     }
     start = end;
   }
   return occurrences;
-};
+}
 
-const orderDuplicateOccurrences = (
+function* orderDuplicateOccurrences(
   rootArtifactId: string,
   path: string,
   group: ArtifactOccurrence[],
-): void => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, void> {
   const ordinalById = new Map<string, number>();
   const kinds = new Set(group.map(({ entry_kind }) => entry_kind));
   for (let ordinal = 0; ordinal < group.length; ordinal++) {
+    if (checkpoint()) yield;
     for (const entryKind of kinds)
       ordinalById.set(
         occurrenceIdForLocation({
@@ -699,13 +787,14 @@ const orderDuplicateOccurrences = (
         (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
       compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
   );
-};
+}
 
-const validateCompleteInventory = (
+function* validateCompleteInventory(
   inventory: InventorySet,
   nodes: ReadonlyMap<string, ArtifactNode>,
   occurrences: ReadonlyMap<string, ArtifactOccurrence>,
-): void => {
+  checkpoint: InventoryCheckpoint,
+): Generator<void, void> {
   const rootNode = nodes.get(inventory.manifest.root_artifact_id);
   if (rootNode?.sha256 !== inventory.manifest.root_sha256)
     throw new ArtifactInventoryValidationError(
@@ -718,12 +807,17 @@ const validateCompleteInventory = (
   let previousPath: string | undefined;
   let ordinal = 0;
   for (const occurrence of inventory.occurrences) {
+    if (checkpoint()) yield;
     ordinal = occurrence.logical_path === previousPath ? ordinal + 1 : 0;
     previousPath = occurrence.logical_path;
     validateOccurrence(occurrence, inventory, nodes, occurrences, ordinal);
   }
-  for (const edge of inventory.edges) validateEdge(edge, nodes, occurrences);
+  for (const edge of inventory.edges) {
+    if (checkpoint()) yield;
+    validateEdge(edge, nodes, occurrences);
+  }
   for (const contradiction of inventory.integrityContradictions) {
+    if (checkpoint()) yield;
     if (
       !nodes.has(contradiction.parent_artifact_id) ||
       !occurrences.has(contradiction.occurrence_id)
@@ -741,6 +835,13 @@ const validateCompleteInventory = (
         "Integrity contradiction ID does not match its identity",
       );
   }
+  if (
+    inventory.nodes.length +
+      inventory.occurrences.length +
+      inventory.edges.length >=
+    INVENTORY_CHECKPOINT_ROWS
+  )
+    yield;
   const graphSha256 = artifactGraphDigest({
     nodes: inventory.nodes,
     occurrences: inventory.occurrences,
@@ -751,7 +852,7 @@ const validateCompleteInventory = (
     throw new ArtifactInventoryValidationError(
       "Artifact graph commitment does not match its members",
     );
-};
+}
 
 const validateOccurrence = (
   occurrence: ArtifactOccurrence,
@@ -818,9 +919,19 @@ const mergeExact = <Value>(
   output.set(key, value);
 };
 
-const assertUnique = (values: readonly string[], label: string): void => {
-  if (new Set(values).size !== values.length)
-    throw new ArtifactInventoryValidationError(
-      `Artifact inventory contains a duplicate ${label}`,
-    );
-};
+function* assertUnique<Key extends string>(
+  values: readonly Record<Key, string>[],
+  key: Key,
+  label: string,
+  checkpoint: InventoryCheckpoint,
+): Generator<void, void> {
+  const seen = new Set<string>();
+  for (const row of values) {
+    if (checkpoint()) yield;
+    if (seen.has(row[key]))
+      throw new ArtifactInventoryValidationError(
+        `Artifact inventory contains a duplicate ${label}`,
+      );
+    seen.add(row[key]);
+  }
+}

@@ -557,6 +557,55 @@ it("walks note framing without reading a whole opaque descriptor", async () => {
   expect(report).toEqual(readElfHardening(bytes));
 });
 
+it.each(["symbol entry", "import name"] as const)(
+  "rejects a short Mach-O %s read before reporting stack protection",
+  async (part) => {
+    const bytes = machoHardeningFixture({ stackChk: true });
+    const [complete] = await readMachoHardening(bytes);
+    expect(findRow(complete?.rows ?? [], "stack_protector").state).toBe(
+      "enabled",
+    );
+    const symtab = 32 + 72;
+    const target =
+      part === "symbol entry"
+        ? bytes.readUInt32LE(symtab + 8)
+        : bytes.indexOf("___stack_chk_fail");
+    expect(target).toBeGreaterThan(0);
+    await expect(
+      readMachoHardeningFromHandle({
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length - (offset === target ? 1 : 0)),
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);
+
+it("reads fully cached ELF and Mach-O ranges without reopening the source", async () => {
+  const cached = (prefix: Buffer) => ({
+    size: prefix.length,
+    prefix,
+    readRange: async (): Promise<Buffer> => {
+      throw new Error("unexpected read outside the prefix");
+    },
+  });
+  const elf = elfHardeningFixture({
+    interp: true,
+    rpath: "/opt/example/lib",
+    stackChk: true,
+  });
+  const macho = machoHardeningFixture({ stackChk: true });
+  expect(await readElfHardeningFromHandle(cached(elf))).toEqual(
+    readElfHardening(elf),
+  );
+  expect(await readMachoHardeningFromHandle(cached(macho))).toEqual(
+    await readMachoHardening(macho),
+  );
+});
+
 it("reuses a Mach-O window for nearby short import names", async () => {
   const names = "alpha\0beta\0__stack_chk_fail\0";
   const bytes = machoHardeningFixture({
@@ -2081,5 +2130,47 @@ it("enforces maxTableEntries on ELF symbol tables and rejects non-finite budgets
   expect(findRow(machoNan?.rows ?? [], "stack_protector")).toMatchObject({
     state: "unknown",
     note: expect.stringContaining("max_table_entries"),
+  });
+});
+
+it.each(["rpath", "runpath"] as const)(
+  "rejects a short dynamic string read before reporting %s",
+  async (property) => {
+    const path = "/opt/example/lib";
+    const bytes = elfHardeningFixture({ [property]: path });
+    const start = bytes.indexOf(path);
+    expect(start).toBeGreaterThan(0);
+    expect(findRow(readElfHardening(bytes).rows, property).note).toBe(path);
+    await expect(
+      readElfHardeningFromHandle({
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(
+            offset,
+            offset + (offset === start ? path.length : length),
+          ),
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);
+
+it("rejects a missing first PT_INTERP byte even when the terminator is readable", async () => {
+  const bytes = elfHardeningFixture({ interp: true });
+  const start = bytes.indexOf("/lib/interp");
+  expect(start).toBeGreaterThan(0);
+  await expect(
+    readElfHardeningFromHandle({
+      size: bytes.length,
+      readRange: async (offset, length) =>
+        offset === start
+          ? Buffer.alloc(0)
+          : bytes.subarray(offset, offset + length),
+    }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
   });
 });

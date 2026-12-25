@@ -6,6 +6,7 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import type { ByteSource } from "../domain/byteSource.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
@@ -214,6 +215,16 @@ export const readAdmittedRange = async (
     );
   return bytes;
 };
+
+export const admittedByteSource = (
+  format: string,
+  source: ByteSource,
+): ByteSource => ({
+  size: source.size,
+  ...(source.prefix === undefined ? {} : { prefix: source.prefix }),
+  readRange: (offset, length) =>
+    readAdmittedRange(format, source, offset, length),
+});
 
 export interface StableArtifactHandleOptions<
   Value = unknown,
