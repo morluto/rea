@@ -24,7 +24,7 @@ import {
   CliOutcome,
   cliOutcomeFromResult,
   logCliCommand,
-  projectedCliOutcome,
+  cliFailureOutcome,
 } from "../../../src/cliLogging.js";
 import { z } from "zod";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
@@ -642,7 +642,7 @@ describe("full-output token counts", () => {
       argv,
       "Missing JSON output surface",
     );
-    await output.write(projectedCliOutcome(failure), {
+    await output.write(cliFailureOutcome(failure), {
       command: "inspect-managed-artifact",
       duration: "0ms",
     });
@@ -709,7 +709,7 @@ describe("full-output token counts", () => {
       "Missing output surface",
     );
     await output.write(
-      projectedCliOutcome({
+      cliFailureOutcome({
         code: "target_unavailable",
         category: "unavailable",
         message: "Missing target",
