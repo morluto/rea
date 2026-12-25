@@ -2995,6 +2995,8 @@
 
 - Settle cancelled Hopper requests even when another listener stops abort propagation, while preserving the bridge request order. [#19468](https://github.com/morluto/rea/pull/19468). Thanks @ShuaixinHuang01.
 
+- Honor elapsed Hopper request deadlines before reporting progress or cancellation, even when the timer callback is delayed. [#340](https://github.com/morluto/rea/issues/340).
+
 - Keep queued Hopper requests in order when bridge writes fail synchronously. Thanks @ShuaixinHuang. [#19667](https://github.com/morluto/rea/pull/19667)
 
 - Warn in doctor when a Claude Desktop registration may block Hopper automation on macOS. [#11685](https://github.com/morluto/rea/pull/11685). Thanks @Diego-9612.
