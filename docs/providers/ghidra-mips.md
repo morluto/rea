@@ -22,15 +22,17 @@ lane. MIPS16 and plain MIPS32 shared images have the separate bounded profiles
 below; other shared or compressed images remain unsupported. Their family may be identified, but provider selection returns the
 specific unsupported constraint rather than guessing a compatible profile.
 
-For MIPS32 release 1, Ghidra also accepts ELF32 `ET_EXEC` files that declare
-o32, including the `0x50001007` flags reported for router firmware. Only
-`NOREORDER`, `PIC` and `CPIC` may accompany the ISA and ABI fields. REA pins the
-endian-matched 32-bit language and requires complete inspection of ABI declarations.
-This lane requires an inspected absence of the ABI flags record. The
-profile still identifies o32 as declared, but Evidence does not attest to
-floating-point argument or return storage. This does not admit declared-o32 MIPS-I.
-Release 1 relocatable objects have the separate GNU soft-float admission
-described below.
+Ghidra also accepts ELF32 `ET_EXEC` and `ET_DYN` files that declare o32 and an
+earlier ISA: MIPS-I, MIPS-II or MIPS32 Release 1. Many routers and cameras ship
+such programs, for example with the flags `0x00001007`, `0x10001007` or
+`0x50001007`. Only `NOREORDER`, `PIC` and `CPIC` may accompany the ISA and ABI
+fields. REA pins the endian-matched 32-bit language and requires complete
+inspection of ABI declarations. An ABI flags record, when present, must agree
+with the ISA that the header declares. The pinned language also decodes later
+MIPS32 instructions, so Evidence states that conformance to the MIPS-I or MIPS-II
+subset is not established. Relocatable objects are limited to MIPS32 Release 1
+and 2; Release 1 objects have the separate GNU soft-float admission described
+below.
 
 A second admission covers recordless legacy firmware images
 ([#1620](https://github.com/morluto/rea/issues/1620)): ELF32 `ET_EXEC` headers
@@ -52,9 +54,7 @@ override. An inspection that could not examine
 every ABI declaration source does not establish the recordless admission
 (target opening refuses a carved ELF whose section table extends past the
 captured bytes, except for the recordless legacy `ET_EXEC` carve described
-below). An `EF_MIPS_ARCH_1` header that declares o32 is still refused: the
-generic MIPS32 decoder does not establish MIPS-I load-delay behavior.
-When a recordless legacy `ET_EXEC` ELF's only limitation is a
+below). When a recordless legacy `ET_EXEC` ELF's only limitation is a
 section header table that extends past the captured bytes, and the complete
 program header table carries no `PT_MIPS_ABIFLAGS` record, the file is admitted
 on this recordless lane. The unread section headers (including any uncaptured
@@ -119,12 +119,20 @@ combinations, including single-float, FP64 and unspecified ABIs, are refused.
 Older toolchains can declare the calling convention in GNU attributes without
 emitting an ABI flags record. When inspection confirms that the record is
 absent, the standard-instruction profile also accepts explicit o32
-executables, shared libraries and relocatable objects with the
-`EF_MIPS_ARCH_32R2` header encoding and a GNU double-precision hard-float (1),
-soft-float (3), or FPXX (5) declaration.
+executables and shared libraries of the four ISAs above, and relocatable objects
+with the `EF_MIPS_ARCH_32R2` header encoding, that have a GNU double-precision
+hard-float (1), soft-float (3), or FPXX (5) declaration.
 [GNU binutils also uses this encoding for Releases 3 and 5](https://sourceware.org/legacy-ml/binutils/2014-05/msg00199.html).
 Without the ABI flags record, the exact ISA revision remains unverified. The
 real Ghidra fixtures for this encoding cover Release 2.
+
+An executable or shared library with neither an ABI flags record nor a GNU
+attribute, or with the value 0 (`ANY`), doesn't say how it passes floating-point
+values. REA opens it with Ghidra's default o32 model, which uses floating-point
+registers, leaves `mips_fp_abi_basis` out of the profile, and says so in Evidence.
+If the program was built for software floating point, its `float` and `double`
+arguments and results are wrong in pseudocode. Relocatable objects still need the
+declaration.
 
 ELF32 relocatables (`ET_REL`) with explicit o32 and the
 `EF_MIPS_ARCH_32` encoding for MIPS32 Release 1 also qualify when complete
@@ -134,8 +142,8 @@ inspection establishes that the ABI flags record is absent and the GNU
 the calling convention. This Release 1 admission covers soft-float relocatables
 in either byte order, with the usual [relocation and address limits](#relocatable-objects).
 
-For both encodings, only `NOREORDER`, `PIC` and `CPIC` may accompany the ISA
-and ABI fields.
+For all these encodings, only `NOREORDER`, `PIC` and `CPIC` may accompany the ISA
+and ABI fields of a file without an ABI flags record.
 REA verifies the byte-order-matched MIPS32 language and the `default` compiler
 specification at import. A matching `REA_GHIDRA_LANGUAGE_ID` setting with no
 compiler override uses the same verified compiler. The existing o32 soft-float

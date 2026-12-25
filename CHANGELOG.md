@@ -1444,6 +1444,8 @@
 
 - Report thin Mach-O files cut before their fixed header as truncated. [#21154](https://github.com/morluto/rea/pull/21154). Thanks @XiaoBinGan.
 
+- Analyze more MIPS router and camera programs with Ghidra: MIPS-I, MIPS-II and MIPS32 Release 1 executables and shared libraries that declare the o32 ABI, and files that don't say how they pass floating-point values.
+
 - Guide CLI and MCP users to extract firmware regions and verify the CPU and entry address before opening them as code. [#20824](https://github.com/morluto/rea/pull/20824). Thanks @Entrpi.
 
 - Identify truncated ZIP entries and directory records in APKs that fit in the inspection tail window. [#23799](https://github.com/morluto/rea/issues/23799).
