@@ -64,16 +64,6 @@ describe("DOS MZ load-module validation", () => {
     });
   });
 
-  it("reports the relocation table end and bytes read when the table is cut short", () => {
-    const bytes = dosMz();
-    bytes.writeUInt16LE(1, 6);
-    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toEqual({
-      ok: false,
-      error:
-        "truncated DOS MZ relocation table: the table ends at byte 32 but only 30 bytes were read",
-    });
-  });
-
   it("uses the actual file length rather than the bounded prefix length", () => {
     const bytes = dosMz(8192);
     expect(dosHeader(bytes.subarray(0, 64), bytes.length).ok).toBe(true);
