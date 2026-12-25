@@ -1,17 +1,18 @@
 import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
 import { err, ok, type Result } from "../result.js";
 
-export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
-  Number.isSafeInteger(size) && size >= 0 && size <= maxBytes
-    ? undefined
-    : err<RegionDecodeFailure>({
-        kind: "limit",
-        message: `file is ${String(size)} bytes, exceeding the fixed ${String(maxBytes)}-byte (${String(maxBytes / 1024 ** 3)} GiB) ceiling`,
-        boundary: "file-size",
-      });
+export type AuditLogDecodeFailure = Pick<
+  RegionDecodeFailure,
+  "message" | "extent"
+> & { readonly kind: "malformed" | "truncated" };
+
+export interface AuditLogDecoder<Inventory> {
+  write(chunk: Uint8Array): Result<void, never>;
+  finish(): Result<Inventory, AuditLogDecodeFailure>;
+}
 
 export const malformedAuditLog = (message: string) =>
-  err<RegionDecodeFailure>({ kind: "malformed", message });
+  err<AuditLogDecodeFailure>({ kind: "malformed", message });
 
 export abstract class AuditLogLines {
   readonly #segments: Buffer[] = [];

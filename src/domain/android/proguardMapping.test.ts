@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
-  ANDROID_MAPPING_LIMITS,
   projectAndroidMapping,
+  resolveAndroidMappingLimits,
 } from "./androidMapping.js";
 import {
   parseProguardMapping,
@@ -51,7 +51,7 @@ const fixture = [
 ].join("\n");
 
 const parse = (text: string): ProguardMapping => {
-  const parsed = parseProguardMapping(text, ANDROID_MAPPING_LIMITS);
+  const parsed = parseProguardMapping(text);
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   return parsed.value;
 };
@@ -429,6 +429,7 @@ it("disambiguates overloads collapsed to one name and caps reported candidates",
     {
       file: { path: "/tmp/mapping.txt", sha256: "a".repeat(64), bytes: 1 },
       mapping: overloads,
+      limits: resolveAndroidMappingLimits(),
     },
     [
       { kind: "class", name: "a.m", raw_name: "a.m" },
@@ -451,7 +452,7 @@ it("disambiguates overloads collapsed to one name and caps reported candidates",
   const resolution = report.symbols[1]?.resolution;
   expect(
     resolution?.status === "ambiguous" ? resolution.candidates : [],
-  ).toHaveLength(ANDROID_MAPPING_LIMITS.candidates);
+  ).toHaveLength(PROGUARD_MAPPING_LIMITS.candidates);
   expect(report.coverage).toEqual({
     symbols: 3,
     mapped: 1,
@@ -802,7 +803,7 @@ it.each([
   ["usage.txt", "com.example.Unused\n    void unused()\n    int field\n"],
   ["seeds.txt", "com.example.Keep: void keep()\n"],
 ])("fails closed on a %s file without class records", (_name, text) => {
-  expect(parseProguardMapping(text, ANDROID_MAPPING_LIMITS)).toEqual({
+  expect(parseProguardMapping(text)).toEqual({
     ok: false,
     error: { kind: "no-class-records" },
   });

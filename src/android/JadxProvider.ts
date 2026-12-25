@@ -32,7 +32,10 @@ import {
   analysisErrorWithCleanupFailure,
 } from "../domain/analysisErrorCleanup.js";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
-import type { AndroidMappingSource } from "../domain/android/androidMapping.js";
+import {
+  resolveAndroidMappingLimits,
+  type AndroidMappingSource,
+} from "../domain/android/androidMapping.js";
 import {
   readAndroidMapping,
   type AndroidMappingReadDeadline,
@@ -460,8 +463,11 @@ export class JadxProvider implements AndroidAnalysisPort {
       request.operation,
       this.#prerequisites,
       signal,
-      this.#mappingCache,
-      deadline,
+      {
+        limits: resolveAndroidMappingLimits(request.input.mapping_limits),
+        cached: this.#mappingCache,
+        deadline,
+      },
     );
     if (read.ok) this.#mappingCache = read.value;
     return read;

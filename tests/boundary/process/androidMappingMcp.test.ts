@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { expect, it as test, onTestFinished } from "vitest";
 import { z } from "zod";
 import { ANDROID_TOOL_CONTRACTS } from "../../../src/contracts/android/androidToolContracts.js";
-import { ANDROID_MAPPING_LIMITS } from "../../../src/domain/android/androidMapping.js";
 import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
 import {
   androidClassSummaryViewResultSchema,
@@ -46,13 +45,14 @@ const connect = async () => {
     name: "android-mapping-regression",
     version: "1",
   });
-  const inspect = (mapping_path: string) =>
+  const inspect = (mapping_path?: string, mapping_limits?: object) =>
     client.callTool({
       name: "inspect_android_class",
       arguments: {
         path: fixture.apk,
         class_name: "fixture.Target",
-        mapping_path,
+        ...(mapping_path === undefined ? {} : { mapping_path }),
+        ...(mapping_limits === undefined ? {} : { mapping_limits }),
       },
     });
   return { ...fixture, client, inspect, session };
@@ -300,12 +300,21 @@ it.each([
       await writeFile(path, "com.example.Unused\n    void unused()\n");
     if (scenario === "over budget") {
       await writeFile(path, "");
-      await truncate(path, ANDROID_MAPPING_LIMITS.fileBytes + 1);
+      await truncate(path, 64 * 1024 * 1024 + 1);
     }
     const error = parseMcpToolError(
       await inspect(scenario === "relative" ? "mapping.txt" : path),
     ).error;
     expect(error.code).toBe(code);
+    if (scenario === "over budget")
+      expect(error.details).toMatchObject({
+        limit: {
+          control_kind: "parameter",
+          parameter: "mapping_limits.file_bytes",
+          effective_value: 67_108_864,
+          required_value: 67_108_865,
+        },
+      });
     if (reason !== undefined)
       expect(error.details).toMatchObject({
         issues: [{ path: ["mapping_path"], reason }],
@@ -329,3 +338,33 @@ it.each([
     expect(launches).toHaveLength(0);
   },
 );
+
+it("applies selected mapping limits to the next call and rejects them without a mapping", async () => {
+  const { inspect, launches } = await connect();
+  const root = await createTestTempDirectory("rea-android-mapping-limits-");
+  const path = join(root, "mapping.txt");
+  const text = mappingText("com.example.Original");
+  await writeFile(path, text);
+  const size = Buffer.byteLength(text);
+  expect(
+    parseMcpToolError(await inspect(path, { file_bytes: size - 1 })).error,
+  ).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        parameter: "mapping_limits.file_bytes",
+        effective_value: size - 1,
+        required_value: size,
+      },
+    },
+  });
+  expect(
+    parseMcpToolError(await inspect(undefined, { file_bytes: size })).error,
+  ).toMatchObject({
+    code: "invalid_request",
+    details: { issues: [{ path: ["mapping_limits"] }] },
+  });
+  expect(launches).toHaveLength(0);
+  const admitted = await inspect(path, { file_bytes: size });
+  expect(admitted.isError, JSON.stringify(admitted)).not.toBe(true);
+});

@@ -16,6 +16,7 @@ import {
   type TemplateRule,
 } from "./environmentManifestRules.js";
 import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 import {
   admitScenarioCaptureParent,
   type ScenarioResponseBodyRetention,
@@ -36,6 +37,7 @@ export const environmentManifestViewRequestSchema = z.strictObject({
     .describe(
       "Include distinct observed query parameter names per tool; names do not establish required parameters or a complete API schema.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 
 export interface CaptureParent {
@@ -125,7 +127,7 @@ export const createEnvironmentManifestAccumulator = (
   return selected === undefined
     ? new EnvironmentManifestAccumulator()
     : new EnvironmentManifestAccumulator(
-        undefined,
+        selected.max_projection_bytes,
         selected.include_query_parameter_names,
         selected.template_rules,
       );

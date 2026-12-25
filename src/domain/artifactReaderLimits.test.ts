@@ -86,6 +86,30 @@ it("keeps Evidence recorded before Kubernetes audit-log admission", () => {
   );
 });
 
+it("keeps Evidence recorded before audit-log file admission and selects each group alone", () => {
+  const { auditd_log: _omitted, ...current } = resolveArtifactReaderLimits();
+  const recorded = {
+    ...current,
+    kubernetes_audit_log: { line_bytes: 4 * 1024 * 1024 },
+  };
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+  expect(
+    resolveArtifactReaderLimits({
+      kubernetes_audit_log: { file_bytes: 8_589_934_592 },
+    }),
+  ).toMatchObject({
+    auditd_log: { file_bytes: 4_294_967_296 },
+    kubernetes_audit_log: {
+      file_bytes: 8_589_934_592,
+      line_bytes: 4_194_304,
+    },
+  });
+  expect(
+    artifactReaderLimitsInputSchema.safeParse({ auditd_log: { file_bytes: 0 } })
+      .success,
+  ).toBe(false);
+});
+
 it("resolves ar header counts from the shared setting and keeps historical Evidence", () => {
   expect(resolveArtifactReaderLimits(undefined, 12).ar.header_count).toBe(12);
   expect(

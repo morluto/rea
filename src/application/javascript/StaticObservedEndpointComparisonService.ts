@@ -196,14 +196,25 @@ const createComparison = (
   });
 };
 
+const projectionSelectionSchema =
+  compareStaticObservedEndpointsRequestSchema.pick({
+    max_projection_bytes: true,
+  });
+
+const selectedProjectionBytes = (rawInput: unknown): number | undefined =>
+  projectionSelectionSchema.strip().safeParse(rawInput).data
+    ?.max_projection_bytes;
+
 export const compareStaticAndObservedEndpointsEvidence = async (
   rawInput: unknown,
   lookup?: EvidenceLookup,
   options: ComparisonOptions = {},
 ): Promise<Result<EndpointComparisonExecution, AnalysisError>> => {
-  const accumulator = new WebNetworkApiSurfaceAccumulator(undefined, false, {
-    operation: OPERATION,
-  });
+  const accumulator = new WebNetworkApiSurfaceAccumulator(
+    selectedProjectionBytes(rawInput),
+    false,
+    { operation: OPERATION, parameter: "max_projection_bytes" },
+  );
   const admitted = readSources(rawInput, lookup, accumulator, options);
   if (!admitted.ok) return admitted;
   const sources = admitted.value;

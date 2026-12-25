@@ -14,6 +14,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   ArtifactReaderFailure,
@@ -332,6 +333,90 @@ it("preserves process diagnostics and removes an uncommitted output", async () =
       },
     });
     await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await f.provider.close();
+  }
+});
+
+it("names the diagnostic budget of a noisy decompilation and publishes sources once it is raised", async () => {
+  const f = await fixture(
+    "process.stdout.write('w'.repeat(8192)); fs.writeFileSync('generated/Probe.java', 'class Probe {}');",
+  );
+  const decompile = (diagnostic_bytes: number) => {
+    const { operation, input } = request(f.path, f.output);
+    return f.provider.execute({
+      operation,
+      input: { ...input, producer_limits: { diagnostic_bytes } },
+    });
+  };
+  try {
+    const refused = await decompile(4096);
+    if (refused.ok) throw new Error("Expected a diagnostic refusal");
+    const projected = projectAnalysisError(refused.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { diagnostic_bytes: 4096 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "producer_limits.diagnostic_bytes",
+          effective_value: 4096,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 67_108_864,
+          default_value: 4_194_304,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          control: "producer_limits.diagnostic_bytes",
+        },
+      },
+    });
+    await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const raised = await decompile(16_384);
+    if (!raised.ok) throw raised.error;
+    const value = jvmResultSchemas.decompile_jvm_artifact.parse(
+      raised.value.result,
+    );
+    expect(value.diagnostics).toMatchObject({
+      stdout: "w".repeat(8192),
+      truncated: false,
+    });
+    expect(value.sources).toHaveLength(1);
+  } finally {
+    await f.provider.close();
+  }
+});
+
+it("keeps the version probe on its own allowance", async () => {
+  const f = await fixture();
+  await writeFile(
+    f.command,
+    `#!${process.execPath}\nprocess.stdout.write('v'.repeat(4 * 1024 * 1024 + 1));\n`,
+    { mode: 0o700 },
+  );
+  try {
+    const { operation, input } = request(f.path, f.output);
+    const refused = await f.provider.execute({
+      operation,
+      input: { ...input, producer_limits: { diagnostic_bytes: 67_108_864 } },
+    });
+    if (refused.ok) throw new Error("Expected a version-output refusal");
+    const projected = projectAnalysisError(refused.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance: "The Vineflower version-output capture allowance",
+          limit: 4_194_304,
+        },
+      },
+    });
+    expect(projected.details).not.toHaveProperty("limit");
   } finally {
     await f.provider.close();
   }

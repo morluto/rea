@@ -26,8 +26,9 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import {
   vineflowerFailureDialect,
   withVineflowerDeadline,
-  DIAGNOSTIC_BYTES,
+  VERSION_PROBE_LIMITS,
   VERSION_PROBE_MS,
+  type VineflowerCommandLimits,
   TIMEOUT_MS,
 } from "./VineflowerFailure.js";
 import { retainOwnedCommandCleanup } from "../providers/OwnedCommandCleanup.js";
@@ -41,6 +42,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
+  VINEFLOWER_DIAGNOSTIC_BYTES,
   jvmResultSchemas,
   type JvmDecompilationInput,
   type JvmDecompilationResult,
@@ -89,13 +91,21 @@ type Resources = {
   scope: ArtifactResourceScope;
   lease?: AnalysisCleanupLease;
   publishedEvidence?: Evidence;
-  commandTimeoutMs?: number;
+  commandLimits?: VineflowerCommandLimits;
   capturedOutput?: AnalysisCapturedOutput;
   root?: string;
   rootIdentity?: DirectoryIdentity;
   inputs?: SafeOutputTree;
   output?: SafeOutputTree;
 };
+
+const decompilationLimits = (
+  input: JvmDecompilationInput,
+): VineflowerCommandLimits => ({
+  timeoutMs: TIMEOUT_MS,
+  diagnosticBytes:
+    input.producer_limits?.diagnostic_bytes ?? VINEFLOWER_DIAGNOSTIC_BYTES,
+});
 
 export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
   readonly #platform: NodeJS.Platform;
@@ -189,7 +199,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         command.command,
         ["--help"],
         resources,
-        { timeoutMs: VERSION_PROBE_MS, signal },
+        { limits: VERSION_PROBE_LIMITS, signal },
       );
       const version = parseVineflowerVersion(
         versionRun.stdout.text,
@@ -228,7 +238,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         cause,
         vineflowerFailureDialect(
           request.operation,
-          resources.commandTimeoutMs ?? timeoutMs,
+          resources.commandLimits ?? { ...VERSION_PROBE_LIMITS, timeoutMs },
           signal,
         ),
       );
@@ -353,7 +363,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
       outputName,
     ];
     const run = await this.#run(client.command, arguments_, resources, {
-      timeoutMs: TIMEOUT_MS,
+      limits: decompilationLimits(input),
       signal,
     });
     resources.capturedOutput = capturedProviderOutput(run);
@@ -395,11 +405,11 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
     arguments_: readonly string[],
     resources: Resources,
     {
-      timeoutMs,
+      limits,
       signal,
-    }: { timeoutMs: number; signal: AbortSignal | undefined },
+    }: { limits: VineflowerCommandLimits; signal: AbortSignal | undefined },
   ): Promise<ProviderProcessSnapshot> {
-    resources.commandTimeoutMs = timeoutMs;
+    resources.commandLimits = limits;
     return runOwnedCommand(
       {
         command,
@@ -409,10 +419,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         hostEnvironment: { ...this.#environment },
         ...(resources.root === undefined ? {} : { cwd: resources.root }),
       },
-      {
-        timeoutMs,
-        diagnosticBytes: DIAGNOSTIC_BYTES,
-      },
+      limits,
       signal === undefined ? {} : { signal },
     );
   }

@@ -16,6 +16,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { z } from "zod";
 import { apiSurfaceFields } from "./apiSurfaceSchema.js";
 import { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
+import type { WebNetworkProjectionRequest } from "./webNetworkProjectionBudget.js";
 import {
   CAPTURE_CONTAINER_BYTES,
   ENTRY_BYTES,
@@ -113,12 +114,10 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
   constructor(
     maximumBytes = WEB_NETWORK_CAPTURE_LIMITS.outputBytes,
     readonly includeQueryParameterNames = false,
-    private readonly comparison?: {
-      readonly operation: string;
-    },
+    private readonly comparison?: WebNetworkProjectionRequest,
     readonly includeRequestHeaderNames = false,
   ) {
-    super(maximumBytes, "API-surface", comparison?.operation);
+    super(maximumBytes, "API-surface", comparison);
   }
 
   #exclude(

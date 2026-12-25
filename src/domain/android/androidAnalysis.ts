@@ -9,7 +9,10 @@ import {
   androidViewRequestSchema,
   validateAndroidPackageDelivery,
 } from "./androidPackageQuery.js";
-import { androidMappingReportSchema } from "./androidMapping.js";
+import {
+  androidMappingLimitsSchema,
+  androidMappingReportSchema,
+} from "./androidMapping.js";
 import { dexDescriptorSchema } from "./dexTypes.js";
 import {
   androidJniSelectionSchema,
@@ -34,6 +37,22 @@ const mappingPath = {
     .describe(
       "Absolute local R8/ProGuard mapping.txt; names are annotated, never replaced",
     ),
+  mapping_limits: androidMappingLimitsSchema.exactOptional(),
+};
+
+const validateMappingSelection = (
+  value: {
+    readonly mapping_path?: string | undefined;
+    readonly mapping_limits?: unknown;
+  },
+  context: z.RefinementCtx,
+): void => {
+  if (value.mapping_limits !== undefined && value.mapping_path === undefined)
+    context.addIssue({
+      code: "custom",
+      path: ["mapping_limits"],
+      message: "mapping_limits apply only to a selected mapping_path.",
+    });
 };
 
 export const ANDROID_CLASS_SEARCH_PAGE = 256;
@@ -108,10 +127,13 @@ export const androidSymbolInspectionInputSchemas = {
       detail: z.enum(["complete", "summary"]).optional(),
       view: androidClassViewRequestSchema.optional(),
     })
-    .superRefine(validateAndroidPackageDelivery),
-  inspect_android_method: androidInputSchemas.inspect_android_method.extend({
-    detail: z.enum(["complete", "summary"]).optional(),
-  }),
+    .superRefine(validateAndroidPackageDelivery)
+    .superRefine(validateMappingSelection),
+  inspect_android_method: androidInputSchemas.inspect_android_method
+    .extend({
+      detail: z.enum(["complete", "summary"]).optional(),
+    })
+    .superRefine(validateMappingSelection),
 } as const;
 
 export const androidReferencesInspectionInputSchema =

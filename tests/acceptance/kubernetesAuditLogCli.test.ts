@@ -71,6 +71,50 @@ test("reports skipped Kubernetes audit lines and reads them with a raised allowa
   });
 });
 
+test("names each audit log's file limit and reads the log at the reported size", async ({
+  cli,
+  workspace,
+}) => {
+  for (const [group, name, text] of [
+    [
+      "kubernetes_audit_log",
+      "audit.jsonl",
+      '{"apiVersion":"audit.k8s.io/v1","auditID":"example","stage":"ResponseComplete"}\n',
+    ],
+    [
+      "auditd_log",
+      "audit.log",
+      'type=CWD msg=audit(1700000000.123:1000): cwd="/root"\n',
+    ],
+  ] as const) {
+    const path = workspace.path(name);
+    await writeFile(path, text);
+    const size = Buffer.byteLength(text);
+    const inspect = (file_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify({ [group]: { file_bytes } }),
+        ],
+      });
+    const refused = await inspect(size - 1);
+    expect(JSON.stringify(refused.json)).toContain(
+      `"parameter":"artifact_limits.${group}.file_bytes"`,
+    );
+    expect(JSON.stringify(refused.json)).toContain(
+      `"required_value":${String(size)}`,
+    );
+    const admitted = await inspect(size);
+    expect(admitted.exitCode, admitted.stderr).toBe(0);
+    expect(
+      readInventory(admitted.json).occurrences[0]?.format_metadata,
+    ).toMatchObject({ line_count: 1 });
+  }
+});
+
 test("recognizes audit fields after a long first property in file and directory routes", async ({
   cli,
   workspace,

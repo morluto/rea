@@ -131,8 +131,20 @@ The version probe has a fixed 20-second deadline. Decompilation has a fixed
 the process ownership helper has an independent compiler deadline. Caller
 cancellation also applies during preparation.
 
-Diagnostics have a fixed 4 MiB capture allowance. If they exceed it, use
-a quieter trusted launcher or select a smaller complete input. The metadata
+`producer_limits.diagnostic_bytes` bounds the stdout and stderr retained from the
+decompilation command (4 MiB by default, at most 64 MiB). Output above it stops
+the export and removes the uncommitted directory; `details.limit` names the
+field, without a `required_value` because capture stops at the first excess.
+Raise it on the next call, or use a quieter trusted launcher:
+
+```bash
+rea decompile-jvm-artifact /work/app.jar /work/app-sources \
+  --producer-limits '{"diagnostic_bytes":16777216}'
+```
+
+The version probe keeps its own fixed 4 MiB allowance. Captured diagnostics also
+count toward the metadata allowance, so a large raise can need a larger heap.
+The metadata
 allowance is 1/32 of the V8 heap at startup. The error reports the effective
 byte limit. To raise it, start REA with a larger heap using
 `NODE_OPTIONS=--max-old-space-size=<MiB>`.

@@ -286,11 +286,23 @@ export const ubiImageReaderLimitsSchema = z.strictObject({
 });
 export type UbiImageReaderLimits = z.output<typeof ubiImageReaderLimitsSchema>;
 
+export const DEFAULT_AUDITD_LOG_READER_LIMITS = {
+  file_bytes: 4 * 1024 * 1024 * 1024,
+};
+const auditdLogReaderLimitsSchema = z.strictObject({
+  file_bytes: bytes,
+});
+export type AuditdLogReaderLimits = z.output<
+  typeof auditdLogReaderLimitsSchema
+>;
+
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
+  file_bytes: 4 * 1024 * 1024 * 1024,
   line_bytes: 4 * 1024 * 1024,
 };
 export const MAX_KUBERNETES_AUDIT_LINE_BYTES = 16 * 1024 * 1024;
 const kubernetesAuditLogReaderLimitsSchema = z.strictObject({
+  file_bytes: bytes,
   line_bytes: bytes.max(MAX_KUBERNETES_AUDIT_LINE_BYTES),
 });
 export type KubernetesAuditLogReaderLimits = z.output<
@@ -557,14 +569,24 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `UBI image admission; omitted fields use ${JSON.stringify(DEFAULT_UBI_IMAGE_READER_LIMITS)}. Eraseblock bytes bound the PEB-size search window and static-evidence span; eraseblock count bounds the PEBs scanned and retained for one image.`,
     ),
+  auditd_log: z
+    .strictObject({
+      file_bytes: auditdLogReaderLimitsSchema.shape.file_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `auditd log admission; omitted fields use ${JSON.stringify(DEFAULT_AUDITD_LOG_READER_LIMITS)}. File bytes bound the log, which is streamed rather than held in memory.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
+      file_bytes:
+        kubernetesAuditLogReaderLimitsSchema.shape.file_bytes.exactOptional(),
       line_bytes:
         kubernetesAuditLogReaderLimitsSchema.shape.line_bytes.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. Line bytes bound one JSON record before decoding.`,
+      `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. File bytes bound the log, which is streamed rather than held in memory; line bytes bound one JSON record before decoding.`,
     ),
   expanded_bytes: bytes
     .exactOptional()
@@ -595,6 +617,7 @@ const readerLimitGroups = {
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   ubi_image: ubiImageReaderLimitsSchema,
+  auditd_log: auditdLogReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -619,7 +642,10 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     ubi_image: ubiImageReaderLimitsSchema.exactOptional(),
-    kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    auditd_log: auditdLogReaderLimitsSchema.exactOptional(),
+    kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema
+      .extend({ file_bytes: bytes.exactOptional() })
+      .exactOptional(),
   });
 
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
@@ -703,6 +729,10 @@ export const resolveArtifactReaderLimits = (
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   ubi_image: { ...DEFAULT_UBI_IMAGE_READER_LIMITS, ...selected?.ubi_image },
+  auditd_log: {
+    ...DEFAULT_AUDITD_LOG_READER_LIMITS,
+    ...selected?.auditd_log,
+  },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,
