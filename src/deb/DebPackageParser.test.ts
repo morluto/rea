@@ -309,6 +309,14 @@ it.each(["gz", "zst"] as const)(
   },
 );
 
+it("applies max_data_bytes to a gzip stream that other bytes follow", async () => {
+  const error = await expectFailure(
+    () => parse(packedDeb("gz", { data: HIDDEN }), { max_data_bytes: 1024 }),
+    DebPackageCapacityFailure,
+  );
+  expect(error.resource).toBe("max_data_bytes");
+});
+
 it("keeps the bytes after a control stream on a later data failure", async () => {
   const error = await expectFailure(
     () =>

@@ -40,9 +40,8 @@ two nonzero bytes, even though the entire block was examined.
 
 A separate limitation counts nonzero bytes that follow the compressed stream
 in a gzip or Zstandard member. REA inventories the archive and reports
-`partial` coverage. `dpkg-deb` ignores such bytes after gzip, so the package
-still installs. It refuses them after Zstandard. Zero bytes in that place do
-not affect coverage.
+`partial` coverage. `dpkg-deb` can still list and extract a package with a few
+such bytes after gzip. Zero bytes in that place do not affect coverage.
 
 REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,

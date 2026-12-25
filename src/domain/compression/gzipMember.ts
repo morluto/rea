@@ -1,4 +1,4 @@
-import { crc32, inflateRawSync } from "node:zlib";
+import { crc32, gunzipSync, inflateRawSync } from "node:zlib";
 
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
@@ -111,12 +111,12 @@ export const inflateFirstGzipMember = (
 ): Result<InflatedGzip, GzipFailure> =>
   inflateGzipMemberAt(gzipReader(bytes), 0, maxOutputLength);
 
-export const inflateGzipMembers = (
+const walkGzipMembers = (
   bytes: Uint8Array,
   maxOutputLength: number,
 ): Result<InflatedGzip, GzipFailure> => {
   const reader = gzipReader(bytes);
-  const outputs: Buffer[] = [];
+  let output: Buffer = Buffer.alloc(0);
   let length = 0;
   let end = 0;
   do {
@@ -126,17 +126,41 @@ export const inflateGzipMembers = (
       Math.max(1, maxOutputLength - length),
     );
     if (!member.ok) return member;
-    outputs.push(member.value.output);
-    length += member.value.output.length;
-    if (length > maxOutputLength) return err("too_large");
+    const inflated = member.value.output;
+    const total = length + inflated.length;
+    if (total > maxOutputLength) return err("too_large");
+    if (length === 0) output = inflated;
+    else {
+      if (total > output.length) {
+        const grown = Buffer.alloc(Math.min(maxOutputLength, total * 2));
+        output.copy(grown, 0, 0, length);
+        output = grown;
+      }
+      inflated.copy(output, length);
+    }
+    length = total;
     end = member.value.end;
   } while (startsGzipMember(reader, end));
-  const [first] = outputs;
-  return ok({
-    output:
-      first !== undefined && outputs.length === 1
-        ? first
-        : Buffer.concat(outputs, length),
-    end,
-  });
+  return ok({ output: output.subarray(0, length), end });
+};
+
+export const inflateGzipMembers = (
+  bytes: Uint8Array,
+  maxOutputLength: number,
+): Result<InflatedGzip, GzipFailure> => {
+  try {
+    const { buffer, consumedBytes } = nodeCodecResult(
+      gunzipSync(bytes, {
+        info: true,
+        maxOutputLength: Math.max(1, maxOutputLength),
+      }),
+    );
+    return buffer.length > maxOutputLength
+      ? err("too_large")
+      : ok({ output: buffer, end: consumedBytes });
+  } catch (cause: unknown) {
+    return systemCodeFromError(cause) === "ERR_BUFFER_TOO_LARGE"
+      ? err("too_large")
+      : walkGzipMembers(bytes, maxOutputLength);
+  }
 };

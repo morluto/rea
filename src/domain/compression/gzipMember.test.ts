@@ -83,43 +83,59 @@ it.each([
   ).toEqual({ ok: true, value: { output: JOINED, end: members.length } });
 });
 
-it("applies the output limit to all gzip members together", () => {
-  const members = Buffer.concat([FIRST, SECOND]);
+it.each([
+  { name: "alone", rest: Buffer.alloc(0) },
+  { name: "before other bytes", rest: Buffer.from("PK") },
+])("applies the output limit to all gzip members $name", ({ rest }) => {
+  const inflate = (limit: number, ...members: Buffer[]) =>
+    inflateGzipMembers(Buffer.concat([...members, rest]), limit);
+  const tooLarge = { ok: false, error: "too_large" };
   const empty = gzipSync("");
-  expect(inflateGzipMembers(members, JOINED.length - 1)).toEqual({
-    ok: false,
-    error: "too_large",
-  });
-  expect(inflateGzipMembers(Buffer.concat([FIRST, gzipSync("x")]), 6)).toEqual({
-    ok: false,
-    error: "too_large",
-  });
-  expect(inflateGzipMembers(Buffer.concat([FIRST, empty]), 6)).toMatchObject({
+  expect(inflate(JOINED.length - 1, FIRST, SECOND)).toEqual(tooLarge);
+  expect(inflate(6, FIRST, gzipSync("x"))).toEqual(tooLarge);
+  expect(inflate(0, gzipSync("x"))).toEqual(tooLarge);
+  expect(inflate(6, FIRST, empty)).toMatchObject({
     ok: true,
     value: { end: FIRST.length + empty.length },
   });
 });
 
+it("joins many short gzip members that other bytes follow", () => {
+  const text = Buffer.from(
+    Array.from({ length: 2000 }, (_, index) => index % 251),
+  );
+  const members = Buffer.concat(
+    Array.from(text, (byte) => gzipSync(Buffer.of(byte))),
+  );
+  const inflated = inflateGzipMembers(
+    Buffer.concat([members, Buffer.from("PK")]),
+    text.length,
+  );
+  if (!inflated.ok) throw new Error(inflated.error);
+  expect(inflated.value.output.equals(text)).toBe(true);
+  expect(inflated.value.end).toBe(members.length);
+});
+
 it("tells a cut gzip member from a damaged one", () => {
   const cuts = Array.from({ length: SECOND.length }, (_, length) => length);
-  expect(
-    cuts.map((cut) => inflateGzipMembers(SECOND.subarray(0, cut), 64)),
-  ).toEqual(cuts.map(() => ({ ok: false, error: "truncated" })));
-  expect(
-    cuts
-      .slice(2)
-      .map((cut) =>
-        inflateGzipMembers(Buffer.concat([FIRST, SECOND.subarray(0, cut)]), 64),
-      ),
-  ).toEqual(cuts.slice(2).map(() => ({ ok: false, error: "truncated" })));
-  const damaged = Buffer.from(SECOND);
-  damaged[SECOND.length - 8]! ^= 1;
-  expect(inflateGzipMembers(Buffer.concat([FIRST, damaged]), 64)).toEqual({
-    ok: false,
-    error: "unreadable",
-  });
-  expect(inflateGzipMembers(Buffer.from([0x50, 0x4b]), 64)).toEqual({
-    ok: false,
-    error: "unreadable",
-  });
+  const truncated = { ok: false, error: "truncated" };
+  const unreadable = { ok: false, error: "unreadable" };
+  for (const cut of cuts) {
+    const part = SECOND.subarray(0, cut);
+    expect(inflateGzipMembers(part, 64)).toEqual(truncated);
+    if (cut >= 2)
+      expect(inflateGzipMembers(Buffer.concat([FIRST, part]), 64)).toEqual(
+        truncated,
+      );
+  }
+  const wrongCrc = Buffer.from(SECOND);
+  wrongCrc[SECOND.length - 8]! ^= 1;
+  const wrongBlock = Buffer.from(SECOND);
+  wrongBlock[10] = 0xff;
+  for (const damaged of [wrongCrc, wrongBlock])
+    expect(inflateGzipMembers(Buffer.concat([FIRST, damaged]), 64)).toEqual(
+      unreadable,
+    );
+  for (const other of [Buffer.of(0x50), Buffer.of(0x50, 0x4b)])
+    expect(inflateGzipMembers(other, 64)).toEqual(unreadable);
 });
