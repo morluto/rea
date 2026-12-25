@@ -647,6 +647,13 @@ it. If the parent did not record matched aliases, the view reports
 `not-recorded` with null coverage. Alias coverage describes the retained
 search matches.
 
+If a complete search has one procedure with multiple matching aliases and
+exceeds the MCP response limit, follow the alias page in
+`details.reported_limits.continuation`. A single-row inventory page with
+those aliases can return the same recovery for its original `source_index`.
+Follow `coverage.next_offset` for more names. The full row stays in the
+parent Evidence.
+
 For oversized native function Evidence, `details.reported_limits.continuation`
 contains a ready-to-call `inspect_analysis_view` request for the retained
 pseudocode's first page. Use its `name` and `arguments` directly, then follow
