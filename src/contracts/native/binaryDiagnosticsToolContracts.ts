@@ -1,4 +1,9 @@
 import {
+  DELPHI_MAP_OPERATION,
+  delphiMapSchema,
+  inspectDelphiMapInputSchema,
+} from "../../domain/native/delphiMap.js";
+import {
   inspectUniffiLibraryInputSchema,
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
@@ -282,6 +287,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect DWARF compile units",
         input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: DELPHI_MAP_OPERATION,
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Look up recorded public symbols or source lines in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default) or lines, filter by exact hexadecimal segment:offset with address, and optionally filter publics by exact case-sensitive symbol. Pages retain aliases and first row provenance from both public tables. Malformed rows give partial coverage. When the requested collection has no table, page.table_present is false. The recorded coordinate and source text are MAP evidence. Executable association and conversion to file offsets, RVAs or runtime addresses require separate evidence.",
+    inputSchema: inspectDelphiMapInputSchema,
+    outputSchema: evidenceResultOf(delphiMapSchema),
+    examples: [
+      {
+        title: "Look up publics at a recorded MAP address",
+        input: { path: "/artifacts/program.map", address: "0001:00001000" },
       },
     ],
   },

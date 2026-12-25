@@ -1020,7 +1020,16 @@ it.each(["read succeeds", "Inspector closes"] as const)(
       partialObservation: {
         kind: "electron-active-observation",
         capture: {
-          actions: [{ step_id: "settle", kind: "wait", status: "cancelled" }],
+          actions: [
+            {
+              step_id: "settle",
+              kind: "wait",
+              window_index: null,
+              target: null,
+              status: "cancelled",
+              error: expect.stringContaining("cancel"),
+            },
+          ],
         },
       },
     });

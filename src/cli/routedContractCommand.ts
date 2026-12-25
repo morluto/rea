@@ -317,7 +317,7 @@ export const registerRoutedCommand = (
               signal,
               sharedJson,
             );
-            if (!shared.ok) return cliOutcomeFromResult(shared);
+            if (!shared.ok) return shared.error;
             let route = routes.at(-1)!;
             for (const candidate of routes)
               if (

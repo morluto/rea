@@ -62,6 +62,7 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
 const VERIFIER_MCP_OWNER = "scripts/lib/verifier-mcp-owner.mjs";
+const OWNERSHIP_PS_TRACE = "scripts/lib/ownership-ps-trace.mjs";
 const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
@@ -85,6 +86,12 @@ const WEB_SCRIPT_EXPORT_INPUTS = [
   "src/cli/webScriptCommands.ts",
   "src/application/PublishWebScripts.ts",
   "src/application/WebScriptExportService.ts",
+];
+
+const CANONICAL_OUTPUT_SCHEMA = "scripts/lib/canonical-output-schema.mjs";
+const ARTIFACT_VERIFIER_INPUTS = [
+  CANONICAL_OUTPUT_SCHEMA,
+  "scripts/lib/artifact-e2e.mjs",
 ];
 
 const CLI_LAUNCHER_INPUTS = [
@@ -679,6 +686,7 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "scripts/verify-binary-layout.mjs",
     VERIFIER_MCP_OWNER,
+    OWNERSHIP_PS_TRACE,
     "scripts/lib/elf-section-name-fixtures.mjs",
     "scripts/lib/large-result-mcp.mjs",
     "scripts/fixtures/binary-layout*",
@@ -708,6 +716,7 @@ const PATH_SCOPES = {
     "src/resources/ArtifactReader.ts",
     "scripts/verify-evm-interface.mjs",
     VERIFIER_MCP_OWNER,
+    OWNERSHIP_PS_TRACE,
     "scripts/verify-solidity-metadata.mjs",
     "scripts/verify-solidity-source-map.mjs",
     "scripts/fixtures/evm-interface.sol",
@@ -790,6 +799,7 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "scripts/verify-recorded-crash.mjs",
     "scripts/verify/recorded-crash/**",
+    OWNERSHIP_PS_TRACE,
     "scripts/lib/recorded-core-fixtures.py",
     "scripts/fixtures/recorded-crash.c",
     "third_party/pwndbg/**",
@@ -1030,7 +1040,7 @@ export const CI_LANES = {
   }),
   apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], {
     testInputs: true,
-    earlyInputs: DARWIN_PROCESS_INPUTS,
+    earlyInputs: [...DARWIN_PROCESS_INPUTS, ...ARTIFACT_VERIFIER_INPUTS],
   }),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),
@@ -1042,12 +1052,15 @@ export const CI_LANES = {
   },
   packet_capture: sameJobs(PATH_SCOPES.packet_capture, ["packet_capture"], {
     testInputs: true,
-    earlyInputs: CAPTURE_SHARED_INPUTS,
+    earlyInputs: [...CAPTURE_SHARED_INPUTS, CANONICAL_OUTPUT_SCHEMA],
   }),
   signal_recording: sameJobs(
     PATH_SCOPES.signal_recording,
     ["signal_recording"],
-    { testInputs: true, earlyInputs: CAPTURE_SHARED_INPUTS },
+    {
+      testInputs: true,
+      earlyInputs: [...CAPTURE_SHARED_INPUTS, CANONICAL_OUTPUT_SCHEMA],
+    },
   ),
   reverse_tools: sameJobs(
     PATH_SCOPES.reverse_tools,
@@ -1057,10 +1070,14 @@ export const CI_LANES = {
   sqlite: sameJobs(PATH_SCOPES.sqlite, ["sqlite-runtime"], {
     testInputs: true,
   }),
-  browser: sameJobs(PATH_SCOPES.browser, ["browser"]),
+  browser: sameJobs(PATH_SCOPES.browser, ["browser"], {
+    earlyInputs: ARTIFACT_VERIFIER_INPUTS,
+  }),
   binary_layout: sameJobs(PATH_SCOPES.binary_layout, ["binary_layout"]),
   evm: sameJobs(PATH_SCOPES.evm, ["evm"]),
-  apk_signature: sameJobs(PATH_SCOPES.apk_signature, ["apk_signature"]),
+  apk_signature: sameJobs(PATH_SCOPES.apk_signature, ["apk_signature"], {
+    earlyInputs: [CANONICAL_OUTPUT_SCHEMA],
+  }),
   javascript_recovery: sameJobs(PATH_SCOPES.javascript_recovery, [
     "javascript_recovery",
   ]),
@@ -1071,9 +1088,15 @@ export const CI_LANES = {
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
-    earlyInputs: [...GHIDRA_PROJECT_COVERAGE_INPUTS, ...GHIDRA_ARM_INPUTS],
+    earlyInputs: [
+      ...GHIDRA_PROJECT_COVERAGE_INPUTS,
+      ...GHIDRA_ARM_INPUTS,
+      CANONICAL_OUTPUT_SCHEMA,
+    ],
   }),
-  go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
+  go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"], {
+    earlyInputs: ARTIFACT_VERIFIER_INPUTS,
+  }),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
     testInputs: true,
     earlyInputs: RIZIN_SHARED_INPUTS,
