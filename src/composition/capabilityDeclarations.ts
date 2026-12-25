@@ -34,6 +34,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
+  DELPHI_MAP_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
@@ -61,9 +62,12 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_METADATA_BINDING_PROVIDER,
+  SOLIDITY_SOURCE_MAP_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
+  WINDOWS_MINIDUMP_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { SQLITE_PROVIDER_IDENTITY } from "../domain/sqlite/SqliteProviderIdentity.js";
@@ -100,6 +104,7 @@ import {
 import { IL2CPP_METADATA_PROVIDER_IDENTITY } from "../il2cpp/Il2CppMetadataProviderIdentity.js";
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "../inspector/providerIdentity.js";
 import { WAKARU_PROVIDER_IDENTITY } from "../javascript/recovery/WakaruProviderIdentity.js";
+import { VINEFLOWER_PROVIDER_IDENTITY } from "../jvm/VineflowerProviderIdentity.js";
 import { JEB_PROVIDER_IDENTITY } from "../jeb/JebProviderIdentity.js";
 import {
   KUNA_OPERATIONS,
@@ -255,6 +260,7 @@ export const CAPABILITY_DECLARATIONS = {
   desktopBuildComputers: { providers: [] },
   devicetree: singleOperation(DEVICETREE_PROVIDER, "inspect_devicetree"),
   dwarfUnits: singleOperation(DWARF_UNITS_PROVIDER, "inspect_dwarf_units"),
+  delphiMap: singleOperation(DELPHI_MAP_PROVIDER, "inspect_delphi_map"),
   nativeToolchain: singleOperation(
     NATIVE_TOOLCHAIN_PROVIDER,
     "identify_native_toolchain",
@@ -303,6 +309,20 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(EVMOLE_PROVIDER_IDENTITY, {
         group: "EVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  soliditySourceMap: {
+    providers: [
+      providerBinding(SOLIDITY_SOURCE_MAP_PROVIDER, {
+        group: "SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityMetadata: {
+    providers: [
+      providerBinding(SOLIDITY_METADATA_BINDING_PROVIDER, {
+        group: "SOLIDITY_METADATA_TOOL_CONTRACTS",
       }),
     ],
   },
@@ -401,6 +421,13 @@ export const CAPABILITY_DECLARATIONS = {
     JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
     "reconcile_javascript_runtime",
   ),
+  jvm: {
+    providers: [
+      providerBinding(VINEFLOWER_PROVIDER_IDENTITY, {
+        group: "JVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   jeb: {
     providers: [
       providerBinding(JEB_PROVIDER_IDENTITY, { group: "JEB_TOOL_CONTRACTS" }),
@@ -511,6 +538,10 @@ export const CAPABILITY_DECLARATIONS = {
   labviewArtifact: singleOperation(
     LABVIEW_PROVIDER_IDENTITY,
     "inspect_labview_artifact",
+  ),
+  windowsMinidump: singleOperation(
+    WINDOWS_MINIDUMP_PROVIDER,
+    "inspect_windows_minidump",
   ),
   windowsShortcut: singleOperation(
     WINDOWS_SHORTCUT_PROVIDER,

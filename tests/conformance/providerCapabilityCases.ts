@@ -49,6 +49,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
   dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
+  delphiMap: { cases: ["tests/acceptance/delphiMapCliMcp.test.ts"] },
   nativeToolchain: {
     cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
@@ -74,6 +75,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   erlangBeam: { cases: ["tests/acceptance/erlangBeamCli.test.ts"] },
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
+  soliditySourceMap: {
+    cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
+  },
+  solidityMetadata: {
+    cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
+  },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {
@@ -118,6 +125,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     ],
   },
   jeb: { cases: ["tests/boundary/cli/jebCli.test.ts"] },
+  jvm: {
+    cases: [
+      "tests/acceptance/jvmCli.test.ts",
+      "tests/boundary/mcp/jvmMcp.test.ts",
+    ],
+  },
   kernelBuildConfig: {
     cases: ["tests/acceptance/kernelBuildConfigCli.test.ts"],
   },
@@ -197,6 +210,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   webSourceLocation: {
     cases: ["tests/acceptance/webSourceLocationCli.test.ts"],
   },
+  windowsMinidump: { cases: ["tests/acceptance/windowsMinidumpCli.test.ts"] },
   windowsShortcut: { cases: ["tests/acceptance/windowsShortcutCli.test.ts"] },
   yaraMatches: {
     cases: [

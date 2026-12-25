@@ -1,29 +1,29 @@
-import { writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
+import { MAX_GHIDRA_SEED_BYTES } from "../../../src/domain/native/ghidraSeedFile.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ghidraInstallationHost } from "./ghidraMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const REFUSAL =
   "Processor or compiler specification overrides cannot replace the admitted raw-binary import.";
 
-const openRawArm = async (languageId: string | undefined) => {
+const openRawArm = async (environment: NodeJS.ProcessEnv = {}) => {
   const directory = await createTestTempDirectory("rea-profile-refusal-");
   const path = join(directory, "image.bin");
   await writeFile(path, Buffer.from([0, 0, 160, 225]));
   const config = parseConfig({
     GHIDRA_INSTALL_DIR: "/opt/ghidra_12.1.4_PUBLIC",
-    ...(languageId === undefined ? {} : { REA_GHIDRA_LANGUAGE_ID: languageId }),
+    ...environment,
   });
   if (!config.ok) throw config.error;
   let clients = 0;
@@ -44,15 +44,11 @@ const openRawArm = async (languageId: string | undefined) => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
-    { name: "profile-refusal", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const mcp = await linkFixtureClient(server, {
+    name: "profile-refusal",
+    version: "1.0.0",
+  });
   try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
     const result = await mcp.callTool({
       name: "open_binary",
       arguments: {
@@ -71,7 +67,9 @@ const openRawArm = async (languageId: string | undefined) => {
 };
 
 it("returns configuration diagnostics when a language override conflicts with the admitted profile", async () => {
-  const { result, clients } = await openRawArm("ARM:LE:32:v7");
+  const { result, clients } = await openRawArm({
+    REA_GHIDRA_LANGUAGE_ID: "ARM:LE:32:v7",
+  });
   expect(clients).toBe(0);
   const { error } = parseMcpToolError(result);
   expect(error).toMatchObject({
@@ -83,8 +81,35 @@ it("returns configuration diagnostics when a language override conflicts with th
   });
 });
 
+it("reports the fixed seed file limit before starting a Ghidra client", async () => {
+  const directory = await createTestTempDirectory("rea-profile-seed-");
+  const path = join(directory, "seeds.tsv");
+  await writeFile(path, "");
+  await truncate(path, MAX_GHIDRA_SEED_BYTES + 1);
+  const { result, clients } = await openRawArm({ REA_GHIDRA_SEED_FILE: path });
+  expect(clients).toBe(0);
+  const { error } = parseMcpToolError(result);
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retry_class: "never",
+    details: {
+      diagnostics: { setting: "REA_GHIDRA_SEED_FILE", path },
+      reported_limits: {
+        maximum_bytes: MAX_GHIDRA_SEED_BYTES,
+        observed_bytes: String(MAX_GHIDRA_SEED_BYTES + 1),
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance_kind: "input",
+        limit: MAX_GHIDRA_SEED_BYTES,
+        unit: "bytes",
+      },
+    },
+  });
+});
+
 it("still opens the same raw target when no language override conflicts", async () => {
-  const { result, clients } = await openRawArm(undefined);
+  const { result, clients } = await openRawArm();
   expect(result.isError, JSON.stringify(result)).not.toBe(true);
   expect(clients).toBe(0);
 });

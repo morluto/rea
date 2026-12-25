@@ -1,5 +1,4 @@
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { chmod, mkdir, open, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -14,7 +13,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 const nonRoot = process.getuid?.() !== 0;
@@ -52,12 +51,10 @@ const inspectWith = async (allocate: Allocate, path: string) => {
     { kind: "session", session },
     { pcapAnalysis: provider },
   );
-  const client = new Client(
-    { name: "pcap-workspace-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "pcap-workspace-test",
+    version: "1",
+  });
   onTestFinished(() =>
     closeVerifierResources([
       () => client.close(),
@@ -69,8 +66,6 @@ const inspectWith = async (allocate: Allocate, path: string) => {
       },
     ]),
   );
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return parseMcpToolError(
     await client.callTool({
       name: "inspect_pcap_capture",

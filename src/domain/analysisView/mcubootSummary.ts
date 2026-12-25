@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { boundedList } from "../boundedList.js";
+import { MCUBOOT_ENCRYPTION_TLV_TYPE_COUNT } from "../firmware/mcuboot.js";
 import {
   mcubootMetadataSchema,
   type McubootMetadata,
@@ -20,7 +21,9 @@ export const mcubootSummaryMetadataSchema = mcubootMetadataSchema
   })
   .extend({
     kind: z.literal("mcuboot-summary"),
-    encryption_tlv_types: z.array(z.string()).max(4),
+    encryption_tlv_types: z
+      .array(z.string())
+      .max(MCUBOOT_ENCRYPTION_TLV_TYPE_COUNT),
     digest_count: offset,
     valid_digest_count: offset,
     invalid_digest_count: offset,

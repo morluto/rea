@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { cliCommandFor } from "../contracts/cliCommandNames.js";
 import type { ContractCliDocumentDescription } from "./contractCliDocumentDescription.js";
 import type { ContractCliDescription } from "./contractCliDescriptionTypes.js";
+import type { CliOutputFormat } from "./cliOutput.js";
 import type { CliInstance } from "./types.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -36,6 +37,9 @@ export interface CliCommandDefinition<
   readonly options?: Options;
   readonly alias?: Readonly<Record<string, string>> | undefined;
   readonly outputPolicy?: "all" | "agent-only" | undefined;
+  readonly reportFormats?:
+    | readonly CliOutputFormat[]
+    | ((options: Inputs<Options>) => readonly CliOutputFormat[] | undefined);
   readonly run: (
     context: CliCommandRunContext<Args, Options>,
   ) => CliOutcome | Promise<CliOutcome>;
@@ -62,6 +66,14 @@ export interface CliCommandEntry {
   readonly operations: readonly CliCommandOperation[];
   readonly source: CliCommandSource;
 }
+
+export const reportFormatsFor = (
+  { reportFormats }: CliCommandEntry["definition"],
+  options?: Record<string, unknown>,
+) => {
+  if (typeof reportFormats !== "function") return reportFormats;
+  return options === undefined ? undefined : reportFormats(options);
+};
 
 interface CliRegistry {
   readonly entries: CliCommandEntry[];

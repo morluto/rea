@@ -152,8 +152,17 @@ const isUsableHeaderSize = (declared: bigint, fileBytes: number): boolean =>
   declared % BigInt(JOURNAL_OBJECT_ALIGNMENT) === 0n &&
   declared <= BigInt(fileBytes);
 
-export const hasSystemdJournalHeader = (prefix: Uint8Array): boolean =>
-  hasJournalSignature(prefix);
+const isCutJournalSignature = (bytes: Uint8Array, fileSize: number): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  fileSize < JOURNAL_SIGNATURE_BYTES &&
+  JOURNAL_SIGNATURE.startsWith(Buffer.from(bytes).toString("latin1"));
+
+export const hasSystemdJournalHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  hasJournalSignature(prefix) || isCutJournalSignature(prefix, fileSize);
 
 const journalFields = (bytes: Uint8Array, length = bytes.byteLength) =>
   new BinaryReader(
@@ -314,6 +323,7 @@ class JournalScanner {
   readonly #objectHeaderStart: number;
   readonly #headerBytes = new Uint8Array(JOURNAL_HEADER_BYTES);
   #headerTarget = JOURNAL_HEADER_SIZE_PROBE_BYTES;
+  #receivedBytes = 0;
   #headerFilled = 0; // not-an-allowance: cursor over the header bytes already read.
   #phase: ScanPhase = "header";
   #resolvingProbe = true;
@@ -349,6 +359,7 @@ class JournalScanner {
   }
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
+    this.#receivedBytes += chunk.length;
     let index = 0;
     while (index < chunk.length) {
       if (this.#phase === "closed") return ok(undefined);
@@ -447,6 +458,11 @@ class JournalScanner {
       this.#emptyChainDeclared || rawTailObjectOffset === 0n
         ? null
         : rawTailObjectOffset;
+    const unmodeledHeaderBytes = declared - JOURNAL_HEADER_BYTES;
+    if (unmodeledHeaderBytes > 0)
+      this.#limitations.push(
+        `the header declares ${String(declared)} bytes; ${String(unmodeledHeaderBytes)} byte(s) after the modeled ${String(JOURNAL_HEADER_BYTES)}-byte header were not interpreted`,
+      );
     const unknownFlags = header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN;
     if (unknownFlags !== 0) {
       this.#refusal = unsupported(
@@ -540,64 +556,84 @@ class JournalScanner {
       return;
     }
     const nextOffset = align8(this.#lastObjectEnd);
-    if (nextOffset + JOURNAL_OBJECT_HEADER_BYTES > this.#fileBytes) {
-      this.#phase = "closed";
-      return;
-    }
     this.#skipRemaining = nextOffset - offset - JOURNAL_OBJECT_HEADER_BYTES;
     this.#offset = nextOffset;
     this.#phase = this.#skipRemaining > 0 ? "skipping" : "objects";
   }
 
-  finish(): Result<JournalInventory, RegionDecodeFailure> {
-    if (this.#refusal !== null) return err(this.#refusal);
-    if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES)
-      return err(
-        failure(
-          `file is ${String(this.#fileBytes)} bytes, shorter than the ${String(JOURNAL_HEADER_MIN_BYTES)}-byte journal header`,
-        ),
-      );
-    if (!hasJournalSignature(this.#headerBytes))
-      return err(failure('file does not begin with the "LPKSHHRH" signature'));
-    const header = this.#header;
-    if (header === null)
-      return err(failure("stream ended before the journal header was read"));
+  #recordObjectChainLimitations(header: JournalHeaderFacts): void {
     const tailUnreached =
-      !this.#emptyChainDeclared &&
       this.#tailObjectOffset !== null &&
       this.#tailObjectOffset <= BigInt(Number.MAX_SAFE_INTEGER) &&
       !this.#tailReached &&
       Number(this.#tailObjectOffset) >= this.#lastObjectEnd;
 
+    if (
+      (this.#phase === "objects" || this.#phase === "skipping") &&
+      (tailUnreached || header.n_objects > this.#objectCount)
+    )
+      this.#limitations.push(
+        `the object chain ends before the next ${String(JOURNAL_OBJECT_HEADER_BYTES)}-byte object header at byte offset ${String(this.#offset)}: ${String(this.#objectHeaderFilled)} of ${String(JOURNAL_OBJECT_HEADER_BYTES)} bytes are present`,
+      );
+    if (this.#objectCount !== header.n_objects)
+      this.#limitations.push(
+        `the header declares ${String(header.n_objects)} object(s) but the object chain yielded ${String(this.#objectCount)} readable object header(s)`,
+      );
+    if (this.#truncatedCount > 0)
+      this.#limitations.push(
+        "the object chain ends at an object whose declared size does not fit the file; its payload is not covered",
+      );
+    if (this.#undersizedObjectCount > 0)
+      this.#limitations.push(
+        `${String(this.#undersizedObjectCount)} object(s) declare a size below the 16-byte object header, which is a self-contradictory declaration rather than a file cut short; no bytes of theirs are covered`,
+      );
+    if (this.#overflowedObjectCount > 0)
+      this.#limitations.push(
+        `${String(this.#overflowedObjectCount)} object(s) declare a size above 2^53-1 and are reported with that ceiling and \`size_overflowed: true\``,
+      );
+    if (this.#arenaEnd !== null && this.#arenaEnd > this.#fileBytes)
+      this.#limitations.push(
+        `the header declares an arena ending at ${String(this.#arenaEnd)}, past the ${String(this.#fileBytes)}-byte file; ${String(this.#arenaEnd - this.#fileBytes)} declared arena byte(s) are absent`,
+      );
+    if (this.#outsideArenaCount > 0)
+      this.#limitations.push(
+        `${String(this.#outsideArenaCount)} object(s) declare an extent past the end of the arena the header declares; the object chain stops there`,
+      );
+    if (tailUnreached)
+      this.#limitations.push(
+        `the header declares a tail object at ${String(this.#tailObjectOffset)} that the walked chain never reached; the object area is not complete`,
+      );
+  }
+
+  finish(): Result<JournalInventory, RegionDecodeFailure> {
+    const observed = this.#headerBytes.subarray(0, this.#headerFilled);
+    if (isCutJournalSignature(observed, this.#fileBytes))
+      return err({
+        kind: "truncated",
+        message: `journal ends inside its 8-byte "LPKSHHRH" signature after ${String(observed.length)} bytes`,
+        extent: {
+          availableBytes: observed.length,
+          requiredBytes: JOURNAL_SIGNATURE_BYTES,
+        },
+      });
+    if (!hasJournalSignature(observed))
+      return err(failure('file does not begin with the "LPKSHHRH" signature'));
+    if (this.#refusal !== null) return err(this.#refusal);
+    const header = this.#header;
+    if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES || header === null) {
+      const availableBytes = Math.min(this.#fileBytes, this.#receivedBytes);
+      const requiredBytes = Math.max(
+        JOURNAL_HEADER_MIN_BYTES,
+        this.#headerTarget,
+      );
+      return err({
+        kind: "truncated",
+        message: `journal header needs ${String(requiredBytes)} bytes, but only ${String(availableBytes)} were available`,
+        extent: { availableBytes, requiredBytes },
+      });
+    }
     if (header.header_size > 0) {
-      if (this.#objectCount !== header.n_objects)
-        this.#limitations.push(
-          `the header declares ${String(header.n_objects)} object(s) but the object chain yielded ${String(this.#objectCount)} readable object header(s)`,
-        );
-      if (this.#truncatedCount > 0)
-        this.#limitations.push(
-          "the object chain ends at an object whose declared size does not fit the file; its payload is not covered",
-        );
-      if (this.#undersizedObjectCount > 0)
-        this.#limitations.push(
-          `${String(this.#undersizedObjectCount)} object(s) declare a size below the 16-byte object header, which is a self-contradictory declaration rather than a file cut short; no bytes of theirs are covered`,
-        );
-      if (this.#overflowedObjectCount > 0)
-        this.#limitations.push(
-          `${String(this.#overflowedObjectCount)} object(s) declare a size above 2^53-1 and are reported with that ceiling and \`size_overflowed: true\``,
-        );
-      if (this.#arenaEnd !== null && this.#arenaEnd > this.#fileBytes)
-        this.#limitations.push(
-          `the header declares an arena ending at ${String(this.#arenaEnd)}, past the ${String(this.#fileBytes)}-byte file; ${String(this.#arenaEnd - this.#fileBytes)} declared arena byte(s) are absent`,
-        );
-      if (this.#outsideArenaCount > 0)
-        this.#limitations.push(
-          `${String(this.#outsideArenaCount)} object(s) declare an extent past the end of the arena the header declares; the object chain stops there`,
-        );
-      if (tailUnreached)
-        this.#limitations.push(
-          `the header declares a tail object at ${String(this.#tailObjectOffset)} that the walked chain never reached; the object area is not complete`,
-        );
+      this.#recordObjectChainLimitations(header);
       if (this.#unknownTypeCount > 0)
         this.#limitations.push(
           `${String(this.#unknownTypeCount)} object header(s) declare a type outside the known range`,

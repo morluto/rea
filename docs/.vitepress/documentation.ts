@@ -90,6 +90,11 @@ export const documentationSections = [
       ),
       guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
       guideAtRoute(
+        "Delphi MAP symbols and source lines",
+        "/delphi-map",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Native toolchain identification",
         "/native-toolchain",
         "guides/native/",
@@ -437,6 +442,11 @@ export const documentationSections = [
         "/kubernetes-audit-logs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Linux auditd logs",
+        "/linux-auditd-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
@@ -459,6 +469,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Export Java source with Vineflower",
+        "/jvm-analysis",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Maven POM and Gradle module metadata",
         "/maven-gradle-metadata",
       ),
@@ -476,11 +491,21 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
+      guideAtRoute(
+        "Minecraft region files",
+        "/anvil-regions",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
@@ -538,6 +563,11 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
     ],
   },
   {
@@ -568,6 +598,7 @@ export const documentationSections = [
         "/evtx-archives",
         "guides/data/",
       ),
+      guideAtRoute("Saved .NET traces", "/dotnet-traces", "guides/data/"),
     ],
   },
   {
@@ -589,6 +620,7 @@ export const documentationSections = [
         "/ghidra-provider",
         "providers/",
       ),
+      guideAtRoute("Caller-selected dSYM companions", "/dsym", "providers/"),
       guideAtRoute(
         "DOS MZ and COM analysis with Ghidra",
         "/ghidra-dos",
@@ -652,8 +684,7 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
-      guideAtRoute("REA guide", "/rea-guide"),
-      guideAtRoute("Architecture patterns", "/architecture-patterns"),
+      guideAtRoute("How REA records evidence", "/rea-guide"),
     ],
   },
   {

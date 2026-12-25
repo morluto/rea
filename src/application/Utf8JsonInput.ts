@@ -15,9 +15,14 @@ export const JSON_INPUT_RESOURCE_REMEDIATION =
 export const JSON_BYTE_ORDER_MARK_MESSAGE =
   "JSON input begins with a UTF-8 byte-order mark (EF BB BF), which strict JSON input does not accept. Save the file as UTF-8 without a byte-order mark.";
 
-type JsonInputFailure = Extract<SafeJsonParseResult, { ok: false }> & {
-  readonly location?: { readonly line: number; readonly column: number };
-};
+type JsonInputFailure = Extract<SafeJsonParseResult, { ok: false }> &
+  (
+    | { readonly kind: "encoding"; readonly location?: never }
+    | {
+        readonly kind: "syntax";
+        readonly location?: { readonly line: number; readonly column: number };
+      }
+  );
 
 const syntaxHints: Partial<
   Record<ReturnType<typeof printParseErrorCode>, string>
@@ -51,6 +56,7 @@ export const jsonSyntaxFailure = (
             syntaxHints[printParseErrorCode(code)] ?? "Check the syntax here.";
           failure = {
             ok: false,
+            kind: "syntax",
             error: `Invalid JSON at line ${line}, column ${column}. ${hint}`,
             cause,
             location: { line, column },
@@ -66,6 +72,7 @@ export const jsonSyntaxFailure = (
   return (
     failure ?? {
       ok: false,
+      kind: "syntax",
       error: "Invalid JSON. Check the input syntax.",
       cause,
     }
@@ -161,6 +168,7 @@ export const parseUtf8Json = (
     if (code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw cause;
     return {
       ok: false,
+      kind: "encoding",
       error: "JSON input is not valid UTF-8",
       cause,
     };
@@ -168,6 +176,7 @@ export const parseUtf8Json = (
   if (text.startsWith("\uFEFF"))
     return {
       ok: false,
+      kind: "encoding",
       error: JSON_BYTE_ORDER_MARK_MESSAGE,
       cause: undefined,
     };

@@ -1,4 +1,8 @@
-import { BinaryReader, bufferView } from "./binaryContainer.js";
+import {
+  BinaryFormatFailure,
+  BinaryReader,
+  bufferView,
+} from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
 export const PE_SIZE_OF_HEADERS_OFFSET = 60;
@@ -6,6 +10,26 @@ export const PE_SIZE_OF_HEADERS_OFFSET = 60;
 export const PE_MAX_DATA_DIRECTORIES = 16;
 
 const PE_LOADER_OPTIONAL_HEADER_BYTES = 112 + PE_MAX_DATA_DIRECTORIES * 8;
+
+export const requirePeOptionalHeaderExtent = (
+  fileSize: number,
+  offset: number,
+  requiredBytes: number,
+): number => {
+  const availableBytes = Math.max(0, fileSize - offset);
+  if (availableBytes < requiredBytes)
+    throw new BinaryFormatFailure(
+      "truncated",
+      `PE optional header is truncated: ${String(availableBytes)} bytes available, ${String(requiredBytes)} required`,
+      {
+        format: "pe",
+        offset,
+        field: "pe.optional-header",
+        extent: { availableBytes, requiredBytes },
+      },
+    );
+  return availableBytes;
+};
 
 export const peOptionalHeaderReadBytes = (
   sizeOfOptionalHeader: number,

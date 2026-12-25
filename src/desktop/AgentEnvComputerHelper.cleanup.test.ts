@@ -1,11 +1,13 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
+import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { removeTestWorkspace } from "../../tests/support/workspace/workspaceFixture.js";
 import {
   agentEnvInterpreter,
   ComputerHelper,
@@ -83,5 +85,78 @@ it.skipIf(process.platform === "win32")(
     } finally {
       await helper.release();
     }
+  },
+);
+
+const createShebangTempDirectory = async (prefix: string): Promise<string> => {
+  const primary = await createTestTempDirectory(prefix);
+  if (!/\s/u.test(primary)) return primary;
+  const fallback = await realpath(
+    await mkdtemp(join(await realpath("/tmp"), prefix)),
+  );
+  onTestFinished(async () => {
+    await removeTestWorkspace(fallback);
+  });
+  return fallback;
+};
+
+it.skipIf(process.platform === "win32")(
+  "skips directories and directory symlinks when selecting the agent-env Python interpreter",
+  async () => {
+    const directory = await createShebangTempDirectory(
+      "rea-agentenv-interpreter-dir-",
+    );
+    expect(/\s/u.test(directory)).toBe(false);
+    const staleDirectory = join(directory, "python-stale");
+    const directoryLink = join(directory, "python-dir-link");
+    const siblingPython = join(directory, "python3");
+    const fileLink = join(directory, "python-file-link");
+    const runner = join(directory, "agent-env");
+    await mkdir(staleDirectory, { mode: 0o755 });
+    await symlink(staleDirectory, directoryLink);
+    await writeFile(siblingPython, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await symlink(siblingPython, fileLink);
+
+    await writeFile(runner, `#!${staleDirectory}\n`);
+    await expect(
+      agentEnvInterpreter(
+        { REA_AGENT_ENV_COMMAND: runner },
+        "desktop_build_doctor",
+      ),
+    ).resolves.toBe(siblingPython);
+
+    await writeFile(runner, `#!${directoryLink}\n`);
+    await expect(
+      agentEnvInterpreter(
+        { REA_AGENT_ENV_COMMAND: runner },
+        "desktop_build_doctor",
+      ),
+    ).resolves.toBe(siblingPython);
+
+    await writeFile(runner, `#!${fileLink}\n`);
+    await expect(
+      agentEnvInterpreter(
+        { REA_AGENT_ENV_COMMAND: runner },
+        "desktop_build_doctor",
+      ),
+    ).resolves.toBe(fileLink);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "rejects a searchable python3 directory beside agent-env when no regular Python file is available",
+  async () => {
+    const directory = await createTestTempDirectory(
+      "rea-agentenv-sibling-dir-",
+    );
+    const runner = join(directory, "agent-env");
+    await mkdir(join(directory, "python3"), { mode: 0o755 });
+    await writeFile(runner, "#!/usr/bin/env python3\n");
+    await expect(
+      agentEnvInterpreter(
+        { REA_AGENT_ENV_COMMAND: runner },
+        "desktop_build_doctor",
+      ),
+    ).rejects.toThrow(AnalysisCapabilityUnavailableError);
   },
 );

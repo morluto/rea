@@ -28,7 +28,6 @@ import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
   elfEhPointerEncodingName,
-  MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
   MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
@@ -55,6 +54,7 @@ const AUG_P = 0x50;
 const AUG_R = 0x52;
 const AUG_S = 0x53;
 const AUG_B = 0x42;
+const AUG_G = 0x47;
 const SHT_SYMTAB = 2;
 const SHT_STRTAB = 3;
 const SHT_DYNAMIC = 6;
@@ -1073,7 +1073,7 @@ function* elfUnwindRangesSteps(
   let withSymbols = 0;
   for (const range of ranges)
     if (symbols.has(range.startValue)) withSymbols += 1;
-  const decodeName = symbolNameDecoder();
+  const decodeName = symbolNameDecoder(input.max_text_bytes, input.limit);
   const pageRows: ElfUnwindRanges["ranges"] = [];
   for (const range of pageRanges) {
     const symbol = symbols.get(range.startValue)?.name;
@@ -1658,7 +1658,7 @@ const decodeCie = function* (args: {
       cursor += 1;
     } else if (letter === AUG_S) signal = true;
     else if (letter === AUG_B) bKey = true;
-    else {
+    else if (letter !== AUG_G) {
       fail(UNKNOWN_AUGMENTATION);
       return "unknown-augmentation";
     }
@@ -1996,22 +1996,23 @@ function* scanSymbols(
   return found;
 }
 
-const symbolNameDecoder = (): ((
-  name: SymbolName,
-) => Generator<ReadStep, string, Buffer>) => {
+const symbolNameDecoder = (
+  maxTextBytes: number,
+  pageLimit: number,
+): ((name: SymbolName) => Generator<ReadStep, string, Buffer>) => {
   const decoded = new Map<SymbolName, string>();
   let charged = 0;
   return function* (name) {
     const cached = decoded.get(name);
     if (cached !== undefined) return cached;
     charged += name.contentBytes;
-    if (charged > MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES)
+    if (charged > maxTextBytes)
       throw decodeLimit(
         ELF_UNWIND_FORMAT,
-        `ELF unwind symbol names on this page exceed the ${String(MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES)}-byte symbol-name text allowance.`,
+        `ELF unwind symbol names on this page exceed the ${String(maxTextBytes)}-byte max_text_bytes budget. Pass a higher max_text_bytes, or request a smaller limit than ${String(pageLimit)} or page with offset.`,
         {
           name: "symbol_name_text_bytes",
-          maximum: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          maximum: maxTextBytes,
         },
       );
     const bytes = yield* readSlice(name.offset, name.contentBytes);

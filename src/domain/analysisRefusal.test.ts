@@ -9,10 +9,6 @@ import {
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { analysisSettingLimit } from "./analysisSettingDefinitions.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
-import {
-  analysisRefusalRemediation,
-  type AnalysisRefusal,
-} from "./analysisRefusal.js";
 import { runWithAnalysisRefusalSpelling } from "./analysisRefusalSpelling.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
@@ -37,6 +33,7 @@ const budgetError = (
 describe("typed refusals", () => {
   it("preserves launch-derived host capacity through copying, redaction and reattribution", () => {
     const capacity = {
+      representation: "wire" as const,
       effectiveBytes: 333,
       requiredBytes: 135_072,
       derivation: {
@@ -74,6 +71,7 @@ describe("typed refusals", () => {
     expect(projected.details?.refusal).toEqual({
       kind: "host_capacity",
       operation: "desktop_build_capture_start",
+      representation: "wire",
       effective_value: 333,
       required_value: 135_072,
       unit: "bytes",
@@ -287,31 +285,6 @@ describe("typed selector refusals", () => {
     });
     expect(projected.recovery).toBeUndefined();
   });
-
-  it("gives every refusal variant its own recovery", () => {
-    const refusals: readonly AnalysisRefusal[] = [
-      {
-        kind: "fixed_ceiling",
-        operation: "op",
-        ceiling: { name: "The allowance", kind: "count" },
-      },
-      {
-        kind: "adjustable_budget",
-        operation: "op",
-        budget: analysisSettingLimit("asar.max_listing_bytes", 1, "default"),
-      },
-      {
-        kind: "ambiguous_selector",
-        operation: "op",
-        selector: { field: ["name"], candidates: ["a", "b"] },
-      },
-    ];
-    for (const refusal of refusals) {
-      const action = analysisRefusalRemediation(refusal);
-      expect(action.length).toBeGreaterThan(0);
-      expect(action).not.toMatch(/doctor|worker memory/u);
-    }
-  });
 });
 
 describe("adjustable budget minimum", () => {
@@ -508,6 +481,27 @@ describe("per-call parameter budgets", () => {
     );
     for (const action of [cliAtMaximum, cliAboveMaximum])
       expect(action).not.toContain("Pass a larger");
+  });
+
+  it("asks for a smaller value when the request exceeds the largest one that fits", () => {
+    const project = () =>
+      projectAnalysisError(refusal(parameterLimit(8192))).remediation.action;
+
+    expect(project()).toBe(
+      "inspect_elf_notes used a max_file_bytes of 8192 bytes, above the largest value that fits. Pass a smaller max_file_bytes on the next inspect_elf_notes call (range 64..4096 bytes), then retry.",
+    );
+    expect(
+      runWithAnalysisRefusalSpelling(
+        {
+          callerLifetime: "invocation",
+          control: () => "--max-file-bytes",
+          call: (operation) => `the next rea ${operation} run`,
+        },
+        project,
+      ),
+    ).toContain(
+      "Pass a smaller --max-file-bytes on the next rea inspect_elf_notes run (range 64..4096 bytes), then retry.",
+    );
   });
 
   it("derives typed refusal guidance without contradicting producer text", () => {

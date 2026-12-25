@@ -1,3 +1,4 @@
+import { cliFailureOutcome, cliOutcomeFromProjection } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import {
@@ -14,12 +15,11 @@ import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
 import type { Evidence } from "../domain/evidence.js";
 import { artifactComparisonInputSchema } from "../contracts/artifactComparisonContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   analysisEvidenceDeliveryOptions,
   cliEvidenceDeliveryInputError,
 } from "./analysisEvidenceDeliveryOptions.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
@@ -57,7 +57,7 @@ export const registerArtifactComparisonCommand = (
         operation,
       });
       if (invalidDelivery !== undefined)
-        return projectAnalysisError(invalidDelivery);
+        return cliFailureOutcome(invalidDelivery);
       const resources = new ArtifactResourceScope();
       let sourceEvidence: readonly Evidence[] = [];
       const result = await finishAnalysisCommand(
@@ -92,7 +92,7 @@ export const registerArtifactComparisonCommand = (
         operation,
         signal,
       );
-      return publishCliAnalysisEvidence(result, {
+      return publishCliEvidenceOutcome(cliOutcomeFromProjection(result), {
         operation,
         signal,
         detail,

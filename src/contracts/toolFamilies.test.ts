@@ -1,5 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import {
+  MCP_TOOL_PACKS,
+  toolPackForFamily,
+  toolPackFamilies,
+} from "./mcpToolPacks.js";
 import { TOOL_FAMILY_DEFINITIONS, toolFamilyId } from "./toolFamilies.js";
 import {
   registerToolFamilies,
@@ -36,6 +41,36 @@ expectTypeOf(
 ).toEqualTypeOf<typeof managedWorkflowOutputSchemas.compare_managed_members>();
 
 describe("tool families", () => {
+  it("keeps complete session workflows and an accurate recovery pack for every family", () => {
+    expect(toolPackFamilies("all")).toBe(TOOL_FAMILY_IDS.join(","));
+    expect(new Set(MCP_TOOL_PACKS.map(({ id }) => id)).size).toBe(
+      MCP_TOOL_PACKS.length,
+    );
+    for (const { families } of MCP_TOOL_PACKS) {
+      expect(families).toContain("session");
+      expect(new Set(families).size).toBe(families.length);
+    }
+    for (const family of TOOL_FAMILY_IDS) {
+      for (const selected of TOOL_FAMILY_IDS) {
+        if (selected === family) continue;
+        const pack = toolPackForFamily(family, new Set([selected]));
+        expect(toolPackFamilies(pack).split(",")).toEqual(
+          expect.arrayContaining([selected, family]),
+        );
+      }
+    }
+  });
+
+  it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
+    "recovers the $id pack when its session family was omitted",
+    ({ id, families }) => {
+      const selected = new Set(
+        families.filter((family) => family !== "session"),
+      );
+      expect(toolPackForFamily("session", selected)).toBe(id);
+    },
+  );
+
   it("declares exactly one definition per published id", () => {
     expect(TOOL_FAMILY_DEFINITIONS.map(({ id }) => id)).toEqual([
       ...TOOL_FAMILY_IDS,

@@ -331,6 +331,40 @@ it("fails an embedded devicetree above 16 MiB with a fixed limit", async () => {
   });
 });
 
+it("reports a FIT devicetree header cut short after its magic as truncated", async () => {
+  const bytes = Buffer.alloc(32);
+  bytes.writeUInt32BE(0xd00dfeed, 0);
+  bytes.writeUInt32BE(64, 4);
+  bytes.writeUInt32BE(40, 8);
+  bytes.writeUInt32BE(40, 12);
+  bytes.writeUInt32BE(40, 16);
+  bytes.writeUInt32BE(17, 20);
+  bytes.writeUInt32BE(16, 24);
+  bytes.writeUInt32BE(0, 28);
+  const reader = new FitArtifactReader(
+    await writeFit("short-header.itb", bytes),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      message:
+        "FIT devicetree is truncated: FDT header is truncated: 32 bytes, expected 40",
+      parseFailure: {
+        kind: "truncated",
+        format: "fit",
+        offset: 0,
+        field: "devicetree-header",
+        extent: {
+          availableBytes: 32,
+          requiredBytes: 40,
+        },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails a devicetree totalsize past the end of the file", async () => {
   await expect(
     scanCanonicalArtifactInventory(
@@ -784,6 +818,7 @@ it("charges every image linked to one range against expanded_bytes", async () =>
   try {
     await expect(collectEntries(refused)).rejects.toMatchObject({
       reason: "limit",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: declared - 1,
@@ -935,6 +970,50 @@ it.each([
     });
     if (complete) expect(snapshot.limitations).not.toContain(message);
     else expect(snapshot.limitations).toContain(message);
+    expect(
+      snapshot.occurrences.some((row) =>
+        row.logical_path.startsWith("images/"),
+      ),
+    ).toBe(true);
+  },
+);
+
+it.each([
+  ["zero", Buffer.alloc(64), null],
+  [
+    "nonzero",
+    Buffer.concat([Buffer.alloc(8), Buffer.from("HIDDEN"), Buffer.alloc(50)]),
+    { count: 6, first: 8 },
+  ],
+  [
+    "uncleared mkimage alignment",
+    Buffer.from([0x61, 0x74, 0]),
+    { count: 2, first: 0 },
+  ],
+] as const)(
+  "accounts for %s free space inside the FIT devicetree",
+  async (_name, slack, expected) => {
+    const start = FIT_EMBEDDED.length;
+    const fit = withTotalsize(
+      Buffer.concat([FIT_EMBEDDED, slack]),
+      start + slack.length,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeFit("slack.itb", fit),
+    );
+    expect(snapshot.coverage).toMatchObject({
+      status: expected === null ? "complete" : "unknown",
+    });
+    const reported = snapshot.limitations.filter((text) =>
+      text.includes("no FDT block"),
+    );
+    expect(reported).toEqual(
+      expected === null
+        ? []
+        : [
+            `${String(expected.count)} nonzero bytes inside the FDT totalsize belong to no FDT block and were not decoded. The first is at file offset ${String(start + expected.first)}.`,
+          ],
+    );
     expect(
       snapshot.occurrences.some((row) =>
         row.logical_path.startsWith("images/"),

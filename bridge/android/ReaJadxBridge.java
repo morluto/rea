@@ -18,6 +18,8 @@ import jadx.core.dex.info.MethodInfo;
 import jadx.core.dex.instructions.args.ArgType;
 import jadx.core.dex.nodes.*;
 import jadx.core.xmlgen.BinaryXMLParser;
+import java.io.FilterInputStream;
+import java.io.InterruptedIOException;
 import java.io.PrintStream;
 import java.io.StringReader;
 import java.io.InputStream;
@@ -44,10 +46,8 @@ import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
 
 class ReaJadxBridge {
-  // REA reads this identity from this source (JadxRelease.ts), so it is typed
-  // once. Change BRIDGE_VERSION with any protocol change REA must not mix.
   static final String BRIDGE_NAME = "rea-jadx-bridge";
-  static final String BRIDGE_VERSION = "12";
+  static final String BRIDGE_VERSION = "13";
   private static final int DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES = 4096;
   private static final Gson JSON = new Gson();
   private final SessionHolder holder;
@@ -608,10 +608,17 @@ class ReaJadxBridge {
                 sigBuilder.append("): ").append(method.getReturnType().toString());
                 signature = sigBuilder.toString();
               }
+              List<String> accessFlags = new ArrayList<>(5);
+              if (isAbstract) accessFlags.add("abstract");
+              if (method.getAccessFlags().isBridge()) accessFlags.add("bridge");
+              if (isNative) accessFlags.add("native");
+              if (method.getAccessFlags().isStatic()) accessFlags.add("static");
+              if (method.getAccessFlags().isSynthetic()) accessFlags.add("synthetic");
               Map<String, Object> methodSummary = Map.of(
                   "name", name, "raw_name", rawName, "signature", signature,
                   "dex_descriptor", descriptor,
-                  "is_constructor", method.isConstructor(), "def_pos", 0);
+                  "is_constructor", method.isConstructor(),
+                  "access_flags", List.copyOf(accessFlags), "def_pos", 0);
               methods.add(new MethodSnapshot(method, name, rawName, shortId, overloadIndex,
                   bodyAbsenceMarkers, methodSummary));
               methodSummaries.add(methodSummary);
@@ -1335,14 +1342,23 @@ class ReaJadxBridge {
     }
     CountDownLatch done = new CountDownLatch(1);
     server.onClose(() -> { done.countDown(); return Unit.INSTANCE; });
+    CountDownLatch sessionRegistered = new CountDownLatch(1);
+    InputStream input = new FilterInputStream(System.in) {
+      @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+        try { sessionRegistered.await(); }
+        catch (InterruptedException error) { throw new InterruptedIOException(); }
+        return super.read(bytes, offset, length);
+      }
+    };
     StdioServerTransport transport = new StdioServerTransport(
-        CoreKt.buffered(JvmCoreKt.asSource(System.in)),
+        CoreKt.buffered(JvmCoreKt.asSource(input)),
         CoreKt.buffered(JvmCoreKt.asSink(protocolOut)));
     transport.onClose(() -> { done.countDown(); return Unit.INSTANCE; });
     ServerSession connection = null;
     try {
       connection = BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
           (scope, continuation) -> server.createSession(transport, continuation));
+      sessionRegistered.countDown();
       done.await();
     } finally {
       try {

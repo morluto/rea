@@ -276,12 +276,15 @@ it("publishes a verified export and serves later requests from the cache", async
           error: "Exceeded the instruction budget",
         },
       ],
-      inventory: [
-        { name: "main", address: "0x1000", size: 16 },
-        { name: "parse @ table", address: "0x1040", size: 16 },
-        { name: "broken", address: "0x1080", size: 16 },
-        { name: "puts", address: "0x2000", size: 0 },
-      ],
+      inventory: {
+        functions: [
+          { name: "main", address: "0x1000", size: 16 },
+          { name: "parse @ table", address: "0x1040", size: 16 },
+          { name: "broken", address: "0x1080", size: 16 },
+          { name: "puts", address: "0x2000", size: 0 },
+        ],
+        bounds: null,
+      },
     },
   });
   if (!built.ok) throw built.error;
@@ -1011,7 +1014,10 @@ it("reports each build phase to every waiting request", async () => {
 
   expect(result.ok).toBe(true);
   expect(
-    statuses.map(({ phase, inventory }) => [phase, inventory?.length ?? null]),
+    statuses.map(({ phase, inventory }) => [
+      phase,
+      inventory?.functions.length ?? null,
+    ]),
   ).toEqual([
     ["inventory", null],
     ["decompiling", 3],

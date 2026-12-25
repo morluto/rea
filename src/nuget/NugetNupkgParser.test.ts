@@ -1,3 +1,4 @@
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -480,7 +481,10 @@ it.each(["before a visible row", "at enumeration completion"] as const)(
 );
 
 it("keeps the ZIP directory failure when cancellation reuses that error", async () => {
-  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+  const bytes = Buffer.concat([
+    Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+    Buffer.alloc(26),
+  ]);
   const controller = new AbortController();
   const original = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
@@ -980,6 +984,20 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   ).toBe(true);
 });
 
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await nugetNupkgFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parseFixtureReport(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.identity?.id).toBe("Demo.Package");
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
+});
 it.each([
   ["other.nuspec", "root-nuspec", 2],
   ["demo.package.nuspec", "opc-relationship", 1],
@@ -1093,5 +1111,43 @@ it("inherits xml:space for publisher text until the field resets it", async () =
   expect(report.identity).toMatchObject({
     authors: "Casey",
     description: "    first\n    second\n",
+  });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("nuget-nupkg", parseFixture);
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a NuGet package cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseFixture(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "nuget-nupkg",
+        detail: "NuGet package ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a short retained prefix of a longer NuGet file unrecognized", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseNugetNupkg(
+    bufferByteSource(bytes, 2),
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "nuget-nupkg" },
   });
 });

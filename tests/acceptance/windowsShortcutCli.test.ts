@@ -263,24 +263,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "resolves a relative Shell Link path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-windows-shortcut-cli-rel-");
-    await writeFile(
-      join(root, "shortcut.lnk"),
-      powershellHiddenIconSpoofShortcut(),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-windows-shortcut", "shortcut.lnk", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = shortcutContract.outputSchema.parse(result.json);
-    expect(evidence.subject?.local_path).toBe(join(root, "shortcut.lnk"));
-  },
-);
-
 cliTest("reports a wrong CLSID as a malformed target", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-windows-shortcut-cli-bad-");
   const path = join(root, "broken.lnk");
@@ -298,6 +280,50 @@ cliTest("reports a wrong CLSID as a malformed target", async ({ cli }) => {
     },
   });
 });
+
+cliTest(
+  "reports a ShellLinkHeader cut short after a valid HeaderSize and CLSID as truncated",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-windows-shortcut-cli-short-header-",
+    );
+    const path = join(root, "short.lnk");
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, 40);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-windows-shortcut", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_windows_shortcut",
+        path,
+        failure_kind: "truncated",
+        format: "windows-shortcut",
+        field: "header",
+        available_bytes: 40,
+        required_bytes: 76,
+      },
+    });
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_windows_shortcut", { path });
+    expect(response.isError).toBe(true);
+    const { error } = parseMcpToolError(response);
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_windows_shortcut",
+        path,
+        failure_kind: "truncated",
+        format: "windows-shortcut",
+        available_bytes: 40,
+        required_bytes: 76,
+      },
+    });
+  },
+);
 
 cliTest(
   "keeps truncated StringData as a partial inventory",

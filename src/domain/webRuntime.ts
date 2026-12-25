@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
+  browserTargetIdSchema,
 } from "./browserObservation.js";
 import {
   CDP_CLEANUP_GRACE_MS,
@@ -27,7 +28,7 @@ const START_COLUMN =
 export const webRuntimeScopeSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 });
 

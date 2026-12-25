@@ -32,3 +32,11 @@ it("quotes a diagnostic value with its full length when cut", () => {
   expect(quotedExcerpt("abcdef", 3)).toBe('"abc"… (6 UTF-16 code units)');
   expect(quotedExcerpt("a\u{1F600}b", 2)).toBe('"a"… (4 UTF-16 code units)');
 });
+
+it("retains an unpaired high surrogate at a diagnostic boundary", () => {
+  expect(quotedExcerpt("a\ud800b", 2)).toBe(
+    '"a\\ud800"… (3 UTF-16 code units)',
+  );
+  expect(ellipsisExcerpt("a\ud800b", 2)).toBe("a\ud800…");
+  expect(ellipsisExcerpt("a\ud800😀", 2)).toBe("a\ud800…");
+});

@@ -119,7 +119,7 @@ export const NATIVE_UI_TOOL_CONTRACTS = [
       executesForeignCode: true,
       idempotent: false,
     }),
-    "Interact with one exact native app window on macOS (Mach-O, AX actions) or Windows (PE, UI Automation patterns) through selected-element click, scroll, text-value entry and bounded waits, with no global event injection. Returns ordered before/after captures and per-step failures; screenshot or accessibility must be enabled. Actions may change app data, network activity and persistent state; REA leaves that state in place. native_ui_deadline_ms controls the scenario deadline, independently of output allowance and wait-step caps. Use observe_native_ui for observation only.",
+    'Interact with one exact native app window on macOS (Mach-O, AX actions) or Windows (PE, UI Automation patterns) through selected-element click, scroll, text-value entry and bounded waits, with no global event injection. Returns ordered before/after captures and per-step failures; screenshot or accessibility must be enabled. Actions may change app data, network activity and persistent state; REA leaves that state in place. native_ui_deadline_ms controls the scenario deadline, independently of output allowance and wait-step caps. Use observe_native_ui for observation only. Read saved Evidence with inspect_analysis_view using {kind: "summary"} or {kind: "native-ui-scenario", offset: 0, limit: 10} for step outcomes and snapshot counts.',
     nativeUiScenarioInputSchema,
   ),
 ] as const satisfies readonly ToolContract[];
@@ -142,14 +142,9 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "inspect_macho",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Inspect Mach-O slices, load commands, linkage, build metadata, segments/sections and permissions without launching Hopper. Returns command provenance and explicit coverage; segment and section file offsets are slice-relative, so add selected_architecture.container_file_offset for an input-file offset. detail summary retains complete Evidence for inspect_analysis_view kind macho rather than delivering large symbol lists inline. native_command_timeout_ms bounds each Xcode command, independently of output admission.",
+    "Inspect Mach-O slices, load commands, linkage, build metadata, segments/sections and permissions without launching Hopper. Returns command provenance and explicit coverage; segment and section file offsets are slice-relative, so add selected_architecture.container_file_offset for an input-file offset. Omitted detail returns complete Evidence inline when it fits the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. For larger CLI results, delivery includes a summary when it fits. Page a saved result with delivery.next or follow delivery.rerun when no copy was saved. Other MCP sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. detail summary retains complete Evidence for inspect_analysis_view kind macho rather than delivering large symbol lists inline. native_command_timeout_ms bounds each Xcode command, independently of output admission.",
     z.object({
-      detail: analysisDetailSchema
-        .unwrap()
-        .optional()
-        .describe(
-          "Omitted or complete returns the complete inspection Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for macho pages.",
-        ),
+      detail: analysisDetailSchema,
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
     { evidenceParameters: "omit-detail" },

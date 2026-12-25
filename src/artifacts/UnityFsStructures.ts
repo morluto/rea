@@ -5,11 +5,12 @@ import {
   malformedArtifact,
   malformedArtifactFor,
   truncatedArtifact,
+  truncatedArtifactFor,
   assertArtifactReadActive,
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { decodeUnityLzmaBlock } from "../compression/LzmaUnityBlock.js";
+import { decodeLzmaBlock } from "../compression/LzmaBlock.js";
 import {
   BinaryReader,
   BinaryFormatFailure,
@@ -17,8 +18,7 @@ import {
 } from "../domain/binaryContainer.js";
 import { setImmediate } from "node:timers/promises";
 import {
-  hasUnityFsHeader,
-  readUnityFsHeaderFacts,
+  observeUnityFsHeader,
   UNITYFS_COMPRESSION_LZ4,
   UNITYFS_COMPRESSION_LZ4HC,
   UNITYFS_COMPRESSION_LZMA,
@@ -106,8 +106,7 @@ export interface UnityFsBlocksInfo {
 
 export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
-const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("unityfs", `UnityFS is truncated: ${detail}`);
+const unityFsTruncatedFailure = truncatedArtifactFor("unityfs", "UnityFS");
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
@@ -158,10 +157,22 @@ export const readUnityFsHeader = async (
     size,
     signal,
   );
-  if (prefix.length < 20 || !hasUnityFsHeader(prefix)) return undefined;
-  const facts = readUnityFsHeaderFacts(prefix);
-  if (facts === undefined)
-    throw unityFsFormatFailure("header is truncated or exceeds its bounds");
+  const observed = observeUnityFsHeader(prefix);
+  if (observed === undefined) return undefined;
+  if (observed.state === "truncated")
+    throw truncatedArtifact(
+      "unityfs",
+      `UnityFS is truncated: header needs ${observed.lowerBound ? "at least " : ""}${String(observed.requiredBytes)} bytes; the file has ${String(observed.availableBytes)}`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: observed.availableBytes,
+        requiredBytes: observed.requiredBytes,
+      },
+    );
+  if (observed.state === "malformed")
+    throw unityFsFormatFailure(observed.detail);
+  const { facts } = observed;
   if (
     facts.formatVersion < UNITYFS_FORMAT_VERSION_MIN ||
     facts.formatVersion > UNITYFS_FORMAT_VERSION_MAX
@@ -171,7 +182,17 @@ export const readUnityFsHeader = async (
       `UnityFS format ${String(facts.formatVersion)} is unsupported; ${String(UNITYFS_FORMAT_VERSION_MIN)}-${String(UNITYFS_FORMAT_VERSION_MAX)} are supported`,
     );
   if (facts.declaredSize > BigInt(size))
-    throw unityFsTruncatedFailure("declared size exceeds the file");
+    throw truncatedArtifact(
+      "unityfs",
+      "UnityFS is truncated: declared size exceeds the file",
+      {
+        field: "bundle",
+        offset: 0,
+        ...(facts.declaredSize <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? { availableBytes: size, requiredBytes: Number(facts.declaredSize) }
+          : {}),
+      },
+    );
   if (facts.declaredSize < BigInt(facts.afterFixed))
     throw unityFsFormatFailure("declared size excludes the header");
   const declaredSize = Number(facts.declaredSize);
@@ -270,7 +291,7 @@ export const decodeUnityFsCompressedBlock = async (
   expected: number,
   signal?: AbortSignal,
 ): Promise<Buffer> => {
-  const decode = codec === "LZ4" ? decodeLz4Block : decodeUnityLzmaBlock;
+  const decode = codec === "LZ4" ? decodeLz4Block : decodeLzmaBlock;
   try {
     return await decode(
       encoded,
@@ -303,7 +324,11 @@ const parseBlocks = async (
   signal?: AbortSignal,
 ) => {
   if (table.bytes.length < 24)
-    throw unityFsTruncatedFailure("blocks-info table is truncated");
+    throw unityFsTruncatedFailure("blocks-info table is truncated", {
+      field: "blocks_info",
+      availableBytes: table.bytes.length,
+      requiredBytes: 24,
+    });
   const blockCount = table.u32(16);
   if (20 + blockCount * 10 + 4 > table.bytes.length)
     throw unityFsFormatFailure("declared block count exceeds the table");
@@ -381,7 +406,14 @@ const parseNodes = async (
     if (index % 256 === 0) await setImmediate();
     assertArtifactReadActive(signal);
     if (cursor + 20 > table.bytes.length)
-      throw unityFsTruncatedFailure("node fixed fields are truncated");
+      throw unityFsTruncatedFailure(
+        `node fixed fields are truncated at decoded table offset ${String(cursor)}`,
+        {
+          field: "node",
+          availableBytes: table.bytes.length - cursor,
+          requiredBytes: 20,
+        },
+      );
     const offsetBig = table.word(cursor, 64);
     const sizeBig = table.word(cursor + 8, 64);
     const flags = table.u32(cursor + 16);
@@ -396,12 +428,8 @@ const parseNodes = async (
     } catch (cause: unknown) {
       throw malformedArtifact(
         "unityfs",
-        "UnityFS node path is not valid UTF-8",
-        {
-          cause,
-          offset: cursor,
-          field: "node-path",
-        },
+        `UnityFS node path at decoded table offset ${String(cursor)} is not valid UTF-8`,
+        { cause, field: "node-path" },
       );
     }
     cursor = nameEnd + 1;

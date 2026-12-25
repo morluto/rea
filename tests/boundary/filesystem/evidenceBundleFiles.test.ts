@@ -200,7 +200,7 @@ it("preserves tagged refusal JSON without interpreting Evidence-shaped fields", 
     evidence_id: "caller-selected diagnostic",
     normalized_result: { partial: true },
   };
-  const delivered = await publishCliAnalysisEvidence(
+  const { value: delivered } = await publishCliAnalysisEvidence(
     { ok: false, error: refusal },
     {
       operation: "inspect_artifact",
@@ -240,7 +240,7 @@ it("merges CLI identities for repeated inspection sources", async () => {
     "./selected",
   );
   const path = join(root, "cli.json");
-  const delivered = await publishCliAnalysisEvidence(
+  const { value: delivered } = await publishCliAnalysisEvidence(
     { ok: true, value: complete },
     {
       operation: "inspect_artifact",
@@ -268,7 +268,7 @@ it("retains a malformed artifact parent and refuses its publication", async () =
     { id: "fixture", name: "Fixture", version: "1" },
     { operation: "inspect_artifact", parameters: {}, result: {} },
   );
-  const cli = await publishCliAnalysisEvidence(
+  const { value: cli } = await publishCliAnalysisEvidence(
     { ok: true, value: evidence },
     {
       operation: "inspect_artifact",
@@ -308,7 +308,7 @@ it.each([undefined, "../selected-link/./artifact"])(
         : withEvidenceCallerInputPath(original, callerInputPath, {
             operations_path: "./query 雪.graphql",
           });
-    const output = await publishCliAnalysisEvidence(
+    const { value: output } = await publishCliAnalysisEvidence(
       { ok: true, value: parent },
       {
         operation: parent.operation,

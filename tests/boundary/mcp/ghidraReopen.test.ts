@@ -1,11 +1,10 @@
 import { ok as javaProbeOk, ok } from "../../../src/domain/result.js";
 import type { GhidraJavaObservation } from "../../../src/ghidra/GhidraJavaProbe.js";
-import { spawn, type ChildProcess } from "node:child_process";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import type { ChildProcess } from "node:child_process";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -25,11 +24,8 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const fixturePath = fileURLToPath(
-  new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
-);
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { readInventory } from "./sessionMcpHarness.js";
 
 type FixtureLaunch = {
   child: ChildProcess;
@@ -37,52 +33,25 @@ type FixtureLaunch = {
   endpointPath: string;
 };
 
-class FixtureLauncher implements GhidraLauncher {
+class FixtureLauncher extends GhidraFixtureLauncher {
   readonly launches: FixtureLaunch[] = [];
-  readonly requests: string[] = [];
-  readonly handshakeReports: Record<string, unknown>[] = [];
   cleanupAllowed = true;
   cleanupAttempts = 0;
 
-  async launch(session: GhidraLaunchSession) {
-    const projectRoot = join(session.runtimeRoot, "project");
-    await mkdir(projectRoot, { recursive: true });
-    const child = spawn(process.execPath, [fixturePath], {
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      env: {
-        ...process.env,
-        REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-          endpointPath: session.endpointPath,
-          token: session.token,
-          runId: session.runId,
-          providerVersion: session.providerVersion,
-          profileDigest: session.profileDigest,
-          targetSha256: session.targetSha256,
-          transport: session.transport,
-          handshakeReports: this.handshakeReports.shift() ?? {},
-        }),
-      },
-    });
+  override async launch(
+    session: GhidraLaunchSession,
+    options?: Parameters<GhidraLauncher["launch"]>[1],
+  ) {
+    const launched = await super.launch(session, options);
+    if (!launched.ok) return launched;
+    const child = launched.value.process;
     this.launches.push({
       child,
       runtimeRoot: session.runtimeRoot,
       endpointPath: session.endpointPath,
     });
-    child.on("message", (value: unknown) => {
-      if (
-        typeof value === "object" &&
-        value !== null &&
-        "method" in value &&
-        typeof value.method === "string"
-      )
-        this.requests.push(value.method);
-    });
     return ok({
-      process: child,
-      ownsProcessLifetime: true as const,
-      projectRoot,
-      ghidraLogPath: join(session.runtimeRoot, "ghidra.log"),
-      scriptLogPath: join(session.runtimeRoot, "script.log"),
+      ...launched.value,
       cleanup: async () => {
         this.cleanupAttempts += 1;
         if (!this.cleanupAllowed)
@@ -167,12 +136,10 @@ const connectGhidra = async () => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
-    { name: "ghidra-reopen", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const mcp = await linkFixtureClient(server, {
+    name: "ghidra-reopen",
+    version: "1.0.0",
+  });
   const close = async () => {
     launcher.cleanupAllowed = true;
     await Promise.allSettled([mcp.close(), server.close()]);
@@ -191,17 +158,11 @@ const connectGhidra = async () => {
     for (const launched of launcher.launches) await expectReleased(launched);
     expect(Buffer.compare(await readFile(target), source)).toBe(0);
   };
-  try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
-  } catch (cause) {
-    await close();
-    throw cause;
-  }
   return {
     clients,
     launcher,
     close,
+    activity: async () => (await readInventory(mcp)).result.analysis_activity,
     open: () =>
       mcp.callTool({ name: "open_binary", arguments: { path: target } }),
     query: (addressSuffix: number) =>
@@ -279,6 +240,60 @@ const disconnect = async (
 describe.skipIf(process.platform === "win32")(
   "Ghidra MCP session recovery over Unix sockets",
   () => {
+    it("reports only admitted Ghidra work across cancellation and queue drain", async () => {
+      const harness = await connectGhidra();
+      const caller = new AbortController();
+      try {
+        harness.launcher.mode = "interruptible_tools";
+        expect((await harness.open()).isError).not.toBe(true);
+        expect(await harness.activity()).toEqual({
+          status: "not_observed",
+          providers: [],
+        });
+        expect((await harness.query(1)).isError).not.toBe(true);
+        const client = harness.clients[0]!;
+        const active = client.callTool(
+          "procedure_pseudo_code",
+          { document: null, procedure: "fixture_main" },
+          { signal: caller.signal },
+        );
+        await expect
+          .poll(() => harness.launcher.requests)
+          .toContain("procedure_pseudo_code");
+        const queued = client.callToolIfReady("list_segments", {});
+        expect(await harness.activity()).toMatchObject({
+          status: "busy",
+          providers: [
+            {
+              provider: { id: "ghidra" },
+              active: {
+                request_id: expect.any(Number),
+                operation: "procedure_pseudo_code",
+                elapsed_ms: expect.any(Number),
+                caller_state: "waiting",
+              },
+              queued_requests: 1,
+            },
+          ],
+        });
+        caller.abort();
+        await expect(active).resolves.toMatchObject({
+          ok: false,
+          error: { kind: "cancelled" },
+        });
+        await expect(queued).resolves.toMatchObject({ ok: true });
+        expect(await harness.activity()).toMatchObject({
+          status: "idle",
+          providers: [
+            { provider: { id: "ghidra" }, active: null, queued_requests: 0 },
+          ],
+        });
+      } finally {
+        caller.abort();
+        await harness.close();
+      }
+    });
+
     it("keeps open lazy, reuses a live child, and replaces an exited child on reopen", async () => {
       const harness = await connectGhidra();
       try {

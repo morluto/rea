@@ -20,6 +20,7 @@ import { parseEvidence } from "../../domain/evidence.js";
 import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../domain/analysisView/analysisViewErrors.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import * as json from "../Utf8JsonInput.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
 import * as readOwner from "./ApiContractRead.js";
 import * as parser from "../../domain/apiContract/parseApiContract.js";
@@ -149,12 +150,12 @@ it("binds the published source bytes to complete Evidence independently of reply
 });
 
 it.each([
-  [Buffer.from([255]), "not valid UTF-8"],
-  [Buffer.from("{broken"), "JSON"],
-  [Buffer.from("\uFEFF{}"), "byte-order mark"],
+  [Buffer.from([255]), "not valid UTF-8", false],
+  [Buffer.from("{broken"), "JSON", true],
+  [Buffer.from("\uFEFF{}"), "byte-order mark", false],
 ])(
   "reports malformed UTF-8/JSON without rewriting source %#",
-  async (bytes, reason) => {
+  async (bytes, reason, syntax) => {
     const { path } = await inputFile(bytes);
     const resources = new ArtifactResourceScope();
     try {
@@ -163,6 +164,10 @@ it.each([
       if (!result.ok) {
         expect(result.error._tag).toBe("AnalysisInputError");
         expect(JSON.stringify(result.error)).toContain(reason);
+        const refusal = projectAnalysisError(result.error);
+        expect(refusal.remediation.action.includes("openapi-yaml")).toBe(
+          syntax,
+        );
         expect(result.error.partialObservation).toEqual({
           kind: "file-snapshot-hash",
           path,
@@ -388,6 +393,31 @@ it("keeps native JSON source excerpts internal while preserving the failure caus
 });
 
 it.each([
+  ["openapi-yaml", "openapi: 3.1.0\ninfo: { title: Notes, version: '1' }\n"],
+  ["graphql-sdl", "type Query { hello: String }\n"],
+])(
+  "names the %s format when the default JSON reader refuses that document",
+  async (format, text) => {
+    const { path } = await inputFile(text);
+    const resources = new ArtifactResourceScope();
+    try {
+      const result = await inspectApiContractEvidence({ path }, resources);
+      if (result.ok) throw new Error("Expected a syntax refusal");
+      const refusal = projectAnalysisError(result.error);
+      expect(refusal).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+        details: { issues: [{ path: ["path"], reason: "invalid_format" }] },
+      });
+      expect(refusal.remediation.action).toContain(format);
+      expect(refusal.details?.related_parameters).toEqual(["format"]);
+    } finally {
+      await resources.close();
+    }
+  },
+);
+
+it.each([
   [{ openapi: "2.0" }, "AnalysisTargetFailureError"],
   [
     {
@@ -433,28 +463,23 @@ it.each([
   },
 );
 
-it("cancels a cooperative document traversal after the actual verified file read", async () => {
-  const paths = Object.fromEntries(
-    Array.from({ length: 3000 }, (_, index) => [
-      `/items/${index}`,
-      { get: { operationId: String(index) } },
-    ]),
-  );
+it("retains the snapshot and opaque reason when already cancelled before decoding", async () => {
   const bytes = JSON.stringify({
     openapi: "3.1.2",
     info: { title: "Cancellation", version: "1" },
-    paths,
+    paths: { "/items": { get: { operationId: "listItems" } } },
   });
   const { path } = await inputFile(bytes);
   const controller = new AbortController();
   const reason = { stage: "after-source-read" };
+  const decode = vi.spyOn(json, "parseUtf8Json");
   const realRead = readOwner.readApiContract;
   const scheduled = vi
     .spyOn(readOwner, "readApiContract")
     .mockImplementationOnce(async (...args) => {
       const loaded = await realRead(...args);
       expect(loaded.ok).toBe(true);
-      setImmediate(() => controller.abort(reason));
+      controller.abort(reason);
       return loaded;
     });
   const resources = new ArtifactResourceScope();
@@ -473,8 +498,10 @@ it("cancels a cooperative document traversal after the actual verified file read
         sha256: createHash("sha256").update(bytes).digest("hex"),
       });
     }
+    expect(decode).not.toHaveBeenCalled();
     expect(await readFile(path, "utf8")).toBe(bytes);
   } finally {
+    decode.mockRestore();
     scheduled.mockRestore();
     await resources.close();
   }

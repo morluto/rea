@@ -7,10 +7,19 @@ const REMEDIATION = "Run `npm ci --include=dev`, then retry.";
 const LOCKFILE_REMEDIATION =
   "If the dependency changes are intentional, run `npm install --include=dev` to update the lockfile. Otherwise restore a matching package.json and package-lock.json, then retry.";
 
-const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+const parsePackageJson = (contents) =>
+  JSON.parse(contents.replace(/^\uFEFF/u, ""));
+
+const readJson = async (path) => parsePackageJson(await readFile(path, "utf8"));
+
+const DECLARATION_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+];
 
 const directDeclarationProblems = (manifest, lockedRoot) =>
-  ["dependencies", "devDependencies"].flatMap((kind) => {
+  DECLARATION_FIELDS.flatMap((kind) => {
     const declared = manifest[kind] ?? {};
     const locked = lockedRoot[kind] ?? {};
     return [...new Set([...Object.keys(declared), ...Object.keys(locked)])]
@@ -77,19 +86,25 @@ const dependencyInstallProblems = (
       if (!manifest?.isFile())
         return [`${name}: installed package.json is missing`];
       const contents = readFileSync(manifestPath, "utf8");
-      let installedVersion;
+      let installedManifest;
       try {
-        installedVersion = JSON.parse(contents)?.version;
+        installedManifest = parsePackageJson(contents);
       } catch {
         return [`${name}: installed package.json is not valid JSON`];
       }
+      const installedVersion = installedManifest?.version;
       if (typeof installedVersion !== "string" || installedVersion.length === 0)
         return [`${name}: installed package.json has no version`];
-      return installedVersion === expected
-        ? []
-        : [
-            `${name}: installed package.json version ${JSON.stringify(installedVersion)}, expected ${expected}`,
-          ];
+      if (installedVersion !== expected)
+        return [
+          `${name}: installed package.json version ${JSON.stringify(installedVersion)}, expected ${expected}`,
+        ];
+      const expectedName = rootLock.packages[key].name ?? name;
+      if (installedManifest.name !== expectedName)
+        return [
+          `${name}: installed package.json name ${JSON.stringify(installedManifest.name) ?? "(missing)"}, expected ${expectedName}`,
+        ];
+      return [];
     });
 };
 

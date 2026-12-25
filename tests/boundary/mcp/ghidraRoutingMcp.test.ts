@@ -147,6 +147,7 @@ describe("Ghidra MCP capability routing", () => {
         total: 2,
         succeeded: 1,
         failed: 1,
+        remaining: 0,
       });
     } finally {
       await harness.close();

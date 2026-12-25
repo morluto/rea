@@ -7,11 +7,14 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import type { Socket } from "node:net";
+import {
+  attachLocalSocket,
+  type AttachedLocalSocket,
+} from "../process/LocalSocketConnection.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 
-import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import {
   analysisErrorWithCloseRejection,
   analysisErrorWithCloseRejections,
@@ -71,10 +74,8 @@ import {
 } from "../process/ProviderDeadline.js";
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
 import { ProviderRunLineage } from "../process/ProviderRunLineage.js";
-import {
-  BridgeStartupCoordinator,
-  type StartupCloseHandoff,
-} from "../providers/BridgeStartupCoordinator.js";
+import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
+import { BridgeStartupCoordinator } from "../providers/BridgeStartupCoordinator.js";
 import {
   type ProviderProcessDiagnostic,
   ProviderProcessSupervisor,
@@ -88,6 +89,7 @@ import type { HopperDiagnostic } from "./HopperDiagnostics.js";
 import {
   cleanupHopperSession,
   confirmExternalApplicationExit,
+  HopperCleanupRetry,
   type HopperOwnedResources,
 } from "./HopperCleanup.js";
 import { HOPPER_SHUTDOWN_TIMEOUT_MS } from "./HopperSessionValues.js";
@@ -107,13 +109,12 @@ import {
 } from "../config/bridgeMaxRequestBytes.js";
 import {
   admitBridgeReplyLimit,
-  bridgeReplyOversizeError,
   DEFAULT_BRIDGE_MAX_REPLY,
   type BridgeMaxReplyBytes,
 } from "../config/bridgeMaxReplyBytes.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import {
   HopperRequestQueue,
-  type HopperRequestActivity,
   type HopperRequestFailure,
 } from "./HopperRequestQueue.js";
 import {
@@ -180,7 +181,7 @@ export class HopperClient<
     HopperRemoteError
   >;
   readonly #logger: Logger;
-  #socket: Socket | undefined;
+  #transport: AttachedLocalSocket | undefined;
   readonly #resources: HopperOwnedResources = {
     launch: undefined,
     processSupervisor: undefined,
@@ -223,15 +224,11 @@ export class HopperClient<
         "Hopper startup promise rejected during bookkeeping",
       );
     },
-    activeClose: () => this.#closePromise,
     afterClose: (closed) =>
       closed.ok ? { kind: "retry" } : { kind: "return", result: closed },
   });
-  #closePromise: Promise<Result<null, AnalysisError>> | undefined;
-  readonly #closeRetries: {
-    session: AnalysisCleanupRelease | undefined;
-    launcher: AnalysisCleanupRelease | undefined;
-  } = { session: undefined, launcher: undefined };
+  readonly #sessionCleanup = new HopperCleanupRetry();
+  readonly #launcherCleanup = new HopperCleanupRetry();
   readonly #onSocketData = (chunk: Buffer): void => {
     this.#responses.push(chunk);
   };
@@ -348,14 +345,14 @@ export class HopperClient<
     return this.#lineage.snapshot();
   }
 
-  requestActivity(): HopperRequestActivity | null {
+  requestActivity(): BridgeRequestActivity | null {
     return this.#requests.activity();
   }
 
   operationHealth(): ProviderOperationHealth {
     if (
       this.#closing ||
-      this.#closePromise !== undefined ||
+      this.#startup.activeClose !== undefined ||
       (!this.#startup.startupSucceeded &&
         this.#startup.hasStartupAttempt &&
         this.#operationFailure === undefined)
@@ -363,7 +360,7 @@ export class HopperClient<
       return {
         state: "busy",
         stage:
-          this.#closing || this.#closePromise !== undefined
+          this.#closing || this.#startup.activeClose !== undefined
             ? "connection"
             : "launch",
         retryAction: "wait",
@@ -425,7 +422,7 @@ export class HopperClient<
       this.#socket !== undefined &&
       !this.#socket.destroyed &&
       !this.#closing &&
-      this.#closePromise === undefined
+      this.#startup.activeClose === undefined
     );
   }
 
@@ -757,21 +754,7 @@ export class HopperClient<
   close(
     options: HopperClientCloseOptions = {},
   ): Promise<Result<null, AnalysisError>> {
-    const starting = this.#startup.abortForClose();
-    this.#closePromise ??= Promise.resolve().then(() =>
-      this.#close(starting, options),
-    );
-    return this.#closePromise;
-  }
-
-  async #close(
-    starting: StartupCloseHandoff,
-    options: HopperClientCloseOptions,
-  ): Promise<Result<null, AnalysisError>> {
-    try {
-      // best-effort cleanup: a rejected startup must not mask close/cleanup;
-      // #cleanup reports the authoritative close result.
-      await starting.settle();
+    return this.#startup.close(async () => {
       await confirmExternalApplicationExit(this.#resources, this.#socket, () =>
         this.#releaseTransport(),
       );
@@ -779,10 +762,7 @@ export class HopperClient<
       const closed = await this.#cleanup(options);
       if (closed.ok) this.#startupFailureResult = undefined;
       return closed;
-    } finally {
-      starting.release();
-      this.#closePromise = undefined;
-    }
+    });
   }
 
   /**
@@ -836,9 +816,7 @@ export class HopperClient<
           controller.signal,
         );
       }
-      const socket = connected.value;
-      this.#socket = socket;
-      this.#attachSocket(socket);
+      this.#attachSocket(connected.value);
       const health = await this.#request(
         "health",
         {},
@@ -898,22 +876,9 @@ export class HopperClient<
             ),
           ),
         );
-      const retries = this.#closeRetries;
-      if (closed.ok) {
-        retries.session?.confirm();
-        retries.session = undefined;
-      } else
-        (retries.session ??= new AnalysisCleanupRelease()).bindUnowned(
-          closed.error,
-        );
-      if (launcherClosed === undefined || launcherClosed.ok) {
-        retries.launcher?.confirm();
-        retries.launcher = undefined;
-        return closed;
-      }
-      (retries.launcher ??= new AnalysisCleanupRelease()).bindUnowned(
-        launcherClosed.error,
-      );
+      this.#sessionCleanup.observe(closed);
+      this.#launcherCleanup.observe(launcherClosed);
+      if (launcherClosed === undefined || launcherClosed.ok) return closed;
       return closed.ok
         ? launcherClosed
         : err(
@@ -923,7 +888,7 @@ export class HopperClient<
             ),
           );
     } finally {
-      if (this.#socket?.destroyed === true) this.#socket = undefined;
+      if (this.#socket?.destroyed === true) this.#detachSocket();
 
       if (this.#resources.runtimeRoot === undefined) {
         this.#token = undefined;
@@ -979,7 +944,6 @@ export class HopperClient<
         deadline.signal,
       );
       if (attempt.ok) {
-        this.#socket = attempt.value;
         this.#attachSocket(attempt.value);
         return ok(undefined);
       }
@@ -1217,12 +1181,18 @@ export class HopperClient<
     return result;
   }
 
+  get #socket(): Socket | undefined {
+    return this.#transport?.socket;
+  }
+
   #attachSocket(socket: Socket): void {
     this.#responses.reset();
-    socket.on("data", this.#onSocketData);
-    socket.on("end", this.#onSocketEnd);
-    socket.on("error", this.#onSocketError);
-    socket.on("close", this.#onSocketClose);
+    this.#transport = attachLocalSocket(socket, {
+      data: this.#onSocketData,
+      end: this.#onSocketEnd,
+      error: this.#onSocketError,
+      close: this.#onSocketClose,
+    });
   }
 
   #acceptBridgeMessage(message: HopperBridgeMessage): boolean {
@@ -1253,18 +1223,15 @@ export class HopperClient<
     }
   }
 
-  #detachSocket(socket: Socket): void {
-    socket.off("data", this.#onSocketData);
-    socket.off("end", this.#onSocketEnd);
-    socket.off("error", this.#onSocketError);
-    socket.off("close", this.#onSocketClose);
+  #detachSocket(): void {
+    this.#transport?.detach();
+    this.#transport = undefined;
   }
 
   #releaseTransport(): void {
     const socket = this.#socket;
-    this.#socket = undefined;
+    this.#detachSocket();
     this.#failAll(new HopperProcessError(null));
-    if (socket !== undefined) this.#detachSocket(socket);
     socket?.destroy();
     this.#responses.reset();
   }
@@ -1327,39 +1294,16 @@ export class HopperClient<
   }
 
   #abortReplyStream(failure: JsonLineBridgeFailure): void {
-    switch (failure.kind) {
-      case "reply_oversize":
-        this.#failAll(
-          bridgeReplyOversizeError(
-            "Hopper",
-            this.#replyLimit,
-            failure.observedBytes,
-          ),
-        );
-        this.#socket?.destroy();
-        return;
-      case "utf8":
-        this.#abortProtocol(
-          "Hopper bridge response is not valid UTF-8",
-          failure.cause,
-        );
-        return;
-      case "envelope":
-        this.#abortProtocol(failure.cause.message, failure.cause);
-        return;
-      case "unknown_id":
-        this.#abortProtocol("Hopper returned an unknown response id");
-        return;
-      case "connection_rejected":
-        this.#abortProtocol(
-          `Hopper rejected the connection: ${failure.cause.message}`,
-          failure.cause,
-        );
-    }
-  }
-
-  #abortProtocol(message: string, cause?: Error): void {
-    this.#failAll(new HopperProtocolError(message, { cause }));
+    const reply = bridgeReplyFailure(
+      "Hopper",
+      failure,
+      this.#replyLimit.source,
+    );
+    this.#failAll(
+      reply.kind === "reply_oversize"
+        ? reply.cause
+        : new HopperProtocolError(reply.message, { cause: reply.cause }),
+    );
     this.#socket?.destroy();
   }
 

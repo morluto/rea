@@ -1,4 +1,3 @@
-import type { ServerContext } from "@modelcontextprotocol/server";
 import { setImmediate } from "node:timers/promises";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -11,15 +10,10 @@ import {
   type AnalysisResultWithSources,
 } from "../application/investigation/recordEvidenceSources.js";
 
-export interface DerivedOperationContext extends McpProgressContext {
-  readonly mcpReq: McpProgressContext["mcpReq"] &
-    Pick<ServerContext["mcpReq"], "signal">;
-}
-
 export const runDerivedOperation = async <Value>(
-  context: DerivedOperationContext,
+  context: McpProgressContext,
   operation: string,
-  compute: () => Value,
+  compute: () => Value | Promise<Value>,
   retainCompleted?: (value: Value) => EvidenceWorkflowExecution,
 ): Promise<AnalysisResultWithSources<Value>> => {
   const progress = mcpProgressReporter(context);
@@ -34,7 +28,7 @@ export const runDerivedOperation = async <Value>(
     return err(cancelledBy(operation, context.mcpReq.signal));
   let value: Value;
   try {
-    value = compute();
+    value = await compute();
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;

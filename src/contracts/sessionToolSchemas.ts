@@ -5,6 +5,7 @@ import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 
 import { prefixedDigestSchema } from "./../domain/digests.js";
+import { nativeDocumentNameSchema } from "../domain/native/nativeDocument.js";
 import {
   EVIDENCE_LINK_INSPECTION_LIMIT,
   EVIDENCE_RECORD_SELECTION_LIMIT,
@@ -14,6 +15,9 @@ import {
   evidenceRecordFiltersSchema,
 } from "../domain/evidenceRecordSummary.js";
 import { residualUnknownSchema } from "../domain/residualUnknown.js";
+
+export const evidenceProcedureFilterGuidance =
+  "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly. For other records, omit procedure_address and filter by operation or evidence_id.";
 
 export const getEvidenceBundleInputSchema = z.strictObject({
   detail: z
@@ -51,13 +55,15 @@ export const getEvidenceBundleInputSchema = z.strictObject({
     ),
 });
 
+const contextDocument = nativeDocumentNameSchema.min(1).optional();
+
 export const navigationContextInputSchema = z.strictObject({
-  document: z.string().min(1).optional(),
+  document: contextDocument,
 });
 
 export const addressContextInputSchema = z.strictObject({
   address: z.string().min(1),
-  document: z.string().min(1).optional(),
+  document: contextDocument,
 });
 
 export const importEvidenceBundleInputSchema = z.strictObject({

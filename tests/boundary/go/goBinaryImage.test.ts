@@ -391,6 +391,22 @@ it("refuses overlong or truncated varints before decoding or allocating strings"
   );
 });
 
+it("reports a build-info section cut before its 32-byte header as truncated", async () => {
+  const fixture = createGoBinaryFixture();
+  fixture.bytes.writeBigUInt64LE(20n, 256 + 64 * 2 + 32);
+  await expect(readGoFixture(fixture.bytes)).rejects.toMatchObject({
+    kind: "truncated",
+    failure: {
+      kind: "truncated",
+      format: "native-binary",
+      detail: "Go build-info header is truncated",
+      offset: fixture.headerOffset,
+      field: "header",
+      extent: { availableBytes: 20, requiredBytes: 32 },
+    },
+  });
+});
+
 it("refuses invalid module framing and preserves BOMs without replacement decoding", async () => {
   const fixture = createGoBinaryFixture();
   fixture.bytes[fixture.moduleOffset] = 0;
@@ -763,8 +779,9 @@ it("rejects out-of-file bytes in an unmapped Mach-O segment", async () => {
   );
 });
 
-it("rejects oversized Mach-O file contents when initial protection is set", async () => {
+it("reads Go metadata beside a zero-size Mach-O segment whose initial protection is set", async () => {
   const fixture = createGoBinaryFixture({ format: "macho" });
+  const expected = await readBuildInfo(fixture.bytes);
   addLegacyMapping(fixture.bytes, "macho", {
     address: 0x20000n,
     fileOffset: 3072,
@@ -772,9 +789,7 @@ it("rejects oversized Mach-O file contents when initial protection is set", asyn
     memorySize: 0,
     protection: 3,
   });
-  await expect(readGoFixture(fixture.bytes)).rejects.toThrowError(
-    /addresses or sizes are invalid/i,
-  );
+  expect(await readBuildInfo(fixture.bytes)).toEqual(expected);
 });
 
 const unmappedBuildInfoFixture = (keepMapped: boolean) => {

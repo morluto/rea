@@ -9,6 +9,8 @@ import {
 
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
+export const ZSH_FILE_FALLBACK_MARKER = ":rea-file-fallback";
+
 export interface CompletionCommand {
   readonly description?: string | undefined;
   readonly options?: z.ZodObject | undefined;
@@ -128,25 +130,46 @@ _incur_complete_${id}() {
     local completions=("\${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
+        export _COMPLETE_ZSH_FILE_FALLBACK=1
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
-    if [[ -n $completions ]]; then
-        _describe 'values' completions -S ''
+    if [[ \${completions[1]-} == '${ZSH_FILE_FALLBACK_MARKER}' ]]; then
+        _files
+    elif [[ -n $completions ]]; then
+        _describe 'values' completions
+    elif [[ \${words[CURRENT]} != -* ]]; then
+        _files
     fi
 }
 compdef _incur_complete_${id} ${name}`;
 };
 
-const fishCompletionScript = (name: string): string =>
-  `complete --keep-order --exclusive --command ${name} \\
-    --arguments "(COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) (commandline --current-token))"`;
+const fishCompletionScript = (name: string): string => {
+  const id = identifier(name);
+  return `function _incur_complete_${id}
+    set -l token (commandline --current-token)
+    set -l candidates (COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
+    if set -q candidates[1]
+        printf '%s\\n' $candidates
+    else if not string match --quiet -- '-*' "$token"
+        __fish_complete_path "$token"
+    end
+end
+complete --keep-order --exclusive --command ${name} --arguments '(_incur_complete_${id})'`;
+};
 
 const nushellCompletionScript = (name: string): string => {
   const id = identifier(name);
   return `# External completer for ${name}
 # Add to $env.config.completions.external.completer or use in a dispatch completer.
 let _incur_complete_${id} = {|spans|
-    COMPLETE=nushell ${name} -- ...$spans | from json
+    let candidates = (COMPLETE=nushell ${name} -- ...$spans | from json)
+    let token = ($spans | last)
+    if ($candidates | is-empty) and (not ($token | str starts-with '-')) {
+        null
+    } else {
+        $candidates
+    }
 }`;
 };
 
@@ -170,7 +193,8 @@ const isFlagOption = (field: z.ZodType): boolean =>
   isCountOption(field) || declaredOptionType(field) instanceof z.ZodBoolean;
 
 const enumValues = (field: z.ZodType): readonly string[] | undefined => {
-  const type = declaredOptionType(field);
+  const option = declaredOptionType(field);
+  const type = option instanceof z.ZodArray ? option.element : option;
   return type instanceof z.ZodEnum
     ? type.options.map((value) => String(value))
     : undefined;
@@ -223,21 +247,26 @@ const valueCandidates = (
   return isFlagOption(field) ? undefined : [];
 };
 
-const expectsCommandValue = (
+const pendingCommandFlag = (
   words: readonly string[],
   options: z.ZodObject,
   alias: Readonly<Record<string, string>> | undefined,
-): boolean => {
+): string | undefined => {
   const shape = options.shape as Record<string, z.ZodType>;
-  let pending = false;
+  let pending: string | undefined;
   for (const word of words) {
-    if (pending || !word.startsWith("-") || word.startsWith("--no-")) {
-      pending = false;
+    if (
+      pending !== undefined ||
+      !word.startsWith("-") ||
+      word.startsWith("--no-")
+    ) {
+      pending = undefined;
       continue;
     }
     const flag = word.startsWith("--") ? word : `-${word.slice(-1)}`;
     const key = optionKey(flag, options, alias);
-    pending = key !== undefined && !isFlagOption(shape[key]!);
+    pending =
+      key !== undefined && !isFlagOption(shape[key]!) ? flag : undefined;
   }
   return pending;
 };
@@ -273,17 +302,21 @@ export const completeWords = (
   if (equals >= 0 || (!current.startsWith("-") && previous.startsWith("-"))) {
     const option = equals >= 0 ? current.slice(0, equals) : previous;
     const prefix = equals >= 0 ? current.slice(equals + 1) : current;
+    const pending =
+      leaf?.options === undefined
+        ? undefined
+        : pendingCommandFlag(precedingWords, leaf.options, leaf.alias);
     if (
       equals >= 0 &&
-      leaf?.options !== undefined &&
-      optionKey(option, globals.schema, globals.alias) === undefined &&
-      expectsCommandValue(precedingWords, leaf.options, leaf.alias)
+      pending !== undefined &&
+      optionKey(option, globals.schema, globals.alias) === undefined
     )
       return [];
+    const commandFlag = equals >= 0 ? option : pending;
     const values =
-      (leaf?.options === undefined
+      (leaf?.options === undefined || commandFlag === undefined
         ? undefined
-        : valueCandidates(option, prefix, leaf.options, leaf.alias)) ??
+        : valueCandidates(commandFlag, prefix, leaf.options, leaf.alias)) ??
       valueCandidates(option, prefix, globals.schema, globals.alias);
     if (equals >= 0)
       return (values ?? []).map(({ value }) => ({

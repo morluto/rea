@@ -194,8 +194,10 @@ const projectStatus = async (
     router,
     runtimeUnavailability: options.runtimeUnavailability ?? new Map(),
     runId: undefined,
+    sessionResets: [],
     runtimeLineageSnapshots: [],
     requestActivitySnapshots: [],
+    cleanup: undefined,
     ...(options.detail === undefined ? {} : { detail: options.detail }),
   });
 };
