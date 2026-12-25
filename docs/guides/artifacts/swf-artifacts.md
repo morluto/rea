@@ -600,6 +600,11 @@ calls the method named by ABC pool entry 1. The two strings retain the
 namespace URI and local name, even if either contains a dot. The URI
 does not identify a package or establish the type of `map`.
 
+For a private name, `AVM2.getlex(AVM2.privateName(2, 3, "_amount"))`
+looks up multiname 2 with private namespace 3 and local name `_amount`.
+The namespace index matters because two private namespaces in one ABC
+block can have the same URI. Compare these indexes within that block.
+
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
 `AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
