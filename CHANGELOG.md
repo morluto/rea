@@ -176,6 +176,8 @@
 
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
 
+- Report boot code, partition tables and other nonzero bytes in the first 32 KiB of an ISO 9660 image, as found on USB-bootable installer images, with unknown coverage instead of complete. [#24313](https://github.com/morluto/rea/pull/24313). Thanks @Plastic-time.
+
 - Report the full expansion budget needed to read the available compressed segments in a Nintendo Switch NSO file. Retrying with an earlier partial count could leave another segment unreadable. [#16518](https://github.com/morluto/rea/issues/16518).
 
 - Report nonzero bytes after Amiga Hunk name terminators as unknown coverage, with the byte count and first offset, instead of complete. [#24047](https://github.com/morluto/rea/issues/24047).
