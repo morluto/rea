@@ -2,9 +2,7 @@
 
 ## Unreleased
 
-- Inventory Bethesda `.bsa` and general `.ba2` archives and extract their stored and zlib-compressed members. [#3706](https://github.com/morluto/rea/issues/3706).
-
-- Stop building an MCP summary if the request is cancelled after its producer finishes. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 
@@ -41,6 +39,8 @@
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
 
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
+
+- Report structured byte counts for truncated PyInstaller cookies and PYZ headers, including the absolute cookie offset and the decoded PYZ size.
 
 - List the events recorded in a saved .NET trace (`.nettrace`) with `rea inspect-nettrace`, including counts by provider and events the recorder lost, without contacting a running process. [#2370](https://github.com/morluto/rea/issues/2370).
 
@@ -102,6 +102,8 @@
 - Locate a cut Node SEA fuse sentinel by file offset and report its byte shortfall even when it spans scan windows.
 
 - Report nonzero KTX mip padding as unknown coverage, with the byte count and first offset, instead of complete. [#24045](https://github.com/morluto/rea/issues/24045).
+
+- Inventory Bethesda `.bsa` and general `.ba2` archives and extract their stored and zlib-compressed members. [#3706](https://github.com/morluto/rea/issues/3706).
 
 - Compare the contents of files in a macOS package with their recorded SHA-1, SHA-256 or MD5 `extracted-checksum`, so a damaged file is an integrity mismatch instead of a plain entry.
 
@@ -497,6 +499,8 @@
 - Release a cancelled MCP request while the runtime is starting. Other requests can keep using the same startup.
 
 - Keep the investigation ledger unchanged when a queued MCP cancellation arrives before a saved Evidence bundle is imported. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop validating more saved process captures when a caller cancels during an Evidence bundle read or export. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Send the final process cleanup status to MCP clients that cancel a capture when the progress channel is free. Cleanup can finish even if the client stops reading.
 
@@ -1422,6 +1426,8 @@
 ### Fixes
 
 - Report bytes after a Classic Mac OS PEF container's header and last section, such as a second code fragment or padding, as unknown coverage with their offset and length instead of complete coverage. Thanks @mvanhorn.
+
+- Exit the JADX bridge when its client disconnects before or during the MCP handshake instead of leaving the Java process running.
 
 - Identify a JADX bridge startup handshake timeout separately from a Java launch failure. CLI and MCP now report the handshake deadline and how to investigate a stalled startup.
 

@@ -18,6 +18,8 @@ import jadx.core.dex.info.MethodInfo;
 import jadx.core.dex.instructions.args.ArgType;
 import jadx.core.dex.nodes.*;
 import jadx.core.xmlgen.BinaryXMLParser;
+import java.io.FilterInputStream;
+import java.io.InterruptedIOException;
 import java.io.PrintStream;
 import java.io.StringReader;
 import java.io.InputStream;
@@ -1340,14 +1342,23 @@ class ReaJadxBridge {
     }
     CountDownLatch done = new CountDownLatch(1);
     server.onClose(() -> { done.countDown(); return Unit.INSTANCE; });
+    CountDownLatch sessionRegistered = new CountDownLatch(1);
+    InputStream input = new FilterInputStream(System.in) {
+      @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+        try { sessionRegistered.await(); }
+        catch (InterruptedException error) { throw new InterruptedIOException(); }
+        return super.read(bytes, offset, length);
+      }
+    };
     StdioServerTransport transport = new StdioServerTransport(
-        CoreKt.buffered(JvmCoreKt.asSource(System.in)),
+        CoreKt.buffered(JvmCoreKt.asSource(input)),
         CoreKt.buffered(JvmCoreKt.asSink(protocolOut)));
     transport.onClose(() -> { done.countDown(); return Unit.INSTANCE; });
     ServerSession connection = null;
     try {
       connection = BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
           (scope, continuation) -> server.createSession(transport, continuation));
+      sessionRegistered.countDown();
       done.await();
     } finally {
       try {

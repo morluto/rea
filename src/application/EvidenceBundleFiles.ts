@@ -25,6 +25,7 @@ import {
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { safeParseProcessCapture } from "../domain/process/processCaptureParsing.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   bufferedJsonParts,
   canonicalJsonParts,
@@ -45,6 +46,8 @@ type EvidenceBundleFileFailure =
   | EvidenceIntegrityError
   | AnalysisResourceConstraintError
   | AnalysisCancelledError;
+
+const BUNDLE_PAYLOAD_CHECKPOINT_RECORDS = 1_024;
 
 export const evidenceBundleExportReceipt = (
   bundle: EvidenceBundle,
@@ -125,17 +128,19 @@ const readBundle = async (
   return authenticateOwnedEvidenceBundleValue(loaded.value, path, {
     operation,
     immutable,
+    signal,
   });
 };
 
-export const authenticateOwnedEvidenceBundleValue = (
+export const authenticateOwnedEvidenceBundleValue = async (
   value: unknown,
   path: string,
   options: {
     readonly operation: string;
     readonly immutable?: boolean;
+    readonly signal?: AbortSignal | undefined;
   },
-): Result<EvidenceBundle, EvidenceBundleFileFailure> => {
+): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> => {
   const { operation } = options;
   const headroom = requireAuthenticationHeadroom(value, {
     operation,
@@ -166,19 +171,33 @@ export const authenticateOwnedEvidenceBundleValue = (
       }),
     );
   }
-  return validateBundlePayloads(parsed.value, path, operation);
+  return validateBundlePayloads(parsed.value, path, operation, options.signal);
 };
 
-const validateBundlePayloads = (
+const validateBundlePayloads = async (
   bundle: EvidenceBundle,
   path: string,
   operation: string,
-): Result<
-  EvidenceBundle,
-  EvidenceIntegrityError | AnalysisResourceConstraintError
+  signal: AbortSignal | undefined,
+): Promise<
+  Result<
+    EvidenceBundle,
+    | EvidenceIntegrityError
+    | AnalysisResourceConstraintError
+    | AnalysisCancelledError
+  >
 > => {
-  for (const record of bundle.records) {
-    if (record.predicate_type !== "rea.process-capture") continue;
+  for (const [index, record] of bundle.records.entries()) {
+    const processCapture = record.predicate_type === "rea.process-capture";
+    if (
+      signal !== undefined &&
+      (processCapture ||
+        (index > 0 && index % BUNDLE_PAYLOAD_CHECKPOINT_RECORDS === 0))
+    ) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return err(cancelledBy(operation, signal));
+    }
+    if (!processCapture) continue;
     const headroom = requireAuthenticationHeadroom(record.normalized_result, {
       operation,
       path: absoluteCallerPath(path),
@@ -195,7 +214,7 @@ const validateBundlePayloads = (
       );
     }
   }
-  return ok(bundle);
+  return signal?.aborted ? err(cancelledBy(operation, signal)) : ok(bundle);
 };
 
 export const writeEvidenceBundle = async (
@@ -237,7 +256,12 @@ export const writeEvidenceBundle = async (
       }),
     );
   }
-  const validated = validateBundlePayloads(checked.value, path, operation);
+  const validated = await validateBundlePayloads(
+    checked.value,
+    path,
+    operation,
+    signal,
+  );
   if (!validated.ok) return validated;
   return writeTextParts(
     bufferedJsonParts(canonicalJsonParts(validated.value)),
