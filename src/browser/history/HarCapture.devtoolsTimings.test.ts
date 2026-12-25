@@ -6,14 +6,14 @@ const DEVTOOLS = { name: "WebInspector", version: "537.36" };
 const TIMINGS = { blocked: -1, dns: -1, ssl: -1, connect: -1, send: 0 };
 
 const decode = (
-  timings: readonly object[],
+  timings: readonly (object | null)[],
   creator: object = DEVTOOLS,
   sensitiveValues: readonly string[] = [],
 ) => {
   const { log } = historicalHar();
   const entries = timings.map((override) => ({
     ...log.entries[0]!,
-    timings: { ...TIMINGS, wait: 1, receive: 1, ...override },
+    timings: override && { ...TIMINGS, wait: 1, receive: 1, ...override },
   }));
   const text = JSON.stringify({ log: { ...log, creator, entries } });
   return { entries, ...decodeHarCapture(text, sensitiveValues) };
@@ -29,14 +29,14 @@ it.each([
   { blocked: -1350.25 },
   { wait: -2.7, blocked: -0.865 },
 ])("retains the DevTools timings %o and says so", (negative) => {
-  const { entries, records } = decode([{}, negative]);
+  const { entries, records } = decode([{}, { blocked: 1.5 }, negative]);
   expect(records.map(({ reported }) => reported)).toEqual(entries);
   expect(
     records.map(
       ({ limitations }) =>
         limitations.filter((text) => text.includes(LIMITATION)).length,
     ),
-  ).toEqual([0, 1]);
+  ).toEqual([0, 0, 1]);
 });
 
 it.each([
@@ -44,17 +44,18 @@ it.each([
   { field: "receive", creator: DEVTOOLS },
   { field: "dns", creator: DEVTOOLS },
   { field: "wait", creator: { name: "WebInspector", version: "605.1.15" } },
-  { field: "blocked", creator: { name: "other", version: "1" } },
+  { field: "blocked", creator: { name: "Firefox", version: "146.0" } },
 ])("refuses a negative $field from $creator.name", ({ field, creator }) => {
   expect(() => decode([{ [field]: -0.5 }], creator)).toThrow(
     expect.objectContaining({ pointer: `/log/entries/0/timings/${field}` }),
   );
 });
 
-it("refuses a wait that is not a number", () => {
-  expect(() => decode([{ wait: "-1" }])).toThrow(
-    expect.objectContaining({ pointer: "/log/entries/0/timings/wait" }),
-  );
+it.each([
+  { timings: { wait: "-1" }, pointer: "/log/entries/0/timings/wait" },
+  { timings: null, pointer: "/log/entries/0/timings" },
+])("refuses the malformed timings $timings", ({ timings, pointer }) => {
+  expect(() => decode([timings])).toThrow(expect.objectContaining({ pointer }));
 });
 
 it("keeps an explicitly sensitive negative time out of the report", () => {
