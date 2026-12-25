@@ -227,16 +227,13 @@ const zipDescriptor = (id: ZipPackageFormat) =>
     id,
     ZIP_FAMILY_CAPABILITIES,
     (path, options) =>
-      new ZipArtifactReader(
-        path,
-        id,
-        undefined,
-        sourceOf(options),
-        options.readerLimits?.expanded_bytes,
-        options.readerLimits?.zip.member_count,
-        options.integrity,
-        id === "zip" ? "windows-folders" : "recorded",
-      ),
+      new ZipArtifactReader(path, id, {
+        admitted: sourceOf(options),
+        expandedBytes: options.readerLimits?.expanded_bytes,
+        memberCount: options.readerLimits?.zip.member_count,
+        integrity: options.integrity,
+        memberNames: id === "zip" ? "windows-folders" : "recorded",
+      }),
   );
 
 function described<Id extends ArtifactFormatId>(
