@@ -128,6 +128,7 @@ import {
   swfMetadataSchema,
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
+  swfImageMetadataSchema,
   swfShapeMetadataSchema,
   swfSoundBlockMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
@@ -210,6 +211,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfMetadataSchema,
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
+  swfImageMetadataSchema,
   swfShapeMetadataSchema,
   swfSoundBlockMetadataSchema,
   swfBinaryDataMetadataSchema,
@@ -574,6 +576,11 @@ const declarationsByKind: {
     }),
   },
   "swf-binary-data": declaredFields("symbol_names"),
+  "swf-image": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
   "swf-shape": {
     ...declaredFields("tag_code", "character_id"),
     unreadable: ({ character_id }) =>

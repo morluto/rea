@@ -4,6 +4,7 @@ import { expect } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { embeddedImages } from "../fixtures/swfImage.js";
 import { swfShape } from "../fixtures/swfShape.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
@@ -429,6 +430,71 @@ cliTest(
         ],
       },
     });
+  },
+);
+
+cliTest(
+  "exports embedded JPEG, PNG and GIF bytes in the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-images-");
+    const images = embeddedImages();
+    const unknown = Buffer.of(99, 0, 7, 8);
+    const tags = [
+      ...Object.values(images).map((bytes, i) =>
+        tag(21, Buffer.concat([Buffer.of(20 + i, 0), bytes])),
+      ),
+      tag(21, unknown),
+    ];
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    for (const signature of ["FWS", "CWS", "ZWS"]) {
+      const path = join(root, signature + ".swf");
+      const bytes = movie(tags, signature);
+      await writeFile(path, bytes);
+      const inspect = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(inspect.exitCode, inspect.stdout + inspect.stderr).toBe(0);
+      const inventory = readInventory(inspect.json);
+      await call("open_binary", { path });
+      const reply = await call("inspect_artifact", {});
+      expect(readInventory(reply.structuredContent)).toEqual(inventory);
+      const cliRoot = join(root, signature + "-cli");
+      const mcpRoot = join(root, signature + "-mcp");
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--output-root",
+          cliRoot,
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const extracted = await call("extract_artifact", {
+        output_root: mcpRoot,
+      });
+      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+      const expected = { ...images, bin: unknown };
+      expect(inventory.occurrences).toHaveLength(5);
+      for (const [i, [ext, data]] of Object.entries(expected).entries()) {
+        const name = "images/" + String(i + 1) + "." + ext;
+        expect(inventory.occurrences[i + 1]).toMatchObject({
+          logical_path: name,
+          format_metadata: {
+            kind: "swf-image",
+            tag_code: 21,
+            image_format: ext === "bin" ? null : ext,
+          },
+          source_location:
+            signature === "FWS"
+              ? { offset: bytes.indexOf(data), length: data.length }
+              : null,
+        });
+        for (const dir of [cliRoot, mcpRoot])
+          expect((await readFile(join(dir, name))).equals(data)).toBe(true);
+      }
+    }
   },
 );
 

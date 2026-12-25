@@ -89,6 +89,19 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   amf: amfPacket.exactOptional(),
 });
 
+export const swfImageMetadataSchema = z.strictObject({
+  kind: z.literal("swf-image"),
+  tag_code: z.literal(21),
+  character_id: z.int().min(1).max(0xffff).nullable(),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  conversion: z.enum(["embedded", "malformed", "unsupported"]),
+  image_format: z.enum(["jpeg", "png", "gif"]).nullable(),
+  width: z.int().positive().nullable(),
+  height: z.int().positive().nullable(),
+});
+export type SwfImageMetadata = z.infer<typeof swfImageMetadataSchema>;
+
 export const swfShapeMetadataSchema = z.strictObject({
   kind: z.literal("swf-shape"),
   character_id: z.int().min(1).max(0xffff).nullable(),

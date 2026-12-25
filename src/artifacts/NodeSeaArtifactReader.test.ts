@@ -600,6 +600,13 @@ it.each([
       try {
         await expect(collectEntries(reader)).rejects.toMatchObject({
           reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format: "node-sea",
+            offset,
+            field: "fuse",
+            extent: { availableBytes: prefix.length, requiredBytes: 48 },
+          },
           message: `Node SEA fuse sentinel at file offset ${String(offset)} is truncated.`,
         });
       } finally {

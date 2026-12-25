@@ -169,3 +169,25 @@ it("classifies a sparse image nested in a factory zip", async () => {
     artifact_kind: "container",
   });
 });
+
+it.each([30, 75])(
+  "reports nonzero reserved chunk bytes at %i without changing expansion",
+  async (offset) => {
+    const bytes = mixedAndroidSparseImage();
+    bytes[offset] = 0x41;
+    bytes[75] = 0x42;
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("reserved.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.limitations.filter((message) => message.includes("reserved1")),
+    ).toEqual([
+      `Nonzero reserved1 data in Android sparse chunk headers starts at file offset ${String(offset)} and was not decoded.`,
+    ]);
+    expect(nodeAt(snapshot, "image.raw")).toMatchObject({
+      size: 16,
+      sha256: MIXED_ANDROID_SPARSE_SHA256,
+    });
+  },
+);
