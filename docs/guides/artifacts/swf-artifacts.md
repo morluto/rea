@@ -735,8 +735,11 @@ A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
-REA follows a table that tests one register against distinct signed
-bytes or strings in case order. The table can jump to a default label
+REA follows a table that tests one register against distinct numbers
+or strings in case order. Numeric labels can be signed bytes, signed
+shorts, integers, unsigned integers or finite doubles. Two encodings
+of the same number count as a duplicate label.
+The table can jump to a default label
 or fall through to the shared exit. Without a default, the last case
 must jump directly over the table to that exit. Strict comparisons
 keep the number 10 separate from the string `"10"`. REA reads at most
