@@ -553,6 +553,12 @@ several possible namespaces, the listing can show
 multiname index and the string is the local name. The listing leaves the
 selected namespace, type names and direct `getlex` lookups unresolved.
 
+An explicit namespace can distinguish two methods with the same local
+name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), key)`
+calls the method named by ABC pool entry 1. The two strings retain the
+namespace URI and local name, even if either contains a dot. The URI
+does not identify a package or establish the type of `map`.
+
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
 `AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
@@ -580,8 +586,7 @@ name uses brackets, as in `(items)["each"](callback);` or
 explicit receiver and the empty package namespace. A dot inside a single
 name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
-package or qualifier, or another explicit namespace on a receiver, can
-prevent reconstruction.
+package or qualifier can prevent reconstruction.
 
 A method can set the default XML namespace with a string from the constant
 pool (`dxns`) or a value from the stack (`dxnslate`). For example, the
