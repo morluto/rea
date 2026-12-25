@@ -2127,7 +2127,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           REVERSE_LAUNCH_ERRORS,
-          "preserves provider-launch ENOENT for a real execute_rizin_command target and records launch failure",
+          "records a real missing %s executable as a provider launch failure",
         ),
       ),
       handshake: ONE_SHOT,
