@@ -21,6 +21,7 @@ import {
 } from "./plistScalars.js";
 
 const DEFAULT_PLIST_DECODE_BUDGET = "the property list decode budget";
+const MIN_BINARY_PLIST_FRAMING_BYTES = 40;
 
 export const preflightPropertyListDecode = (
   bytes: Buffer,
@@ -310,19 +311,23 @@ export const estimateBinaryPlistExpansion = (
     maximumDepth = MAX_BINARY_PLIST_NESTING_DEPTH,
   }: BinaryPlistExpansionOptions = {},
 ): PlistDecodePreflight => {
-  if (bytes.length < 40)
-    throw truncatedInput("plist", "binary plist trailer is truncated", {
-      offset: 0,
-      field: "trailer",
-      extent: { availableBytes: bytes.length, requiredBytes: 40 },
-    });
-  const sourceLayoutResult = readBinaryPlistLayout(bytes);
-  if (!sourceLayoutResult.ok)
-    throw truncatedInput("plist", "binary plist trailer is truncated", {
-      offset: 0,
-      field: "trailer",
-      extent: { availableBytes: bytes.length, requiredBytes: 40 },
-    });
+  const sourceLayoutResult =
+    bytes.length < MIN_BINARY_PLIST_FRAMING_BYTES
+      ? null
+      : readBinaryPlistLayout(bytes);
+  if (sourceLayoutResult === null || !sourceLayoutResult.ok)
+    throw truncatedInput(
+      "plist",
+      "binary plist is shorter than its header and trailer",
+      {
+        offset: 0,
+        field: "header and trailer",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: MIN_BINARY_PLIST_FRAMING_BYTES,
+        },
+      },
+    );
   const sourceLayout = sourceLayoutResult.value;
   const {
     trailerOffset: trailer,

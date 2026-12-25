@@ -320,14 +320,26 @@ describe("binary plist UID widths", () => {
   });
 
   it("reports offsets and byte extents across remaining binary plist truncation sites", () => {
-    expect(() => estimateBinaryPlistExpansion(Buffer.alloc(39), 1024)).toThrow(
+    for (const availableBytes of [31, 32, 39]) {
+      expect(() =>
+        estimateBinaryPlistExpansion(Buffer.alloc(availableBytes), 1024),
+      ).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "plist",
+            offset: 0,
+            field: "header and trailer",
+            extent: { availableBytes, requiredBytes: 40 },
+          }),
+        }),
+      );
+    }
+    expect(() => estimateBinaryPlistExpansion(Buffer.alloc(40), 1024)).toThrow(
       expect.objectContaining({
         failure: expect.objectContaining({
-          kind: "truncated",
+          kind: "malformed",
           format: "plist",
-          offset: 0,
-          field: "trailer",
-          extent: { availableBytes: 39, requiredBytes: 40 },
         }),
       }),
     );
