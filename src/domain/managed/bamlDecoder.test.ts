@@ -633,6 +633,35 @@ it("shows a stored static resource that has no readable key", () => {
   ]);
 });
 
+it("leaves an element that a key holds as content out of its text", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Style")),
+      baml.keyElementStart(knownType("System.Windows.ComponentResourceKey"), 0),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.elementEnd(),
+      baml.keyElementEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+});
+
+it("does not count key text for elements outside a key", () => {
+  const levels = Array.from({ length: 200 });
+  const button = baml.elementStart(knownType("System.Windows.Controls.Button"));
+  const document = bamlDocument(
+    ...levels.flatMap(() => [
+      button,
+      baml.complexStart(knownProperty("ContentControl.Content")),
+    ]),
+    ...levels.flatMap(() => [baml.complexEnd(), baml.elementEnd()]),
+  );
+  expect(decode(document, { max_text_bytes: 65536 }).elements).toHaveLength(
+    200,
+  );
+});
+
 it("counts nested key property elements against max_text_bytes", () => {
   const depth = 200;
   const start = [
