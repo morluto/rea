@@ -172,6 +172,8 @@
 
 - Detect Flutter APKs that bundle the engine without an AOT payload and report that the payload is missing. [#23350](https://github.com/morluto/rea/issues/23350). Thanks @Sharique-Hassan-Malik.
 
+- Show how to select the page in the compact `analyze_web_bundle` input schema and shorten the guidance on memory and time limits. [#13302](https://github.com/morluto/rea/issues/13302)
+
 - Stop counting bytes once an MCP tool list or forwarded reply exceeds its delivery budget.
 
 - Choose a smaller MCP tool set for Android, web and Electron, .NET or firmware during setup. Calls outside the selection now name the missing family and explain how to switch.
