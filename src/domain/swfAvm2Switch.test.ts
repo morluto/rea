@@ -802,3 +802,57 @@ it.each([
 ])("rejects a switch that cannot rejoin its enclosing loop %#", (...code) => {
   expect(infer(code)).toMatchObject({ status: "unsupported" });
 });
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xd1, 0x03], "throw arg1;"],
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+] as const)(
+  "lets the last condition rejoin a proven switch exit %#",
+  (body, statement) => {
+    expect(infer(continued(condition([...body])))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    break;",
+        "  case 0:",
+        "    if (arg1) {",
+        "      " + statement,
+        "    }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+it("resumes the enclosing loop test after a conditional case return", () => {
+  const last = [0xd1, 0x24, 0, 0x13, ...signed(2), 0x26, 0x48];
+  expect(infer(whileBody(atTest(last)))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (!((arg1 == 0))) {",
+      "        return true;",
+      "      }",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+it.each([
+  continued(condition([0x26])),
+  continued(condition([0x26, 0x48], 3)),
+  continued(condition([0x26, 0x48]), 2),
+  cases(condition([0xc2, 1])),
+])(
+  "rejects a guard without a balanced and verified final join %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
