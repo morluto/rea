@@ -20,7 +20,17 @@ const espFlashInputs = ({
 
 export const targetSelectionInputs = (
   target: BinaryTarget,
-): TargetSelectionInputs => {
+): TargetSelectionInputs => ({
+  ...loadSelectionInputs(target),
+  ...(target.functionBounds === undefined
+    ? {}
+    : {
+        function_bounds_path: target.functionBounds.path,
+        ...(target.functionBounds.only ? { function_bounds_only: true } : {}),
+      }),
+});
+
+const loadSelectionInputs = (target: BinaryTarget): TargetSelectionInputs => {
   const { format } = target;
   if (target.format === "raw-binary") {
     const { rawLoad } = target;

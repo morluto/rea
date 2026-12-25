@@ -18,6 +18,7 @@ import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { exportSwfOpacity } from "./swfOpacity.js";
 import { readSwfImage, type SwfImage } from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
 import {
@@ -26,7 +27,7 @@ import {
   type SwfShapeRecord,
 } from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
-import { SwfSoundStream } from "./swfSoundStream.js";
+import { SwfSoundStream, type SwfStreamAudio } from "./swfSoundStream.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
@@ -69,7 +70,7 @@ export interface SwfMovie {
   readonly sounds: readonly SwfSound[];
   readonly images: readonly SwfImage[];
   readonly shapes: readonly SwfShape[];
-  readonly soundStreams: readonly SwfSoundStream[];
+  readonly soundStreams: readonly SwfStreamAudio[];
   readonly streamLimitations: readonly string[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
 }
@@ -710,12 +711,16 @@ const readMovie = (
     },
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
-    soundStreams: tags.value.soundStreams,
     streamLimitations: [...tags.value.streamLimitations],
     sounds: Array.from(tags.value.sounds.values(), (sound) =>
       exportSwfSound(sound, mediaBudgets),
     ),
-    images: tags.value.images,
+    soundStreams: tags.value.soundStreams.map((stream) =>
+      stream.finish(mediaBudgets),
+    ),
+    images: tags.value.images.map((image) =>
+      exportSwfOpacity(image, mediaBudgets),
+    ),
     shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });

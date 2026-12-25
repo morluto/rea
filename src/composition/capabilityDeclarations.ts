@@ -34,6 +34,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
+  DELPHI_MAP_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
@@ -66,6 +67,7 @@ import {
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
+  WINDOWS_MINIDUMP_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { SQLITE_PROVIDER_IDENTITY } from "../domain/sqlite/SqliteProviderIdentity.js";
@@ -258,6 +260,7 @@ export const CAPABILITY_DECLARATIONS = {
   desktopBuildComputers: { providers: [] },
   devicetree: singleOperation(DEVICETREE_PROVIDER, "inspect_devicetree"),
   dwarfUnits: singleOperation(DWARF_UNITS_PROVIDER, "inspect_dwarf_units"),
+  delphiMap: singleOperation(DELPHI_MAP_PROVIDER, "inspect_delphi_map"),
   nativeToolchain: singleOperation(
     NATIVE_TOOLCHAIN_PROVIDER,
     "identify_native_toolchain",
@@ -535,6 +538,10 @@ export const CAPABILITY_DECLARATIONS = {
   labviewArtifact: singleOperation(
     LABVIEW_PROVIDER_IDENTITY,
     "inspect_labview_artifact",
+  ),
+  windowsMinidump: singleOperation(
+    WINDOWS_MINIDUMP_PROVIDER,
+    "inspect_windows_minidump",
   ),
   windowsShortcut: singleOperation(
     WINDOWS_SHORTCUT_PROVIDER,

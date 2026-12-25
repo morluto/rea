@@ -1,4 +1,9 @@
 import {
+  DELPHI_MAP_OPERATION,
+  delphiMapSchema,
+  inspectDelphiMapInputSchema,
+} from "../../domain/native/delphiMap.js";
+import {
   inspectUniffiLibraryInputSchema,
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
@@ -75,6 +80,10 @@ import {
   inspectPeResourcesInputSchema,
   peResourcesSchema,
 } from "../../domain/native/peResources.js";
+import {
+  inspectWindowsMinidumpInputSchema,
+  windowsMinidumpSchema,
+} from "../../domain/native/windowsMinidump.js";
 import {
   inspectPeCertificatesInputSchema,
   peCertificatesSchema,
@@ -278,6 +287,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect DWARF compile units",
         input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: DELPHI_MAP_OPERATION,
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Look up recorded public symbols or source lines in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default) or lines, filter by exact hexadecimal segment:offset with address, and optionally filter publics by exact case-sensitive symbol. Pages retain aliases and first row provenance from both public tables. Malformed rows give partial coverage. When the requested collection has no table, page.table_present is false. The recorded coordinate and source text are MAP evidence. Executable association and conversion to file offsets, RVAs or runtime addresses require separate evidence.",
+    inputSchema: inspectDelphiMapInputSchema,
+    outputSchema: evidenceResultOf(delphiMapSchema),
+    examples: [
+      {
+        title: "Look up publics at a recorded MAP address",
+        input: { path: "/artifacts/program.map", address: "0001:00001000" },
       },
     ],
   },
@@ -614,6 +640,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect PE resource identities and icon relationships",
         input: { path: "/artifacts/application.exe" },
+      },
+    ],
+  },
+  {
+    name: "inspect_windows_minidump",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_windows_minidump", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Inspect one supplied Windows minidump (MDMP) file without launching, attaching to or controlling any process and without symbol or module download. Returns original header and stream-directory identity with validated RVA/size ranges, SystemInfo, recorded threads with AMD64 integer register contexts, exception code/address/parameters, recorded module descriptors/names and present MemoryList/Memory64List ranges inline with SHA-256 Evidence. Historical thread IDs and module paths are recorded metadata, not current process or file identity; undescribed memory and uninterpreted streams remain unknown. Truncated, overlapping, duplicate or incomplete streams and exhausted budgets return no partial success. Portable on supported Node hosts; no debugger or Windows SDK required.",
+    inputSchema: inspectWindowsMinidumpInputSchema,
+    outputSchema: evidenceResultOf(windowsMinidumpSchema),
+    examples: [
+      {
+        title: "Inspect recorded minidump threads, exception and modules",
+        input: { path: "/artifacts/crash.dmp" },
       },
     ],
   },

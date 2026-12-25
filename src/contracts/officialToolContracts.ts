@@ -31,6 +31,10 @@ import { functionInstructionInputSchema } from "./functionInstructionContract.js
 import { HOPPER_MEMORY_TOOL_DEFINITIONS } from "./hopperMemoryContracts.js";
 import { nativeSearchInput } from "../domain/native/nativeSearch.js";
 import {
+  byteSignatureFields,
+  validateByteSignatureLengths,
+} from "../domain/native/byteSignature.js";
+import {
   MAX_INSTRUCTION_SEARCH_MATCHES,
   instructionQueryFields,
   validateInstructionSearch,
@@ -55,6 +59,7 @@ const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "xrefs",
   "search_bytes",
   "search_instructions",
+  "derive_byte_signature",
   "read_bytes",
   "address_to_file_offset",
 ]);
@@ -164,6 +169,20 @@ export const OFFICIAL_TOOL_CONTRACTS = [
         document,
       })
       .superRefine(validateInstructionSearch),
+  ),
+  official(
+    "derive_byte_signature",
+    evidenceEffects,
+    "Build a byte signature that matches only the code at one address, as short as min_length allows, to find that code in another build. Bytes that encode addresses are left open, with the reason; other bytes stay fixed. An ambiguous result lists the competing places. To relocate it, open the other build and pass pattern, and mask unless it is null, to search_bytes: one match is the new address, several are candidates, none means the code changed or moved out of searched memory. Never renames anything. Ghidra only.",
+    z
+      .object({
+        address: address.describe(
+          "Address of an analyzed instruction; use a function's entry for the function.",
+        ),
+        ...byteSignatureFields,
+        document,
+      })
+      .superRefine(validateByteSignatureLengths),
   ),
   official(
     "address_name",
