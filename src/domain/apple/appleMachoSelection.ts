@@ -4,7 +4,6 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
-import { readMachoHeaderPrefixFacts } from "./machoContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import {
@@ -87,21 +86,12 @@ export const parseMachoLayout = (
     selectedBytes,
     selectedBytes.length,
   );
-  if (!declarations.ok) {
-    const { format } = readMachoHeaderPrefixFacts(selectedBytes);
+  if (!declarations.ok)
     throw truncatedInput("macho", "Truncated Mach-O header", {
       field: "header",
       offset: slice,
-      ...(format === null
-        ? {}
-        : {
-            extent: {
-              availableBytes: selectedBytes.length,
-              requiredBytes: format.headerSize,
-            },
-          }),
+      extent: declarations.error.extent,
     });
-  }
   if (declarations.value === null) {
     if (selectedBytes.length < 32)
       throw truncatedInput("macho", "Truncated Mach-O header");
