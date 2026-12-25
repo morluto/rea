@@ -6,23 +6,6 @@ Use a native provider to discover functions, inspect instructions and pseudocode
 follow references, and examine database types. Static resources and runtime
 observation complement that analysis when they answer a specific question.
 
-`inspect_macho` reports build platforms from the selected slice. Legacy
-`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS` and
-`LC_VERSION_MIN_WATCHOS` commands are interpreted with the Mach-O CPU type, so
-Intel slices report simulator platforms while device CPU slices keep the
-device platform. A chained-import row ending in `+0x...` is ambiguous in
-dyld's text output: it may be an addend or part of a literal symbol name. REA
-settles it with the name the slice's chained-fixup import table holds at the
-row's ordinal: a row that is that name plus the suffix reports the name and
-the suffix as `addend`, and a row equal to that name keeps the suffix in
-`name`. When the table is unusable or names something else, REA keeps the full
-expression in `raw_name`, sets `name` and `addend` to null, and marks
-`name_status: "ambiguous"`; it does not synthesize a symbol identity.
-Each import and export `name` is the exact symbol-table spelling, such as
-`_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
-and is null when `name` is null. See [native call observation](#native-call-observation) for
-breakpoint names.
-
 ## Start with a function
 
 Set up [Ghidra](../../getting-started/installation.md#ghidra) for these examples.
@@ -982,6 +965,24 @@ retained Evidence may omit the byte fields. Large binary sizes and offsets that
 cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
+
+Read build platforms for the selected slice. For legacy
+`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS`, and
+`LC_VERSION_MIN_WATCHOS` commands, REA uses the slice's CPU type. Intel
+slices report simulator platforms. Device slices report device platforms.
+
+Use `name` for the exact import or export spelling. A chained-import row from
+`dyld_info` that ends in `+0x...` can describe an addend or a literal symbol
+name. REA looks up the row's ordinal in the slice's chained-fixup import
+table. If the row matches the table name plus the suffix, the suffix becomes
+`addend`. If the row matches the full table name, `name` keeps the suffix.
+When the table is unusable or neither name matches, REA preserves the full
+expression in `raw_name`, leaves `name` and `addend` null, and reports
+`name_status: "ambiguous"`.
+
+Use the derived `runtime_name` for LLDB or `dlsym` when it is available.
+It is null when `name` is null. See
+[native call observation](#native-call-observation) for breakpoint names.
 
 With `detail` omitted, `inspect_macho` returns complete Evidence inline when it
 fits the
