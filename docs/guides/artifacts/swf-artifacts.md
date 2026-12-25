@@ -843,7 +843,8 @@ in `format_metadata`. Other formats keep their sound data in `audio/42.bin`.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
-A codec may ignore some of these fields. REA does not validate individual MP3
+Artifact comparison checks these fields and `seek_samples` at matching
+logical paths. A codec may ignore some of these fields. REA does not validate individual MP3
 frames or apply playback effects. Only an uncompressed FWS movie gives
 these bytes a physical `source_location`.
 
