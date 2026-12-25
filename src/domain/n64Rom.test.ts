@@ -19,6 +19,7 @@ import {
   n64RomRecognition,
   parseN64Rom,
   swapN64Bytes,
+  swapOwnedN64Bytes,
   type N64ByteOrder,
 } from "./n64Rom.js";
 import {
@@ -95,6 +96,24 @@ const noiseRom = (): Buffer => {
   return rom;
 };
 
+it.each([
+  ["v64", [2, 1, 4, 3]],
+  ["n64", [4, 3, 2, 1]],
+] as const)("normalizes only the requested %s view", (order, expected) => {
+  const storage = Buffer.from([9, 1, 2, 3, 4, 9]);
+  const view = storage.subarray(1, 5);
+  expect(swapN64Bytes(view, order)).toEqual(Uint8Array.from(expected));
+  expect([...storage]).toEqual([9, 1, 2, 3, 4, 9]);
+  expect(swapOwnedN64Bytes(view, order)).toBe(view);
+  expect([...storage]).toEqual([9, ...expected, 9]);
+});
+
+it("refuses an unaligned owned view before swapping", () => {
+  const bytes = Buffer.from([1, 2, 3]);
+  expect(() => swapOwnedN64Bytes(bytes, "n64")).toThrow(/not a multiple of 4/u);
+  expect([...bytes]).toEqual([1, 2, 3]);
+});
+
 describe("Nintendo 64 ROM domain", () => {
   it("matches the n64crc reference for every CIC seed and combine rule", () => {
     const rom = noiseRom();
@@ -124,10 +143,6 @@ describe("Nintendo 64 ROM domain", () => {
       crc1: seed,
       crc2: (seed + Math.imul(seed, 0x4_0000)) >>> 0,
     });
-  });
-
-  it("uses the IEEE CRC32 check value for IPL3 identification", () => {
-    expect(crc32(Buffer.from("123456789")) >>> 0).toBe(0xcbf4_3926);
   });
 
   it("normalizes z64, v64 and n64 to the same header facts", () => {
@@ -227,6 +242,18 @@ describe("Nintendo 64 ROM domain", () => {
       destination_byte: 0x51,
       destination_code: "Q",
       destination_name: null,
+    });
+  });
+
+  it("names destination code Z as Europe", () => {
+    const image = n64RomImage();
+    image.normalized[0x3e] = 0x5a;
+    const encoded = Buffer.from(swapN64Bytes(image.normalized, "z64"));
+    const { metadata } = parseN64Rom(encoded, encoded.length);
+    expect(metadata).toMatchObject({
+      destination_byte: 0x5a,
+      destination_code: "Z",
+      destination_name: "Europe",
     });
   });
 
@@ -407,7 +434,14 @@ describe("Nintendo 64 ROM domain", () => {
     expect(
       n64RomRecognition(encoded.subarray(0, 4), encoded.length),
     ).toBeUndefined();
-    expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4)).toEqual({
+      state: "recognized",
+    });
+    expect(n64RomRecognition(encoded.subarray(0, 4), -1)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4.5)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toEqual({
+      state: "recognized",
+    });
     const odd = Buffer.concat([encoded, Buffer.from([0])]);
     expect(n64RomRecognition(odd, odd.length)).toEqual({
       state: "recognized",

@@ -2,12 +2,67 @@ import {
   DEFAULT_SWF_READER_LIMITS,
   type SwfReaderLimits,
 } from "../domain/artifactReaderLimits.js";
+import { decodeLzmaBlock } from "../compression/LzmaBlock.js";
+import {
+  BinaryFormatFailure,
+  BinaryResourceFailure,
+} from "../domain/binaryContainer.js";
+import { err, ok } from "../domain/result.js";
 import { createSwfDecoder, type SwfMovie } from "../domain/swfMovie.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import {
   DecodedRegionArtifactReader,
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
+
+const movieRegions = (movie: SwfMovie) => {
+  const region = (
+    path: string,
+    {
+      metadata,
+      bytes,
+    }: SwfMovie["scripts" | "binaryData" | "sounds" | "shapes"][number],
+    derived = false,
+  ) => ({
+    path,
+    byteOffset:
+      movie.metadata.signature === "FWS" && !derived
+        ? metadata.normalized_payload_offset
+        : null,
+    formatMetadata: metadata,
+    bytes,
+  });
+  return [
+    ...movie.binaryData.map((entry) =>
+      region(
+        `binary-data/${String(entry.metadata.character_id)}.${entry.metadata.nested_swf_signature === null ? "bin" : "swf"}`,
+        entry,
+      ),
+    ),
+    ...movie.scripts.map((entry, index) =>
+      region(
+        `scripts/${String(index + 1)}.${entry.metadata.tag_code === 72 || entry.metadata.tag_code === 82 ? "abc" : "avm1"}`,
+        entry,
+      ),
+    ),
+    ...movie.sounds.map((entry) =>
+      region(
+        `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
+        entry,
+        entry.metadata.wave_rate_hz !== undefined,
+      ),
+    ),
+    ...movie.shapes.map((entry, index) => {
+      const svg = entry.metadata.conversion === "svg";
+      return region(
+        "shapes/" + String(index + 1) + (svg ? ".svg" : ".bin"),
+        entry,
+        svg,
+      );
+    }),
+  ];
+};
 
 const swfRegions = (
   limits: SwfReaderLimits,
@@ -15,19 +70,52 @@ const swfRegions = (
 ): RegionDecoding<SwfMovie> => ({
   label: "SWF",
   keyPrefix: "swf",
-  createDecoder: (size) => createSwfDecoder(size, limits, expandedBytes),
+  createDecoder: (size) => {
+    const decoder = createSwfDecoder(size, limits, expandedBytes);
+    if (!decoder.ok) return decoder;
+    return ok({
+      write: (chunk: Uint8Array) => decoder.value.write(chunk),
+      async finish(signal?: AbortSignal) {
+        const parsed = decoder.value.finish();
+        if (!parsed.ok) return parsed;
+        const movie = parsed.value;
+        if (!("lzma" in movie)) return ok(movie);
+        let body: Buffer;
+        try {
+          body = await decodeLzmaBlock(
+            movie.lzma,
+            movie.expected,
+            movie.expected,
+            signal,
+          );
+        } catch (cause) {
+          if (cause instanceof BinaryFormatFailure)
+            return err({
+              kind: "malformed",
+              message: `ZWS LZMA block: ${cause.message}`,
+            } as const);
+          if (cause instanceof BinaryResourceFailure)
+            return err({
+              kind: "limit",
+              boundary: "memory",
+              message: cause.message,
+            } as const);
+          throw cause;
+        }
+        return movie.complete(body);
+      },
+    });
+  },
   describe: (movie) => ({
     metadata: movie.metadata,
-    regions: movie.binaryData.map(({ metadata, bytes }) => ({
-      path: `binary-data/${String(metadata.character_id)}.${metadata.nested_swf_signature === null ? "bin" : "swf"}`,
-      byteOffset:
-        movie.metadata.signature === "FWS"
-          ? metadata.normalized_payload_offset
-          : null,
-      formatMetadata: metadata,
-      bytes,
-    })),
-    coverage: { status: "complete", limitations: [] },
+    regions: movieRegions(movie),
+    coverage: readerCoverageFromLimitations(
+      movie.trailing.bytes === 0
+        ? []
+        : [
+            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+          ],
+    ),
   }),
 });
 

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { constants, type BigIntStats } from "node:fs";
 import {
   lstat,
@@ -738,7 +739,7 @@ const withDirectoryIoContext = async <T>(
 };
 
 const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "Artifact traversal cancelled",

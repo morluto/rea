@@ -148,6 +148,14 @@ it.each([
   ["run > /tmp/output", true],
   ["t 1", false],
   ["tt /dev/pts/2", true],
+  ["w inferior-t /tmp/output -- run", true],
+  ["W inferior-tty /tmp/output -- run", true],
+  ["wit inferior-t /tmp/output -- run", true],
+  ["pi gdb.execute('set inferior-t /tmp/output')", true],
+  ['pi(gdb.execute("tty /tmp/output"))', true],
+  ['python-interactive(gdb.execute("tty /tmp/output"))', true],
+  ["pipe print 1 | cat", false],
+  ["define-prefix redirect", true],
 ] as const)("classifies inferior output mutations: %s", (command, expected) => {
   expect(commandMayChangeInferiorOutput(command)).toBe(expected);
 });
@@ -165,6 +173,10 @@ it.each([
   ["so commands.gdb", true],
   ["de", true],
   ["p 1; python print(2)", true],
+  ["pi print(1)", true],
+  ["python-interactive print(1)", true],
+  ["pi(print(1))", true],
+  ["pipe print 1", false],
   ["show inferior-tty", false],
 ] as const)("classifies one-shot GDB commands: %s", (command, expected) => {
   expect(gdbOneShotCommandMayInvalidateDetachProof(command)).toBe(expected);
@@ -3534,47 +3546,35 @@ it("preserves cancellation without cleanup details when stop is confirmed", asyn
   }
 });
 
-it("rechecks cancellation after registering the active MI request listener", async () => {
+it("does not send a command cancelled while it waits its turn, and keeps the session usable", async () => {
   const controller = new AbortController();
-  let registrations = 0;
-  const signal = new Proxy(controller.signal, {
-    get(target, property) {
-      if (property === "addEventListener")
-        return (...arguments_: Parameters<AbortSignal["addEventListener"]>) => {
-          registrations += 1;
-          const result = target.addEventListener(...arguments_);
-          if (registrations === 2) controller.abort();
-          return result;
-        };
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  const reason = { source: "cancelled while queued" };
   const commands: string[] = [];
+  const held = phaseArrival<string>();
   const fake = createFakeSpawner((child, token, command) => {
     commands.push(command);
-    child.stdout.write(`${token}^done\n`);
+    if (command.includes("held command")) held.arrive(token);
+    else child.stdout.write(`${token}^done\n`);
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
+  const manager = managerWithFakeSpawner(fake.spawnProcess);
   const started = await expectGdbSessionStarted(manager);
-
-  const cancelled = await manager.execute(
-    started.value.session_id,
-    "must-not-be-sent",
-    signal,
-  );
-
-  expect(cancelled).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(commands).not.toContain(expect.stringContaining("must-not-be-sent"));
-  expect(registrations).toBeGreaterThanOrEqual(2);
+  const id = started.value.session_id;
+  const active = manager.execute(id, "held command");
+  const heldToken = await held.reached(active, "held GDB command");
+  const queued = manager.execute(id, "must-not-be-sent", controller.signal);
+  try {
+    controller.abort(reason);
+    const cancelled = await queued;
+    if (cancelled.ok) throw new Error("Expected the queued command to cancel");
+    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+    expect(cancelled.error.cause).toBe(reason);
+  } finally {
+    fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+    await Promise.all([active, queued]);
+  }
+  expect((await active).ok).toBe(true);
+  expect((await manager.execute(id, "show version")).ok).toBe(true);
+  expect(commands.join("\n")).not.toContain("must-not-be-sent");
 });
 
 it("classifies timeout and unexpected failures raised while quoting console commands", async () => {

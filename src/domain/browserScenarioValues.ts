@@ -13,7 +13,8 @@ import {
 } from "./browserScenarioCaptureLimits.js";
 
 import {
-  browserEndpointSchema,
+  browserObservationEndpointSchema,
+  browserTargetIdSchema,
   browserOriginSchema,
   browserResponseStatusSchema,
 } from "./browserObservation.js";
@@ -259,8 +260,8 @@ export const browserScenarioBrowserSchema = z.discriminatedUnion("mode", [
   }),
   z.strictObject({
     mode: z.literal("connect"),
-    cdp_endpoint: browserEndpointSchema,
-    target_id: z.string().min(1),
+    cdp_endpoint: browserObservationEndpointSchema,
+    target_id: browserTargetIdSchema,
   }),
 ]);
 

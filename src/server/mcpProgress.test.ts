@@ -1,11 +1,16 @@
 import { expect, it, vi } from "vitest";
-import { mcpProgressReporter, type McpProgressContext } from "./mcpProgress.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { mcpProgressReporter } from "./mcpProgress.js";
 
 it("emits monotonic MCP progress when a composed workflow starts another phase", async () => {
   const notify = vi.fn().mockResolvedValue(undefined);
   const reporter = mcpProgressReporter({
-    mcpReq: { _meta: { progressToken: "token" }, notify },
-  } as unknown as McpProgressContext);
+    mcpReq: {
+      _meta: { progressToken: "token" },
+      notify,
+      signal: new AbortController().signal,
+    },
+  });
   await reporter.report({
     phase: "native",
     completed: 1,
@@ -27,10 +32,10 @@ it("emits monotonic MCP progress when a composed workflow starts another phase",
 });
 
 it("does not emit progress without a negotiated token", async () => {
-  const notify = vi.fn();
+  const notify = vi.fn().mockResolvedValue(undefined);
   const reporter = mcpProgressReporter({
-    mcpReq: { _meta: undefined, notify },
-  } as unknown as McpProgressContext);
+    mcpReq: { notify, signal: new AbortController().signal },
+  });
   await reporter.report({
     phase: "native",
     completed: 1,
@@ -39,4 +44,30 @@ it("does not emit progress without a negotiated token", async () => {
     terminal: true,
   });
   expect(notify).not.toHaveBeenCalled();
+});
+
+it("stops awaiting progress on cancellation and observes a late write failure", async () => {
+  const write = phaseGate();
+  const controller = new AbortController();
+  const notify = vi.fn(() => write.hold());
+  const reporter = mcpProgressReporter({
+    mcpReq: {
+      _meta: { progressToken: "token" },
+      notify,
+      signal: controller.signal,
+    },
+  });
+  const update = {
+    phase: "native",
+    completed: 0,
+    total: null,
+    message: "working",
+  };
+  const reporting = reporter.report(update);
+  expect(notify).toHaveBeenCalledOnce();
+  controller.abort();
+  await reporting;
+  write.reject(new Error("late transport failure"));
+  await reporter.report({ ...update, terminal: true });
+  expect(notify).toHaveBeenCalledOnce();
 });

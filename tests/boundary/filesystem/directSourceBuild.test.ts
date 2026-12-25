@@ -37,6 +37,9 @@ const packageJsonSchema = z.object({
   name: z.string(),
   version: z.string(),
   packageManager: z.string(),
+  dependencies: z.record(z.string(), z.string()),
+  devDependencies: z.record(z.string(), z.string()),
+  optionalDependencies: z.record(z.string(), z.string()).optional(),
   scripts: z.record(z.string(), z.string()),
 });
 const turboConfigSchema = z.object({

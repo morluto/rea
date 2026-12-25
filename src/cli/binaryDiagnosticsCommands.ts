@@ -1,6 +1,6 @@
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   withEvidenceCallerInputPath,
   type Evidence,
@@ -10,7 +10,10 @@ import {
   FILE_STRINGS_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { ok } from "../domain/result.js";
-import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
+import {
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  FIRMWARE_VECTOR_TABLE_DESCRIPTION,
+} from "../contracts/native/binaryDiagnosticsToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import {
@@ -538,8 +541,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -571,8 +579,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -683,8 +696,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_firmware_vector_table"),
     {
-      description:
-        "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, AVR, or M68000 interrupt/exception vector table without executing it",
+      description: FIRMWARE_VECTOR_TABLE_DESCRIPTION,
       ...pathWithEvidence,
       fields: {
         path: { description: "Local firmware binary or flash dump" },

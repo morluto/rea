@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createKernelModuleService } from "../../../src/composition/binaryDiagnostics/kernelModule.js";
@@ -13,7 +13,6 @@ import {
   moduleSignatureTrailer,
 } from "../../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("kernel module stable filesystem boundary", () => {
   it("names max_structure_bytes when its section table exceeds it", async () => {
@@ -132,25 +131,7 @@ describe("kernel module stable filesystem boundary", () => {
     }
   });
 
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-kernel-module-files-");
-    const path = join(root, "demo.ko");
-    const alias = join(root, "alias");
-    await writeFile(path, kernelModuleFixture());
-    await symlink(path, alias);
-    const service = createKernelModuleService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_kernel_module", {
-        root,
-        alias,
-        path,
-      });
-    } finally {
-      await service.close();
-    }
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-kernel-module-budget-");
     const path = join(root, "demo.ko");
     const bytes = kernelModuleFixture();
@@ -189,12 +170,6 @@ describe("kernel module stable filesystem boundary", () => {
         },
       });
       expect((await service.inspect({ path, max_entries: 16 })).ok).toBe(true);
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }

@@ -41,7 +41,6 @@ import { locateNodeSea } from "./nodeSea/NodeSeaLocation.js";
 import * as nodeSeaLocation from "./nodeSea/NodeSeaLocation.js";
 import { observeNodeSeaFuseMatches } from "./nodeSea/NodeSeaBlob.js";
 import { MAX_INSPECT_PE_FILE_BYTES } from "../domain/native/peResources.js";
-import { openRegularFile } from "../filesystem/RegularFile.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -163,14 +162,14 @@ it("applies selected aggregate work before yielding SEA members", async () => {
     path,
     undefined,
     DEFAULT_NODE_SEA_READER_LIMITS,
-    9,
+    4,
   );
   try {
     await expect(collectEntries(refused)).rejects.toMatchObject({
       reason: "limit",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
-        effective_value: 9,
+        effective_value: 4,
         required_value: 10,
       },
     });
@@ -538,7 +537,7 @@ it.each([
       ? Buffer.concat([
           base,
           Buffer.from(
-            `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH.toUpperCase()}:0\0NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH}:2\0NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH}:`,
+            `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH.toUpperCase()}:0\0NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH}:2`,
           ),
         ])
       : Buffer.alloc(split * 2 + sentinel.length);
@@ -566,6 +565,49 @@ it.each([
   expect(snapshot.limitations).toContain(metadata.fuse_contradiction);
   expect(snapshot.coverage.status).toBe("complete");
 });
+
+it.each([
+  ["only the fuse prefix", "NODE_SEA_FUSE_", "absent"],
+  [
+    "a partial hash",
+    `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH.slice(0, 16)}`,
+    "absent",
+  ],
+  [
+    "a hash cut before its state digit",
+    `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH}:`,
+    "absent",
+  ],
+  [
+    "a fuse prefix after conflicting complete fuses",
+    "NODE_SEA_FUSE_",
+    "conflicting",
+  ],
+] as const)(
+  "reports a file ending inside a fuse sentinel with %s as truncated",
+  async (_, prefix, fuse) => {
+    const base = nodeSeaElf({ main: script, fuse });
+    for (const offset of [base.length, 64 * 1024 - prefix.length + 1]) {
+      const bytes = Buffer.alloc(offset + prefix.length);
+      base.copy(bytes);
+      bytes.write(prefix, offset);
+      const path = await createTestTempFile(
+        "rea-node-sea-cut-fuse-",
+        "sea",
+        bytes,
+      );
+      const reader = new NodeSeaArtifactReader(path);
+      try {
+        await expect(collectEntries(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          message: `Node SEA fuse sentinel at file offset ${String(offset)} is truncated.`,
+        });
+      } finally {
+        await reader.close();
+      }
+    }
+  },
+);
 
 it("reports disagreeing PE fuse sentinels after identical repeats", async () => {
   for (const bit of ["0", "1"]) {

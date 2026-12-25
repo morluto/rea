@@ -2,10 +2,17 @@ import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { IL2CPP_METADATA_MAGIC } from "./il2cppMetadata.js";
 
 export const IL2CPP_METADATA_PREFIX_BYTES = 8;
+export const IL2CPP_METADATA_MAGIC_BYTES = 4;
 
 export type Il2cppMetadataHeaderPrefix =
   | {
       readonly kind: "unavailable-magic";
+      readonly magic: null;
+      readonly rawVersion: null;
+      readonly version: null;
+    }
+  | {
+      readonly kind: "partial-magic";
       readonly magic: null;
       readonly rawVersion: null;
       readonly version: null;
@@ -25,11 +32,23 @@ export type Il2cppMetadataHeaderPrefix =
 
 const unavailableVersion = { rawVersion: null, version: null } as const;
 
+const isMagicPrefix = (bytes: Uint8Array): boolean =>
+  bytes.every(
+    (byte, index) => byte === (IL2CPP_METADATA_MAGIC >>> (index * 8)) % 0x100,
+  );
+
 export const observeIl2cppMetadataHeaderPrefix = (
   bytes: Uint8Array,
 ): Il2cppMetadataHeaderPrefix => {
-  if (bytes.byteLength < 4)
-    return { kind: "unavailable-magic", magic: null, ...unavailableVersion };
+  if (bytes.byteLength < IL2CPP_METADATA_MAGIC_BYTES)
+    return {
+      kind:
+        bytes.byteLength > 0 && isMagicPrefix(bytes)
+          ? "partial-magic"
+          : "unavailable-magic",
+      magic: null,
+      ...unavailableVersion,
+    };
   const reader = new BinaryReader(bufferView(bytes), true, "il2cpp-metadata");
   const magic = reader.u32(0);
   if (magic !== IL2CPP_METADATA_MAGIC)

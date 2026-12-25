@@ -158,6 +158,41 @@ it.each(["disabled", "assigned"])(
   },
 );
 
+it("reads the options that Linux v6.6 conf writes without a value", async () => {
+  const config = [
+    "CONFIG_BCM_CHIP_NUMBER=",
+    "CONFIG_BCM_BASE=",
+    "CONFIG_HZ=250",
+    'CONFIG_LOCALVERSION=""',
+    "CONFIG_EMBEDDED=y",
+    "# CONFIG_MODULE_SIG is not set",
+  ];
+  for (const ending of ["\n", "\r\n"]) {
+    const report = await parse(
+      framed(gzipSync(config.map((line) => `${line}${ending}`).join(""))),
+    );
+    expect(report.config).toMatchObject({
+      status: "present",
+      reason: null,
+      option_count: 6,
+    });
+    expect(
+      report.config.entries.map(({ name, kind, value }) => [name, kind, value]),
+    ).toEqual([
+      ["CONFIG_BCM_CHIP_NUMBER", "empty", ""],
+      ["CONFIG_BCM_BASE", "empty", ""],
+      ["CONFIG_HZ", "number", "250"],
+      ["CONFIG_LOCALVERSION", "string", ""],
+      ["CONFIG_EMBEDDED", "y", "y"],
+      ["CONFIG_MODULE_SIG", "not_set", null],
+    ]);
+    expect(report.coverage).toMatchObject({
+      status: "complete",
+      examined_entries: 6,
+    });
+  }
+});
+
 it("refuses malformed Kconfig values without returning entries", async () => {
   for (const value of [
     '"open',
@@ -167,6 +202,7 @@ it("refuses malformed Kconfig values without returning entries", async () => {
     '"a\rb"',
     "y\u2028",
     "xyz",
+    " ",
   ]) {
     const report = await parse(framed(gzipSync(`CONFIG_X=${value}\n`)));
     expect(report.config, JSON.stringify(value)).toMatchObject({
@@ -319,6 +355,24 @@ it("reports a truncated IKCFG member as incomplete, not absent", async () => {
   });
   expect(report.coverage.status).toBe("partial");
 });
+
+it.each([1, 8])(
+  "reports an IKCFG member cut %i byte(s) before the end of its gzip trailer as incomplete",
+  async (missing) => {
+    const member = gzipSync(Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1"));
+    const report = await parse(
+      Buffer.concat([
+        Buffer.from("IKCFG_ST"),
+        member.subarray(0, member.length - missing),
+      ]),
+    );
+    expect(report.config).toMatchObject({
+      status: "incomplete",
+      reason: "config_gzip_truncated",
+    });
+    expect(report.coverage.status).toBe("partial");
+  },
+);
 
 it("inflates a bzImage gzip payload and reports payload-relative offsets", async () => {
   const report = await parse(bzImageGzipFixture());
@@ -821,6 +875,65 @@ it("retains incomplete coverage for a partial config end marker", async () => {
     entries: [],
   });
   expect(report.coverage.status).toBe("partial");
+});
+
+it("reports an IKCFG gzip magic cut to its first byte as incomplete", async () => {
+  const bytes = Buffer.concat([
+    Buffer.from("IKCFG_ST", "latin1"),
+    Buffer.from([0x1f]),
+  ]);
+  const report = await parse(bytes);
+  expect(report.config).toMatchObject({
+    status: "incomplete",
+    reason: "config_gzip_truncated",
+    entries: [],
+  });
+  expect(report.coverage.status).toBe("partial");
+});
+
+it.each([
+  ["no bytes", []],
+  ["a different first byte", [0x2f]],
+  ["a different second byte", [0x1f, 0x00]],
+] as const)(
+  "keeps an IKCFG opening marker followed by %s absent",
+  async (_, suffix) => {
+    const bytes = Buffer.concat([
+      Buffer.from("IKCFG_ST", "latin1"),
+      Buffer.from(suffix),
+    ]);
+    const report = await parse(bytes);
+    expect(report.config).toMatchObject({ status: "absent", reason: null });
+    expect(report.coverage.status).toBe("complete");
+  },
+);
+
+it.each([1, 2, 3])(
+  "reports a bzImage setup header cut after %i HdrS byte(s) as truncated",
+  async (signatureBytes) => {
+    const bytes = Buffer.alloc(0x202 + signatureBytes);
+    Buffer.from("HdrS").copy(bytes, 0x202, 0, signatureBytes);
+    const report = await parse(bytes);
+    expect(report.payload).toMatchObject({
+      container: "bzimage",
+      codec: null,
+      status: "truncated",
+      offset: null,
+      bytes: null,
+    });
+    expect(report.config).toMatchObject({
+      status: "incomplete",
+      reason: "payload_truncated",
+    });
+  },
+);
+
+it("keeps a non-matching setup header signature prefix a plain file", async () => {
+  const bytes = Buffer.alloc(0x205);
+  bytes.write("Hdx", 0x202, "latin1");
+  const report = await parse(bytes);
+  expect(report.payload.container).toBe("file");
+  expect(report.payload.status).toBe("uncompressed");
 });
 
 it("ignores marker bytes inside a gzip member", async () => {

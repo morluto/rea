@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import { createAndroidAnalysisProvider } from "../composition/android.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
@@ -42,7 +42,7 @@ export const registerAndroidCommands = (
           "jadx",
           operation,
           signal,
-        ).then(projectCliAnalysisResult);
+        ).then(cliOutcomeFromProjection);
       return deliverCliAnalysisEvidence({
         callerInputPath: input.path,
         run: analyze,

@@ -94,11 +94,6 @@ const pefLoaderSchema = z.strictObject({
   omitted_exported_symbols: offset,
 });
 
-/**
- * Classic Mac OS PEF (`Joy!peff`) container header, section table, and CFM
- * loader tables. Pattern-initialized data is not expanded and relocations are
- * not applied.
- */
 export const applePefMetadataSchema = z.strictObject({
   kind: z.literal("apple-pef"),
   tag1: z.literal("Joy!"),
@@ -122,7 +117,6 @@ export const applePefMetadataSchema = z.strictObject({
 });
 export type ApplePefMetadata = z.infer<typeof applePefMetadataSchema>;
 
-/** One PEF container header or stored section range. */
 export const applePefEntryMetadataSchema = z.strictObject({
   kind: z.literal("apple-pef-entry"),
   role: z.enum(["header", "section"]),

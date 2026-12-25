@@ -61,6 +61,8 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_METADATA_BINDING_PROVIDER,
+  SOLIDITY_SOURCE_MAP_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
@@ -100,6 +102,7 @@ import {
 import { IL2CPP_METADATA_PROVIDER_IDENTITY } from "../il2cpp/Il2CppMetadataProviderIdentity.js";
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "../inspector/providerIdentity.js";
 import { WAKARU_PROVIDER_IDENTITY } from "../javascript/recovery/WakaruProviderIdentity.js";
+import { VINEFLOWER_PROVIDER_IDENTITY } from "../jvm/VineflowerProviderIdentity.js";
 import { JEB_PROVIDER_IDENTITY } from "../jeb/JebProviderIdentity.js";
 import {
   KUNA_OPERATIONS,
@@ -306,6 +309,20 @@ export const CAPABILITY_DECLARATIONS = {
       }),
     ],
   },
+  soliditySourceMap: {
+    providers: [
+      providerBinding(SOLIDITY_SOURCE_MAP_PROVIDER, {
+        group: "SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityMetadata: {
+    providers: [
+      providerBinding(SOLIDITY_METADATA_BINDING_PROVIDER, {
+        group: "SOLIDITY_METADATA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   firmwareAnalysis: {
     providers: [
       providerBinding(BINWALK_PROVIDER_IDENTITY, ["inspect_firmware_regions"]),
@@ -401,6 +418,13 @@ export const CAPABILITY_DECLARATIONS = {
     JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
     "reconcile_javascript_runtime",
   ),
+  jvm: {
+    providers: [
+      providerBinding(VINEFLOWER_PROVIDER_IDENTITY, {
+        group: "JVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   jeb: {
     providers: [
       providerBinding(JEB_PROVIDER_IDENTITY, { group: "JEB_TOOL_CONTRACTS" }),

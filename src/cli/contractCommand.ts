@@ -2,11 +2,14 @@ import { z } from "zod";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { Logger } from "pino";
 
-import { CliOutcome, logProjected } from "../cliLogging.js";
+import {
+  type CliOutcome,
+  cliOutcomeFromResult,
+  logCliOutcome,
+} from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -107,30 +110,29 @@ export const callerTargetPath = ({
 };
 
 export const projectCliResult = (
-  result: unknown,
-  outputSchema: z.ZodType | undefined,
+  outcome: CliOutcome,
   binding: Parameters<typeof projectCliInputFields>[1],
-): unknown => {
-  const output = result instanceof CliOutcome ? result.value : result;
+  outputSchema?: z.ZodType,
+): CliOutcome => {
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
       cliResultControlsIn(
         cliDeliveredEvidence() ??
           failurePartialObservation(
-            result instanceof CliOutcome ? result.failurePayload : output,
+            outcome.failurePayload,
             binding.operation,
           ) ??
-          output,
+          outcome.value,
         outputSchema,
         binding,
       ),
     );
-  return result instanceof CliOutcome
-    ? result.projectFailure((value) => projectCliInputFields(value, binding))
-    : projectCliInputFields(output, binding);
+  return outcome.projectFailure((value) =>
+    projectCliInputFields(value, binding),
+  );
 };
 
-export const admitOpening = (
+const admitOpening = (
   description: {
     readonly contract: { readonly name: string };
     readonly sessionTarget: ContractCliSessionTarget | undefined;
@@ -146,6 +148,41 @@ export const admitOpening = (
           values,
         )
       : { ok: true, value: {} };
+
+export const admitContractInputs = async (
+  description: ContractCliDescription,
+  values: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+  route?: {
+    readonly decoded: Readonly<Record<string, unknown>>;
+    readonly remainingJson: ReadonlySet<string>;
+  },
+) => {
+  const options = description.admitDeliveryOptions(route?.decoded ?? values);
+  if (!options.ok) return err(cliOutcomeFromResult(options));
+  const read = await readJsonInputs(
+    description,
+    options.value,
+    signal,
+    route?.remainingJson,
+  );
+  if (!read.ok) return err(cliOutcomeFromResult(read));
+  const admitted = description.admit(read.value);
+  if (!admitted.ok)
+    return err(
+      projectCliResult(
+        cliOutcomeFromResult(admitted),
+        description.inputBinding,
+      ),
+    );
+  const opening = admitOpening(description, values);
+  if (!opening.ok) return err(cliOutcomeFromResult(opening));
+  return ok({
+    ...admitted.value,
+    opening: opening.value,
+    checked: read.checked,
+  });
+};
 
 export const commandPositionals = (
   description: ContractCliDescription,
@@ -195,7 +232,6 @@ export const commandOptions = (
 
 export const registerContractCommand = <
   Contract extends ProjectedContract,
-  Value,
   CliOptions extends CliOptionShape = Record<never, z.ZodType>,
   Checks extends {
     readonly [Key in ContractField<Contract>]?: CliJsonInputCheck;
@@ -214,7 +250,7 @@ export const registerContractCommand = <
       z.output<Contract["inputSchema"]>,
       CliCheckedJsonInputs<Checks>
     >,
-  ) => Promise<Value>,
+  ) => Promise<CliOutcome>,
 ): void => {
   const description = describeContractCommand(contract, projection);
   const chosen = describeOperationChoices(description, projection);
@@ -261,19 +297,13 @@ export const registerContractCommand = <
             : (chosen.get(values[projection.operationBy.option]) ??
               description);
         return withCommandCancellation((signal) =>
-          logProjected(logger, description.command, async () => {
-            const options = selected.admitDeliveryOptions(values);
-            if (!options.ok) return projectAnalysisError(options.error);
-            const read = await readJsonInputs(selected, options.value, signal);
-            if (!read.ok) return read.error;
-            const admitted = selected.admit(read.value);
-            if (!admitted.ok)
-              return projectCliInputFields(
-                projectAnalysisError(admitted.error),
-                selected.inputBinding,
-              );
-            const opening = admitOpening(selected, values);
-            if (!opening.ok) return projectAnalysisError(opening.error);
+          logCliOutcome(logger, description.command, async () => {
+            const admitted = await admitContractInputs(
+              selected,
+              values,
+              signal,
+            );
+            if (!admitted.ok) return admitted.error;
             const operations = contractDescriptionOperations(selected);
             const resultBinding =
               description.evidenceTargets === undefined
@@ -311,7 +341,7 @@ export const registerContractCommand = <
                             }),
                           ),
                         },
-                  opening: opening.value,
+                  opening: admitted.value.opening,
                   delivery: admitted.value.delivery,
                   parsed: admitted.value.parsed as
                     | z.output<Contract["inputSchema"]>
@@ -322,14 +352,15 @@ export const registerContractCommand = <
                         AnalysisInputError
                       >)
                     | undefined,
-                  checked: read.checked as CliCheckedJsonInputs<Checks>,
+                  checked: admitted.value
+                    .checked as CliCheckedJsonInputs<Checks>,
                   cliOptions: selected.cliOptionValues(
                     values,
                   ) as CliOptionValues<CliOptions>,
                 },
               ),
-              selected.contract.outputSchema,
               resultBinding,
+              selected.contract.outputSchema,
             );
           }),
         );

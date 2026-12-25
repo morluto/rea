@@ -31,8 +31,6 @@ const writeHar = async (urls: readonly string[]): Promise<string> => {
   return path;
 };
 
-// Each URL is exactly what a WHATWG URL serializer emits, as browsers record
-// and send it; RFC 3986 alone rejects the unescaped characters.
 const BROWSER_SERIALIZED = [
   "https://fonts.googleapis.com/css?family=Roboto:400,700|Open+Sans",
   "https://api.example.test/graphql?variables={%22id%22:1}",

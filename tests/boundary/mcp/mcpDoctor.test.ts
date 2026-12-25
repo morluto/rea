@@ -1,3 +1,4 @@
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import {
@@ -27,6 +28,8 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import { OwnedMcpStdioTransport } from "../../../src/process/OwnedMcpStdioTransport.js";
+import { LinuxOwnedProcessPrerequisiteError } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
@@ -184,6 +187,15 @@ const assertStatusCatalogIdentity = async (
 
 const catalogProfiles = [
   {
+    name: "all families explicitly selected",
+    cliParity: true,
+    environment: {
+      REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
+    },
+    identity: DEFAULT_CATALOG_IDENTITY,
+  },
+  {
     name: "default",
     cliParity: true,
     environment: {
@@ -272,6 +284,55 @@ describe("production MCP doctor", () => {
     );
   });
 
+  it("reuses compiled digests only for complete named packs at the recorded budget", async () => {
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+        import assert from "node:assert/strict";
+        import { catalogIdentityForToolFamilies, createCatalogDigests } from "./dist/contracts/catalog/catalogIdentity.js";
+        import { RECORDED_TOOL_PACK_DIGESTS as packs } from "./dist/contracts/catalog/recordedCatalogDigests.js";
+        import { COMPACT_INPUT_SCHEMA_PRESENTATION as presentation } from "./dist/contracts/mcpSchemaPresentation.js";
+        import { MCP_TOOL_PACKS } from "./dist/contracts/mcpToolPacks.js";
+        import { contractsForToolFamilies } from "./dist/contracts/toolFamilies.js";
+        import { promptsForToolFamilies } from "./dist/contracts/promptToolFamilyScope.js";
+        const focused = MCP_TOOL_PACKS.filter(({ id }) => id !== "all");
+        assert.deepEqual(packs.map(({ families }) => families), focused.map(({ families }) => families));
+        assert.ok(Object.isFrozen(packs));
+        for (const pack of packs) {
+          const selected = new Set([...pack.families].reverse());
+          const tools = contractsForToolFamilies(selected);
+          const prompts = promptsForToolFamilies(selected);
+          assert.ok(Object.isFrozen(pack) && Object.isFrozen(pack.families) && Object.isFrozen(pack.profiles));
+          for (const output of ["off", "compact"]) {
+            const identity = catalogIdentityForToolFamilies(presentation, output, selected);
+            assert.equal(identity.digests, pack.profiles[output]);
+            assert.ok(Object.isFrozen(identity.digests));
+            assert.equal(identity.counts.mcp_tools, tools.length);
+            assert.equal(identity.counts.mcp_prompts, prompts.length);
+            assert.deepEqual(identity.digests, createCatalogDigests(tools, prompts, presentation, output));
+          }
+        }
+        for (const [families, config] of [
+          [["session"], presentation],
+          [["managed", "application"], presentation],
+          [["managed", "session", "application"], presentation],
+          [["managed", "session"], { budgetBytes: 1 }],
+        ]) {
+          const selection = new Set(families);
+          const actual = catalogIdentityForToolFamilies(config, "off", selection);
+          const expected = createCatalogDigests(contractsForToolFamilies(selection), promptsForToolFamilies(selection), config, "off");
+          assert.deepEqual(actual.digests, expected);
+          assert.ok(!packs.some(({ profiles }) => profiles.off === actual.digests));
+        }
+      `,
+      ],
+      { timeout: 30_000 },
+    );
+  });
+
   it("preserves the full-output envelope for startup failures", async () => {
     const result = await runProductionMcpDoctorCli(
       ["--json", "--full-output"],
@@ -341,9 +402,63 @@ describe("production MCP doctor", () => {
   );
 });
 
+describe("production MCP doctor catalog recovery", () => {
+  it("keeps the server's recovery when one tool cannot fit on a page", async () => {
+    const report = await runCachedMcpDoctor({
+      command: process.execPath,
+      args: [resolve("scripts/rea.mjs"), "mcp"],
+      cwd: process.cwd(),
+      environment: {
+        ...process.env,
+        REA_MCP_TOOL_FAMILIES: "session",
+        REA_MCP_TOOLS_LIST_PAGE_BYTES: "128",
+      },
+    });
+    expect(report.healthy).toBe(false);
+    expect(report.inventory).toBeNull();
+    const detail = report.checks.find(
+      ({ name }) => name === "transport",
+    )?.detail;
+    expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+    expect(detail).toContain("128 bytes");
+    expect(detail).toContain("source setting");
+    expect(detail).toContain("rea mcp doctor --json");
+  });
+
+  it.each(["tools/list", "prompts/list"])(
+    "distinguishes the SDK page limit on %s from a server refusal",
+    async (method) => {
+      const report = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpStartupProbeChild.mjs")],
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          REA_MCP_PROBE_MODE: `page-${method}`,
+          REA_MCP_TOOLS_LIST_PAGE_BYTES: "8192",
+        },
+      });
+      expect(report.healthy).toBe(false);
+      expect(report.inventory).toBeNull();
+      const detail = report.checks.find(
+        ({ name }) => name === "transport",
+      )?.detail;
+      expect(detail).toContain(method);
+      if (method === "tools/list") {
+        expect(detail).toContain("64 pages");
+        expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+        expect(detail).toContain("rea mcp doctor --json");
+      } else {
+        expect(detail).not.toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+      }
+    },
+  );
+});
+
 describe("production MCP doctor family scopes", () => {
   it.each([
     { families: "session", output: "off", cliParity: false },
+    { families: "session,managed", output: "compact", cliParity: true },
     { families: "session,application", output: "compact", cliParity: true },
   ] as const)(
     "reports a selected family scope healthy with its own inventory and digest ($output)",
@@ -550,35 +665,48 @@ describe("production MCP doctor output", () => {
     });
   });
 
+  const refusedCatalog = { healthy: false, server: { name: "probe-fixture" } };
   it.each([
-    { name: "report", args: ["--json"] },
-    { name: "full-output envelope", args: ["--json", "--full-output"] },
-    { name: "validation error", args: ["--json", "--unknown"] },
-  ])("indents $name JSON only for a terminal stdout", async ({ args }) => {
-    const render = (stdoutIsTerminal: boolean) =>
-      runProductionMcpDoctorCli(args, {
-        dispatcherPath: resolve("tests/fixtures/mcpDoctorExit.mjs"),
-        packageRoot: process.cwd(),
-        stdoutIsTerminal,
-      });
-    const [redirected, terminal] = await Promise.all([
-      render(false),
-      render(true),
-    ]);
+    { name: "report", args: ["--json"], expected: refusedCatalog },
+    {
+      name: "full-output envelope",
+      args: ["--json", "--full-output"],
+      expected: { ok: false, error: refusedCatalog },
+    },
+    {
+      name: "validation error",
+      args: ["--json", "--unknown"],
+      expected: { code: "VALIDATION_ERROR" },
+    },
+  ])(
+    "indents $name JSON only for a terminal stdout",
+    async ({ args, expected }) => {
+      const render = (stdoutIsTerminal: boolean) =>
+        runProductionMcpDoctorCli(args, {
+          dispatcherPath: resolve("tests/fixtures/mcpStartupProbeChild.mjs"),
+          packageRoot: process.cwd(),
+          stdoutIsTerminal,
+        });
+      vi.stubEnv("REA_MCP_PROBE_MODE", "refuse-list");
+      const [redirected, terminal] = await Promise.all([
+        render(false),
+        render(true),
+      ]).finally(() => vi.unstubAllEnvs());
 
-    expect(redirected.output.split("\n")).toHaveLength(2);
-    expect(redirected.output.endsWith("\n")).toBe(true);
-    expect(terminal.output).toContain('\n  "');
-    const withoutDuration = (output: string): unknown => {
-      const value = JSON.parse(output) as { meta?: { duration?: string } };
-      if (value.meta) delete value.meta.duration;
-      return value;
-    };
-    expect(withoutDuration(redirected.output)).toEqual(
-      withoutDuration(terminal.output),
-    );
-    expect(redirected.exitCode).toBe(terminal.exitCode);
-  });
+      expect(redirected.output.split("\n")).toHaveLength(2);
+      expect(redirected.output.endsWith("\n")).toBe(true);
+      expect(terminal.output).toContain('\n  "');
+      const withoutDuration = (output: string): unknown => {
+        const value = JSON.parse(output) as { meta?: { duration?: string } };
+        if (value.meta) delete value.meta.duration;
+        return value;
+      };
+      const compact = withoutDuration(redirected.output);
+      expect(compact).toMatchObject(expected);
+      expect(compact).toEqual(withoutDuration(terminal.output));
+      expect([redirected.exitCode, terminal.exitCode]).toEqual([1, 1]);
+    },
+  );
 });
 
 describe("production MCP doctor probe validation", () => {
@@ -700,6 +828,37 @@ describe("production MCP doctor probe validation", () => {
 });
 
 describe("production MCP doctor child lifecycle", () => {
+  it("shows compatible ps recovery when Linux rejects the process-table flags", async () => {
+    const failure = Object.assign(
+      new Error("/bin/ps: unrecognized option: x"),
+      {
+        code: 1,
+      },
+    );
+    const start = vi
+      .spyOn(OwnedMcpStdioTransport.prototype, "start")
+      .mockRejectedValueOnce(
+        new LinuxOwnedProcessPrerequisiteError(failure, { missing: false }),
+      );
+    try {
+      const result = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpDoctorExit.mjs")],
+        cwd: process.cwd(),
+        environment: { ...process.env },
+      });
+      expect(result.healthy).toBe(false);
+      const transport = result.checks.find(({ name }) => name === "transport");
+      expect(transport?.detail).toContain("/bin/ps: unrecognized option: x");
+      expect(transport?.detail).toContain(
+        "Install your distribution's procps or procps-ng package",
+      );
+      expect(result.server).toBeNull();
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("captures startup exit diagnostics", async () => {
     const result = await runCachedMcpDoctor({
       command: process.execPath,

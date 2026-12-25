@@ -1,6 +1,31 @@
 import { expect, it } from "vitest";
 
-import { htmlArtifactReferences } from "./htmlArtifactReferences.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import {
+  htmlArtifactReferences,
+  htmlArtifactReferenceSteps,
+} from "./htmlArtifactReferences.js";
+
+it.each(["&#46;", "\r\n", "😀", "</script>", "<template>"])(
+  "preserves HTML script facts when a parser chunk splits %j",
+  (marker) => {
+    const body =
+      '<base href="./assets/"><script>line\r\n😀</script><template>' +
+      '<script src="ignore.js"></script></template>' +
+      '<script src="actual&#46;js"></script>';
+    const markerStart = body.indexOf(marker);
+    expect(markerStart).toBeGreaterThan(0);
+    const opening = "<!doctype html><!--";
+    const padding = 16 * 1024 - opening.length - 3 - markerStart - 1;
+    const text = opening + " ".repeat(padding) + "-->" + body;
+    const expected = htmlArtifactReferences(text);
+    expect(expected.scripts.map(({ scriptPath }) => scriptPath)).toEqual([
+      "actual.js",
+    ]);
+    expect(expected.inlineScriptCount).toBe(1);
+    expect(completeSteps(htmlArtifactReferenceSteps(text))).toEqual(expected);
+  },
+);
 
 it.each([
   ['<script data-src="decoy.js"></script>', []],
@@ -127,6 +152,42 @@ it.each([
     htmlArtifactReferences(`${text}<script src="after.js"></script>`).scripts[0]
       ?.baseHref,
   ).toBe(expected);
+});
+
+it.each([
+  [
+    "https://fixture:placeholder@cdn.example.test:443/app.js?v=1#main",
+    "https://cdn.example.test:443/app.js?v=1#main",
+  ],
+  [
+    "http://fixture@cdn.example.test:80/app.js",
+    "http://cdn.example.test:80/app.js",
+  ],
+  [
+    " //fixture:placeholder@cdn.example.test/app.js",
+    " //cdn.example.test/app.js",
+  ],
+  [
+    "//fixture:placeholder@cdn.&#9;example.test/app.js",
+    "//cdn.example.test/app.js",
+  ],
+  [
+    "https://fixture:placeholder@cdn.&#9;example.test:443/a/../app.js?v=1#main",
+    "https://cdn.example.test:443/a/../app.js?v=1#main",
+  ],
+  ["assets/app@2x.js", "assets/app@2x.js"],
+  ["assets/app&#9;@2x.js", "assets/app\t@2x.js"],
+])("removes only URL userinfo from script and base URL %s", (url, expected) => {
+  const [script] = htmlArtifactReferences(
+    `<base href="${url.replace("app.js", "")}"><script src="${url}"></script>`,
+  ).scripts;
+  expect(script?.scriptPath).toBe(expected);
+  expect(script?.baseHref).toBe(expected.replace("app.js", ""));
+  const page = "https://page.example.test/index.html";
+  const declared = new URL(url.replaceAll("&#9;", "\t"), page);
+  declared.username = "";
+  declared.password = "";
+  expect(new URL(expected, page).href).toBe(declared.href);
 });
 
 it("ignores a base href that follows every script", () => {

@@ -176,8 +176,13 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       this.#encoding,
       this.#line.subarray(0, length),
       this.#scratch,
+      !lfTerminated,
     );
-    if (!parsed.ok) return this.#invalidRecord(parsed.error);
+    if (!parsed.ok)
+      return err({
+        kind: parsed.error.kind,
+        message: `line ${String(this.#lineNumber)}: ${parsed.error.detail}`,
+      });
     if (this.#termination !== undefined)
       return this.#invalidRecord(
         `record follows the termination record at line ${String(this.#termination.line)}`,

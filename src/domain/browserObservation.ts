@@ -10,6 +10,7 @@ import { urlDeclaresQueryOrFragment } from "./urlComponents.js";
 import {
   parseRecordedTransportUrl,
   parseUrlQueryParameterNames,
+  stripRecordedTransportUrlUserInfo,
 } from "./recordedTransportUrl.js";
 import {
   unknownTarget,
@@ -69,8 +70,6 @@ export const recordedBrowserOriginSchema = z
 export const isLiteralLoopbackHostname = (hostname: string): boolean =>
   hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 
-const HTTP_ENDPOINT_MESSAGE =
-  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page, Electron and other observation tools, not by capture_browser_scenario connect mode";
 const INSPECTOR_ENDPOINT_MESSAGE =
   "Inspector endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
@@ -118,34 +117,32 @@ const browserSocketAuthority = (
     : undefined;
 };
 
-const httpLoopbackEndpointSchema = (message: string) =>
-  declaredCheckedPattern(
-    z.string().min(1),
-    EXPLICIT_PORT_ENDPOINT_PATTERN,
-  ).transform((value, context) => {
-    const url = URL.parse(value);
-    const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
-    if (origin !== undefined) return origin;
-    context.addIssue({
-      code: "custom",
-      message,
-    });
-    return z.NEVER;
+export const inspectorEndpointSchema = declaredCheckedPattern(
+  z.string().min(1),
+  EXPLICIT_PORT_ENDPOINT_PATTERN,
+).transform((value, context) => {
+  const url = URL.parse(value);
+  const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
+  if (origin !== undefined) return origin;
+  context.addIssue({
+    code: "custom",
+    message: INSPECTOR_ENDPOINT_MESSAGE,
   });
-
-export const browserEndpointSchema = httpLoopbackEndpointSchema(
-  HTTP_ENDPOINT_MESSAGE,
-);
-
-export const inspectorEndpointSchema = httpLoopbackEndpointSchema(
-  INSPECTOR_ENDPOINT_MESSAGE,
-);
+  return z.NEVER;
+});
 
 export interface BrowserObservationEndpoint {
   readonly transport: "http_discovery" | "browser_websocket";
   readonly url: string;
   readonly recorded: string;
 }
+
+export const browserTargetIdSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "Exact CDP target identifier selected from the endpoint's target listing.",
+  );
 
 export const browserObservationEndpointSchema = declaredCheckedPattern(
   z.string().min(1),
@@ -237,7 +234,7 @@ export const listBrowserTargetsInputSchema = z.strictObject({
 
 const inspectWebPageInputFacts = {
   ...browserInput,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
   observation_ms: z.int().min(0).default(500),
   include_accessibility_text: z.boolean().default(false),
@@ -363,12 +360,12 @@ export const browserUrlTargetIdentity = (
 
 export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
 
-export const sanitizeEndpointCandidate = (value: string): string | null => {
-  if (!value.includes("@")) return value;
-  const { credentials } = parseRecordedTransportUrl(value);
-  if (credentials === null) return value;
-  if (credentials !== "ambiguous")
-    return value.slice(0, credentials.start) + value.slice(credentials.end);
+export const sanitizeEndpointCandidate = (
+  value: string,
+  credentialBaseUrl?: string,
+): string | null => {
+  const stripped = stripRecordedTransportUrlUserInfo(value, credentialBaseUrl);
+  if (stripped !== null) return stripped;
   const absolute = URL.parse(value);
   return absolute === null ? null : credentialFreeHref(absolute);
 };

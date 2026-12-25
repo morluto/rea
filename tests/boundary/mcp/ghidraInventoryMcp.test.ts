@@ -1,6 +1,6 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
@@ -12,9 +12,7 @@ import {
   ghidraInstallationHost,
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import { fileURLToPath } from "node:url";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { launchOwnedGhidraFixture } from "../../fixtures/ghidraRuntime.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { GHIDRA_LITERAL_CANDIDATES_LIMITATION } from "../../../src/ghidra/GhidraLiteralSearch.js";
@@ -25,7 +23,7 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("delivers a complete Ghidra inventory within the existing MCP response budget", async () => {
   const items = Array.from({ length: 30_000 }, (_, index) => ({
@@ -210,7 +208,7 @@ it("retains byte-search coverage and rejects malformed pages before creating Evi
 it("projects cancelled byte searches as typed failures without successful partial Evidence", async () => {
   const harness = await connectGhidraMcp("byte-search-cancelled", () =>
     Promise.resolve(
-      err(new GhidraSessionError("cancelled", "Search cancelled")),
+      err(GhidraSessionError.create("cancelled", "Search cancelled")),
     ),
   );
   try {
@@ -245,37 +243,7 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
         platform: process.platform,
         startupTimeoutMs: 5000,
         launcher: {
-          launch: async (launch) => {
-            const projectRoot = join(launch.runtimeRoot, "project");
-            await mkdir(projectRoot);
-            const child = await spawnOwnedProviderProcess({
-              command: process.execPath,
-              arguments: [
-                fileURLToPath(
-                  new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
-                ),
-              ],
-              runId: launch.runId,
-              env: {
-                REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-                  endpointPath: launch.endpointPath,
-                  token: launch.token,
-                  runId: launch.runId,
-                  providerVersion: launch.providerVersion,
-                  profileDigest: launch.profileDigest,
-                  targetSha256: launch.targetSha256,
-                  transport: launch.transport,
-                }),
-              },
-            });
-            return ok({
-              ...child,
-              ownsProcessLifetime: true as const,
-              projectRoot,
-              ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
-              scriptLogPath: join(launch.runtimeRoot, "script.log"),
-            });
-          },
+          launch: launchOwnedGhidraFixture,
         },
       }),
   );
@@ -286,15 +254,11 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "byte-search", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "byte-search",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const opened = await client.callTool({
       name: "open_binary",
       arguments: { path: process.execPath },

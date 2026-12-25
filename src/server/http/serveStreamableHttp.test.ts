@@ -839,6 +839,95 @@ it("keeps the live session when the new client left before its initialize was pr
   }
 });
 
+it("does not arm a replacement after its HTTP client leaves during session drain", async () => {
+  const server = createEchoServer(() => undefined);
+  const drainHold = phaseGate();
+  const drain = server.drainRequests.bind(server);
+  const drainRequests = vi
+    .spyOn(server, "drainRequests")
+    .mockImplementationOnce(async (timeoutMs) => {
+      await drainHold.hold();
+      return drain(timeoutMs);
+    });
+  const connect = vi.spyOn(server, "connect");
+  const slot = new McpSessionSlot(server, undefined);
+  const caller = new AbortController();
+  let replacement: Promise<Response> | undefined;
+  try {
+    const open = await slot.handle(initializeRequest());
+    await expect(initializationResult(open)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    replacement = slot.handle(
+      new Request(initializeRequest(), { signal: caller.signal }),
+    );
+    await drainHold.reached(replacement, "previous session drain");
+    caller.abort();
+    drainHold.release();
+
+    const abandoned = await replacement;
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(abandoned.status).toBe(400);
+
+    const next = await slot.handle(initializeRequest());
+    await expect(initializationResult(next)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally {
+    caller.abort();
+    drainHold.release();
+    await Promise.allSettled([replacement]);
+    drainRequests.mockRestore();
+    connect.mockRestore();
+    await slot.close();
+  }
+});
+
+it("does not dispatch initialize after its HTTP client leaves during transport connect", async () => {
+  const server = createEchoServer(() => undefined);
+  const connectHold = phaseGate();
+  const connectServer = server.connect.bind(server);
+  const connect = vi
+    .spyOn(server, "connect")
+    .mockImplementationOnce(async (transport) => {
+      await connectHold.hold();
+      await connectServer(transport);
+    });
+  const dispatch = vi.spyOn(
+    WebStandardStreamableHTTPServerTransport.prototype,
+    "handleRequest",
+  );
+  const slot = new McpSessionSlot(server, undefined);
+  const caller = new AbortController();
+  const pending = slot.handle(
+    new Request(initializeRequest(), { signal: caller.signal }),
+  );
+  try {
+    await connectHold.reached(pending, "transport connect");
+    caller.abort();
+    connectHold.release();
+
+    const abandoned = await pending;
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(abandoned.status).toBe(400);
+
+    const next = await slot.handle(initializeRequest());
+    await expect(initializationResult(next)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  } finally {
+    caller.abort();
+    connectHold.release();
+    await Promise.allSettled([pending]);
+    dispatch.mockRestore();
+    connect.mockRestore();
+    await slot.close();
+  }
+});
+
 it("keeps a session whose transport shutdown failed so the next close retries it", async () => {
   let shutdowns = 0;
   const slot = new McpSessionSlot(
@@ -1388,8 +1477,6 @@ it.each(["chunk", "headers"])(
       await waitFor(() => {
         expect(cancelled).toBe(1);
       });
-      // A busy dispatch is transient, so it is answered 429 with Retry-After
-      // rather than the 503 this listener uses for a terminal cleanup failure.
       expect((await fetch(new URL("/health", served.url))).status).toBe(429);
       let closed = false;
       closing = served.prepareShutdown().then(() => {
@@ -1449,6 +1536,62 @@ it("keeps HEAD delivery prompt while joining a retained tee's cleanup on shutdow
   }
 });
 
+it.each(["GET", "HEAD"])(
+  "keeps admission and shutdown available after a %s response source errors",
+  async (method) => {
+    const failure = new Error("response source failed");
+    const pullHold = phaseGate();
+    const cancel = vi.fn();
+    const { served, shutdownHooks } = await start({
+      routes: [
+        { method: "GET", path: "/health", handle: () => new Response("ok") },
+        {
+          method,
+          path: "/broken-source",
+          handle: () =>
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  if (method === "HEAD") controller.error(failure);
+                  else controller.enqueue(new TextEncoder().encode("ready"));
+                },
+                async pull(controller) {
+                  await pullHold.hold();
+                  controller.error(failure);
+                },
+                cancel,
+              }),
+            ),
+        },
+      ],
+    });
+    try {
+      const failed = await fetch(new URL("/broken-source", served.url), {
+        method,
+      });
+      expect(failed.status).toBe(200);
+      if (method === "GET") {
+        const body = failed.arrayBuffer();
+        await pullHold.reached(body, "response source pull");
+        pullHold.release();
+        await expect(body).rejects.toBeInstanceOf(Error);
+      }
+
+      expect(cancel).not.toHaveBeenCalled();
+      const healthy = await fetch(new URL("/health", served.url));
+      expect(healthy.status).toBe(200);
+      await expect(healthy.text()).resolves.toBe("ok");
+
+      await served.close();
+      expect(shutdownHooks()).toBe(1);
+    } finally {
+      pullHold.release();
+      await served.close().catch(() => undefined);
+      servers.splice(servers.indexOf(served), 1);
+    }
+  },
+);
+
 it("retains failed response cleanup and blocks provider teardown and further admission", async () => {
   const failure = new Error("response finalizer failed");
   const { served, shutdownHooks } = await start({
@@ -1475,8 +1618,6 @@ it("retains failed response cleanup and blocks provider teardown and further adm
     await waitFor(async () => {
       const refused = await fetch(new URL("/health", served.url));
       expect(refused.status).toBe(503);
-      // Terminal, unlike the transient 429: no retry hint may be sent, or the
-      // documented distinction between the two refusals is not observable.
       expect(refused.headers.get("retry-after")).toBeNull();
     });
     await expect(served.prepareShutdown()).rejects.toMatchObject({
@@ -1523,15 +1664,12 @@ it("retains plain-response admission until asynchronous cancellation settles", a
   });
   const response = await fetch(new URL("/stream", served.url));
   try {
-    // The held permit is a transient capacity refusal, not a terminal failure.
     expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     await response.body?.cancel();
     await streamCancel.reached(
       new Promise(() => {}),
       "server stream cancellation",
     );
-    // Still transient after the cancel: the permit returns once the stream's
-    // cancellation settles, so this stays a retryable 429 rather than 503.
     expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     expect(health).not.toHaveBeenCalled();
     streamCancel.release();
@@ -1733,7 +1871,6 @@ it("retains admission for an unread upload attached to a long response", async (
     await waitFor(() => {
       expect(received).toBe(true);
     });
-    // The unread upload holds the only permit, so this is a transient refusal.
     expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     upload.destroy();
     await waitFor(async () => {
@@ -1790,8 +1927,6 @@ it("bounds HTTP input dispatch globally and releases admission when an upload le
         "content-length": String(4 * 1024 * 1024),
       },
     });
-    // Capacity is transient, so the refusal is retryable and says so. The
-    // terminal cleanup failure below keeps 503 and sends no Retry-After.
     expect(refused.status).toBe(429);
     expect(refused.headers["retry-after"]).toBe("1");
     expect(refused.headers.connection).toBe("close");

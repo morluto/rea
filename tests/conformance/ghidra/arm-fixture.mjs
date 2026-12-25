@@ -1,9 +1,133 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { importVerifierSource } from "../../../scripts/lib/verifier-source-loader.mjs";
+
+export async function buildArmCompatibilityFixtures(directory, commands) {
+  const compiler = process.env.REA_ARM_CLANG ?? "clang";
+  const source = fileURLToPath(
+    new URL("../c/arm-compatibility.c", import.meta.url),
+  );
+  const fixtures = [];
+  for (const [name, flags, type, hasInterpreter, options] of [
+    [
+      "armhf-pie",
+      0x05000400,
+      3,
+      true,
+      [
+        "--target=arm-linux-gnueabihf",
+        "-march=armv7-a+fp",
+        "-mfpu=vfpv3",
+        "-mfloat-abi=hard",
+        "-fPIE",
+        "-pie",
+        "-Wl,--dynamic-linker=/lib/ld-linux-armhf.so.3",
+      ],
+    ],
+    [
+      "armel-exec",
+      0x05000200,
+      2,
+      false,
+      [
+        "--target=arm-linux-gnueabi",
+        "-march=armv5te",
+        "-mfloat-abi=soft",
+        "-fno-pic",
+        "-static",
+      ],
+    ],
+    [
+      "armel-v5tej-pie",
+      0x05000200,
+      3,
+      true,
+      [
+        "--target=arm-linux-gnueabi",
+        "-mcpu=arm926ej-s",
+        "-DREA_ARM_V5TEJ",
+        "-mfloat-abi=soft",
+        "-fPIE",
+        "-pie",
+        "-Wl,--dynamic-linker=/lib/ld-linux.so.3",
+      ],
+    ],
+    [
+      "armv7a-softfp-divide-pie",
+      0x05000200,
+      3,
+      true,
+      [
+        "--target=arm-linux-gnueabi",
+        "-mcpu=cortex-a7",
+        "-mfpu=vfpv4",
+        "-mfloat-abi=softfp",
+        "-DREA_ARM_HARDWARE_DIVIDE",
+        "-fPIE",
+        "-pie",
+        "-Wl,--dynamic-linker=/lib/ld-linux.so.3",
+      ],
+    ],
+    [
+      "armhf-divide-exec",
+      0x05000400,
+      2,
+      false,
+      [
+        "--target=arm-linux-gnueabihf",
+        "-mcpu=cortex-a7",
+        "-mfpu=vfpv4",
+        "-mfloat-abi=hard",
+        "-DREA_ARM_HARDWARE_DIVIDE",
+        "-fno-pic",
+        "-static",
+      ],
+    ],
+  ]) {
+    const path = join(directory, name + ".elf");
+    await commands.exec(
+      compiler,
+      [
+        ...options,
+        "-fuse-ld=lld",
+        "-nostdlib",
+        "-O0",
+        "-g",
+        "-Wl,-e,rea_arm_compatibility",
+        "-Wl,--build-id=none",
+        source,
+        "-o",
+        path,
+      ],
+      { timeout: 60000 },
+    );
+    fixtures.push({
+      name,
+      path,
+      flags,
+      type,
+      hasInterpreter,
+      hardwareDivide: options.includes("-DREA_ARM_HARDWARE_DIVIDE"),
+    });
+  }
+  const legacy = await readFile(join(directory, "armel-exec.elf"));
+  const flags = 0x04000000;
+  legacy.writeUInt32LE(flags, 36);
+  const path = join(directory, "eabi4-exec.elf");
+  await writeFile(path, legacy);
+  fixtures.push({
+    name: "eabi4-exec",
+    path,
+    flags,
+    type: 2,
+    hasInterpreter: false,
+    hardwareDivide: false,
+  });
+  return fixtures;
+}
 
 export async function buildArmFixture(directory, commands) {
   if (typeof commands?.exec !== "function")

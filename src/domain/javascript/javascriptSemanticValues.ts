@@ -37,7 +37,10 @@ import {
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
-import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
+import {
+  readSemanticConvertedBuiltinExport,
+  readSemanticRequireOriginCandidate,
+} from "./javascriptSemanticRequireOriginSlot.js";
 import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticArrayLiteralLayout } from "./javascriptSemanticArrayLayout.js";
 import {
@@ -135,6 +138,7 @@ type CapturedBindingValues = WeakMap<
 >;
 
 interface EvaluationMemo {
+  readonly readConvertedBuiltin: typeof readSemanticConvertedBuiltinExport;
   readonly capturedBindings?: CapturedBindingValues;
   snapshotValues?: ReadSnapshotValues;
   capturedSnapshotValues?: WeakMap<t.Node, ReadSnapshotValues>;
@@ -152,6 +156,7 @@ const dependencyProofsByState =
 const createEvaluationMemo = (
   state: JavaScriptSemanticAnalysisState,
   capturedBindings?: CapturedBindingValues,
+  readConvertedBuiltin = readSemanticConvertedBuiltinExport,
 ): EvaluationMemo => {
   let dependencies = dependencyProofsByState.get(state);
   if (dependencies === undefined) {
@@ -162,6 +167,7 @@ const createEvaluationMemo = (
   }
   return {
     ...(capturedBindings === undefined ? {} : { capturedBindings }),
+    readConvertedBuiltin,
     provenance: new Map(),
     dependencyFrames: [],
     dependencies: dependencies.forQuery(),
@@ -255,6 +261,7 @@ export const evaluateSemanticBinding = (
 const expressionEvaluationContext = (
   state: JavaScriptSemanticAnalysisState,
   captureScope: "state" | "query" = "state",
+  readConvertedBuiltin?: typeof readSemanticConvertedBuiltinExport,
 ): EvaluationContext => ({
   state,
   bindings: new Map(),
@@ -264,6 +271,7 @@ const expressionEvaluationContext = (
   memo: createEvaluationMemo(
     state,
     captureScope === "query" ? new WeakMap() : undefined,
+    readConvertedBuiltin,
   ),
 });
 
@@ -315,10 +323,11 @@ export const evaluateSemanticExpressionProvenance = (
 export const evaluateSemanticProvenance = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
+  readConvertedBuiltin?: typeof readSemanticConvertedBuiltinExport,
 ): JavaScriptBindingProvenance => {
   const provenance = provenanceForBinding(
     binding,
-    expressionEvaluationContext(state),
+    expressionEvaluationContext(state, "state", readConvertedBuiltin),
   );
   return opaqueCodeMayRebindBinding(binding, state)
     ? semanticAmbiguousProvenance(
@@ -1287,9 +1296,10 @@ const provenanceForExpression = (
       expressionDepth: context.expressionDepth + unwrapped.depth,
     });
   }
-  const required = readSemanticRequireOriginCandidate(node, context.state);
-  if (required !== undefined)
-    return semanticOriginsProvenance([required.origin]);
+  const origin =
+    readSemanticRequireOriginCandidate(node, context.state)?.origin ??
+    context.memo.readConvertedBuiltin(node, context.state);
+  if (origin !== undefined) return semanticOriginsProvenance([origin]);
   if (t.isSequenceExpression(node)) {
     const finalExpression = node.expressions.at(-1);
     return finalExpression === undefined

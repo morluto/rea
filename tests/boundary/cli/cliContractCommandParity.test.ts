@@ -21,6 +21,7 @@ import {
   cliCommands,
   type CliCommandEntry,
 } from "../../../src/cli/commandRegistry.js";
+import { absoluteLocalPathStringSchema } from "../../../src/domain/localPath.js";
 import { absoluteCallerPath } from "../../../src/filesystem/callerPath.js";
 import { presentRootDiscriminator } from "../../../src/domain/schemaAnnotations.js";
 import {
@@ -344,6 +345,7 @@ const ARGV_SATISFYING_RULES: Readonly<
   "annotate-native-function": { name: "renamed" },
   "search-bytes": { pattern: "41 ??" },
   "search-instructions": { scalar: "0x2a" },
+  "map-solidity-source": { pcs: [0] },
   "cutter-command": { sessionId: "00000000-0000-4000-8000-000000000001" },
   "inspect-native-data-type": { type: "/struct" },
   "capture-native-ui-scenario": {
@@ -405,6 +407,40 @@ it("builds every contract-named command from its contract", () => {
   expect(
     [...contractBuilt].filter((name) => !named.has(name)).toSorted(),
   ).toEqual(RENAMED_CONTRACT_COMMANDS);
+});
+
+const ABSOLUTE_ONLY_PATHS = [
+  "extract-artifact outputRoot",
+  "inspect-android-class mappingPath",
+  "inspect-android-method mappingPath",
+  "map-solidity-source sources",
+  "recover-javascript-sources additionalPath",
+  "recover-javascript-sources outputDirectory",
+  "recover-javascript-sources path",
+  "trace-web-module-imports importMapPath",
+];
+
+it("resolves every absolute contract path from the caller's directory except the listed ones", () => {
+  const { pattern } = z.toJSONSchema(absoluteLocalPathStringSchema, {
+    io: "input",
+  });
+  const needsAbsolutePath = (schema: z.ZodType) =>
+    JSON.stringify(
+      z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+    ).includes(JSON.stringify(pattern));
+  expect(
+    descriptions
+      .flatMap((description) =>
+        description.parameters
+          .filter(
+            (parameter) =>
+              !parameter.callerPath &&
+              needsAbsolutePath(suppliedField(description, parameter)),
+          )
+          .map(({ key }) => `${description.command} ${key}`),
+      )
+      .sort(),
+  ).toEqual(ABSOLUTE_ONLY_PATHS);
 });
 
 it("describes every caller path without requiring an absolute path", () => {
@@ -615,6 +651,55 @@ describe("Registration refusals of contract commands", () => {
     expect(schema.parse(undefined)).toBeUndefined();
     for (const refused of [["0x1"], ["-1"], [], ["1", "2", "3"]])
       expect(schema.safeParse(refused).success, String(refused)).toBe(false);
+  });
+
+  it("publishes JVM table conditions with the registered CLI option names", () => {
+    const options = registered.get("inspect-jvm-members")!
+      .options as z.ZodObject;
+    expect(inputJsonSchema(options).allOf).toEqual([
+      {
+        if: { required: ["descriptor"] },
+        then: {
+          required: ["table"],
+          properties: { table: { enum: ["fields", "methods", "references"] } },
+        },
+      },
+      {
+        if: { required: ["owner"] },
+        then: {
+          required: ["table"],
+          properties: { table: { const: "references" } },
+        },
+      },
+      {
+        if: {
+          required: ["includeBytecode"],
+          properties: { includeBytecode: { const: true } },
+        },
+        then: {
+          required: ["table"],
+          properties: { table: { const: "methods" } },
+        },
+      },
+    ]);
+  });
+
+  it("refuses unsupported clauses inside combined input conditions", () => {
+    expect(() =>
+      describeContractCommand(
+        probeContract(
+          z.object({ value: z.string().optional() }).meta({
+            allOf: [
+              {
+                if: { required: ["value"] },
+                then: { not: { required: ["value"] } },
+              },
+            ],
+          }),
+        ),
+        { command: "probe", description: "Probe" },
+      ),
+    ).toThrow("probe object constraint keyword not has no CLI projection");
   });
 
   it("refuses an input constraint the CLI schema cannot carry", () => {

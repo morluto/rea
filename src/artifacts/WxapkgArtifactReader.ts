@@ -1,13 +1,13 @@
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { Budget } from "../domain/budget.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { Readable } from "node:stream";
 import {
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
-  artifactReaderLimitFailure,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
@@ -60,8 +60,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
   );
   #header: WxapkgMetadata | undefined;
   #coverageLimitations: readonly string[] = [];
-  #remainingReadOperations = 0;
-  #admittedReadOperations = 0;
+  #readOperations = new Budget(0);
   #closing = false;
 
   constructor(
@@ -184,23 +183,13 @@ export class WxapkgArtifactReader implements ArtifactReader {
       this.limits,
       signal,
     );
-    const budget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     const entries = new Map<string, WxapkgEntry>();
-    let declaredBytes = 0n;
+    const expansion = new StoredArtifactExpansion();
     for (let index = 0; index < members.length; index++) {
       if (index % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
       const member = members[index]!;
-      declaredBytes += BigInt(member.size);
-      if (declaredBytes > BigInt(budget))
-        throw artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          budget,
-          "bytes",
-          undefined,
-          "memory",
-        );
+      expansion.add(member.size);
       const adapterKey = `wxapkg-entry:${String(index)}`;
       entries.set(adapterKey, {
         path: member.path,
@@ -223,12 +212,10 @@ export class WxapkgArtifactReader implements ArtifactReader {
         },
       });
     }
+    const declaredBytes = expansion.admit(initial.size, this.expandedBytes);
     const admittedReadOperations =
       4 *
-      Math.max(
-        1024,
-        members.length + Math.ceil(Number(declaredBytes) / CHUNK_BYTES),
-      );
+      Math.max(1024, members.length + Math.ceil(declaredBytes / CHUNK_BYTES));
     const unaccounted = unaccountedBytes(rowsEnd, initial.size, members);
     await this.#source.read(signal);
     this.#assertOpen(signal);
@@ -240,8 +227,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
         : [
             `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside the member table and every member and were not exposed as entries.`,
           ];
-    this.#admittedReadOperations = admittedReadOperations;
-    this.#remainingReadOperations = admittedReadOperations;
+    this.#readOperations = new Budget(admittedReadOperations);
   }
 
   async *#memberChunks(
@@ -275,16 +261,15 @@ export class WxapkgArtifactReader implements ArtifactReader {
   }
 
   #reserveMemberRead(): void {
-    if (this.#remainingReadOperations <= 0)
+    if (!this.#readOperations.tryCharge(1))
       throw artifactFixedLimitFailure(
         {
           name: "The wxapkg directory-and-chunk I/O work allowance",
           kind: "parser",
-          limit: this.#admittedReadOperations,
+          limit: this.#readOperations.maximum,
           unit: "operations",
         },
-        `The wxapkg members need more than ${String(this.#admittedReadOperations)} directory-and-chunk read operations.`,
+        `The wxapkg members need more than ${String(this.#readOperations.maximum)} directory-and-chunk read operations.`,
       );
-    this.#remainingReadOperations--;
   }
 }

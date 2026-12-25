@@ -1238,6 +1238,28 @@ describe("GhidraClient", () => {
     expect(value.slice(-4)).toBe("xxxx");
   });
 
+  it.each([
+    ["success", 1],
+    ["malformed", 0],
+  ] as const)(
+    "reports a %s start ready %i times",
+    async (mode, expectedCalls) => {
+      const launcher = new FixtureLauncher(mode);
+      const onReady = vi.fn(async (_signal: AbortSignal) => {});
+      const client = clientFor({
+        launch: async (session) => {
+          const launched = await launcher.launch(session);
+          return launched.ok ? ok({ ...launched.value, onReady }) : launched;
+        },
+      });
+      const started = await client.start();
+      expect(started.ok).toBe(expectedCalls === 1);
+      expect(onReady).toHaveBeenCalledTimes(expectedCalls);
+      for (const [signal] of onReady.mock.calls)
+        expect(signal).toBeInstanceOf(AbortSignal);
+    },
+  );
+
   it("completes the same authenticated handshake over loopback TCP", async () => {
     const launcher = new FixtureLauncher();
     const client = clientFor(launcher, {
@@ -1825,6 +1847,7 @@ describe("GhidraClient runtime removal failures", () => {
             error: { kind: "process" },
           });
         }
+        expect(client.cancellationResets).toBe(stage === "close" ? 0 : 1);
         await expect(access(runtimeRoot)).resolves.toBeUndefined();
         expect(client.operationHealthSnapshot()).toMatchObject({
           state: "unknown",
@@ -1834,6 +1857,7 @@ describe("GhidraClient runtime removal failures", () => {
       }
 
       await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+      expect(client.cancellationResets).toBe(stage === "close" ? 0 : 1);
       expect(client.operationHealthSnapshot()).toBeUndefined();
       await expect(access(runtimeRoot)).rejects.toMatchObject({
         code: "ENOENT",
@@ -2564,6 +2588,7 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
         expect(result.error.kind).toBe("cancelled");
         expect(result.error.cancellation?.reason).toBe(reason);
       }
+      expect(client.cancellationResets).toBe(0);
       expect(launcher.requests).not.toContain("procedure_info");
     } finally {
       activeController.abort(reason);
@@ -3033,6 +3058,7 @@ describe("GhidraClient active request interruption", () => {
       );
       expect(launcher.processes).toHaveLength(1);
       expect(exited(launcher.processes[0])).toBe(false);
+      expect(client.cancellationResets).toBe(0);
       expect(client.isReady()).toBe(true);
       await expect(client.close()).resolves.toEqual({ ok: true, value: null });
       expect(await waitForExit(launcher.processes[0])).toBe(true);
@@ -3057,6 +3083,7 @@ describe("GhidraClient active request interruption", () => {
       ok: false,
       error: { kind: "cancelled" },
     });
+    expect(client.cancellationResets).toBe(1);
     expect(launcher.requests).not.toContain("cancel");
     expect(await waitForExit(launcher.processes[0])).toBe(true);
     expect(client.isReady()).toBe(false);
