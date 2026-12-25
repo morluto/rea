@@ -1,21 +1,18 @@
 import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { loadDefaultCatalogIdentity } from "../dist/contracts/catalog/defaultCatalogIdentity.js";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { resolveMcpStartupBudgets } from "../dist/config/mcpStartupBudgets.js";
 import * as prompts from "./verify-package-prompts.mjs";
 import { verifyPackageArtifactAndElectron } from "./verify-package-artifact.mjs";
-import { verifyPackageCapabilities } from "./verify-package-capabilities.mjs";
 import { verifyPackageDiscovery } from "./verify-package-discovery.mjs";
 import { verifyPackageEnvironment } from "./verify-package-environment.mjs";
 import { verifyPackageEvidence } from "./verify-package-evidence.mjs";
 import { verifyPackageInstall } from "./verify-package-install.mjs";
 import { verifyPackageUpdate } from "./verify-package-update.mjs";
-import { verifyPackageMcp } from "./verify-package-mcp.mjs";
 import { verifyPackagePack } from "./verify-package-pack.mjs";
 import { verifyPackagePlatform } from "./verify-package-platform.mjs";
-import { verifyPackageSetup } from "./verify-package-setup.mjs";
 import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
@@ -95,6 +92,7 @@ await withVerifierCleanup(async () => {
         throw cause;
     });
   }
+  const catalog = await loadDefaultCatalogIdentity();
   let archive;
   await runSettledConcurrent(
     [
@@ -105,7 +103,13 @@ await withVerifierCleanup(async () => {
       },
       async () => {
         archive = await runStage("package archive", () =>
-          verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
+          verifyPackagePack({
+            commands,
+            root,
+            workspace,
+            catalog,
+            extractPlugin: true,
+          }),
         );
       },
     ],
@@ -145,6 +149,11 @@ await withVerifierCleanup(async () => {
       environment: environmentData.environment,
     }),
   );
+  const { TOOL_CONTRACTS } = await import("../dist/contracts/toolContracts.js");
+  if (catalog.counts.mcp_tools !== TOOL_CONTRACTS.length)
+    throw new Error(
+      "packaged skill metadata did not match the catalog shipped in the package: recorded and live tool counts differ",
+    );
   mcpStartup = await runStage("MCP startup", () =>
     measureMcpStartup({
       command: cli,
@@ -181,6 +190,8 @@ await withVerifierCleanup(async () => {
         environment: cliEnvironment,
       }),
   );
+  const { verifyPackageCapabilities } =
+    await import("./verify-package-capabilities.mjs");
   const installed = { commands, cli, workspace, environment: cliEnvironment };
   let artifactArchive;
   await runSettledConcurrent(
@@ -209,6 +220,7 @@ await withVerifierCleanup(async () => {
     2,
     (check) => check(),
   );
+  const { verifyPackageSetup } = await import("./verify-package-setup.mjs");
   await runStage("setup and uninstall CLI", () =>
     verifyPackageSetup({
       commands,
@@ -227,6 +239,7 @@ await withVerifierCleanup(async () => {
       root,
     }),
   );
+  const { verifyPackageMcp } = await import("./verify-package-mcp.mjs");
   await runStage("extracted plugin MCP tools and evidence", () =>
     verifyPackageMcp({
       commands,
