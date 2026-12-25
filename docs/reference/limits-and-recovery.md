@@ -769,6 +769,12 @@ them. Inline loader arrays retain at most 256 imported libraries, 1024 imported
 symbols, and 1024 exported symbols, recording omitted counts in metadata and
 limitations. See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md).
 
+On Windows, REA refuses a Ghidra command longer than 7000 characters before it
+starts Ghidra ("The Windows Ghidra command length allowance"). `cmd.exe` accepts
+8191 characters per line, and Ghidra's batch files make the command longer. This
+release has no runtime override. A shorter `TEMP` and `TMP` directory shortens
+the command; moving the target or the Ghidra project does not.
+
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
 table is read.

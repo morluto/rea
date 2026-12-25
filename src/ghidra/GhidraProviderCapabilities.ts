@@ -14,15 +14,6 @@ import {
   type GhidraCancelGrace,
 } from "../config/ghidraCancelGrace.js";
 import { ghidraLoadImageVerificationNote } from "./GhidraVerifiedLoadImageFormats.js";
-import {
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-} from "./GhidraAdmission.js";
-
-export {
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-};
 
 export const WINDOWS_P0_NATIVE_PE_ARCHITECTURES: readonly string[] =
   Object.freeze(["x86", "x86_64", "arm", "arm64"]);
@@ -334,23 +325,25 @@ export const refusedConfigurationCapabilities = (refusal: {
 
 export const existingProjectCapabilities = (
   platform: NodeJS.Platform,
-): readonly CapabilityDescriptor[] =>
-  CAPABILITIES.map((capability): CapabilityDescriptor => {
-    const limitations = limitationsFor(
+  windowsReadiness?: WindowsNativeReadiness,
+): readonly CapabilityDescriptor[] => {
+  const windows =
+    platform === "win32" ? windowsP0Capabilities(windowsReadiness) : undefined;
+  return CAPABILITIES.map((capability): CapabilityDescriptor => {
+    const sessionLimitations = limitationsFor(
       capability.operation === "binary_overview"
         ? "read_binary_inventory_summary"
         : capability.operation,
       "existing-project",
     );
-    if (platform === "win32")
-      return {
-        ...capability,
-        limitations,
-        available: false,
-        reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-        availabilityCode: "unsupported_host",
-        remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
-      };
+    const limitations =
+      windows === undefined
+        ? sessionLimitations
+        : [...sessionLimitations, ...windowsP0Limitations];
+    const hosted = windows?.find(
+      ({ operation }) => operation === capability.operation,
+    );
+    if (hosted?.available === false) return { ...hosted, limitations };
     if (capability.effects.mutatesArtifact)
       return {
         ...capability,
@@ -365,6 +358,7 @@ export const existingProjectCapabilities = (
       };
     return { ...capability, limitations };
   });
+};
 export const windowsP0Capabilities = (
   readiness: WindowsNativeReadiness = inspectWindowsNativeReadiness("win32"),
 ): readonly CapabilityDescriptor[] => {

@@ -21,11 +21,16 @@ import {
 import { z } from "zod";
 import {
   type ArtifactResourceScope,
+  artifactFilePrimaryFacts,
   assertArtifactReadActive,
+  mapArtifactFileFailure,
   withArtifactRegularFile,
 } from "../resources/index.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import { AnalysisArtifactChangedError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisArtifactChangedError,
+  AnalysisCapabilityUnavailableError,
+} from "../domain/analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { GhidraProjectSelection } from "../config/ghidraExistingProject.js";
@@ -97,9 +102,37 @@ const validateProject = async (root: string, name: string): Promise<void> => {
     );
 };
 
+const projectVisitFailure = (
+  cause: unknown,
+  operation: string,
+  path: string,
+): unknown => {
+  const primary = artifactFilePrimaryFacts(cause).cause;
+  if (!(
+    primary instanceof Error &&
+    "code" in primary &&
+    primary.code === "EBUSY" &&
+    ("path" in primary
+      ? primary.path === path
+      : "syscall" in primary && primary.syscall === "read")
+  ))
+    return cause;
+  const message = `Ghidra project file is locked by another program, probably Ghidra (EBUSY): ${path}. Close the program that has the project open, then retry.`;
+  return mapArtifactFileFailure(cause, (failure) =>
+    Object.is(failure, primary)
+      ? new AnalysisCapabilityUnavailableError("ghidra", operation, message, {
+          cause: primary,
+          retry: "same_call",
+          userMessage: message,
+        })
+      : failure,
+  );
+};
+
 const visitProject = async (
   root: string,
   name: string,
+  operation: string,
   visit: (path: string, directory: boolean) => Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> => {
@@ -110,7 +143,11 @@ const visitProject = async (
       throw selectionFailure(
         `Existing Ghidra project contains a symbolic link or non-regular entry: ${join(root, path)}`,
       );
-    await visit(path, metadata.isDirectory());
+    try {
+      await visit(path, metadata.isDirectory());
+    } catch (cause: unknown) {
+      throw projectVisitFailure(cause, operation, join(root, path));
+    }
     if (metadata.isDirectory())
       for (const child of (await readdir(join(root, path))).sort(
         compareUnicodeCodePoints,
@@ -133,6 +170,7 @@ export const fingerprintGhidraProject = async (
   await visitProject(
     root,
     name,
+    "resolve_analysis_profile",
     async (path, directory) => {
       hash.update(
         JSON.stringify([
@@ -267,6 +305,7 @@ export const copyExistingGhidraProject = async (
     await visitProject(
       source,
       projectName,
+      "open_binary",
       async (path, directory) => {
         hash.update(
           JSON.stringify([

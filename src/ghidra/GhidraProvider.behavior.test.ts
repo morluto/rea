@@ -13,7 +13,6 @@ import { bridgeRequestOversizeError } from "../config/bridgeMaxRequestBytes.js";
 import { z } from "zod";
 import { GHIDRA_LITERAL_CANDIDATES_LIMITATION } from "./GhidraLiteralSearch.js";
 import {
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   existingProjectCapabilities,
   ghidraEmptyIncomingReferencesLimitation,
   ghidraEmptyDossierIncomingLimitation,
@@ -6265,6 +6264,19 @@ describe("Ghidra missing project program", () => {
     );
   });
 
+  it.each(["The command line is too long.", "The input line is too long."])(
+    "reports cmd.exe's length refusal with the way out: %s",
+    async (line) => {
+      const projected = await startFailure("", {}, `${line}\r\n`);
+      expect(projected.message).toContain(
+        `The Ghidra command is too long for Windows: cmd.exe reported "${line}"`,
+      );
+      expect(projected.remediation.action).toMatch(
+        /^Set TEMP and TMP to a short.*install Ghidra, its JDK or REA in a shorter folder/u,
+      );
+    },
+  );
+
   it("keeps the java_home.save denial when later output exceeds the excerpt", async () => {
     const path = "C:\\temp\\java_home.save";
     const projected = await startFailure(
@@ -8581,39 +8593,93 @@ it("session-observation failure clears only its resolved cleanup dependency afte
   await ghidra.closeOwnedResources();
 });
 
-it("reports every Windows existing-project capability unavailable before open", async () => {
+it("keeps the Windows target limits for an existing project", async () => {
   const ghidra = provider(installationHost("win32"), undefined, {
     REA_GHIDRA_PROJECT_PATH: join(process.cwd(), "selected.gpr"),
   });
   try {
-    const capabilities = ghidra.capabilities();
-    expect(capabilities.length).toBeGreaterThan(0);
-    expect(
-      capabilities.every(
-        (capability) =>
-          !capability.available &&
-          capability.availabilityCode === "unsupported_host",
-      ),
-    ).toBe(true);
-    const readiness = await ghidra.inspectReadinessSnapshot();
-    expect(readiness.availability).toMatchObject({
-      status: "unavailable",
-      code: "unsupported_host",
-      reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-    });
-    expect(readiness.capabilities.map(({ operation }) => operation)).toEqual(
-      capabilities.map(({ operation }) => operation),
+    const resolved = await ghidra.resolveAnalysisProfile(
+      executableTarget("elf", "x86_64"),
     );
-    expect(
-      readiness.capabilities.every(
-        (capability) =>
-          !capability.available &&
-          capability.availabilityCode === "unsupported_host",
-      ),
-    ).toBe(true);
+    expect(resolved).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ConfigurationError",
+        settings: [{ setting: "REA_GHIDRA_PROJECT_PATH" }],
+      },
+    });
   } finally {
     await ghidra.closeOwnedResources();
   }
+});
+
+it("reports a Windows existing project of another executable as an invalid project setting", async () => {
+  const native = vi
+    .spyOn(nativeLoader, "systemWindowsNativeAuthority")
+    .mockReturnValue({
+      available: true,
+      authority: {
+        inspection: {
+          abiVersion: 1,
+          nodeApiVersion: 8,
+          architecture: "x64",
+          filesystem: {
+            requestedPath: "C:\\probe",
+            finalPath: "C:\\probe",
+            filesystem: "NTFS",
+            volumeSerial: "0".repeat(16),
+            fileId: "0".repeat(32),
+            size: 0,
+            directory: true,
+          },
+          privateDacl: true,
+          privateBridgeDescriptorAccess: true,
+          atomicJobAssignment: true,
+          killOnOwnerClose: true,
+        },
+        call: () => {
+          throw new Error("Unexpected native call");
+        },
+      },
+    });
+  onTestFinished(() => native.mockRestore());
+  const root = await createTestTempDirectory("rea-wrong-executable-project-");
+  await mkdir(join(root, "selected.rep"));
+  await writeFile(join(root, "selected.gpr"), "marker");
+  const code = "import_identity_mismatch";
+  const failure = GhidraSessionError.create(
+    "admission",
+    "Identity admission failed",
+    {},
+    { cause: new GhidraAdmissionError(code), remoteCode: code },
+  );
+  const ghidra = provider(
+    installationHost("win32"),
+    () => ({
+      start: async () => err(failure),
+      callTool: async () => err(failure),
+      close: async () => ok(null),
+    }),
+    { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+  );
+  onTestFinished(async () => {
+    await ghidra.closeOwnedResources();
+  });
+  const target = executableTarget("pe", "x86_64");
+  const profile = await ghidra.resolveAnalysisProfile(target);
+  if (!profile.ok || profile.value.profile === null)
+    throw new Error("Expected profile");
+  expect(
+    await ghidra
+      .createClient(target, profile.value.profile)
+      .execute("list_documents", {}),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "ConfigurationError",
+      settings: [{ setting: "REA_GHIDRA_PROJECT_PATH" }],
+    },
+  });
 });
 
 it("reports an unsupported existing-project target as an invalid REA_GHIDRA_PROJECT_PATH setting", async () => {
@@ -8853,19 +8919,16 @@ describe("Windows Ghidra readiness repair", () => {
     });
   });
 
-  it("gives every operation of a Windows existing-project session the same repair", () => {
-    const capabilities = existingProjectCapabilities("win32");
+  it("admits reads and refuses edits in a Windows existing-project session", () => {
+    const capabilities = existingProjectCapabilities("win32", {
+      available: true,
+    });
     expect(capabilities.length).toBeGreaterThan(0);
-    for (const capability of capabilities)
-      expect(capability).toMatchObject({
-        available: false,
-        reason: expect.stringMatching(
-          /existing Ghidra project.*cannot be opened.*Windows/iu,
-        ),
-        remediation: expect.stringMatching(
-          /unset REA_GHIDRA_PROJECT_PATH.*ephemeral project.*Linux or macOS.*restart REA/iu,
-        ),
-      });
+    for (const capability of capabilities) {
+      expect(capability.available).toBe(!capability.effects.mutatesArtifact);
+      if (!capability.available)
+        expect(capability.reason).toMatch(/does not admit database mutation/u);
+    }
   });
 });
 

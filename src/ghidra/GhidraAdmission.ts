@@ -8,17 +8,7 @@ import type {
   UnavailableGhidraInstallation,
 } from "./GhidraInstallation.js";
 
-export const EXISTING_PROJECT_WINDOWS_UNAVAILABLE =
-  "An existing Ghidra project cannot be opened on the Windows launch path.";
-
-export const EXISTING_PROJECT_WINDOWS_REMEDIATION =
-  "Unset REA_GHIDRA_PROJECT_PATH in the environment that starts REA to import targets into an ephemeral project, or open the existing project on a supported Linux or macOS host; restart REA after changing the environment.";
-
 export type GhidraAdmissionRefusal =
-  | {
-      readonly kind: "existing_project_unsupported_host";
-      readonly installation: GhidraInstallationInspection;
-    }
   | {
       readonly kind: "installation_rejected";
       readonly installation: UnavailableGhidraInstallation;
@@ -44,20 +34,11 @@ export type GhidraAdmission = {
 
 export const admitGhidraInstallation = (
   installation: GhidraInstallationInspection,
-  selection: {
-    readonly existingProject: boolean;
-  },
 ): GhidraAdmission => {
   const windowsNative =
     installation.platform === "win32"
       ? inspectWindowsNativeReadiness(installation.platform)
       : undefined;
-  if (selection.existingProject && installation.platform === "win32")
-    return {
-      windowsNative,
-      admitted: false,
-      refusal: { kind: "existing_project_unsupported_host", installation },
-    };
   if (installation.status !== "available")
     return {
       windowsNative,

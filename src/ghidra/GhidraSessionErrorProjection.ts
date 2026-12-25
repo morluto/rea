@@ -64,7 +64,10 @@ import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { GhidraLaunchError } from "./GhidraLauncher.js";
+import {
+  GhidraLaunchError,
+  windowsGhidraCommandTooLong,
+} from "./GhidraLauncher.js";
 import {
   GHIDRA_MAX_HEAP_SETTINGS,
   type GhidraConfiguredMaxHeap,
@@ -728,6 +731,15 @@ const projectPrimarySessionError = (
   );
   if (rejected?.kind === "setting_rejected")
     return rejectedPreScriptSetting(rejected, context);
+  const tooLong = output?.launcherFailures.find(
+    (observed) => observed.kind === "command_too_long",
+  );
+  if (tooLong !== undefined)
+    return windowsGhidraCommandTooLong(
+      operation,
+      `cmd.exe reported "${tooLong.line.trim()}"`,
+      context,
+    );
   const javaHomeSave = output?.launcherFailures.find(
     (observed) => observed.kind === "java_home_save_denied",
   );
@@ -811,6 +823,10 @@ const launcherFailuresSchema = z.object({
         kind: z.literal("missing_program"),
         ...launcherFailureEvidence,
         requested: z.string(),
+      }),
+      z.object({
+        kind: z.literal("command_too_long"),
+        ...launcherFailureEvidence,
       }),
       z.object({
         kind: z.literal("project_not_owned"),
@@ -1375,7 +1391,7 @@ export const ghidraStartupTimeoutGuidance = (
       ? `Large projects can need longer: ${raise}. Existing-project mode does not run auto-analysis, so analyzer settings do not shorten this startup. ${memory} ${retry}${client}`
       : source === "owned-checkpoint"
         ? `Checkpoint startup can need longer: ${raise}. Restoring a saved Program skips auto-analysis; initial analysis and its first checkpoint must complete once. ${memory} ${retry} Keep REA_GHIDRA_CHECKPOINT_DIR to recover the last successful save. Analyzer overrides require explicitly disabling checkpoint mode.${client}`
-        : `Large binaries can need longer: ${raise}; REA_GHIDRA_DISABLED_ANALYZERS can skip selected expensive analyzers with reduced coverage. ${memory} ${retry} ${reopen} repeats import from scratch; --snapshot reuses cached query results, not the analyzed Ghidra Program. For repeated work on supported native ELF, PE or Mach-O binaries on Linux/macOS, opt into REA_GHIDRA_CHECKPOINT_DIR to save completed analysis automatically, or select an analyzed project with REA_GHIDRA_PROJECT_PATH. Checkpoint mode excludes analysis overrides; use a project already analyzed with the desired settings for customized analysis. Changing startup mode requires a new REA invocation or an MCP server restart. Initial analysis must still complete once.${client}`;
+        : `Large binaries can need longer: ${raise}; REA_GHIDRA_DISABLED_ANALYZERS can skip selected expensive analyzers with reduced coverage. ${memory} ${retry} ${reopen} repeats import from scratch; --snapshot reuses cached query results, not the analyzed Ghidra Program. For repeated work on supported native ELF, PE or Mach-O binaries on Linux/macOS, or native PE on Windows, select an analyzed project with REA_GHIDRA_PROJECT_PATH; on Linux/macOS, REA_GHIDRA_CHECKPOINT_DIR can instead save completed analysis automatically. Checkpoint mode excludes analysis overrides; use a project already analyzed with the desired settings for customized analysis. Changing startup mode requires a new REA invocation or an MCP server restart. Initial analysis must still complete once.${client}`;
   };
   return {
     limit: analysisSettingLimit(

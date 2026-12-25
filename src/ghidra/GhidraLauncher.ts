@@ -43,13 +43,19 @@ import {
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import {
   AnalysisCancelledError,
+  AnalysisCapabilityUnavailableError,
   isAborted,
   cancelledBy,
   carriedReason,
+  fixedCeilingConstraint,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisCapturedOutput,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import {
   execFileOutputFailure,
   execFileFailureCapturedOutput,
@@ -782,6 +788,31 @@ export interface GhidraHeadlessCommand {
   readonly arguments: readonly string[];
 }
 
+const WINDOWS_CMD_LINE_LIMIT = 8_191;
+const MEASURED_GHIDRA_LAUNCH_EXPANSION = 750;
+const LONGER_JAVA_AND_GHIDRA_PATHS_MARGIN = 441;
+const WINDOWS_GHIDRA_COMMAND_LIMIT =
+  WINDOWS_CMD_LINE_LIMIT -
+  MEASURED_GHIDRA_LAUNCH_EXPANSION -
+  LONGER_JAVA_AND_GHIDRA_PATHS_MARGIN;
+
+const shorterWindowsCommand = (folders: string): string =>
+  `Set TEMP and TMP to a short directory in the environment that starts REA. If that is not enough, install ${folders} in a shorter folder, or use a shorter Ghidra project or program name. Moving the target or the project to another folder does not shorten the command. Then restart REA and retry.`;
+
+export const windowsGhidraCommandTooLong = (
+  operation: string,
+  observed: string,
+  options?: AnalysisErrorOptions,
+): AnalysisCapabilityUnavailableError => {
+  const message = `The Ghidra command is too long for Windows: ${observed}.`;
+  return new AnalysisCapabilityUnavailableError("ghidra", operation, message, {
+    ...options,
+    retry: "change_first",
+    userMessage: message,
+    remediationAction: shorterWindowsCommand("Ghidra, its JDK or REA"),
+  });
+};
+
 export const ghidraHeadlessCommand = (options: {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
@@ -802,9 +833,21 @@ export const ghidraHeadlessCommand = (options: {
       ...(options.comSpec === undefined ? {} : { comSpec: options.comSpec }),
     }),
   );
-  if ((command.arguments.at(-1)?.length ?? 0) > 30_000)
-    throw new GhidraLaunchError(
-      "Windows Ghidra command exceeds the P0 length limit",
+  const length = command.arguments.at(-1)?.length ?? 0;
+  if (length > WINDOWS_GHIDRA_COMMAND_LIMIT)
+    throw fixedCeilingConstraint(
+      "open_binary",
+      "transport",
+      `The Ghidra command is too long for Windows: it has ${length} characters and the limit is ${WINDOWS_GHIDRA_COMMAND_LIMIT}.`,
+      fixedAllowanceOptions(
+        "The Windows Ghidra command length allowance",
+        "count",
+        {
+          limit: WINDOWS_GHIDRA_COMMAND_LIMIT,
+          unit: "characters",
+          narrowing: shorterWindowsCommand("Ghidra or REA"),
+        },
+      ).fixedAllowance,
     );
   return command;
 };
@@ -899,8 +942,6 @@ const validateExistingProjectOptions = (
   const rawBinary = options.rawBinary;
   const override = options.languageOverride;
   if (existing !== undefined) {
-    if ((options.platform ?? HOST_PLATFORM.platform) === "win32")
-      throw new GhidraAdmissionError("existing_project_windows");
     if (existing.programName.trim() === "")
       throw new GhidraAdmissionError("existing_project_program_name");
     if (options.psp === true)

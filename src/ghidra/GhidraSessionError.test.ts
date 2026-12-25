@@ -6,6 +6,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
+import { analysisErrorRefusal } from "../domain/analysisErrorRefusal.js";
 import { projectSessionError } from "./GhidraSessionErrorProjection.js";
 import { completeGhidraStartupHandshake } from "./GhidraClientStartup.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
@@ -26,7 +27,7 @@ import {
   isGhidraCancelledFailure,
   isGhidraTimeoutFailure,
 } from "./GhidraSessionError.js";
-import { GhidraLaunchError } from "./GhidraLauncher.js";
+import { GhidraLaunchError, ghidraHeadlessCommand } from "./GhidraLauncher.js";
 import { createGhidraDiagnostics } from "./GhidraDiagnostics.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
@@ -197,6 +198,37 @@ it("keeps a nested launcher errno in diagnostics", () => {
       name: "GhidraLaunchError",
       cause: { code: "ENOENT" },
     },
+  });
+});
+
+it("reports the launch length refusal under the requested operation", () => {
+  let refusal: unknown;
+  try {
+    ghidraHeadlessCommand({
+      environment: {},
+      platform: "win32",
+      analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
+      arguments: ["p".repeat(7_001)],
+      comSpec: "C:\\Windows\\System32\\cmd.exe",
+    });
+  } catch (cause: unknown) {
+    refusal = cause;
+  }
+  const failure = GhidraSessionError.create(
+    "start",
+    "Ghidra headless launch failed",
+    {},
+    {
+      cause: new GhidraLaunchError("Ghidra headless launch failed", {
+        cause: refusal,
+      }),
+    },
+  );
+  const projected = projectSessionError("list_documents", failure, projection);
+  expect(analysisErrorRefusal(projected)).toMatchObject({
+    kind: "fixed_ceiling",
+    operation: "list_documents",
+    ceiling: { limit: 7_000, unit: "characters" },
   });
 });
 

@@ -616,7 +616,7 @@ it.each([
   { name: "selects", environment: { REA_GHIDRA_PROJECT_PATH: "C:\\p\\a.gpr" } },
   { name: "omits", environment: {} },
 ] as const)(
-  "reads REA_GHIDRA_PROJECT_PATH from the registration when it $name a project on Windows",
+  "adds no project refusal when the Windows registration $name a project",
   async ({ environment }) => {
     const authority = vi
       .spyOn(nativeLoader, "systemWindowsNativeAuthority")
@@ -632,9 +632,7 @@ it.each([
     const check = projected.checks.find(
       ({ name }) => name === "existing_project",
     );
-    if ("REA_GHIDRA_PROJECT_PATH" in environment)
-      expect(check).toMatchObject({ ok: false, code: "unsupported_host" });
-    else expect(check).toBeUndefined();
+    expect(check).toBeUndefined();
   },
 );
 
@@ -703,8 +701,6 @@ it.each([
     const overrides = java ? {} : { probeJava: () => missingJavaProbe };
     const doctor = projectGhidraDoctorInspection(
       await inspection({ installDir: INSTALL, platform }, overrides),
-      undefined,
-      { existingProject: project },
     );
     const config = parseConfig({
       GHIDRA_INSTALL_DIR: INSTALL,
@@ -724,11 +720,7 @@ it.each([
     try {
       const availability = await provider.inspectAvailability();
       expect(doctor.available).toBe(availability.status === "available");
-      expect(doctor.available).toBe(
-        !(project && platform === "win32") &&
-          java &&
-          native?.available !== false,
-      );
+      expect(doctor.available).toBe(java && native?.available !== false);
       if (availability.status === "unavailable")
         expect(doctor.checks).toContainEqual(
           expect.objectContaining({
@@ -759,18 +751,13 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
           }),
       },
     );
-    const projected = projectGhidraDoctorInspection(
-      failedJava,
-      undefined,
-      { existingProject: false },
-      [
-        {
-          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
-          version: "27.0.1",
-          major: 27,
-        },
-      ],
-    );
+    const projected = projectGhidraDoctorInspection(failedJava, undefined, [
+      {
+        home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+        version: "27.0.1",
+        major: 27,
+      },
+    ]);
     const javaCheck = projected.checks.find((check) => check.name === "java");
     expect(javaCheck?.ok).toBe(false);
     expect(javaCheck?.remediation).toBe(

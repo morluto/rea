@@ -422,6 +422,12 @@
       "reason": "Bounds Ghidra's own .ldefs processor language XML descriptors in the bring-your-own installation; no analysis input passes through them."
     }
   },
+  "src/ghidra/GhidraLauncher.ts": {
+    "\"The Windows Ghidra command length allowance\"": {
+      "class": "protocol",
+      "reason": "cmd.exe accepts 8191 characters per line, and Ghidra's own batch files expand REA's command before they start Java; 7000 leaves room for that measured expansion and for longer Java and Ghidra paths."
+    }
+  },
   "src/ghidra/GhidraSessionErrorProjection.ts": {
     "\"The Ghidra C type depth allowance\"": {
       "class": "representation",
