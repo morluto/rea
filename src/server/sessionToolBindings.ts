@@ -15,7 +15,7 @@ import { compareManagedMembersExecution } from "../application/managed/ManagedMe
 import { verifyManagedNativeBoundariesExecution } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionExecution } from "../application/managed/ManagedReconstructionService.js";
 import { compareFunctionEvidence } from "../application/investigation/FunctionComparisonEvidence.js";
-import { compareProcessEvidence } from "../application/process/ProcessComparisonService.js";
+import { acquireProcessComparisonEvidence } from "../application/process/ProcessComparisonService.js";
 import {
   buildCallPathEvidence,
   correlateStaticAndRuntimeEvidence,
@@ -192,8 +192,9 @@ export const bindSessionDerivedTools = ({
   compare_process_captures: {
     admission: "sdk",
     session,
-    derive: (input, evidenceForAnalysis, signal) =>
-      compareProcessEvidence(input, evidenceForAnalysis, { signal }),
+    resources,
+    acquire: (input, { evidenceForAnalysis, signal }) =>
+      acquireProcessComparisonEvidence(input, evidenceForAnalysis, signal),
   },
   find_changed_behavior: {
     admission: "application",
