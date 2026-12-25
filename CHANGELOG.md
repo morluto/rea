@@ -157,6 +157,8 @@
 
 - Report nonzero bytes after Amiga Hunk name terminators as unknown coverage, with the byte count and first offset, instead of complete. [#24047](https://github.com/morluto/rea/issues/24047).
 
+- Report nonzero bytes in GGUF alignment padding, with their count and first offset, when `inspect-model-artifact --hash full` reads the whole file. [#24048](https://github.com/morluto/rea/pull/24048). Thanks @Plastic-time.
+
 - List the files in Godot 4.6 and later patch packs that store deltas instead of refusing the whole pack, and say which members are deltas. [#23666](https://github.com/morluto/rea/pull/23666). Thanks @Plastic-time.
 
 - Report unknown inventory coverage when a Nintendo Switch NSO has nonzero data in its reserved header ranges. [#24072](https://github.com/morluto/rea/issues/24072). Thanks @Iyanuoluwa007.
