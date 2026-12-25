@@ -103,6 +103,8 @@
 
 - Keep Electron windows, IPC handlers and preloads when `--source-path` / `source_paths` selects a `.js` file without its `package.json`. REA now reads the nearest one for the module type. [#7253](https://github.com/morluto/rea/issues/7253).
 
+- Locate truncated Node SEA ELF descriptors and measure the shortfall inside the declared note table, excluding following file bytes.
+
 - Locate a cut Node SEA fuse sentinel by file offset and report its byte shortfall even when it spans scan windows.
 
 - Report nonzero KTX mip padding as unknown coverage, with the byte count and first offset, instead of complete. [#24045](https://github.com/morluto/rea/issues/24045).
