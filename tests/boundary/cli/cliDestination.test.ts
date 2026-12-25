@@ -30,3 +30,23 @@ it.each([true, false])(
 it("writes to the process stream when nothing captures output", () => {
   expect(cliResultDestination(undefined)).toBe(process.stdout);
 });
+
+it("reports an unprintable capture failure through the stream", async () => {
+  const failure = Object.create(null) as object;
+  const destination = cliResultDestination(() => {
+    throw failure;
+  });
+  const error = new Promise<Error>((resolve) =>
+    destination.once("error", resolve),
+  );
+  const result = new Promise<Error | null | undefined>((resolve) => {
+    destination.write("document", resolve);
+  });
+  const reported = await result;
+  expect(reported).toMatchObject({
+    cause: failure,
+    message: "Unable to describe the error",
+  });
+  expect(await error).toBe(reported);
+  expect(destination.destroyed).toBe(true);
+});

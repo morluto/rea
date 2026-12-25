@@ -1,5 +1,6 @@
 import { Writable } from "node:stream";
 
+import { errorMessage } from "../kernel/errorMessage.js";
 import type { CliServeOptions } from "./types.js";
 
 export const cliResultDestination = (
@@ -12,7 +13,11 @@ export const cliResultDestination = (
         stdout(chunk.toString("utf8"));
         done();
       } catch (cause) {
-        done(cause instanceof Error ? cause : new Error(String(cause)));
+        done(
+          cause instanceof Error
+            ? cause
+            : new Error(errorMessage(cause), { cause }),
+        );
       }
     },
   });
