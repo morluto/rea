@@ -963,6 +963,40 @@ rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id
 
 The payload is now at `./inner/binary-data/7.bin`.
 
+## Preview a trusted movie with Ruffle
+
+**This runs the movie's ActionScript.** Only use a local movie you trust and
+have permission to run. For an unfamiliar file, stay with the inspection
+and extraction steps above. The preview is a separate script in the REA
+checkout. Neither the installed CLI nor MCP starts it.
+
+Use a trusted local Chromium executable and an unpacked copy of
+[@ruffle-rs/ruffle 0.8.0](https://www.npmjs.com/package/@ruffle-rs/ruffle/v/0.8.0).
+Point `--ruffle` at the directory containing `ruffle.js` and both WASM files.
+The script verifies all three files before launching the browser.
+After installing the checkout's dependencies, run
+
+```sh
+npm run build:cached
+node scripts/preview-swf.mjs --trusted-movie ./sample.swf \
+  --ruffle ./package --chromium /usr/bin/chromium --output ./preview
+```
+
+Choose a new output directory. `frame.png` is a 640 × 400 screenshot taken
+after about half a second of playback. `trace.json` records input, normalized
+movie and frame hashes, runtime versions and the movie's own trace messages.
+`truncated` means the trace exceeded 128 messages or 8 KiB of UTF-8 text.
+Treat these messages as movie output. Keep both files private if they
+contain sensitive material.
+
+The script accepts one file up to 8 MiB and a normalized movie up to
+16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
+browser and supplies the movie from memory. The page runs offline, with
+host scripting, network access and downloads disabled. The preview has a
+20-second timeout and closes the browser on exit. Ruffle may render
+differently from Flash Player. Movies that need external assets or user
+input may show a blank or incomplete frame.
+
 ## Limits
 
 Pass `artifact_limits.swf` to adjust reader admission for the next call
