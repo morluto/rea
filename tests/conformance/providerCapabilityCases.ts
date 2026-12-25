@@ -49,6 +49,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
   dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
+  delphiMap: { cases: ["tests/acceptance/delphiMapCliMcp.test.ts"] },
   nativeToolchain: {
     cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },

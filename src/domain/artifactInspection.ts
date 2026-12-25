@@ -750,6 +750,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "nettrace",
     "windows-minidump",
     "python-pyc",
+    "delphi-map",
   ];
 
 const directoryProbes = (
@@ -913,6 +914,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_python_pyc",
     rationale:
       "Decode the pyc header and marshalled code objects without importing or running them.",
+  },
+  "delphi-map": {
+    operation: "inspect_delphi_map",
+    rationale:
+      "Look up public symbols and recorded source lines by MAP segment and offset.",
   },
   devicetree: {
     operation: "inspect_devicetree",

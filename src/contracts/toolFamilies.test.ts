@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   MCP_TOOL_PACKS,
-  toolPackForFamily,
+  toolPackForFamilies,
   toolPackFamilies,
 } from "./mcpToolPacks.js";
 import { TOOL_FAMILY_DEFINITIONS, toolFamilyId } from "./toolFamilies.js";
@@ -53,7 +53,7 @@ describe("tool families", () => {
     for (const family of TOOL_FAMILY_IDS) {
       for (const selected of TOOL_FAMILY_IDS) {
         if (selected === family) continue;
-        const pack = toolPackForFamily(family, new Set([selected]));
+        const pack = toolPackForFamilies([family], new Set([selected]));
         expect(toolPackFamilies(pack).split(",")).toEqual(
           expect.arrayContaining([selected, family]),
         );
@@ -62,12 +62,13 @@ describe("tool families", () => {
   });
 
   it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
-    "recovers the $id pack when its session family was omitted",
+    "recovers the $id pack when one family or only the session was selected",
     ({ id, families }) => {
-      const selected = new Set(
-        families.filter((family) => family !== "session"),
-      );
-      expect(toolPackForFamily("session", selected)).toBe(id);
+      for (const family of families) {
+        const rest = families.filter((member) => member !== family);
+        expect(toolPackForFamilies(rest, new Set([family]))).toBe(id);
+        expect(toolPackForFamilies([family], new Set(rest))).toBe(id);
+      }
     },
   );
 

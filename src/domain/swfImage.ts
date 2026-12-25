@@ -8,10 +8,13 @@ import { hasPngSignature, readPngHeaderDimensions } from "./pngHeader.js";
 export interface SwfImage {
   readonly metadata: SwfImageMetadata;
   readonly bytes: Buffer;
-  readonly alpha?: {
-    readonly metadata: SwfImageAlphaMetadata;
-    readonly bytes: Buffer;
-  };
+  readonly alpha?: OpacityPlane;
+  readonly alphaPng?: OpacityPlane;
+}
+
+interface OpacityPlane {
+  readonly metadata: SwfImageAlphaMetadata;
+  readonly bytes: Buffer;
 }
 
 const endPng = Buffer.from("0000000049454e44ae426082", "hex");

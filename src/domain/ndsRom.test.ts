@@ -233,6 +233,24 @@ describe("DS ROM layout", () => {
     ]);
   });
 
+  it("leaves coverage unknown when the declared header extends past the file", () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(0x1_0000, 0x84);
+    resealNdsHeader(rom);
+    const layout = layoutOf(rom);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toContain(
+      `DS header_size 65536 extends past the ${String(rom.length)}-byte file; the header area beyond the file was not read.`,
+    );
+  });
+
+  it("accepts a declared header size equal to the file length", () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(rom.length, 0x84);
+    resealNdsHeader(rom);
+    expect(layoutOf(rom).complete).toBe(true);
+  });
+
   it("reports a payload appended past the declared cartridge capacity", () => {
     const base = ndsRomFixture();
     const capacity = 128 * 1024;

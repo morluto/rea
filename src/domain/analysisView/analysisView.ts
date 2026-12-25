@@ -1,6 +1,9 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactComparisonView } from "./artifactComparisonView.js";
-import { projectBundleComparisonView } from "./bundleComparisonView.js";
+import {
+  projectBundleComparisonView,
+  projectBundleComparisonViewSteps,
+} from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectNetTraceView } from "./netTraceView.js";
@@ -37,8 +40,10 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
-import { fileStringsSchema } from "../native/fileStrings.js";
-import { projectFileStringsView } from "./fileStringsView.js";
+import {
+  projectFileStringsView,
+  projectFileStringsViewSteps,
+} from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
@@ -75,6 +80,7 @@ import { projectNativeFunctionMatchingView } from "./nativeFunctionMatchingView.
 import { projectNativeInventoryView } from "./nativeInventoryView.js";
 import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
+import { projectNativeUiScenarioView } from "./nativeUiScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
 import { projectDesktopApplicationView } from "./desktopApplicationView.js";
 
@@ -164,11 +170,11 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 
-export function* prepareJavaScriptFactGroupsProjector(
+export function* prepareJavaScriptFactsProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "javascript-fact-groups" }
+    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   if (parent.operation !== "analyze_javascript_application") return undefined;
@@ -181,6 +187,27 @@ export function* prepareJavaScriptFactGroupsProjector(
     true,
   );
   return () => result;
+}
+
+export function* prepareReportArrayProjector(
+  parent: AnalysisViewParent,
+  view: Extract<
+    AnalysisViewRequest,
+    { readonly kind: "bundle-comparison" | "file-strings" }
+  >,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  switch (view.kind) {
+    case "bundle-comparison": {
+      if (parent.operation !== "compare_bundles") return undefined;
+      const result = yield* projectBundleComparisonViewSteps(parent, view);
+      return () => result;
+    }
+    case "file-strings": {
+      if (parent.operation !== "inspect_file_strings") return undefined;
+      const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+  }
 }
 
 const unsupportedParent = (
@@ -222,7 +249,7 @@ const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
-  inspect_file_strings: parsed(fileStringsSchema, projectFileStringsView),
+  inspect_file_strings: projectFileStringsView,
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,
@@ -287,6 +314,7 @@ const retainedViewProjectors: {
   inspect_android_method: projectAndroidSymbolSummary,
   inspect_android_jni_bindings: projectAndroidJniView,
   capture_browser_scenario: projectBrowserScenarioView,
+  capture_native_ui_scenario: projectNativeUiScenarioView,
   inspect_dart_aot: projectDartAotView,
   inspect_il2cpp_metadata: projectIl2cppMetadataView,
   inspect_apk_signature: projectApkSignatureView,

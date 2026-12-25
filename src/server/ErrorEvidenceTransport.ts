@@ -68,8 +68,10 @@ export const currentMcpRequestSignal = (): AbortSignal | undefined =>
 interface InFlightMcpRequest {
   readonly id: RequestId;
   toolRequest?: McpToolRequest;
-  tracksToolList: boolean;
-  toolListCursor?: string;
+  toolList?: {
+    readonly cursor: string | undefined;
+    readonly cancellation: AbortController;
+  };
   completion?: AbortController;
   replySettling: boolean;
 }
@@ -179,7 +181,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
     const owner: InFlightMcpRequest = {
       id: message.id,
-      tracksToolList: false,
       replySettling: false,
     };
     this.inFlight.set(message.id, owner);
@@ -240,10 +241,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       return;
     }
     if (message.method === "tools/list") {
-      owner.tracksToolList = true;
       const params = message.params;
-      if (isRecord(params) && typeof params.cursor === "string")
-        owner.toolListCursor = params.cursor;
+      owner.toolList = {
+        cursor:
+          isRecord(params) && typeof params.cursor === "string"
+            ? params.cursor
+            : undefined,
+        cancellation: new AbortController(),
+      };
       return;
     }
     if (message.method === "completion/complete")
@@ -271,16 +276,22 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       "request-cancelled",
       message.params?.["reason"],
     );
-    owner.toolRequest?.cancel(cancellation);
-    owner.completion?.abort(cancellation);
+    this.cancelRequest(owner, cancellation);
     if (!owner.replySettling) this.inFlight.delete(id);
   }
 
+  private cancelRequest(
+    owner: InFlightMcpRequest,
+    reason: CallerAbort | OwnerCancellation,
+  ): void {
+    owner.toolRequest?.cancel(reason);
+    owner.toolList?.cancellation.abort(reason);
+    owner.completion?.abort(reason);
+  }
+
   private cancelAll(reason: CallerAbort | OwnerCancellation): void {
-    for (const owner of this.inFlight.values()) {
-      owner.toolRequest?.cancel(reason);
-      owner.completion?.abort(reason);
-    }
+    for (const owner of this.inFlight.values())
+      this.cancelRequest(owner, reason);
     this.inFlight.clear();
   }
 
@@ -332,10 +343,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         : undefined;
     const tool = owner?.toolRequest?.tool;
     const request = this.toolRequestForReply(id, owner);
-    const toolList =
-      owner?.tracksToolList === true
-        ? { cursor: owner.toolListCursor }
-        : undefined;
+    const toolList = owner?.toolList;
     request?.beginPublication();
     try {
       const publish = async (): Promise<void> => {
@@ -351,6 +359,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               }
             : message;
         const recovered = await this.recoverProtocolError(reply, tool, request);
+        if (
+          (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
+        )
+          return;
         const advertised =
           toolList !== undefined && id !== undefined
             ? presentOutputSchemasForToolsList(

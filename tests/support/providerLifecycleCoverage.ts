@@ -1331,6 +1331,21 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-delphi-map": inProcess(
+    covered(
+      test(
+        "tests/acceptance/delphiMapCliMcp.test.ts",
+        "reconciles exact MAP publics through CLI and MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/debugMap/DelphiMapParser.test.ts",
+        "cooperates with cancellation while scanning MAP records",
+      ),
+      SHARED_INSPECTION_CANCEL_TEST,
+    ),
+  ),
   "rea-devicetree": inProcess(
     covered(
       test(
@@ -2137,7 +2152,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           REVERSE_EDGE_CASES,
-          "releases a retained provider owner after cleanup succeeds",
+          "retains an objdump command's unverified process owner until a later inspection stops it",
         ),
       ),
     },

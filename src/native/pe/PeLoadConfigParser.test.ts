@@ -577,3 +577,44 @@ it("reads the full callback allowance in bounded windows with the terminator", a
     (callbackCount + 1) * 8,
   );
 });
+
+it.each([32, 64] as const)(
+  "reports short PE%s header, TLS, callback and load configuration reads as integrity failures",
+  async (bits) => {
+    const bytes = peLoadConfigImage({ bits });
+    const artifact = {
+      path: input.path,
+      sha256: "a".repeat(64),
+      bytes: bytes.length,
+    };
+    const source = bufferByteSource(bytes, 64);
+    const { dataFile, dataRva, callbackArrayRva, tlsRva } =
+      PE_LOAD_CONFIG_FIXTURE;
+    for (const shortAt of [
+      bytes.readUInt32LE(60),
+      dataFile + tlsRva - dataRva,
+      dataFile + callbackArrayRva - dataRva,
+      LOAD_CONFIG_AT,
+    ]) {
+      await expect(
+        parsePeLoadConfigFromHandle(
+          {
+            ...source,
+            sha256: artifact.sha256,
+            readRange: async (offset, length) => {
+              const slice = await source.readRange(offset, length);
+              return offset === shortAt
+                ? slice.subarray(0, Math.max(0, length - 1))
+                : slice;
+            },
+          },
+          artifact,
+          input,
+        ),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+    }
+  },
+);

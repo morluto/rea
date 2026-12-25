@@ -975,7 +975,7 @@ it("reports unread .debug_info copies as partial and groups repeated omissions",
   expect(read.value.coverage).toEqual({
     status: "partial",
     reason:
-      "3 further .debug_info section(s) were not read, so total_units covers the first only.",
+      "3 further .debug_info section(s) were not read, so total_units covers only the copy that was read.",
   });
   expect(
     read.value.omissions.filter(({ name }) => name === ".debug_info"),
@@ -983,9 +983,55 @@ it("reports unread .debug_info copies as partial and groups repeated omissions",
     {
       name: ".debug_info",
       reason:
-        "Duplicate section; the first file-backed copy was read (3 sections)",
+        "Duplicate section; another file-backed copy was read (3 sections)",
     },
   ]);
+});
+
+it("reads the .debug_info outside a section group before grouped copies", async () => {
+  const grouped = namedUnit({ name: "grouped.c" });
+  const named = namedUnit({ name: "compiled.c" });
+  const read = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_info", body: named.info },
+        { name: ".debug_abbrev", body: named.abbrev },
+      ],
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.units.map((unit) => unit.name.value)).toEqual([
+    "compiled.c",
+  ]);
+  expect(read.value.coverage).toEqual({
+    status: "partial",
+    reason:
+      "2 further .debug_info section(s) were not read, so total_units covers only the copy that was read.",
+  });
+});
+
+it("keeps companion section selection for an ELF object with only grouped info", async () => {
+  const grouped = namedUnit({ version: 5, name: "grouped.cpp" });
+  const read = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_abbrev", body: grouped.abbrev, flags: 0x200n },
+        { name: ".debug_abbrev", body: compileUnitAbbrev([]) },
+      ],
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.units).toMatchObject([
+    {
+      unit_type: 1,
+      name: { state: "present", value: "grouped.cpp" },
+      producer: { state: "present", value: "clang" },
+    },
+  ]);
+  expect(read.value.coverage.status).toBe("complete");
 });
 
 it("reports DWARF 4 type unit sections it does not read as partial", async () => {
@@ -1088,7 +1134,7 @@ it("reports type units beside an unread or absent .debug_info", async () => {
   expect(copies.value.coverage).toEqual({
     status: "partial",
     reason:
-      "Type units in .debug_types were not read, so total_units does not count them. 1 further .debug_info section(s) were not read, so total_units covers the first only.",
+      "Type units in .debug_types were not read, so total_units does not count them. 1 further .debug_info section(s) were not read, so total_units covers only the copy that was read.",
   });
   const alone = await inspect(
     elfImage({ sections: [{ name: ".debug_types", body: types }] }),

@@ -3,7 +3,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { publishCliAnalysisEvidence } from "../../src/cli/analysisEvidenceDelivery.js";
+import { cliAnalysisFailure } from "../../src/cliLogging.js";
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
+import { AnalysisInputError } from "../../src/domain/analysisErrorCore.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../src/cli/analysisEvidenceDelivery.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { err, ok } from "../../src/domain/result.js";
@@ -15,6 +21,26 @@ vi.mock("node:v8", () => ({
     heap_size_limit: 1,
   }),
 }));
+
+it("keeps the original failure when a labelled result needs no delivery changes", async () => {
+  const operation = "analyze_javascript_application";
+  const projection = projectAnalysisError(new AnalysisInputError(operation));
+  const failure = cliAnalysisFailure(
+    projection,
+    "JavaScript application analysis failed",
+  );
+  const output = await publishCliEvidenceOutcome(failure, {
+    operation,
+    signal: new AbortController().signal,
+    detail: "complete",
+    evidenceOutput: undefined,
+  });
+  expect(output.failurePayload).toBe(projection);
+  expect(output.value).toEqual({
+    error: "JavaScript application analysis failed",
+    ...projection,
+  });
+});
 
 it("keeps an unstructured command failure through Evidence delivery", async () => {
   const failure = { error: "The command did not complete" };
