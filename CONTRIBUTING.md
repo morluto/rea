@@ -293,9 +293,12 @@ pins, or the profile launcher. Each runner checks the flake and boots the
 [NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
 It also builds Home Manager activation packages with REA disabled, enabled
 and overridden. Run that check separately with `nix build --no-link -L
---file nix/test-home-manager.nix`. The test pins Home Manager independently
-of the user-facing flake. It checks the generated profile and leaves your
-own Home Manager configuration untouched.
+--file nix/test-home-manager.nix`. Add `vm` at the end to run the activation
+test in a separate offline NixOS guest. The guest user enables REA, runs
+setup, disables REA and reactivates the original generation. The saved
+MCP command must work again without rewriting the client configuration.
+Both checks use the same Home Manager pin, independent of the user-facing
+flake. They leave your own Home Manager configuration untouched.
 
 For other changes, run the workflow manually on the branch you want to check.
 

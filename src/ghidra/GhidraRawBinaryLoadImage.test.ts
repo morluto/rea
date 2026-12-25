@@ -25,6 +25,27 @@ import {
   rawLoadAtEntry,
 } from "../domain/rawBinary.fixture.js";
 
+type Fixture = ReturnType<typeof fixtureRawBinaryLoadImage>;
+
+const attest = ({
+  snapshot,
+  target,
+  observation,
+}: {
+  readonly snapshot: Parameters<typeof attestGhidraRawBinaryLoadImage>[0];
+  readonly target: Parameters<typeof attestGhidraRawBinaryLoadImage>[1];
+  readonly observation: Parameters<typeof attestGhidraRawBinaryLoadImage>[2];
+}) => {
+  const result = attestGhidraRawBinaryLoadImage(snapshot, target, observation);
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+};
+
+const failedCheck = (name: string, facts: object = {}) =>
+  expect.arrayContaining([
+    expect.objectContaining({ name, matched: false, ...facts }),
+  ]);
+
 describe("raw-binary Ghidra language binding", () => {
   it("maps the big-endian m68k family to the default 68000 language", () => {
     expect(ghidraRawBinaryLanguage("m68k")).toEqual({
@@ -110,117 +131,43 @@ describe("raw-binary variant Ghidra binding", () => {
 });
 
 describe("raw-binary mapped-block state", () => {
-  it.each(["RAM", "ram"])(
-    "requires the bound 6502 address space for %s observations",
-    (space) => {
-      const f = fixtureRawBinaryLoadImage();
-      const target = {
-        ...f.target,
-        architecture: "6502" as const,
-        availableArchitectures: ["6502" as const],
-        rawLoad: rawLoadAtEntry("0x8001"),
-      };
-      f.observation.language_id = "6502:LE:16:default";
-      f.observation.default_address_space = space;
-      f.observation.entry_points = [target.rawLoad.entryPoint];
-      const mapping = f.observation.mappings[0];
-      if (mapping === undefined)
-        throw new Error("Missing source mapping fixture");
-      mapping.start = target.rawLoad.baseAddress;
-      mapping.end = "0x8004";
-      mapping.address_space = space;
-      expect(
-        attestGhidraRawBinaryLoadImage(f.snapshot, target, f.observation),
-      ).toMatchObject({
-        ok: true,
-        value: {
-          status: space === "RAM" ? "verified" : "mismatch",
+  it.each([
+    ["6502", "6502:LE:16:default", "0x8001", "0x8004", "RAM", "ram"],
+    ["8051", "8051:BE:16:default", "0x0", "0x3", "CODE", "ram"],
+    ["m68k", "68000:BE:32:default", "0x1000", "0x1003", "ram", "RAM"],
+  ] as const)(
+    "requires the bound address space for %s observations",
+    (architecture, language, entry, end, bound, other) => {
+      for (const space of [bound, other]) {
+        const f = fixtureRawBinaryLoadImage();
+        const rawLoad = rawLoadAtEntry(entry);
+        const target = {
+          ...f.target,
+          architecture,
+          availableArchitectures: [architecture],
+          rawLoad,
+        };
+        f.observation.language_id = language;
+        f.observation.default_address_space = space;
+        f.observation.entry_points = [rawLoad.entryPoint];
+        Object.assign(f.observation.mappings[0]!, {
+          start: rawLoad.baseAddress,
+          end,
+          address_space: space,
+        });
+        expect(attest({ ...f, target })).toMatchObject({
+          status: space === bound ? "verified" : "mismatch",
+          language_id: language,
           checks: expect.arrayContaining([
             expect.objectContaining({
               name: "default_address_space",
-              expected: "RAM",
+              expected: bound,
               observed: space,
-              matched: space === "RAM",
+              matched: space === bound,
             }),
           ]),
-        },
-      });
-    },
-  );
-  it.each(["CODE", "ram"])(
-    "requires the bound 8051 address space for %s observations",
-    (space) => {
-      const f = fixtureRawBinaryLoadImage();
-      const target = {
-        ...f.target,
-        architecture: "8051" as const,
-        availableArchitectures: ["8051" as const],
-        rawLoad: rawLoadAtEntry("0x0"),
-      };
-      f.observation.language_id = "8051:BE:16:default";
-      f.observation.default_address_space = space;
-      f.observation.entry_points = [target.rawLoad.entryPoint];
-      const mapping = f.observation.mappings[0];
-      if (mapping === undefined)
-        throw new Error("Missing source mapping fixture");
-      mapping.start = target.rawLoad.baseAddress;
-      mapping.end = "0x3";
-      mapping.address_space = space;
-      expect(
-        attestGhidraRawBinaryLoadImage(f.snapshot, target, f.observation),
-      ).toMatchObject({
-        ok: true,
-        value: {
-          status: space === "CODE" ? "verified" : "mismatch",
-          language_id: "8051:BE:16:default",
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name: "default_address_space",
-              expected: "CODE",
-              observed: space,
-              matched: space === "CODE",
-            }),
-          ]),
-        },
-      });
-    },
-  );
-  it.each(["ram", "RAM"])(
-    "requires the bound m68k address space for %s observations",
-    (space) => {
-      const f = fixtureRawBinaryLoadImage();
-      const target = {
-        ...f.target,
-        architecture: "m68k" as const,
-        availableArchitectures: ["m68k" as const],
-        rawLoad: rawLoadAtEntry("0x1000"),
-      };
-      f.observation.language_id = "68000:BE:32:default";
-      f.observation.default_address_space = space;
-      f.observation.entry_points = [target.rawLoad.entryPoint];
-      const mapping = f.observation.mappings[0];
-      if (mapping === undefined)
-        throw new Error("Missing source mapping fixture");
-      mapping.start = target.rawLoad.baseAddress;
-      mapping.end = "0x1003";
-      mapping.address_space = space;
-      expect(
-        attestGhidraRawBinaryLoadImage(f.snapshot, target, f.observation),
-      ).toMatchObject({
-        ok: true,
-        value: {
-          status: space === "ram" ? "verified" : "mismatch",
-          language_id: "68000:BE:32:default",
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name: "default_address_space",
-              expected: "ram",
-              observed: space,
-              matched: space === "ram",
-            }),
-          ]),
-        },
-      });
+        });
+      }
     },
   );
   it.each([
@@ -232,50 +179,30 @@ describe("raw-binary mapped-block state", () => {
     "retains a mismatch when the file mapping declares %s=%s",
     (property, value) => {
       const f = fixtureRawBinaryLoadImage();
-      const mapping = f.observation.mappings[0];
-      if (mapping === undefined)
-        throw new Error("Missing source mapping fixture");
+      const mapping = f.observation.mappings[0]!;
       Object.assign(mapping, { [property]: value });
-      expect(
-        attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-      ).toMatchObject({
-        ok: true,
-        value: {
-          status: "mismatch",
-          observations: f.observation,
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name: `mapping.${property}`,
-              matched: false,
-              observed: value,
-            }),
-          ]),
-        },
+      expect(attest(f)).toMatchObject({
+        status: "mismatch",
+        observations: f.observation,
+        checks: expect.arrayContaining([
+          expect.objectContaining({
+            name: `mapping.${property}`,
+            matched: false,
+            observed: value,
+          }),
+        ]),
       });
     },
   );
   it("does not verify a foreign default address space even when its mapping agrees", () => {
     const f = fixtureRawBinaryLoadImage();
     f.observation.default_address_space = "foreign";
-    const mapping = f.observation.mappings[0];
-    if (mapping === undefined)
-      throw new Error("Missing source mapping fixture");
+    const mapping = f.observation.mappings[0]!;
     mapping.address_space = "foreign";
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        status: "mismatch",
-        observations: f.observation,
-        checks: expect.arrayContaining([
-          expect.objectContaining({
-            name: "default_address_space",
-            matched: false,
-            observed: "foreign",
-          }),
-        ]),
-      },
+    expect(attest(f)).toMatchObject({
+      status: "mismatch",
+      observations: f.observation,
+      checks: failedCheck("default_address_space", { observed: "foreign" }),
     });
   });
 });
@@ -300,59 +227,22 @@ describe("raw-binary independent load-image checks", () => {
       sha256: null,
     };
     f.observation.mappings.unshift(zeroPage);
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: { status: "verified", observations: f.observation },
+    expect(attest(f)).toMatchObject({
+      status: "verified",
+      observations: f.observation,
     });
     zeroPage.initialized = true;
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        status: "mismatch",
-        checks: expect.arrayContaining([
-          expect.objectContaining({
-            name: "initialized_unbacked_mappings",
-            matched: false,
-          }),
-        ]),
-      },
+    expect(attest(f)).toMatchObject({
+      status: "mismatch",
+      checks: failedCheck("initialized_unbacked_mappings"),
     });
   });
 
-  it("verifies mapped bytes at the caller-supplied entry", () => {
-    const f = fixtureRawBinaryLoadImage();
-    const result = attestGhidraRawBinaryLoadImage(
-      f.snapshot,
-      f.target,
-      f.observation,
-    );
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        status: "verified",
-        format: "raw-binary",
-        architecture: "arm",
-        language_id: "ARM:LE:32:v7",
-        base_address: "0x8000000",
-        file_bytes: 4,
-        entry: { address: "0x8000000", file_offset: 0 },
-      },
-    });
-  });
   it("keeps the complete load image of a load based at its caller entry", () => {
     const f = fixtureRawBinaryLoadImage();
-    const result = attestGhidraRawBinaryLoadImage(
-      f.snapshot,
-      f.target,
-      f.observation,
-    );
-    if (!result.ok) throw new Error(result.error);
+    const result = attest(f);
     expect(
-      createHash("sha256").update(JSON.stringify(result.value)).digest("hex"),
+      createHash("sha256").update(JSON.stringify(result)).digest("hex"),
     ).toBe("22e87550552b7d26eb5547161f6d7b815ceab8e158642058ee4796bc3848f948");
   });
 });
@@ -362,29 +252,21 @@ describe("raw-binary multi-architecture load-image checks", () => {
     "verifies mapped bytes across admitted CPU architecture %s",
     (architecture) => {
       const f = fixtureRawBinaryLoadImageForArch(architecture);
-      const result = attestGhidraRawBinaryLoadImage(
-        f.snapshot,
-        f.target,
-        f.observation,
-      );
+      const result = attest(f);
       const language = ghidraRawBinaryLanguage(architecture);
       expect(result).toMatchObject({
-        ok: true,
-        value: {
-          status: "verified",
-          format: "raw-binary",
-          architecture,
-          language_id: language.languageId,
-          compiler_spec_id: language.compilerSpecId,
-          base_address: f.target.rawLoad.baseAddress,
-          file_bytes: f.snapshot.bytes,
-          entry: { address: f.target.rawLoad.entryPoint, file_offset: 0 },
-        },
+        status: "verified",
+        format: "raw-binary",
+        architecture,
+        language_id: language.languageId,
+        compiler_spec_id: language.compilerSpecId,
+        base_address: f.target.rawLoad.baseAddress,
+        file_bytes: f.snapshot.bytes,
+        entry: { address: f.target.rawLoad.entryPoint, file_offset: 0 },
       });
-      if (!result.ok) throw new Error(result.error);
-      if (result.value.status !== "verified")
+      if (result.status !== "verified")
         throw new Error("Expected verified status");
-      expect(result.value.checks.every((item) => item.matched)).toBe(true);
+      expect(result.checks.every((item) => item.matched)).toBe(true);
     },
   );
 });
@@ -393,49 +275,49 @@ const RAW_BINARY_MISMATCH_CASES = [
   {
     label: "mapping.sha256",
     name: "mapping.sha256",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.mappings[0]!.sha256 = "0".repeat(64);
     },
   },
   {
     label: "mapping.start",
     name: "mapping.start",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.mappings[0]!.start = "0x0";
     },
   },
   {
     label: "mapping.end",
     name: "mapping.end",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.mappings[0]!.end = "0x8000001";
     },
   },
   {
     label: "mapping.file_offset",
     name: "mapping.file_offset",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.mappings[0]!.file_offset = 4;
     },
   },
   {
     label: "mapping.length",
     name: "mapping.length",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.mappings[0]!.length = 100;
     },
   },
   {
     label: "mapping_count (none)",
     name: "mapping_count",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.mappings = [];
     },
   },
   {
     label: "mapping_count (extra)",
     name: "mapping_count",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       const m = f.observation.mappings[0]!;
       f.observation.mappings = [m, { ...m, block: "ram2" }];
     },
@@ -443,49 +325,49 @@ const RAW_BINARY_MISMATCH_CASES = [
   {
     label: "modified_file_sha256",
     name: "modified_file_sha256",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.source_files[0]!.modified_sha256 = "1".repeat(64);
     },
   },
   {
     label: "original_file_sha256",
     name: "original_file_sha256",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.source_files[0]!.original_sha256 = "1".repeat(64);
     },
   },
   {
     label: "source_file_count",
     name: "source_file_count",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.source_files = [];
     },
   },
   {
     label: "source_file_size",
     name: "source_file_size",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.source_files[0]!.size = 9999;
     },
   },
   {
     label: "image_base",
     name: "image_base",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.image_base = "0x1000";
     },
   },
   {
     label: "executable_format",
     name: "executable_format",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.executable_format = "ELF";
     },
   },
   {
     label: "relocation_records",
     name: "relocation_records",
-    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+    mutate: (f: Fixture) => {
       f.observation.relocations = [
         {
           address: "0x8000000",
@@ -509,22 +391,10 @@ describe("raw-binary load-image invariant mismatch checks", () => {
     ({ name, mutate }) => {
       const f = fixtureRawBinaryLoadImage();
       mutate(f);
-      const result = attestGhidraRawBinaryLoadImage(
-        f.snapshot,
-        f.target,
-        f.observation,
-      );
+      const result = attest(f);
       expect(result).toMatchObject({
-        ok: true,
-        value: {
-          status: "mismatch",
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name,
-              matched: false,
-            }),
-          ]),
-        },
+        status: "mismatch",
+        checks: failedCheck(name),
       });
     },
   );
@@ -532,63 +402,26 @@ describe("raw-binary load-image invariant mismatch checks", () => {
   it.each(["x86", "x86_64", "arm", "arm64"] as const)(
     "detects language_id and compiler_spec_id drift for %s",
     (architecture) => {
-      const driftedLanguage = fixtureRawBinaryLoadImageForArch(architecture);
-      driftedLanguage.observation.language_id =
-        architecture === "x86" ? "ARM:LE:32:v7" : "x86:LE:32:default";
-      expect(
-        attestGhidraRawBinaryLoadImage(
-          driftedLanguage.snapshot,
-          driftedLanguage.target,
-          driftedLanguage.observation,
-        ),
-      ).toMatchObject({
-        ok: true,
-        value: {
-          status: "mismatch",
-          checks: expect.arrayContaining([
-            expect.objectContaining({ name: "language_id", matched: false }),
-          ]),
+      for (const drift of [
+        {
+          language_id:
+            architecture === "x86" ? "ARM:LE:32:v7" : "x86:LE:32:default",
         },
-      });
-
-      const driftedCspec = fixtureRawBinaryLoadImageForArch(architecture);
-      driftedCspec.observation.compiler_spec_id = "drifted_cspec";
-      expect(
-        attestGhidraRawBinaryLoadImage(
-          driftedCspec.snapshot,
-          driftedCspec.target,
-          driftedCspec.observation,
-        ),
-      ).toMatchObject({
-        ok: true,
-        value: {
+        { compiler_spec_id: "drifted_cspec" },
+      ]) {
+        const f = fixtureRawBinaryLoadImageForArch(architecture);
+        Object.assign(f.observation, drift);
+        expect(attest(f)).toMatchObject({
           status: "mismatch",
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name: "compiler_spec_id",
-              matched: false,
-            }),
-          ]),
-        },
-      });
+          observations: f.observation,
+          checks: failedCheck(Object.keys(drift)[0]!),
+        });
+      }
     },
   );
 });
 
 describe("raw-binary entry point and snapshot identity checks", () => {
-  it("retains mismatch evidence for a drifted language", () => {
-    const f = fixtureRawBinaryLoadImage();
-    f.observation.language_id = "x86:LE:32:default";
-    const result = attestGhidraRawBinaryLoadImage(
-      f.snapshot,
-      f.target,
-      f.observation,
-    );
-    expect(result).toMatchObject({
-      ok: true,
-      value: { status: "mismatch", observations: f.observation },
-    });
-  });
   it("preserves additional language entries while requiring the caller entry", () => {
     const f = fixtureRawBinaryLoadImage();
     f.observation.entry_points = [
@@ -596,27 +429,14 @@ describe("raw-binary entry point and snapshot identity checks", () => {
       f.target.rawLoad.entryPoint,
       "0xffff0000",
     ];
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: { status: "verified", observations: f.observation },
+    expect(attest(f)).toMatchObject({
+      status: "verified",
+      observations: f.observation,
     });
     f.observation.entry_points = ["0x0", "0xffff0000"];
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        status: "mismatch",
-        checks: expect.arrayContaining([
-          expect.objectContaining({
-            name: "entry_point",
-            matched: false,
-            observed: null,
-          }),
-        ]),
-      },
+    expect(attest(f)).toMatchObject({
+      status: "mismatch",
+      checks: failedCheck("entry_point", { observed: null }),
     });
   });
   it("rejects stale snapshot identity", () => {
@@ -656,95 +476,68 @@ const resetLoad = admittedRawLoad(
 describe("raw-binary segments load image", () => {
   it("verifies a Reset-derived Thumb entry at the base", () => {
     const f = thumbImage(resetLoad);
-    const result = attestGhidraRawBinaryLoadImage(
-      f.snapshot,
-      f.target,
-      f.observation,
-    );
+    const result = attest(f);
     expect(result).toMatchObject({
-      ok: true,
-      value: {
-        status: "verified",
-        layout: "segments",
-        version: 1,
-        format: "raw-binary",
-        architecture: "arm",
-        architecture_variant: "armv8-m.main",
-        language_id: "ARM:LE:32:v8-m",
-        file_bytes: m0Image.length,
-        segments: [
-          {
-            name: "image",
-            address: "0x8000000",
-            size: m0Image.length,
-            backing: { kind: "source-range", source: 0, offset: 0 },
-          },
-        ],
-        entries: [
-          {
-            address: "0x8000040",
-            isa_mode: "thumb",
-            role: "reset",
-            basis: "vector-table",
-          },
-        ],
-        vector_table: {
+      status: "verified",
+      layout: "segments",
+      version: 1,
+      format: "raw-binary",
+      architecture: "arm",
+      architecture_variant: "armv8-m.main",
+      language_id: "ARM:LE:32:v8-m",
+      file_bytes: m0Image.length,
+      segments: [
+        {
+          name: "image",
           address: "0x8000000",
-          initial_stack_pointer: "0x20001000",
-          reset_vector: "0x08000041",
+          size: m0Image.length,
+          backing: { kind: "source-range", source: 0, offset: 0 },
         },
-        checks: expect.arrayContaining([
-          expect.objectContaining({
-            name: "entry_context.TMode",
-            matched: true,
-            observed: "0x1",
-          }),
-        ]),
+      ],
+      entries: [
+        {
+          address: "0x8000040",
+          isa_mode: "thumb",
+          role: "reset",
+          basis: "vector-table",
+        },
+      ],
+      vector_table: {
+        address: "0x8000000",
+        initial_stack_pointer: "0x20001000",
+        reset_vector: "0x08000041",
       },
+      checks: expect.arrayContaining([
+        expect.objectContaining({
+          name: "entry_context.TMode",
+          matched: true,
+          observed: "0x1",
+        }),
+      ]),
     });
   });
 
   it.each([null, "0x0"])("refuses verification when TMode is %s", (tmode) => {
     const f = thumbImage(resetLoad, tmode);
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        status: "mismatch",
-        checks: expect.arrayContaining([
-          expect.objectContaining({
-            name: "entry_context.TMode",
-            matched: false,
-            observed: tmode,
-          }),
-        ]),
-      },
+    expect(attest(f)).toMatchObject({
+      status: "mismatch",
+      checks: failedCheck("entry_context.TMode", { observed: tmode }),
     });
   });
 
   it("refuses verification when Ghidra reports another entry", () => {
     const f = thumbImage(resetLoad);
     f.observation.entry_points = ["0x4", "0x8", resetLoad.entryPoint];
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        status: "mismatch",
-        checks: expect.arrayContaining([
-          expect.objectContaining({ name: "entry_points", matched: false }),
-        ]),
-      },
+    expect(attest(f)).toMatchObject({
+      status: "mismatch",
+      checks: failedCheck("entry_points"),
     });
   });
 
   it("retains a mismatch when Ghidra used the generic ARM decoder", () => {
     const f = thumbImage(resetLoad);
     f.observation.language_id = "ARM:LE:32:v7";
-    expect(
-      attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
-    ).toMatchObject({ ok: true, value: { status: "mismatch" } });
+    expect(attest(f)).toMatchObject({ status: "mismatch" });
   });
 
   it("describes a caller-named Thumb entry without a vector table", () => {
@@ -757,30 +550,22 @@ describe("raw-binary segments load image", () => {
         fileBytes: m0Image.length,
       }),
     );
-    const result = attestGhidraRawBinaryLoadImage(
-      f.snapshot,
-      f.target,
-      f.observation,
-    );
+    const result = attest(f);
     expect(result).toMatchObject({
-      ok: true,
-      value: {
-        status: "verified",
-        layout: "segments",
-        architecture_variant: "armv7-m",
-        language_id: "ARM:LE:32:Cortex",
-        entries: [
-          {
-            address: "0x8000056",
-            isa_mode: "thumb",
-            role: "entry",
-            basis: "caller",
-          },
-        ],
-      },
+      status: "verified",
+      layout: "segments",
+      architecture_variant: "armv7-m",
+      language_id: "ARM:LE:32:Cortex",
+      entries: [
+        {
+          address: "0x8000056",
+          isa_mode: "thumb",
+          role: "entry",
+          basis: "caller",
+        },
+      ],
     });
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value).not.toHaveProperty("vector_table");
+    expect(result).not.toHaveProperty("vector_table");
   });
 
   it("reports the same load image for spellings of the same load", () => {
@@ -798,11 +583,7 @@ describe("raw-binary segments load image", () => {
           m0Image.subarray(0, 8),
         ),
       );
-      return attestGhidraRawBinaryLoadImage(
-        f.snapshot,
-        f.target,
-        f.observation,
-      );
+      return attest(f);
     };
     expect(spelled("0x8000000")).toEqual(spelled("0x08000000"));
     expect(spelled("0x8000000")).toEqual(spelled("0x8000000", "0x08000000"));
