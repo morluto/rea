@@ -292,6 +292,9 @@ cliTest(
         plannedActions: [],
       });
     }
+    const switched = await setup("--yes", "--tool-pack", "evidence");
+    expect(switched.exitCode, switched.stderr).toBe(0);
+    expect(await read()).toMatchObject(registration("application,session"));
     const reset = await setup("--yes", "--tool-pack", "all");
     expect(reset.exitCode, reset.stderr).toBe(0);
     expect(await read()).toMatchObject(registration(TOOL_FAMILY_IDS.join(",")));

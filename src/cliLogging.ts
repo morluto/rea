@@ -1,5 +1,7 @@
 import {
-  type CliErrorEnvelopeFields,
+  cliInputFields,
+  type CliInputFields,
+  type CliInputReason,
   readCliErrorDocument,
 } from "./contracts/errorSchemas.js";
 import { analysisErrorProjectionSchema } from "./domain/analysisErrorProjectionSchema.js";
@@ -21,12 +23,15 @@ export type CliFailureIdentity = Pick<
   "code" | "category" | "retryable"
 >;
 
-type CliInputFields = Omit<CliErrorEnvelopeFields, "error">;
+interface CliInputSource {
+  readonly path: string;
+  readonly reason?: CliInputReason;
+}
 
 export class CliInputFailure {
   constructor(
     readonly analysis: AnalysisError,
-    readonly input: CliInputFields = {},
+    readonly source?: CliInputSource,
     readonly callerLifetime: AnalysisCallerLifetime = "continuing",
   ) {}
 }
@@ -79,19 +84,11 @@ const canonicalFailure = (projection: AnalysisErrorProjection): CliFailure => ({
 
 const withInputFields = (
   parsed: AnalysisErrorProjection,
-  envelope: CliInputFields,
-): AnalysisErrorProjection => {
-  const { input_path: inputPath, input_reason: inputReason } = envelope;
-  if (inputPath === undefined && inputReason === undefined) return parsed;
-  return {
-    ...parsed,
-    details: {
-      ...parsed.details,
-      ...(inputPath === undefined ? {} : { input_path: inputPath }),
-      ...(inputReason === undefined ? {} : { input_reason: inputReason }),
-    },
-  };
-};
+  fields: CliInputFields,
+): AnalysisErrorProjection =>
+  fields.input_path === undefined && fields.input_reason === undefined
+    ? parsed
+    : { ...parsed, details: { ...parsed.details, ...fields } };
 
 export const cliOperationFailurePayload = (
   value: unknown,
@@ -101,7 +98,8 @@ export const cliOperationFailurePayload = (
   if (split !== undefined) {
     const { envelope, projection: parsed } = split;
     if (envelope === undefined) return parsed;
-    return withInputFields(parsed, envelope);
+    const { error: _label, ...fields } = envelope;
+    return withInputFields(parsed, fields);
   }
   if (isRecord(value.error)) {
     const nested = analysisErrorProjectionSchema.safeParse(value.error);
@@ -153,9 +151,10 @@ export const cliFailureOutcome = (
       failure.analysis,
       failure.callerLifetime,
     );
+    const fields = cliInputFields(failure.source?.path, failure.source?.reason);
     return new CliOutcome(
-      { error: "Application workflow failed", ...projection, ...failure.input },
-      canonicalFailure(withInputFields(projection, failure.input)),
+      { error: "Application workflow failed", ...projection, ...fields },
+      canonicalFailure(withInputFields(projection, fields)),
     );
   }
   const projection = cliOperationFailurePayload(failure);

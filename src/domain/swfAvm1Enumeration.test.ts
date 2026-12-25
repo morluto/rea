@@ -82,6 +82,77 @@ it.each([6, 7, 8])(
   },
 );
 
+const dispatch = [
+  ...slot(1),
+  0x87,
+  1,
+  0,
+  0,
+  ...push(7, 1, 0, 0, 0),
+  0x66,
+  ...jump(5, 0x9d),
+  ...jump(6),
+  6,
+  ...jump(0),
+];
+
+it.each([6, 7, 8])(
+  "releases a switch selector before the next key loop in SWF %i",
+  (version) => {
+    expect(infer([...dispatch, ...enumerate(trace("k")), 7], version)).toEqual({
+      status: "inferred",
+      source: [
+        "var f = function(v) {",
+        "  var register0 = v;",
+        "  switch (register0) {",
+        "    case 1:",
+        "      play();",
+        "      break;",
+        "  }",
+        "  for (var k in v) {",
+        "    trace(k);",
+        "  }",
+        "  stop();",
+        "};",
+      ].join("\n"),
+    });
+  },
+);
+
+it("requires a fresh store before reading the selector slot again", () => {
+  const read = [...slot(0), 0x26];
+  for (const body of [
+    enumerate(read),
+    [...enumerate([]), ...read],
+    [...enumerate([]), ...enumerate([]), ...read],
+    [...enumerate([...slot(1), 0x87, 1, 0, 0, 0x17]), ...read],
+  ])
+    expect(infer([...dispatch, ...body]).status).toBe("unsupported");
+  const code = [...dispatch, ...enumerate([]), ...dispatch, ...read];
+  const result = infer(code);
+  expect(result.status).toBe("inferred");
+  if (result.status === "inferred") {
+    expect(result.source.match(/var register0/gu)).toHaveLength(1);
+    expect(result.source).toContain("for (var k in v) {}\n  register0 = v;");
+    expect(result.source).toContain("trace(register0);");
+  }
+});
+
+it("keeps the selector live until a key loop takes the slot", () => {
+  const read = [...slot(0), 0x26];
+  expect(infer([...dispatch, ...read])).toMatchObject({
+    source: expect.stringContaining("trace(register0);"),
+  });
+  for (const code of [
+    [...dispatch, 6, ...enumerate([])],
+    [...dispatch, ...slot(1), 0x87, 1, 0, 0, 0x17, ...enumerate([])],
+    [...dispatch, ...enumerate([], declare("register0"))],
+    [...dispatch, ...enumerate(trace("register0"))],
+    [...dispatch, ...enumerate([]), ...trace("register0")],
+  ])
+    expect(infer(code).status).toBe("unsupported");
+});
+
 it("takes the name from the active constant pool", () => {
   const pool = [0x88, 4, 0, 1, 0, 107, 0];
   expect(

@@ -330,7 +330,7 @@ it.each(["inline", "deferred"])(
   },
 );
 
-it("does not report an element inside a key's property as a positional argument", () => {
+it("names the property of an element inside a dictionary key", () => {
   const document = decode(
     bamlDocument(
       baml.attributeInfo(
@@ -349,7 +349,213 @@ it("does not report an element inside a key's property as a positional argument"
       baml.elementEnd(),
     ),
   );
-  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+  expect(document.elements[0]?.key).toBe(
+    "{ComponentResourceKey TypeInTargetAssembly={x:Type}}",
+  );
+});
+
+const inConstructor = (...records: Buffer[]) => [
+  baml.constructorParametersStart(),
+  ...records,
+  baml.constructorParametersEnd(),
+];
+const COMPONENT_KEY = [
+  baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+  ...inConstructor(baml.text("local:Theme"), baml.text("Accent")),
+  baml.elementEnd(),
+];
+const RESOURCE_KEY = 7;
+const TARGET_ASSEMBLY = 8;
+const DATA_TYPE = 9;
+const targetAssemblyInfo = baml.attributeInfo(
+  TARGET_ASSEMBLY,
+  knownType("System.Windows.ComponentResourceKey"),
+  0,
+  "TypeInTargetAssembly",
+);
+const RESOURCE_KEY_FORMS = [
+  {
+    form: "a nested key",
+    records: inConstructor(...COMPONENT_KEY),
+    key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+  {
+    form: "a nested key with a property element",
+    records: inConstructor(
+      baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+      baml.complexStart(TARGET_ASSEMBLY),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ...inConstructor(baml.text("local:Theme")),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+    key: "{ComponentResourceKey TypeInTargetAssembly={x:Type local:Theme}}",
+  },
+  {
+    form: "a ResourceKey property",
+    records: [baml.property(RESOURCE_KEY, "Accent")],
+    key: "Accent",
+  },
+  {
+    form: "a ResourceKey property element",
+    records: [
+      baml.complexStart(RESOURCE_KEY),
+      ...COMPONENT_KEY,
+      baml.complexEnd(),
+    ],
+    key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+];
+const templateKey = (typeName: string) => [
+  baml.elementStart(knownType("System.Windows.DataTemplateKey")),
+  baml.complexStart(DATA_TYPE),
+  baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+  ...inConstructor(baml.text(typeName)),
+  baml.elementEnd(),
+  baml.complexEnd(),
+  baml.elementEnd(),
+];
+const RESOURCE_KINDS = ["StaticResource", "DynamicResource"] as const;
+
+it.each(
+  RESOURCE_KINDS.flatMap((kind) =>
+    RESOURCE_KEY_FORMS.map((form) => ({ kind, ...form })),
+  ),
+)("lists a $kind that has $form", ({ kind, records, key }) => {
+  const extension = knownType(`System.Windows.${kind}Extension`);
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      targetAssemblyInfo,
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      baml.elementStart(extension),
+      ...records,
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references).toEqual([
+    { element: 0, property: "Control.Background", kind, key },
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it.each(RESOURCE_KEY_FORMS)(
+  "resolves a static resource index to $form",
+  ({ records, key }) => {
+    const extension = knownType("System.Windows.StaticResourceExtension");
+    const property = "Control.Background";
+    const document = decode(
+      bamlDocument(
+        baml.stringInfo(0, "First"),
+        baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+        targetAssemblyInfo,
+        baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+        baml.deferable(
+          baml.keyString(0, 0),
+          baml.staticResourceStart(extension),
+          ...records,
+          baml.staticResourceEnd(),
+          baml.elementStart(knownType("System.Windows.Controls.Button")),
+          baml.complexStart(knownProperty(property)),
+          baml.staticResourceId(0),
+          baml.complexEnd(),
+          baml.propertyWithStaticResourceId(knownProperty(property), 0),
+          baml.staticResourceId(0),
+          baml.elementEnd(),
+        ),
+        baml.elementEnd(),
+      ),
+    );
+    const button = document.elements.at(-1)!;
+    const value = `{StaticResource ${key}}`;
+    const reported = {
+      property,
+      value_kind: "static-resource",
+      value,
+      converter: null,
+    };
+    expect(button.properties).toEqual([reported, reported]);
+    expect(button.content).toEqual([value]);
+    const reference = {
+      element: button.index,
+      property,
+      kind: "StaticResource",
+      key,
+    };
+    expect(document.resource_references).toEqual([reference, reference]);
+    expect(document.coverage.status).toBe("complete");
+  },
+);
+
+it("resolves a static resource between two values from the key before it", () => {
+  const brush = knownType("System.Windows.Media.SolidColorBrush");
+  const value = Buffer.concat([baml.elementStart(brush), baml.elementEnd()]);
+  const alias = baml.staticResourceId(0);
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.stringInfo(1, "Second"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.optimizedStaticResource(0, 0),
+        baml.keyString(1, value.length + alias.length),
+        baml.optimizedStaticResource(0, 1),
+        value,
+        alias,
+        value,
+        alias,
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.content).toEqual([
+    "{StaticResource First}",
+    "{StaticResource Second}",
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it("explains a system resource key shown as content", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.optimizedStaticResource(2, -5),
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.staticResourceId(0),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[1]?.content).toEqual([
+    "{StaticResource {x:Static SystemResourceKey#5}}",
+  ]);
+  expect(document.limitations.join(" ")).toContain("system resource keys");
+});
+
+it("reports a static resource index that no key declares", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      baml.staticResourceId(3),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references).toMatchObject([
+    { property: "Control.Background", key: "#staticResource3" },
+  ]);
+  expect(document.coverage.status).toBe("partial");
+  expect(document.limitations.join(" ")).toContain("static resource 3");
 });
 
 it("counts nested key arguments against max_text_bytes", () => {
@@ -371,6 +577,109 @@ it("counts nested key arguments against max_text_bytes", () => {
   expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
     kind: "limit",
     limit: { name: "max_text_bytes", maximum: 65536 },
+  });
+});
+
+it("keeps the data types of two template keys apart", () => {
+  const extension = knownType("System.Windows.StaticResourceExtension");
+  const names = ["local:First", "local:Second"];
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      baml.attributeInfo(
+        DATA_TYPE,
+        knownType("System.Windows.DataTemplateKey"),
+        0,
+        "DataType",
+      ),
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      ...names.flatMap((name) => [
+        baml.elementStart(extension),
+        baml.complexStart(RESOURCE_KEY),
+        ...templateKey(name),
+        baml.complexEnd(),
+        baml.elementEnd(),
+      ]),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references.map(({ key }) => key)).toEqual(
+    names.map((name) => `{DataTemplateKey DataType={x:Type ${name}}}`),
+  );
+});
+
+it("shows a stored static resource that has no readable key", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.staticResourceStart(
+          knownType("System.Windows.StaticResourceExtension"),
+        ),
+        baml.staticResourceEnd(),
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.staticResourceId(0),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements.at(-1)?.content).toEqual([
+    "{StaticResource {StaticResource}}",
+  ]);
+});
+
+it("leaves an element that a key holds as content out of its text", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Style")),
+      baml.keyElementStart(knownType("System.Windows.ComponentResourceKey"), 0),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.elementEnd(),
+      baml.keyElementEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+});
+
+it("does not count key text for elements outside a key", () => {
+  const levels = Array.from({ length: 200 });
+  const button = baml.elementStart(knownType("System.Windows.Controls.Button"));
+  const document = bamlDocument(
+    ...levels.flatMap(() => [
+      button,
+      baml.complexStart(knownProperty("ContentControl.Content")),
+    ]),
+    ...levels.flatMap(() => [baml.complexEnd(), baml.elementEnd()]),
+  );
+  expect(decode(document, { max_text_bytes: 65536 }).elements).toHaveLength(
+    200,
+  );
+});
+
+it("counts nested key property elements against max_text_bytes", () => {
+  const depth = 200;
+  const start = [
+    baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+    baml.complexStart(TARGET_ASSEMBLY),
+  ];
+  const end = [baml.complexEnd(), baml.elementEnd()];
+  const repeat = (records: Buffer[]) =>
+    Array.from({ length: depth }, () => records).flat();
+  const document = bamlDocument(
+    targetAssemblyInfo,
+    baml.elementStart(knownType("System.Windows.DynamicResourceExtension")),
+    ...inConstructor(...repeat(start), ...repeat(end)),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(depth + 1);
+  expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
+    kind: "limit",
   });
 });
 

@@ -553,9 +553,9 @@ same effective setting so readiness changes along with repair and reset.
 bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
-session summarizes only when it retains Evidence and advertises
-`inspect_analysis_view`, which pages the summary; otherwise it delivers the
-complete Evidence. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
+session summarizes only when it retains Evidence, advertises
+`inspect_analysis_view`, and admits its paging arguments. Otherwise it delivers
+the complete Evidence when the transport budget allows it. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
 sets it for one-shot CLI invocations; an invalid seed leaves delivery
 unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
@@ -573,7 +573,9 @@ single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
 `unit: "code_units"`); neither the response budget nor the input element
 allowance raises it, and its `narrowing` names the paging or export step that
 fits the reply. A `resources/read` refusal is a protocol error that names the
-crossed bound in its message and data instead.
+crossed bound in its message and data instead. When paging cannot fit the
+connection's input allowance, the refusal offers bundle export if the tool is
+available and keeps the Evidence URI in its data.
 
 When complete Evidence fits, REA returns it inline. For larger results,
 the delivery facts describe how to recover the complete result:
