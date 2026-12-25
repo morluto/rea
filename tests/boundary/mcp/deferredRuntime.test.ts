@@ -24,6 +24,7 @@ import {
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { PROMPT_CONTRACTS } from "../../../src/contracts/promptContracts.js";
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
@@ -315,12 +316,34 @@ registerHooks({
   };
 };
 
+const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
+
 it.each([
   { name: "deferred", environment: {}, eager: false },
   {
     name: "family-scoped deferred",
     environment: { REA_MCP_TOOL_FAMILIES: "artifact,session" },
+    scope: "artifact,session",
     eager: false,
+  },
+  {
+    name: "hot/cold with every family selected",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: [...TOOL_FAMILY_IDS.toReversed(), "session"].join(
+        ",",
+      ),
+    },
+    eager: false,
+  },
+  {
+    name: "hot/cold missing one family",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: `${withoutDirect},session`,
+    },
+    scope: withoutDirect,
+    eager: true,
   },
   {
     name: "hot/cold deferred",
@@ -339,7 +362,7 @@ it.each([
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",
-  async ({ environment, eager }) => {
+  async ({ environment, eager, scope }) => {
     const { nodeArguments, loadedModules } = await observeRuntimeModules();
     const { client, stderr } = await connect(
       "legacy",
@@ -347,10 +370,8 @@ it.each([
       nodeArguments,
     );
     const instructions = client.getInstructions();
-    if (environment.REA_MCP_TOOL_FAMILIES !== undefined) {
-      expect(instructions).toContain(
-        `REA_MCP_TOOL_FAMILIES=${environment.REA_MCP_TOOL_FAMILIES} `,
-      );
+    if (scope !== undefined) {
+      expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
       expect(instructions).toContain("#choosing-families-for-common-workflows");
     } else {
       expect(instructions).not.toContain("REA_MCP_TOOL_FAMILIES=");

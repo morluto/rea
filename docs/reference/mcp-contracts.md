@@ -1779,6 +1779,14 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
 
+`binary_session.analysis_activity` reports admitted Ghidra and Hopper queue
+requests. For a busy provider, `active` gives the bridge request ID, operation,
+elapsed milliseconds and caller state. `queued_requests` counts other requests
+waiting behind it. A cancelled Ghidra caller can remain visible until its
+request and cancellation cleanup settle. Check the session again before
+retrying. An idle queue says nothing about startup or shutdown. A session with
+no reporting provider shows `not_observed`.
+
 An open target can outlive its Ghidra Program. When cancelling an active
 request forces a reset, both `binary_session` details include
 `analysis_run.provider_session_resets`. Compare `count` for the same

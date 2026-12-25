@@ -30,7 +30,10 @@ import {
 } from "@zip.js/zip.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
@@ -1576,6 +1579,43 @@ describe("ZipArtifactReader cut archives", () => {
     await writeFile(path, bytes);
     return { path, bytes };
   };
+
+  it.each([
+    {
+      commentBytes: 100,
+      status: "complete",
+      limitations: [],
+    },
+    {
+      commentBytes: 5,
+      status: "unknown",
+      limitations: [
+        "ZIP end of central directory comment is truncated with 5 of 100 declared bytes available.",
+      ],
+    },
+  ])(
+    "retains readable entries with $commentBytes available end comment bytes",
+    async ({ commentBytes, status, limitations }) => {
+      const directory = await createTestTempDirectory("rea-zip-comment-");
+      const { path, bytes } = await storedZip(directory, 100);
+      bytes.writeUInt16LE(100, bytes.length - 2);
+      await writeFile(
+        path,
+        Buffer.concat([bytes, Buffer.alloc(commentBytes, 0x63)]),
+      );
+      const reader = new ZipArtifactReader(path, "zip");
+      try {
+        const result = await collectEntriesWithCoverage(reader);
+        expect(result.entries.map((entry) => entry.path)).toEqual([
+          "a.bin",
+          "b.bin",
+        ]);
+        expect(result.coverage).toEqual([{ status, limitations }]);
+      } finally {
+        await reader.close();
+      }
+    },
+  );
 
   it("reports an archive cut inside a declared entry as truncated", async () => {
     const directory = await createTestTempDirectory("rea-zip-cut-");

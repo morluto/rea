@@ -15,6 +15,7 @@ import {
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
 import { tarFixture } from "../fixtures/tar.js";
+import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import {
   ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
@@ -196,6 +197,14 @@ const readers: readonly ReaderCase[] = [
     lower: { tar: { metadata_bytes: 1 } },
     raised: { tar: { metadata_bytes: 4096 } },
     parameter: "artifact_limits.tar.metadata_bytes",
+    value: 1,
+  },
+  {
+    format: "ubi-image",
+    create: () => twoVolumeUbiImage(),
+    lower: { ubi_image: { eraseblock_count: 1 } },
+    raised: { ubi_image: { eraseblock_count: 16 } },
+    parameter: "artifact_limits.ubi_image.eraseblock_count",
     value: 1,
   },
   {

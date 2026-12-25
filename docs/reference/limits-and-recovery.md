@@ -96,10 +96,29 @@ Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
 
+[`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
+`max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
+accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
+the named parameter for the next call. The file limit reports the observed
+length as `required_value` when it is a safe integer. Fact collection stops
+at the first excess, so it omits `required_value`.
+
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
+
+`inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
+`1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
+(default `32`, range `1..4096`, per slice in universal binaries), and
+`max_fuses` (default `65536`, range `1..262144`, decoded fuses across all
+slices). Exceeding any budget returns `details.limit`
+(`control_kind: "parameter"`, `applies_at: "next_call"`, `retryable: false`)
+instead of a `fixed_ceiling` refusal. File-size refusals include the observed
+file length as `required_value` when it is a safe integer;
+`max_sentinels_per_slice` and `max_fuses` stop at the first excess and omit
+`required_value`. See
+[Electron fuse state](../electron-fuses.md#unknown-and-multiple-sentinels).
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
@@ -158,7 +177,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `max_output_bytes`/`max_output_files`, and `block_size` or `length`).
 `inspect_devicetree` bounds its estimated decoded representation with
 `max_decoded_bytes` (default 32 MiB, at most 256 MiB).
-`inspect_elf_dependencies`, `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
 `inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
@@ -179,6 +198,8 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
+
+`inspect_apk_signature` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_output_bytes`, `max_signing_block_pairs`, `max_v1_signature_entries`, `max_v1_signers`, `max_signers`, `max_lineage_nodes` and `max_scheme_elements`). Exact checks (`max_file_bytes`, `max_v1_signers` and the exact serialized `max_output_bytes` check) include `required_value`; early-stop scans and the conservative pre-materialization output estimate omit it. Omitted budget parameters stay omitted from Evidence `parameters`. See [APK signature schemes](../apk-signature.md#bounds-and-errors).
 
 ### Native table structure budget
 
@@ -981,13 +1002,22 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
-[Android DTBO partition images](../android-dtbo.md) and
+[Android DTBO partition images](../android-dtbo.md),
+[UBI images](../guides/firmware/ubi-images.md) and
 [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot
 count and byte reservation, and the total table records examined across
 copies. The defaults are four slots, 2 MiB, and 8,192 records.
+
+`artifact_limits.ubi_image` bounds the physical eraseblock size search window
+and static-evidence span (`eraseblock_bytes`, default 16 MiB, range 1 byte to
+64 MiB) and the physical eraseblock count (`eraseblock_count`, default 262,144,
+range 1 to 1,048,576). A refusal reports `details.reader_limit` for that
+parameter; within its maximum (`can_increase: true`), raise it on the next
+call to retry without restarting REA. The static payload CRC budget
+remains derived from twice the admitted image length.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
