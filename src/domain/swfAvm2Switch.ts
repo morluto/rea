@@ -65,7 +65,7 @@ export class Avm2Switch {
       throw new ScriptStop("unsupported", this.source.offset);
   }
 
-  beforeInstruction() {
+  beforeInstruction(hasOpenBranch: boolean) {
     const next = this.#boundary;
     const source = this.source;
     if (
@@ -77,12 +77,12 @@ export class Avm2Switch {
     if (next === undefined || source.offset < next) return false;
     if (source.offset !== next) throw new ScriptStop("malformed", next);
     if (
-      this.#index !== this.#arms.length - 1 ||
+      hasOpenBranch ||
       source.statements.length === this.#mark ||
       source.stack.length
     )
       throw new ScriptStop("unsupported", next);
-    this.#closeArm();
+    if (this.#closeArm() !== undefined) return false;
     this.#finish();
     return true;
   }

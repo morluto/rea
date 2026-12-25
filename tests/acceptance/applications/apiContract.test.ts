@@ -528,6 +528,41 @@ cliTest(
   },
 );
 
+cliTest(
+  "projects API contract format recovery through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-api-contract-format-");
+    const path = join(root, "contract.yaml");
+    await writeFile(
+      path,
+      "openapi: 3.1.0\ninfo: { title: Notes, version: '1' }\n",
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application",
+    });
+    const error = parseMcpToolError(
+      await call("inspect_api_contract", { path }),
+    );
+    const recovery = {
+      code: "invalid_request",
+      details: { related_parameters: ["format"] },
+      remediation: { action: expect.stringContaining("openapi-yaml") },
+    };
+    expect(error.error).toMatchObject(recovery);
+    const run = await cli.run({
+      arguments: ["inspect-api-contract", path, "--json"],
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.json).toMatchObject({
+      ...recovery,
+      details: {
+        ...recovery.details,
+        related_cli_flags: { format: "--contract-format" },
+      },
+    });
+  },
+);
+
 it("reports only the invalid field when format is omitted through MCP", async () => {
   const { call } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: "application",
