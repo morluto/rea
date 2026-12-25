@@ -207,13 +207,15 @@ describe("input issue argument guidance", () => {
     ] as const;
     for (const { operations, from, to, input, ...extras } of cases) {
       for (const operation of operations) {
-        const parsed = guidanceInputSchema(operation).safeParse(input);
+        const schema = guidanceInputSchema(operation);
+        const parsed = schema.safeParse(input);
         if (parsed.success)
           throw new Error(`Expected ${operation} to reject ${from}`);
         const error = analysisInputErrorFromIssues(
           operation,
           parsed.error.issues,
           input,
+          { schema },
         );
         expect(error.issues, operation).toEqual([
           ...(operation === "xrefs"
@@ -223,6 +225,9 @@ describe("input issue argument guidance", () => {
             path: [from],
             reason: "unknown_argument",
             expected: to,
+            argumentRemediation: expect.stringMatching(
+              new RegExp(`${to}.*${from}`, "i"),
+            ),
             message: expect.stringMatching(new RegExp(`${from}.*${to}`, "i")),
           },
           ...("otherIssues" in extras ? extras.otherIssues : []),
@@ -236,6 +241,39 @@ describe("input issue argument guidance", () => {
 });
 
 describe("input issue argument guidance suppression", () => {
+  it("resolves the operation input without borrowing another branch's fields", () => {
+    const schema = z.discriminatedUnion("operation", [
+      z.strictObject({
+        operation: z.literal("by-name"),
+        input: z.strictObject({ procedure: z.string() }),
+      }),
+      z.strictObject({
+        operation: z.literal("by-location"),
+        input: z.strictObject({ address: z.string().default("start") }),
+      }),
+      z.strictObject({
+        operation: z.literal("all"),
+        input: z.strictObject({}),
+      }),
+    ]);
+    const project = (operation: string) => {
+      const input = { procedure: "main" };
+      const parsed = schema.safeParse({ operation, input });
+      if (parsed.success) throw new Error("expected invalid input");
+      return analysisOperationInputErrorFromIssues(
+        operation,
+        parsed.error,
+        input,
+        schema,
+      ).issues;
+    };
+    const issue = { path: ["procedure"], reason: "unknown_argument" };
+    expect(project("by-location")).toEqual([
+      expect.objectContaining({ ...issue, expected: "address" }),
+    ]);
+    expect(project("all")).toEqual([issue]);
+  });
+
   it("suppresses replacement guidance when expected argument is already present", () => {
     const inputWithBoth = {
       procedure: "main",
@@ -249,6 +287,7 @@ describe("input issue argument guidance suppression", () => {
       "annotate_native_function",
       parsed.error.issues,
       inputWithBoth,
+      { schema },
     );
     expect(error.issues).toEqual([
       { path: ["address"], reason: "unknown_argument" },
@@ -260,7 +299,7 @@ describe("input issue argument guidance suppression", () => {
       parsed.error.issues,
       inputWithBoth,
       1024,
-      "annotate_native_function",
+      { operation: "annotate_native_function", schema },
     );
     expect(budgeted).toEqual(error.issues);
 
@@ -274,11 +313,13 @@ describe("input issue argument guidance suppression", () => {
       "annotate_native_function",
       parsedMissing.error.issues,
       inputMissingExpected,
+      { schema },
     );
     expect(errorMissing.issues).toContainEqual({
       path: ["address"],
       reason: "unknown_argument",
       expected: "procedure",
+      argumentRemediation: expect.stringMatching(/procedure.*address/i),
       message: expect.stringMatching(/address.*procedure/i),
     });
     const missingAction = projectAnalysisError(errorMissing).remediation.action;
@@ -369,26 +410,23 @@ describe("bounded input issue projection", () => {
     ]);
 
     expect(
-      projectFlattenedIssueGroups(
-        [issue],
-        {},
-        800,
-        "read_function_instructions",
-      ),
+      projectFlattenedIssueGroups([issue], {}, 800, {
+        operation: "read_function_instructions",
+        schema: guidanceInputSchema("read_function_instructions"),
+      }),
     ).toBeUndefined();
 
     expect(
-      projectFlattenedIssueGroups(
-        [issue],
-        {},
-        2000,
-        "read_function_instructions",
-      ),
+      projectFlattenedIssueGroups([issue], {}, 2000, {
+        operation: "read_function_instructions",
+        schema: guidanceInputSchema("read_function_instructions"),
+      }),
     ).toEqual([
       {
         path: ["address"],
         reason: "unknown_argument",
         expected: "procedure",
+        argumentRemediation: expect.stringMatching(/procedure.*address/i),
         message: expect.stringMatching(/address.*procedure/i),
       },
     ]);
@@ -701,9 +739,11 @@ it("limits cross-kind view guidance to inspect_analysis_view and keeps its publi
     view: { kind: "javascript", collection: "modules", limit: 40, offset: 0 },
   };
   const parsed = inputSchema.safeParse(input);
-  const wrapped = z
-    .strictObject({ operation: z.literal(operation), input: inputSchema })
-    .safeParse({ operation, input });
+  const requestSchema = z.strictObject({
+    operation: z.literal(operation),
+    input: inputSchema,
+  });
+  const wrapped = requestSchema.safeParse({ operation, input });
   if (parsed.success || wrapped.success)
     throw new Error("Expected the view to require projection");
 
@@ -713,17 +753,23 @@ it("limits cross-kind view guidance to inspect_analysis_view and keeps its publi
     expected: ["references"],
   };
   const guided = { ...field, message: expect.stringMatching(/page.*modules/i) };
-  const direct = projectInputIssues(parsed.error.issues, input, operation);
+  const direct = projectInputIssues(parsed.error.issues, input, {
+    operation,
+    schema: inputSchema,
+  });
   const enveloped = analysisOperationInputErrorFromIssues(
     operation,
-    wrapped.error.issues,
-    input,
     wrapped.error,
+    input,
+    requestSchema,
   );
   expect(direct).toContainEqual(guided);
   expect(enveloped.issues).toEqual(direct);
   expect(
-    projectInputIssues(parsed.error.issues, input, "other_operation"),
+    projectInputIssues(parsed.error.issues, input, {
+      operation: "other_operation",
+      schema: inputSchema,
+    }),
   ).toContainEqual(field);
 });
 

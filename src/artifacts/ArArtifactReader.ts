@@ -152,12 +152,14 @@ export class ArArtifactReader extends PositionalArtifactReader<
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
-        else if (
-          step.error.kind === "inline-name-bounds" &&
-          step.error.length <= step.error.available
-        )
-          limit("name_bytes", step.error.length);
-        else if (step.error.kind === "truncated-header") {
+        else if (step.error.kind === "inline-name-bounds") {
+          if (step.error.length <= step.error.available)
+            limit("name_bytes", step.error.length);
+          else
+            limitations.push(
+              `Truncated ar member name at byte ${String(offset + AR_HEADER_BYTES)}: the header declares ${String(step.error.length)} byte(s) of inline name, but only ${String(step.error.available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+            );
+        } else if (step.error.kind === "truncated-header") {
           terminalFailure = truncatedArtifact(
             this.format,
             `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
@@ -206,7 +208,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
       const storedBytes = external ? 0 : size;
       const memberEnd = offset + AR_HEADER_BYTES + storedBytes;
       if (memberEnd > fileSize) {
-        limitations.push(`Truncated ar member at byte ${String(offset)}.`);
+        const available = fileSize - (offset + AR_HEADER_BYTES);
+        limitations.push(
+          `Truncated ar member at byte ${String(offset)}: the header declares ${String(storedBytes)} byte(s) of member data, but only ${String(available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+        );
         break;
       }
       if (isNameTable) {

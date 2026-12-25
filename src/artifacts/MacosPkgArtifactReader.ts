@@ -1,3 +1,7 @@
+import {
+  artifactIntegrityClaimSchema,
+  type ArtifactIntegrityClaim,
+} from "../domain/artifactIntegrity.js";
 import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
@@ -76,11 +80,13 @@ import {
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarTocChecksumFailure } from "./macosPkg/XarTocChecksum.js";
 import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
   parseXarTocXml,
   xarRecordCarriesData,
+  type XarChecksumRecord,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -113,6 +119,14 @@ const xarEntryMetadata = (
   gid: null,
   symlink_target: file.link,
 });
+
+const xarIntegrityClaim = (
+  checksum: XarChecksumRecord | null,
+): ArtifactIntegrityClaim | null =>
+  artifactIntegrityClaimSchema.safeParse({
+    algorithm: checksum?.algorithm,
+    digest: checksum?.value,
+  }).data ?? null;
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -611,6 +625,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     };
     const limitations: string[] = [...extentLimitations];
     const unexposedExtents: string[] = [];
+    const checksumFailure = await xarTocChecksumFailure({
+      handle,
+      fileSize: initial.size,
+      heapOffset: header.heapOffset,
+      compressedToc,
+      checksum: toc.value.checksum,
+      signal,
+    });
+    if (checksumFailure !== undefined) unexposedExtents.push(checksumFailure);
     if (metadata.signature.present)
       limitations.push(
         "XAR table of contents signature is reported and not verified.",
@@ -731,7 +754,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       encrypted: false,
       byteOffset: heapStart + data.offset,
       byteLength: data.length,
-      declaredIntegrity: null,
+      declaredIntegrity: xarIntegrityClaim(data.extractedChecksum),
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,
@@ -1223,8 +1246,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       return undefined;
     const recordRefusal = (refusal: MacosPkgRefusal): void => {
       metadata.refusals.push(
-        refusal.code === "oversize" &&
-          !refusal.message.includes("artifact_limits.expanded_bytes")
+        refusal.code === "oversize"
           ? {
               ...refusal,
               message: `${refusal.message}; raise artifact_limits.expanded_bytes to admit larger ${larger}`,

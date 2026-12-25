@@ -108,6 +108,20 @@ at the first excess, so it omits `required_value`.
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
+`inspect_nettrace` counts every event but lists at most `max_events` (default
+and maximum 20,000, which bounds retained Evidence) from the zero-based
+`offset`. `page.next_offset` continues. It lists at most 10,000 event types,
+1,000 providers, 1,000 threads with lost events and 1,000 diagnostics. A
+`listing-limit-reached` or `diagnostic-limit-reached` diagnostic reports a
+shortened list. Totals still cover the whole file unless a
+`tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
+types, 4,194,304 characters of their names and 100,000 capture threads. Entries
+past those limits are left out and coverage is `partial`. The optional
+`max_exception_payload_bytes` accepts 1 byte through 4 MiB and bounds the
+source bytes examined for runtime exception payloads on the page. If a
+payload exceeds the remaining allowance, its event reports
+`byte-budget-exceeded` and retains the recorded offset and length.
+
 `inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
 (default `32`, range `1..4096`, per slice in universal binaries), and
@@ -194,6 +208,8 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 `inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
+
+`inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
@@ -1055,6 +1071,14 @@ three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not u
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
+
+When a reader admits a declared total of stored member bytes, a refusal
+reports `boundary: capacity`. This includes each Android DTBO payload and
+the declared output length of an Android sparse image. Work that charges
+decoded copies, such as byte-swapped Nintendo 64 images, or measures
+inflating output, such as tar, reports `boundary: memory`. Both use the
+same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
+distinguish an exact retry size from a lower bound.
 
 The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
 count the declared bytes of readable members before returning entries. ISO 9660

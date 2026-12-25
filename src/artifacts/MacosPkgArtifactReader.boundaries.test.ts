@@ -1,17 +1,20 @@
 import { writeFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   artifactPreparationRecoveryCases,
   artifactReaderLifecycleCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import {
+  assembleXar,
   buildComponentPackage,
   buildProductArchive,
+  buildXar,
   truncatedPkgHeader,
 } from "./macosPkg/MacosPkg.fixture.js";
 
@@ -78,4 +81,65 @@ artifactReaderLifecycleCases({
 artifactPreparationRecoveryCases({
   image: () => buildComponentPackage(),
   createReader: (path, admitted) => new MacosPkgArtifactReader(path, admitted),
+});
+
+describe("XAR table of contents checksum", () => {
+  const bytes = () =>
+    buildXar({ files: [{ path: "PackageInfo", bytes: Buffer.from("x") }] });
+
+  it("reports a stored checksum that does not match the TOC", async () => {
+    const original = bytes();
+    const control = await scanCanonicalArtifactInventory(
+      await createTestTempFile("rea-xar-checksum-", "clean.pkg", original),
+    );
+    const altered = Buffer.from(original);
+    const at = altered.length - 21;
+    altered.writeUInt8(altered.readUInt8(at) ^ 0xff, at);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile("rea-xar-checksum-", "altered.pkg", altered),
+    );
+    const stored = altered.subarray(at, at + 20).toString("hex");
+    const computed = original.subarray(at, at + 20).toString("hex");
+    const message = `The stored XAR TOC sha1 checksum ${stored} does not match the computed ${computed}; the table of contents may be damaged or altered.`;
+    expect(control.limitations.join()).not.toContain("TOC sha1 checksum");
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations).toContain(message);
+    expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual(
+      control.occurrences.map((row) => row.logical_path),
+    );
+  });
+
+  it("reports incomplete coverage for a checksum declaration with no size", async () => {
+    const content = Buffer.from('<pkg-info identifier="org.example.pkg"/>');
+    const length = String(content.length);
+    const file = `<file id="1"><name>PackageInfo</name><type>file</type><data><offset>0</offset><length>${length}</length><size>${length}</size></data></file>`;
+    const inspect = async (
+      name: string,
+      declaration: string,
+      algorithm: number,
+    ) =>
+      scanCanonicalArtifactInventory(
+        await fixture(
+          assembleXar(file, content, {
+            checksumAlgorithmId: algorithm,
+            tocChecksum: { xml: declaration, bytes: Buffer.alloc(0) },
+          }),
+          name,
+        ),
+      );
+    const absent = await inspect("absent.pkg", "", 0);
+    const malformed = await inspect(
+      "malformed-checksum.pkg",
+      '<checksum style="sha1"><offset>0</offset></checksum>',
+      1,
+    );
+    expect(absent.coverage.status).toBe("complete");
+    expect(malformed.coverage.status).toBe("unknown");
+    expect(malformed.limitations).toContain(
+      "The XAR TOC checksum could not be checked because its heap offset or size is missing or invalid.",
+    );
+    expect(
+      malformed.occurrences.map(({ logical_path }) => logical_path),
+    ).toEqual(absent.occurrences.map(({ logical_path }) => logical_path));
+  });
 });

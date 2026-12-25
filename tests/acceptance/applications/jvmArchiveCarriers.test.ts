@@ -541,6 +541,10 @@ const manifest = {
   name: "META-INF/MANIFEST.MF",
   data: "Multi-Release: true\n\n",
 };
+const ambiguousManifest = [
+  manifest,
+  { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
+];
 const base = { name: "app/Main.class", data: "base" };
 const override = {
   name: "META-INF/versions/11/app/Main.class",
@@ -562,13 +566,25 @@ for (const { name, members, reason, names } of [
   },
   {
     name: "ambiguous manifest",
+    members: [...ambiguousManifest, base, override],
+    reason: "manifest decision is unresolved",
+  },
+  {
+    name: "version-only candidate with ambiguous manifest",
+    members: [...ambiguousManifest, override],
+    reason: "manifest decision is unresolved",
+  },
+  {
+    name: "missing companion with ambiguous manifest",
     members: [
-      manifest,
-      { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
+      ...ambiguousManifest,
       base,
       override,
+      { name: "META-INF/versions/17/app/Missing.class", data: "later" },
     ],
-    reason: "manifest decision is unresolved",
+    names: ["app/Main", "app/Missing"],
+    reason:
+      "no effective JAR entry for the selected Java release (app/Missing.class)",
   },
   {
     name: "display-only match",

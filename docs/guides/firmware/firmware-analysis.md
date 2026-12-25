@@ -673,6 +673,10 @@ leaves inventory coverage unknown. A limitation names the extra byte count and
 the offset where they start. REA does not examine those bytes, and the
 partitions stay listed.
 
+Nonzero bytes in the padding after the selected geometry structure, or in the
+4,096-byte reserved area at the start of a raw image, also leave coverage
+unknown. A limitation gives their count and first offset.
+
 The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records
 across inspected copies. The supported maxima are eight slots, 8 MiB, and
