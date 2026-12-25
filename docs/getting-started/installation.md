@@ -196,9 +196,21 @@ rea.homeModules.default
 The module adds REA to `home.packages` and leaves your client files alone.
 Set `programs.rea.package` to use a different derivation. With Home Manager
 inside NixOS, import `rea.homeModules.default` in the user's home module.
-With `home-manager.useUserPackages = true`, check that `command -v rea`
-selects `/etc/profiles/per-user/$USER/bin/rea` before running setup.
-The saved command follows that user's packages when you rebuild NixOS.
+
+Before running setup, compare `command -v rea` with the launcher you
+want your clients to follow.
+
+| Home Manager installation                                  | Launcher                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| NixOS with `home-manager.useUserPackages = true`           | `/etc/profiles/per-user/$USER/bin/rea`                      |
+| User profile with Nix's `use-xdg-base-directories` enabled | `${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile/bin/rea` |
+| Default user profile                                       | `$HOME/.nix-profile/bin/rea`                                |
+
+If your shell finds `/run/current-system/sw/bin/rea` first, run the user
+profile's launcher by its full path. For example, run
+`"$HOME/.nix-profile/bin/rea" setup` for the default profile. A saved
+user command stays on that path even if you later remove the user
+package and the shell finds the system copy.
 
 You can also add the package directly. Pass the input to your home
 module with `extraSpecialArgs = { inherit rea; };`.
