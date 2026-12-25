@@ -199,6 +199,27 @@ it("bounds the checksum window by the declared ROM range at a shifted start", ()
   expect(rom.limitations.join("\n")).not.toContain("past the image");
 });
 
+it("reports checksum limits as file offsets for shifted ROM ranges", () => {
+  const empty = decodedRom({
+    imageBytes: 0x400,
+    romStart: 0x200,
+    romEnd: 0x3ff,
+  });
+  expect(empty.metadata.checksum.summed_bytes).toBe(0);
+  expect(empty.limitations.join("\n")).toContain(
+    "file offset 0x1ff, below 0x200",
+  );
+
+  const bounded = decodedRom({
+    imageBytes: 0x400,
+    romStart: 0x200,
+    romEnd: 0x6ff,
+  });
+  expect(bounded.limitations.join("\n")).toContain(
+    "file offset 0x4ff, past the image",
+  );
+});
+
 it("flags ROM and RAM ranges that disagree with the image", () => {
   const reversed = decodedRom({ romStart: 0x1000, romEnd: 0x10 });
   const text = reversed.limitations.join("\n");

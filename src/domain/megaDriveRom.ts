@@ -545,25 +545,24 @@ const parseMegaDriveImage = (
   const declaredBytes = romOrdered
     ? BigInt(romBusEnd) - BigInt(romBusStart) + 1n
     : null;
-  if (!romOrdered)
+  if (declaredBytes === null)
     note(
       `Declared ROM end 0x${romEnd.toString(16)} is before ROM start 0x${romStart.toString(16)}.`,
     );
   else {
-    const declared = declaredBytes!;
     const imageBytes = BigInt(image.length);
-    if (declared > imageBytes)
+    if (declaredBytes > imageBytes)
       note(
-        `Declared ROM range 0x${romStart.toString(16)}-0x${romEnd.toString(16)} is ${declared.toString()} bytes, longer than the ${imageBytes.toString()}-byte image.`,
+        `Declared ROM range 0x${romStart.toString(16)}-0x${romEnd.toString(16)} is ${declaredBytes.toString()} bytes, longer than the ${imageBytes.toString()}-byte image.`,
       );
-    else if (declared < imageBytes)
+    else if (declaredBytes < imageBytes)
       note(
-        `The image is ${imageBytes.toString()} bytes and the declared ROM range covers ${declared.toString()} bytes; bytes after that range stay in program.bin.`,
+        `The image is ${imageBytes.toString()} bytes and the declared ROM range covers ${declaredBytes.toString()} bytes; bytes after that range stay in program.bin.`,
       );
   }
   if (romBusStart !== 0)
     note(
-      `Declared ROM start is 0x${romStart.toString(16)}; file offset 0 is mapped at that address, and the checksum still sums image offset 0x200.`,
+      `Declared ROM start is 0x${romStart.toString(16)}, where file offset 0 is mapped. The checksum window starts at file offset 0x200.`,
     );
   if (!busOrdered(ramStart, ramEnd))
     note(
@@ -603,11 +602,11 @@ const parseMegaDriveImage = (
   const summed = megaDriveWordSum(image, checksumEnd);
   if (summed.empty)
     note(
-      `Declared ROM end 0x${romEnd.toString(16)} is below 0x200, so the checksum window is empty and the computed sum is 0.`,
+      `The ROM checksum window ends at file offset 0x${checksumEnd.toString(16)}, below 0x200, so the computed sum is 0.`,
     );
   else if (summed.bounded)
     note(
-      `Declared ROM end 0x${romEnd.toString(16)} is past the image; the checksum sums the ${String(summed.summedBytes)} bytes present from 0x200.`,
+      `The ROM checksum window ends at file offset 0x${checksumEnd.toString(16)}, past the image. The checksum sums the ${String(summed.summedBytes)} bytes present from 0x200.`,
     );
   const declaredChecksum = readUint16At(image, CHECKSUM_OFFSET, false);
   if (declaredChecksum !== summed.computed)
