@@ -1072,6 +1072,14 @@ file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
+When a reader admits a declared total of stored member bytes, a refusal
+reports `boundary: capacity`. This includes each Android DTBO payload and
+the declared output length of an Android sparse image. Work that charges
+decoded copies, such as byte-swapped Nintendo 64 images, or measures
+inflating output, such as tar, reports `boundary: memory`. Both use the
+same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
+distinguish an exact retry size from a lower bound.
+
 The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
 count the declared bytes of readable members before returning entries. ISO 9660
 counts files in every directory of the selected tree and skips interleaved

@@ -62,6 +62,9 @@ A decoded `exception_payload` contains the recorded exception type and
 message, instruction pointer, HRESULT, flags and CLR instance ID. The
 instruction pointer uses the recording's pointer width and is a historical
 address. The unmodified exception message may contain sensitive data.
+Conflicting definitions or an incomplete replacement definition leave a known
+metadata ID unresolved. REA retains those event headers and payload locations,
+and omits their event types and decoded exception fields.
 
 `source_coverage.payloads` counts decoded and unavailable payloads in the
 selected page for this event type. The event headers and trace totals are still

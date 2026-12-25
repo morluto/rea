@@ -146,25 +146,29 @@ export const eventBlock = (
     ]),
   );
 
-export const metadataBlock = (types: readonly TraceEventType[]): TraceObject =>
+export const metadataBlock = (
+  types: readonly (TraceEventType | Buffer)[],
+): TraceObject =>
   block(
     "MetadataBlock",
     Buffer.concat([
       blobHeader(true),
       ...types.map((type) => {
-        const payload = Buffer.concat([
-          u32(type.id),
-          utf16(type.provider),
-          u32(type.eventId),
-          utf16(type.name ?? ""),
-          u64(type.keywords ?? 0n),
-          u32(type.version ?? 1),
-          u32(4),
-          type.fields ?? u32(0),
-          ...(type.opcode === undefined
-            ? []
-            : [u32(1), Buffer.of(1, type.opcode)]),
-        ]);
+        const payload = Buffer.isBuffer(type)
+          ? type
+          : Buffer.concat([
+              u32(type.id),
+              utf16(type.provider),
+              u32(type.eventId),
+              utf16(type.name ?? ""),
+              u64(type.keywords ?? 0n),
+              u32(type.version ?? 1),
+              u32(4),
+              type.fields ?? u32(0),
+              ...(type.opcode === undefined
+                ? []
+                : [u32(1), Buffer.of(1, type.opcode)]),
+            ]);
         return Buffer.concat([
           Buffer.of(1 | 128),
           variable(0n),

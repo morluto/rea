@@ -619,6 +619,42 @@ describe("NetTrace exception payloads", () => {
     expect(trace.source_coverage.status).toBe("partial");
   });
 
+  it("keeps an ID unresolved after an incomplete replacement definition", () => {
+    const payload = exceptionThrownPayload();
+    const incomplete = Buffer.concat([u32(1), utf16("Other"), u32(81)]);
+    const bytes = traceStream([
+      metadataBlock([exceptionThrownType, { ...exceptionThrownType, id: 2 }]),
+      eventBlock([{ sequence: 1, payload }]),
+      metadataBlock([incomplete]),
+      eventBlock([{ sequence: 2, payload }]),
+      metadataBlock([incomplete]),
+      metadataBlock([exceptionThrownType]),
+      eventBlock([
+        { sequence: 3, payload },
+        { metadataId: 2, sequence: 4, payload },
+      ]),
+    ]);
+    const trace = parse(bytes, 0, 4, payload.length);
+    expect(trace.events.map(({ metadata_id }) => metadata_id)).toEqual([
+      1, 1, 1, 2,
+    ]);
+    expect(
+      trace.events.map(({ exception_payload }) => exception_payload?.status),
+    ).toEqual([undefined, undefined, undefined, "decoded"]);
+    expect(trace.event_types.map(({ metadata_id }) => metadata_id)).toEqual([
+      2,
+    ]);
+    expect(trace.summary.unknown_metadata_events).toBe(3);
+    expect(trace.source_coverage).toMatchObject({
+      status: "partial",
+      payloads: { decoded: 1, unavailable: 0 },
+    });
+    expect(trace.diagnostics.map(({ code }) => code)).toEqual([
+      "malformed-block",
+      "malformed-block",
+    ]);
+  });
+
   it("reports payload failures without losing event headers or subsequent events", () => {
     const payload = exceptionThrownPayload();
     const bytes = traceStream([

@@ -82,7 +82,7 @@ interface EventTypeState extends Omit<
   readonly providerNameAt: number;
   readonly eventName: string;
   readonly opcode: number | null;
-  identity: "current" | "unreadable" | "conflicting";
+  identity: "current" | "unreadable" | "unresolved";
   events: number;
 }
 
@@ -396,7 +396,17 @@ class NetTraceDecoder {
       payloadAt + payloadBytes,
       this.#checkpoint,
     );
-    const type = yield* readEventType(payload);
+    const metadataId = payload.u32();
+    const previous = this.#types.get(metadataId);
+    let type: NetTraceEventType;
+    try {
+      type = yield* readEventType(payload, metadataId);
+    } catch (failure: unknown) {
+      if (failure instanceof BinaryFormatFailure)
+        this.#invalidateTypeIdentity(previous);
+      throw failure;
+    }
+    if (previous?.identity === "unresolved") return;
     const { providerName, eventName } = type;
     const nameCharacters =
       (providerName.end -
@@ -404,8 +414,6 @@ class NetTraceDecoder {
         eventName.end -
         eventName.start) /
       2;
-    const previous = this.#types.get(type.metadataId);
-    if (previous?.identity === "conflicting") return;
     if (
       previous !== undefined &&
       (previous.eventId !== type.eventId ||
@@ -419,8 +427,7 @@ class NetTraceDecoder {
             ),
           ))
     ) {
-      previous.identity = "conflicting";
-      this.#unknownEvents += previous.events;
+      this.#invalidateTypeIdentity(previous);
       this.#diagnose(
         "conflicting-metadata",
         payloadAt,
@@ -462,6 +469,12 @@ class NetTraceDecoder {
     });
   }
 
+  #invalidateTypeIdentity(type: EventTypeState | undefined): void {
+    if (type === undefined || type.identity === "unresolved") return;
+    type.identity = "unresolved";
+    this.#unknownEvents += type.events;
+  }
+
   #visitEvent(header: Readonly<NetTraceEventHeader>, payloadAt: number): void {
     const ordinal = this.#total;
     this.#total += 1;
@@ -469,7 +482,7 @@ class NetTraceDecoder {
     if (type?.identity === "current") type.events += 1;
     else {
       this.#unknownEvents += 1;
-      if (type?.identity !== "conflicting")
+      if (type?.identity !== "unresolved")
         this.#unknownType(header.metadataId, payloadAt);
     }
     this.#observeSequence(
@@ -518,7 +531,7 @@ class NetTraceDecoder {
     const budget = this.#exceptionBytes;
     if (budget === undefined || this.#recording === null) return;
     for (const event of this.#exceptionEvents) {
-      if (this.#types.get(event.metadata_id)?.identity !== "conflicting")
+      if (this.#types.get(event.metadata_id)?.identity !== "unresolved")
         yield* this.#decodeExceptionPayload(
           event,
           budget,
@@ -637,7 +650,7 @@ class NetTraceDecoder {
     const providers = new Map<string, NetTrace["providers"][number]>();
     for (const type of this.#types.values()) {
       if (this.#checkpoint()) yield;
-      if (type.identity === "conflicting") continue;
+      if (type.identity === "unresolved") continue;
       const provider = providers.get(type.providerName) ?? {
         name: type.providerName,
         event_types: 0,
@@ -702,7 +715,7 @@ class NetTraceDecoder {
     yield* this.#decodeExceptions();
     const providers = yield* this.#providers();
     const types = [...this.#types.values()].filter(
-      ({ identity }) => identity !== "conflicting",
+      ({ identity }) => identity !== "unresolved",
     );
     const listedProviders = this.#limited(
       providers,
