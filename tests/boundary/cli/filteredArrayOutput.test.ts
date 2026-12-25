@@ -116,6 +116,15 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("preserves line breaks around long indented YAML fields", async () => {
+  const text = `  ${"line ".repeat(20)}end\n  \nnext`;
+  const value = { rows: [{ text }, { text: `\n${text}\n` }] };
+  const result = await runFilteredCli(value, "yaml", "rows[].text");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+});
+
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
   const result = await runFilteredCli(value, "yaml");

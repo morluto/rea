@@ -1,10 +1,13 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { logProjected } from "../cliLogging.js";
+import {
+  cliOutcomeFromResult,
+  logCliOutcome,
+  projectedCliOutcome,
+} from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
@@ -115,9 +118,9 @@ export const registerContractDocumentCommand = <
         readonly options: Readonly<Record<string, unknown>>;
       }) =>
         withCommandCancellation((signal) =>
-          logProjected(logger, description.command, async () => {
+          logCliOutcome(logger, description.command, async () => {
             const delivery = description.admitDelivery(values);
-            if (!delivery.ok) return projectAnalysisError(delivery.error);
+            if (!delivery.ok) return cliOutcomeFromResult(delivery);
             const opening =
               description.sessionTarget === undefined
                 ? ok({} as Readonly<Record<string, unknown>>)
@@ -125,13 +128,13 @@ export const registerContractDocumentCommand = <
                     description.contract.name,
                     { ...values, ...args },
                   );
-            if (!opening.ok) return projectAnalysisError(opening.error);
+            if (!opening.ok) return cliOutcomeFromResult(opening);
             const decoded = await parseCliJsonInput(
               args[description.key]!,
               contract.name,
               signal,
             );
-            if (!decoded.ok) return decoded.error;
+            if (!decoded.ok) return cliOutcomeFromResult(decoded);
             const refused =
               typeof decoded.value === "object" && decoded.value !== null
                 ? refusedDocumentFieldError(
@@ -140,7 +143,8 @@ export const registerContractDocumentCommand = <
                     decoded.value,
                   )
                 : undefined;
-            if (refused !== undefined) return projectAnalysisError(refused);
+            if (refused !== undefined)
+              return cliOutcomeFromResult(err(refused));
             const document = resolveCliJsonPaths(
               decoded.value,
               description.callerPaths,
@@ -161,7 +165,7 @@ export const registerContractDocumentCommand = <
                       ),
                     );
               })());
-            return run(document, {
+            const result = await run(document, {
               signal,
               operation: contract.name,
               spelled: decoded.value,
@@ -178,6 +182,7 @@ export const registerContractDocumentCommand = <
                 values,
               ) as CliOptionValues<CliOptions>,
             });
+            return projectedCliOutcome(result);
           }),
         ),
     } as never,

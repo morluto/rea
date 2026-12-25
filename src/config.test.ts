@@ -233,7 +233,9 @@ describe("runtime configuration", () => {
       ok: true,
       value: { analysisProvider: "ida", idaMcpConfigPath: "/tmp/ida-mcp.json" },
     });
-    expect(parseConfig({ REA_IDA_MCP_CONFIG: "relative.json" }).ok).toBe(false);
+    expect(parseEnvironment({ REA_IDA_MCP_CONFIG: "relative.json" }).ok).toBe(
+      false,
+    );
     expect(parseConfig({ REA_ANALYSIS_PROVIDER: "ghidra" })).toMatchObject({
       ok: true,
       value: { analysisProvider: "ghidra" },
@@ -545,6 +547,7 @@ describe("configuration failure diagnostics", () => {
     ["GHIDRA_INSTALL_DIR", "./fixture"],
     ["JAVA_HOME", "./jdk"],
     ["REA_GHIDRA_NATIVEAOT_JAR", "./missing.jar"],
+    ["REA_IDA_MCP_CONFIG", "./ida-mcp.json"],
   ])(
     "names the rejected %s and its absolute-path constraint",
     (setting, value) => {

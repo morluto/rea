@@ -357,15 +357,27 @@ describe("function comparison normalized identity", () => {
     },
   );
 
-  it.each(["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"])(
-    "keeps unqualified label %s unknown regardless of spelling",
-    (name) => {
+  it.each([
+    ...["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"].map(
+      (name) => ({ name, symbol: null }),
+    ),
+    {
+      name: "entry",
+      symbol: {
+        ...procedure("0x1000", "entry").symbol,
+        source: "imported",
+        loader_role: "entry-point",
+      },
+    },
+  ])(
+    "keeps label $name without a file-supplied symbol unknown regardless of spelling",
+    ({ name, symbol }) => {
       const generated = (base: "0x1000" | "0x2000") =>
         functionDossierSchema.parse({
           ...dossier("return 0;", base),
           procedure: {
             ...procedure(base, name),
-            symbol: null,
+            symbol,
             name,
             signature: "int helper(void)",
             locals: [],

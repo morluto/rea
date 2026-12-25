@@ -2,7 +2,6 @@ import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnec
 import { structured, text } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
@@ -41,7 +40,10 @@ import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCap
 import { unsupportedTarget } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { JavaScriptRuntimeObservationPort } from "../../../src/ports/javascript/JavaScriptRuntimeObservationPort.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  linkFixtureClient,
+  connectFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<void> }> = [];
 
@@ -81,15 +83,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       { kind: "session", session },
       { sqliteDatabase: new SqliteDatabaseService(provider) },
     );
-    const client = new Client(
-      { name: "sqlite-admission", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "sqlite-admission",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const inspection = client.callTool({
         name: "inspect_sqlite_database",
         arguments: { path: database.path, table: "records", columns: ["id"] },
@@ -168,18 +166,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       { kind: "session", session },
       { sqliteDatabase: new SqliteDatabaseService(provider) },
     );
-    const client = new Client(
-      {
-        name: "sqlite-retained-observation",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "sqlite-retained-observation",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const result = await client.callTool({
         name: "inspect_sqlite_database",
         arguments: { path: database.path, table: "records", columns: ["id"] },
@@ -409,16 +400,12 @@ it("closes the bound Go, IL2CPP and web-capture services and retries failed shut
       },
     },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "bound-service-lifecycle", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const result = await client.callTool({
       name: "inspect_go_binary",
       arguments: { path: "/tmp/go-fixture" },

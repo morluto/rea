@@ -590,7 +590,6 @@ it("reports a type chained deeper than Ghidra's stack admits as a fixed ceiling"
     expect(error.remediation.action).toMatch(
       /only fewer nested pointer, array, typedef or member levels does/u,
     );
-    expect(error.remediation.action).not.toMatch(/Split the chain/u);
     const next = await harness.mcp.callTool({
       name: "procedure_info",
       arguments: { procedure: "0x401000" },

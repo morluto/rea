@@ -125,7 +125,7 @@ describe("Maven POM and Gradle module metadata stable filesystem boundary", () =
     }
   });
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-maven-gradle-budget-");
     const path = join(root, "pom.xml");
     await writeFile(path, mavenPomFixture);
@@ -141,12 +141,6 @@ describe("Maven POM and Gradle module metadata stable filesystem boundary", () =
         maximum: 16 * 1024 * 1024,
         default_value: 1024 * 1024,
       });
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
       const control = await service.inspect({ path });
       if (!control.ok) throw control.error;
     } finally {

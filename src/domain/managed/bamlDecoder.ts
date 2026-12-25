@@ -577,6 +577,10 @@ export const decodeBaml = (
           ? truncatedInput(BAML_FORMAT, `${String(name)} size is truncated`, {
               offset: dataStart,
               field: "record.size",
+              extent: {
+                availableBytes: bytes.length - dataStart,
+                requiredBytes: bytes.length - dataStart + 1,
+              },
             })
           : malformedInput(
               BAML_FORMAT,
@@ -976,6 +980,7 @@ export const decodeBaml = (
       {
         offset,
         field: "DocumentEnd",
+        extent: { availableBytes: 0, requiredBytes: 1 },
       },
     );
 

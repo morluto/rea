@@ -42,7 +42,8 @@ import { extname } from "node:path";
 
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
-  classifyTargetFilesystemFailure,
+  classifyBinaryTargetFilesystemFailure,
+  type TargetFilesystemContext,
   type TargetFilesystemStage,
 } from "../domain/binaryTargetFilesystemFailure.js";
 import {
@@ -107,10 +108,6 @@ import {
 } from "../domain/iso9660/iso9660Structures.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
 import {
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "../domain/windows/prefetchFormat.js";
-import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../domain/firmware/espFlashLocation.js";
@@ -128,7 +125,10 @@ import {
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
 import { readJvmClassIdentity } from "../domain/java/jvmClassFile.js";
 import type { JvmClassMetadata } from "../domain/formatMetadata/jvmClassMetadata.js";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -166,8 +166,7 @@ export const parseBinaryTarget = async (
       ),
     );
   }
-  const cwd = options.cwd ?? process.cwd();
-  const candidate = absoluteCallerPath(admitted.data, { cwd });
+  const candidate = absoluteCallerPath(admitted.data, { cwd: options.cwd });
   let stage: TargetFilesystemStage = "resolve";
   const resolve = async (): Promise<TargetResolution> => {
     throwIfTargetResolutionCancelled(signal);
@@ -249,7 +248,7 @@ export const parseBinaryTarget = async (
         return targetResolutionFailure(
           operationFailure ?? outcome.cause,
           candidate,
-          stage,
+          { stage },
           signal,
         );
       return finalizedTargetResolution(outcome.value, signal);
@@ -272,7 +271,18 @@ export const parseBinaryTarget = async (
       bindRegularFileCleanup(cause, error);
       return err(error);
     }
-    return targetResolutionFailure(cause, candidate, stage, signal);
+    return targetResolutionFailure(
+      cause,
+      candidate,
+      {
+        stage,
+        windowsDrivePath:
+          stage === "resolve"
+            ? windowsShellDrivePath(admitted.data)
+            : undefined,
+      },
+      signal,
+    );
   }
 };
 
@@ -625,8 +635,13 @@ const readOpenedBinaryTarget = async (
     signal,
   );
   if (!detected.ok) {
+    const claimed = await claimsLeadingExecutableHeader(
+      handle,
+      metadata.size,
+      signal,
+    );
     if (
-      !(await claimsLeadingExecutableHeader(handle, metadata.size, signal)) &&
+      !claimed &&
       (await hasTrailingZipArchive(metadata.size, (position, length) =>
         readHandleRange(handle, position, length, signal),
       ))
@@ -663,7 +678,9 @@ const readOpenedBinaryTarget = async (
             signal,
           ),
         },
-        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
+        ...(claimed
+          ? {}
+          : { remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION }),
       }),
     );
   }
@@ -724,7 +741,9 @@ const targetFileCleanupError = (
               "resolve_binary_target",
               carriedReason(cancellation.reason),
             )
-          : (classifyTargetFilesystemFailure(candidate, physical, stage) ??
+          : (classifyBinaryTargetFilesystemFailure(candidate, physical, {
+              stage,
+            }) ??
             new BinaryTargetError(
               failure.path,
               "Target read failed before file cleanup",
@@ -766,7 +785,7 @@ const targetFileCleanupError = (
 const targetResolutionFailure = (
   cause: unknown,
   candidate: string,
-  stage: TargetFilesystemStage,
+  context: TargetFilesystemContext,
   signal?: AbortSignal,
 ): TargetResolution => {
   const physical =
@@ -788,7 +807,11 @@ const targetResolutionFailure = (
         ),
       );
   }
-  const failure = classifyTargetFilesystemFailure(candidate, physical, stage);
+  const failure = classifyBinaryTargetFilesystemFailure(
+    candidate,
+    physical,
+    context,
+  );
   if (failure === undefined) throw physical;
   return err(retainTargetCancellation(failure, signal));
 };
@@ -948,10 +971,10 @@ const detectArtifactFormat = async (
           recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
       }
       if (recognitionPrefix.length === before) {
-        recognition = recognizeArtifactFormat(
-          recognitionInput(),
-          recognition.index + 1,
-        );
+        recognition = recognizeArtifactFormat(recognitionInput(), {
+          ...recognition,
+          index: recognition.index + 1,
+        });
         continue;
       }
     } else if (recognition.format === "kubernetes-audit-log") {
@@ -981,10 +1004,7 @@ const detectArtifactFormat = async (
       );
       espFlashLayout = located.ok || typeof located.error !== "string";
     }
-    recognition = recognizeArtifactFormat(
-      recognitionInput(),
-      recognition.index,
-    );
+    recognition = recognizeArtifactFormat(recognitionInput(), recognition);
   }
   if (isTruncatedInesSelection(path, recognitionPrefix, initial.size))
     return "ines";

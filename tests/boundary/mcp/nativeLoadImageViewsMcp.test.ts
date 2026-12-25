@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -14,8 +13,8 @@ import {
   nativeRawLoadImageFixture,
 } from "../../fixtures/nativeLoadImage.js";
 import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
 const connectMcp = lazyLocalToolsMcp();
@@ -166,19 +165,15 @@ it("delivers load-image summaries from the complete retained public-tool observa
     close: async () => ok(null),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "load-image-summary", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "load-image-summary",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: process.execPath },

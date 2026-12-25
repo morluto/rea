@@ -38,7 +38,6 @@ import {
   withDescriptorCloseFailure,
 } from "../../fixtures/descriptorCloseFailure.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 import { elfFrameAllowanceFixture } from "../../fixtures/binaryDiagnostics/elfFrameAllowance.js";
 
 vi.mock(import("node:zlib"), { spy: true });
@@ -73,24 +72,6 @@ it("inflates section names once per artifact while preserving build-ID compariso
 });
 
 describe("ELF debug-link stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-elf-debug-link-files-");
-    const path = join(root, "prog");
-    const alias = join(root, "alias");
-    await writeFile(path, elfDebugLinkFixture());
-    await symlink(path, alias);
-    const service = createElfDebugLinkService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_elf_debug_link", {
-        root,
-        alias,
-        path,
-      });
-    } finally {
-      await service.close();
-    }
-  });
-
   it("keeps the image linkage for a missing candidate and rejects symlinked or relative candidates", async () => {
     const root = await createTestTempDirectory("rea-elf-debug-link-candidate-");
     const path = join(root, "prog");

@@ -53,6 +53,7 @@ processTest.skipIf(
     for (const script of [
       "scripts/verify/rea-numeric-limits.mjs",
       "scripts/verify/bounded-file-reads.mjs",
+      "scripts/verify/string-literal-guard.mjs",
     ]) {
       await copyFile(script, join(root, script));
     }

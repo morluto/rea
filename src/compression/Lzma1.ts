@@ -242,14 +242,7 @@ export const lzma1AloneFromRaw = (raw: Buffer, size: bigint): Buffer => {
   return alone;
 };
 
-/**
- * Decode a private LZMA-Alone copy of a stream whose size its format declares
- * outside the stream. A writer may end it at that size or with an end marker;
- * any other trailing byte is malformed.
- *
- * @public LzmaUnityBlock's worker loads it by module URL, which static
- * analysis cannot follow.
- */
+/** @public */
 export const decodeLzma1KnownSize = (
   codec: Lzma1Codec,
   privateStreamCopy: Buffer,

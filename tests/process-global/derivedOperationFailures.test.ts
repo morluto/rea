@@ -3,7 +3,7 @@ import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { InMemoryTransport, Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -75,7 +75,7 @@ import {
   nativeMatchingInventory,
   nativeMatchingDetails,
 } from "../fixtures/nativeFunctionMatching.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 const expectUnexpectedToolFailure = (
   response: Awaited<ReturnType<Client["callTool"]>>,
@@ -201,18 +201,11 @@ const withSdk = async <Value>(
     );
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "derived-operation-failures",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "derived-operation-failures",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return await run({ client, session });
   } finally {
     await Promise.allSettled([client.close(), server.close(), session.close()]);

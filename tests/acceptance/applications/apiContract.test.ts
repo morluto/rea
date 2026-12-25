@@ -7,13 +7,20 @@ import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { apiContractSchema } from "../../../src/domain/apiContract/apiContract.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+
+const sharedMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
 
 type McpCall = Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
 const fixture = new URL(
@@ -219,9 +226,7 @@ cliTest(
       "00441c05add60f28da55eb4563d3fb6bbda364ba8eb7b381e2e2c98613005c82",
     );
     await writeFile(path, bytes);
-    const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { client, call } = await sharedMcp();
     const schemas = await advertisedMcpToolSchemas(
       client,
       "inspect_api_contract",
@@ -312,9 +317,7 @@ cliTest(
         },
       }),
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const complete = await call("inspect_api_contract", {
       path,
       detail: "complete",
@@ -400,9 +403,7 @@ cliTest(
     value.servers = [{ url: reference }];
     const bytes = JSON.stringify(value);
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const complete = await call("inspect_api_contract", {
       path,
       detail: "complete",
@@ -560,9 +561,7 @@ it("pages an oversized retained OpenAPI row without losing its identity", async 
       },
     }),
   );
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "application,session",
-  });
+  const { call } = await sharedMcp();
   const summary = asView(
     await call("inspect_api_contract", { path, detail: "summary" }),
   );

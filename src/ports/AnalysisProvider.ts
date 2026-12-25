@@ -250,6 +250,11 @@ export interface ProviderRuntimeLineageSnapshot {
   readonly observation: ProcessLineageObservation;
 }
 
+export interface ProviderCommandCleanup {
+  readonly providerId: string;
+  readonly unconfirmedStops: number;
+}
+
 export interface ProviderRequestActivitySnapshot {
   readonly provider: ProviderIdentity;
   readonly active: {
@@ -270,6 +275,7 @@ export interface AnalysisClient extends AnalysisOperationPort {
   sessionResets?(): readonly ProviderSessionReset[];
   runtimeLineageSnapshots?(): readonly ProviderRuntimeLineageSnapshot[];
   requestActivitySnapshots?(): readonly ProviderRequestActivitySnapshot[];
+  pendingCommandStops?(): readonly ProviderCommandCleanup[];
   reuseReadiness?(): "ready" | "blocked" | "unknown";
   operationHealthSnapshot?(): ProviderOperationHealth | undefined;
   unsavedCloseReport?(): EngineCloseReport | null;

@@ -1,3 +1,4 @@
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -983,6 +984,20 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   ).toBe(true);
 });
 
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await nugetNupkgFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parseFixtureReport(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.identity?.id).toBe("Demo.Package");
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
+});
 it.each([
   ["other.nuspec", "root-nuspec", 2],
   ["demo.package.nuspec", "opc-relationship", 1],
@@ -1097,6 +1112,10 @@ it("inherits xml:space for publisher text until the field resets it", async () =
     authors: "Casey",
     description: "    first\n    second\n",
   });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("nuget-nupkg", parseFixture);
 });
 
 it.each(["P", "PK", "PK\x03", "PK\x05"])(

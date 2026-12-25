@@ -158,6 +158,41 @@ it.each(["disabled", "assigned"])(
   },
 );
 
+it("reads the options that Linux v6.6 conf writes without a value", async () => {
+  const config = [
+    "CONFIG_BCM_CHIP_NUMBER=",
+    "CONFIG_BCM_BASE=",
+    "CONFIG_HZ=250",
+    'CONFIG_LOCALVERSION=""',
+    "CONFIG_EMBEDDED=y",
+    "# CONFIG_MODULE_SIG is not set",
+  ];
+  for (const ending of ["\n", "\r\n"]) {
+    const report = await parse(
+      framed(gzipSync(config.map((line) => `${line}${ending}`).join(""))),
+    );
+    expect(report.config).toMatchObject({
+      status: "present",
+      reason: null,
+      option_count: 6,
+    });
+    expect(
+      report.config.entries.map(({ name, kind, value }) => [name, kind, value]),
+    ).toEqual([
+      ["CONFIG_BCM_CHIP_NUMBER", "empty", ""],
+      ["CONFIG_BCM_BASE", "empty", ""],
+      ["CONFIG_HZ", "number", "250"],
+      ["CONFIG_LOCALVERSION", "string", ""],
+      ["CONFIG_EMBEDDED", "y", "y"],
+      ["CONFIG_MODULE_SIG", "not_set", null],
+    ]);
+    expect(report.coverage).toMatchObject({
+      status: "complete",
+      examined_entries: 6,
+    });
+  }
+});
+
 it("refuses malformed Kconfig values without returning entries", async () => {
   for (const value of [
     '"open',
@@ -167,6 +202,7 @@ it("refuses malformed Kconfig values without returning entries", async () => {
     '"a\rb"',
     "y\u2028",
     "xyz",
+    " ",
   ]) {
     const report = await parse(framed(gzipSync(`CONFIG_X=${value}\n`)));
     expect(report.config, JSON.stringify(value)).toMatchObject({

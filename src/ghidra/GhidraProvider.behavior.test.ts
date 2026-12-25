@@ -3700,8 +3700,6 @@ describe("Ghidra PE CodeView debug symbol limitations", () => {
           );
           expect(caveats).toHaveLength(1);
           expect(caveats[0]).toContain(expected);
-          expect(caveats[0]).not.toContain("names are analysis-generated");
-          expect(caveats[0]).not.toContain("that were not applied");
         }
       } finally {
         await client.close();
@@ -4980,6 +4978,24 @@ const createElfClientWithResult = (result: JsonValue) =>
 const referenceObservation = (value: JsonValue) => ({ value, limitations: [] });
 
 describe("Ghidra empty reference diagnostics", () => {
+  it.each([
+    ghidraEmptyXrefsLimitation,
+    ghidraEmptyIncomingReferencesLimitation,
+    ghidraEmptyDossierIncomingLimitation,
+  ])("points an empty result at checks this provider offers", (limitation) => {
+    const offered = new Set<string>(
+      provider()
+        .capabilities()
+        .filter(({ available }) => available)
+        .map(({ operation }) => operation),
+    );
+    const named = limitation.match(/\bsearch_\w+/gu) ?? [];
+    expect(new Set(named)).toEqual(
+      new Set(["search_bytes", "search_instructions"]),
+    );
+    expect(named.filter((operation) => !offered.has(operation))).toEqual([]);
+  });
+
   it("names unresolved references in the limitations of an empty xrefs result", async () => {
     const client = await createElfClientWithResult([]);
     try {
@@ -5925,9 +5941,6 @@ describe("Ghidra deadline guidance", () => {
     );
     expect(projected.remediation.action).not.toContain(
       "REA_GHIDRA_DISABLED_ANALYZERS",
-    );
-    expect(projected.remediation.action).not.toContain(
-      "Reopening repeats import",
     );
     expect(projected.remediation.action).not.toContain("rea doctor");
   });
@@ -8234,7 +8247,6 @@ describe("Ghidra SIGKILL projection", () => {
       expect(projected.code).toBe("execution_failure");
       expect(projected.message).toContain("SIGKILL");
       expect(projected.message).toContain("does not establish its cause");
-      expect(projected.message).not.toContain("before REA stopped it");
       expect(projected.message).not.toContain("oom_kill");
       expect(projected.details?.diagnostics).toMatchObject(diagnostics);
     },

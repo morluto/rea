@@ -195,7 +195,9 @@ export const python2StateDictPickle = (
 
 export const storedZip = (
   members: readonly (readonly [string, Buffer])[],
+  dataDescriptors = false,
 ): Buffer => {
+  const flags = dataDescriptors ? 0x0808 : 0x0800;
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -205,26 +207,32 @@ export const storedZip = (
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(flags, 6);
     local.writeUInt16LE(0x5021, 12);
-    local.writeUInt32LE(checksum, 14);
-    local.writeUInt32LE(content.length, 18);
-    local.writeUInt32LE(content.length, 22);
+    const sizes = Buffer.alloc(12);
+    sizes.writeUInt32LE(checksum, 0);
+    sizes.writeUInt32LE(content.length, 4);
+    sizes.writeUInt32LE(content.length, 8);
+    if (!dataDescriptors) sizes.copy(local, 14);
+    const descriptor = dataDescriptors
+      ? Buffer.concat([Buffer.from("PK\u0007\u0008"), sizes])
+      : Buffer.alloc(0);
     local.writeUInt16LE(nameBytes.length, 26);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(flags, 8);
     central.writeUInt16LE(0x5021, 14);
     central.writeUInt32LE(checksum, 16);
     central.writeUInt32LE(content.length, 20);
     central.writeUInt32LE(content.length, 24);
     central.writeUInt16LE(nameBytes.length, 28);
     central.writeUInt32LE(offset, 42);
-    locals.push(local, nameBytes, content);
+    locals.push(local, nameBytes, content, descriptor);
     centrals.push(central, nameBytes);
-    offset += local.length + nameBytes.length + content.length;
+    offset +=
+      local.length + nameBytes.length + content.length + descriptor.length;
   }
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
@@ -241,6 +249,7 @@ export const pytorchZipFixture = (
     readonly dataPickle?: Buffer;
     readonly omit?: readonly string[];
     readonly byteorder?: string;
+    readonly dataDescriptors?: boolean;
   } = {},
 ): Buffer =>
   storedZip(
@@ -257,6 +266,7 @@ export const pytorchZipFixture = (
         ["archive/.data/serialization_id", Buffer.from("1234567890")],
       ] as const
     ).filter(([name]) => !(options.omit ?? []).includes(name)),
+    options.dataDescriptors,
   );
 
 const LEGACY_MAGIC = 0x1950a86a20f9469cfc6cn;
