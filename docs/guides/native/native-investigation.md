@@ -2215,6 +2215,34 @@ missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
 
+## Find a function in another build
+
+After an update, a function you already know usually has a new address. To find
+it with Ghidra:
+
+1. Open the old build and call `derive_byte_signature` with the function's entry
+   address. Bytes that encode addresses are left open, so the signature still
+   matches after code moves.
+2. If `status` is `ambiguous`, the function looks like the places in
+   `competing`. Raise `max_length` if `limited_by` is `max_length`, or use a more
+   distinctive address inside the function.
+3. Open the new build and pass `pattern` to `search_bytes`, with `mask` if it is
+   not null.
+
+One match is the function's new address. Several matches are candidates to check
+by hand. No match means that these instructions changed, or are outside searched
+memory; it does not show that the function was removed. The search result lists
+skipped blocks.
+
+A match shows that the first instructions are the same, not the whole function.
+Compare both versions with `analyze_function` and `compare_functions` before you
+carry a finding over. REA does not copy names to the new build; use
+`set_addresses_names` for that.
+
+In the CLI, run `rea derive-byte-signature ./old 0x401000 --provider ghidra`,
+then `rea search-bytes ./new PATTERN --provider ghidra`. Add `--mask MASK` if
+the signature has a mask.
+
 ## Find code that uses a constant
 
 Use `search_instructions` when you know a value or an instruction idiom but not
