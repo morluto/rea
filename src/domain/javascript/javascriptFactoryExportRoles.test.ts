@@ -218,6 +218,28 @@ it.each([
   expect(analysis.analysis_coverage.semantics.unknown_findings).toBe(1);
 });
 
+it.each([
+  [
+    "e.exports = { ...{ get first() { delete this.later; return 1; }, later: 2 }, own: 3 };",
+    ["first", "own"],
+  ],
+  [
+    "n.d(e.exports, { ...{ get first() { delete this.later; return () => 1; }, later: () => 2 }, own: () => 3 });",
+    ["first", "own"],
+  ],
+])(
+  "keeps the keys from a getter-bearing spread uncertain in %s",
+  (body, actual) => {
+    const factory = `(e, t, n) { ${body} }`;
+    expect(conventionExports(factory)).toEqual(actual);
+    const analysis = analyzeJavaScriptStaticSource(webpackChunk(factory));
+    expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual([
+      "own",
+    ]);
+    expect(analysis.analysis_coverage.semantics.unknown_findings).toBe(1);
+  },
+);
+
 it("reports an unreadable spread inside an export object as unknown", () => {
   const analysis = analyzeJavaScriptStaticSource(
     webpackChunk("(e, t) { e.exports = { ...readExports, own: 1 }; }"),

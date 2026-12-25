@@ -19,7 +19,7 @@
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
 - Finish semantic analysis of minified JavaScript with large groups of variables that alias each other, such as the pdf.js OpenJPEG fallback, instead of stopping at the member-mutation limit. [#2498](https://github.com/morluto/rea/issues/2498).
 
-- Recover known CommonJS exports through nested object spreads and report unknown coverage when an export key cannot be resolved. [#24115](https://github.com/morluto/rea/pull/24115). Thanks @XiaoBinGan.
+- Recover known CommonJS exports through nested object spreads and report unknown coverage when an export key cannot be resolved, including when a spread invokes a getter. [#24115](https://github.com/morluto/rea/pull/24115). Thanks @XiaoBinGan.
 
 - Report Electron windows and other direct Electron calls in Webpack bundles that load chunks on demand, such as Bitwarden desktop, when `electron` is loaded before any chunk can be. [#7253](https://github.com/morluto/rea/issues/7253).
 

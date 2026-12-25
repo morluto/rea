@@ -7,10 +7,9 @@ import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
-  isObjectPrototypeSetter,
   stringValue,
   semanticStaticPropertyKey,
-  unwrapJavaScriptExpression,
+  staticObjectPropertyNames,
 } from "./javascriptAstValues.js";
 import {
   withoutUnusedFactoryDefaults,
@@ -293,19 +292,11 @@ const collectObjectKeys = (
   output: Set<string>,
   unresolved: () => void,
 ): void => {
-  for (const property of object.properties) {
-    if (t.isSpreadElement(property)) {
-      const spread = unwrapJavaScriptExpression(property.argument).node;
-      if (t.isObjectExpression(spread))
-        collectObjectKeys(spread, output, unresolved);
-      else unresolved();
-      continue;
-    }
-    if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) continue;
-    const name = semanticStaticPropertyKey(property.key, property.computed);
-    if (name === null) unresolved();
-    else if (!isObjectPrototypeSetter(property, name)) addExport(output, name);
+  const keys = staticObjectPropertyNames(object);
+  if ("names" in keys) {
+    for (const name of keys.names) addExport(output, name);
   }
+  if (keys.status !== "complete") unresolved();
 };
 
 const addExport = (output: Set<string>, name: string): void => {
