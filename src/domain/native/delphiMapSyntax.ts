@@ -11,6 +11,7 @@ type DelphiMapHeader =
       readonly kind:
         | "by_name"
         | "by_value"
+        | "segments"
         | "structure"
         | "resource-end"
         | "malformed-lines";
@@ -20,7 +21,7 @@ type DelphiMapHeader =
 const SOURCE_PREFIX = "Line numbers for";
 const SOURCE_SECTION = /\)[ \t]+segment[ \t]+/gu;
 const NON_LOOKUP_HEADER =
-  /^(?:Start[ \t]+Length[ \t]+Name[ \t]+Class|Detailed map of segments|Program entry point at[ \t]+[0-9a-f]+:[0-9a-f]+)$/iu;
+  /^(?:Start[ \t]+Length[ \t]+Name[ \t]+Class|Program entry point at[ \t]+[0-9a-f]+:[0-9a-f]+)$/iu;
 
 export const delphiMapLines = (text: string) =>
   text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/gu);
@@ -55,6 +56,7 @@ export const parseDelphiMapHeader = (
   if (/^Address[ \t]+Publics by Name$/u.test(line)) return { kind: "by_name" };
   if (/^Address[ \t]+Publics by Value$/u.test(line))
     return { kind: "by_value" };
+  if (/^Detailed map of segments$/iu.test(line)) return { kind: "segments" };
   if (NON_LOOKUP_HEADER.test(line)) return { kind: "structure" };
   if (line === "Bound resource files") return { kind: "resource-end" };
   if (/^Line numbers for(?:[ \t]|$)/u.test(line)) {

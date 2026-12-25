@@ -301,7 +301,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
     kind: "native-provider",
     description:
-      "Look up recorded public symbols or source lines in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default) or lines, filter by exact hexadecimal segment:offset with address, and optionally filter publics by exact case-sensitive symbol. Pages retain aliases and first row provenance from both public tables. Malformed rows give partial coverage. When the requested collection has no table, page.table_present is false. The recorded coordinate and source text are MAP evidence. Executable association and conversion to file offsets, RVAs or runtime addresses require separate evidence.",
+      "Inspect recorded public symbols, source lines, or detailed segments in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default), lines, or segments. Filter by exact hexadecimal segment:offset with address, or by exact case-sensitive symbol in publics. Public pages retain aliases and provenance from both tables. Segment rows retain the recorded start, hexadecimal length, class, name, group, module and attributes. Malformed rows give partial coverage. If the selected table is absent, page.table_present is false. Executable association and address conversion require separate evidence.",
     inputSchema: inspectDelphiMapInputSchema,
     outputSchema: evidenceResultOf(delphiMapSchema),
     examples: [
