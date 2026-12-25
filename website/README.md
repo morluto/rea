@@ -10,34 +10,53 @@ English sources are in `website/public/`; translations are standard gettext PO
 catalogs in `website/locales/`. The site uses HTML, CSS and small
 scripts for copying code, following code comparisons and playing the dinosaur
 speed reconstruction. Small Python commands maintain shared HTML, prepare
-downloads and check the site. There is no frontend framework, bundler or npm
-dependency. A build generates all editions in `website/_site/`. The resulting
-files work as ordinary static files; language switching needs no JavaScript.
+downloads and check the site. The site uses ordinary static files without a
+frontend framework or bundler. A build generates all editions in
+`website/_site/`. Language switching needs no JavaScript. When the browser's
+languages prefer another complete edition of the page, a small floating offer
+links to it in that language until the reader picks a language or dismisses it.
+Each catalog's `View this page in English` and `Dismiss` messages supply the offer
+in its own language; without them the offer shows the language name, and the
+page's translation status is unaffected.
 
 [style-guide.md](style-guide.md) explains the writing, page structure, figures,
 visual system and review process. Read it before adding or revising a page.
 
 ## Local preview
 
-From the repository root:
+From the repository root, use the Node.js version pinned in `.nvmrc`.
+Preparing and checking the site uses the repository's locked YAML parser
+without building the REA package.
 
 ```sh
 python3 -m venv website/.venv
 source website/.venv/bin/activate
 python3 -m pip install -r website/requirements.txt
+npm ci --omit=dev --ignore-scripts
 python3 scripts/website.py serve
+```
+
+When changing a Python dependency, edit `website/requirements.in` and regenerate
+the hash-pinned lockfile used by the website workflows.
+
+```sh
+uv pip compile --python-version 3.12 --universal --generate-hashes \
+  --only-binary :all: website/requirements.in -o website/requirements.txt
 ```
 
 Open <http://127.0.0.1:4173/>. Refresh the browser after editing a file.
 After editing source HTML or a catalog, run `python3 scripts/prepare-website.py`
-to rebuild the preview. `serve` prepares the site once when it starts.
+to rebuild the preview. On startup, `serve` runs `sync` before preparing the
+site. This can rewrite shared regions in `website/public/`. To review drift
+without changing source files, run `python3 scripts/website.py sync --check`
+before starting the server.
 Keep the virtual environment active when preparing assets. CairoSVG needs the
 native Cairo library; the sharing card uses DejaVu Sans. On Debian or Ubuntu,
 install them with `sudo apt-get install libcairo2 fonts-dejavu-core`. On an
 Apple Silicon Mac, enter an ARM shell first with `/usr/bin/arch -arm64 /bin/zsh`. Install
 the ARM build with `/opt/homebrew/bin/brew install cairo pkg-config`. Install
 the sharing-card font with `/opt/homebrew/bin/brew install --cask font-dejavu`.
-The card in `public/assets/social-card.svg` requests DejaVu Sans, so Cairo output
+The SVG sharing artwork requests DejaVu fonts, so Cairo output
 uses a fallback font without it. Verify with `fc-match "DejaVu Sans"`. The result
 should name DejaVu. A plain
 `brew` call can select the Intel brew when `/usr/local/bin` comes first or the
@@ -82,15 +101,15 @@ Edit the page's HTML in `public/`. Keep the question, evidence and result easy t
 follow. The writing and design guidance in [style-guide.md](style-guide.md)
 applies to every page.
 
-| Change                          | Edit                                                             | Then run                                        |
-| ------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------- |
-| Page text, examples or figures  | The page's HTML outside the marked shared regions                | `python3 scripts/website.py check`              |
-| Search title or description     | The page's `<title>` and first description meta tag              | `python3 scripts/website.py sync`, then `check` |
-| Main navigation                 | `NAVIGATION` in `scripts/website.py`                             | `sync`, then `check`                            |
-| Header, social links or footer  | `templates/header.html.tmpl` or `templates/footer.html.tmpl`     | `sync`, then `check`                            |
-| Theme loading and browser color | `templates/theme.html.tmpl` and `public/assets/theme.js`         | `sync`, then `check`                            |
-| Shared link previews            | `templates/sharing.html.tmpl` or `public/assets/social-card.svg` | `sync`, then `check`                            |
-| Translation                     | `locales/<language>/messages.po`                                 | `translations check`, then `check`              |
+| Change                          | Edit                                                               | Then run                                        |
+| ------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
+| Page text, examples or figures  | The page's HTML outside the marked shared regions                  | `python3 scripts/website.py check`              |
+| Search title or description     | The page's `<title>` and first description meta tag                | `python3 scripts/website.py sync`, then `check` |
+| Main navigation                 | `NAVIGATION` in `scripts/website.py`                               | `sync`, then `check`                            |
+| Header, social links or footer  | `templates/header.html.tmpl` or `templates/footer.html.tmpl`       | `sync`, then `check`                            |
+| Theme loading and browser color | `templates/theme.html.tmpl` and `public/assets/theme.js`           | `sync`, then `check`                            |
+| Shared link previews            | `templates/sharing.html.tmpl`, `artwork/` and `scripts/website.py` | `sync`, then `check`                            |
+| Translation                     | `locales/<language>/messages.po`                                   | `translations check`, then `check`              |
 
 After changing English text, run `python3 scripts/website.py translations extract`
 before `check`. Existing translations and reviewer comments survive extraction;
@@ -114,8 +133,11 @@ Draft label and robots meta tag when it is ready. The same command accepts
 routes under `guides/` and `showcase/`. New pages still need their own content;
 the scaffold supplies the common structure.
 
-The regions marked `website:sharing`, `website:header` and `website:footer` are
-generated from the templates. Edit the template rather than a generated copy.
+`sync` generates the regions marked `website:theme`, `website:sharing`,
+`website:header` and `website:footer` from the corresponding templates.
+On the [contributors page](#update-contributors), it also regenerates
+`website:contributors` from the saved snapshot and template. Edit the
+template to change a shared region.
 The `.html.tmpl` partials own their generated whitespace; HTML formatter-ignore
 comments keep the repository formatter from changing those regions. Their
 content is checked by `sync --check`, while ordinary page content stays subject
@@ -137,8 +159,8 @@ all language editions and generated assets, and
 checks page links, copied-text targets, repository documentation links, SEO
 metadata and the publishing configuration. It also runs the maintenance
 regressions. A stale shared region fails with the command needed to fix it.
-PR checks and the manual publisher run this same command. The checks work
-offline after the Python dependencies are installed.
+PR checks and the manual publisher run this same command. The checks can run
+offline after you install the [local preview prerequisites](#local-preview).
 
 For an optional external-link audit, with GitHub CLI available:
 
@@ -147,14 +169,26 @@ python3 scripts/website.py links --report /tmp/rea-website-links.json
 ```
 
 GitHub source links are checked through `gh`, including pinned commits and
-branch names containing slashes. Other external links use HTTP. Missing targets
-fail the command; access denials, timeouts and GitHub UI routes are reported as
-unknown and need manual verification. External fragment IDs are not checked.
+branch names containing slashes. Other external links use HTTP. External
+fragment IDs are not checked.
+
+A missing target fails the audit. If the command fails with zero broken links,
+look for `Skipped source files`. The JSON report distinguishes two kinds of
+`unknown` results.
+
+- A row with `url` and `sources` identifies a link that needs manual verification,
+  for example after an access denial or timeout, or for a GitHub UI route.
+  These rows alone do not fail the command.
+- A row with `source` identifies a file the audit could not scan. This fails
+  the command because links in that file may be missing from the report.
+  Use `reason` to correct the source, such as an HTML file with invalid UTF-8,
+  then rerun the audit.
+
 This network audit runs separately so third-party uptime does not block every PR.
 Keep its report outside public assets.
 
 Links are only part of a content review. When updating setup or support claims,
-compare them with [installation.md](../docs/installation.md), the relevant
+compare them with [installation.md](../docs/getting-started/installation.md), the relevant
 provider guide and the released package. A case study's pinned version and date
 describe its recorded investigation; update them only when repeating that work.
 
@@ -174,22 +208,32 @@ describe its recorded investigation; update them only when repeating that work.
 - `public/showcase/ctf/index.html`: DownUnderCTF's masked-squares flag checker, extracted equations and real process captures.
 - `public/get-started/index.html`: agent setup, first CLI result and provider guides.
 - `public/faq/index.html`: concise answers about setup, updates, analysis and troubleshooting.
-- `public/contributors/index.html`: one searchable, alphabetical grid of GitHub contributors, with profile links and contribution guidance.
+- `public/contributors/index.html`: one searchable, commit-ranked grid of GitHub contributors, with profile links and contribution guidance.
 - `public/guides/`: a guide hub and native, JavaScript/Electron and browser examples.
+- `public/guides/what-is-reverse-engineering/index.html`: a plain-English explanation of reverse engineering, its uses, methods and legal caveats.
+- `public/guides/reverse-engineering-with-ai/index.html`: how an AI agent reverse engineers software with REA, how to check its answers, limits and setup.
+- `public/guides/ghidra-ida-ai-agent/index.html`: connecting a coding agent to Ghidra or IDA through REA, with setup commands and safety boundaries.
+- `public/guides/rl-environments/index.html`: recording a web app, exporting a runnable environment, and adding tasks and reward checks.
 - `public/examples/`: downloadable Electron source and an interactive Notes browser app.
 - `public/assets/`: shared styles, interactions, favicon and explanatory figures.
 
 Navigation and assets use relative paths, so the same files work at the local
 root and a GitHub Pages project path such as `/rea/`.
 
+### Link to a filtered contributor directory
+
+Add `?contributor=USERNAME` to a Contributors page URL to open the directory
+with that search applied. For example, use
+<https://rea.tools/contributors/?contributor=vincentkoc>. The shared filter is kept when switching the page language.
+Visitors can edit or clear the filter without changing the link. The query
+works on localized editions and when previewing under `/rea/`.
+
 ### Update contributors
 
 `public/contributors/people.json` is a dated snapshot of the repository's public
-GitHub contributor list, including accounts GitHub identifies as bots. Every
-profile has the same presentation; there are no team tiers or contribution
-rankings. The page links the source list and shows the snapshot date. Avatars
-load from GitHub; usernames and profile links remain usable without images or
-JavaScript. Search is a small progressive enhancement.
+commit authors and co-authors on `main`. Profiles appear in descending commit
+order, with ties sorted by username. The website and README avatar grid use the
+same snapshot. Usernames and profile links work without images or JavaScript.
 
 Refresh the snapshot with GitHub CLI available, then regenerate the marked
 `website:contributors` region from `templates/contributors.html.tmpl`:
@@ -201,9 +245,18 @@ python3 scripts/website.py translations extract
 python3 scripts/website.py check
 ```
 
-Refresh fetches every API page and validates the complete result before replacing
-the snapshot. Review and commit the JSON, rendered page and catalog updates
-together. Builds and offline checks use that snapshot, not the live API.
+Refresh pins the branch revision and joins GitHub’s paginated REST commit
+authors and GraphQL commit authors by SHA. It counts a linked account once per
+commit and fetches its public avatar for `public/contributors/avatars.png`.
+Review and commit the JSON, PNG, rendered page, and catalog updates together.
+Builds and offline checks use the saved snapshot.
+
+The `Refresh website contributors` workflow runs these commands every Monday
+and on demand. When people or commit counts change, it opens or updates a pull
+request from `chore/refresh-website-contributors`. Set the
+`WEBSITE_CONTRIBUTORS_TOKEN` Actions secret to a token that can push branches
+and open pull requests so CI starts on them. Without it, the workflow uses
+`GITHUB_TOKEN`, and CI starts only after you close and reopen the pull request.
 
 ## Search and sharing metadata
 
@@ -237,10 +290,12 @@ live response after publication. The mirrored `/rea/robots.txt` is not the
 hostname-root robots file for `morluto.github.io`; canonical HTML tags establish
 the mirror's preference.
 
-`public/assets/social-card.svg` is the maintained 1200 × 630 preview source.
-CairoSVG generates `social-card.png` for sharing clients. Commit the SVG, not the
-PNG. Both hosts receive the generated image in the same publishing artifact.
-The preview uses the site's typography, palette and direct headline.
+The default card uses the original blue REA wordmark and the refined analysis panel. `SOCIAL_FIGURES` in `scripts/website.py` maps
+individual routes to their figures. The build renders 1200 × 630 PNGs for both
+hosts. Each language edition uses its own title and description and shares the
+same artwork for a given route. Open Graph, X Cards and Google structured data
+reference the same image. Pages permit large image previews, and blog posts
+also include `BlogPosting` structured data.
 
 Verification checks route-specific canonicals, unique titles, descriptions,
 sharing fields, image dimensions, indexing policy and complete sitemap coverage.
@@ -317,15 +372,15 @@ respecting reduced-motion preferences. Both the prompt and animation work
 without JavaScript. The homepage and agent setup section share a copyable
 installation prompt; setup still presents its plan for approval.
 
-The header's sun/moon button switches the color theme. A first visit follows the
-system preference, falling back to light when no preference is given. Manual
+The header's sun/moon button switches the color theme. A first visit starts in
+dark, whatever the system preference. Manual
 choices are saved in browser storage under `rea-theme` and apply across pages,
 language editions and tabs on the same host. If storage is blocked, the button
 still works for the current page. Without JavaScript, the site stays light and
 the button stays hidden.
 
-The shared `theme` head region loads `assets/theme.js` before the stylesheet so a
-saved choice applies before the first paint. That script owns the resolved
+The shared `theme` head region applies the saved choice inline before the first
+paint. The deferred `assets/theme.js` then synchronizes the resolved
 `data-theme`, browser `theme-color` and `website-theme-change` event. The CSS
 palette, embedded SVGs and dinosaur canvas follow that choice. Keep the theme
 region in the page scaffold and run `sync` after editing its template.
@@ -352,32 +407,44 @@ Evidence. [evidence/dx-ball-sound-pan.md](evidence/dx-ball-sound-pan.md) records
 their provenance and the scope of the validation claims. The original executable
 and complete private Evidence records are not website assets.
 
-The homepage pairs a short introduction with the installation prompt and
-ordinary setup command. Get started is the primary action; a second link goes
-straight to the first interactive example. Short Showcases and Blog descriptions
-below those actions keep both reading paths available. The introduction and
-setup retain the original equal-width desktop columns. Platform links go
+The homepage pairs a short introduction with the installation prompt. Get
+started is the primary action; a second link goes straight to the first
+interactive example. The terminal command and platform options use native
+disclosures that start open, and the setup-guide link stays visible. Platform links go
 directly to the Windows, macOS and Linux steps in Get started; the optional
-curl installer is listed separately and links to its on-site instructions.
-The setup-guide link
-starts on its own line. A full-width definition and three steps explain the
+curl installer links to its on-site instructions.
+RL environments, Showcases and Blog form a separate row below the introduction
+and setup, with a short description for each destination. The homepage uses a
+1200px content width and equal desktop columns, stacking the introduction and
+setup at 1100px and below. Reading pages retain their narrower content width.
+A full-width definition and three steps explain the
 workflow, followed by a short transition into the dinosaur and Calculator
-cases. The detailed manual/agent comparison is folded,
-as are each example's investigation flow and verification details. Plain
+cases. The full Calculator manual/agent comparison is visible by default.
+Each example's supporting investigation flow and verification details are folded. Plain
 paragraphs introduce the cases without repeating goal and purpose panels.
 Three case-study previews lead to further investigations. The closing sections
 offer a guided first task and target-specific guides. FAQ, Discord and issue
 links each have their own line explaining their purpose.
-Every content page's header and footer link GitHub, Discord and X.
-A right-side table of contents stays visible at widths of 1440px and above.
-On narrower screens it becomes a sticky, native disclosure; selecting a link
+Every content page's header and footer link GitHub, Discord and X. The main
+navigation contains Get started, Showcases, Blog, Guides and Contributors. FAQ
+is in the footer, and Contributors is also linked there. Utility controls use
+quiet borders with visible hover and keyboard focus states.
+A right-side table of contents stays visible at widths of 1800px and above,
+with a 48px gap from the content. CSS owns this layout choice; the homepage
+script reads the displayed position when opening or closing the menu.
+On narrower screens it becomes a sticky, native disclosure after the opening
+section; selecting a link
 closes the menu and focuses the destination. The homepage script follows
-the reading position and marks the current link. Without JavaScript, the
-menu stays open and its fragment links remain usable.
+the reading position and marks the current link. Escape and a pointer press
+outside the menu close the overlay. Without JavaScript, the disclosure starts
+closed; opening it keeps the fragment links usable.
+The RL environments section pairs its explanation and guide links with a
+copyable agent prompt on a contrasting surface. It follows the case studies
+and stacks into reading order on small screens.
 The comparison uses the same Calculator question on both sides: three
 selectable manual steps pair original instructions with an analyst illustration
 and thought bubbles; the agent side pairs a copyable question with an
-illustrative answer. The outer disclosure opens the complete comparison, with
+illustrative answer. The outer disclosure starts open, showing the complete comparison with
 the original desktop column proportions and the agent explanation first on
 mobile. Thoughts illustrate the reasoning behind the findings. The
 shared code-step script selects the initial note on load, so all three notes remain
@@ -389,8 +456,8 @@ Each introduces the goal, then follows three named steps: ask a question,
 find the rule, and try a reconstruction. The question and plain-language finding
 are on the left, with the demo on the right; mobile keeps that reading order.
 Code excerpts and source details join the optional investigation flow and checks
-in each disclosure. Calculator’s excerpt
-comes from an installed model DLL; Microsoft’s public implementation supplies
+in each disclosure. Calculator's excerpt
+comes from an installed model DLL; Microsoft's public implementation supplies
 names and a crosscheck. Its controls apply the percentage rule to generic inputs.
 The target guides end with an optional larger-project disclosure, preserving
 the original website-cloning and game-reconstruction prompts.
@@ -467,10 +534,72 @@ The mask SVG is drawn from the seventh decoded mask. It selects zero-based
 position 21 and compares its character code with 55 (`7`). Keep the figure,
 solver constants and evidence notes aligned when changing this case.
 
+## Agent discovery and Markdown
+
+`scripts/website_agents.py` runs during asset preparation, after translations.
+It generates these public files in ignored `_site/`:
+
+- `.well-known/agent-skills/index.json`: the draft v0.2.0 skills discovery index.
+  Its archive contains the maintained
+  `.agents/skills/reverse-engineer-anything/SKILL.md` and Markdown references.
+  The name and description come from the same authored manifest reader used
+  during packaging. The website archives the original manifest as it appears in
+  the repository. SHA-256 covers the complete, reproducible ZIP, so reference
+  changes invalidate the digest too.
+- `.well-known/ard.json`: an ARD manifest with representative analyst queries.
+- `.well-known/ai-catalog.json`: an AI Catalog 1.0 document listing that same
+  downloadable skill. These advertise installation instructions for the local
+  tool, without claiming a hosted analysis endpoint.
+- `index.md` beside each indexable rendered reading page, including translations.
+  Markdown retains code, evidence disclosures and image descriptions, with
+  absolute resource links. Drafts, labeled English fallbacks and target example
+  applications retain their HTML and indexing policy.
+
+The [skills discovery draft](https://github.com/cloudflare/agent-skills-discovery-rfc),
+[ARD proposal](https://agenticresourcediscovery.org/spec/) and
+[AI Catalog proposal](https://ai-catalog.io/) are evolving formats. ARD v0.91
+uses `ard.json` and `rel="ard"`; AI Catalog uses its separate `ai-catalog.json`
+envelope. Both entries point to the same ZIP with the registered
+`application/zip` media type.
+
+Cloudflare's Worker compares the `Accept` quality for each representation using
+its most specific matching range: the exact media type, then `text/*`, then
+`*/*`. It serves Markdown when its quality is positive and higher than HTML's.
+HTML wins ties and remains the default. For example,
+`Accept: text/*, text/html;q=0` selects Markdown when the page has a Markdown
+file. Successful reading-page responses include `Vary: Accept` and an alternate
+Markdown Link. Markdown uses `Content-Type: text/markdown; charset=utf-8`.
+Static `_headers` advertises discovery resources, sets discovery CORS to `*`,
+and supplies MIME types. Build-generated HTML `<link>` elements also advertise
+these resources.
+
+GitHub Pages and the Python preview serve the same files and HTML links, with
+direct Markdown URLs such as `guides/javascript/index.md`. They do not execute
+the Worker or apply Cloudflare's `_headers`: content negotiation, custom MIME
+overrides and discovery CORS headers are Cloudflare behavior. The publish
+workflow packages `.well-known` explicitly because `upload-pages-artifact`
+excludes dot directories by default.
+
+`python3 scripts/website.py check` includes artifact/content regressions and
+Worker request-contract tests. To check the actual local Cloudflare runtime
+after preparing assets, use the repository's pinned Node.js and Wrangler:
+
+```sh
+npx wrangler@4.149.0 dev --cwd website --env production --local
+curl -i -H 'Accept: text/markdown' http://localhost:8787/guides/javascript/
+curl -I http://localhost:8787/.well-known/agent-skills/index.json
+```
+
+The `production` environment here skips the preview build and uses the already
+verified artifact; `--local` runs on your machine. Check HTML and Markdown,
+GET and HEAD, discovery CORS, the downloaded ZIP digest, and unknown routes.
+Production remains published only by the manual website workflow.
+
 ## Cloudflare Workers
 
 `wrangler.toml` serves `website/_site/` through Workers Static Assets. There is
-no Worker script or frontend framework. Before a preview or deployment, Wrangler
+one small Worker (`worker.mjs`) for Markdown content negotiation and no frontend
+framework. Before a preview or deployment, Wrangler
 runs the Python scripts to build the language editions, prepare the example ZIP and verify the
 website. Node.js and Python 3 must be available; the commands below use a pinned
 Wrangler version without adding it to REA's package dependencies.
@@ -537,6 +666,10 @@ Verify <https://rea.tools/>, <https://rea.tools/guides/javascript/>,
 resolve correctly. The root README and browser guide use `https://rea.tools/`
 as the public website URL.
 
+The build minifies the shared stylesheet. It also publishes permanent redirects
+from `/showcases` to `/showcase/` and from `/environments` to
+`/guides/rl-environments/`. GitHub Pages serves static redirects for the same URLs.
+
 Production publication uses the synchronized GitHub Actions workflow below.
 Local Wrangler commands above publish only the separate preview Worker.
 
@@ -566,11 +699,10 @@ match that commit. A failed publication remains failed; fix its cause and rerun 
 workflow to complete both deployments. The two hosts can update at different
 times while a run is in progress.
 
-Website checks run only for pull requests that change `website/`, the website
-scripts or workflow definitions. They check local links, HTML fragments, SVG XML,
-search/sharing metadata and the single Pages publisher without installing npm
-dependencies. The same asset preparation and verification run before each manual
-deployment. With the preview environment active, run them locally:
+The [website check workflow](../.github/workflows/website-check.yml) verifies
+links, HTML fragments, SVG, and sharing metadata. It installs production npm
+dependencies and checks browser behavior in Chromium. With the preview
+environment active, run the site checks locally:
 
 ```sh
 python3 scripts/website.py check

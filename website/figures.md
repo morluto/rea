@@ -45,18 +45,36 @@ rendering at desktop and mobile widths.
 
 ## Sharing preview
 
-`public/assets/social-card.svg` is the 1200 × 630 preview source. It uses the
-homepage's direct headline, the site's white/charcoal/slate/blue palette, and a
-short agent → REA → evidence flow. CairoSVG renders the ignored PNG during asset
-preparation. Check the rendered image for readable text and spacing before
-publishing. The build uses DejaVu Sans for consistent typography; only the SVG
-source is committed. Metadata and build instructions are in the website README.
+The default preview uses the pixel wordmark, disassembly, decompiled function,
+hex dump and agent workflow panels from `artwork/rea-social-preview.png`, a
+1200 × 630 source. Sharing sites cache previews by URL, so publish a replaced
+default preview under a new file name in `assets/`.
+The Aegis card uses the demo’s 59-second input, block 1 and code 287082.
+The environment card depicts the guide’s example task and its folder-state
+check. Other previews reuse their guide or case-study figures. Inspect the
+generated PNGs at feed width before publishing.
+
+## RL environment workflow
+
+The RL environment guide uses the shared semantic HTML flow: record a test app,
+build tools and local data with REA, then run the exported environment with
+AgentEnv. Labels distinguish environment building from task grading and training.
+The homepage links to the same guide and the announcement video. Source and
+verification scope are in [evidence/rl-environments.md](evidence/rl-environments.md).
+
+## README showcases
+
+`docs/assets/rea-showcases.svg` and `docs/assets/rea-showcases-dark.svg` redraw
+the three showcase illustrations as flat SVG, one file per colour scheme. Every
+README edition picks one with a `<picture>` element and a
+`prefers-color-scheme: dark` source, as the star-history chart does. Keep the
+two files the same shape when you change one.
 
 ## Beginner homepage and dinosaur reconstruction
 
 The manual/agent comparison and Calculator percentage controls are semantic
-HTML. Calculator’s assembly comes from a real installed model DLL; the named
-calculation is a readable summary crosschecked against Microsoft’s public source. See
+HTML. Calculator's assembly comes from a real installed model DLL; the named
+calculation is a readable summary crosschecked against Microsoft's public source. See
 [evidence/calculator-and-dino.md](evidence/calculator-and-dino.md).
 
 The introduction pairs selected Calculator instructions with three selectable
@@ -64,14 +82,14 @@ analyst thoughts: decode operator branches, trace arithmetic calls, then name
 the percentage rule. The small analyst illustration is authored SVG; the
 thought bubbles, findings and labels are selectable HTML. The thoughts
 illustrate the analysis rather than reproduce a recorded conversation. The
-agent side asks the same question and separates REA’s evidence from the
-agent’s explanation. Keep those roles and the instruction highlights aligned
+agent side asks the same question and separates REA's evidence from the
+agent's explanation. Keep those roles and the instruction highlights aligned
 when changing a step.
 
 The homepage explains reverse engineering before the worked examples. Each
 example opens with its goal and reason for inspecting the program. A selected
 highlight marks the intended result; the “REA returned” block identifies the
-evidence. The flows label REA’s inspection and the agent’s interpretation or
+evidence. The flows label REA's inspection and the agent's interpretation or
 reconstruction explicitly. Preserve this context when moving a demo.
 
 The dinosaur sequence uses an HTML flow: inspect the loaded script, rebuild the
@@ -117,79 +135,6 @@ or productivity multiplier. Project dates and the attributed README excerpt
 support the narrative; detailed milestone references are available in a native
 disclosure. Their provenance is documented in
 [evidence/touhou-reconstruction-method.md](evidence/touhou-reconstruction-method.md).
-
-## Original image generation prompts
-
-## Prompt 1
-
-Use case: scientific-educational
-Asset type: project-bound raster diagram for the REA website, readable at 1080px display width.
-Primary request: Make one exceptionally clear, publication-style flow figure explaining how an analyst and their agent use REA to investigate a local target. The reader should understand the roles and sequence in one glance.
-Canvas: wide landscape 2:1 aspect ratio, approximately 2048 × 1024 pixels. Plain pure-white background. Generous clear outer margin. Flat vector-like graphic rendered as raster.
-Style: restrained technical-paper figure. Crisp large sans-serif type. Charcoal #20252b text, slate #5b6570 secondary text, thin gray connecting lines, one muted blue #294f82 accent for REA and meaningful connections. No decorative illustration.
-
-Layout and exact labels:
-A short title at the top left: "REA investigation flow".
-Four clear evenly spaced stages along a single left-to-right horizontal baseline. Each stage has a prominent numbered heading, concise centered labels, and ample whitespace. Main connectors are right-pointing arrows between adjacent stages.
-Stage 1:
-"1. Ask"
-"Your agent + local target"
-"App / binary / browser"
-Stage 2:
-"2. Inspect & trace"
-A large blue label "REA"
-"CLI / MCP"
-Stage 3:
-"3. Read the evidence"
-"Code / references / unknowns"
-Stage 4:
-"4. Use what you learn"
-A large label "Your agent"
-"Explain / implement / test"
-
-Below stage 2 only, put a supporting box and a thin vertical connector to REA. Box labels verbatim:
-"Analysis tools"
-"Ghidra / Hopper / IDA / other adapters"
-It is a set of available adapters, not a requirement that all engines be used. Do not put this box under other stages.
-Add exactly one subtle feedback arrow above the main row: from stage 4 back to stage 2, pointing into REA. Its label is "Follow-up question". Do not cross text.
-Semantics: REA provides inspection and analysis evidence via CLI/MCP. The user's agent uses that evidence to explain, implement, or test. Never imply REA automatically clones a program.
-Text: Render every supplied English label verbatim with correct spelling. Keep type large and dark enough to read when image is displayed at 1080px wide. Do not add additional captions, claims, legends, text, code, logos, icons, or numbers.
-Avoid: screenshots, assembly or source code, watermarks, shadows, gradients, 3D, cute icons, bold marketing banners, ornate borders, dense text, tiny labels, decorative arrows.
-
-## Prompt 2
-
-Use case: scientific-educational
-Asset type: project-bound raster figure for a restrained REA technical case-study web page, readable at 1080px display width.
-Primary request: Draw one accurate, instantly understandable publication-style diagram of the DX-Ball sound-pan function investigation. Show the original executable feeding REA/Ghidra analysis, the ordered arithmetic evidence, the maintained C reconstruction, and two separate verification checks. This concerns ONE FUNCTION, not the entire game.
-Canvas: wide landscape 2:1 aspect ratio, approximately 2048 × 1024 pixels. Pure-white background, generous outer margins. Flat vector-like diagram rendered as raster.
-Style: crisp large sans-serif, charcoal #20252b primary text, slate #5b6570 secondary text and thin outlines, one restrained blue #294f82 accent. Only boxes, simple lines, arrows and typography. No shadows, gradients, 3D, icons or screenshots.
-
-Composition:
-At top left, a concise title "DX-Ball sound-pan investigation".
-The main upper row proceeds from left to right across three clearly separated regions: a compact source box on the far left, a wide central analysis region, then a compact implementation box on the right. Use meaningful arrows connecting them. Reserve lower space for a caller input on the lower left and verification checks on the lower right, with no crossing connectors or cramped text.
-
-Exact labels and relationships:
-SOURCE: box text "DXBALL.EXE" with "0x00406400" underneath.
-Arrow from SOURCE into the first node of the central region.
-
-CENTRAL EVIDENCE REGION: heading "REA + Ghidra".
-Five little arithmetic nodes in exactly this order, joined by right-pointing arrows:
-"Stack input x" → "× 1.5625" → "− 500.0" → "× pan_scale" → "Integer return"
-The last node connects to the maintained C box on the right.
-The operations MUST remain in this order; these are arithmetic evidence labels, not source code. Use the true multiplication symbol × and minus symbol −, never a plus.
-Put a supporting caller box below the first input, connected by a single arrow ONLY to "Stack input x". Its exact labels are "Brick-hit caller" and "20 + 30 × tile_x". This supplies the input position. Do not connect the caller to the multiplier or to later operations.
-
-IMPLEMENTATION REGION on the right: small heading "Reconstructed function" with prominent box text "Maintained C".
-Below this output, draw a fork into TWO distinct verification boxes; both receive a connector from Maintained C, and neither receives a connector from the other check. These checks are independent branches, never a single serial validation.
-First check labels verbatim:
-"Original-x86 comparison"
-"3,205 cases"
-Second check labels verbatim:
-"VC4.0 compiler replay"
-"63 matching bytes"
-Use enough horizontal space for clear check names and generous typography. A two-line label is fine where needed.
-
-Text constraints: render every supplied English label and number verbatim with correct spelling. No extra claims, no additional labels, no footnotes, no source code or assembly, no logos or watermarks. Keep all connectors complete and directed correctly. Large legible labels matter more than decorative density. Never say full reconstruction, exact game clone, all bytes, or automatic source recovery.
 
 ## CTF masked-squares figure
 

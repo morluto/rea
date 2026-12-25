@@ -1,10 +1,17 @@
+import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, statSync, type BigIntStats } from "node:fs";
 import { open, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
+import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
 import type { IPty } from "@lydell/node-pty";
+import {
+  AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
+} from "../../resources/index.js";
 
 import type { ProcessCapture } from "../../domain/process/processCaptureParsing.js";
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
@@ -15,35 +22,53 @@ import {
 } from "../../domain/process/processScenario.js";
 import { parseProcessCapture } from "../../domain/process/processCaptureParsing.js";
 import { PRODUCT_IDENTITY } from "../../identity.js";
-import { snapshotRoots } from "./FilesystemSnapshot.js";
+import {
+  snapshotRoots,
+  ProcessCaptureSnapshotFailure,
+} from "./FilesystemSnapshot.js";
+import {
+  withProcessCaptureFile,
+  ProcessCaptureReadFailure,
+  type ProcessCaptureCleanupRetainer,
+} from "./ProcessCaptureRead.js";
 import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
 import {
+  cleanupFailureFollowedSignal,
   cleanupOwnedProcessGroup,
-  verifyNoTokenOwnedProcesses,
   type OwnedProcessGroup,
-  type ProcessCleanupResult,
   type ProcessOwnershipBaseline,
+  type ProcessOwnershipHost,
 } from "../ProcessOwnership.js";
 import {
   observeOwnedProcessGroups,
   prepareProcessOwnershipInspection,
   systemProcessOwnershipHost,
 } from "../ProcessOwnershipObservation.js";
+import { ProcessOwnershipEvidenceOwner } from "../ProcessOwnershipEvidence.js";
 import {
   describeProcessCaptureExecutionFailure,
   normalizeCaptureFailure,
+  processCaptureCancelled,
   ProcessCaptureError,
+  ProcessCaptureInspectionFailure,
+  retainCaptureInspectionCancellations,
 } from "./ProcessCaptureError.js";
 import { assertNotCancelled } from "./ProcessScenarioRuntimeValidation.js";
 import {
   normalizeProcessElapsedTime,
   normalizeProcessSamples,
+  normalizeRetainedTerminalFrames,
   type BoundedProcessTextNormalization,
 } from "./ProcessNormalization.js";
 import { PROCESS_PROVIDER } from "../../domain/process/processEvidenceProvider.js";
 import { TerminalRenderer } from "./TerminalRenderer.js";
+import type { ProcessSensitiveOutput } from "./ProcessSensitiveOutput.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { jsonValueSchema } from "../../domain/jsonValue.js";
 import {
   hasCaptureTruncation,
+  PROCESS_TREE_COVERAGE_LIMITATIONS,
   type NormalizedTerminalRetention,
   type TerminalRetention,
   type ProcessCaptureTruncationDetails,
@@ -66,20 +91,20 @@ import type {
   ProcessCaptureEventJournalEntry,
   RecordProcessCaptureEvent,
   TerminalFrame,
+  ProcessCaptureRootProcess,
 } from "../../domain/process/processCapture.js";
 import { partialProcessCaptureObservationSchema } from "../../domain/process/processCapture.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 interface TerminalExitOptions {
   readonly terminal: Pick<IPty, "onExit" | "kill">;
   readonly scenario: ProcessScenario;
   readonly started: number;
   readonly lastOutput: () => number;
   readonly signal: AbortSignal | undefined;
-  /** Identity-checked signal to the captured root, used only during finalization. */
   readonly signalTarget: (signal: FinalizationSignal) => Promise<{
     readonly delivery: FinalizationDelivery;
     readonly reason?: string | undefined;
   }>;
-  /** Receives the attempts so far, so a later failure keeps them. */
   readonly recordFinalization: (
     finalization: ProcessCaptureFinalization,
   ) => void;
@@ -95,7 +120,6 @@ type FinalizationSignal =
 type FinalizationDelivery =
   ProcessCaptureFinalization["signals"][number]["delivery"];
 
-/** The capture's exit, or the facts known when no exit could be observed. */
 export type TerminalExitResult =
   | {
       readonly unobserved?: false;
@@ -107,8 +131,30 @@ export type TerminalExitResult =
   | {
       readonly unobserved: true;
       readonly reason: "timeout" | "idle_timeout" | "cancelled";
-      readonly finalization: ProcessCaptureFinalization;
+      readonly finalization?: ProcessCaptureFinalization;
     };
+
+const normalExitCode = (exit: {
+  readonly exitCode: number;
+  readonly signal?: number;
+}): number | null =>
+  exit.exitCode >= 0 && (exit.signal ?? 0) === 0 ? exit.exitCode : null;
+
+export const captureExitObservation = <
+  Reason extends TerminalExitResult["reason"],
+>(exit: {
+  readonly exitCode: number;
+  readonly signal?: number;
+  readonly reason: Reason;
+  readonly finalization?: ProcessCaptureFinalization;
+}) => ({
+  code: exit.reason === "exited" ? normalExitCode(exit) : null,
+  signal: exit.signal ?? null,
+  reason: exit.reason,
+  ...(exit.finalization === undefined
+    ? {}
+    : { finalization: exit.finalization }),
+});
 
 interface CaptureResultOptions {
   readonly frames: readonly TerminalFrame[];
@@ -133,7 +179,6 @@ interface CaptureResultOptions {
   readonly eventJournal: readonly ProcessCaptureEventJournalEntry[];
 }
 
-/** Settlement observation before process-resource cleanup has completed. */
 export type ObservedProcessSettlement =
   | Pick<
       Extract<ProcessSettlement, { readonly state: "quiesced" }>,
@@ -144,7 +189,6 @@ export type ObservedProcessSettlement =
       "state" | "elapsed_ms"
     >;
 
-/** Capture observations before owned-resource cleanup has been verified. */
 export type PendingProcessCapture = Omit<
   UnverifiedProcessCapture,
   "cleanup" | "settlement"
@@ -152,7 +196,6 @@ export type PendingProcessCapture = Omit<
   readonly settlement: ObservedProcessSettlement;
 };
 
-/** Mutable collection of facts available if completion stops before a capture exists. */
 export interface ProcessCaptureObservationBuffer {
   target_pid: PartialProcessObservationField<number>;
   frames: PartialProcessObservationField<readonly TerminalFrame[]>;
@@ -176,14 +219,12 @@ export interface ProcessCaptureObservationBuffer {
   manifest: IncompleteProcessCaptureObservations["manifest"];
 }
 
-/** Seed explicit observation availability before capture completion begins. */
 export const createProcessCaptureObservationBuffer = (options: {
   readonly frames: readonly TerminalFrame[];
   readonly interactions: readonly InteractionEvent[];
   readonly samples: readonly ProcessSample[];
   readonly eventJournal: readonly ProcessCaptureEventJournalEntry[];
-  readonly before: ProcessFilesystemSnapshot;
-  /** Seed a finalization observation only for a scenario with an interval. */
+  readonly before: ProcessFilesystemSnapshot | undefined;
   readonly finalizationEnabled?: boolean;
 }): ProcessCaptureObservationBuffer => ({
   target_pid: {
@@ -217,10 +258,13 @@ export const createProcessCaptureObservationBuffer = (options: {
   },
   process_samples: { state: "available", value: options.samples },
   filesystem_snapshots: {
-    before: {
-      state: "available",
-      value: options.before,
-    },
+    before:
+      options.before === undefined
+        ? {
+            state: "unavailable",
+            reason: "Initial filesystem snapshot did not complete.",
+          }
+        : { state: "available", value: options.before },
     after: {
       state: "unavailable",
       reason:
@@ -262,7 +306,6 @@ const normalizePartialProcessObservations = (
   return { ...observations, target_pid, process_samples };
 };
 
-/** Wait for trailing PTY callbacks before the capture becomes immutable. */
 export const settleProcessCaptureJournal = async (
   journal: readonly ProcessCaptureEventJournalEntry[],
   quietMs = 25,
@@ -272,10 +315,7 @@ export const settleProcessCaptureJournal = async (
   let observed = journal.length;
   let lastChangeAt = monotonicProcessCaptureClock();
   while (monotonicProcessCaptureClock() < deadline) {
-    await new Promise<void>((resolve) => setTimeout(resolve, 4));
-    // A stalled event loop can leave timer and poll callbacks that were already
-    // due queued behind this wake-up. Drain them before judging silence so a
-    // trailing observation is not dropped by an early settle.
+    await delay(4);
     await setImmediate();
     if (journal.length !== observed) {
       observed = journal.length;
@@ -284,6 +324,9 @@ export const settleProcessCaptureJournal = async (
   }
 };
 
+export const POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION =
+  "The target runs as the capture PTY session leader; still-running children in its foreground process group receive terminal SIGHUP when it exits unless they leave the group or ignore SIGHUP.";
+
 export const buildCaptureResult = (
   options: CaptureResultOptions,
 ): PendingProcessCapture => {
@@ -291,7 +334,7 @@ export const buildCaptureResult = (
     (event) => event.type === "input" && event.sensitive,
   );
   const sensitiveInputUnknown =
-    "Sensitive scripted input values are redacted from process capture Evidence.";
+    "Sensitive scripted input literals and retained terminal echoes are redacted. Terminal states are reconstructed from the redacted stream; private display effects and transformed values remain unknown.";
   const filesystemObservationUnknown =
     "No filesystem observation paths were selected; filesystem effects remain unknown.";
   const hasFilesystemObservations =
@@ -300,6 +343,10 @@ export const buildCaptureResult = (
     options.before,
     options.after,
   );
+  const processLimitation =
+    PROCESS_TREE_COVERAGE_LIMITATIONS[
+      options.truncationDetails.process.coverage
+    ];
   const filesystemUnknowns = [
     ...new Set(
       filesystemEffects.flatMap((effect) =>
@@ -313,17 +360,7 @@ export const buildCaptureResult = (
     frames: options.frames,
     rendered_frames: options.renderedFrames,
     interaction_events: options.interactions,
-    exit: {
-      code:
-        options.exit.reason === "exited" && options.exit.exitCode >= 0
-          ? options.exit.exitCode
-          : null,
-      signal: options.exit.signal ?? null,
-      reason: options.exit.reason,
-      ...(options.exit.finalization === undefined
-        ? {}
-        : { finalization: options.exit.finalization }),
-    },
+    exit: captureExitObservation(options.exit),
     settlement: options.settlement,
     process_samples: normalizeProcessSamples(
       options.samples,
@@ -345,7 +382,10 @@ export const buildCaptureResult = (
             "Wall-clock completion time precedes start time; elapsed capture timing is recorded separately and remains monotonic.",
           ]
         : []),
-      "Process trees are sampled and may omit short-lived descendants.",
+      processLimitation,
+      ...(options.manifest.platform !== "win32"
+        ? [POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION]
+        : []),
       ...(options.samplingPartial
         ? ["Process-tree sampling ended with an incomplete observation."]
         : []),
@@ -361,8 +401,7 @@ export const buildCaptureResult = (
     residual_unknowns: [
       {
         scope: "process",
-        reason:
-          "Process trees are sampled and may omit short-lived descendants.",
+        reason: processLimitation,
       },
       {
         scope: "process",
@@ -390,7 +429,10 @@ export const buildCaptureResult = (
         reason,
       })),
       ...(hasSensitiveScriptedInput
-        ? [{ scope: "interaction" as const, reason: sensitiveInputUnknown }]
+        ? [
+            { scope: "interaction" as const, reason: sensitiveInputUnknown },
+            { scope: "terminal" as const, reason: sensitiveInputUnknown },
+          ]
         : []),
       ...captureCoverageUnknowns(options.truncationDetails).filter(
         ({ scope }) => scope !== "terminal",
@@ -414,6 +456,12 @@ const captureCoverageUnknowns = (
           ? "Raw PTY chunks were omitted because original input exceeded output_bytes or an ordered normalization stage exceeded its remaining bound; final normalized sizes for the latter omissions are unknown. Rendered states also lack those inputs. See raw_terminal and normalized_terminal retention details, including the normalized omission count."
           : "Raw PTY chunks exceeded output_bytes and were omitted; rendered states also lack those inputs. See truncation_details.raw_terminal.",
     });
+  if ((details.raw_terminal.redacted_bytes ?? 0) > 0)
+    unknowns.push({
+      scope: "terminal",
+      reason:
+        "Sensitive terminal text was removed before rendering. Redacted bytes still consume the original output budget. When retained input has gaps, all retained terminal text is withheld; private display effects remain unknown.",
+    });
   if (
     details.rendered_terminal.observed_frames >
     details.rendered_terminal.retained_frames
@@ -421,7 +469,7 @@ const captureCoverageUnknowns = (
     unknowns.push({
       scope: "terminal",
       reason:
-        (details.rendered_terminal.unknown_size_frames ?? 0) > 0
+        (details.rendered_terminal.normalization_over_budget_frames ?? 0) > 0
           ? "Rendered frames were omitted because a normalization stage exceeded the remaining output_bytes budget; final rendered byte totals are unknown for those frames. See truncation_details.rendered_terminal."
           : "Cumulative rendered state and visible-line bytes exceeded output_bytes; whole rendered frames were omitted. Raw PTY coverage is reported separately. See truncation_details.rendered_terminal.",
     });
@@ -429,6 +477,11 @@ const captureCoverageUnknowns = (
     ["before", details.filesystem_before],
     ["after_settlement", details.filesystem_after],
   ] as const) {
+    for (const subtree of coverage.unobserved_subtrees ?? [])
+      unknowns.push({
+        scope: "filesystem",
+        reason: `Filesystem ${name} subtree ${subtree.path} was outside observation: ${subtree.reason === "symlink_not_followed" ? "symbolic links are not followed" : "the exact observer-owned directory is excluded, including target activity within it"}.`,
+      });
     if (coverage.enumeration_truncated)
       unknowns.push({
         scope: "filesystem",
@@ -444,7 +497,9 @@ const captureCoverageUnknowns = (
     unknowns.push({
       scope: "process",
       reason:
-        "Process sampling stopped with incomplete observations; sample_limit is reported in truncation_details.process.",
+        details.process.first_sampling_failure !== null
+          ? `Process sampling has incomplete observations: ${details.process.first_sampling_failure}. See truncation_details.process.`
+          : "The process sample limit was reached; see truncation_details.process.",
     });
   return unknowns;
 };
@@ -497,7 +552,6 @@ const filesystemFailure = (cause: unknown): string | undefined => {
   return `Executable file observation failed: ${cause.message}`;
 };
 
-/** Metadata IO seam for deterministic prelaunch cancellation and identity checks. */
 export interface SelectedExecutableFileSystem {
   open(path: string, flags: number): ReturnType<typeof open>;
   stat(path: string): Promise<BigIntStats>;
@@ -508,72 +562,88 @@ const selectedExecutableFileSystem: SelectedExecutableFileSystem = {
   stat: (path) => stat(path, { bigint: true }),
 };
 
-/** Sample the selected file without launching it; retain cancellation and file identity. */
 export const observeSelectedExecutable = async (
   path: string,
   signal?: AbortSignal,
   fileSystem: SelectedExecutableFileSystem = selectedExecutableFileSystem,
+  cleanupRetainer?: ProcessCaptureCleanupRetainer,
 ): Promise<SelectedExecutableObservation> => {
   assertNotCancelled(signal);
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    handle = await fileSystem.open(
+    const handle = await fileSystem.open(
       path,
       constants.O_RDONLY | constants.O_NONBLOCK,
     );
-    const openedStats = await handle.stat({ bigint: true });
-    if (!openedStats.isFile())
-      return {
-        sha256: null,
-        identity: null,
-        reason: "Selected executable is not a regular file.",
-      };
-    const openedIdentity = identityFromStats(openedStats);
-    const selectedPathIdentity = identityFromStats(await fileSystem.stat(path));
-    if (!sameExecutableIdentity(openedIdentity, selectedPathIdentity))
-      return {
-        sha256: null,
-        identity: null,
-        reason: "Selected executable path changed while it was being opened.",
-      };
-
-    // IO above can settle after cancellation. Do not construct a stream with an
-    // already-aborted signal: Node can emit a second, unhandled AbortError.
-    assertNotCancelled(signal);
-    const hash = createHash("sha256");
-    for await (const chunk of handle.createReadStream({
-      autoClose: false,
+    return await withProcessCaptureFile(
+      path,
+      handle,
       signal,
-    })) {
-      assertNotCancelled(signal);
-      hash.update(chunk);
-    }
-    assertNotCancelled(signal);
-    const finalIdentity = identityFromStats(
-      await handle.stat({ bigint: true }),
+      cleanupRetainer,
+      async (handle): Promise<SelectedExecutableObservation> => {
+        const openedStats = await handle.stat({ bigint: true });
+        if (!openedStats.isFile())
+          return {
+            sha256: null,
+            identity: null,
+            reason: "Selected executable is not a regular file.",
+          };
+        const openedIdentity = identityFromStats(openedStats);
+        const selectedPathIdentity = identityFromStats(
+          await fileSystem.stat(path),
+        );
+        if (!sameExecutableIdentity(openedIdentity, selectedPathIdentity))
+          return {
+            sha256: null,
+            identity: null,
+            reason:
+              "Selected executable path changed while it was being opened.",
+          };
+
+        assertNotCancelled(signal);
+        const hash = createHash("sha256");
+        for await (const chunk of readFileHandleChunks(handle, {
+          signal,
+          cancellationFailure: processCaptureCancelled,
+        })) {
+          assertNotCancelled(signal);
+          hash.update(chunk);
+        }
+        assertNotCancelled(signal);
+        const finalIdentity = identityFromStats(
+          await handle.stat({ bigint: true }),
+        );
+        if (!sameExecutableIdentity(openedIdentity, finalIdentity))
+          return {
+            sha256: null,
+            identity: null,
+            reason:
+              "Selected executable changed while its contents were sampled.",
+          };
+        return {
+          sha256: hash.digest("hex"),
+          identity: openedIdentity,
+          reason: null,
+        };
+      },
     );
-    if (!sameExecutableIdentity(openedIdentity, finalIdentity))
-      return {
-        sha256: null,
-        identity: null,
-        reason: "Selected executable changed while its contents were sampled.",
-      };
-    return {
-      sha256: hash.digest("hex"),
-      identity: openedIdentity,
-      reason: null,
-    };
   } catch (cause: unknown) {
-    assertNotCancelled(signal);
-    const reason = filesystemFailure(cause);
+    if (
+      cause instanceof ProcessCaptureReadFailure &&
+      !cause.cleanupIncomplete &&
+      cause.cancellation === undefined &&
+      cause.outcome.kind === "failed"
+    ) {
+      const reason = filesystemFailure(cause.outcome.cause);
+      if (reason !== undefined) return { sha256: null, identity: null, reason };
+    }
+    const failure = normalizeCaptureFailure(cause);
+    if (failure instanceof ProcessCaptureError) throw failure;
+    const reason = filesystemFailure(failure);
     if (reason !== undefined) return { sha256: null, identity: null, reason };
-    throw cause;
-  } finally {
-    await handle?.close();
+    throw failure;
   }
 };
 
-/** Compare the selected file metadata with the path immediately after PTY spawn. */
 export const observeLaunchedExecutable = (
   path: string,
   selected: SelectedExecutableObservation,
@@ -622,13 +692,11 @@ export const createRunManifest = async (
   startedAt: Date,
   completedAt: Date,
   executable: LaunchedExecutableObservation,
+  rootProcess: ProcessCaptureRootProcess,
   host: {
     readonly platform: NodeJS.Platform;
     readonly architecture: NodeJS.Architecture;
-  } = {
-    platform: process.platform,
-    architecture: process.arch,
-  },
+  } = HOST_PLATFORM,
 ): Promise<UnverifiedProcessCapture["manifest"]> => {
   const scenarioCommitment = processScenarioCommitment(
     scenario,
@@ -653,19 +721,32 @@ export const createRunManifest = async (
       state: executable.state,
       reason: executable.reason,
     },
+    root_process: rootProcess,
     normalization_sha256: digestProcessCommitment(scenario.normalization),
   };
 };
 
-export const observeSettlement = async (
-  runId: string,
-  processGroupIds: readonly number[],
-  settleMs: number,
-  recordEvent: RecordProcessCaptureEvent = () => undefined,
-  platform: NodeJS.Platform = process.platform,
-  signal?: AbortSignal,
-  onLiveProgress?: () => void,
-): Promise<ObservedProcessSettlement> => {
+export const observeSettlement = async ({
+  runId,
+  processGroupIds,
+  ownershipEvidence,
+  settleMs,
+  recordEvent = () => undefined,
+  platform,
+  signal,
+  ownershipHost,
+  onLiveProgress,
+}: {
+  readonly runId: string;
+  readonly processGroupIds: readonly number[];
+  readonly ownershipEvidence: ProcessOwnershipEvidenceOwner;
+  readonly settleMs: number;
+  readonly recordEvent?: RecordProcessCaptureEvent;
+  readonly platform: NodeJS.Platform;
+  readonly signal?: AbortSignal | undefined;
+  readonly ownershipHost?: ProcessOwnershipHost;
+  readonly onLiveProgress?: (() => void) | undefined;
+}): Promise<ObservedProcessSettlement> => {
   assertNotCancelled(signal);
   onLiveProgress?.();
   if (platform === "win32") {
@@ -682,8 +763,9 @@ export const observeSettlement = async (
     const observations = await observeOwnedProcessGroups(
       runId,
       processGroupIds,
-      undefined,
+      ownershipHost,
       signal,
+      ownershipEvidence,
     );
     assertNotCancelled(signal);
     if (
@@ -708,13 +790,12 @@ export const observeSettlement = async (
       consecutiveEmpty = 0;
       sawLive = true;
     }
-    deadlineReached = monotonicProcessCaptureClock() - started >= settleMs;
+    const elapsed = monotonicProcessCaptureClock() - started;
+    deadlineReached = elapsed >= settleMs;
     if (deadlineReached) break;
-    await delay(50, undefined, { signal });
+    await delay(Math.min(50, settleMs - elapsed), undefined, { signal });
   }
   recordEvent("lifecycle", 1);
-  // A lone empty observation proves neither liveness nor quiescence; only an
-  // observed live member justifies alive_at_deadline.
   return sawLive
     ? {
         state: "alive_at_deadline",
@@ -726,27 +807,14 @@ export const observeSettlement = async (
       };
 };
 
-/** Name why an attempt is unverified; a blank message never reaches the capture schema. */
 export const describeUnverifiedCause = (
   cause: unknown,
   fallback: string,
 ): string => {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = errorMessage(cause);
   return message.trim() === "" ? fallback : message;
 };
 
-/**
- * Wait for the captured terminal to exit and report how it ended.
- *
- * A timeout or idle deadline kills the root at once when `finalization_ms` is
- * 0. With a positive interval it sends SIGTERM through `signalTarget`, keeps
- * observing, and sends SIGKILL once if the interval ends first; cancellation
- * during the interval sends that SIGKILL at once. Every attempt is recorded
- * with its delivery result before the delivery is awaited, and each wait is
- * bounded by the cleanup verification grace. If the SIGKILL cannot be
- * delivered the wait ends with `unobserved: true` and no invented exit, so the
- * caller can keep its observations and release the run through cleanup.
- */
 export const awaitTerminalExit = async ({
   terminal,
   scenario,
@@ -762,18 +830,11 @@ export const awaitTerminalExit = async ({
   onLiveProgress,
 }: TerminalExitOptions): Promise<TerminalExitResult> =>
   new Promise((resolveExit) => {
-    // The kill caused by a deadline is observed later as an ordinary PTY exit.
-    // Keep the initiating lifecycle reason so comparisons distinguish a target
-    // exit from harness-owned timeout, idle-timeout, and cancellation cleanup.
     let reason: "exited" | "timeout" | "idle_timeout" | "cancelled" = "exited";
     onLiveProgress?.();
-    // A deadline with a finalization interval sends SIGTERM first and keeps
-    // observing; SIGKILL follows only when the interval elapses or the request
-    // is cancelled. Both go through the identity-checked signaller.
-    // The interval is measured on the monotonic clock so a wall-clock change
-    // cannot shorten it or produce a negative elapsed time.
     let finalizationStartedAt: number | undefined;
     let escalationSent = false;
+    let killSent = false;
     let settled = false;
     let exitObserved = false;
     const finalizationSignals: {
@@ -793,19 +854,21 @@ export const awaitTerminalExit = async ({
       signals: finalizationSignals.map((attempt) => ({ ...attempt })),
     });
     const unobservedExit = (): void => {
-      if (settled || exitObserved || finalizationStartedAt === undefined)
-        return;
+      if (settled || exitObserved) return;
       settled = true;
       for (const timer of timers) timer.cancel();
       timers.clear();
+      const initiating = reason === "exited" ? "timeout" : reason;
+      if (finalizationStartedAt === undefined) {
+        resolveExit({ unobserved: true, reason: initiating });
+        return;
+      }
       resolveExit({
         unobserved: true,
-        reason: reason === "exited" ? "timeout" : reason,
+        reason: initiating,
         finalization: snapshot(null),
       });
     };
-    // An attempt is recorded before its delivery is awaited, so a hung or
-    // failed delivery still leaves the attempt in the observations.
     const attempt = (finalizationSignal: FinalizationSignal): void => {
       if (finalizationStartedAt === undefined) return;
       const record: (typeof finalizationSignals)[number] = {
@@ -820,16 +883,14 @@ export const awaitTerminalExit = async ({
       finalizationSignals.push(record);
       recordFinalization(snapshot(null));
       const deliveryBound = new AbortController();
-      // The wait is bounded by the cleanup verification grace: a delivery that
-      // never settles is recorded as unverified instead of holding the capture.
       pendingDeliveries.push(
         Promise.race([
           signalTarget(finalizationSignal),
           delay(
-            PROCESS_CLEANUP_VERIFICATION_GRACE_MS,
+            PROCESS_FINALIZATION_DELIVERY_GRACE_MS,
             {
               delivery: "unverified" as const,
-              reason: `delivery did not settle within ${String(PROCESS_CLEANUP_VERIFICATION_GRACE_MS)} ms`,
+              reason: `delivery did not settle within REA's fixed ${String(PROCESS_FINALIZATION_DELIVERY_GRACE_MS)} ms signal-delivery grace; this release has no runtime override and a larger finalization_ms does not extend it`,
             },
             {
               ref: false,
@@ -841,7 +902,7 @@ export const awaitTerminalExit = async ({
           })),
         ])
           .finally(() => {
-            deliveryBound.abort();
+            deliveryBound.abort(OwnerCancellation.noLongerNeeded);
           })
           .then(
             ({ delivery, reason: deliveryReason }) => {
@@ -859,7 +920,6 @@ export const awaitTerminalExit = async ({
           )
           .then(() => {
             recordFinalization(snapshot(null));
-            // A kill that cannot reach the root leaves no exit to wait for.
             if (
               finalizationSignal === "SIGKILL" &&
               record.delivery !== "signaled" &&
@@ -876,21 +936,31 @@ export const awaitTerminalExit = async ({
         attempt("SIGKILL");
         return;
       }
-      terminal.kill("SIGKILL");
+      if (killSent) return;
+      killSent = true;
+      try {
+        terminal.kill("SIGKILL");
+      } catch {
+        unobservedExit();
+      }
     };
     const terminateAtDeadline = (): void => {
       if (scenario.finalization_ms === 0) {
-        terminal.kill("SIGKILL");
+        if (killSent) return;
+        killSent = true;
+        try {
+          terminal.kill("SIGKILL");
+        } catch {
+          unobservedExit();
+        }
         return;
       }
       finalizationStartedAt = monotonicProcessCaptureClock();
       attempt("SIGTERM");
     };
     terminal.onExit((exit) => {
-      if (settled) return;
+      if (settled || exitObserved) return;
       exitObserved = true;
-      // Measures when the exit was observed, not when the operating system
-      // ended the process; the PTY layer can deliver the notification late.
       const finalizationElapsedMs =
         finalizationStartedAt === undefined
           ? undefined
@@ -932,9 +1002,7 @@ export const awaitTerminalExit = async ({
             : {
                 finalization: snapshot(
                   finalizationElapsedMs,
-                  exit.exitCode >= 0 && (exit.signal ?? 0) === 0
-                    ? exit.exitCode
-                    : null,
+                  normalExitCode(exit),
                 ),
               }),
         });
@@ -948,13 +1016,13 @@ export const awaitTerminalExit = async ({
       const grace = new AbortController();
       void Promise.race([
         Promise.allSettled(pendingDeliveries),
-        delay(PROCESS_CLEANUP_VERIFICATION_GRACE_MS, undefined, {
+        delay(PROCESS_FINALIZATION_DELIVERY_GRACE_MS, undefined, {
           ref: false,
           signal: grace.signal,
         }).catch(() => undefined),
       ])
         .finally(() => {
-          grace.abort();
+          grace.abort(OwnerCancellation.noLongerNeeded);
         })
         .then(finish);
     });
@@ -969,6 +1037,8 @@ export const awaitTerminalExit = async ({
           scenario.finalization_ms
         )
           forceKill();
+      } else if (killSent) {
+        return;
       } else if (
         monotonicProcessCaptureClock() - started >=
         scenario.timeout_ms
@@ -986,53 +1056,38 @@ export const awaitTerminalExit = async ({
     timers.add(timeout);
   });
 
-/** Host operations used when releasing one captured process run. */
 export interface ProcessCaptureCleanupHost {
   readonly platform: NodeJS.Platform;
   readonly cleanupProcessGroup: typeof cleanupOwnedProcessGroup;
-  readonly verifyTokenOwnedProcesses: typeof verifyNoTokenOwnedProcesses;
   readonly removeTemporaryRoot: (path: string) => Promise<void>;
 }
 
 const processCaptureCleanupHost: ProcessCaptureCleanupHost = {
-  platform: process.platform,
+  platform: HOST_PLATFORM.platform,
   cleanupProcessGroup: cleanupOwnedProcessGroup,
-  verifyTokenOwnedProcesses: verifyNoTokenOwnedProcesses,
   removeTemporaryRoot: (path) => rm(path, { recursive: true, force: true }),
 };
 
-const PROCESS_CLEANUP_VERIFICATION_GRACE_MS = 1_000;
-const PROCESS_CLEANUP_VERIFICATION_INTERVAL_MS = 25;
-
-const verifyTokenOwnedProcessesUntilSettled = async (
-  verify: () => Promise<ProcessCleanupResult>,
-): Promise<ProcessCleanupResult> => {
-  const deadline =
-    monotonicProcessCaptureClock() + PROCESS_CLEANUP_VERIFICATION_GRACE_MS;
-  let result = await verify();
-  while (!result.cleaned) {
-    const remaining = deadline - monotonicProcessCaptureClock();
-    if (remaining <= 0) return result;
-    await new Promise<void>((resolve) =>
-      setTimeout(
-        resolve,
-        Math.min(PROCESS_CLEANUP_VERIFICATION_INTERVAL_MS, remaining),
-      ),
-    );
-    result = await verify();
-  }
-  return result;
-};
+const PROCESS_FINALIZATION_DELIVERY_GRACE_MS = 1_000;
 
 const releaseCapturedProcessGroup = async (
-  ownership: OwnedProcessGroup,
+  ownership: Extract<
+    OwnedProcessGroup,
+    { readonly sweepTokenOwnedProcesses: true }
+  >,
   host: ProcessCaptureCleanupHost,
-): Promise<ProcessCaptureCleanupReport["owned_process_group"]> => {
+): Promise<{
+  readonly report: ProcessCaptureCleanupReport["owned_process_group"];
+  readonly signaled: boolean | undefined;
+}> => {
   if (host.platform === "win32")
     return {
-      state: "unverified",
-      reason:
-        "owned process cleanup is unverifiable on Windows without process-job authority",
+      report: {
+        state: "unverified",
+        reason:
+          "owned process cleanup is unverifiable on Windows without process-job authority",
+      },
+      signaled: undefined,
     };
   let outcome: ProcessCaptureCleanupReport["owned_process_group"] = {
     state: "cleaned",
@@ -1042,62 +1097,55 @@ const releaseCapturedProcessGroup = async (
     readonly pid: number;
     readonly diagnostic: string;
   }> = [];
-  try {
-    const cleaned = await host.cleanupProcessGroup(ownership);
-    unverified.push(...(cleaned.unverified ?? []));
-    if (!cleaned.cleaned) {
-      outcome = { state: "unverified", reason: cleaned.reason };
-    } else {
-      const verified = await verifyTokenOwnedProcessesUntilSettled(() =>
-        host.verifyTokenOwnedProcesses(
-          ownership.runId,
-          undefined,
-          ownership.captureBaseline,
-          ownership,
-        ),
-      );
-      unverified.push(...(verified.unverified ?? []));
-      if (!verified.cleaned)
-        outcome = { state: "unverified", reason: verified.reason };
-    }
-  } catch (cause: unknown) {
-    outcome = {
-      state: "failed",
-      reason:
-        cause instanceof Error
-          ? cause.message || cause.name || "owned process cleanup failed"
-          : "owned process cleanup failed",
-    };
-  }
-  return unverified.length === 0
-    ? outcome
-    : {
-        ...outcome,
-        unverified_processes: [
-          ...new Map(
-            unverified.map(({ pid, diagnostic }) => [
-              `${String(pid)}:${diagnostic}`,
-              { pid, reason: diagnostic },
-            ]),
-          ).values(),
-        ],
-      };
+  const cleaned = await host.cleanupProcessGroup(ownership);
+  unverified.push(...(cleaned.unverified ?? []));
+  if (!cleaned.cleaned)
+    outcome = { state: "unverified", reason: cleaned.reason };
+  return {
+    signaled: cleaned.signaled,
+    report:
+      unverified.length === 0
+        ? outcome
+        : {
+            ...outcome,
+            unverified_processes: [
+              ...new Map(
+                unverified.map(({ pid, diagnostic }) => [
+                  `${String(pid)}:${diagnostic}`,
+                  { pid, reason: diagnostic },
+                ]),
+              ).values(),
+            ],
+          },
+  };
 };
 
 export interface ProcessCaptureResourceCleanupOptions {
   readonly timers: ReadonlySet<ProcessTimer>;
   readonly terminal: Pick<IPty, "pid"> | undefined;
-  readonly renderer: TerminalRenderer | undefined;
+  readonly renderer: Pick<TerminalRenderer, "dispose"> | undefined;
   readonly runId: string;
   readonly temporaryRoot: string;
   readonly captureBaseline?: ProcessOwnershipBaseline;
   readonly sampledProcessGroupIds?: readonly number[];
+  readonly ownershipEvidence?: ProcessOwnershipEvidenceOwner;
   readonly host?: ProcessCaptureCleanupHost;
+  readonly inspectionFailures?: readonly ProcessCaptureInspectionFailure[];
 }
 
-/** One capture's exact resource owner, with completion tracked per resource. */
+export interface ProcessCaptureCleanupOutcome {
+  readonly report: ProcessCaptureCleanupReport;
+  readonly ownedProcessesSignaled?: boolean;
+  readonly cleanupLease: AnalysisCleanupLease | undefined;
+  readonly inspectionFailures?: readonly ProcessCaptureInspectionFailure[];
+}
+
 class ProcessCaptureResourceOwner {
+  readonly cleanupLease: AnalysisCleanupLease;
   readonly #host: ProcessCaptureCleanupHost;
+  readonly #ownershipEvidence: ProcessOwnershipEvidenceOwner;
+  readonly #inspections: Set<ProcessCaptureInspectionFailure>;
+  readonly #cleanupInspections = new Set<ProcessCaptureInspectionFailure>();
   #terminalRenderer:
     | ProcessCaptureCleanupReport["terminal_renderer"]
     | undefined;
@@ -1105,21 +1153,52 @@ class ProcessCaptureResourceOwner {
     | ProcessCaptureCleanupReport["owned_process_group"]
     | undefined;
   #temporaryRoot: ProcessCaptureCleanupReport["temporary_root"] | undefined;
+  #ownedProcessesSignaled: boolean | undefined = false;
 
   constructor(private readonly options: ProcessCaptureResourceCleanupOptions) {
     this.#host = options.host ?? processCaptureCleanupHost;
+    this.#inspections = new Set(options.inspectionFailures);
+    this.#ownershipEvidence =
+      options.ownershipEvidence ?? new ProcessOwnershipEvidenceOwner();
     if (options.renderer === undefined)
       this.#terminalRenderer = { state: "not_required", reason: null };
     if (options.terminal === undefined)
       this.#ownedProcessGroup = { state: "not_required", reason: null };
+    this.cleanupLease = new AnalysisCleanupLease(async () => {
+      const report = await this.close();
+      const failure =
+        cleanupReportFailure(report) ??
+        (this.#hasPendingInspection()
+          ? "Process ownership inspection cleanup remains incomplete."
+          : undefined);
+      if (failure === undefined) return;
+      const error = new ProcessCaptureError(failure, {
+        reason: "cleanup_incomplete",
+        cleanup: { reason: failure, resources: this.cleanupResources },
+        cleanupReport: report,
+      });
+      new AnalysisCleanupLeaseGroup(error, [this.cleanupLease]);
+      throw error;
+    }, this);
   }
 
-  async close(): Promise<ProcessCaptureCleanupReport> {
-    for (const timer of this.options.timers) timer.cancel();
-    await this.#releaseRenderer();
-    await this.#releaseOwnedProcessGroup();
-    await this.#releaseTemporaryRoot();
-    return {
+  get cleanupResources(): readonly string[] {
+    return [
+      ...new Set([
+        ...unresolvedCleanupResources(this.report).map((resource) =>
+          resource === "temporary_root" ? this.options.temporaryRoot : resource,
+        ),
+        ...[...this.#inspections].flatMap((failure) =>
+          failure.cleanupLeases.flatMap((lease) =>
+            lease.released ? [] : (lease.cleanupResources ?? []),
+          ),
+        ),
+      ]),
+    ];
+  }
+
+  get report(): ProcessCaptureCleanupReport {
+    return structuredClone({
       owned_process_group: this.#ownedProcessGroup ?? {
         state: "unverified",
         reason: "owned process cleanup was not attempted",
@@ -1132,6 +1211,50 @@ class ProcessCaptureResourceOwner {
         state: "unverified",
         reason: "temporary root cleanup was not attempted",
       },
+    });
+  }
+
+  async close(): Promise<ProcessCaptureCleanupReport> {
+    for (const timer of this.options.timers) timer.cancel();
+    for (const lease of new Set(
+      [...this.#inspections].flatMap((failure) => failure.cleanupLeases),
+    )) {
+      try {
+        await lease.release();
+      } catch {
+        /* The same child remains held for retry. */
+      }
+    }
+    await this.#releaseOwnedProcessGroup();
+    await this.#releaseRenderer();
+    await this.#releaseTemporaryRoot();
+    return this.report;
+  }
+
+  async release(): Promise<ProcessCaptureCleanupOutcome> {
+    try {
+      await this.cleanupLease.release();
+      return this.#outcome(this.report);
+    } catch (cause: unknown) {
+      if (
+        !(cause instanceof ProcessCaptureError) ||
+        cause.cleanupReport === undefined
+      )
+        throw cause;
+      return this.#outcome(cause.cleanupReport);
+    }
+  }
+
+  #outcome(report: ProcessCaptureCleanupReport): ProcessCaptureCleanupOutcome {
+    return {
+      report,
+      cleanupLease: this.cleanupLease,
+      ...(this.#ownedProcessesSignaled === undefined
+        ? {}
+        : { ownedProcessesSignaled: this.#ownedProcessesSignaled }),
+      ...(this.#cleanupInspections.size === 0
+        ? {}
+        : { inspectionFailures: [...this.#cleanupInspections] }),
     };
   }
 
@@ -1160,21 +1283,67 @@ class ProcessCaptureResourceOwner {
       this.#ownedProcessGroup?.state === "not_required"
     )
       return;
-    this.#ownedProcessGroup = await releaseCapturedProcessGroup(
-      {
-        runId: this.options.runId,
-        leaderPid: this.options.terminal.pid,
-        processGroupId: this.options.terminal.pid,
-        sweepTokenOwnedProcesses: true,
-        ...(this.options.sampledProcessGroupIds === undefined
-          ? {}
-          : { sampledProcessGroupIds: this.options.sampledProcessGroupIds }),
-        ...(this.options.captureBaseline === undefined
-          ? {}
-          : { captureBaseline: this.options.captureBaseline }),
-      },
-      this.#host,
+    if (this.#hasPendingInspection()) {
+      this.#ownedProcessGroup = {
+        state: "unverified",
+        reason:
+          "Process ownership inspection cleanup remains incomplete; fresh ownership inspection was not attempted.",
+      };
+      return;
+    }
+    try {
+      const outcome = await releaseCapturedProcessGroup(
+        {
+          runId: this.options.runId,
+          leaderPid: this.options.terminal.pid,
+          processGroupId: this.options.terminal.pid,
+          sweepTokenOwnedProcesses: true,
+          evidenceOwner: this.#ownershipEvidence,
+          ...(this.options.sampledProcessGroupIds === undefined
+            ? {}
+            : { sampledProcessGroupIds: this.options.sampledProcessGroupIds }),
+          ...(this.options.captureBaseline === undefined
+            ? {}
+            : { captureBaseline: this.options.captureBaseline }),
+        },
+        this.#host,
+      );
+      this.#ownedProcessGroup = outcome.report;
+      this.#recordSignaled(outcome.signaled);
+    } catch (cause: unknown) {
+      this.#recordSignaled(
+        cleanupFailureFollowedSignal(cause) ? true : undefined,
+      );
+      const normalized = normalizeCaptureFailure(cause);
+      if (
+        normalized instanceof ProcessCaptureInspectionFailure &&
+        !this.#inspections.has(normalized)
+      ) {
+        this.#inspections.add(normalized);
+        this.#cleanupInspections.add(normalized);
+      }
+      this.#ownedProcessGroup = {
+        state: "failed",
+        reason:
+          describeProcessCaptureExecutionFailure(cause) ??
+          "owned process cleanup failed",
+      };
+    }
+  }
+
+  #hasPendingInspection(): boolean {
+    return [...this.#inspections].some((failure) =>
+      failure.cleanupLeases.some((lease) => !lease.released),
     );
+  }
+
+  #recordSignaled(signaled: boolean | undefined): void {
+    this.#ownedProcessesSignaled =
+      this.#ownedProcessesSignaled === true || signaled === true
+        ? true
+        : this.#ownedProcessesSignaled === undefined || signaled === undefined
+          ? undefined
+          : false;
   }
 
   async #releaseTemporaryRoot(): Promise<void> {
@@ -1202,22 +1371,18 @@ class ProcessCaptureResourceOwner {
 const cleanupFailureMessage = (cause: unknown, fallback: string): string =>
   cause instanceof Error ? cause.message || cause.name || fallback : fallback;
 
-/** Release one capture's resources, retaining the exact owner for scoped retry. */
-export const releaseProcessResources = async (
-  options: ProcessCaptureResourceCleanupOptions,
-): Promise<ProcessCaptureCleanupReport> =>
-  new ProcessCaptureResourceOwner(options).close();
-
-/** Run-local owner collection for resources whose first cleanup did not finish. */
 export class ProcessCaptureResourceScope {
-  readonly #pending = new Set<ProcessCaptureResourceOwner>();
+  readonly #pending = new Set<AnalysisCleanupLease>();
   readonly #active = new Set<Promise<unknown>>();
   #draining: Promise<void> | undefined;
   #closed = false;
 
-  /** Admit one capture before it starts acquiring resources. */
   async run<T>(operation: () => Promise<T>): Promise<T> {
     while (true) {
+      if (this.#closed)
+        throw new ProcessCaptureError(
+          "process capture lifecycle is closing; start a new server session before capturing again",
+        );
       while (this.#draining !== undefined) await this.#draining;
       if (this.#closed)
         throw new ProcessCaptureError(
@@ -1235,18 +1400,32 @@ export class ProcessCaptureResourceScope {
     }
   }
 
-  async release(
-    options: ProcessCaptureResourceCleanupOptions,
-  ): Promise<ProcessCaptureCleanupReport> {
-    const owner = new ProcessCaptureResourceOwner(options);
-    const report = await owner.close();
-    if (cleanupReportFailure(report) !== undefined) {
-      this.#pending.add(owner);
-    }
-    return report;
+  retain(lease: AnalysisCleanupLease): void {
+    if (!lease.released) this.#pending.add(lease);
   }
 
-  /** Drain active captures, then retry their retained resources without closing admission. */
+  retainInspectionFailure(
+    cause: unknown,
+  ): ProcessCaptureInspectionFailure | undefined {
+    const normalized = normalizeCaptureFailure(cause);
+    if (!(normalized instanceof ProcessCaptureInspectionFailure))
+      return undefined;
+    for (const lease of normalized.cleanupLeases) this.retain(lease);
+    return normalized;
+  }
+
+  async release(
+    options: ProcessCaptureResourceCleanupOptions,
+  ): Promise<ProcessCaptureCleanupOutcome> {
+    const owner = new ProcessCaptureResourceOwner(options);
+    this.#pending.add(owner.cleanupLease);
+    for (const inspection of options.inspectionFailures ?? [])
+      for (const lease of inspection.cleanupLeases) this.#pending.delete(lease);
+    const outcome = await owner.release();
+    if (owner.cleanupLease.released) this.#pending.delete(owner.cleanupLease);
+    return outcome;
+  }
+
   retryCleanup(): Promise<void> {
     if (this.#draining !== undefined) return this.#draining;
     this.#draining = this.#drainAndRetry().finally(() => {
@@ -1255,7 +1434,6 @@ export class ProcessCaptureResourceScope {
     return this.#draining;
   }
 
-  /** Stop admitting new captures, drain active runs, and retry all retained owners. */
   close(): Promise<void> {
     this.#closed = true;
     return this.retryCleanup();
@@ -1263,35 +1441,64 @@ export class ProcessCaptureResourceScope {
 
   async #drainAndRetry(): Promise<void> {
     while (this.#active.size > 0) await Promise.allSettled(this.#active);
-    const failures: string[] = [];
-    for (const owner of this.#pending) {
+    const failures: {
+      readonly lease: AnalysisCleanupLease;
+      readonly cause: unknown;
+    }[] = [];
+    for (const lease of this.#pending) {
       try {
-        const report = await owner.close();
-        if (cleanupReportFailure(report) === undefined)
-          this.#pending.delete(owner);
-        else
-          failures.push(cleanupReportFailure(report) ?? "cleanup incomplete");
+        await lease.release();
+        this.#pending.delete(lease);
       } catch (cause: unknown) {
-        failures.push(
-          cause instanceof Error ? cause.message || cause.name : String(cause),
-        );
+        failures.push({ lease, cause });
       }
     }
-    if (failures.length > 0)
-      throw new AggregateError(
-        failures,
-        `Process capture cleanup remains incomplete: ${failures.join("; ")}`,
-      );
+    if (failures.length === 0) return;
+    const reason = failures
+      .map(({ cause }) => cleanupFailureMessage(cause, "cleanup incomplete"))
+      .join("; ");
+    const error = new ProcessCaptureError(
+      `Process capture cleanup remains incomplete: ${reason}`,
+      {
+        cause: new AggregateError(
+          failures.map(({ cause }) => cause),
+          "Process capture resources remain owned",
+        ),
+        reason: "cleanup_incomplete",
+        cleanup: {
+          reason,
+          resources: [
+            ...new Set(
+              failures.flatMap(({ lease }) => lease.cleanupResources ?? []),
+            ),
+          ],
+        },
+      },
+    );
+    new AnalysisCleanupLeaseGroup(
+      error,
+      failures.map(({ lease }) => lease),
+    );
+    throw error;
   }
 }
+
+const unresolvedCleanupOutcomes = (
+  report: ProcessCaptureCleanupReport,
+): [string, ProcessCaptureCleanupReport[keyof ProcessCaptureCleanupReport]][] =>
+  Object.entries(report).filter(
+    ([, outcome]) =>
+      outcome.state === "failed" || outcome.state === "unverified",
+  );
+
+const unresolvedCleanupResources = (
+  report: ProcessCaptureCleanupReport,
+): string[] => unresolvedCleanupOutcomes(report).map(([resource]) => resource);
 
 export const cleanupReportFailure = (
   report: ProcessCaptureCleanupReport,
 ): string | undefined => {
-  const failures = Object.entries(report).filter(
-    ([, outcome]) =>
-      outcome.state === "failed" || outcome.state === "unverified",
-  );
+  const failures = unresolvedCleanupOutcomes(report);
   return failures.length === 0
     ? undefined
     : failures
@@ -1303,24 +1510,31 @@ export const cleanupReportFailure = (
 };
 
 export const captureTerminalFrames = (options: {
-  readonly terminal: IPty;
+  readonly terminal: Pick<IPty, "onData">;
   readonly scenario: ProcessScenario;
   readonly frames: TerminalFrame[];
+  readonly sensitiveOutput?: ProcessSensitiveOutput;
+  readonly onSensitiveOutputFailure?: () => void;
   readonly started: number;
   readonly onOutput: () => void;
-  readonly renderer: TerminalRenderer;
+  readonly renderer: Pick<TerminalRenderer, "write">;
   readonly normalizeText: (
     value: string,
     maxBytes: number,
   ) => BoundedProcessTextNormalization;
   readonly recordEvent: RecordProcessCaptureEvent;
+  readonly identifiers: () => readonly number[];
 }): (() => TerminalCaptureRetention) => {
   let rawBytes = 0;
   let normalizedBytes = 0;
   let observedBytes = 0;
   let observedFrames = 0;
   let normalizedOmittedFrames = 0;
-  options.terminal.onData((data) => {
+  let firstIdentifiers: readonly number[] | undefined;
+  let sealed = false;
+  let redactedBytes = 0;
+  const subscription = options.terminal.onData((data) => {
+    if (sealed) return;
     options.onOutput();
     const bytes = Buffer.byteLength(data);
     observedBytes += bytes;
@@ -1334,6 +1548,7 @@ export const captureTerminalFrames = (options: {
       normalizedOmittedFrames += 1;
       return;
     }
+    firstIdentifiers ??= options.identifiers();
     rawBytes += bytes;
     normalizedBytes += normalized.utf8Bytes;
     const atMs = normalizeProcessElapsedTime(
@@ -1347,23 +1562,111 @@ export const captureTerminalFrames = (options: {
       data: normalized.value,
       ...(normalized.value === data ? {} : { raw_data: data }),
     });
-    options.renderer.write(data, atMs);
+    options.renderer.write(
+      options.sensitiveOutput === undefined
+        ? data
+        : () => {
+            if (options.sensitiveOutput?.failure !== undefined)
+              throw options.sensitiveOutput.failure;
+            const frame = options.frames[sequence];
+            if (frame === undefined)
+              throw new ProcessCaptureError(
+                "Retained terminal frame is unavailable.",
+              );
+            return frame.raw_data ?? frame.data;
+          },
+      atMs,
+    );
     options.recordEvent("frames", sequence);
   });
-  return () => ({
-    raw_terminal: {
-      budget_bytes: options.scenario.limits.output_bytes,
-      observed_bytes: observedBytes,
-      retained_bytes: rawBytes,
-      observed_frames: observedFrames,
-      retained_frames: options.frames.length,
-    },
-    normalized_terminal: {
-      budget_bytes: options.scenario.limits.output_bytes,
-      retained_bytes: normalizedBytes,
-      omitted_frames: normalizedOmittedFrames,
-    },
-  });
+  return () => {
+    if (!sealed) {
+      sealed = true;
+      try {
+        if (options.sensitiveOutput !== undefined) {
+          const projection = options.sensitiveOutput.projectRawFrames(
+            options.frames,
+            observedFrames > options.frames.length,
+          );
+          if (!projection.ok) throw projection.error;
+          redactedBytes = projection.value;
+          normalizedBytes = normalizeRetainedTerminalFrames(
+            options.frames,
+            options.normalizeText,
+            options.scenario.limits.output_bytes,
+            "sensitive-input",
+          );
+          const normalized = options.sensitiveOutput.projectNormalizedFrames(
+            options.frames,
+          );
+          if (!normalized.ok) throw normalized.error;
+          normalizedBytes = normalized.value;
+          rawBytes -= redactedBytes;
+        }
+      } catch (cause) {
+        if (options.sensitiveOutput !== undefined) {
+          const failure =
+            cause instanceof AnalysisError
+              ? cause
+              : new ProcessCaptureError(
+                  "Sensitive terminal projection failed; terminal text was withheld.",
+                );
+          options.sensitiveOutput.fail(failure);
+          for (const [index, frame] of options.frames.entries())
+            options.frames[index] = {
+              sequence: frame.sequence,
+              at_ms: frame.at_ms,
+              data: "",
+            };
+          options.onSensitiveOutputFailure?.();
+          throw failure;
+        }
+        throw cause;
+      } finally {
+        try {
+          subscription.dispose();
+        } catch (cause) {
+          if (options.sensitiveOutput?.failure === undefined) throw cause;
+          options.sensitiveOutput.failure.retainSecondaryFailure(
+            new ProcessCaptureError("Terminal subscription disposal failed."),
+          );
+        }
+      }
+    }
+    if (options.sensitiveOutput?.failure !== undefined)
+      throw options.sensitiveOutput.failure;
+    const identifiers = options.identifiers();
+    if (
+      options.sensitiveOutput === undefined &&
+      options.scenario.normalization.pids &&
+      firstIdentifiers !== undefined &&
+      identifiers !== firstIdentifiers
+    ) {
+      normalizedBytes = normalizeRetainedTerminalFrames(
+        options.frames,
+        options.normalizeText,
+        options.scenario.limits.output_bytes,
+      );
+      firstIdentifiers = identifiers;
+    }
+    return {
+      raw_terminal: {
+        budget_bytes: options.scenario.limits.output_bytes,
+        observed_bytes: observedBytes,
+        retained_bytes: rawBytes,
+        ...(options.sensitiveOutput === undefined
+          ? {}
+          : { redacted_bytes: redactedBytes }),
+        observed_frames: observedFrames,
+        retained_frames: options.frames.length,
+      },
+      normalized_terminal: {
+        budget_bytes: options.scenario.limits.output_bytes,
+        retained_bytes: normalizedBytes,
+        omitted_frames: normalizedOmittedFrames,
+      },
+    };
+  };
 };
 
 export interface TerminalCaptureRetention {
@@ -1371,16 +1674,71 @@ export interface TerminalCaptureRetention {
   readonly normalized_terminal: NormalizedTerminalRetention;
 }
 
+export const PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN = {
+  scope: "process" as const,
+  reason:
+    "Owned-process cleanup sent termination signals. Later terminal and filesystem observations may omit work ended by this intervention.",
+};
+
+const cleanupResidualUnknowns = (
+  unknowns: UnverifiedProcessCapture["residual_unknowns"],
+  signaled: boolean | undefined,
+): UnverifiedProcessCapture["residual_unknowns"] =>
+  signaled === true &&
+  !unknowns.some(
+    (unknown) =>
+      unknown.scope === PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN.scope &&
+      unknown.reason === PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN.reason,
+  )
+    ? [...unknowns, PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN]
+    : unknowns;
+
+export const processCaptureCleanupFacts = (
+  capture: Pick<
+    PendingProcessCapture | ProcessCapture,
+    "settlement" | "residual_unknowns"
+  >,
+  outcome: {
+    readonly ownedProcessesSignaled: boolean | undefined;
+  },
+): Pick<UnverifiedProcessCapture, "settlement" | "residual_unknowns"> => ({
+  settlement:
+    capture.settlement.state === "quiesced"
+      ? {
+          ...capture.settlement,
+          cleanup_outcome:
+            outcome.ownedProcessesSignaled === true ||
+            ("cleanup_outcome" in capture.settlement &&
+              capture.settlement.cleanup_outcome === "cleaned")
+              ? "cleaned"
+              : "not_required",
+        }
+      : {
+          ...capture.settlement,
+          cleanup_outcome:
+            outcome.ownedProcessesSignaled !== true &&
+            "cleanup_outcome" in capture.settlement &&
+            capture.settlement.cleanup_outcome === "failed"
+              ? "failed"
+              : "cleaned",
+        },
+  residual_unknowns: cleanupResidualUnknowns(
+    capture.residual_unknowns,
+    outcome.ownedProcessesSignaled,
+  ),
+});
+
 export const resolveProcessResult = (
   capture: PendingProcessCapture | ProcessCapture | undefined,
   executionFailure: unknown,
-  cleanup: ProcessCaptureCleanupReport,
+  cleanupOutcome: ProcessCaptureCleanupOutcome,
   observations?: IncompleteProcessCaptureObservations,
   partialContext?: {
     readonly scenario: ProcessScenario;
     readonly rootPid?: number;
   },
 ): ProcessCapture => {
+  const cleanup = cleanupOutcome.report;
   const cleanupFailure = cleanupReportFailure(cleanup);
   const executionFailureReason =
     describeProcessCaptureExecutionFailure(executionFailure);
@@ -1396,7 +1754,17 @@ export const resolveProcessResult = (
     if (capture === undefined) {
       if (normalizedObservations !== undefined) {
         const partialResult = partialProcessCaptureObservationSchema.safeParse({
-          observations: normalizedObservations,
+          observations: {
+            ...normalizedObservations,
+            ...(cleanupOutcome.ownedProcessesSignaled === true
+              ? {
+                  residual_unknowns: cleanupResidualUnknowns(
+                    normalizedObservations.residual_unknowns ?? [],
+                    cleanupOutcome.ownedProcessesSignaled,
+                  ),
+                }
+              : {}),
+          },
           cleanup,
           execution_failure: executionFailureReason ?? null,
         });
@@ -1411,17 +1779,18 @@ export const resolveProcessResult = (
               return data;
             })()
           : capture;
-      const settlement =
-        cleanupFailure !== undefined
-          ? { ...capture.settlement, cleanup_outcome: "failed" as const }
-          : capture.settlement.state === "quiesced"
-            ? {
-                ...capture.settlement,
-                cleanup_outcome: "not_required" as const,
-              }
-            : { ...capture.settlement, cleanup_outcome: "cleaned" as const };
+      const cleanupFacts = processCaptureCleanupFacts(capture, {
+        ownedProcessesSignaled: cleanupOutcome.ownedProcessesSignaled,
+      });
       const partialResult = partialProcessCaptureObservationSchema.safeParse({
-        capture: { ...captureData, settlement },
+        capture: {
+          ...captureData,
+          ...cleanupFacts,
+          settlement:
+            cleanupFailure === undefined
+              ? cleanupFacts.settlement
+              : { ...cleanupFacts.settlement, cleanup_outcome: "failed" },
+        },
         cleanup,
         execution_failure: executionFailureReason ?? null,
       });
@@ -1429,16 +1798,53 @@ export const resolveProcessResult = (
     }
   }
   if (cleanupFailure !== undefined) {
-    const cleanupResources = Object.entries(cleanup)
-      .filter(
-        ([, outcome]) =>
-          outcome.state === "failed" || outcome.state === "unverified",
-      )
-      .map(([resource]) => resource);
-    throw new ProcessCaptureError(cleanupFailure, {
+    const cleanupResources = unresolvedCleanupResources(cleanup);
+    const cleanupError = new ProcessCaptureError(cleanupFailure, {
       cause: executionFailure,
       reason: "cleanup_incomplete",
-      cleanupResources,
+      cleanup: { reason: cleanupFailure, resources: cleanupResources },
+      ...(executionFailureReason === undefined
+        ? {}
+        : { executionFailure: executionFailureReason }),
+      ...(partialObservation === undefined ? {} : { partialObservation }),
+      cleanupReport: cleanup,
+    });
+    if (cleanupOutcome.cleanupLease !== undefined)
+      new AnalysisCleanupLeaseGroup(cleanupError, [
+        cleanupOutcome.cleanupLease,
+      ]);
+    for (const inspection of cleanupOutcome.inspectionFailures ?? []) {
+      if (inspection !== executionFailure)
+        cleanupError.retainSecondaryFailure(inspection);
+      retainCaptureInspectionCancellations(
+        executionFailure instanceof AnalysisError
+          ? executionFailure
+          : cleanupError,
+        inspection,
+      );
+    }
+    if (executionFailure instanceof ProcessCaptureError)
+      throw executionFailure.withFinalization({
+        ...(executionFailureReason === undefined
+          ? {}
+          : { executionFailure: executionFailureReason }),
+        ...(partialObservation === undefined ? {} : { partialObservation }),
+        cleanupReport: cleanup,
+        cleanupFailure: cleanupError,
+      });
+    if (executionFailure instanceof AnalysisError) {
+      if (partialObservation !== undefined)
+        executionFailure.retainPartialObservation(partialObservation);
+      throw analysisErrorWithCleanupDependencies(
+        executionFailure,
+        cleanupError,
+        "capture_process",
+      );
+    }
+    throw cleanupError;
+  }
+  if (executionFailure instanceof ProcessCaptureError) {
+    throw executionFailure.withFinalization({
       ...(executionFailureReason === undefined
         ? {}
         : { executionFailure: executionFailureReason }),
@@ -1446,31 +1852,15 @@ export const resolveProcessResult = (
       cleanupReport: cleanup,
     });
   }
-  if (executionFailure instanceof ProcessCaptureError) {
-    const retainedExecutionFailure =
-      executionFailure.executionFailure ?? executionFailureReason;
-    const retainedPartialObservation =
-      executionFailure.partialObservation ?? partialObservation;
-    throw new ProcessCaptureError(executionFailure.message, {
-      cause: executionFailure,
-      ...(executionFailure.userMessage === undefined
-        ? {}
-        : { userMessage: executionFailure.userMessage }),
-      ...(executionFailure.userCategory === undefined
-        ? {}
-        : { userCategory: executionFailure.userCategory }),
-      reason: executionFailure.reason,
-      cleanupResources: executionFailure.cleanupResources,
-      ...(retainedExecutionFailure === undefined
-        ? {}
-        : { executionFailure: retainedExecutionFailure }),
-      ...(retainedPartialObservation === undefined
-        ? {}
-        : { partialObservation: retainedPartialObservation }),
-      cleanupReport: executionFailure.cleanupReport ?? cleanup,
-    });
-  }
   if (executionFailure !== undefined) {
+    if (executionFailure instanceof AnalysisError) {
+      if (partialObservation !== undefined)
+        executionFailure.retainPartialObservation(partialObservation);
+      executionFailure.retainDiagnostics({
+        cleanup_report: jsonValueSchema.parse(cleanup),
+      });
+      throw executionFailure;
+    }
     throw new ProcessCaptureError("process capture failed", {
       cause: executionFailure,
       reason: "capture_failed",
@@ -1484,18 +1874,23 @@ export const resolveProcessResult = (
   if (capture === undefined)
     throw new ProcessCaptureError("process capture produced no result");
   const unverifiedProcesses = cleanup.owned_process_group.unverified_processes;
-  if ("cleanup" in capture && unverifiedProcesses === undefined) return capture;
-
-  const settlement: UnverifiedProcessCapture["settlement"] =
-    capture.settlement.state === "quiesced"
-      ? { ...capture.settlement, cleanup_outcome: "not_required" }
-      : { ...capture.settlement, cleanup_outcome: "cleaned" };
+  const cleanupFacts = processCaptureCleanupFacts(capture, {
+    ownedProcessesSignaled: cleanupOutcome.ownedProcessesSignaled,
+  });
+  if (
+    "cleanup" in capture &&
+    unverifiedProcesses === undefined &&
+    capture.settlement.cleanup_outcome ===
+      cleanupFacts.settlement.cleanup_outcome &&
+    capture.residual_unknowns === cleanupFacts.residual_unknowns
+  )
+    return capture;
   try {
     return parseProcessCapture({
       ...capture,
-      settlement,
+      ...cleanupFacts,
       residual_unknowns: [
-        ...capture.residual_unknowns,
+        ...cleanupFacts.residual_unknowns,
         ...(unverifiedProcesses ?? []).map(({ pid, reason }) => ({
           scope: "process" as const,
           reason: `Ownership of unrelated process ${String(pid)} could not be verified; it was left untouched: ${reason}`,
@@ -1523,7 +1918,7 @@ export const prepareProcessCapture = async (
   signal: AbortSignal | undefined,
   captureSnapshot: typeof snapshotRoots = snapshotRoots,
   host: ProcessPreparationHost = systemProcessPreparationHost,
-  resourceScope?: ProcessCaptureResourceScope,
+  resourceScope: ProcessCaptureResourceScope,
 ): Promise<{
   readonly temporaryRoot: string;
   readonly runId: string;
@@ -1531,33 +1926,62 @@ export const prepareProcessCapture = async (
   readonly before: ProcessFilesystemSnapshot;
 }> => {
   assertNotCancelled(signal);
-  await host.prepareOwnershipInspector?.(signal);
-  assertNotCancelled(signal);
-  const before = await captureSnapshot(scenario, signal);
+  let before: ProcessFilesystemSnapshot | undefined;
+  let temporaryRoot: string | undefined;
   const runId = randomUUID();
-  const temporaryRoot = await host.createTemporaryRoot();
   try {
+    await host.prepareOwnershipInspector?.(signal);
+    assertNotCancelled(signal);
+    temporaryRoot = await host.createTemporaryRoot();
+    before = await captureSnapshot(scenario, signal, undefined, {
+      cleanup: resourceScope,
+      observerPaths: [temporaryRoot],
+    });
     assertNotCancelled(signal);
     const ownershipBaseline =
       (await host.captureOwnershipBaseline?.(signal)) ?? [];
     assertNotCancelled(signal);
     return { temporaryRoot, runId, ownershipBaseline, before };
   } catch (cause: unknown) {
-    const cleanupOptions: ProcessCaptureResourceCleanupOptions = {
-      timers: new Set(),
-      terminal: undefined,
-      renderer: undefined,
-      runId,
-      temporaryRoot,
-      host: { ...processCaptureCleanupHost, removeTemporaryRoot: host.cleanup },
-    };
-    const cleanup =
-      resourceScope === undefined
-        ? await releaseProcessResources(cleanupOptions)
+    let failure = cause;
+    if (cause instanceof ProcessCaptureSnapshotFailure) {
+      before = cause.snapshot;
+      for (const lease of cause.cleanupLeases) resourceScope.retain(lease);
+      failure = cause.failureForCaller();
+    }
+    const normalized = normalizeCaptureFailure(failure);
+    resourceScope.retainInspectionFailure(normalized);
+    const cleanupOptions =
+      temporaryRoot === undefined
+        ? undefined
+        : ({
+            timers: new Set<ProcessTimer>(),
+            terminal: undefined,
+            renderer: undefined,
+            runId,
+            temporaryRoot,
+            ...(normalized instanceof ProcessCaptureInspectionFailure
+              ? { inspectionFailures: [normalized] }
+              : {}),
+            host: {
+              ...processCaptureCleanupHost,
+              removeTemporaryRoot: host.cleanup,
+            },
+          } satisfies ProcessCaptureResourceCleanupOptions);
+    const cleanup: ProcessCaptureCleanupOutcome =
+      cleanupOptions === undefined
+        ? {
+            report: {
+              terminal_renderer: { state: "not_required", reason: null },
+              owned_process_group: { state: "not_required", reason: null },
+              temporary_root: { state: "not_required", reason: null },
+            },
+            cleanupLease: undefined,
+          }
         : await resourceScope.release(cleanupOptions);
     resolveProcessResult(
       undefined,
-      normalizeCaptureFailure(cause, signal),
+      normalized,
       cleanup,
       createProcessCaptureObservationBuffer({
         frames: [],
@@ -1569,14 +1993,12 @@ export const prepareProcessCapture = async (
       }),
       { scenario },
     );
-    throw cause;
+    throw failure;
   }
 };
 
-/** Filesystem seam for allocating and cleaning a capture's temporary root. */
 export interface ProcessPreparationHost {
   prepareOwnershipInspector?(signal?: AbortSignal): Promise<void>;
-  /** Capture the process baseline with the caller's startup cancellation. */
   captureOwnershipBaseline?(
     signal?: AbortSignal,
   ): Promise<ProcessOwnershipBaseline>;

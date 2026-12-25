@@ -1,93 +1,172 @@
+import {
+  isExecutableFileSync,
+  isRegularFileSync,
+} from "../filesystem/regularFileProbe.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { isAbsolute } from "node:path";
 
-import type { ProviderAvailability } from "../application/AnalysisProvider.js";
-import type { ProviderRejectionCode } from "../contracts/providerSelection.js";
-import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "../process/executableSearch.js";
 
-/** Environment keys selecting the caller's tshark and capinfos binaries. */
+import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
+import type { ProviderRejectionCode } from "../domain/providerSelection.js";
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  AnalysisArtifactChangedError,
+} from "../domain/analysisErrorCore.js";
+import type { JsonValue } from "../domain/jsonValue.js";
+import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+
+export interface WiresharkExecutableIdentity {
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+export const wiresharkExecutableIdentity = (snapshot: {
+  readonly bytes: Uint8Array | number;
+  readonly sha256: string;
+}): WiresharkExecutableIdentity => ({
+  bytes:
+    typeof snapshot.bytes === "number"
+      ? snapshot.bytes
+      : snapshot.bytes.byteLength,
+  sha256: snapshot.sha256,
+});
+
+export const assertWiresharkExecutableIdentity = (
+  operation: string,
+  path: string,
+  expected: WiresharkExecutableIdentity,
+  actual: WiresharkExecutableIdentity,
+  options?: AnalysisErrorOptions,
+): void => {
+  if (actual.bytes !== expected.bytes || actual.sha256 !== expected.sha256)
+    throw new AnalysisArtifactChangedError(
+      operation,
+      path,
+      "The selected Wireshark executable changed during analysis.",
+      options,
+    );
+};
+
 export const TSHARK_COMMAND_ENV = "REA_TSHARK_COMMAND";
 export const CAPINFOS_COMMAND_ENV = "REA_CAPINFOS_COMMAND";
 
-const TOOL_REMEDIATION = `Supply Wireshark 4.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+const PCAP_TOOL_STEPS = `Supply Wireshark 4.x or 5.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+export const PCAP_TOOL_REMEDIATION = toolSetupRemediation(
+  "tshark",
+  PCAP_TOOL_STEPS,
+);
 
-/**
- * Host-tool refusals concern the caller's Wireshark installation, not the
- * target, so they carry their own guidance instead of the generic advice to
- * choose another target.
- */
 export const pcapToolUnavailable = (
   operation: string,
   reason: string,
   options?: AnalysisErrorOptions,
 ): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError("pcap", operation, reason, {
+    remediationAction: PCAP_TOOL_REMEDIATION,
     ...options,
-    userMessage: `${/[.!?]$/u.test(reason) ? reason : `${reason}.`} ${TOOL_REMEDIATION}`,
+    userMessage: /[.!?]$/u.test(reason) ? reason : `${reason}.`,
   });
 
-/** How each tool was selected for this provider instance. */
-export interface PcapToolSelection {
-  readonly tshark: { command: string; source: "environment" | "path" };
-  readonly capinfos: { command: string; source: "environment" | "path" };
+export interface WiresharkToolSelection {
+  readonly command: string;
+  readonly source: "environment" | "path";
 }
 
-/**
- * Resolve the caller-supplied tshark and capinfos binaries. Each accepts an
- * absolute environment path or falls back to PATH resolution, mirroring the
- * mitmdump pattern. REA never installs the Wireshark suite.
- */
+export interface PcapToolSelection {
+  readonly tshark: WiresharkToolSelection;
+  readonly capinfos: WiresharkToolSelection;
+}
+
+const TOOL_COMMAND_ENV = {
+  tshark: TSHARK_COMMAND_ENV,
+  capinfos: CAPINFOS_COMMAND_ENV,
+} as const;
+
+export const selectWiresharkTool = (
+  environment: Readonly<Record<string, string | undefined>>,
+  tool: "tshark" | "capinfos",
+  platform?: NodeJS.Platform,
+): WiresharkToolSelection => {
+  const key = TOOL_COMMAND_ENV[tool];
+  const configured = environment[key];
+  if (configured === undefined || configured.trim() === "")
+    return { command: tool, source: "path" };
+  if (!isQualifiedCallerPath(configured, platform))
+    throw new PcapConfigurationFailure(
+      `${tool}_not_absolute`,
+      `${key} must be an absolute path to the ${tool} binary`,
+      { configured },
+    );
+  return { command: configured, source: "environment" };
+};
+
+const locateWiresharkToolOnWindowsPath = (
+  tool: string,
+  environment: Readonly<Record<string, string | undefined>>,
+  isFile: (path: string) => boolean,
+): string | undefined => {
+  const candidates = windowsPathCandidates(tool, environment, {
+    relativeEntries: "skip",
+  });
+  if (!candidates.ok)
+    throw new PcapConfigurationFailure(
+      "invalid_pathext",
+      "PATHEXT contains an invalid filename extension. Correct PATHEXT or specify the Wireshark tool by absolute path.",
+      { extension: candidates.error.extension },
+    );
+  for (const { path } of candidates.value) if (isFile(path)) return path;
+  return undefined;
+};
+
 export const resolvePcapTools = (
   environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  isFile: (path: string) => boolean = isRegularFileSync,
 ): PcapToolSelection => {
-  const tsharkEnv = environment[TSHARK_COMMAND_ENV];
-  const capinfosEnv = environment[CAPINFOS_COMMAND_ENV];
-  if (
-    tsharkEnv !== undefined &&
-    tsharkEnv.trim() !== "" &&
-    !isAbsolute(tsharkEnv)
-  )
-    throw new PcapConfigurationFailure(
-      "tshark_not_absolute",
-      `${TSHARK_COMMAND_ENV} must be an absolute path to the tshark binary`,
-      { configured: tsharkEnv },
-    );
-  if (
-    capinfosEnv !== undefined &&
-    capinfosEnv.trim() !== "" &&
-    !isAbsolute(capinfosEnv)
-  )
-    throw new PcapConfigurationFailure(
-      "capinfos_not_absolute",
-      `${CAPINFOS_COMMAND_ENV} must be an absolute path to the capinfos binary`,
-      { configured: capinfosEnv },
-    );
-  return {
-    tshark: {
-      command:
-        tsharkEnv === undefined || tsharkEnv.trim() === ""
-          ? "tshark"
-          : tsharkEnv,
-      source:
-        tsharkEnv === undefined || tsharkEnv.trim() === ""
-          ? "path"
-          : "environment",
-    },
-    capinfos: {
-      command:
-        capinfosEnv === undefined || capinfosEnv.trim() === ""
-          ? "capinfos"
-          : capinfosEnv,
-      source:
-        capinfosEnv === undefined || capinfosEnv.trim() === ""
-          ? "path"
-          : "environment",
-    },
+  const selected = {
+    tshark: selectWiresharkTool(environment, "tshark", platform),
+    capinfos: selectWiresharkTool(environment, "capinfos", platform),
   };
+  const locate = (tool: "tshark" | "capinfos"): WiresharkToolSelection => {
+    const selection = selected[tool];
+    if (selection.source === "environment") return selection;
+    const command =
+      platform === "win32"
+        ? locateWiresharkToolOnWindowsPath(tool, environment, isFile)
+        : locateWiresharkTool(selection, environment);
+    if (command === undefined)
+      throw new PcapConfigurationFailure(
+        `${tool}_missing`,
+        `${tool} was not found in an absolute PATH entry; add it to PATH or set ${TOOL_COMMAND_ENV[tool]} to its absolute path`,
+      );
+    return { command, source: "path" };
+  };
+  return { tshark: locate("tshark"), capinfos: locate("capinfos") };
+};
+
+export const locateWiresharkTool = (
+  selection: WiresharkToolSelection,
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined => {
+  if (selection.source === "environment" || isAbsolute(selection.command))
+    return selection.command;
+  for (const { path: candidate } of posixPathCandidates(
+    selection.command,
+    environment.PATH ?? "",
+    { relativeEntries: "skip" },
+  )) {
+    if (isExecutableFileSync(candidate)) return candidate;
+  }
+  return undefined;
 };
 
 export type PcapConfigurationFailureCode =
+  | "invalid_pathext"
   | "tshark_not_absolute"
   | "capinfos_not_absolute"
   | "tshark_missing"
@@ -108,8 +187,7 @@ export class PcapConfigurationFailure extends Error {
   }
 }
 
-/** Recognize the selected Wireshark tool's version banner. */
-const parseVersion = (
+export const parseWiresharkVersion = (
   stdout: string,
   tool: "tshark" | "capinfos",
 ): string | null => {
@@ -124,10 +202,10 @@ const parseVersion = (
           line,
         );
   if (parsed === null || line === undefined) return null;
-  if (parsed[1] !== "4")
+  if (parsed[1] !== "4" && parsed[1] !== "5")
     throw new PcapConfigurationFailure(
       `${tool}_version_unsupported`,
-      "Packet summary inspection currently requires Wireshark 4.x tools; select an installation with the admitted output profile.",
+      "Packet capture inspection currently requires Wireshark 4.x or 5.x tools; select an installation with the admitted output profile.",
       { version: line },
     );
   return line;
@@ -138,19 +216,20 @@ export interface PcapClientIdentity {
   readonly capinfosVersion: string | null;
 }
 
-/** Probe both tools without reading any capture file. */
 export const inspectPcapClient = async (
   selection: PcapToolSelection,
   probe: (command: string) => Promise<string>,
 ): Promise<PcapClientIdentity> => ({
-  tsharkVersion: parseVersion(await probe(selection.tshark.command), "tshark"),
-  capinfosVersion: parseVersion(
+  tsharkVersion: parseWiresharkVersion(
+    await probe(selection.tshark.command),
+    "tshark",
+  ),
+  capinfosVersion: parseWiresharkVersion(
     await probe(selection.capinfos.command),
     "capinfos",
   ),
 });
 
-/** Availability in the shape shared by every provider. */
 const rejectionCodeOf = (
   code: PcapConfigurationFailureCode,
 ): ProviderRejectionCode =>
@@ -158,7 +237,7 @@ const rejectionCodeOf = (
     ? "executable_missing"
     : code.includes("unsupported")
       ? "unsupported_version"
-      : code.includes("not_absolute")
+      : code === "invalid_pathext" || code.includes("not_absolute")
         ? "not_configured"
         : "version_unresolved";
 
@@ -168,5 +247,6 @@ export const pcapConfigurationAvailability = (
   status: "unavailable",
   code: rejectionCodeOf(cause.code),
   reason: cause.message,
+  remediation: PCAP_TOOL_REMEDIATION,
   diagnostics: { ...cause.diagnostics },
 });

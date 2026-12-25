@@ -1,14 +1,14 @@
-import { execFile } from "node:child_process";
+import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
+import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { analyzeInterfaceBuilderBundle } from "../../src/artifacts/apple/InterfaceBuilderAnalysis.js";
-import { thinMach } from "../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "./interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 export const interfaceBuilderEncodings = [
@@ -44,7 +44,56 @@ const oracleSchema = z.strictObject({
 });
 type Oracle = z.infer<typeof oracleSchema>;
 
-/** Check actual NSView identities and links from the independent Foundation oracle. */
+interface NativeEncodingFixtures {
+  readonly archives: ReadonlyMap<Encoding, Buffer>;
+  readonly oracle: Oracle;
+}
+
+let nativeEncodingFixtures: Promise<NativeEncodingFixtures> | undefined;
+
+const produceNativeEncodingFixtures =
+  async (): Promise<NativeEncodingFixtures> => {
+    const directory = await createTestTempDirectory("rea-ib-native-encodings-");
+    const commands = await createVerifierCommands();
+    onTestFinished(() => commands.close());
+    await withVerifierCleanup(
+      () =>
+        commands.exec(
+          "/usr/bin/xcrun",
+          [
+            "swift",
+            "tests/conformance/native/interface-builder-encoding.swift",
+            directory,
+          ],
+          { timeout: 90_000 },
+        ),
+      [() => commands.close()],
+    );
+    const oracle = oracleSchema.parse(
+      JSON.parse(await readFile(join(directory, "oracle.json"), "utf8")),
+    );
+    const archives = new Map(
+      await Promise.all(
+        [...interfaceBuilderEncodings, ...invalidInterfaceBuilderEncodings].map(
+          async (encoding) =>
+            [
+              encoding,
+              await readFile(join(directory, `${encoding}.nib`)),
+            ] as const,
+        ),
+      ),
+    );
+    return { archives, oracle };
+  };
+
+const readNativeEncodingFixtures = (): Promise<NativeEncodingFixtures> =>
+  (nativeEncodingFixtures ??= produceNativeEncodingFixtures().catch(
+    (cause: unknown) => {
+      nativeEncodingFixtures = undefined;
+      throw cause;
+    },
+  ));
+
 const expectNativeViewHierarchy = (result: Analysis, oracle: Oracle) => {
   for (const { uid, identifier } of oracle.views) {
     expect(result.graph.nodes).toContainEqual(
@@ -68,10 +117,8 @@ const expectNativeViewHierarchy = (result: Analysis, oracle: Oracle) => {
     return node.id;
   };
   const children = result.graph.edges.filter(
-    ({ id, from, relation }) =>
-      from === nodeId(oracle.rootUID) &&
-      relation === "contains" &&
-      id.includes(":hierarchy:"),
+    ({ from, relation }) =>
+      from === nodeId(oracle.rootUID) && relation === "contains",
   );
   expect(children.map(({ to }) => to)).toEqual(oracle.childUIDs.map(nodeId));
   expect(children).toHaveLength(2);
@@ -80,40 +127,29 @@ const expectNativeViewHierarchy = (result: Analysis, oracle: Oracle) => {
   );
 };
 
-/** Produce and validate representations natively; archived classes are never decoded. */
 export const createInterfaceBuilderEncodingFixture = async (
   encoding: Encoding,
 ) => {
+  const native = await readNativeEncodingFixtures();
   const directory = await createTestTempDirectory("rea-ib-encoding-");
-  await promisify(execFile)("/usr/bin/xcrun", [
-    "swift",
-    "tests/conformance/native/interface-builder-encoding.swift",
-    directory,
-  ]);
-  const oracle = oracleSchema.parse(
-    JSON.parse(await readFile(join(directory, "oracle.json"), "utf8")),
-  );
+  const oracle = structuredClone(native.oracle);
   expect(oracle.views.map(({ identifier }) => identifier)).toEqual([
     "Café",
     "Left",
     "Right",
   ]);
-  const createBundle = async (name: string, selected: string) => {
+  const createBundle = async (name: string, selected: Encoding) => {
     const app = join(directory, `${name}.app`);
-    const contents = join(app, "Contents");
-    await mkdir(join(contents, "Resources"), { recursive: true });
-    await mkdir(join(contents, "MacOS"));
-    // Existing provider-selection fixture; archive bytes are produced by AppKit.
-    await writeFile(
-      join(contents, "MacOS/App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "App",
       "<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>com.example.encoding</string></dict></plist>",
     );
-    const bytes = await readFile(join(directory, `${selected}.nib`));
-    await writeFile(join(contents, "Resources", "Panel.nib"), bytes);
+    const retained = native.archives.get(selected);
+    if (retained === undefined)
+      throw new Error(`Native fixture omitted the ${selected} archive.`);
+    const bytes = Buffer.from(retained);
+    await writeFile(join(resources, "Panel.nib"), bytes);
     return { app, bytes };
   };
   const selected = await createBundle("Selected", encoding);
@@ -164,7 +200,6 @@ const semanticShape = (result: Analysis) => ({
   truncated: result.graph.truncated,
 });
 
-/** Require complete graph parity and the original byte digest at every evidence boundary. */
 export const expectInterfaceBuilderEncoding = (
   result: Analysis,
   expected: Analysis,

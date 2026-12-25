@@ -1,7 +1,14 @@
 import { resolveElectronFuseTarget } from "./ElectronFusePath.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
-import { mkdir, symlink, writeFile, truncate, rename } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  symlink,
+  writeFile,
+  truncate,
+  rename,
+  stat,
+} from "node:fs/promises";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -21,15 +28,105 @@ import {
 import { ELECTRON_FUSE_STATE_BYTES } from "../domain/electron/electronFuses.js";
 import { ElectronFuseProvider } from "./ElectronFuseProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { readElectronFuseImage } from "./ElectronFuseReader.js";
+import {
+  ELECTRON_FUSE_LIMITS,
+  readElectronFuseImage,
+} from "./ElectronFuseReader.js";
 
 const provider = new ElectronFuseProvider();
+
+const symlinkDirectory = (target: string, path: string): Promise<void> =>
+  symlink(target, path, process.platform === "win32" ? "dir" : undefined);
 
 const inspect = async (path: string) => {
   const result = await provider.inspect({ path });
   if (!result.ok) throw result.error;
   return result.value;
 };
+
+it.skipIf(process.platform === "win32")(
+  "rejects undecodable symlink targets rather than selecting a replacement sibling",
+  async () => {
+    const root = await createTestTempDirectory("rea-electron-link-encoding-");
+    const framework = join(root, "Electron Framework.framework");
+    await mkdir(framework);
+    await writeFile(join(framework, "\uFFFD"), thinFuseImage([0x31]).bytes);
+    const alias = join(framework, "alias");
+    await symlink(Buffer.from([0xff]), alias);
+    await expect(stat(alias)).rejects.toMatchObject({ code: "ENOENT" });
+    const result = await provider.inspect({ path: alias });
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.error).toMatchObject({
+        issues: [
+          {
+            reason: "invalid_value",
+            message: expect.stringContaining("not valid UTF-8"),
+          },
+        ],
+      });
+    const validName = "\uFEFFbinary";
+    await writeFile(join(framework, validName), thinFuseImage([0x31]).bytes);
+    const validAlias = join(framework, "valid-alias");
+    await symlink(validName, validAlias);
+    expect(
+      (await inspect(validAlias)).slices[0]?.sentinels[0]?.fuses[0]?.state,
+    ).toBe("enabled");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "rejects framework links whose terminal separator requires a directory",
+  async () => {
+    const root = await createTestTempDirectory("rea-electron-link-directory-");
+    const framework = join(root, "Electron Framework.framework");
+    await mkdir(join(framework, "Versions", "A"), { recursive: true });
+    await writeFile(
+      join(framework, "Versions", "A", "Electron Framework"),
+      thinFuseImage([0x31]).bytes,
+    );
+    for (const suffix of ["/", "/."]) {
+      const alias = join(framework, `alias${suffix.length}`);
+      await symlink(`Versions/A/Electron Framework${suffix}`, alias);
+      await expect(stat(alias)).rejects.toMatchObject({ code: "ENOTDIR" });
+      const result = await provider.inspect({ path: alias });
+      expect(result.ok).toBe(false);
+    }
+    await symlink("A/", join(framework, "Versions", "Current"));
+    const validAlias = join(framework, "Electron Framework");
+    await symlink("Versions/Current/Electron Framework", validAlias);
+    const report = await inspect(validAlias);
+    expect(report.slices[0]?.sentinels[0]?.fuses[0]?.state).toBe("enabled");
+  },
+);
+
+it("preserves the hidden ARM64 marker through fuse scanning and reporting", async () => {
+  const root = await createTestTempDirectory(
+    "rea-electron-fuses-hidden-arm64-",
+  );
+  const universal = universalFuseImage();
+  universal.bytes.writeUInt32BE(1, 4);
+  universal.bytes.writeUInt32BE(12, 8);
+  universal.bytes.writeUInt32BE(9, 12);
+  universal.bytes.writeUInt32LE(0xfeedface, universal.left.fileOffset);
+  universal.bytes.writeUInt32LE(12, universal.left.fileOffset + 4);
+  universal.bytes.writeUInt32LE(9, universal.left.fileOffset + 8);
+  const path = join(root, "hidden-arm64");
+  await writeFile(path, universal.bytes);
+
+  const report = await inspect(path);
+  expect(report.slices).toHaveLength(2);
+  expect(report.slices[0]).not.toHaveProperty("hidden");
+  expect(report.slices[1]).toMatchObject({
+    architecture: "arm64",
+    hidden: true,
+    file_offset: universal.right.fileOffset,
+    sentinel_count: 1,
+    sentinels: [
+      { sentinel_offset: universal.right.sentinelOffset, complete: true },
+    ],
+  });
+});
 
 describe("Electron fuse wire reading", () => {
   it("reads thin Mach-O, universal Mach-O, PE, and ELF wires", async () => {
@@ -48,6 +145,7 @@ describe("Electron fuse wire reading", () => {
     await writeFile(join(root, "app.elf"), elf.bytes);
 
     const thinReport = await inspect(join(root, "thin"));
+    expect(thinReport.slices[0]).not.toHaveProperty("hidden");
     expect(thinReport.artifact).toMatchObject({
       format: "mach-o",
       bytes: thin.bytes.length,
@@ -80,6 +178,8 @@ describe("Electron fuse wire reading", () => {
     ]);
 
     const universalReport = await inspect(join(root, "universal"));
+    for (const slice of universalReport.slices)
+      expect(slice).not.toHaveProperty("hidden");
     expect(universalReport.artifact.format).toBe("mach-o-universal");
     expect(universalReport.slices).toMatchObject([
       {
@@ -161,18 +261,42 @@ describe("Electron fuse wire reading", () => {
     expect(missing.runtime_implications).toEqual([]);
     expect(missing.limitations.join(" ")).toContain("unknown, not disabled");
   });
+
+  it.each([4, 12, 31])(
+    "reports a %i-byte sentinel prefix at the end of the file as truncated",
+    async (length) => {
+      const root = await createTestTempDirectory(
+        "rea-electron-fuses-cut-sentinel-",
+      );
+      const path = join(root, "cut");
+      await writeFile(
+        path,
+        thinMacho(0x0100000c, FUSE_SENTINEL.subarray(0, length)),
+      );
+      const report = await inspect(path);
+      expect(report.slices[0]).toMatchObject({
+        sentinel_count: 1,
+        sentinels: [
+          {
+            sentinel_offset: 32,
+            wire_version: null,
+            declared_length: null,
+            fuses: [],
+            complete: false,
+          },
+        ],
+      });
+      expect(report.limitations.join(" ")).toContain(
+        "sentinel or wire at file offset 32 is truncated",
+      );
+    },
+  );
 });
 
 describe("ELF embedded ASAR integrity applicability", () => {
   it("preserves an enabled ASAR integrity fuse without claiming enforcement on ELF", async () => {
     const root = await createTestTempDirectory("rea-electron-fuses-elf-asar-");
-    const fuses = [
-      ELECTRON_FUSE_STATE_BYTES.disabled,
-      ELECTRON_FUSE_STATE_BYTES.disabled,
-      ELECTRON_FUSE_STATE_BYTES.disabled,
-      ELECTRON_FUSE_STATE_BYTES.disabled,
-      ELECTRON_FUSE_STATE_BYTES.enabled,
-    ];
+    const fuses = [0x30, 0x30, 0x30, 0x30, 0x31];
     const image = elfFuseImage(fuses);
     const path = join(root, "electron");
     await writeFile(path, image.bytes);
@@ -182,7 +306,7 @@ describe("ELF embedded ASAR integrity applicability", () => {
       index: 4,
       name: "EnableEmbeddedAsarIntegrityValidation",
       state: "enabled",
-      raw_byte: ELECTRON_FUSE_STATE_BYTES.enabled,
+      raw_byte: 0x31,
     });
     expect(
       report.runtime_implications.find(
@@ -199,18 +323,6 @@ describe("ELF embedded ASAR integrity applicability", () => {
 });
 
 describe("Electron fuse reader resource boundaries", () => {
-  it("rejects invalid scan window sizes before allocating or scanning", async () => {
-    const root = await createTestTempDirectory(
-      "rea-electron-fuses-window-limit-",
-    );
-    const path = join(root, "window");
-    await writeFile(path, thinFuseImage(OBSIDIAN_FUSE_BYTES).bytes);
-    for (const chunkBytes of [0, -1, 1.5, 256 * 1024 + 1])
-      await expect(readElectronFuseImage(path, { chunkBytes })).rejects.toThrow(
-        /chunkBytes must be an integer between/,
-      );
-  });
-
   it("rejects overlapping universal Mach-O slices before repeated searching", async () => {
     const root = await createTestTempDirectory("rea-electron-fuses-overlap-");
     const image = universalFuseImage().bytes;
@@ -226,14 +338,12 @@ describe("Electron fuse reader resource boundaries", () => {
     expect(result.ok).toBe(false);
     if (!result.ok)
       expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
-        issues: [
-          expect.objectContaining({
-            path: ["path"],
-            reason: "invalid_format",
-            message: expect.stringContaining("slices 0 and 1 overlap"),
-          }),
-        ],
+        _tag: "AnalysisTargetFailureError",
+        path,
+        failure: {
+          kind: "malformed",
+          detail: expect.stringContaining("slices 0 and 1 overlap"),
+        },
       });
   });
 });
@@ -243,11 +353,15 @@ describe("Electron fuse path and container admission", () => {
     const root = await createTestTempDirectory("rea-electron-fuses-window-");
     const image = thinFuseImage(OBSIDIAN_FUSE_BYTES);
     const path = join(root, "window");
-    await writeFile(path, image.bytes);
-    const read = await readElectronFuseImage(path, { chunkBytes: 20 });
-    expect(read.slices[0]?.sentinels[0]?.sentinel_offset).toBe(
-      image.sentinelOffset,
+    const sentinelOffset = ELECTRON_FUSE_LIMITS.chunkBytes - 8;
+    const bytes = Buffer.alloc(
+      sentinelOffset + image.bytes.length - image.sentinelOffset,
     );
+    image.bytes.copy(bytes, 0, 0, image.sentinelOffset);
+    image.bytes.copy(bytes, sentinelOffset, image.sentinelOffset);
+    await writeFile(path, bytes);
+    const read = await readElectronFuseImage(path);
+    expect(read.slices[0]?.sentinels[0]?.sentinel_offset).toBe(sentinelOffset);
     expect(read.slices[0]?.sentinels[0]?.fuses).toHaveLength(8);
   });
 
@@ -265,7 +379,7 @@ describe("Electron fuse path and container admission", () => {
     await mkdir(join(versions, "A"), { recursive: true });
     const binary = join(versions, "A", "Electron Framework");
     await writeFile(binary, image.bytes);
-    await symlink("A", join(versions, "Current"));
+    await symlinkDirectory("A", join(versions, "Current"));
     await symlink(
       "Versions/Current/Electron Framework",
       join(versions, "..", "Electron Framework"),
@@ -317,34 +431,6 @@ describe("Electron fuse path and container admission", () => {
     }
   });
 
-  it("refuses a framework symlink that leaves the bundle", async () => {
-    const root = await createTestTempDirectory("rea-electron-fuses-escape-");
-    const versions = join(
-      root,
-      "Fixture.app",
-      "Contents",
-      "Frameworks",
-      "Electron Framework.framework",
-      "Versions",
-    );
-    await mkdir(versions, { recursive: true });
-    await symlink("/etc", join(versions, "Current"));
-    const result = await provider.inspect({
-      path: join(root, "Fixture.app"),
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [
-        expect.objectContaining({
-          path: ["path"],
-          message: expect.stringContaining("escapes"),
-        }),
-      ],
-    });
-  });
-
   it("rejects an unrecognized container and a big-endian Mach-O image", async () => {
     const root = await createTestTempDirectory("rea-electron-fuses-reject-");
     const text = join(root, "notes.txt");
@@ -362,7 +448,7 @@ describe("Electron fuse path and container admission", () => {
       const result = await provider.inspect({ path });
       expect(result.ok, path).toBe(false);
       if (!result.ok)
-        expect(result.error._tag).toBe("AnalysisUnsupportedTargetError");
+        expect(result.error._tag).toBe("AnalysisTargetFailureError");
     }
   });
 
@@ -471,6 +557,40 @@ describe("direct Electron Framework binary selection", () => {
     });
   });
 
+  it.runIf(process.platform === "win32")(
+    "walks a backslash-separated Windows link target before accepting a file",
+    async () => {
+      const { app, framework } = await frameworkFixture(
+        "rea-electron-fuses-nested-escape-backslash-",
+      );
+      const versions = join(framework, "Versions");
+      await mkdir(join(app, "Contents", "Other", "subdir"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(app, "Contents", "Other", "subdir", "Electron Framework"),
+        elfFuseImage([ELECTRON_FUSE_STATE_BYTES.enabled]).bytes,
+      );
+      await symlinkDirectory("../../../Other", join(versions, "nested"));
+      await symlinkDirectory("nested\\subdir", join(versions, "Current"));
+
+      const result = await provider.inspect({
+        path: join(versions, "Current", "Electron Framework"),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["path"],
+            message: expect.stringContaining("escapes"),
+          }),
+        ],
+      });
+    },
+  );
+
   it("rejects a framework directory that is a symlink outside the bundle", async () => {
     const root = await createTestTempDirectory(
       "rea-electron-fuses-framework-link-",
@@ -504,6 +624,147 @@ describe("direct Electron Framework binary selection", () => {
         ],
       });
     }
+  });
+});
+
+describe("absolute Electron Framework symlinks", () => {
+  const versionedFramework = async (prefix: string) => {
+    const root = await createTestTempDirectory(prefix);
+    const app = join(root, "Fixture.app");
+    const framework = join(
+      app,
+      "Contents",
+      "Frameworks",
+      "Electron Framework.framework",
+    );
+    for (const [version, state] of [
+      ["A", 0x30],
+      ["B", 0x31],
+    ] as const) {
+      await mkdir(join(framework, "Versions", version), { recursive: true });
+      await writeFile(
+        join(framework, "Versions", version, "Electron Framework"),
+        thinFuseImage([state]).bytes,
+      );
+    }
+    return { root, app, framework };
+  };
+
+  const expectEscapes = async (path: string) => {
+    const result = await provider.inspect({ path });
+    expect(result.ok, path).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["path"],
+          message: expect.stringContaining("escapes"),
+        }),
+      ],
+    });
+  };
+
+  const expectHopLimit = async (path: string) => {
+    const result = await provider.inspect({ path });
+    expect(result.ok, path).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["path"],
+          message: expect.stringContaining("hop limit exceeded"),
+        }),
+      ],
+    });
+  };
+
+  it("follows an absolute Versions/Current link that stays inside", async () => {
+    const relative = await versionedFramework(
+      "rea-electron-fuses-absolute-relative-",
+    );
+    const absolute = await versionedFramework(
+      "rea-electron-fuses-absolute-inside-",
+    );
+    await symlink("B", join(relative.framework, "Versions", "Current"));
+    await symlink(
+      join(absolute.framework, "Versions", "B"),
+      join(absolute.framework, "Versions", "Current"),
+    );
+
+    const fromRelative = await inspect(relative.app);
+    const fromAbsolute = await inspect(absolute.app);
+    const binary = join(
+      absolute.framework,
+      "Versions",
+      "B",
+      "Electron Framework",
+    );
+    const selected = join(
+      absolute.framework,
+      "Versions",
+      "Current",
+      "Electron Framework",
+    );
+    const fromSelected = await inspect(selected);
+    expect(fromRelative.artifact.resolved_path).toBe(
+      join(relative.framework, "Versions", "B", "Electron Framework"),
+    );
+    expect(fromAbsolute.artifact.resolved_path).toBe(binary);
+    expect(fromAbsolute.artifact.sha256).toBe(fromRelative.artifact.sha256);
+    expect(fromAbsolute.slices[0]?.sentinels[0]?.fuses[0]?.state).toBe(
+      "enabled",
+    );
+    expect(fromSelected.artifact.resolved_path).toBe(binary);
+    expect(fromSelected.artifact.sha256).toBe(fromRelative.artifact.sha256);
+  });
+
+  it("rejects an absolute Versions/Current link outside the framework", async () => {
+    const { root, app, framework } = await versionedFramework(
+      "rea-electron-fuses-absolute-outside-",
+    );
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(
+      join(outside, "Electron Framework"),
+      thinFuseImage([0x31]).bytes,
+    );
+    await symlink(outside, join(framework, "Versions", "Current"));
+
+    await expectEscapes(app);
+  });
+
+  it("rejects an absolute in-framework link that then hops outside", async () => {
+    const { app, framework } = await versionedFramework(
+      "rea-electron-fuses-absolute-hop-",
+    );
+    const outside = join(app, "Contents", "Other");
+    await mkdir(outside);
+    await writeFile(
+      join(outside, "Electron Framework"),
+      thinFuseImage([0x31]).bytes,
+    );
+    await symlink("../../../Other", join(framework, "Versions", "Gate"));
+    await symlink(
+      join(framework, "Versions", "Gate"),
+      join(framework, "Versions", "Current"),
+    );
+
+    await expectEscapes(app);
+    await expectEscapes(
+      join(framework, "Versions", "Current", "Electron Framework"),
+    );
+  });
+
+  it("rejects an absolute Current cycle instead of falling back to Versions/A", async () => {
+    const { app, framework } = await versionedFramework(
+      "rea-electron-fuses-absolute-cycle-",
+    );
+    const current = join(framework, "Versions", "Current");
+    await symlink(current, current);
+
+    await expectHopLimit(app);
   });
 });
 
@@ -570,13 +831,42 @@ it("enforces the 32 sentinel boundary with typed and public limit details", asyn
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value.slices[0]?.sentinel_count).toBe(32);
     } else {
+      await expect(readElectronFuseImage(path)).rejects.toMatchObject({
+        limit: { name: "maximum_sentinels_per_slice", maximum: 32 },
+        failure: {
+          kind: "limit",
+          format: "electron-fuses",
+          limit: { name: "maximum_sentinels_per_slice", maximum: 32 },
+        },
+      });
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.error._tag).toBe("AnalysisResourceConstraintError");
-        expect(projectAnalysisError(result.error)).toMatchObject({
+        const projected = projectAnalysisError(result.error);
+        expect(projected).toMatchObject({
           code: "resource_constraint",
-          details: { reported_limits: { maximum_sentinels_per_slice: 32 } },
+          retryable: false,
+          details: {
+            reported_limits: { maximum_sentinels_per_slice: 32 },
+            limit: {
+              control_kind: "parameter",
+              parameter: "max_sentinels_per_slice",
+              effective_value: 32,
+              unit: "count",
+              minimum: 1,
+              maximum: 4096,
+              default_value: 32,
+              applies_at: "next_call",
+            },
+          },
+          remediation: {
+            action: expect.stringContaining("max_sentinels_per_slice"),
+          },
         });
+        expect(projected.details?.limit).not.toHaveProperty("required_value");
+        expect(projected.remediation.action).not.toMatch(
+          /Wait for an active analysis/u,
+        );
       }
     }
   }
@@ -587,14 +877,175 @@ it("rejects a sparse artifact over 1 GiB before scanning", async () => {
   const path = join(root, "large");
   await writeFile(path, thinFuseImage(OBSIDIAN_FUSE_BYTES).bytes);
   await truncate(path, 1024 * 1024 * 1024 + 1);
+  await expect(readElectronFuseImage(path)).rejects.toMatchObject({
+    limit: { name: "maximum_input_bytes", maximum: 1024 * 1024 * 1024 },
+    failure: {
+      kind: "limit",
+      format: "electron-fuses",
+      limit: {
+        name: "maximum_input_bytes",
+        maximum: 1024 * 1024 * 1024,
+        required: 1_073_741_825n,
+      },
+    },
+  });
   const result = await provider.inspect({ path });
   expect(result.ok).toBe(false);
   if (!result.ok) {
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "resource_constraint",
-      details: { reported_limits: { maximum_input_bytes: 1024 * 1024 * 1024 } },
+      retryable: false,
+      details: {
+        reported_limits: { maximum_input_bytes: 1024 * 1024 * 1024 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 1024 * 1024 * 1024,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 4 * 1024 * 1024 * 1024,
+          default_value: 1024 * 1024 * 1024,
+          applies_at: "next_call",
+          required_value: 1_073_741_825,
+        },
+      },
     });
+  }
+});
+
+it("enforces per-call file and per-slice sentinel budgets with dynamic limitations", async () => {
+  const root = await createTestTempDirectory("rea-electron-custom-budgets-");
+  const filePath = join(root, "sixty-five");
+  await writeFile(filePath, Buffer.alloc(65, 0x41));
+  const refusedFile = await provider.inspect({
+    path: filePath,
+    max_file_bytes: 64,
+  });
+  expect(refusedFile.ok).toBe(false);
+  if (!refusedFile.ok) {
+    expect(projectAnalysisError(refusedFile.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_input_bytes: 64 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 64,
+          required_value: 65,
+          applies_at: "next_call",
+        },
+      },
+    });
+  }
+
+  const single = thinFuseImage(OBSIDIAN_FUSE_BYTES);
+  const singlePath = join(root, "single");
+  await writeFile(singlePath, single.bytes);
+  const exactFile = await provider.inspect({
+    path: singlePath,
+    max_file_bytes: single.bytes.length,
+  });
+  expect(exactFile.ok).toBe(true);
+  if (exactFile.ok) {
+    expect(exactFile.value.limitations.join(" ")).toContain(
+      `at most ${single.bytes.length} bytes`,
+    );
+  }
+
+  const twoPath = join(root, "two-sentinels");
+  await writeFile(twoPath, twoSentinelElf().bytes);
+  const refusedSentinels = await provider.inspect({
+    path: twoPath,
+    max_sentinels_per_slice: 1,
+  });
+  expect(refusedSentinels.ok).toBe(false);
+  if (!refusedSentinels.ok) {
+    const projected = projectAnalysisError(refusedSentinels.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_sentinels_per_slice: 1 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_sentinels_per_slice",
+          effective_value: 1,
+          unit: "count",
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+  }
+
+  const raisedSentinels = await provider.inspect({
+    path: twoPath,
+    max_sentinels_per_slice: 2,
+  });
+  expect(raisedSentinels.ok).toBe(true);
+  if (raisedSentinels.ok) {
+    expect(raisedSentinels.value.slices[0]?.sentinel_count).toBe(2);
+    expect(raisedSentinels.value.limitations.join(" ")).toContain(
+      "at most 2 sentinels",
+    );
+  }
+
+  const universalPath = join(root, "universal");
+  await writeFile(universalPath, universalFuseImage().bytes);
+  const perSlice = await provider.inspect({
+    path: universalPath,
+    max_sentinels_per_slice: 1,
+  });
+  expect(perSlice.ok).toBe(true);
+  if (perSlice.ok) {
+    expect(perSlice.value.slices.map((slice) => slice.sentinel_count)).toEqual([
+      1, 1,
+    ]);
+  }
+
+  const wire = Buffer.concat([FUSE_SENTINEL, fuseWire(1, [0x31, 0x30, 0x31])]);
+  const fusedPath = join(root, "combined-fuses");
+  await writeFile(
+    fusedPath,
+    thinMacho(0x0100000c, Buffer.concat([wire, wire])),
+  );
+  const refusedFuses = await provider.inspect({
+    path: fusedPath,
+    max_fuses: 5,
+  });
+  expect(refusedFuses.ok).toBe(false);
+  if (!refusedFuses.ok) {
+    const projected = projectAnalysisError(refusedFuses.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_fuses: 5 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_fuses",
+          effective_value: 5,
+          unit: "count",
+          minimum: 1,
+          maximum: 262_144,
+          default_value: 65_536,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+  }
+  const raisedFuses = await provider.inspect({
+    path: fusedPath,
+    max_fuses: 6,
+  });
+  expect(raisedFuses.ok).toBe(true);
+  if (raisedFuses.ok) {
+    expect(raisedFuses.value.limitations.join(" ")).toContain(
+      "at most 6 decoded fuses",
+    );
   }
 });
 
@@ -617,7 +1068,7 @@ it("follows the active framework binary while an inactive A version remains", as
       thinFuseImage([state]).bytes,
     );
   }
-  await symlink("B", join(framework, "Versions", "Current"));
+  await symlinkDirectory("B", join(framework, "Versions", "Current"));
   await symlink(
     "Versions/Current/Electron Framework",
     join(framework, "Electron Framework"),
@@ -699,3 +1150,18 @@ it("retains the identity of a directory removed by a terminal parent segment", a
     readElectronFuseImage(located.file.path, { selection: located.file }),
   ).rejects.toBeInstanceOf(RegularFileChangedError);
 });
+
+it.runIf(sep !== "/")(
+  "accepts a forward-slash spelling of the same framework target",
+  async () => {
+    const root = await createTestTempDirectory("rea-electron-fuses-fwdslash-");
+    const framework = join(root, "Electron Framework.framework");
+    await mkdir(join(framework, "Versions", "A"), { recursive: true });
+    const binary = join(framework, "Versions", "A", "Electron Framework");
+    await writeFile(binary, thinFuseImage([0x31]).bytes);
+    const forwardPath = binary.split(sep).join("/");
+    expect(forwardPath).not.toBe(binary);
+    const report = await inspect(forwardPath);
+    expect(report.slices[0]?.sentinels[0]?.fuses[0]?.state).toBe("enabled");
+  },
+);

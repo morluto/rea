@@ -1,4 +1,3 @@
-/** Emitted NodeNext suffixes and the TypeScript source counterparts they name. */
 const EMITTED_SUFFIXES: ReadonlyArray<
   readonly [suffix: string, sourceSuffixes: readonly string[]]
 > = [
@@ -27,8 +26,6 @@ export const typescriptEmittedSourceCandidates = (
     candidate.endsWith(suffix),
   );
   if (emitted === undefined) return [];
-  // Strip the matched suffix by length. posix.extname would miss dotfile
-  // names such as ".js", whose whole basename is the emitted suffix itself.
   const stem = candidate.slice(0, candidate.length - emitted[0].length);
   return emitted[1].map((suffix) => ({
     path: `${stem}${suffix}`,

@@ -5,7 +5,7 @@ import {
   ghidraHeadlessCommand,
   ghidraHeadlessJavaOptions,
 } from "./GhidraLauncher.js";
-import { ghidraJavaEnvironment } from "./GhidraInstallation.js";
+import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 
 describe("Ghidra headless JVM environment", () => {
   it("passes Windows paths with spaces to Java's environment parser", () => {
@@ -22,7 +22,21 @@ describe("Ghidra headless JVM environment", () => {
     });
   });
 
-  it.each(["%TEMP%", 'quote"', "amp&", "line\n", "nul\0"])(
+  it("quotes an ampersand in a Windows JVM path", () => {
+    expect(
+      ghidraHeadlessJavaOptions(
+        "C:\\runtime\\amp&",
+        "C:\\runtime\\tmp",
+        "win32",
+      ),
+    ).toEqual({
+      JDK_JAVA_OPTIONS:
+        '"-Duser.home=C:\\runtime\\amp&" "-Djava.io.tmpdir=C:\\runtime\\tmp" "-XX:-UsePerfData"',
+      GHIDRA_HEADLESS_JAVA_OPTIONS: "",
+    });
+  });
+
+  it.each(["%TEMP%", 'quote"', "line\n", "nul\0"])(
     "rejects interpreter metacharacters in either Windows JVM path: %s",
     (suffix) => {
       for (const [home, temp] of [
@@ -46,6 +60,7 @@ it("uses selected mixed-case Windows PATH and ComSpec through direct launch boun
     environment,
     platform: "win32",
     analyzeHeadlessPath: "C:\\ghidra\\support\\analyzeHeadless.bat",
+    configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
     bridgeScriptPath: "C:\\rea\\bridge.py",
   });
   environment.ComSpec = "C:\\changed\\cmd.exe";

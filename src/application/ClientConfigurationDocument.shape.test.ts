@@ -1,143 +1,127 @@
+import { expectResultValue } from "../../tests/support/expectResultValue.js";
 import { describe, expect, it } from "vitest";
 
 import {
+  clientConfigurationSyntaxName,
+  effectiveClientServer,
   parseClientConfiguration,
-  claudeCodeRegistrationConfiguration,
-  withClientServers,
+  shadowedClientServers,
 } from "./ClientConfigurationDocument.js";
 
-it.each(["C:\\work\\project", "c:/work/project"])(
-  "does not select the inactive Windows project alias %s",
-  (alias) => {
-    const directory = "C:\\work\\project";
-    const original = {
-      mcpServers: { rea: { command: "user" } },
-      projects: { [alias]: { mcpServers: { rea: { command: "ignored" } } } },
-    };
-    const parsed = parseClientConfiguration(JSON.stringify(original), "json");
-    const effective = claudeCodeRegistrationConfiguration(parsed, directory, {
-      platform: "win32",
-    });
-    expect(effective.serversPath).toEqual(["mcpServers"]);
-    const local = parseClientConfiguration(
-      JSON.stringify(original),
-      "json",
-      directory,
-      { platform: "win32" },
+describe("Claude Code private project selection", () => {
+  const directory = "/selected/project";
+  const user = { command: "user", env: { REA_LOG_LEVEL: "debug" } };
+  const local = { command: "project", args: ["mcp"] };
+
+  it("uses only the selected whole local row and preserves malformed user data", () => {
+    const result = expectResultValue(
+      parseClientConfiguration(
+        JSON.stringify({
+          mcpServers: null,
+          projects: { [directory]: { mcpServers: { rea: local } } },
+        }),
+        "claude_code",
+        "refuse",
+        { directory, mode: "effective" },
+      ),
     );
-    expect(local.serversPath).toEqual([
-      "projects",
-      "C:/work/project",
-      "mcpServers",
-    ]);
-    expect(withClientServers(local, { rea: { command: "new-local" } })).toEqual(
-      {
-        ...original,
-        projects: {
-          ...original.projects,
-          "C:/work/project": { mcpServers: { rea: { command: "new-local" } } },
-        },
-      },
+    expect(result.serversPath).toEqual(["projects", directory, "mcpServers"]);
+    expect(effectiveClientServer(result, "rea")).toEqual(local);
+    expect(result.document.mcpServers).toBeNull();
+  });
+
+  it("leaves an inactive Windows path alias separate from the exact project", () => {
+    const result = expectResultValue(
+      parseClientConfiguration(
+        JSON.stringify({
+          mcpServers: { rea: user },
+          projects: { "c:/Selected": { mcpServers: { rea: local } } },
+        }),
+        "claude_code",
+        "refuse",
+        { directory: "C:/Selected", mode: "effective" },
+      ),
     );
-  },
-);
-
-it("selects native Windows project keys using the injected platform", () => {
-  const parsed = parseClientConfiguration(
-    JSON.stringify({
-      projects: {
-        "C:/work/project": { mcpServers: { rea: { command: "local" } } },
-      },
-    }),
-    "json",
-  );
-  const selected = claudeCodeRegistrationConfiguration(
-    parsed,
-    "C:\\work\\project",
-    { platform: "win32" },
-  );
-  expect(selected.serversPath).toEqual([
-    "projects",
-    "C:/work/project",
-    "mcpServers",
-  ]);
-});
-
-it("creates an exact local target without inheriting user servers", () => {
-  const original = {
-    mcpServers: { rea: { command: "user" }, peer: { command: "user-peer" } },
-    keep: true,
-  };
-  const selected = parseClientConfiguration(
-    JSON.stringify(original),
-    "json",
-    "/new/project",
-  );
-  expect(selected.servers).toEqual({});
-  expect(withClientServers(selected, { rea: { command: "local" } })).toEqual({
-    ...original,
-    projects: { "/new/project": { mcpServers: { rea: { command: "local" } } } },
+    expect(result.serversPath).toEqual(["mcpServers"]);
+    expect(effectiveClientServer(result, "rea")).toEqual(user);
   });
-});
-
-it("preserves the full local registration path when replacing its server table", () => {
-  const original = {
-    mcpServers: { rea: { command: "user" } },
-    projects: {
-      "/selected/project": {
-        trust: true,
-        mcpServers: { rea: { command: "local" }, other: { command: "other" } },
-      },
-      "/other/project": { mcpServers: { rea: { command: "other-project" } } },
-    },
-  };
-  const selected = claudeCodeRegistrationConfiguration(
-    parseClientConfiguration(JSON.stringify(original), "json"),
-    "/selected/project",
-  );
-  const servers = { ...selected.servers, rea: { command: "updated" } };
-  expect(withClientServers(selected, servers)).toEqual({
-    ...original,
-    projects: {
-      ...original.projects,
-      "/selected/project": {
-        ...original.projects["/selected/project"],
-        mcpServers: servers,
-      },
-    },
-  });
-  expect(original.projects["/selected/project"].mcpServers.rea.command).toBe(
-    "local",
-  );
 });
 
 describe("parseClientConfiguration shape diagnostics", () => {
   it.each([
-    ["null", "null"],
-    ["array", "[]"],
-    ["string", '"x"'],
-  ] as const)("names a non-object JSON root (%s)", (_label, text) => {
-    expect(() => parseClientConfiguration(text, "json")).toThrow(
-      new TypeError("The configuration root must be an object"),
-    );
+    ["null root", "null", "root"],
+    ["array root", "[]", "root"],
+    ["string root", '"x"', "root"],
+    ["null server table", '{"mcpServers":null,"keep":1}', "mcpServers"],
+    ["array server table", '{"mcpServers":[],"keep":1}', "mcpServers"],
+    ["string server table", '{"mcpServers":"x","keep":1}', "mcpServers"],
+  ])("reports a non-object %s", (_label, text, location) => {
+    const result = parseClientConfiguration(text, "json");
+    expect(result).toMatchObject({ ok: false, error: { kind: "shape" } });
+    if (result.ok) throw new Error("Expected shape error");
+    expect(result.error.detail).toContain(location);
+    expect(result.error.detail).toContain("object");
   });
 
   it.each([
-    ["null", "null"],
-    ["array", "[]"],
-    ["string", '"x"'],
-  ] as const)(
-    'names a non-object "mcpServers" value (%s)',
-    (_label, servers) => {
-      expect(() =>
-        parseClientConfiguration(`{"mcpServers":${servers},"keep":1}`, "json"),
-      ).toThrow(new TypeError('"mcpServers" must be an object'));
-    },
-  );
+    ["json", "JSONC"],
+    ["vscode", "JSONC"],
+    ["opencode", "JSONC"],
+    ["kilo", "JSONC"],
+    ["zed", "JSONC"],
+    ["amp", "JSONC"],
+    ["copilot_cli", "JSONC"],
+    ["fx", "JSONC"],
+    ["claude_code", "JSON"],
+    ["pi", "JSON"],
+    ["kimi", "JSON"],
+    ["lm_studio", "JSON"],
+    ["zcode", "JSON"],
+    ["toml", "TOML"],
+    ["grok", "TOML"],
+    ["vibe", "TOML"],
+    ["goose", "YAML"],
+    ["hermes", "YAML"],
+  ] as const)("names %s configuration syntax %s", (format, name) => {
+    expect(clientConfigurationSyntaxName(format)).toBe(name);
+    const accepts = (text: string): boolean =>
+      parseClientConfiguration(text, format).ok;
+    if (name === "TOML") expect(accepts("keep = 1\n")).toBe(true);
+    if (name === "YAML") expect(accepts("keep: 1\n")).toBe(true);
+    if (name === "JSON" || name === "JSONC") {
+      expect(accepts('{"keep":1}')).toBe(true);
+      expect(accepts('{"keep":1,}')).toBe(name === "JSONC");
+      expect(accepts('{"keep":1 /* comment */}')).toBe(name === "JSONC");
+    }
+  });
 
-  it("still rejects unparsable JSON with SyntaxError", () => {
-    expect(() => parseClientConfiguration("not-json", "json")).toThrow(
-      SyntaxError,
+  it("reports the syntax failure for unparsable JSON", () => {
+    expect(parseClientConfiguration("not-json", "json")).toMatchObject({
+      ok: false,
+      error: { kind: "syntax", cause: expect.any(SyntaxError) },
+    });
+  });
+
+  it("reports only duplicates in the effective server object", () => {
+    const owned = '{"command":"rea","args":["mcp"]}';
+    const activeTable = `{"mcpServers":{"rea":null,"rea":${owned}}}`;
+    const active = expectResultValue(
+      parseClientConfiguration(activeTable, "json"),
     );
+    expect(shadowedClientServers(activeTable, active, "rea")).toEqual({
+      servers: [null],
+      legacyServers: [],
+    });
+
+    const inactiveParent =
+      `{"mcpServers":{"rea":{"command":"/usr/bin/false"}},` +
+      `"mcpServers":{"rea":${owned}}}`;
+    const parsed = expectResultValue(
+      parseClientConfiguration(inactiveParent, "json"),
+    );
+    expect(shadowedClientServers(inactiveParent, parsed, "rea")).toEqual({
+      servers: [],
+      legacyServers: [],
+    });
   });
 });

@@ -1,11 +1,10 @@
-import type { CapabilityDescriptor } from "../application/AnalysisProvider.js";
-import { MANAGED_STATIC_PROVIDER } from "../application/InvestigationProviders.js";
+import type { CapabilityDescriptor } from "../ports/AnalysisProvider.js";
+import { MANAGED_STATIC_PROVIDER } from "../domain/investigationProviders.js";
 import {
   MANAGED_TOOL_CONTRACTS,
   type ManagedToolName,
 } from "../contracts/managed/managedToolContracts.js";
 
-/** Declare managed metadata coverage without opening or loading an assembly. */
 export const managedStaticCapabilities = (): readonly CapabilityDescriptor[] =>
   Object.freeze(
     MANAGED_TOOL_CONTRACTS.map((contract) =>

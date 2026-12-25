@@ -1,17 +1,20 @@
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { isEnoentError } from "./ClientConfigPath.js";
+import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { realpath, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import type { SetupClient } from "./SupportedClients.js";
 import { dirname, join, resolve } from "node:path";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { withRegularFile } from "./RegularFileRead.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+import { withRegularFile } from "../process/RegularFileRead.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 
-/** Resolve a writable local scope once, before selecting any transaction. */
 export const claudeCodeLocalClients = async (
   clients: readonly SetupClient[],
   workspaceDirectory: string,
   resources: ArtifactResourceScope,
+  platform: NodeJS.Platform,
 ): Promise<readonly SetupClient[]> => {
   const client = clients.find(({ name }) => name === "claude_code");
   if (client === undefined)
@@ -36,6 +39,7 @@ export const claudeCodeLocalClients = async (
       resources,
     );
   } catch (cause: unknown) {
+    if (cause instanceof RegularFileCleanupFailure) throw cause;
     throw new AnalysisInputError(
       "Claude Code local registration",
       {
@@ -52,10 +56,23 @@ export const claudeCodeLocalClients = async (
       ],
     );
   }
-  return [{ ...client, claudeProjectDirectory }];
+  return [
+    {
+      ...client,
+      claudeProject: {
+        directory: claudeCodeProjectKey(claudeProjectDirectory, platform),
+        mode: "local",
+      },
+    },
+  ];
 };
 
-/** Claude Code keys private project state by the physical enclosing Git root, or cwd. */
+export const claudeCodeProjectKey = (
+  directory: string,
+  platform: NodeJS.Platform,
+): string =>
+  platform === "win32" ? directory.replaceAll("\\", "/") : directory;
+
 export const claudeCodeProjectDirectory = async (
   workspaceDirectory: string,
   resources?: ArtifactResourceScope,
@@ -69,10 +86,7 @@ export const claudeCodeProjectDirectory = async (
     try {
       marker = await stat(join(directory, ".git"));
     } catch (cause: unknown) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
-        throw cause;
+      if (!isEnoentError(cause)) throw cause;
     }
     if (marker?.isDirectory()) return directory;
     if (marker?.isFile()) return gitFileProjectDirectory(directory, resources);
@@ -102,18 +116,11 @@ const gitFileProjectDirectory = async (
   try {
     common = await readGitPath(join(gitDirectory, "commondir"), resources);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
-      // Ordinary separate Git directories and submodules have no commondir.
-      // Linked worktree administration directories carry a gitdir backlink.
+    if (isEnoentError(cause)) {
       try {
         await stat(join(gitDirectory, "gitdir"));
       } catch (backlinkCause: unknown) {
-        if (
-          backlinkCause instanceof Error &&
-          "code" in backlinkCause &&
-          backlinkCause.code === "ENOENT"
-        )
-          return directory;
+        if (isEnoentError(backlinkCause)) return directory;
         throw backlinkCause;
       }
       throw new TypeError(
@@ -122,7 +129,6 @@ const gitFileProjectDirectory = async (
     }
     throw cause;
   }
-  // Claude Code shares private project state with the original checkout.
   const commonDirectory = await realpath(resolve(gitDirectory, common));
   if (!(await stat(commonDirectory)).isDirectory())
     throw new TypeError(
@@ -131,7 +137,6 @@ const gitFileProjectDirectory = async (
   return dirname(commonDirectory);
 };
 
-/** Bound Git path metadata before allocating; the reader retains failed-close ownership. */
 const readGitPath = (
   path: string,
   resources?: ArtifactResourceScope,
@@ -144,17 +149,15 @@ const readGitPath = (
         throw new RangeError(
           "Claude Code project Git path metadata exceeds 128 KiB",
         );
-      const bytes = await readBoundedFileBytes(
-        handle,
-        maximumBytes,
-        undefined,
-        stats.size,
-      );
+      const bytes = await readBoundedFileBytes(handle, maximumBytes, {
+        expectedSize: stats.size,
+      });
       if (bytes === undefined || bytes.length !== stats.size)
         throw new TypeError("Truncated Claude Code project Git path metadata");
-      const value = new TextDecoder("utf-8", { fatal: true })
-        .decode(bytes)
-        .replace(/\r?\n$/u, "");
+      const value = decodeStrictUtf8(bytes, "strip-signature").replace(
+        /\r?\n$/u,
+        "",
+      );
       if (value.length === 0 || /[\r\n\0]/u.test(value))
         throw new TypeError("Invalid Claude Code project Git path metadata");
       return value;

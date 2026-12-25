@@ -1,0 +1,14 @@
+# Review changes to security-sensitive automation and dependency inputs.
+/.github/CODEOWNERS @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/.github/dependabot.yml @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/.github/labeler.yml @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/.github/workflows/ @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/.github/actions/ @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/package.json @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/package-lock.json @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/scripts/verify-tools/skills/package.json @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/scripts/verify-tools/skills/package-lock.json @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/scripts/fixtures/http3-lab-requirements.txt @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/website/requirements.txt @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/website/requirements.in @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc
+/third_party/ @morluto @kaoru0822-kitauji @N0zoM1z0 @gensokyo-dev @vincentkoc

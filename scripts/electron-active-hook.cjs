@@ -1,10 +1,54 @@
 "use strict";
 
+const applyFunction = Reflect.apply;
+const applyArguments = Function.prototype.apply;
+const bindFunction = Function.prototype.bind;
+const callFunction = Function.prototype.call;
+const arrayFrom = Array.from;
+const arrayIsArray = Array.isArray;
+const defineProperty = Object.defineProperty;
+const ownPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const getPrototypeOf = Object.getPrototypeOf;
+const nativeFunctionPrototype = getPrototypeOf(callFunction);
+const getProperty = Reflect.get;
+const setProperty = Reflect.set;
+const SetConstructor = Set;
+const ProxyConstructor = Proxy;
+const bindBuiltinMethod = (method) =>
+  applyFunction(bindFunction, callFunction, [method]);
+const forEachMapEntry = bindBuiltinMethod(Map.prototype.forEach);
+const sliceArguments = bindBuiltinMethod(Array.prototype.slice);
+const weakMapHas = bindBuiltinMethod(WeakMap.prototype.has);
+const weakMapGet = bindBuiltinMethod(WeakMap.prototype.get);
+const weakMapSet = bindBuiltinMethod(WeakMap.prototype.set);
+const weakSetAdd = bindBuiltinMethod(WeakSet.prototype.add);
+const weakSetHas = bindBuiltinMethod(WeakSet.prototype.has);
+const setHas = bindBuiltinMethod(Set.prototype.has);
+const setAdd = bindBuiltinMethod(Set.prototype.add);
+const hasOwnProperty = bindBuiltinMethod(Object.prototype.hasOwnProperty);
+
+const { isProxy } = require("node:util").types;
+const { createHash } = require("node:crypto");
+const { EventEmitter: NodeEventEmitter } = require("node:events");
+const nodeEventEmitterMethods = Object.create(null);
+for (const method of [
+  "on",
+  "once",
+  "off",
+  "removeListener",
+  "removeAllListeners",
+]) {
+  const descriptor = ownPropertyDescriptor(NodeEventEmitter.prototype, method);
+  nodeEventEmitterMethods[method] =
+    descriptor !== undefined && hasOwnProperty(descriptor, "value")
+      ? descriptor.value
+      : undefined;
+}
 const {
   createElectronActiveBoundaryPatches,
 } = require("./electron-active-hook-boundaries.cjs");
 
-const ipcEventKinds = new Set([
+const ipcEventKinds = new SetConstructor([
   "main-handler-invocation",
   "main-event-invocation",
   "utility-process-fork",
@@ -16,7 +60,6 @@ const ipcEventKinds = new Set([
   "ipc-renderer-post-message",
 ]);
 const events = [];
-// Budget serialized data and estimated retained object/array storage together.
 const retentionBudgetBytes = 16 * 1024 * 1024;
 const snapshotEnvelopeReserveBytes = 1024;
 let estimatedRetainedBytes = 0;
@@ -34,7 +77,6 @@ let correlationSequence = 0;
 
 const shape = (value, depth = 0) => {
   if (depth > 2 || value === null) return value === null ? "null" : "nested";
-  if (Array.isArray(value)) return "array";
   switch (typeof value) {
     case "string":
       return "string";
@@ -47,13 +89,16 @@ const shape = (value, depth = 0) => {
     case "function":
       return "function";
     case "object":
-      return "object";
+      try {
+        return arrayIsArray(value) ? "array" : "object";
+      } catch {
+        return "object";
+      }
     default:
       return "unknown";
   }
 };
 
-// Measure JSON strings without allocating an encoded copy of a caller value.
 const jsonStringBytes = (value) => {
   let bytes = 2;
   for (let index = 0; index < value.length; index += 1) {
@@ -98,7 +143,7 @@ const eventFamily = (kind, processTypeValue) => {
     return "preload-configuration";
   if (kind.startsWith("ipc-renderer"))
     return processTypeValue === "renderer" ? "renderer-ipc" : "ipc";
-  return ipcEventKinds.has(kind) ? "ipc" : kind;
+  return setHas(ipcEventKinds, kind) ? "ipc" : kind;
 };
 
 const noteDropped = (kind, processTypeValue, isIpc) => {
@@ -127,7 +172,8 @@ const isAllowedNavigation = (value) => {
   if (typeof value !== "string") return true;
   try {
     const parsed = new URL(value);
-    if (["file:", "data:", "about:"].includes(parsed.protocol)) return true;
+    if (parsed.protocol === "file:") return parsed.hostname === "";
+    if (["data:", "about:"].includes(parsed.protocol)) return true;
     return (
       ["http:", "https:"].includes(parsed.protocol) &&
       ["127.0.0.1", "localhost", "[::1]", "::1"].includes(parsed.hostname)
@@ -163,7 +209,7 @@ const frameIdentity = (event) => {
 
 const record = (event) => {
   observed += 1;
-  const isIpc = ipcEventKinds.has(event.kind);
+  const isIpc = setHas(ipcEventKinds, event.kind);
   if (isIpc) observedIpc += 1;
   else observedRuntime += 1;
   const raw = {
@@ -190,12 +236,12 @@ const record = (event) => {
     error: false,
     ...event,
   };
-  const shapeGroups = Array.isArray(raw.argument_shape_value_groups)
-    ? raw.argument_shape_value_groups.filter(Array.isArray)
-    : Array.isArray(raw.argument_shape_values)
+  const shapeGroups = arrayIsArray(raw.argument_shape_value_groups)
+    ? raw.argument_shape_value_groups
+    : arrayIsArray(raw.argument_shape_values)
       ? [raw.argument_shape_values]
       : [];
-  const existingShapes = Array.isArray(raw.argument_shapes)
+  const existingShapes = arrayIsArray(raw.argument_shapes)
     ? raw.argument_shapes
     : [];
   const retainedEvent = {
@@ -220,9 +266,6 @@ const record = (event) => {
   delete retainedEvent.argument_shape_values;
   delete retainedEvent.argument_shape_value_groups;
 
-  // All event values are JSON scalars except argument_shapes. Measure them
-  // incrementally so large channels, paths, or shape lists never require a
-  // full JSON.stringify temporary allocation before the budget decision.
   let eventBytes = 2;
   let argumentShapeCount = 0;
   const eventKeys = Object.keys(retainedEvent);
@@ -242,11 +285,13 @@ const record = (event) => {
           eventBytes + estimatedRetainedBytes + snapshotEnvelopeReserveBytes >
           retentionBudgetBytes;
       };
-      for (const group of shapeGroups)
+      for (const group of shapeGroups) {
+        if (!arrayIsArray(group)) continue;
         for (const argument of group) {
           countShape(argument);
           if (shapeOverflow) break;
         }
+      }
       if (shapeOverflow) {
         noteDropped(raw.kind, retainedEvent.process_type, isIpc);
         return null;
@@ -274,13 +319,7 @@ const record = (event) => {
       return null;
     }
   }
-  // Reserve room for the only fields mutated after recording: result_shape and
-  // error. The shape vocabulary's longest value is "undefined".
   const reservedMutationBytes = retainedEvent.result_shape === null ? 7 : 0;
-  // Include one byte for the event-array separator and reserve space for the
-  // snapshot's counters and JSON delimiters.
-  // One retained event, one defensive snapshot copy, and up to two serialized
-  // result views (timeline plus IPC), with per-object and per-array-slot costs.
   const eventEstimateBytes = eventBytes * 3 + 512 + argumentShapeCount * 16;
   const retainedEventBytes = eventEstimateBytes + reservedMutationBytes + 1;
   if (
@@ -290,9 +329,11 @@ const record = (event) => {
     noteDropped(raw.kind, retainedEvent.process_type, isIpc);
     return null;
   }
-  for (const group of shapeGroups)
+  for (const group of shapeGroups) {
+    if (!arrayIsArray(group)) continue;
     for (const argument of group)
       retainedEvent.argument_shapes.push(shape(argument));
+  }
   for (const valueShape of existingShapes)
     retainedEvent.argument_shapes.push(
       typeof valueShape === "string" ? valueShape : "unknown",
@@ -308,7 +349,7 @@ const recordRuntime = (kind, event, phase, details = {}) =>
 
 const recordIpc = (kind, channel, args, details = {}) =>
   (() => {
-    const values = Array.isArray(args) ? args : [];
+    const values = arrayIsArray(args) ? args : [];
     return record({
       kind,
       channel: typeof channel === "string" ? channel : null,
@@ -316,6 +357,41 @@ const recordIpc = (kind, channel, args, details = {}) =>
       ...details,
     });
   })();
+
+const recordIpcObservationGap = (
+  channel,
+  event,
+  error = false,
+  target = "ipcMain.on",
+) =>
+  recordRuntime("ipc-observation-gap", event, error ? "failed" : "observed", {
+    channel,
+    target,
+    process_type: "main",
+    error,
+  });
+
+const forwardUnobservedRegistration = (
+  method,
+  receiver,
+  args,
+  recordGap,
+  target,
+) => {
+  const gap =
+    recordGap && typeof args[1] === "function"
+      ? recordIpcObservationGap(args[0], "listener-registration", false, target)
+      : null;
+  try {
+    return applyFunction(method, receiver, args);
+  } catch (cause) {
+    if (gap !== null) {
+      gap.error = true;
+      gap.phase = "failed";
+    }
+    throw cause;
+  }
+};
 
 const patchEmitter = (emitter, observeEvent) => {
   if (emitter === null || emitter === undefined) return;
@@ -343,43 +419,558 @@ const recordInvocation = (kind, channel, event, args) =>
     error: false,
   });
 
+const invokeObservedEventListener = (thisArg, channel, listener, args) => {
+  const recorded = recordInvocation(
+    "main-event-invocation",
+    channel,
+    args[0],
+    sliceArguments(args, 1),
+  );
+  try {
+    return applyFunction(listener, thisArg, args);
+  } catch (cause) {
+    if (recorded !== null) recorded.error = true;
+    throw cause;
+  }
+};
+
+const hookListenerRemovalTargets = new WeakMap();
+const knownCanonicalListeners = new WeakSet();
+const MAX_LISTENER_CHAIN_HOPS = 16;
+
+const lookupPropertyDescriptor = (listener, key) => {
+  let candidate = listener;
+  for (
+    let hops = 0;
+    hops <= MAX_LISTENER_CHAIN_HOPS && candidate !== null;
+    hops += 1
+  ) {
+    if (isProxy(candidate)) return null;
+    const descriptor = ownPropertyDescriptor(candidate, key);
+    if (descriptor !== undefined) return descriptor;
+    candidate = getPrototypeOf(candidate);
+  }
+  return candidate === null ? undefined : null;
+};
+
+const listenerDataDescriptor = (listener) => {
+  const descriptor = lookupPropertyDescriptor(listener, "listener");
+  if (descriptor === null || descriptor === undefined) return descriptor;
+  if (hasOwnProperty(descriptor, "value")) return descriptor;
+  return descriptor.get === undefined ? undefined : null;
+};
+
+const classifyHookListenerWrapper = (listener) => {
+  const visited = new SetConstructor();
+  let candidate = listener;
+  for (
+    let hops = 0;
+    hops <= MAX_LISTENER_CHAIN_HOPS && typeof candidate === "function";
+    hops += 1
+  ) {
+    if (weakMapHas(hookListenerRemovalTargets, candidate))
+      return candidate === listener ? "owned" : "unknown";
+    if (setHas(visited, candidate)) return "unowned";
+    setAdd(visited, candidate);
+    const descriptor = listenerDataDescriptor(candidate);
+    if (descriptor === null) return "unknown";
+    candidate = descriptor?.value;
+  }
+  return typeof candidate === "function" ? "unknown" : "unowned";
+};
+
+const createObservedEventListener = (channel, listener) => {
+  const wrapper = function observedEventListener() {
+    return invokeObservedEventListener(this, channel, listener, arguments);
+  };
+  defineProperty(wrapper, "apply", {
+    configurable: true,
+    writable: true,
+    value: function nativeApply(...methodArgs) {
+      let applicationApply;
+      try {
+        applicationApply = listener.apply;
+      } catch (cause) {
+        recordIpcObservationGap(channel, "custom-apply", true);
+        throw cause;
+      }
+      if (applicationApply !== applyArguments) {
+        const gap = recordIpcObservationGap(channel, "custom-apply");
+        try {
+          return applyFunction(
+            applicationApply,
+            this === wrapper ? listener : this,
+            methodArgs,
+          );
+        } catch (cause) {
+          if (gap !== null) {
+            gap.error = true;
+            gap.phase = "failed";
+          }
+          throw cause;
+        }
+      }
+      return applyFunction(applyArguments, this, methodArgs);
+    },
+  });
+  defineProperty(wrapper, "listener", {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: listener,
+  });
+  weakMapSet(hookListenerRemovalTargets, wrapper, listener);
+  return wrapper;
+};
+
+const createObservedOnceCallback = (target, channel, listener, receiver) => {
+  const callback = new ProxyConstructor(
+    function observedOnceListener() {
+      return invokeObservedEventListener(
+        this === receiver ? target : this,
+        channel,
+        listener,
+        arguments,
+      );
+    },
+    {
+      get: (_callable, key) => {
+        let value;
+        try {
+          value = getProperty(listener, key, listener);
+        } catch (cause) {
+          if (key === "call" || key === "apply")
+            recordIpcObservationGap(channel, `custom-${key}`, true);
+          throw cause;
+        }
+        if (key !== "call" && key !== "apply") return value;
+        if (typeof value !== "function") {
+          recordIpcObservationGap(channel, `custom-${key}`, true);
+          return value;
+        }
+        if (value === callFunction || value === applyArguments) return value;
+        return new ProxyConstructor(value, {
+          apply: (method, thisArg, args) => {
+            const gap = recordIpcObservationGap(channel, `custom-${key}`);
+            if (args[0] === receiver) args[0] = target;
+            try {
+              return applyFunction(
+                method,
+                thisArg === callback ? listener : thisArg,
+                args,
+              );
+            } catch (cause) {
+              if (gap !== null) {
+                gap.error = true;
+                gap.phase = "failed";
+              }
+              throw cause;
+            }
+          },
+        });
+      },
+    },
+  );
+  return callback;
+};
+
 const patchIpcMain = (ipcMain) => {
   if (ipcMain === null || ipcMain === undefined) return;
-  for (const [method, kind] of [
-    ["handle", "main-handler-invocation"],
-    ["on", "main-event-invocation"],
-    ["once", "main-event-invocation"],
+  if (isProxy(ipcMain)) {
+    recordIpcObservationGap(null, "listener-registration");
+    return;
+  }
+  const methodDescriptors = Object.create(null);
+  let methodsKnown = true;
+  for (const method of [
+    "on",
+    "once",
+    "off",
+    "removeListener",
+    "removeAllListeners",
   ]) {
-    const original = ipcMain[method];
-    if (typeof original !== "function") continue;
-    ipcMain[method] = function patchedIpcMain(channel, listener) {
+    const descriptor = lookupPropertyDescriptor(ipcMain, method);
+    if (
+      descriptor === null ||
+      descriptor === undefined ||
+      !hasOwnProperty(descriptor, "value")
+    ) {
+      methodsKnown = false;
+      methodDescriptors[method] = undefined;
+    } else {
+      methodDescriptors[method] = descriptor.value;
+      if (descriptor.value !== nodeEventEmitterMethods[method])
+        methodsKnown = false;
+    }
+  }
+  const on = methodDescriptors.on;
+  const once = methodDescriptors.once;
+  if (!methodsKnown && (typeof on !== "function" || typeof once !== "function"))
+    recordIpcObservationGap(null, "listener-registration");
+  const handle = ipcMain.handle;
+  const removeAllListeners = methodsKnown
+    ? methodDescriptors.removeAllListeners
+    : undefined;
+  const nativeRemoveListener = methodsKnown
+    ? methodDescriptors.removeListener
+    : undefined;
+  const nativeOff = methodsKnown ? methodDescriptors.off : undefined;
+  let unobservedOnceScope = null;
+  if (typeof handle === "function")
+    ipcMain.handle = function patchedIpcMainHandle(channel, listener) {
       if (typeof listener !== "function")
-        return original.call(this, channel, listener);
-      const wrapped =
-        kind === "main-handler-invocation"
-          ? async function wrappedHandler(event, ...args) {
-              const recorded = recordInvocation(kind, channel, event, args);
-              try {
-                const result = await listener.call(this, event, ...args);
-                if (recorded !== null) recorded.result_shape = shape(result);
-                return result;
-              } catch (cause) {
-                if (recorded !== null) recorded.error = true;
-                throw cause;
+        return handle.call(this, channel, listener);
+      return handle.call(
+        this,
+        channel,
+        async function wrappedHandler(event, ...args) {
+          const recorded = recordInvocation(
+            "main-handler-invocation",
+            channel,
+            event,
+            args,
+          );
+          try {
+            const result = await applyFunction(listener, this, arguments);
+            if (recorded !== null) recorded.result_shape = shape(result);
+            return result;
+          } catch (cause) {
+            if (recorded !== null) recorded.error = true;
+            throw cause;
+          }
+        },
+      );
+    };
+  if (typeof on !== "function") return;
+  ipcMain.on = function patchedIpcMainOn(channel, listener) {
+    if (this !== ipcMain)
+      return forwardUnobservedRegistration(
+        on,
+        this,
+        arguments,
+        true,
+        "ipcMain.on",
+      );
+    if (!methodsKnown) {
+      return forwardUnobservedRegistration(
+        on,
+        this,
+        arguments,
+        unobservedOnceScope === null,
+        "ipcMain.on",
+      );
+    }
+    if (typeof listener !== "function") return on.call(this, channel, listener);
+    if (unobservedOnceScope !== null) {
+      const scope = unobservedOnceScope;
+      const result = on.call(this, channel, listener);
+      recordIpcObservationGap(channel, "once-metadata", false, "ipcMain.once");
+      if (scope.channel === channel) scope.gapRecorded = true;
+      return result;
+    }
+    const wrapperStatus = classifyHookListenerWrapper(listener);
+    if (wrapperStatus !== "unowned") {
+      const result = on.call(this, channel, listener);
+      if (wrapperStatus === "unknown")
+        recordIpcObservationGap(channel, "listener-chain");
+      return result;
+    }
+    const wrapped = createObservedEventListener(channel, listener);
+    const result = on.call(this, channel, wrapped);
+    weakSetAdd(knownCanonicalListeners, listener);
+    return result;
+  };
+  if (typeof once === "function")
+    ipcMain.once = function patchedIpcMainOnce(channel, listener) {
+      if (this !== ipcMain)
+        return forwardUnobservedRegistration(
+          once,
+          this,
+          arguments,
+          true,
+          "ipcMain.once",
+        );
+      if (!methodsKnown) {
+        if (typeof listener !== "function")
+          return forwardUnobservedRegistration(
+            once,
+            this,
+            arguments,
+            false,
+            "ipcMain.once",
+          );
+        const previousScope = unobservedOnceScope;
+        unobservedOnceScope = { channel };
+        try {
+          return forwardUnobservedRegistration(
+            once,
+            this,
+            arguments,
+            true,
+            "ipcMain.once",
+          );
+        } finally {
+          unobservedOnceScope = previousScope;
+        }
+      }
+      if (typeof listener !== "function")
+        return once.call(this, channel, listener);
+      const target = this;
+      const metadata = lookupPropertyDescriptor(
+        nativeFunctionPrototype,
+        "listener",
+      );
+      const onMetadata = lookupPropertyDescriptor(target, "on");
+      if (
+        metadata === null ||
+        (metadata !== undefined && !hasOwnProperty(metadata, "value")) ||
+        onMetadata === null ||
+        (onMetadata !== undefined && !hasOwnProperty(onMetadata, "value"))
+      ) {
+        const previousScope = unobservedOnceScope;
+        const scope = { channel, gapRecorded: false };
+        let failed = true;
+        unobservedOnceScope = scope;
+        try {
+          const result = applyFunction(once, target, [channel, listener]);
+          failed = false;
+          return result;
+        } finally {
+          unobservedOnceScope = previousScope;
+          if (!scope.gapRecorded)
+            recordIpcObservationGap(
+              channel,
+              "once-metadata",
+              failed,
+              "ipcMain.once",
+            );
+        }
+      }
+      const receiver = new ProxyConstructor(
+        { __proto__: null },
+        {
+          get: (_target, key) => {
+            const value = getProperty(target, key, target);
+            if (
+              (key !== "on" && key !== "removeListener") ||
+              typeof value !== "function"
+            )
+              return value;
+            return function forwardOnceOperation(...args) {
+              if (key === "on") {
+                const wrapped = args[1];
+                defineProperty(wrapped, "listener", {
+                  ...ownPropertyDescriptor(wrapped, "listener"),
+                  value: listener,
+                });
+                weakMapSet(hookListenerRemovalTargets, wrapped, wrapped);
+              }
+              return applyFunction(value, target, args);
+            };
+          },
+          set: (_target, key, value) => setProperty(target, key, value, target),
+        },
+      );
+      const callback = createObservedOnceCallback(
+        target,
+        channel,
+        listener,
+        receiver,
+      );
+      const result = applyFunction(once, receiver, [channel, callback]);
+      weakSetAdd(knownCanonicalListeners, listener);
+      return result === receiver ? target : result;
+    };
+  const selectCanonicalRemovalArgument = (receiver, channel, removalTarget) => {
+    if (isProxy(receiver)) return { kind: "unknown" };
+    const eventMapDescriptor = ownPropertyDescriptor(receiver, "_events");
+    if (
+      eventMapDescriptor === undefined ||
+      !hasOwnProperty(eventMapDescriptor, "value")
+    )
+      return { kind: "unknown" };
+    const eventMap = eventMapDescriptor.value;
+    if (eventMap === undefined) return { kind: "absent" };
+    if (
+      eventMap === null ||
+      typeof eventMap !== "object" ||
+      isProxy(eventMap) ||
+      getPrototypeOf(eventMap) !== null
+    )
+      return { kind: "unknown" };
+    const eventDescriptor = ownPropertyDescriptor(eventMap, channel);
+    if (eventDescriptor === undefined) return { kind: "absent" };
+    if (!hasOwnProperty(eventDescriptor, "value")) return { kind: "unknown" };
+    const list = eventDescriptor.value;
+    if (list === undefined) return { kind: "absent" };
+    const examineEntry = (entry) => {
+      if (entry === removalTarget)
+        return { kind: "matched", nativeArgument: removalTarget };
+      const ownedTarget = weakMapGet(hookListenerRemovalTargets, entry);
+      if (ownedTarget === removalTarget) {
+        const descriptor = listenerDataDescriptor(entry);
+        return {
+          kind: "matched",
+          nativeArgument:
+            descriptor !== null &&
+            descriptor !== undefined &&
+            hasOwnProperty(descriptor, "value") &&
+            descriptor.value === removalTarget
+              ? removalTarget
+              : entry,
+        };
+      }
+      const descriptor = listenerDataDescriptor(entry);
+      if (descriptor === null) return { kind: "unknown" };
+      const linkedTarget = descriptor?.value;
+      if (linkedTarget === removalTarget)
+        return { kind: "matched", nativeArgument: removalTarget };
+      if (
+        weakMapGet(hookListenerRemovalTargets, linkedTarget) === removalTarget
+      )
+        return { kind: "matched", nativeArgument: linkedTarget };
+      return null;
+    };
+    if (typeof list === "function")
+      return examineEntry(list) ?? { kind: "absent" };
+    if (isProxy(list)) return { kind: "unknown" };
+    if (!arrayIsArray(list)) return { kind: "unknown" };
+    const lengthDescriptor = ownPropertyDescriptor(list, "length");
+    if (
+      lengthDescriptor === undefined ||
+      !hasOwnProperty(lengthDescriptor, "value") ||
+      typeof lengthDescriptor.value !== "number" ||
+      lengthDescriptor.value < 0 ||
+      lengthDescriptor.value > 0xffffffff ||
+      lengthDescriptor.value % 1 !== 0
+    )
+      return { kind: "unknown" };
+    for (let index = lengthDescriptor.value - 1; index >= 0; index -= 1) {
+      const entryDescriptor = ownPropertyDescriptor(list, index);
+      if (
+        entryDescriptor === undefined ||
+        !hasOwnProperty(entryDescriptor, "value") ||
+        typeof entryDescriptor.value !== "function"
+      )
+        return { kind: "unknown" };
+      const selected = examineEntry(entryDescriptor.value);
+      if (selected !== null) return selected;
+    }
+    return { kind: "absent" };
+  };
+  const removeWithCanonicalOwnership = (
+    nativeMethod,
+    receiver,
+    args,
+    boundary,
+  ) => {
+    const channel = args[0];
+    const removalTarget = args[1];
+    if (
+      receiver !== ipcMain ||
+      (typeof channel !== "string" && typeof channel !== "symbol") ||
+      !weakSetHas(knownCanonicalListeners, removalTarget)
+    )
+      return applyFunction(nativeMethod, receiver, args);
+    const selected = selectCanonicalRemovalArgument(
+      receiver,
+      channel,
+      removalTarget,
+    );
+    if (selected.kind === "unknown")
+      recordIpcObservationGap(
+        typeof channel === "string" ? channel : null,
+        "listener-removal",
+        false,
+        boundary,
+      );
+    if (
+      selected.kind !== "matched" ||
+      selected.nativeArgument === removalTarget
+    )
+      return applyFunction(nativeMethod, receiver, args);
+    const nativeReceiver = new ProxyConstructor(
+      { __proto__: null },
+      {
+        get(_target, key) {
+          const value = getProperty(receiver, key, receiver);
+          if (key !== "emit" || typeof value !== "function") return value;
+          return function emitWithCanonicalRemovalMeta(event, ...eventArgs) {
+            if (event === "removeListener") {
+              if (eventArgs[1] === selected.nativeArgument) {
+                eventArgs[1] = removalTarget;
+              } else {
+                const canonical = weakMapGet(
+                  hookListenerRemovalTargets,
+                  eventArgs[1],
+                );
+                if (canonical !== undefined && canonical !== eventArgs[1])
+                  eventArgs[1] = canonical;
               }
             }
-          : function wrappedEventListener(event, ...args) {
-              const recorded = recordInvocation(kind, channel, event, args);
-              try {
-                return listener.call(this, event, ...args);
-              } catch (cause) {
-                if (recorded !== null) recorded.error = true;
-                throw cause;
-              }
-            };
-      return original.call(this, channel, wrapped);
+            return applyFunction(value, receiver, [event, ...eventArgs]);
+          };
+        },
+        set(_target, key, value) {
+          return setProperty(receiver, key, value, receiver);
+        },
+      },
+    );
+    const nativeArgs = [channel, selected.nativeArgument];
+    for (let index = 2; index < args.length; index += 1)
+      nativeArgs[index] = args[index];
+    const result = applyFunction(nativeMethod, nativeReceiver, nativeArgs);
+    return result === nativeReceiver ? receiver : result;
+  };
+  if (methodsKnown && typeof nativeRemoveListener === "function")
+    ipcMain.removeListener = function patchedIpcMainRemoveListener(...args) {
+      return removeWithCanonicalOwnership(
+        nativeRemoveListener,
+        this,
+        args,
+        "ipcMain.removeListener",
+      );
     };
-  }
+  if (methodsKnown && typeof nativeOff === "function")
+    ipcMain.off = function patchedIpcMainOff(...args) {
+      return removeWithCanonicalOwnership(nativeOff, this, args, "ipcMain.off");
+    };
+  if (!methodsKnown || typeof removeAllListeners !== "function") return;
+  ipcMain.removeAllListeners = function patchedIpcMainRemoveAllListeners(
+    ...args
+  ) {
+    const emitter = this;
+    if (emitter !== ipcMain)
+      return applyFunction(removeAllListeners, emitter, args);
+    const receiver = new ProxyConstructor(
+      { __proto__: null },
+      {
+        get(_target, key) {
+          const value = getProperty(emitter, key, emitter);
+          if (
+            (key !== "removeListener" && key !== "removeAllListeners") ||
+            typeof value !== "function"
+          )
+            return value;
+          return (...methodArgs) => {
+            if (key === "removeListener") {
+              const entry = methodArgs[1];
+              const removalTarget = weakMapGet(
+                hookListenerRemovalTargets,
+                entry,
+              );
+              if (removalTarget !== undefined && removalTarget !== entry)
+                methodArgs[1] = removalTarget;
+            }
+            return applyFunction(value, emitter, methodArgs);
+          };
+        },
+        set: (_target, key, value) => setProperty(emitter, key, value, emitter),
+      },
+    );
+    const result = applyFunction(removeAllListeners, receiver, args);
+    return result === receiver ? emitter : result;
+  };
 };
 
 const patchNavigationMethods = (webContents, contentsId) => {
@@ -546,6 +1137,37 @@ const patchWebContents = (webContents, windowId) => {
   boundaries.patchWindowOpenHandler(webContents, contentsId);
 };
 
+let singleInstanceLockRefused = false;
+let announceSingleInstanceLockRefusal = () => undefined;
+globalThis.__reaElectronSingleInstanceLockRefusal = new Promise((resolve) => {
+  announceSingleInstanceLockRefusal = () => resolve(true);
+});
+const singleInstanceLockRefusal = new Error(
+  "Another instance holds this application's single-instance lock",
+);
+const patchSingleInstanceLock = (app) => {
+  const request = app?.requestSingleInstanceLock;
+  if (typeof request !== "function") return;
+  app.requestSingleInstanceLock = function requestSingleInstanceLock() {
+    const held = applyFunction(request, this, arguments);
+    if (held !== false) return held;
+    if (!singleInstanceLockRefused) {
+      singleInstanceLockRefused = true;
+      recordRuntime("app-lifecycle", "requestSingleInstanceLock", "blocked", {
+        target: "app",
+        process_type: "main",
+        error: true,
+      });
+      applyFunction(nodeEventEmitterMethods.on ?? process.on, process, [
+        "uncaughtException",
+        () => undefined,
+      ]);
+      announceSingleInstanceLockRefusal();
+    }
+    throw singleInstanceLockRefusal;
+  };
+};
+
 const patchWindows = (app) => {
   if (app === null || app === undefined) return;
   app.on("browser-window-created", (_event, window) => {
@@ -596,6 +1218,57 @@ const boundaries = createElectronActiveBoundaryPatches({
   shape,
 });
 
+const restoreApplicationArgv = () => {
+  const handoff = process.env.REA_ELECTRON_CAPTURE_ARGV;
+  if (handoff === undefined) return;
+  delete process.env.REA_ELECTRON_CAPTURE_ARGV;
+  const plan = JSON.parse(handoff);
+  if (
+    plan === null ||
+    typeof plan !== "object" ||
+    !Number.isSafeInteger(plan.length) ||
+    plan.length < 3 ||
+    typeof plan.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(plan.sha256)
+  )
+    throw new Error("Capture argument handoff is not this hook's launch plan");
+  const tailIndex = process.argv.length - plan.length;
+  const prefixIndex = process.argv[1] === "--no-sandbox" ? 2 : 1;
+  if (
+    tailIndex !== prefixIndex + 2 ||
+    process.argv[prefixIndex] !== "--inspect=0" ||
+    process.argv[prefixIndex + 1] !== "--remote-debugging-port=0" ||
+    process.argv[tailIndex] !== "-r" ||
+    process.argv[tailIndex + 1] !== __filename ||
+    typeof process.argv[tailIndex + 2] !== "string" ||
+    process.argv[tailIndex + 2].length === 0
+  )
+    throw new Error("Observed argv does not match Playwright's capture prefix");
+  const tail = sliceArguments(process.argv, tailIndex);
+  if (
+    createHash("sha256").update(JSON.stringify(tail)).digest("hex") !==
+    plan.sha256
+  )
+    throw new Error(
+      "Observed argv does not match the capture argument handoff",
+    );
+  for (let index = 2; index < tail.length; index++)
+    process.argv[index - 1] = tail[index];
+  process.argv.length = tail.length - 1;
+};
+
+try {
+  restoreApplicationArgv();
+} catch (cause) {
+  globalThis.__reaElectronActiveHookError = true;
+  recordRuntime(
+    "error",
+    cause instanceof Error ? cause.message : String(cause),
+    "failed",
+    { target: "active-hook-arguments", error: true },
+  );
+}
+
 try {
   const electron = require("electron");
   patchEmitter(electron.app, (event, args) =>
@@ -616,26 +1289,31 @@ try {
   boundaries.patchIpcRenderer(electron.ipcRenderer);
   boundaries.patchContextBridge(electron.contextBridge);
   patchWindows(electron.app);
+  patchSingleInstanceLock(electron.app);
   boundaries.patchUtilityProcess(electron.utilityProcess);
   boundaries.patchShell(electron.shell);
   boundaries.patchSessionManager(electron.session, electron.app);
   boundaries.patchApplicationEffects(electron.app);
+  boundaries.patchMediaAccess(electron.systemPreferences);
   boundaries.patchNativeAddonLoading();
   boundaries.patchChildProcess();
-  process.once("uncaughtException", (cause, origin) => {
-    recordRuntime("process-lifecycle", "uncaught-exception", "observed", {
-      argument_shape_values: [cause, origin],
-      error: true,
-    });
-    throw cause;
-  });
-  process.once("unhandledRejection", (reason, promise) => {
-    recordRuntime("process-lifecycle", "unhandled-rejection", "observed", {
-      argument_shape_values: [reason, promise],
-      error: true,
-    });
-    throw reason;
-  });
+  const processEmit = process.emit;
+  process.emit = function observedProcessEmit(event, ...args) {
+    if (this === process) {
+      const kind =
+        event === "unhandledRejection"
+          ? "unhandled-rejection"
+          : event === "uncaughtExceptionMonitor"
+            ? "uncaught-exception"
+            : null;
+      if (kind !== null)
+        recordRuntime("process-lifecycle", kind, "observed", {
+          argument_shape_values: args,
+          error: true,
+        });
+    }
+    return applyFunction(processEmit, this, arguments);
+  };
 } catch (cause) {
   globalThis.__reaElectronActiveHookError = true;
   recordRuntime(
@@ -649,10 +1327,23 @@ try {
   );
 }
 
+const snapshotArray = (values, project) =>
+  arrayFrom({ __proto__: null, length: values.length }, (_unused, index) =>
+    project === undefined ? values[index] : project(values[index]),
+  );
+
+const snapshotCounts = (counts, field) => {
+  const values = { __proto__: null, length: 0 };
+  forEachMapEntry(counts, (count, value) => {
+    values[values.length++] = { [field]: value, count };
+  });
+  return arrayFrom(values);
+};
+
 globalThis.__reaElectronActiveSnapshot = () => ({
-  events: events.map((event) => ({
+  events: snapshotArray(events, (event) => ({
     ...event,
-    argument_shapes: [...event.argument_shapes],
+    argument_shapes: snapshotArray(event.argument_shapes),
   })),
   retention_budget_bytes: retentionBudgetBytes,
   estimated_retained_bytes: estimatedRetainedBytes,
@@ -661,16 +1352,11 @@ globalThis.__reaElectronActiveSnapshot = () => ({
   dropped,
   dropped_ipc: droppedIpc,
   dropped_runtime: droppedRuntime,
-  dropped_event_families: [...droppedFamilies].map(([family, count]) => ({
-    family,
-    count,
-  })),
-  dropped_event_roles: [...droppedRoles].map(([role, count]) => ({
-    role,
-    count,
-  })),
+  dropped_event_families: snapshotCounts(droppedFamilies, "family"),
+  dropped_event_roles: snapshotCounts(droppedRoles, "role"),
   observed,
   observed_ipc: observedIpc,
   observed_runtime: observedRuntime,
   hook_error: globalThis.__reaElectronActiveHookError === true,
+  single_instance_lock_refused: singleInstanceLockRefused,
 });
