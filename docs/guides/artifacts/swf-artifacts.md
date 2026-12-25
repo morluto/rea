@@ -829,8 +829,10 @@ In nested switches, a skipped jump can also land on the enclosing arm's
 own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
-through the inner table returns or throws. Labels must stay inside the
-enclosing arm. More than 32 nested switches returns `limited`.
+through the inner table returns or throws. An inner `break` resumes the
+enclosing arm at a shared continuation. Inner labels and that continuation
+must stay strictly inside the enclosing arm. More than 32 nested switches
+returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
