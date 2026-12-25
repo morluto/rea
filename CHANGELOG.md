@@ -19,6 +19,8 @@
 
 - Let MCP clients reuse cached analysis profiles, provider choices and limitations on repeated calls. The full Evidence stays available in the session. [#15315](https://github.com/morluto/rea/issues/15315). Thanks @kllin8154-arch.
 
+- Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
+
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
 
 - List the events recorded in a saved .NET trace (`.nettrace`) with `rea inspect-nettrace`, including counts by provider and events the recorder lost, without contacting a running process. [#2370](https://github.com/morluto/rea/issues/2370).
@@ -36,7 +38,11 @@
 
 - Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
 
+- Report a capacity limit when declared artifact member sizes exceed the expansion allowance. Keep memory limits for decoded copies and inflation. [#16518](https://github.com/morluto/rea/issues/16518).
+
 - Report available and required byte counts from the start of the missing ASAR Pickle prefix or declared header range.
+
+- Keep the original file error when reading JSON input in the CLI, so a permission denial still reports which file needs read access even if its error code is available only once.
 
 - Keep recorded limits and partial observations in successful CLI results unchanged. Only command failures get recovery flags from error details. [#18940](https://github.com/morluto/rea/issues/18940).
 
@@ -45,6 +51,8 @@
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
+
+- Report a failed CLI output write when the output callback throws a value that cannot be inspected.
 - Finish semantic analysis of minified JavaScript with large groups of variables that alias each other, such as the pdf.js OpenJPEG fallback, instead of stopping at the member-mutation limit. [#2498](https://github.com/morluto/rea/issues/2498).
 
 - Honor JavaScript application cancellation while indexing package manifests, before preload discovery starts a source worker. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -129,7 +137,7 @@
 
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. You can extract the original bytecode even when the reader cannot reconstruct a method. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- [Export SWF vector shapes](docs/guides/artifacts/swf-artifacts.md#extract-vector-shapes) with solid fills, round strokes and quadratic curves as SVG. Other shapes keep their original tag data.
+- [Export SWF vector shapes](docs/guides/artifacts/swf-artifacts.md#extract-vector-shapes) with solid or gradient fills, round strokes and quadratic curves as SVG. Other shapes keep their original tag data.
 
 - Read AMF0 and AMF3 packet headers, messages and values in SWF binary data, including typed vectors and dictionaries. Each extracted file keeps its original bytes.
 
@@ -137,7 +145,7 @@
 
 - Follow initialization actions, sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including key conditions and multiple handlers. This includes [images placed by class name](https://github.com/morluto/rea/pull/23866) without a character ID in `PlaceObject3` and `PlaceObject4`. Thanks @XiaoBinGan.
 
-- Read [ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) functions, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches with shared labels and fallthrough, and exception handlers. Read startup scripts that use the four global registers and pass `this` to an entry point. Follow guarded class definitions that save a constructor and reuse its prototype. REA distinguishes [unnamed constructors](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"` and accepts the [last available register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
+- Read [ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) functions, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches with shared labels and fallthrough, and exception handlers. Read startup scripts that use the four global registers and pass `this` to an entry point. Follow guarded class definitions that save a constructor and reuse its prototype. Track local register zero and register writes in MTASC functions targeting SWF 6. REA distinguishes [unnamed constructors](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"` and accepts the [last available register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after class export. Signatures show types, defaults, nested vectors and argument arrays. When both argument flags are set, REA reports the [rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 
@@ -159,7 +167,7 @@
 
 - Read FWS and CWS movies that have extra bytes after the movie instead of refusing the file, and report those bytes as unknown inventory coverage. [#24039](https://github.com/morluto/rea/pull/24039). Thanks @Plastic-time.
 
-- Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can share labels, fall through to the next case, branch, return or break to a common exit. A final case can rejoin that exit after a conditional return. Follow nested ActionScript 3 switches with their own breaks, including Haxe output with an extra jump after each return. Calls and fallback returns after the switch stay outside its arms.
+- Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can contain loops, share labels, fall through to the next case, branch, return or break to a common exit. A final case can rejoin that exit after a conditional return. Follow nested ActionScript 3 switches with their own breaks, including Haxe output with an extra jump after each return. Calls and fallback returns after the switch stay outside its arms.
 
 - Keep [ActionScript 3 loop bodies](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) readable when a compiler leaves a jump back to the test after an early return or throw.
 
@@ -318,6 +326,8 @@
 
 - Fit retained PTX text and metadata within the response budget and return a continuation when more text remains. [#22927](https://github.com/morluto/rea/pull/22927). Thanks @MalikAhed.
 
+- Find a tool by its CLI spelling in `discover_tools`. A full name ranks ahead of a partial name, and exact loading still uses the MCP name. [#23253](https://github.com/morluto/rea/pull/23253). Thanks @MalikAhed and @viehgroup.
+
 - Reuse catalog digests for the Android, Web and Electron, .NET and firmware MCP tool packs on the first session status request. Custom family selections and schema budgets still use their own digests. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Skip hashing the tool catalog when the first tool cannot fit on a `tools/list` page. REA still checks every continuation against the current catalog. [#23567](https://github.com/morluto/rea/pull/23567). Thanks @ShuaixinHuang.
@@ -416,7 +426,11 @@
 
 - Release a cancelled MCP request while the runtime is starting. Other requests can keep using the same startup.
 
+- Keep the investigation ledger unchanged when a queued MCP cancellation arrives before a saved Evidence bundle is imported. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Release a cancelled MCP analysis request while a progress notification is waiting for the transport. Provider work starts only while the request is active. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Skip computing selected application views when the MCP request is already cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Show only the Hopper resources that still need cleanup after a retry, including in earlier errors from the same session.
 

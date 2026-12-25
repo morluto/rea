@@ -297,9 +297,15 @@ itself would discard the selector twice and stays unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
-register parameter gets a positional label such as `arg1`. In SWF 7 and
-later, the first unconditional write to a free function register gives it
-a name such as `register2`. A store leaves the saved value on the stack.
+register parameter gets a positional label such as `arg1`. The first
+unconditional write to a free function register gives it a name such as
+`register2`. REA also follows these writes in SWF 6 movies where MTASC
+emits `DefineFunction2`. In a function with local registers, a store
+to slot 0 is local. A zero in the parameter table still means the argument
+has no assigned register. REA skips the listing if a generated name
+would hide a parameter. In SWF 6, this includes names that differ
+only by case, such as `Register2` and `register2`.
+A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
@@ -867,6 +873,9 @@ returns `limited`.
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
+A case can have a loop of its own. The loop body and test must both fit
+before the next case or shared exit, and the test must branch back to
+the loop's label.
 
 ### Reconstruction limits
 
@@ -891,6 +900,11 @@ The SVG represents the shape in its local coordinate system. The view box
 uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
 and its size uses 20 twips per logical pixel. Straight and quadratic edges,
 solid fills, alpha, winding rules and simple round strokes are supported.
+For linear and radial gradients, REA maps the
+[gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
+through the shape's matrix. `DefineShape4` can also specify a focal point,
+repeat or reflect the gradient, and interpolate in linear RGB. The SVG
+viewer determines the final color interpolation.
 The SVG omits placement, animation and effects. Its `source_location` is
 null. The normalized offsets refer to the original tag and its payload.
 
