@@ -4,6 +4,41 @@ import { inspectDelphiMapInputSchema } from "../../domain/native/delphiMap.js";
 import { hasDelphiMapHeader } from "../../domain/native/delphiMapSyntax.js";
 import { parseDelphiMap } from "./DelphiMapParser.js";
 
+it("keeps public symbols with spaces and counts rows with incomplete coordinates or names", async () => {
+  const text = [
+    "Address Publics by Name",
+    "0001:00F0\t  Unit.Café with spaces",
+    "unit:0000\tUnit.Invalid",
+    "0001:00F1",
+    "Address Publics by Value",
+    "1:f0 Unit.Café with spaces",
+  ].join("\n");
+  const path = resolve("program.map");
+  const input = inspectDelphiMapInputSchema.parse({ path });
+
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    tables: {
+      by_name: { first_malformed_line: 3, malformed_rows: 2 },
+      by_value: { malformed_rows: 0 },
+    },
+    page: { status: "partial", observed_matches: 1 },
+    rows: [
+      {
+        address: "0001:00F0",
+        symbol: "Unit.Café with spaces",
+        by_name: { first_line: 2, rows: 1 },
+        by_value: { first_line: 6, rows: 1 },
+      },
+    ],
+  });
+});
+
 it("cooperates with cancellation while scanning MAP records", async () => {
   const text =
     "Address Publics by Name\n" + "0001:00F0 Unit.Foo\n".repeat(4096);

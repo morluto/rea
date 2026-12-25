@@ -11,7 +11,8 @@ import {
   yieldArtifactRead,
 } from "../../resources/index.js";
 
-const PUBLIC_ROW = /^([0-9a-f]+:[0-9a-f]+)[ \t]+(.+)$/iu;
+const PUBLIC_SEPARATOR = /[ \t]+/u;
+const SYMBOL_LINE_BREAK = /[\r\n\u2028\u2029]/u;
 const SOURCE_PAIR = /^[0-9]+$/u;
 const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
 
@@ -87,10 +88,18 @@ export const parseDelphiMap = async (
       continue;
     }
     if (active === "by_name" || active === "by_value") {
-      const matched = PUBLIC_ROW.exec(line);
-      const address = matched?.[1];
-      const symbol = matched?.[2];
-      if (address === undefined || symbol === undefined) {
+      const separator = PUBLIC_SEPARATOR.exec(line);
+      if (separator === null) {
+        malformed(active);
+        continue;
+      }
+      const address = line.slice(0, separator.index);
+      const symbol = line.slice(separator.index + separator[0].length);
+      if (
+        !COORDINATE.test(address) ||
+        symbol.length === 0 ||
+        SYMBOL_LINE_BREAK.test(symbol)
+      ) {
         malformed(active);
         continue;
       }
