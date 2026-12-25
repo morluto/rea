@@ -351,6 +351,10 @@ try {
       new URL("../tests/fixtures/wasm/module-names.wat", import.meta.url),
       "utf8",
     ),
+    await readFile(
+      new URL("../tests/fixtures/wasm/gc.wat", import.meta.url),
+      "utf8",
+    ),
   ];
   for (const [index, source] of sources.entries()) {
     const fixtureRoot = join(root.path, `fixture-${index}`);

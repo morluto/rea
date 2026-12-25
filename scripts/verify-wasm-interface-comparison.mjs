@@ -187,11 +187,68 @@ await withVerifierFixture(rootFixture, async () => {
   assert.equal(duplicates.changes[0].left.length, 2);
   const unsupported = await inspect(
     await assemble(
-      "exnref",
-      '(module (import "e" "abstract-ref" (global exnref)))',
+      "own-type",
+      '(module (type $own (struct)) (import "e" "own-type-ref" (global (ref null $own))))',
     ),
   );
   assert.equal((await compare(unsupported, unsupported)).summary.unknown, 1);
+  const gcSource = await readFile(
+    new URL("../tests/fixtures/wasm/gc.wat", import.meta.url),
+    "utf8",
+  );
+  const gc = await inspect(await assemble("gc", gcSource));
+  assert.deepEqual(
+    gc.normalized_result.interface.entries.map(({ name, signature }) => [
+      name,
+      signature,
+    ]),
+    [
+      ["name", { kind: "global", value_type: "(ref extern)", mutable: false }],
+      [
+        "visit",
+        {
+          kind: "func",
+          params: ["anyref", "f64"],
+          results: ["(ref extern)"],
+        },
+      ],
+      ["length", { kind: "func", params: ["i32"], results: ["i32"] }],
+      ["is-square", { kind: "func", params: ["anyref"], results: ["i32"] }],
+      ["own-type", null],
+      [
+        "refs",
+        {
+          kind: "table",
+          element: "structref",
+          address_type: "i32",
+          minimum: "1",
+          maximum: "3",
+          shared: false,
+        },
+      ],
+      [
+        "visit",
+        {
+          kind: "func",
+          params: ["anyref", "f64"],
+          results: ["(ref extern)"],
+        },
+      ],
+    ],
+  );
+  const renumbered = await inspect(
+    await assemble(
+      "gc-renumbered",
+      gcSource.replace("(module", "(module (type (struct)) (type (func))"),
+    ),
+  );
+  assert.deepEqual((await compare(gc, renumbered)).summary, {
+    added: 0,
+    removed: 0,
+    changed: 0,
+    unchanged: 6,
+    unknown: 1,
+  });
   console.log(
     JSON.stringify(
       {
@@ -213,7 +270,8 @@ await withVerifierFixture(rootFixture, async () => {
           "empty interface additions/removals",
           "scope",
           "duplicate imports",
-          "unsupported exception reference",
+          "garbage-collected types with shifted type indices",
+          "unsupported reference to a module's own type",
         ],
         runtime_execution: "not-performed",
       },

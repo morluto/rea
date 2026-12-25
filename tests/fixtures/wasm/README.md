@@ -22,3 +22,5 @@ It also covers leading U+FEFF, including a name distinct from the special `name`
 section, and distinguishes a U+FEFF-only name from an empty name.
 `module-names.wat` holds three `name` sections; wasm-tools validates at most one,
 so its debug-name metadata is reported as uninterpretable.
+`gc.wat` uses garbage collection: a recursion group, subtypes, packed fields,
+abstract references and one export whose type refers to the module's own struct.
