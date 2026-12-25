@@ -297,9 +297,15 @@ itself would discard the selector twice and stays unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
-register parameter gets a positional label such as `arg1`. In SWF 7 and
-later, the first unconditional write to a free function register gives it
-a name such as `register2`. A store leaves the saved value on the stack.
+register parameter gets a positional label such as `arg1`. The first
+unconditional write to a free function register gives it a name such as
+`register2`. REA also follows these writes in SWF 6 movies where MTASC
+emits `DefineFunction2`. In a function with local registers, a store
+to slot 0 is local. A zero in the parameter table still means the argument
+has no assigned register. REA skips the listing if a generated name
+would hide a parameter. In SWF 6, this includes names that differ
+only by case, such as `Register2` and `register2`.
+A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.

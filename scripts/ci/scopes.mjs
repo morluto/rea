@@ -704,6 +704,7 @@ const PATH_SCOPES = {
     "src/cli/javascriptRecoveryCommands.ts",
     "src/cli/javascriptApplicationAnalysis.ts",
     "src/server/createServer.ts",
+    "src/server/javascriptRecoveryToolBindings.ts",
     "src/server/sessionAvailabilityPolicy.ts",
     "src/application/CapabilityInventory.ts",
     "src/cli.ts",
