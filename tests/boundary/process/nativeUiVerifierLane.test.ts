@@ -32,8 +32,8 @@ spawn(process.execPath, [new URL("./fixture.mjs", import.meta.url).pathname], {
   detached: true,
   stdio: ["ignore", openSync(coordinates, "a"), "ignore"],
   env: { ...process.env, REA_PROCESS_RUN_ID: token },
-}).once("exit", () => process.exit(0));
-if (process.env.NATIVE_UI_EXIT_LAUNCHER === "1") process.exit(0);
+}).unref();
+process.exit(0);
 `;
 
 const fixtureSource = `
@@ -109,7 +109,6 @@ const runVerifier = async (
   options: {
     readonly noHandshake?: boolean;
     readonly lateStartup?: boolean;
-    readonly exitLauncher?: boolean;
   } = {},
 ) => {
   const workspace = await createTestTempDirectory("rea-native-ui-lane-");
@@ -162,7 +161,6 @@ const runVerifier = async (
         REA_DARWIN_MODULE_CACHE_PATH: join(workspace, "swift-modules"),
         ...(options.noHandshake ? { NATIVE_UI_NO_HANDSHAKE: "1" } : {}),
         ...(options.lateStartup ? { NATIVE_UI_LATE_STARTUP: "1" } : {}),
-        ...(options.exitLauncher ? { NATIVE_UI_EXIT_LAUNCHER: "1" } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -220,7 +218,7 @@ macosIt(
     const result = await runVerifier(
       answersChangedBytes,
       ["--allow-permission-denial"],
-      { noHandshake: true, exitLauncher: true },
+      { noHandshake: true },
     );
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
@@ -238,7 +236,7 @@ macosIt(
     const result = await runVerifier(
       answersChangedBytes,
       ["--allow-permission-denial"],
-      { lateStartup: true, exitLauncher: true },
+      { lateStartup: true },
     );
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
