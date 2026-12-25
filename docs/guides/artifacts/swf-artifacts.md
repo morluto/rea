@@ -251,7 +251,8 @@ This shows the assignment. It does not establish that the handler ran.
 Function, method and constructor calls retain their arguments in call order.
 For example, a discarded method result may appear as
 `(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
-before looking up the callee. The reader accepts literal arguments and stops
+before looking up the callee. The reader accepts literal arguments and
+`this`, so a startup call can appear as `(Board)["main"](this);`. It stops
 when printing a call could reorder reads or side effects.
 
 With `ActionNewMethod`, an empty name or the value `undefined` selects
@@ -303,8 +304,13 @@ A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
 
-The reader declines untracked reads, writes to preloaded values, global
-registers and name collisions. It also stops when name-based access to a
+SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
+a value after an unconditional store in the same action list. A startup
+script can save a value in `register0` without sharing that binding with a
+nested function or another script.
+
+The reader declines untracked reads, writes to preloaded values and name
+collisions. It also stops when name-based access to a
 register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
