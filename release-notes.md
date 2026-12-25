@@ -4471,6 +4471,7 @@
 
 * **adapters:** mark the remaining CLI and MCP suites as distinct adapters ([#20767](https://github.com/morluto/rea/issues/20767)) ([afd8303](https://github.com/morluto/rea/commit/afd830313d96aece02f28491072532cf2d82ea0f))
 * **adb:** bind snapshot cleanup fixtures to runtime ownership ([#4741](https://github.com/morluto/rea/issues/4741)) ([0c4d3bc](https://github.com/morluto/rea/commit/0c4d3bc2301e895ee925084d7cf1af752a929312))
+* **adb:** check parser facts without launching adb ([#24144](https://github.com/morluto/rea/issues/24144)) ([773fe0d](https://github.com/morluto/rea/commit/773fe0dea545c55c9b003613dacfc6c709698d67))
 * **adb:** mark the CLI and MCP boundary suites as distinct adapters ([#20794](https://github.com/morluto/rea/issues/20794)) ([0fd3990](https://github.com/morluto/rea/commit/0fd3990e95e1940037bc17b49e1908b6a9cfe404))
 * **analysis-view:** expect the pseudocode offset field in pagination errors ([#22900](https://github.com/morluto/rea/issues/22900)) ([25d7fa4](https://github.com/morluto/rea/commit/25d7fa4a974f6812aea822de137254e4256fbbeb))
 * **analysis-view:** mark the CLI and MCP boundary suites as distinct adapters ([#20802](https://github.com/morluto/rea/issues/20802)) ([3cd266f](https://github.com/morluto/rea/commit/3cd266f001f2b69102dba2a4bb19f1f9323982ec))
