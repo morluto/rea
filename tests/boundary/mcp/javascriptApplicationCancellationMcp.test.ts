@@ -20,6 +20,7 @@ import {
 } from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import * as sourceMapPaths from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -374,6 +375,72 @@ it("stops indexing inventoried sources before reopening the directory traversal"
     expect(test.roots).toEqual([]);
     expect(observed.replies).toEqual([]);
     await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("stops source-map declaration projection on cancellation", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const mapPath = "z-active.js.map";
+  const sources = Array.from(
+    { length: 1_024 },
+    (_, index) => `source-${String(index)}.ts`,
+  );
+  await writeFile(
+    join(root, mapPath),
+    JSON.stringify({ version: 3, names: [], sources, mappings: "" }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancel during source-map declaration projection");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const release = vi.spyOn(ArtifactResourceScope.prototype, "release");
+  let resolutions = 0;
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const resolve = sourceMapPaths.resolveJavaScriptSourceMapReference;
+  vi.spyOn(
+    sourceMapPaths,
+    "resolveJavaScriptSourceMapReference",
+  ).mockImplementation((...args) => {
+    if (args[2] === mapPath && ++resolutions === 1) {
+      setImmediate(() => controller.abort(reason));
+      elapsed = 16;
+    }
+    return resolve(...args);
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(
+      SERVER_SIDE,
+      "cancelled source-map projection settlement",
+    );
+    expect(resolutions).toBe(1);
+    const { error, evidenceId, statistics } = partialStatistics(
+      test,
+      await test.delivered(),
+    );
+    expect(error.code).toBe("cancelled");
+    expect(statistics.parsed_javascript_files).toBe(1);
+    expect(observed.replies).toEqual([]);
+    expect(test.roots).toHaveLength(1);
+    const analyzerRelease = release.mock.calls.findIndex(
+      ([owner]) => owner.kind === "javascript-source-analysis",
+    );
+    expect(release.mock.settledResults[analyzerRelease]).toEqual({
+      type: "fulfilled",
+      value: { kind: "released" },
+    });
+    await expectRetainedAndServing(test, evidenceId);
+    await test.close();
+    await removed(test.roots);
   } finally {
     await teardown(controller, observed, call);
   }

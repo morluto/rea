@@ -37,7 +37,10 @@ import {
   JavaScriptJsonDocuments,
   type JavaScriptJsonDocumentFacts,
 } from "./JavaScriptJsonDocuments.js";
-import { assertJavaScriptAnalysisActive } from "./JavaScriptAnalysisControl.js";
+import {
+  assertJavaScriptAnalysisActive,
+  completeJavaScriptAnalysisSteps,
+} from "./JavaScriptAnalysisControl.js";
 import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactReferences.js";
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type {
@@ -122,8 +125,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       analysisStarted = true;
       if (file.kind !== "javascript" || !file.text.included) {
         assertJavaScriptAnalysisActive(signal);
-        analyzeArtifactMetadata(file, state, signal);
-        assertJavaScriptAnalysisActive(signal);
+        await analyzeArtifactMetadata(file, state, signal);
         continue;
       }
       const admittedProjection: {
@@ -416,11 +418,11 @@ const finalizeArtifactAnalysis = (
   };
 };
 
-const analyzeArtifactMetadata = (
+const analyzeArtifactMetadata = async (
   file: JavaScriptArtifactFile,
   state: MutableArtifactAnalysis,
   signal: AbortSignal | undefined,
-): void => {
+): Promise<void> => {
   addStructuredObservations(file, state);
   if (file.kind === "html" && file.text.included) {
     const html = parseHtmlScripts(file.path, file.text.value);
@@ -428,8 +430,11 @@ const analyzeArtifactMetadata = (
     if (html.inlineScripts !== null)
       state.htmlInlineScripts.push(html.inlineScripts);
   }
-  if (file.kind === "source-map")
-    state.sourceMaps.push(parseSourceMap(file, signal));
+  if (file.kind === "source-map") {
+    const sourceMap = await parseSourceMap(file, signal);
+    assertJavaScriptAnalysisActive(signal);
+    state.sourceMaps.push(sourceMap);
+  }
   state.files.push({ file, javascript: null, semantic: null });
 };
 
@@ -622,10 +627,10 @@ const parseHtmlScripts = (
   };
 };
 
-const parseSourceMap = (
+const parseSourceMap = async (
   file: JavaScriptArtifactFile,
   signal: AbortSignal | undefined,
-): JavaScriptSourceMapObservation => {
+): Promise<JavaScriptSourceMapObservation> => {
   if (!file.text.included)
     return invalidSourceMap(
       file,
@@ -634,7 +639,10 @@ const parseSourceMap = (
   const observed = inspectLocalSourceMapDeclarations(file.text.value, {
     check: () => assertJavaScriptAnalysisActive(signal),
   });
-  const sources = collectSourceMapOriginals(file, observed.declarations);
+  const sources = await completeJavaScriptAnalysisSteps(
+    collectSourceMapOriginalSteps(file.path, observed.declarations),
+    signal,
+  );
   const limitations = [
     ...observed.limitations,
     ...observed.invalid_sections.map(
@@ -664,25 +672,27 @@ const parseSourceMap = (
   };
 };
 
-const collectSourceMapOriginals = (
-  file: JavaScriptArtifactFile,
+function* collectSourceMapOriginalSteps(
+  mapPath: string,
   declarations: readonly LocalSourceMapDeclaration[],
-): JavaScriptSourceMapOriginal[] =>
-  declarations.map(
-    (
-      { sectionPath, sourceIndex, source, root, content },
+): Generator<void, JavaScriptSourceMapOriginal[]> {
+  const originals: JavaScriptSourceMapOriginal[] = [];
+  for (const [
+    declaration_index,
+    { sectionPath, sourceIndex, source, root, content },
+  ] of declarations.entries()) {
+    originals.push({
+      source_index: sourceIndex,
       declaration_index,
-    ) => {
-      return {
-        source_index: sourceIndex,
-        declaration_index,
-        reference: resolveJavaScriptSourceMapReference(source, root, file.path),
-        content,
-        content_sha256: content === null ? null : sha256Hex(content),
-        section_path: sectionPath,
-      };
-    },
-  );
+      reference: resolveJavaScriptSourceMapReference(source, root, mapPath),
+      content,
+      content_sha256: content === null ? null : sha256Hex(content),
+      section_path: sectionPath,
+    });
+    yield;
+  }
+  return originals;
+}
 
 export const htmlInlineScriptLimitation = ({
   path,
