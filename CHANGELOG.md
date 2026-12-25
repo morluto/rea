@@ -477,6 +477,8 @@
 - Point Ghidra doctor at the installation instead of a new JDK when the installation's Java bounds cannot be read. [#21765](https://github.com/morluto/rea/pull/21765). Thanks @Plastic-time.
 - Keep Linux and macOS Ghidra launches from leaving HotSpot performance files in a shared temporary directory. [#21480](https://github.com/morluto/rea/pull/21480). Thanks @Entrpi.
 
+- Report the field, offset and minimum byte counts for incomplete NIBArchive tables and values. [#24189](https://github.com/morluto/rea/pull/24189). Thanks @xu91102.
+
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
 - Report a UnityFS file cut just before its signature terminator as truncated with the required byte count. [#21553](https://github.com/morluto/rea/pull/21553). Thanks @XiaoBinGan.
