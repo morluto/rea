@@ -1,6 +1,11 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
-import { decodeLimit, parseFailureFromCause } from "./parseFailure.js";
+import {
+  reserve,
+  mediaLimit,
+  stoppedBy,
+  type SwfMediaBudgets,
+} from "./swfMedia.js";
 import type { SwfShapeMetadata } from "./formatMetadata/swfMetadata.js";
 import { appendToMapList } from "./appendToMapList.js";
 
@@ -16,51 +21,6 @@ class ShapeStop extends Error {
     super(reason);
   }
 }
-
-interface ShapeBudgets {
-  readonly work: Budget;
-  readonly output: Budget;
-  readonly movieBytes: number;
-  readonly expandedBytes: number;
-  readonly inflatedBytes: number;
-}
-
-const tagLimit = "artifact_limits.swf.tag_count";
-const mediaLimit = "swf-generated-media-bytes";
-
-const stoppedBy = (
-  cause: unknown,
-  { movieBytes, expandedBytes, inflatedBytes }: ShapeBudgets,
-): NonNullable<SwfShapeMetadata["conversion_limits"]> => {
-  const failure = parseFailureFromCause(cause)?.failure;
-  if (failure?.kind !== "limit") throw cause;
-  const { name, maximum, lowerBound } = failure.limit;
-  if (lowerBound === undefined) throw cause;
-  if (name === tagLimit)
-    return [
-      {
-        parameter: tagLimit,
-        effective: maximum,
-        required_at_least: lowerBound,
-      },
-    ];
-  if (name !== mediaLimit) throw cause;
-  const limits: NonNullable<SwfShapeMetadata["conversion_limits"]> = [];
-  if (lowerBound > movieBytes)
-    limits.push({
-      parameter: "artifact_limits.swf.movie_bytes",
-      effective: movieBytes,
-      required_at_least: lowerBound,
-    });
-  const expanded = inflatedBytes + lowerBound;
-  if (expanded > expandedBytes)
-    limits.push({
-      parameter: "artifact_limits.expanded_bytes",
-      effective: expandedBytes,
-      required_at_least: expanded,
-    });
-  return limits;
-};
 
 class ShapeReader {
   #bit = 16;
@@ -157,15 +117,6 @@ interface Paint {
   readonly define?: (add: Append) => void;
   readonly edges: Edge[];
 }
-
-const reserve = (budget: Budget, size = 1, name = tagLimit) => {
-  if (!budget.tryCharge(size))
-    throw decodeLimit("swf", "Shape conversion exceeds its allowance.", {
-      name,
-      maximum: budget.maximum,
-      lowerBound: budget.used + size,
-    });
-};
 
 type Append = (chunk: string) => void;
 
@@ -378,7 +329,10 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   return Buffer.from(chunks.join(""));
 };
 
-export const exportSwfShape = (tag: SwfShapeRecord, budgets: ShapeBudgets) => {
+export const exportSwfShape = (
+  tag: SwfShapeRecord,
+  budgets: SwfMediaBudgets,
+) => {
   const { work, output } = budgets;
   const { code, tagOffset, payloadOffset, bytes } = tag;
   const source = new BinaryReader(bytes, true, "swf");

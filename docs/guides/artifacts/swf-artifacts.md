@@ -970,6 +970,12 @@ their original sound data in `audio/42.bin`. The same fallback applies
 when generating a WAV would exceed the movie's shared media allowance.
 That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
 remaining after decompressing the movie.
+When the WAV would exceed that allowance, `conversion_limits` on the
+original sound lists each blocking parameter, its effective value and
+the minimum needed for this sound, including earlier conversions and WAV
+padding. Raise the listed values within the supported range and inspect
+again. Unsupported formats and mismatched sample counts keep their raw
+data without a limit warning.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
