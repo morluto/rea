@@ -13,6 +13,7 @@ import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
+import { sortByStringKey } from "../../../src/domain/canonicalOrdering.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
@@ -321,6 +322,58 @@ it("stops a direct link inspection on SDK cancellation and serves the same page 
     expect(readLastLinks).toHaveBeenCalledOnce();
   } finally {
     delivery.mockRestore();
+    roster.mockRestore();
+  }
+});
+
+it("keeps an exact direct page stable across checkpoints without listing the session", async () => {
+  const targets = sortByStringKey(retainedChain(), "evidence_id");
+  const late = targets.at(-1)!;
+  const root = record(
+    "many-links",
+    targets.map((target) => target.evidence_id),
+  );
+  const { session, links } = await connect({ records: [root, unrelated] });
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const args = { ...exactly(root), link_status: "retained", limit: 1 };
+  const pending = createDeferred<ReturnType<typeof session.recordEvidence>>();
+  const has = session.hasEvidence.bind(session);
+  const membership = vi
+    .spyOn(session, "hasEvidence")
+    .mockImplementationOnce((id) => {
+      setImmediate(() =>
+        setImmediate(() => pending.resolve(session.recordEvidence(late))),
+      );
+      return has(id);
+    });
+  try {
+    const page = links(args);
+    await expect(
+      Promise.race([
+        page.then(() => "inspection"),
+        pending.promise.then(() => "recorded"),
+      ]),
+    ).resolves.toBe("recorded");
+    expect(await pending.promise).toMatchObject({ ok: true });
+    expect(await page).toMatchObject({
+      total_retained_records: 2,
+      examined_records: 1,
+      links: { total: targets.length, retained: 0, missing: targets.length },
+      rows: [],
+    });
+    expect(await links(args)).toMatchObject({
+      total_retained_records: 3,
+      examined_records: 1,
+      links: {
+        total: targets.length,
+        retained: 1,
+        missing: targets.length - 1,
+      },
+      rows: [{ linked_evidence_id: late.evidence_id, status: "retained" }],
+    });
+    expect(roster).not.toHaveBeenCalled();
+  } finally {
+    membership.mockRestore();
     roster.mockRestore();
   }
 });
