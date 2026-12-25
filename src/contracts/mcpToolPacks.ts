@@ -32,11 +32,11 @@ export const toolPackFamilies = (id: McpToolPackId): string => {
   return pack.families.join(",");
 };
 
-export const toolPackForFamily = (
-  family: ToolFamilyId,
+export const toolPackForFamilies = (
+  missing: readonly ToolFamilyId[],
   selected: ReadonlySet<string>,
 ): McpToolPackId => {
-  const required = [family, ...selected];
+  const required = [...missing, ...selected];
   const [match, other] = MCP_TOOL_PACKS.filter(
     ({ id, families }) =>
       id !== "all" &&
