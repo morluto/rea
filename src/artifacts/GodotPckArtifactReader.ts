@@ -77,12 +77,8 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const header = await readGodotPckHeader(
-      handle,
-      initial.size,
-      signal,
-      this.#location,
-    );
+    const { metadata: header, limitations: headerLimitations } =
+      await readGodotPckHeader(handle, initial.size, signal, this.#location);
     this.#header = header;
     if (header.directory_status !== "available")
       return {
@@ -93,6 +89,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
             header.directory_status === "encrypted"
               ? "Godot PCK directory is encrypted; member identities and contents remain unknown."
               : "Godot PCK sparse-bundle member bytes are external and were not traversed.",
+            ...headerLimitations,
           ],
         },
       };
@@ -145,24 +142,8 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       this.expandedBytes ??
         artifactExpansionBudgetBytes(header.pack_end - header.pack_start),
     );
-    const reservedStart =
-      godotPckHeaderEnd(header.pack_start, header.format_version) -
-      GODOT_PCK_RESERVED_BYTES;
-    const reserved = await readArtifactFileBytes(
-      "godot-pck",
-      handle,
-      reservedStart,
-      GODOT_PCK_RESERVED_BYTES,
-      header.pack_end,
-      signal,
-    );
-    const firstReserved = reserved.findIndex((byte) => byte !== 0);
     const coverageLimitations = [
-      ...(firstReserved === -1
-        ? []
-        : [
-            `${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(reservedStart + firstReserved)}, were not interpreted or exposed as entries.`,
-          ]),
+      ...headerLimitations,
       ...(removalRecords === 0
         ? []
         : [
@@ -292,7 +273,10 @@ const readGodotPckHeader = async (
   size: number,
   signal?: AbortSignal,
   admittedLocation?: GodotPckLocation,
-): Promise<GodotPckMetadata> => {
+): Promise<{
+  metadata: GodotPckMetadata;
+  limitations: string[];
+}> => {
   const location =
     admittedLocation ??
     (await locateGodotPck(
@@ -397,7 +381,7 @@ const readGodotPckHeader = async (
     count * (version === 1 ? 36 : 40) > end - directory - 4
   )
     throw formatFailure("declared member count cannot fit in the directory");
-  return {
+  const metadata: GodotPckMetadata = {
     kind: "godot-pck",
     format_version: version,
     engine_major: header.engineMajor,
@@ -412,6 +396,17 @@ const readGodotPckHeader = async (
     declared_file_count: count,
     directory_status: status,
   };
+  const headerEnd = godotPckHeaderEnd(0, version);
+  const reservedStart = headerEnd - GODOT_PCK_RESERVED_BYTES;
+  const reserved = prefix.subarray(reservedStart, headerEnd);
+  const first = reserved.findIndex((byte) => byte !== 0);
+  const limitations =
+    first === -1
+      ? []
+      : [
+          `${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(start + reservedStart + first)}, were not interpreted or exposed as entries.`,
+        ];
+  return { metadata, limitations };
 };
 
 const pckMemberPath = (raw: Buffer): { sourcePath: string; path: string } => {

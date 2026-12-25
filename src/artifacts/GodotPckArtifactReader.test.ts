@@ -599,10 +599,29 @@ describe("GodotPckArtifactReader", () => {
             format_version: 4,
           });
           expect(coverage).toEqual([
-            expect.objectContaining({ status: "unknown" }),
+            { status: "unknown", limitations: [expect.any(String)] },
           ]);
         },
       );
+      const flagged = buildGodotPck(4, members, { packFlags: flags });
+      flagged[40] = 1;
+      flagged[103] = 2;
+      const { entries, coverage } = await withReader(
+        flagged,
+        collectEntriesWithCoverage,
+      );
+      expect(entries).toEqual([]);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringContaining(status),
+            expect.stringContaining(
+              "2 nonzero byte(s) in the reserved Godot PCK header words, the first at offset 40",
+            ),
+          ],
+        },
+      ]);
     },
   );
 
