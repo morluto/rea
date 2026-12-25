@@ -408,6 +408,7 @@ it("charges every resource record that shares one payload against expanded_bytes
   try {
     await expect(collectEntries(refused)).rejects.toMatchObject({
       reason: "limit",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 64,
