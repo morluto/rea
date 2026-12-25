@@ -324,6 +324,20 @@ const readLegacyHeader = (bytes: Buffer, fileSize: number): ParsedHeader => {
     : { kind: "rejected" };
 };
 
+const trailingImageLimitations = ({
+  ranges,
+  readableEnd,
+}: MbnHeaderFacts): readonly string[] => {
+  const { offset, length } = ranges.certificateChain;
+  const imageEnd = offset + length;
+  const trailing = readableEnd - imageEnd;
+  return trailing > 0
+    ? [
+        `${String(trailing)} byte(s) after the declared MBN image at offset ${String(imageEnd)} were not exposed as entries.`,
+      ]
+    : [];
+};
+
 const inspectLegacy = (
   bytes: Buffer,
   fileSize: number,
@@ -341,20 +355,10 @@ const inspectLegacy = (
     };
   if (parsed.kind !== "header")
     return unrecognized("bytes are not a Qualcomm MBN header");
-  const declaredEnd =
-    parsed.ranges.certificateChain.offset +
-    parsed.ranges.certificateChain.length;
-  const trailingBytes = fileSize - declaredEnd;
   return {
     ...parsed,
     kind: "legacy",
-    limitations:
-      trailingBytes > 0
-        ? [
-            ...parsed.limitations,
-            `${String(trailingBytes)} byte(s) after the declared MBN image at offset ${String(declaredEnd)} were not exposed as entries.`,
-          ]
-        : parsed.limitations,
+    limitations: [...parsed.limitations, ...trailingImageLimitations(parsed)],
   };
 };
 
@@ -846,9 +850,6 @@ export const inspectQualcommMbnElf = (input: {
       ),
     );
   const facet = facetFromHeader(parsed, rows);
-  const imageEnd =
-    input.hashOffset + parsed.header.headerBytes + parsed.header.imageSize;
-  const slack = segmentSize === null ? 0 : end - imageEnd;
   return elfInspection(
     preface,
     located,
@@ -856,11 +857,7 @@ export const inspectQualcommMbnElf = (input: {
     elfFindings(
       [
         ...facet.limitations,
-        ...(slack > 0
-          ? [
-              `${String(slack)} byte(s) after the declared MBN image at offset ${String(imageEnd)} were not exposed as entries.`,
-            ]
-          : []),
+        ...trailingImageLimitations(parsed),
         ...layout,
         ...extras.limitations,
       ],

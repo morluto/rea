@@ -453,6 +453,15 @@ it("reports v6 metadata that crosses the ELF hash segment boundary", () => {
       "12 byte(s) after the examined MBN ELF segment and header-table ranges at offset 196 were not exposed as entries.",
     ],
   });
+  const extended = patched(image, (copy) =>
+    copy.writeUInt32LE(data.length + 12, PHOFF + 16),
+  );
+  expect(inspectQualcommMbnImage(extended)).toMatchObject({
+    kind: "elf",
+    limitations: [
+      "12 byte(s) after the declared MBN image at offset 196 were not exposed as entries.",
+    ],
+  });
   const bytes = patched(image, (copy) => copy.writeUInt32LE(56, PHOFF + 16));
   const inspection = inspectQualcommMbnImage(bytes);
   expect(inspection).toMatchObject({
