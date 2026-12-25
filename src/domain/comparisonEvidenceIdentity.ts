@@ -21,12 +21,12 @@ export const ARTIFACT_COMPARISON_PROVIDER = {
 export const FUNCTION_COMPARISON_PROVIDER = {
   id: "rea-function-comparison",
   name: "REA function comparison",
-  version: "1",
+  version: "2",
 } as const;
 
 export const FUNCTION_COMPARISON_PROFILE = createAnalysisProfile(
   FUNCTION_COMPARISON_PROVIDER,
-  { workflow_revision: 3 },
+  { workflow_revision: 4 },
 );
 
 const COMPARISON_EVIDENCE_IDENTITIES = {

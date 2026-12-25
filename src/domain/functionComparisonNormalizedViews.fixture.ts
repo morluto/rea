@@ -1653,5 +1653,14 @@ export const USE_GADGET_RIGHT = {
 export const wallaceDossier = (captured: object) => ({
   native_api: null,
   native_value_flow: null,
+  decompiler_completeness: {
+    status: "no-warnings-reported",
+    provenance: "fixture-warning-observations",
+    warning_count: 0,
+    warnings: [],
+    diagnostic: null,
+    dropped_blocks: [],
+    disassembly_available: true,
+  },
   ...captured,
 });

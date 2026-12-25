@@ -21,6 +21,7 @@ import {
 import { createResidualUnknown } from "./residualUnknown.js";
 
 import { compareFunctions } from "./functionComparison.js";
+import { FUNCTION_COMPARISON_PROVIDER } from "./comparisonEvidenceIdentity.js";
 import {
   functionDossierFixture,
   functionSnapshotFixture,
@@ -77,11 +78,6 @@ const plural = {
   left_evidence_ids: [left.evidence_id],
   right_evidence_ids: [right.evidence_id],
 };
-const provider = {
-  id: "rea-function-comparison",
-  name: "REA function comparison",
-  version: "1",
-};
 const baselineResult = compareFunctions(
   functionSnapshotFixture(left),
   functionSnapshotFixture(right),
@@ -104,7 +100,7 @@ const comparison = (
   }));
   return createEvidence(
     identity.target ?? unknownTarget("derived-from-linked-evidence"),
-    identity.provider ?? provider,
+    identity.provider ?? FUNCTION_COMPARISON_PROVIDER,
     {
       predicateType: "rea.function-comparison",
       operation: "compare_functions",
@@ -787,15 +783,22 @@ describe("function reconstruction evidence integrity", () => {
   });
 
   it.each([
-    { ...provider, id: "other-comparison" },
-    { ...provider, name: "Other comparison" },
-    { ...provider, version: "2" },
+    { ...FUNCTION_COMPARISON_PROVIDER, id: "other-comparison" },
+    { ...FUNCTION_COMPARISON_PROVIDER, name: "Other comparison" },
+    { ...FUNCTION_COMPARISON_PROVIDER, version: "unsupported" },
   ])("rejects comparison provider %j", (identity) => {
     expect(
       admittedVerification(
         comparison(singular, {}, [left, right], { provider: identity }),
       ),
     ).toThrow(EvidenceIntegrityError);
+  });
+
+  it("rejects version-1 function comparison Evidence", () => {
+    const evidence = comparison(singular, {}, [left, right], {
+      provider: { ...FUNCTION_COMPARISON_PROVIDER, version: "1" },
+    });
+    expect(admittedVerification(evidence)).toThrow(EvidenceIntegrityError);
   });
 
   it("rejects an artifact-bound comparison", () => {
@@ -811,15 +814,19 @@ describe("function reconstruction evidence integrity", () => {
 
   it("retains active source unknowns as a gating result", () => {
     const evidence = comparison(singular);
-    const mutation = createEvidence(unknownTarget("not-observed"), provider, {
-      predicateType: "rea.residual-unknown-mutation",
-      operation: "record_unknown",
-      parameters: {},
-      result: { action: "record" },
-      confidence: "derived",
-      authority: "analyst-inference",
-      evidenceLinks: [left.evidence_id],
-    });
+    const mutation = createEvidence(
+      unknownTarget("not-observed"),
+      FUNCTION_COMPARISON_PROVIDER,
+      {
+        predicateType: "rea.residual-unknown-mutation",
+        operation: "record_unknown",
+        parameters: {},
+        result: { action: "record" },
+        confidence: "derived",
+        authority: "analyst-inference",
+        evidenceLinks: [left.evidence_id],
+      },
+    );
     const unknown = createResidualUnknown(
       {
         question: "Does the source analysis cover this function?",

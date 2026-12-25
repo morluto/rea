@@ -21,6 +21,7 @@ import { observed } from "../../fixtures/analysisExecution.js";
 import { reconstructionVerificationResultSchema } from "../../../src/domain/reconstructionVerificationSchemas.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
 import { functionCfgDossier } from "../../fixtures/functionCfgDossier.js";
+import { FUNCTION_COMPARISON_PROVIDER } from "../../../src/domain/comparisonEvidenceIdentity.js";
 
 it.each([
   { entryOffset: 0n, status: "unchanged" },
@@ -547,11 +548,6 @@ it.each([
       functionSnapshotFixture(right),
     );
     expect(result.status).toBe(status);
-    const provider = {
-      id: "rea-function-comparison",
-      name: "REA function comparison",
-      version: "1",
-    };
     const observation = {
       operation: "compare_functions",
       predicateType: "rea.function-comparison",
@@ -565,7 +561,7 @@ it.each([
     };
     const consistent = createEvidence(
       unknownTarget("derived-from-linked-evidence"),
-      provider,
+      FUNCTION_COMPARISON_PROVIDER,
       {
         ...observation,
         result: result,
@@ -576,7 +572,7 @@ it.each([
         ? null
         : createEvidence(
             unknownTarget("derived-from-linked-evidence"),
-            provider,
+            FUNCTION_COMPARISON_PROVIDER,
             {
               ...observation,
               result: { ...result, status: "unchanged" },
