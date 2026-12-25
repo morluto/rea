@@ -233,8 +233,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
       },
-      this.scopedTool(name, config.inputSchema, (input) =>
-        catalog.discover(input),
+      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
+        catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
@@ -600,8 +600,11 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       return { kind: "unloaded" };
     if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
-    return family !== undefined && !this.advertisesFamily(family)
-      ? { kind: "excluded", family }
+    const selected = this.advertisedToolFamilies;
+    return family !== undefined &&
+      selected !== undefined &&
+      !this.advertisesFamily(family)
+      ? { kind: "excluded", family, selected }
       : undefined;
   }
 

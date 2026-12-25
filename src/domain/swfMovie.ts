@@ -18,6 +18,7 @@ import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { exportSwfOpacity } from "./swfOpacity.js";
 import { readSwfImage, type SwfImage } from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
 import {
@@ -717,7 +718,9 @@ const readMovie = (
     soundStreams: tags.value.soundStreams.map((stream) =>
       stream.finish(mediaBudgets),
     ),
-    images: tags.value.images,
+    images: tags.value.images.map((image) =>
+      exportSwfOpacity(image, mediaBudgets),
+    ),
     shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });

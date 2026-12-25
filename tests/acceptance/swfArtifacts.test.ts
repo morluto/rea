@@ -567,7 +567,22 @@ cliTest(
     const alpha = inventory.occurrences.find(
       (entry) => entry.logical_path === "images/1.alpha.zlib",
     );
-    if (!photo || !alpha) throw new Error("Expected both parts of the image");
+    const mask = inventory.occurrences.find(
+      (entry) => entry.logical_path === "images/1.alpha.png",
+    );
+    if (!photo || !alpha || !mask)
+      throw new Error("Expected the image, opacity data and mask");
+    expect(mask).toMatchObject({
+      format_metadata: {
+        kind: "swf-image-alpha",
+        width: 3,
+        height: 2,
+        encoding: "png",
+        conversion: "png",
+        character_id: 37,
+      },
+      source_location: null,
+    });
     expect(photo).toMatchObject({
       logical_path: "images/1.jpeg",
       format_metadata: { tag_code: 90, deblock_raw: 128 },
@@ -595,12 +610,14 @@ cliTest(
     const output = join(root, "opacity");
     const result = await call("extract_artifact", {
       output_root: output,
-      occurrence_ids: [alpha.occurrence_id],
+      occurrence_ids: [alpha.occurrence_id, mask.occurrence_id],
     });
     expect(result.isError, JSON.stringify(result)).not.toBe(true);
     expect(
       (await readFile(join(output, alpha.logical_path))).equals(opacity),
     ).toBe(true);
+    const png = await readFile(join(output, mask.logical_path));
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     await expect(
       readFile(join(output, photo.logical_path)),
     ).rejects.toMatchObject({ code: "ENOENT" });
@@ -886,6 +903,16 @@ cliTest(
         ]),
       ),
       tag(1),
+      tag(45, Buffer.of(0xe, 0x3a, 1, 0)),
+      tag(19, Buffer.of(0, 0x80)),
+      tag(1),
+      tag(19, Buffer.of(0xff, 0x7f)),
+      tag(1),
+      tag(45, Buffer.of(0xe, 0x1e, 8, 0)),
+      tag(19, Buffer.of(0x80, 0, 0x40)),
+      tag(1),
+      tag(19, Buffer.of(0xc0, 0, 0, 0x78)),
+      tag(1),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -935,7 +962,36 @@ cliTest(
           block_count: 1,
         },
       });
-      if (!first || !second || !track) throw new Error("Missing stream blocks");
+      const pcm = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/streams/3.wav",
+      );
+      expect(pcm).toMatchObject({
+        source_location: null,
+        format_metadata: {
+          kind: "swf-sound-stream",
+          sample_count: 2,
+          wave_rate_hz: 22050,
+          block_count: 2,
+          latency_seek: null,
+          first_frame: 2,
+          last_frame: 3,
+        },
+      });
+      const adpcm = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/streams/4.wav",
+      );
+      expect(adpcm).toMatchObject({
+        source_location: null,
+        format_metadata: {
+          kind: "swf-sound-stream",
+          sound_format: 1,
+          sample_count: 3,
+          block_count: 2,
+          wave_rate_hz: 44100,
+        },
+      });
+      if (!first || !second || !track || !pcm || !adpcm)
+        throw new Error("Missing stream blocks");
       expect((await call("open_binary", { path })).isError).not.toBe(true);
       expect(
         readInventory((await call("inspect_artifact", {})).structuredContent),
@@ -947,6 +1003,8 @@ cliTest(
           first.occurrence_id,
           second.occurrence_id,
           track.occurrence_id,
+          pcm.occurrence_id,
+          adpcm.occurrence_id,
         ],
       });
       expect(result.isError, JSON.stringify(result)).not.toBe(true);
@@ -956,6 +1014,11 @@ cliTest(
       expect(
         (await readFile(join(output, track.logical_path))).equals(frames),
       ).toBe(true);
+      const compressed = await readFile(join(output, adpcm.logical_path));
+      expect([...compressed.subarray(44)]).toEqual([1, 0, 0, 0, 11, 0]);
+      const wave = await readFile(join(output, pcm.logical_path));
+      expect(wave.toString("ascii", 0, 4)).toBe("RIFF");
+      expect([...wave.subarray(44)]).toEqual([0, 128, 255, 127]);
       if (signature === "FWS") {
         const limits = { expanded_bytes: frames.length - 1 };
         const command = await cli.run({
