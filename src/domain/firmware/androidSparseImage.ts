@@ -68,6 +68,7 @@ export interface AndroidSparseHeader {
 }
 
 interface AndroidSparseChunkRange {
+  readonly reserved1: number;
   readonly index: number;
   readonly fileOffset: number;
   readonly totalSize: number;
@@ -116,6 +117,7 @@ export interface AndroidSparseImage {
   readonly undecodedFileHeaderHex: string;
   readonly chunkHeaderExtraBytes: number;
   readonly trailingBytes: number;
+  readonly firstReservedDataOffset: number | null;
   readonly runs: readonly AndroidSparseRun[];
   readonly limitations: readonly string[];
 }
@@ -414,6 +416,7 @@ export const parseAndroidSparseChunk = (
       "total_sz",
     );
   const base = {
+    reserved1: reader.u16(2),
     index,
     fileOffset,
     totalSize,
@@ -477,6 +480,7 @@ export const parseAndroidSparseImage = (
 export class AndroidSparseImageAccumulator {
   readonly #header: AndroidSparseHeader;
   readonly #undecodedFileHeader: Uint8Array;
+  #firstReservedDataOffset: number | null = null;
   #walked = 0;
   #blocks = 0n;
   #end: number;
@@ -499,6 +503,9 @@ export class AndroidSparseImageAccumulator {
 
   add(chunk: AndroidSparseChunk): void {
     this.#walked += 1;
+    if (chunk.reserved1 !== 0)
+      this.#firstReservedDataOffset ??=
+        chunk.fileOffset + ((chunk.reserved1 & 0xff) === 0 ? 3 : 2);
     this.#blocks += BigInt(chunk.outputBytes) / BigInt(this.#header.blockSize);
     this.#end += chunk.totalSize;
     if (chunk.kind === "crc32") {
@@ -580,6 +587,10 @@ export class AndroidSparseImageAccumulator {
       limitations.push(
         `CRC32 chunks after the first ${String(ANDROID_SPARSE_LISTED_CHUNKS)} were counted and not listed.`,
       );
+    if (this.#firstReservedDataOffset !== null)
+      limitations.push(
+        `Nonzero reserved1 data in Android sparse chunk headers starts at file offset ${String(this.#firstReservedDataOffset)} and was not decoded.`,
+      );
     if (trailingBytes > 0)
       limitations.push(
         `${String(trailingBytes)} bytes after the declared chunks were not decoded.`,
@@ -595,6 +606,7 @@ export class AndroidSparseImageAccumulator {
       undecodedFileHeaderHex: hexBytes(undecodedFileHeader),
       chunkHeaderExtraBytes:
         header.chunkHeaderSize - ANDROID_SPARSE_CHUNK_HEADER_BYTES,
+      firstReservedDataOffset: this.#firstReservedDataOffset,
       trailingBytes,
       runs: this.#runs,
       limitations,

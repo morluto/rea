@@ -16,7 +16,10 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { stepConditionValue } from "../../support/workflowSteps.js";
+import {
+  packageScriptNames,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 
 const policyExpression = (expression: string) =>
   expression
@@ -1193,7 +1196,7 @@ it("passes the npm cache owner's selected path to package installation", async (
   );
   expect(steps[cacheIndex]?.id).toBe("npm-cache");
   const consumerIndex = steps.findIndex(
-    (step) => step.run === "npm run verify:package",
+    (step) => step.run === "node --run verify:package",
   );
   expect(consumerIndex).toBeGreaterThan(cacheIndex);
   expect(
@@ -1209,32 +1212,23 @@ it("requires an explicit cache policy wherever a workflow runs Turbo", async () 
       JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
     ).scripts;
   const turboScripts = new Set<string>();
+  const runsTurboCommand = (command: string): boolean => {
+    if (/\bturbo\b/u.test(command)) return true;
+    for (const name of packageScriptNames(command))
+      if (turboScripts.has(name)) return true;
+    return false;
+  };
   let discovered = true;
   while (discovered) {
     discovered = false;
     for (const [scriptName, scriptCommand] of Object.entries(packageScripts)) {
-      if (turboScripts.has(scriptName)) continue;
-      if (/\bturbo\b|run-turbo\.mjs/u.test(scriptCommand)) {
-        turboScripts.add(scriptName);
-        discovered = true;
+      if (turboScripts.has(scriptName) || !runsTurboCommand(scriptCommand))
         continue;
-      }
-      for (const match of scriptCommand.matchAll(/\bnpm run ([\w:-]+)/gu))
-        if (match[1] !== undefined && turboScripts.has(match[1])) {
-          turboScripts.add(scriptName);
-          discovered = true;
-          break;
-        }
+      turboScripts.add(scriptName);
+      discovered = true;
     }
   }
-  const runsTurboCommand = (command: string): boolean => {
-    if (/\bturbo\b/u.test(command)) return true;
-    for (const match of command.matchAll(
-      /\bnpm run (?:--silent\s+)?(?!--)([\w:-]+)/gu,
-    ))
-      if (match[1] !== undefined && turboScripts.has(match[1])) return true;
-    return false;
-  };
+  expect(runsTurboCommand("node --run verify:package")).toBe(true);
   const checkedPolicies = new Set<string>();
   const explicitGrant = z.object({
     workflow_call: z.object({

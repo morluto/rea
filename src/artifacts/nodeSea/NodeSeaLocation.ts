@@ -278,10 +278,19 @@ export const scanNodeSeaFuse = async (
     position += length;
     if (position === fileSize) {
       const hit = trailingFusePrefixOffset(window);
-      if (hit !== undefined)
-        throw truncatedFailure(
-          `Node SEA fuse sentinel at file offset ${String(position - windowLength + hit)} is truncated.`,
+      if (hit !== undefined) {
+        const offset = position - windowLength + hit;
+        throw truncatedArtifact(
+          "node-sea",
+          `Node SEA fuse sentinel at file offset ${String(offset)} is truncated.`,
+          {
+            offset,
+            field: "fuse",
+            availableBytes: windowLength - hit,
+            requiredBytes: FUSE_LENGTH,
+          },
         );
+      }
       break;
     }
     if (matches.size > 1) {
