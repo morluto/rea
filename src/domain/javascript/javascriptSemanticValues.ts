@@ -1380,7 +1380,6 @@ const provenanceForExpression = (
     const origins = uniqueSemanticOrigins(
       candidates.flatMap((candidate) => candidate.origins),
     );
-    // An unestablished `require` loader still yields only that module.
     const allModuleOrigins = candidates.every(
       ({ status, reason }) =>
         status === "module" || reason === UNKNOWN_REQUIRE_LOADER_REASON,

@@ -5,7 +5,6 @@ import type { JavaScriptSemanticGraph } from "../javascript/javascriptSemanticGr
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { vsixKeybindingSchema, type VsixPackage } from "./vsixPackage.js";
 
-/** Inline or exact retained Evidence for both sides of the correlation. */
 export const correlateVsixRegistrationsInputSchema = z.strictObject({
   vsix_package: evidenceInputSchema.describe(
     "Complete inspect_vsix_package Evidence",
@@ -79,9 +78,7 @@ interface CorrelationInput {
     VsixPackage["contributes"],
     "commands" | "commands_omitted" | "menus" | "keybindings"
   >;
-  /** Entry point member paths declared by the package. */
   readonly entryPoints: readonly string[];
-  /** Whether the package manifest declaring contributions was read. */
   readonly manifestRead: boolean;
   readonly semanticGraph: JavaScriptSemanticGraph;
 }
@@ -94,22 +91,16 @@ const calleeSchema = z.object({
   replacement: z.literal("possible").optional(),
   identity: z.literal("possible").optional(),
 });
-/** A member path that may name a command registration function. */
 const mayRegisterSchema = z.tuple([
   z.literal("commands").nullable(),
   z.enum(REGISTRATIONS).nullable(),
 ]);
-/** `call`, `apply` and `bind` reach the function without calling it by name. */
 const withoutInvoker = (path: readonly (string | null)[]) =>
   ["call", "apply", "bind"].includes(path.at(-1) ?? "")
     ? path.slice(0, -1)
     : null;
 const mayRegister = (path: readonly (string | null)[] | null): boolean =>
   mayRegisterSchema.safeParse(path).success;
-/**
- * A call that may be a registration without establishing which: a computed
- * key, or another member the called binding may hold.
- */
 const uncertainCalleeSchema = z
   .object({
     specifier: z.literal("vscode"),
@@ -126,13 +117,11 @@ const argumentsSchema = z.array(
   z.object({ index: z.number(), value: z.unknown() }),
 );
 
-/** Registration calls by literal identifier; other identifiers stay unresolved. */
 const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   const byCommand = new Map<string, Registration[]>();
   const unresolved: Registration[] = [];
   let uncertain = false;
   for (const node of graph.nodes) {
-    // `new` constructs a value; it is not a registration call.
     if (node.kind !== "call-site" || node.label === "construct") continue;
     uncertain ||=
       node.properties.unattributed_registration === true ||
@@ -179,10 +168,6 @@ const groupBy = <Row extends { readonly command: string | null }, Item>(
   return groups;
 };
 
-/**
- * Files whose calls were not analyzed: skipped or unparsed sources, and call
- * analysis dropped under a resource limit.
- */
 const unanalyzedFiles = (graph: JavaScriptSemanticGraph) => {
   const paths = new Set<string>();
   let any = false;
@@ -207,15 +192,10 @@ const unanalyzedFiles = (graph: JavaScriptSemanticGraph) => {
   return { paths, any };
 };
 
-/**
- * Which declared entries had their calls analyzed, and whether an absent
- * registration can be claimed at all.
- */
 const callCoverage = (
   graph: JavaScriptSemanticGraph,
   entryPoints: readonly string[],
 ) => {
-  // Graphs recorded without callee facts hide every registration.
   const recorded = graph.callee_fact_modules?.includes("vscode") === true;
   const unanalyzed = unanalyzedFiles(graph);
   const modules = new Set(graph.nodes.map((node) => node.identity.module_path));
@@ -236,10 +216,6 @@ const callCoverage = (
   return { entries, complete };
 };
 
-/**
- * Join declared command identifiers with literal VS Code registrations. A
- * missing registration is not proof that the command has no handler.
- */
 export const correlateVsixRegistrations = ({
   contributes,
   entryPoints,
@@ -255,7 +231,6 @@ export const correlateVsixRegistrations = ({
     Object.values(shortcut).every((key) => key === null) ? null : shortcut,
   );
   const { entries, complete } = callCoverage(semanticGraph, entryPoints);
-  // An unread manifest or a capped older list cannot show an ID is undeclared.
   const allDeclared =
     manifestRead &&
     contributes.commands_omitted === 0 &&
@@ -264,7 +239,6 @@ export const correlateVsixRegistrations = ({
     .sort(compareUnicodeCodePoints)
     .map((command) => {
       const registrations = byCommand.get(command) ?? [];
-      // A call that may not reach the VS Code function proves no registration.
       const firm = registrations.some(
         ({ replacement, identity }) =>
           replacement === null && identity === null,
@@ -275,8 +249,7 @@ export const correlateVsixRegistrations = ({
           : ("undetermined" as const)
         : firm
           ? ("registered" as const)
-          : // A run-time identifier or callee could be this command.
-            complete &&
+          : complete &&
               registrations.length === 0 &&
               unresolved.length === 0 &&
               !uncertain
@@ -298,7 +271,6 @@ export const correlateVsixRegistrations = ({
   };
   for (const { status } of commands) tally[status] += 1;
   const known = new Set(commands.map(({ command }) => command));
-  // Grouped by menu so a long contributed menu name is retained once.
   const menus =
     contributes.menus?.map(({ menu, commands: ids }) => ({
       menu,

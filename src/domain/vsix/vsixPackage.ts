@@ -281,15 +281,10 @@ const contributeCommandSchema = z.strictObject({
   title: nullableText,
 });
 
-/**
- * The commands one menu's items invoke, in order; null for an item naming
- * none. The publisher-controlled menu name is retained once.
- */
 const menuSchema = z.strictObject({
   menu: z.string().min(1),
   commands: z.array(nullableText),
 });
-/** Platform fields appear only when the manifest overrides `key` there. */
 export const vsixKeybindingSchema = z.strictObject({
   command: nullableText,
   key: nullableText,
@@ -385,7 +380,6 @@ export const vsixPackageSchema = z.strictObject({
     commands: z.array(contributeCommandSchema),
     commands_total: uint,
     commands_omitted: uint,
-    /** Null when package.json was not read, or in older Evidence. */
     menus: z.array(menuSchema).nullable().default(null),
     keybindings: z.array(vsixKeybindingSchema).nullable().default(null),
   }),

@@ -613,13 +613,11 @@ interface ParsedPackageJson {
 const isRow = (row: unknown): row is Record<string, unknown> =>
   row !== null && typeof row === "object" && !Array.isArray(row);
 
-/** VS Code accepts one contribution object or an array of them. */
 const rowList = (value: unknown): readonly unknown[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
 
 const rowsOf = (value: unknown) => rowList(value).filter(isRow);
 
-/** A row that is not an object, or holds a non-text field, cannot be read. */
 const unreadableRows = (value: unknown, fields: readonly string[]): boolean =>
   !rowList(value).every(
     (row) =>
@@ -642,7 +640,6 @@ const menuGroups = (menus: unknown) =>
         : [
             {
               menu,
-              // `alt` is the command run when the item is used with Alt.
               commands: rowsOf(items).flatMap((row) => [
                 exactText(row.command),
                 ...(row.alt === undefined ? [] : [exactText(row.alt)]),
@@ -652,7 +649,6 @@ const menuGroups = (menus: unknown) =>
     ),
   );
 
-/** Menus are one object keyed by menu name, each holding its rows. */
 const unreadableMenus = (menus: unknown): boolean =>
   menus !== undefined &&
   (!isRow(menus) ||
@@ -773,7 +769,6 @@ const parsePackageJsonDocument = (
       keys,
       commands,
       commands_total: commandRows.length + (unreadCommands ? 1 : 0),
-      // A present but unsupported shape is a declaration that was not read.
       commands_omitted: unreadCommands ? 1 : 0,
       menus:
         unreadContributes || unreadableMenus(contributesRaw?.menus)

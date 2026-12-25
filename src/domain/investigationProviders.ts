@@ -278,7 +278,6 @@ export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
-/** Bundled reader identity; package id and version are separate observed facts. */
 export const VSIX_PACKAGE_PROVIDER_IDENTITY = {
   id: "rea-vsix-package",
   name: "REA VS Code vsix reader",

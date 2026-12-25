@@ -18,7 +18,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Counts only; command rows and source positions stay in the complete parent. */
 export const vsixRegistrationCorrelationSummarySchema =
   vsixRegistrationCorrelationSchema
     .pick({
@@ -38,7 +37,6 @@ const readCorrelation = createAnalysisViewResultReader(
   vsixRegistrationCorrelationSchema,
 );
 
-/** Summarize a retained correlation without recomputing it. */
 export const projectVsixRegistrationCorrelationView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -51,7 +49,6 @@ export const projectVsixRegistrationCorrelationView = (
   const parsed = readCorrelation(parent);
   if (!parsed.ok) return parsed;
   const result = parsed.value;
-  // The correlation's subject is the selected package.
   const target = evidenceSubjectTarget(parent.subject);
   if (target === undefined)
     return invalidAnalysisView(
