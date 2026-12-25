@@ -285,6 +285,8 @@
 
 - Reject incomplete PE import reads before caching a window or diagnosing the target as truncated.
 
+- Report how many of the 40 bytes are available when a PE section header ends early. [#24401](https://github.com/morluto/rea/pull/24401). Thanks @XiaoBinGan.
+
 - Report a missing DLL name when a PE import descriptor has a zero Name RVA, and keep the functions and later descriptors visible. [#20776](https://github.com/morluto/rea/pull/20776). Thanks @Lew1sWong.
 
 - Report bytes that a PyInstaller PYZ table of contents does not account for as unknown inventory coverage, because an unlisted module may be stored there. [#24019](https://github.com/morluto/rea/pull/24019). Thanks @Plastic-time.
