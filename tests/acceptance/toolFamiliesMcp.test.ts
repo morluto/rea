@@ -8,12 +8,17 @@ import {
 import { MCP_TOOL_PACKS } from "../../src/contracts/mcpToolPacks.js";
 import { contractsForToolFamilies } from "../../src/contracts/toolFamilies.js";
 import {
+  createEvidenceBundle,
+  serializeEvidenceBundle,
+} from "../../src/domain/evidenceBundle.js";
+import {
   defaultMcpEnvironment,
   listServedTools,
 } from "../fixtures/servedToolCatalog.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { analysisViewNativeEvidence } from "../fixtures/analysisView.js";
 
 it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
   "keeps the $id pack within 128 KiB of default tool schemas and descriptions",
@@ -124,6 +129,147 @@ it.each(["browser", "browser,session"])(
     const loaded = await recover();
     expect(loaded).toContain("import_evidence_bundle");
     expect(loaded).not.toContain("discover_tools");
+  },
+);
+
+const retainedCapture = {
+  inspection: {
+    kind: "retained-evidence",
+    evidence_id: `ev_${"a".repeat(64)}`,
+  },
+};
+const captureComparison = { before: retainedCapture, after: retainedCapture };
+
+it("recommends restarting when the input allowance cannot fit a comparison with retained references", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "browser,session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+    REA_MCP_MAX_INPUT_ELEMENTS: "1",
+  });
+  const comparison = "compare_web_captures";
+  const importTool = "import_evidence_bundle";
+  expect(
+    (await call("discover_tools", { query: comparison })).isError,
+  ).not.toBe(true);
+  const compare = async () => {
+    const { error } = parseMcpToolError(
+      await call(comparison, captureComparison),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: { reported_limits: { max_input_elements: 1 } },
+    });
+    return error.remediation.action;
+  };
+  const initial = await client.listTools();
+  const before = await compare();
+  expect(
+    parseMcpToolError(await call("discover_tools", { names: [importTool] }))
+      .error,
+  ).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { max_input_elements: 1 } },
+  });
+  expect(await client.listTools()).toEqual(initial);
+
+  expect(
+    (await call("discover_tools", { query: importTool })).isError,
+  ).not.toBe(true);
+  const directory = await createTestTempDirectory("rea-mcp-minimum-input-");
+  const path = join(directory, "evidence.json");
+  await writeFile(path, serializeEvidenceBundle(createEvidenceBundle([])));
+  expect((await call(importTool, { path })).isError).not.toBe(true);
+  const after = await compare();
+
+  for (const action of [before, after]) {
+    expect(action).not.toMatch(
+      /retained-evidence|import_evidence_bundle|discover_tools/u,
+    );
+    expect(action).toMatch(
+      /restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS/iu,
+    );
+  }
+});
+
+it.each([2, 3])(
+  "checks whether a retained-reference field fits an allowance of %i elements",
+  async (maximum) => {
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "browser,session",
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_MAX_INPUT_ELEMENTS: String(maximum),
+    });
+    const comparison = "compare_web_captures";
+    expect(
+      (await call("discover_tools", { query: comparison })).isError,
+    ).not.toBe(true);
+    const { error } = parseMcpToolError(
+      await call(comparison, captureComparison),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: { reported_limits: { max_input_elements: maximum } },
+    });
+    const action = error.remediation.action;
+    expect(action).toMatch(
+      /restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS/iu,
+    );
+    if (maximum === 2) {
+      expect(action).not.toMatch(
+        /retained-evidence|import_evidence_bundle|discover_tools/u,
+      );
+      return;
+    }
+    expect(action).toContain("retained-evidence");
+    expect(action).toContain("For source Evidence retained in this connection");
+    expect(action).toContain("only if the complete retry fits the allowance");
+  },
+);
+
+it.each([1, 4, 5])(
+  "checks Evidence-file view recovery against an allowance of %i elements",
+  async (maximum) => {
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application",
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_MAX_INPUT_ELEMENTS: String(maximum),
+    });
+    const viewTool = "inspect_analysis_view";
+    expect(
+      (await call("discover_tools", { query: viewTool })).isError,
+    ).not.toBe(true);
+    const directory = await createTestTempDirectory("rea-mcp-minimum-view-");
+    const path = join(directory, "evidence.json");
+    const parent = analysisViewNativeEvidence();
+    await writeFile(path, JSON.stringify(parent));
+    const source = { kind: "evidence-file", path };
+    if (maximum === 5) {
+      const minimal = await call(viewTool, {
+        source,
+        view: { kind: "evidence-json" },
+      });
+      expect(minimal.isError, JSON.stringify(minimal.content)).not.toBe(true);
+      expect(minimal.structuredContent).toMatchObject({
+        normalized_result: { parent_evidence_id: parent.evidence_id },
+      });
+    }
+    const { error } = parseMcpToolError(
+      await call(viewTool, {
+        source,
+        view: { kind: "evidence-json", ...(maximum === 5 ? { limit: 1 } : {}) },
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: { reported_limits: { max_input_elements: maximum } },
+    });
+    const action = error.remediation.action;
+    expect(action).toMatch(
+      /restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS/iu,
+    );
+    if (maximum < 5)
+      expect(action).not.toMatch(/evidence-file|retained-evidence/u);
+    else expect(action).toContain("evidence-file");
   },
 );
 

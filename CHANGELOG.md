@@ -377,7 +377,7 @@
 
 - Suggest one focused MCP tool pack when it covers the current selection and all the families missing from a `discover_tools` request.
 
-- Suggest importing an Evidence bundle after an oversized MCP call only when the connection offers import. If the tool needs loading, the error gives the discovery step. [#18939](https://github.com/morluto/rea/issues/18939).
+- For oversized MCP calls, suggest Evidence references and file views when the input allowance can fit them. Name the bundle import tool or its discovery step when available on the connection. [#18939](https://github.com/morluto/rea/issues/18939).
 
 - Keep the selected MCP tool families when suggesting a pack for a disabled tool. [#24464](https://github.com/morluto/rea/issues/24464).
 

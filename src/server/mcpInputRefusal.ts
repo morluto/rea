@@ -140,22 +140,33 @@ export interface McpInputCapacity {
   readonly importAvailability: () => "loaded" | "unloaded" | undefined;
 }
 
+const RETAINED_EVIDENCE_FIELD_ELEMENTS = 3;
+const EVIDENCE_VIEW_REQUEST_ELEMENTS = 5;
+
 const inputElementRecovery = (
   tool: string,
   capacity: McpInputCapacity,
 ): string => {
-  if (tool === INSPECT_ANALYSIS_VIEW_OPERATION)
-    return 'If using inline Evidence, save the Evidence record as a local JSON file and use source {"kind":"evidence-file","path":"..."}; if it is retained, use its retained-evidence ID. Otherwise reduce the combined array elements and object members, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.';
-  if (!capacity.evidenceReferenceAlternatives.has(tool))
-    return "Reduce the combined array elements and object members in the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance for this workload.";
+  const reduceOrRestart =
+    "Reduce the combined array elements and object members in the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance for this workload.";
+  if (tool === INSPECT_ANALYSIS_VIEW_OPERATION) {
+    if (capacity.maximumInputElements < EVIDENCE_VIEW_REQUEST_ELEMENTS)
+      return reduceOrRestart;
+    return 'If using inline Evidence, save the Evidence record as a local JSON file and use source {"kind":"evidence-file","path":"..."}; if it is retained, use its retained-evidence ID. Choose a view that makes the complete retry fit the allowance, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.';
+  }
+  if (
+    capacity.maximumInputElements < RETAINED_EVIDENCE_FIELD_ELEMENTS ||
+    !capacity.evidenceReferenceAlternatives.has(tool)
+  )
+    return reduceOrRestart;
   const reference =
-    'If the source Evidence is retained, use {"kind":"retained-evidence","evidence_id":"ev_..."} for declared Evidence fields; use a summary\'s parent_evidence_id for its complete source.';
+    'For source Evidence retained in this connection, use {"kind":"retained-evidence","evidence_id":"ev_..."} for declared Evidence fields only if the complete retry fits the allowance. Use a summary\'s parent_evidence_id for its complete source.';
   const availability = capacity.importAvailability();
   const alternative =
     availability === "loaded"
-      ? " Otherwise use import_evidence_bundle with the originating bundle."
+      ? " If you need to retain the source first, use import_evidence_bundle with the originating bundle."
       : availability === "unloaded"
-        ? ' Otherwise call discover_tools with names: ["import_evidence_bundle"] to load it, then import the originating bundle.'
+        ? ' If you need to retain the source first, call discover_tools with names: ["import_evidence_bundle"] to load it, then import the originating bundle.'
         : "";
   return `${reference}${alternative} Reduce the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.`;
 };
