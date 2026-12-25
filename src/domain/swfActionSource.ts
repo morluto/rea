@@ -644,6 +644,7 @@ const registerUpdate = (reader: BinaryReader, start: number, end: number) => {
 
 interface Block {
   source: string;
+  value?: string;
   jump?: number;
   terminal?: boolean;
   step?: { name: string; line: string; body: string };
@@ -663,6 +664,7 @@ export const inferAvm1 = (
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
       loop?: { step: number; exit?: number },
+      valueExit?: "jump" | "join",
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
@@ -928,6 +930,13 @@ export const inferAvm1 = (
             }
             if (kind !== "branch" || cursor !== end)
               throw new ScriptStop("unsupported", offset);
+            if (
+              valueExit === "jump" &&
+              target > cursor &&
+              !source.statements.length &&
+              source.stack.length === 1
+            )
+              return { source: "", jump: target, value: source.pop().text };
             const block: Block = { source: source.finish(), jump: target };
             if (write?.update && write.count === source.statements.length) {
               block.step = {
@@ -966,7 +975,6 @@ export const inferAvm1 = (
             continue;
           }
           const condition = source.pop();
-          if (source.stack.length) throw new ScriptStop("unsupported", offset);
           const skipped = translate(
             cursor,
             target,
@@ -975,7 +983,10 @@ export const inferAvm1 = (
             "branch",
             bindings,
             step ? { step: step.start, exit: target } : undefined,
+            step ? undefined : "jump",
           );
+          if (source.stack.length && skipped.value === undefined)
+            throw new ScriptStop("unsupported", offset);
           cursor = target;
           const test = condition.negated ?? `!(${condition.text})`;
           if (step) {
@@ -987,6 +998,7 @@ export const inferAvm1 = (
             step = undefined;
           } else if (
             loop &&
+            skipped.value === undefined &&
             skipped.jump !== undefined &&
             (skipped.jump === loop.step || skipped.jump === loop.exit)
           ) {
@@ -1038,11 +1050,21 @@ export const inferAvm1 = (
               pool,
               "alternate",
               bindings,
+              undefined,
+              skipped.value === undefined ? undefined : "join",
             );
+            cursor = skipped.jump;
+            if (skipped.value !== undefined) {
+              if (taken.value === undefined)
+                throw new ScriptStop("unsupported", offset);
+              source.push(
+                `(${condition.text} ? ${taken.value} : ${skipped.value})`,
+              );
+              continue;
+            }
             source.emit(
               `if (${condition.text}) ${braced(taken.source)} else ${braced(skipped.source)}`,
             );
-            cursor = skipped.jump;
           }
           straightLineStart = cursor;
           continue;
@@ -1054,6 +1076,12 @@ export const inferAvm1 = (
       }
       if (step) throw new ScriptStop("unsupported", step.start);
       if (kind === "script") throw new ScriptStop("malformed", end);
+      if (
+        valueExit === "join" &&
+        !source.statements.length &&
+        source.stack.length === 1
+      )
+        return { source: "", value: source.pop().text };
       return { source: source.finish() };
     };
     return translate(0, bytes.length, 0, [], "script", {

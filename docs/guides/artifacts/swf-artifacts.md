@@ -242,6 +242,11 @@ The reader handles timeline commands, literal and constant pool pushes,
 variables, member access, common expressions and trace calls. It can also
 recover named functions with parameters, returns, forward conditionals,
 two-way branches and loops whose back edge reaches the start of the condition.
+If two forward branches each leave a single value at the same join,
+REA can show a conditional expression such as `return (ready ? 1 : 0);`.
+Only the selected arm runs. Both arms must stay free of statements and
+leave earlier operands intact. Nested choices follow the same rules.
+
 A named function appears as an assignment where the action list defines
 it. An anonymous function stays in the expression that uses it. For
 example, a prototype assignment can appear as
