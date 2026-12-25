@@ -33,18 +33,25 @@ it("writes to the process stream when nothing captures output", () => {
 
 it.each([
   {
+    name: "the original Error",
+    createFailure: () => new Error("capture failed"),
+    wrap: false,
+  },
+  {
     name: "an unprintable value",
+    wrap: true,
     createFailure: () => Object.create(null) as object,
   },
   {
     name: "a value with an unreadable prototype",
+    wrap: true,
     createFailure: () => {
       const { proxy, revoke } = Proxy.revocable({}, {});
       revoke();
       return proxy;
     },
   },
-])("reports $name through the stream", async ({ createFailure }) => {
+])("reports $name through the stream", async ({ createFailure, wrap }) => {
   const failure = createFailure();
   const destination = cliResultDestination(() => {
     throw failure;
@@ -56,8 +63,10 @@ it.each([
     destination.write("document", resolve);
   });
   const reported = await result;
-  expect(reported?.message).toBe("Unable to describe the error");
-  expect(reported?.cause).toBe(failure);
+  if (wrap) {
+    expect(reported?.message).toBe("Unable to describe the error");
+    expect(reported?.cause).toBe(failure);
+  } else expect(reported).toBe(failure);
   expect(await error).toBe(reported);
   expect(destination.destroyed).toBe(true);
 });

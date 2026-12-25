@@ -3,13 +3,12 @@ import { Writable } from "node:stream";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { CliServeOptions } from "./types.js";
 
-const captureError = (cause: unknown): Error => {
+const isError = (cause: unknown): cause is Error => {
   try {
-    if (cause instanceof Error) return cause;
+    return cause instanceof Error;
   } catch {
-    // A thrown value can have an unreadable prototype.
+    return false;
   }
-  return new Error(errorMessage(cause), { cause });
 };
 
 export const cliResultDestination = (
@@ -21,7 +20,9 @@ export const cliResultDestination = (
       try {
         stdout(chunk.toString("utf8"));
       } catch (cause) {
-        done(captureError(cause));
+        done(
+          isError(cause) ? cause : new Error(errorMessage(cause), { cause }),
+        );
         return;
       }
       done();
