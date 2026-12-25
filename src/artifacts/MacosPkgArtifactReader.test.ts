@@ -1080,7 +1080,7 @@ it("reads a Payload split across concatenated gzip members", () => {
   const parsed = inventoryCompressedArchive(split);
   expect(parsed.ok && parsed.value).toMatchObject({
     members: [{ name: "preinstall" }],
-    partialFailures: [],
+    decodedBytes: archive.length,
   });
 });
 
