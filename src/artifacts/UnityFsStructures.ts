@@ -105,8 +105,11 @@ export interface UnityFsBlocksInfo {
 
 export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
-const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("unityfs", `UnityFS is truncated: ${detail}`);
+const unityFsTruncatedFailure = (
+  detail: string,
+  site?: Parameters<typeof truncatedArtifact>[2],
+): ArtifactReaderFailure =>
+  truncatedArtifact("unityfs", `UnityFS is truncated: ${detail}`, site);
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
@@ -324,7 +327,12 @@ const parseBlocks = async (
   signal?: AbortSignal,
 ) => {
   if (table.bytes.length < 24)
-    throw unityFsTruncatedFailure("blocks-info table is truncated");
+    throw unityFsTruncatedFailure("blocks-info table is truncated", {
+      offset: 0,
+      field: "blocks-info",
+      availableBytes: table.bytes.length,
+      requiredBytes: 24,
+    });
   const blockCount = table.u32(16);
   if (20 + blockCount * 10 + 4 > table.bytes.length)
     throw unityFsFormatFailure("declared block count exceeds the table");
@@ -402,7 +410,12 @@ const parseNodes = async (
     if (index % 256 === 0) await setImmediate();
     assertArtifactReadActive(signal);
     if (cursor + 20 > table.bytes.length)
-      throw unityFsTruncatedFailure("node fixed fields are truncated");
+      throw unityFsTruncatedFailure("node fixed fields are truncated", {
+        offset: cursor,
+        field: "node",
+        availableBytes: table.bytes.length - cursor,
+        requiredBytes: 20,
+      });
     const offsetBig = table.word(cursor, 64);
     const sizeBig = table.word(cursor + 8, 64);
     const flags = table.u32(cursor + 16);

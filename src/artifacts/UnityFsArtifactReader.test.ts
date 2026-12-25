@@ -474,3 +474,58 @@ it("reports the actual and declared bundle lengths without rounding unsafe width
     await expect(failed).rejects.not.toHaveProperty("parseFailure.extent");
   });
 });
+
+it("reports table offsets and byte extents on truncated directory tables", async () => {
+  const buildWithTable = (table: Buffer): Buffer => {
+    const headerParts: Buffer[] = [
+      Buffer.from("UnityFS\0", "utf8"),
+      Buffer.alloc(4),
+      Buffer.from("5.x.x\0", "utf8"),
+      Buffer.from("2022.3.1f1\0", "utf8"),
+    ];
+    headerParts[1]!.writeUInt32BE(6, 0);
+    const tail = Buffer.alloc(20);
+    const header = Buffer.concat([...headerParts, tail]);
+    const file = Buffer.concat([header, table]);
+    file.writeBigUInt64BE(BigInt(file.length), header.length - 20);
+    file.writeUInt32BE(table.length, header.length - 12);
+    file.writeUInt32BE(table.length, header.length - 8);
+    file.writeUInt32BE(0x40, header.length - 4);
+    return file;
+  };
+
+  await withReader(buildWithTable(Buffer.alloc(20)), async (reader) => {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "unityfs",
+        offset: 0,
+        field: "blocks-info",
+        extent: { availableBytes: 20, requiredBytes: 24 },
+      },
+    });
+  });
+
+  const node0Path = Buffer.from("0123456789\0", "utf8");
+  const node0End = 44 + node0Path.length;
+  const shortNodeTable = Buffer.alloc(66);
+  shortNodeTable.writeUInt32BE(0, 16);
+  shortNodeTable.writeUInt32BE(2, 20);
+  node0Path.copy(shortNodeTable, 44);
+  await withReader(buildWithTable(shortNodeTable), async (reader) => {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "unityfs",
+        offset: node0End,
+        field: "node",
+        extent: {
+          availableBytes: shortNodeTable.length - node0End,
+          requiredBytes: 20,
+        },
+      },
+    });
+  });
+});
