@@ -1,3 +1,4 @@
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import { exportWebScripts } from "../application/WebScriptExportService.js";
@@ -47,8 +48,6 @@ export const registerWebScriptCommands = (
         signal,
         "Web script export resources",
       );
-      return result.ok
-        ? result.value
-        : { error: "Script export failed", ...result.error };
+      return cliOutcomeFromProjection(result, "Script export failed");
     },
   );

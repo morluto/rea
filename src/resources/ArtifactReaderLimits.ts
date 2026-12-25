@@ -30,7 +30,7 @@ export const artifactReaderLimitFailure = (
     required === undefined
       ? "."
       : partial
-        ? `. The observed entries require at least ${String(required)} ${unit}. The full total is unknown.`
+        ? `. The operation requires at least ${String(required)} ${unit}. The full total is unknown.`
         : `; requires ${String(required)} ${unit}.`;
   const detail = `Artifact admission reached ${parameter} (${String(effectiveValue)} ${unit})${amount} ${recovery} Delivery paging does not raise this producer admission.`;
   return new ArtifactReaderFailure("limit", detail, {
