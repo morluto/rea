@@ -149,35 +149,42 @@ describe("Nintendo 64 ROM boundaries", () => {
     }
   });
 
-  it("charges a decoded copy of each member against artifact_limits.expanded_bytes", async () => {
-    const image = n64RomImage({ order: "v64" });
-    const declared =
-      (N64_HEADER_BYTES +
-        (N64_IPL3_END - N64_IPL3_OFFSET) +
-        image.encoded.length) *
-      2;
-    const path = await createTestTempFile(
-      "rea-n64-budget-",
-      "game.v64",
-      image.encoded,
-    );
-    const reader = new N64RomArtifactReader(path, undefined, 16);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "memory",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 16,
-          required_value: declared,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
-  });
+  it.each([
+    ["z64", 1, "capacity"],
+    ["v64", 2, "memory"],
+    ["n64", 2, "memory"],
+  ] as const)(
+    "charges %s members and any decoded copies to the expansion allowance",
+    async (order, copies, boundary) => {
+      const image = n64RomImage({ order });
+      const declared =
+        (N64_HEADER_BYTES +
+          (N64_IPL3_END - N64_IPL3_OFFSET) +
+          image.encoded.length) *
+        copies;
+      const path = await createTestTempFile(
+        "rea-n64-budget-",
+        `game.${order}`,
+        image.encoded,
+      );
+      const reader = new N64RomArtifactReader(path, undefined, 16);
+      try {
+        await expect(async () => {
+          for await (const entry of reader.entries()) void entry;
+        }).rejects.toMatchObject({
+          reason: "limit",
+          boundary,
+          readerLimit: {
+            parameter: "artifact_limits.expanded_bytes",
+            effective_value: 16,
+            required_value: declared,
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    },
+  );
 
   it("charges the allowance before it reads the checksum window", async () => {
     const image = n64RomImage({ order: "v64", bootAddress: 0 });

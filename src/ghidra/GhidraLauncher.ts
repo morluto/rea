@@ -74,6 +74,7 @@ import {
   type GhidraConfiguredMaxHeap,
   GhidraLaunchSupportError,
 } from "./GhidraJavaLaunch.js";
+import type { GhidraBridgeBundleCache } from "./GhidraBridgeBundleCache.js";
 import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
 import {
@@ -108,6 +109,7 @@ export type GhidraLaunch = ProviderProcessLaunch & {
   readonly scriptLogPath: string;
   readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
   readonly launchSupport?: readonly GhidraLaunchSupportDiagnostic[];
+  readonly onReady?: (signal: AbortSignal) => Promise<void>;
 };
 
 export const GHIDRA_LAUNCH_COMMAND_OUTPUT_BYTES = 8 * 1024;
@@ -270,6 +272,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   readonly javaLaunch?: typeof ghidraJavaLaunch;
   readonly launchPreparation?: GhidraLaunchPreparation;
+  readonly bridgeBundles?: GhidraBridgeBundleCache;
 }
 
 export class GhidraHeadlessLauncher implements GhidraLauncher {
@@ -341,6 +344,24 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         platform,
         this.options.configurationDirectoryName,
       );
+      const publishBundle =
+        this.options.javaHome === undefined
+          ? undefined
+          : await this.options.bridgeBundles?.restore(
+              {
+                installRoot: join(
+                  dirname(this.options.analyzeHeadlessPath),
+                  "..",
+                ),
+                javaHome: this.options.javaHome,
+                bridgeDirectory: dirname(this.options.bridgeScriptPath),
+                configRoot: paths.configRoot,
+                configurationDirectoryName:
+                  this.options.configurationDirectoryName,
+              },
+              options.resourceScope,
+              options.signal,
+            );
       let packedProgramPath: string | undefined;
       if (session.packedProgram !== undefined) {
         packedProgramPath = join(session.runtimeRoot, "restored-program.gzf");
@@ -654,7 +675,11 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
       if (isAborted(options.signal)) {
         throw cancelledBy("open_binary", options.signal);
       }
-      return ok(partialLaunch);
+      return ok(
+        publishBundle === undefined
+          ? partialLaunch
+          : { ...partialLaunch, onReady: publishBundle },
+      );
     } catch (cause: unknown) {
       const cancellation =
         processInspectionCancellationError(cause, "open_binary") ??

@@ -311,7 +311,7 @@ it("charges repeated stored sections against the selected expansion allowance", 
     }),
   ).rejects.toMatchObject({
     reason: "limit",
-    boundary: "memory",
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: required - 1,

@@ -91,6 +91,66 @@ it.each([
   },
 );
 
+const ascPrefix = [0xd0, 0x30, 0x65, 0];
+const ascClass = [
+  ...ascPrefix,
+  0x60,
+  2,
+  0x2a,
+  0x30,
+  0x58,
+  0,
+  0x1d,
+  0x68,
+  1,
+  0x47,
+];
+
+it("uses a single lookup when ASC duplicates the base for the class scope", () => {
+  expect(read(ascClass, { maxStack: 3 })).toEqual(read(create));
+  expect(
+    read(ascClass.toSpliced(2, 0, 0xf1, 1, 0xf0, 3), { maxStack: 3 }),
+  ).toEqual(read(create));
+});
+
+it("recognizes scope zero for an exported interface", () => {
+  const options = { instanceHeader: [1, 0, 5, 0], maxScope: 1 };
+  expect(read([...ascPrefix, ...extend.slice(3)], options)).toEqual(
+    read(extend, options),
+  );
+});
+
+it.each([
+  ascClass.with(3, 1),
+  ascClass.with(5, 3),
+  ascClass.with(6, 0x20),
+  ascClass.with(7, 0x1c),
+  ascClass.with(9, 1),
+  ascClass.with(12, 2),
+])("declines an unverified ASC class export %#", (...code) => {
+  expect(read(code, { maxStack: 3 }).status).not.toBe("inferred");
+});
+
+it("declines scope zero when the script inherits a scope", () => {
+  expect(
+    read(ascClass, { maxStack: 3, initialScope: 1, maxScope: 3 }).status,
+  ).toBe("unsupported");
+});
+
+it("charges the extra stack entry for the duplicated base", () => {
+  expect(read(ascClass, { maxStack: 2 })).toEqual({
+    status: "malformed",
+    offset: 6,
+  });
+});
+
+it("reports a missing scope operand at its byte boundary", () => {
+  expect(read(ascPrefix.slice(0, 3))).toEqual({
+    status: "malformed",
+    offset: 3,
+  });
+});
+
 it("recognizes a local debug record before the exported class", () => {
   expect(read(create.toSpliced(2, 0, 0xef, 1, 2, 0, 0xac, 2))).toEqual(
     read(create),

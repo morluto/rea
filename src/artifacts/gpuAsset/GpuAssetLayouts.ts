@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../../domain/nonzeroByteCounts.js";
 import {
   fitRegions,
   malformed,
@@ -559,8 +560,7 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
-  let nonzeroPadding = 0;
-  let firstNonzeroPadding: number | null = null;
+  const paddingCounts = new NonzeroByteCounts();
   const cube = faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
@@ -574,11 +574,7 @@ export const ktxLayout = async (
     at = paddingStart + ((4 - (stored % 4)) % 4);
     if (at === paddingStart || paddingStart >= fileSize) continue;
     const padding = await read(paddingStart, at - paddingStart);
-    for (const [index, byte] of padding.entries()) {
-      if (byte === 0) continue;
-      nonzeroPadding += 1;
-      firstNonzeroPadding ??= paddingStart + index;
-    }
+    paddingCounts.observe(padding, paddingStart);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
   const missingLevels = levelsRead < storedLevels;
@@ -586,9 +582,10 @@ export const ktxLayout = async (
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
-  if (firstNonzeroPadding !== null)
+  const hasNonzeroPadding = paddingCounts.firstNonzero !== undefined;
+  if (hasNonzeroPadding)
     fit.limitations.push(
-      `${String(nonzeroPadding)} nonzero byte(s) in KTX mip padding, the first at offset ${String(firstNonzeroPadding)}, were not exposed as entries.`,
+      `${String(paddingCounts.nonzeroBytes)} nonzero byte(s) in KTX mip padding, the first at offset ${String(paddingCounts.firstNonzero)}, were not exposed as entries.`,
     );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
@@ -612,7 +609,7 @@ export const ktxLayout = async (
     },
     regions: fit.regions,
     limitations: fit.limitations,
-    regionsExamined: firstNonzeroPadding === null ? "complete" : "unknown",
+    regionsExamined: hasNonzeroPadding ? "unknown" : "complete",
   };
 };
 
