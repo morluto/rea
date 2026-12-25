@@ -83,6 +83,8 @@
 
 - Return a failing exit status when an analysis command reports a failure without a structured error. Keep its original CLI output and use the error envelope for `--full-output`. [#18940](https://github.com/morluto/rea/issues/18940).
 
+- Mach-O slice selection reports the file offset and available and required command bytes for truncated chained-fixups, dyld-info and dependency commands.
+
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 - Write shared values inline in CLI YAML exports so readers can load repeated rows without hitting alias limits. [#24366](https://github.com/morluto/rea/pull/24366).
 
@@ -114,6 +116,7 @@
 - Restore Nushell filename completion when REA has no matching completion suggestion. [#24082](https://github.com/morluto/rea/issues/24082).
 
 - Restore Zsh filename completion when REA has no matching completion suggestion. [#24033](https://github.com/morluto/rea/issues/24033).
+- Let Zsh insert a space after a unique completion so the next argument stays separate. Typing `y` after completing `--format` could produce `--formaty`.
 
 - Report unknown coverage in `inspect_native_initializers` for ELF slots with an unknown relocation width, including named imports. [#23578](https://github.com/morluto/rea/pull/23578). Thanks @Ali-Raza-Arain.
 
@@ -124,6 +127,8 @@
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 
 - Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).
+
+- Report data left in uninitialized ESP-IDF NVS pages and in slots marked empty as partial coverage with its first offset, instead of complete. [#24017](https://github.com/morluto/rea/pull/24017). Thanks @Plastic-time.
 
 - Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
@@ -154,6 +159,8 @@
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
 - Report partial coverage in `inspect_dwarf_units` when a file keeps DWARF 4 type units in `.debug_types`, which the reader does not decode, instead of complete. [#23892](https://github.com/morluto/rea/pull/23892). Thanks @Plastic-time.
+
+- Report data hidden in MCUboot header padding as unknown inventory coverage with its first offset, instead of complete. [#24018](https://github.com/morluto/rea/pull/24018). Thanks @Plastic-time.
 
 - Keep earlier macOS package members and report unknown coverage when an odc pathname lacks its final NUL or ends early. [#24025](https://github.com/morluto/rea/pull/24025). Thanks @2SinceJuly.
 
@@ -258,6 +265,8 @@
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
 
 - Accept Playwright 1.65.2 HAR captures that contain a failed request or an IPv6 server address. [#23531](https://github.com/morluto/rea/pull/23531). Thanks @Plastic-time.
+
+- Report .NET resource name records that the hash table does not list as unknown inventory coverage, instead of complete. [#24020](https://github.com/morluto/rea/pull/24020). Thanks @Plastic-time.
 
 - Refuse BER and M-Module files during packet capture inspection when Wireshark presents them as one whole-file record. [#23786](https://github.com/morluto/rea/pull/23786). Thanks @XiaoBinGan.
 
@@ -430,9 +439,13 @@
 
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.
 
+- Stop grouping retained JavaScript observations when an MCP caller cancels a fact-group request. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Avoid adding listeners to closed provider pipes when cleanup needs another attempt.
 
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.
+
+- Recommend only available recovery tools when a retained Evidence resource exceeds the MCP response budget. Sessions with bundle export can save the Evidence even when paging is outside the selected tool families. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop encoding a complete MCP Evidence bundle when the caller cancels. The retained bundle remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -1332,6 +1345,8 @@
 - Request a compact JVM source export in the CLI or MCP. The summary keeps the manifest and counts, with full source hashes and diagnostics in the retained Evidence. If the CLI cannot save a completed export after an interruption or cleanup failure, it keeps the full report inline.
 
 - Export reconstructed Java from a class, JAR or ZIP with a local Vineflower launcher. CLI and MCP keep source hashes, dependencies, diagnostics and a manifest. Thanks to @flitzrrr in [#3753](https://github.com/morluto/rea/pull/3753).
+
+- Run the Vineflower CLI and MCP check when retained JVM export summary handling changes.
 
 ### ⚠ BREAKING CHANGES
 
