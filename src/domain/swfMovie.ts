@@ -637,7 +637,7 @@ const readMovie = (
   const media = new Budget(
     Math.min(limits.movie_bytes, expandedBytes - inflatedBytes),
   );
-  const shapeBudgets = {
+  const mediaBudgets = {
     work: new Budget(limits.tag_count),
     output: media,
     movieBytes: limits.movie_bytes,
@@ -668,10 +668,10 @@ const readMovie = (
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
     sounds: Array.from(tags.value.sounds.values(), (sound) =>
-      exportSwfSound(sound, media),
+      exportSwfSound(sound, mediaBudgets),
     ),
     images: tags.value.images,
-    shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, shapeBudgets)),
+    shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

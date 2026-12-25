@@ -523,6 +523,20 @@ count, provider identity, analysis-profile digest, original query, parent Eviden
 ID, limitations and explicit unknown discovery coverage. Delivery detail is excluded from provider arguments
 and original Evidence identity.
 
+If a complete `trace_feature` response exceeds the transport limit and the
+session offers retained views, follow `details.reported_limits.continuation`.
+The first page shows matches and counts for matches, references and unknowns.
+If the first match would exceed the page allowance, the continuation requests
+a summary with those counts. If the query itself is too large for the summary,
+the continuation pages the exact Evidence JSON instead. If a match page or
+summary cannot be saved because investigation storage is full, follow
+`details.reported_limits.fallback_continuation` to page the exact JSON without
+storing another record. Use the same source with
+`kind: "native-feature-trace"` and `collection: "matches"`, `"references"`
+or `"unknowns"` for individual rows. Each collection has its own offsets.
+Use `kind: "evidence-json"` to read the exact record in parts, including a
+match too large to deliver in one response.
+
 Read selected rows with `inspect_analysis_view`:
 
 ```json
@@ -1064,9 +1078,10 @@ record paging, and resource limits.
 
 Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
 recorded events and their providers, and reports events the recorder dropped.
-It does not decode payloads or contact a running process. See
+Set `max_exception_payload_bytes` to decode runtime exception payloads on the
+selected page. The reader never contacts a running process. See
 [saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
-loss and coverage.
+payloads, loss and coverage.
 
 ## Retained application Evidence inputs
 

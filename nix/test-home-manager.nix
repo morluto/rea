@@ -42,6 +42,7 @@ let
         pkgs
         rea
         source
+        configure
         enabled
         disabled
         selected
