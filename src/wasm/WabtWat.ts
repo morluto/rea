@@ -1,7 +1,11 @@
 import { readLeb128, ULEB32 } from "../domain/leb128.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
-import { parseWabtInterface } from "./WabtInterface.js";
+import {
+  parseWabtInterface,
+  readFormHeadToken,
+  skipWatTrivia,
+} from "./WabtInterface.js";
 import { watString, watStringEnd } from "./WabtString.js";
 import { watCommentEnd } from "./WabtComment.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -59,6 +63,18 @@ const moduleNames = (
   return ok(names);
 };
 
+const INTERFACE_FORM_HEADS = new Set([
+  "type",
+  "rec",
+  "import",
+  "export",
+  "func",
+  "table",
+  "memory",
+  "global",
+  "tag",
+]);
+
 export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
   if (!/^\(module(?:\s|\))/u.test(text))
     throw new WabtAdmissionError("unsupported_module_prefix");
@@ -98,29 +114,28 @@ export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
     } else if (char === ")") {
       if (depth === 2) {
         const form = text.slice(start, index + 1);
-        if (
-          /^\((?:type|rec|import|export|func|table|memory|global|tag)\s/u.test(
-            form,
-          )
-        )
+        const headToken = readFormHeadToken(form);
+        const head = headToken?.head;
+        if (head !== undefined && INTERFACE_FORM_HEADS.has(head))
           forms.push(form);
-        if (/^\(import\s/u.test(form)) imports.push(form);
-        else if (/^\(export\s/u.test(form)) exports.push(form);
-        else if (/^\(@custom\s/u.test(form)) {
-          const prefix = /^\(@custom\s+"/u.exec(form);
-          if (prefix === null)
+        if (head === "import") imports.push(form);
+        else if (head === "export") exports.push(form);
+        else if (headToken?.head === "@custom") {
+          const nameAt = skipWatTrivia(form, headToken.end, form.length - 1);
+          if (form[nameAt] !== '"')
             throw new WabtAdmissionError("unsupported_custom_name");
-          const nameString = watString(form, prefix[0].length);
+          const nameString = watString(form, nameAt + 1);
           const name = decodeStrictUtf8(nameString.bytes, "preserve");
           customSectionNames.push(name);
           if (name === "name") {
-            const payloadPrefix = /^\s+"/u.exec(form.slice(nameString.end));
-            if (payloadPrefix === null)
-              throw new WabtAdmissionError("unsupported_name_payload");
-            const payload = watString(
+            const payloadAt = skipWatTrivia(
               form,
-              nameString.end + payloadPrefix[0].length,
+              nameString.end,
+              form.length - 1,
             );
+            if (form[payloadAt] !== '"')
+              throw new WabtAdmissionError("unsupported_name_payload");
+            const payload = watString(form, payloadAt + 1);
             const names = moduleNames(payload.bytes);
             debugModuleNames.push(
               ...(names.ok ? names.value : names.error.partial),

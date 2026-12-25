@@ -303,3 +303,53 @@ it("marks type index space unknown for commented rec forms and enforces tight in
     ),
   ).toBe(true);
 });
+
+it("preserves compact forms and leading-comment rec forms through parseWabtWat", () => {
+  const compact = parseWabtWat(
+    '(module (func) (func (param i32)) (func (param i64)) (export "f" (func 1)))',
+  );
+  expect(compact.interface.state).toBe("complete");
+  expect(compact.interface.entries).toHaveLength(1);
+  expect(compact.interface.entries[0]).toMatchObject({
+    name: "f",
+    signature: { kind: "func", params: ["i32"], results: [] },
+    issue: null,
+  });
+
+  const adjacentString = parseWabtWat(
+    '(module (import"env""g"(func (param i32))) (export"h"(func 0)))',
+  );
+  expect(adjacentString.imports).toHaveLength(1);
+  expect(adjacentString.exports).toHaveLength(1);
+  expect(adjacentString.interface.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        direction: "import",
+        module: "env",
+        name: "g",
+        signature: { kind: "func", params: ["i32"], results: [] },
+      }),
+      expect.objectContaining({
+        direction: "export",
+        name: "h",
+        signature: { kind: "func", params: ["i32"], results: [] },
+      }),
+    ]),
+  );
+
+  const commentedRec = parseWabtWat(
+    '(module ( (; comment ;) rec (type (struct)) (type (func))) (func (type 1)) (export "f" (func 0)))',
+  );
+  expect(commentedRec.interface.entries[0]).toMatchObject({
+    name: "f",
+    signature: null,
+    issue: expect.any(String),
+  });
+
+  const commentedCustom = parseWabtWat(
+    '(module ( (; c ;) @custom"name"(; c ;) "\\00\\04\\03mod"))',
+  );
+  expect(commentedCustom.customSectionNames).toEqual(["name"]);
+  expect(commentedCustom.debugModuleNames).toEqual(["mod"]);
+  expect(commentedCustom.debugNameMetadata).toBe("complete");
+});

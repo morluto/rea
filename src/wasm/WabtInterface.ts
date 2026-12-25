@@ -29,7 +29,11 @@ const scanCommentEnd = (text: string, index: number): number | undefined => {
   return watCommentEnd(text, index);
 };
 
-const skipWatTrivia = (form: string, start: number, end: number): number => {
+export const skipWatTrivia = (
+  form: string,
+  start: number,
+  end: number,
+): number => {
   let i = start;
   while (i < end) {
     if (isWatWhitespace(form, i)) {
@@ -67,7 +71,14 @@ const scanAtomEnd = (form: string, start: number): number => {
   let i = start;
   while (i < form.length) {
     const code = form.charCodeAt(i);
-    if (code === 0x28 || code === 0x29 || isWatWhitespace(form, i)) break;
+    if (
+      code === 0x22 ||
+      code === 0x28 ||
+      code === 0x29 ||
+      (code === 0x3b && form.charCodeAt(i + 1) === 0x3b) ||
+      isWatWhitespace(form, i)
+    )
+      break;
     i++;
   }
   return i;
@@ -416,15 +427,20 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
   ctx.result.entries.push(entry);
 };
 
-const readFormHead = (form: string): string | undefined => {
+export const readFormHeadToken = (
+  form: string,
+): { readonly head: string; readonly end: number } | undefined => {
   const last = form.length - 1;
   const i = skipWatTrivia(form, 1, last);
   if (i >= last) return undefined;
   const code = form.charCodeAt(i);
   if (code === 0x22 || code === 0x28) return undefined;
   const end = scanAtomEnd(form, i);
-  return end > i ? form.slice(i, end) : undefined;
+  return end > i ? { head: form.slice(i, end), end } : undefined;
 };
+
+const readFormHead = (form: string): string | undefined =>
+  readFormHeadToken(form)?.head;
 
 const decodeWabtInterface = (
   forms: readonly string[],
