@@ -74,8 +74,9 @@ function encodeCoverage(locations, counters) {
       files.map((name) => ids.get(name)),
       files.map((name) => counters[name]),
     ];
+    const locationParams = { [constants.ZSTD_c_searchLog]: 6 };
     const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
-    return `v20:${encode(columns)}:${encode(hits, counterParams)}`;
+    return `v20:${encode(columns, locationParams)}:${encode(hits, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
   return `v18:${encode(maps)}:${encode(counters)}`;
