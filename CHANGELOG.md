@@ -778,6 +778,8 @@
 
 - Report a cut Image4 magic as truncated with the observed and required byte counts. [#21607](https://github.com/morluto/rea/pull/21607). Thanks @XiaoBinGan.
 
+- Name the loader section and report its file offset and byte counts when a PEF loader header is incomplete. [#24315](https://github.com/morluto/rea/pull/24315). Thanks @XiaoBinGan.
+
 - Report a cut Apple partition-map signature in a disk image as truncated in inventory and target resolution. [#21662](https://github.com/morluto/rea/pull/21662). Thanks @XiaoBinGan.
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
