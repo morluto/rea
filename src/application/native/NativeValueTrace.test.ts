@@ -127,6 +127,66 @@ const analysis: AnalysisOperationPort = {
     );
   },
 };
+it("attributes a warning to the reached callee even on the first page", async () => {
+  const result = await traceNativeValues(
+    {
+      execute: async (operation, parameters, options) => {
+        const observed = await analysis.execute(operation, parameters, options);
+        if (
+          !observed.ok ||
+          operation !== "analyze_function" ||
+          parameters.procedure !== "0x2000"
+        )
+          return observed;
+        const dossier = functionDossierSchema.parse(observed.value.result);
+        return ok(
+          createAnalysisExecution(
+            {
+              ...dossier,
+              decompiler_completeness: {
+                status: "warnings",
+                provenance: "fixture",
+                warning_count: 1,
+                warnings: ["Removing unreachable block (ram,0x2008)"],
+                diagnostic: null,
+                dropped_blocks: [
+                  {
+                    start: "0x2008",
+                    end: null,
+                    address_space: "ram",
+                    reported_offset: "0x2008",
+                    reason: "unreachable",
+                    warning_index: 0,
+                  },
+                ],
+                disassembly_available: true,
+              },
+            },
+            provider,
+            { subject },
+          ),
+        );
+      },
+    },
+    { procedure: "0x1000", limit: 1 },
+  );
+  if (!result.ok) throw result.error;
+  const trace = nativeValueTraceSchema.parse(result.value);
+  expect(
+    trace.unknowns.filter(({ reason }) => reason.includes("warning")),
+  ).toEqual([
+    {
+      procedure: "0x2000",
+      address: null,
+      reason: expect.stringContaining("1 warning"),
+    },
+  ]);
+  expect(
+    trace.limitations.filter((item) => item.includes("1 warning")),
+  ).toEqual([expect.stringMatching(/0x2000.*1 warning.*1.*block/u)]);
+  expect(trace.next_offset).toBe(1);
+});
+
 describe("native value trace seed admission", () => {
   it("preserves the exact abort reason before attempting a seed", async () => {
     const reason = { request: "cancel before native trace" };

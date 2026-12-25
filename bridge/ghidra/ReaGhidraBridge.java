@@ -1890,6 +1890,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             ));
             if (selection.has("undefined_function_entry"))
                 limitations.add(0, undefinedFunctionLimitation(selection));
+            if (results != null && results.getErrorMessage() != null && !results.getErrorMessage().isBlank())
+                limitations.add("Ghidra decompiler diagnostic: " + results.getErrorMessage());
             JsonObject result = functionObservation(
                 value == null ? JsonNull.INSTANCE : GSON.toJsonTree(value),
                 limitations

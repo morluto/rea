@@ -53,3 +53,21 @@ export const decompilerCompletenessSchema = z
   .describe(
     "Decompiler warnings and diagnostics as the provider reported them. no-warnings-reported does not establish complete control-flow recovery.",
   );
+
+export const decompilerWarningLimitation = (
+  report: z.infer<typeof decompilerCompletenessSchema> | undefined,
+): string | undefined => {
+  if (report?.status !== "warnings") return undefined;
+  const counts: string[] = [];
+  if (report.warning_count > 0)
+    counts.push(
+      `${String(report.warning_count)} warning${report.warning_count === 1 ? "" : "s"}`,
+    );
+  if (report.diagnostic !== null) counts.push("a diagnostic");
+  const removed = report.dropped_blocks.length;
+  const omission =
+    removed === 0
+      ? ""
+      : ` It reported ${String(removed)} removed block${removed === 1 ? "" : "s"} with unknown extent.`;
+  return `The decompiler reported ${counts.join(" and ")}.${omission} Check the function dossier and disassembly before relying on decompiled results.`;
+};
