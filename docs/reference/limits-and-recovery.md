@@ -567,7 +567,15 @@ stdio response budget reports `details.limit` with
 (its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
 An MCP argument bag above the input element allowance reports
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
-(count, default 1,024). A tool result that would exceed REA's reserved
+(count, default 1,024). A retained Evidence reference field takes three input
+elements, including the field name. An `inspect_analysis_view` request with an
+Evidence-file or retained source takes at least five, including `source` and
+`view`. Use these options when the complete retry fits the allowance. If you
+have the original bundle, the refusal names `import_evidence_bundle` when the
+connection offers it and explains how to load it if needed. At smaller
+allowances, reduce the request or restart REA with a larger allowance.
+
+A tool result that would exceed REA's reserved
 single-string limit reports the fixed allowance "The MCP response
 single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
 `unit: "code_units"`); neither the response budget nor the input element
