@@ -568,6 +568,12 @@ cliTest(
         expect(error).not.toMatchObject({
           message: expect.stringContaining(misleading),
         });
+        expect(error).not.toMatchObject({
+          message: expect.stringContaining(recovery),
+        });
+        expect(error).not.toMatchObject({
+          remediation: { action: expect.stringContaining(misleading) },
+        });
       }
       expect(await readFile(path, "utf8")).toBe(input);
     }
@@ -609,6 +615,9 @@ cliTest(
     for (const error of [imported.json, parseMcpToolError(response).error]) {
       expect(error).toMatchObject(refusal);
       expect(error).toMatchObject({
+        remediation: { action: RECREATE_EVIDENCE_GUIDANCE },
+      });
+      expect(error).not.toMatchObject({
         message: expect.stringContaining(RECREATE_EVIDENCE_GUIDANCE),
       });
     }

@@ -420,21 +420,17 @@ type EvidenceBundleValidationFailure =
   | InvalidResidualUnknownGraphError
   | NonCanonicalEvidenceBundleError;
 
-export type EvidenceBundleFailure = {
-  readonly message: string;
+export interface EvidenceBundleFailure {
+  readonly kind: "single-record" | "unsupported-format" | "invalid-bundle";
   readonly cause: EvidenceBundleValidationFailure;
-} & (
-  | { readonly kind: "single-record"; readonly remediationAction: string }
-  | {
-      readonly kind: "unsupported-format" | "invalid-bundle";
-      readonly remediationAction?: string;
-    }
-);
+  readonly message: string;
+  readonly remediationAction: string;
+}
 
 const describeBundleSchemaFailure = (
   input: unknown,
   cause: z.ZodError,
-): string => {
+): EvidenceBundleFailure => {
   const [section, index, field] = firstValidationIssue(cause)?.path ?? [];
   const artifactField =
     typeof index === "number" &&
@@ -450,12 +446,17 @@ const describeBundleSchemaFailure = (
         detail = `Unexpected ${field} ${quotedExcerpt(value, 64)}`;
     }
   }
-  const recovery =
+  const remediationAction =
     artifactField ||
     (section === "records" && typeof index === "number" && field === "subject")
       ? "An older reader can reject a whole bundle for one unfamiliar target. Keep the original and check it with a REA reader that supports all its targets and selections. If it still fails, request an unmodified copy."
       : "Request an unmodified copy of the original bundle.";
-  return `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause, detail)}. ${recovery}`;
+  return {
+    kind: "invalid-bundle",
+    cause,
+    message: `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause, detail)}.`,
+    remediationAction,
+  };
 };
 
 const describeEvidenceBundleFailure = (
@@ -478,13 +479,14 @@ const describeEvidenceBundleFailure = (
     )
       throw recordFailure;
     if (isUnsupportedEvidenceFormat(cause))
-      return { kind: "unsupported-format", cause, message: cause.message };
-    if (cause instanceof z.ZodError)
       return {
-        kind: "invalid-bundle",
+        kind: "unsupported-format",
         cause,
-        message: describeBundleSchemaFailure(input, cause),
+        message: cause.diagnosis,
+        remediationAction: cause.remediationAction,
       };
+    if (cause instanceof z.ZodError)
+      return describeBundleSchemaFailure(input, cause);
     return {
       kind: "invalid-bundle",
       cause,
