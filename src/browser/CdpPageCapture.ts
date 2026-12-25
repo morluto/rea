@@ -43,6 +43,7 @@ import { capturedSvgNodeKind } from "./CdpCaptureDomNamespaces.js";
 import {
   allowedSanitizedUrl,
   delayWithCancellation,
+  browserObservationReadyPhase,
   reportCapture,
 } from "./CdpCaptureValues.js";
 import {
@@ -400,7 +401,12 @@ const authorizeObservationWindow = async (
   await state.workers?.start(
     new Set(initialFrames.items.map((frame) => frame.frame_id)),
   );
-  await reportCapture(context.progress, 2, "Observing page events");
+  await reportCapture(
+    context.progress,
+    2,
+    "Observing page events",
+    browserObservationReadyPhase,
+  );
   await delayWithCancellation(
     context.input.observation_ms,
     context.operation,

@@ -30,6 +30,10 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  mcpProgressReporter,
+  type McpProgressContext,
+} from "../../../src/server/mcpProgress.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import {
   readScopedWorkerSource,
@@ -322,9 +326,23 @@ it.each(["JavaScript", "WebAssembly"])(
     expect(coverage?.truncated_sections.includes("script_sources")).toBe(
       language === "JavaScript",
     );
-    expect(
-      parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
-    ).toBe(false);
+    const captures = parseRuntimeCaptures([evidence]);
+    expect(captures[0]?.scriptsCompleteWithinScope).toBe(false);
+    if (language === "JavaScript") {
+      const projection = projectRuntimeCaptures(captures);
+      expect(
+        projection.entities.find(
+          ({ parentWorkerKey }) => parentWorkerKey === "own",
+        )?.coverage,
+      ).toEqual({
+        status: "partial",
+        truncated: true,
+        omitted_count: null,
+        limits: [
+          { name: "passive-cdp-scripts-limit", value: 1, unit: "items" },
+        ],
+      });
+    }
     const captured = { inspection: result.value, webmcp: null };
     expect(
       compareWebCaptures({ before: captured, after: captured }).dimensions
@@ -332,6 +350,36 @@ it.each(["JavaScript", "WebAssembly"])(
     ).toBe("unknown");
   },
 );
+
+it("emits MCP observation readiness after enabling worker events", async () => {
+  const { browser, provider, input } = await fixture();
+  const observedReadyCommands: string[] = [];
+  const notify: McpProgressContext["mcpReq"]["notify"] = async (
+    notification,
+  ) => {
+    const message = notification.params?.message;
+    if (
+      notification.method === "notifications/progress" &&
+      typeof message === "string" &&
+      message.startsWith("browser_observation_ready: ")
+    )
+      observedReadyCommands.push(
+        ...browser.commands
+          .filter(({ sessionId }) => sessionId === "worker-own")
+          .map(({ method }) => method),
+      );
+  };
+  const progress = mcpProgressReporter({
+    mcpReq: {
+      _meta: { progressToken: "worker-capture" },
+      notify,
+      signal: new AbortController().signal,
+    },
+  });
+  const result = await provider.inspectPage(input, { progress });
+  if (!result.ok) throw result.error;
+  expect(observedReadyCommands).toContain("Debugger.enable");
+});
 
 it.each([false, true])(
   "reports the worker discovery gap for a late attached iframe (late=%s)",

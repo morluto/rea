@@ -99,6 +99,8 @@ export const delayWithCancellation = async (
   }
 };
 
+export const browserObservationReadyPhase = "browser_observation_ready";
+
 export const reportCapture = async (
   progress: ProgressReporter | undefined,
   completed: number,

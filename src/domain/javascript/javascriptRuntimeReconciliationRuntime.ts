@@ -331,15 +331,13 @@ const workerEntities = (
 const workerScriptCoverage = (
   observation: NonNullable<WebPageInspection["workers"][number]["observation"]>,
 ): ApplicationGraphEvidence["coverage"] =>
-  scriptsComplete(observation.completeness)
-    ? { status: "complete", truncated: false, omitted_count: 0, limits: [] }
-    : {
-        status: "partial",
-        truncated:
-          observation.completeness.truncated_sections.includes("scripts"),
-        omitted_count: null,
-        limits: [],
-      };
+  runtimeCoverage(
+    "scripts",
+    scriptsComplete(observation.completeness),
+    observation.completeness.truncated_sections.includes("scripts")
+      ? observation.scripts.length
+      : undefined,
+  );
 
 interface RuntimeEntityInput {
   readonly kind: RuntimeReconciliationEntity["kind"];
@@ -563,29 +561,44 @@ const runtimeSectionCoverage = (
   capture: ParsedRuntimeCapture,
   section: RuntimeEntityInput["section"],
 ): ApplicationGraphEvidence["coverage"] => {
-  if (runtimeSectionComplete(capture, section))
+  const retainedAtTruncation =
+    section !== "target" &&
+    capture.inspection.completeness.truncated_sections.includes(section)
+      ? runtimeSectionCount(capture, section)
+      : undefined;
+  return runtimeCoverage(
+    section,
+    runtimeSectionComplete(capture, section),
+    retainedAtTruncation,
+  );
+};
+
+const runtimeCoverage = (
+  section: RuntimeEntityInput["section"],
+  complete: boolean,
+  retainedAtTruncation: number | undefined,
+): ApplicationGraphEvidence["coverage"] => {
+  if (complete)
     return {
       status: "complete",
       truncated: false,
       omitted_count: 0,
       limits: [],
     };
-  const truncated =
-    section !== "target" &&
-    capture.inspection.completeness.truncated_sections.includes(section);
   return {
     status: "partial",
-    truncated,
+    truncated: retainedAtTruncation !== undefined,
     omitted_count: null,
-    limits: truncated
-      ? [
-          {
-            name: `passive-cdp-${section}-limit`,
-            value: runtimeSectionCount(capture, section),
-            unit: "items",
-          },
-        ]
-      : [],
+    limits:
+      retainedAtTruncation === undefined
+        ? []
+        : [
+            {
+              name: `passive-cdp-${section}-limit`,
+              value: retainedAtTruncation,
+              unit: "items",
+            },
+          ],
   };
 };
 

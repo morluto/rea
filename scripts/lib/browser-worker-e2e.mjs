@@ -1,4 +1,5 @@
 import { newPlaywrightCdpSession } from "../../dist/browser/PlaywrightCdpSession.js";
+import { browserObservationReadyPhase } from "../../dist/browser/CdpCaptureValues.js";
 import assert from "node:assert/strict";
 import { createVerifierCommands } from "./verify-commands.mjs";
 import { join } from "node:path";
@@ -16,6 +17,9 @@ import { parseEvidence } from "../../dist/domain/evidence.js";
 import { webPageInspectionSchema } from "../../dist/domain/browserObservationSchemas.js";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
+
+const observationReady = ({ message }) =>
+  message?.startsWith(`${browserObservationReadyPhase}: `) === true;
 
 export async function verifyBrowserWorkers(
   executable,
@@ -170,10 +174,7 @@ export async function verifyBrowserWorkers(
         {
           timeout: 40000,
           onprogress: (n) => {
-            if (
-              action === undefined &&
-              n.message?.includes("Observing page events")
-            ) {
+            if (action === undefined && observationReady(n)) {
               action = act?.() ?? Promise.resolve();
               void action.catch(() => undefined);
             }
@@ -370,7 +371,7 @@ export async function verifyBrowserWorkers(
           timeout: 40000,
           signal: abort.signal,
           onprogress: (n) => {
-            if (n.message?.includes("Observing page events")) abort.abort();
+            if (observationReady(n)) abort.abort();
           },
         },
       );
