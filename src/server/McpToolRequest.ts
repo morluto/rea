@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { RequestId } from "@modelcontextprotocol/server";
+import type { CallToolResult, RequestId } from "@modelcontextprotocol/server";
 
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -23,6 +23,7 @@ const currentRequest = new AsyncLocalStorage<McpToolRequest>();
 export class McpToolRequest {
   readonly cancellation = new AbortController();
   readonly knownMetadata?: { readonly digest: string; retainedId?: string };
+  deliverInputRefusal?: () => Promise<CallToolResult>;
   projectedErrorEncoding?: ProjectedErrorEncoding | undefined;
   readonly #parameterSelections = new WeakMap<
     object,

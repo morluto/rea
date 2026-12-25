@@ -329,6 +329,12 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           : undefined;
     if (owner !== undefined && this.inFlight.get(owner.id) === owner)
       owner.replySettling = true;
+    const failedToolCall =
+      isJSONRPCResultResponse(message) &&
+      isCallToolResult(message.result) &&
+      message.result.isError === true
+        ? message.result
+        : undefined;
     const tool = owner?.toolRequest?.tool;
     const request = this.toolRequestForReply(id, owner);
     const toolList =
@@ -338,11 +344,18 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     request?.beginPublication();
     try {
       const publish = async (): Promise<void> => {
-        const recovered = await this.recoverProtocolError(
-          message,
-          tool,
-          request,
-        );
+        const reply =
+          failedToolCall !== undefined &&
+          request?.deliverInputRefusal !== undefined
+            ? {
+                ...message,
+                result: replaceToolResultPayload(
+                  failedToolCall,
+                  await request.deliverInputRefusal(),
+                ),
+              }
+            : message;
+        const recovered = await this.recoverProtocolError(reply, tool, request);
         const advertised =
           toolList !== undefined && id !== undefined
             ? presentOutputSchemasForToolsList(
@@ -357,9 +370,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       if (
         admission !== undefined &&
         request?.holdsAdmission !== true &&
-        isJSONRPCResultResponse(message) &&
-        isCallToolResult(message.result) &&
-        message.result.isError === true
+        failedToolCall !== undefined
       ) {
         const admitted = await admission(
           tool ?? "mcp_tool_error",
@@ -371,7 +382,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
             {
               ...message,
               result: replaceToolResultPayload(
-                message.result,
+                failedToolCall,
                 await this.delivery.toErrorToolResult(
                   admitted.error,
                   tool !== undefined && toolReturnsTargetContent(tool),

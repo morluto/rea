@@ -415,22 +415,33 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         if (schema !== undefined) {
           const validated = await schema["~standard"].validate(input);
           context.mcpReq.signal.throwIfAborted();
-          if (validated.issues !== undefined)
-            return await this.inputRefusal(
-              name,
-              { input, issues: validated.issues, schema: registration?.schema },
-              request,
-            );
+          const selection = {
+            detail: isRecord(input) ? input.detail : undefined,
+            pageable,
+            isViewReaderEnabled,
+            record: this.recordEvidence,
+          };
+          if (validated.issues !== undefined) {
+            const validation = {
+              input,
+              issues: validated.issues,
+              schema: registration?.schema,
+            };
+            const refuse = () => this.inputRefusal(name, validation, request);
+            if (request?.tool !== name) return await refuse();
+            request.deliverInputRefusal = () => {
+              request.deliverySelection = selection;
+              return this.analysisSettings === undefined
+                ? refuse()
+                : this.analysisSettings.run(refuse);
+            };
+            return { isError: true, content: [] };
+          }
           parsed = validated.value;
           if (request?.tool === name) {
             if (registration !== undefined)
               request.captureCallerParameters(name, input, parsed);
-            request.deliverySelection = {
-              detail: isRecord(input) ? input.detail : undefined,
-              pageable,
-              isViewReaderEnabled,
-              record: this.recordEvidence,
-            };
+            request.deliverySelection = selection;
           }
         }
         const invoke = () =>

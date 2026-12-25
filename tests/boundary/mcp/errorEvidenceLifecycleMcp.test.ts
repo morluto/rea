@@ -29,11 +29,11 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const fixture = () =>
+const fixture = (delivery = createToolResultDelivery(4096)) =>
   createApplicationMcpHarness({
     serverOptions: {
       logger: silentLogger,
-      delivery: createToolResultDelivery(4096),
+      delivery,
       environment: {
         REA_MCP_MAX_INPUT_ELEMENTS: "1024",
       },
@@ -234,21 +234,33 @@ it("drains retained error publication before checkpointing a later reset", async
   }
 });
 
-it("does not retain or offer a validation-error reference after shutdown admission closes", async () => {
-  const test = await fixture();
-  try {
-    test.session.beginShutdown();
-    const reply = await test.client.callTool(invalidRequest);
-    const projected = parseMcpToolError(reply).error;
-    expect(projected.code).toBe("cancelled");
-    expect(projected.details).not.toHaveProperty(
-      "reported_limits.evidence_reference",
-    );
-    expect(test.session.exportEvidenceBundle().records).toEqual([]);
-  } finally {
-    await test.close();
-  }
-});
+it.each([
+  ["transport overflow", createToolResultDelivery(4096)],
+  [
+    "agent budget",
+    createToolResultDelivery(undefined, {
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    }),
+  ],
+] as const)(
+  "does not retain or offer a %s reference after shutdown admission closes",
+  async (_, delivery) => {
+    const test = await fixture(delivery);
+    try {
+      test.session.beginShutdown();
+      const reply = await test.client.callTool(invalidRequest);
+      const projected = parseMcpToolError(reply).error;
+      expect(projected.code).toBe("cancelled");
+      expect(projected.details).not.toHaveProperty(
+        "reported_limits.evidence_reference",
+      );
+      expect(projected.details).not.toHaveProperty("failure_delivery");
+      expect(test.session.exportEvidenceBundle().records).toEqual([]);
+    } finally {
+      await test.close();
+    }
+  },
+);
 
 it("suppresses a recovered error reply cancelled before its transport write", async () => {
   const test = await fixture();
