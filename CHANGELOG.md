@@ -7,9 +7,8 @@
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
-
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
+- Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 
 - Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 
