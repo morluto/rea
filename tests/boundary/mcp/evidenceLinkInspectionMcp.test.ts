@@ -244,6 +244,87 @@ it("stops a retained link closure on SDK cancellation and serves the same page o
   }
 });
 
+it("stops a direct link inspection on SDK cancellation and serves the same page on retry", async () => {
+  const records = retainedChain();
+  const { client, session, reply, links } = await connect({ records });
+  const args = { link_status: "all", limit: 1 };
+  const expected = await links(args);
+  expect(expected).toMatchObject({
+    traversal: "direct",
+    examined_records: records.length,
+    links: {
+      total: records.length - 1,
+      retained: records.length - 1,
+      missing: 0,
+    },
+    next_offset: 1,
+  });
+
+  const controller = new AbortController();
+  const inspection = session.evidenceInspectionRecords.bind(session);
+  const ordered = inspection().records;
+  const first = ordered[0]!;
+  const last = ordered.at(-1)!;
+  const readFirstLinks = vi.fn(() => {
+    if (!controller.signal.aborted)
+      setImmediate(() => controller.abort(new Error("cancelled direct links")));
+    return first.evidence_links;
+  });
+  const readLastLinks = vi.fn(() => last.evidence_links);
+  const trackedLinks = new Map([
+    [first.evidence_id, readFirstLinks],
+    [last.evidence_id, readLastLinks],
+  ]);
+  const roster = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockImplementation((operation) => {
+      const snapshot = inspection(operation);
+      return {
+        ...snapshot,
+        records: snapshot.records.map((record) => {
+          const readLinks = trackedLinks.get(record.evidence_id);
+          return readLinks === undefined
+            ? record
+            : {
+                ...record,
+                get evidence_links() {
+                  return readLinks();
+                },
+              };
+        }),
+      };
+    });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  try {
+    const outcome = await reply(
+      { detail: "links", ...args },
+      controller.signal,
+    ).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await client.ping();
+    expect(readFirstLinks).toHaveBeenCalledOnce();
+    expect(readLastLinks).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      message: expect.stringContaining("cancelled direct links"),
+    });
+    await waitFor(() =>
+      expect(delivery.mock.calls[0]?.[0]).toBeInstanceOf(
+        AnalysisCancelledError,
+      ),
+    );
+    expect(await links(args)).toEqual(expected);
+    expect(readLastLinks).toHaveBeenCalledOnce();
+  } finally {
+    delivery.mockRestore();
+    roster.mockRestore();
+  }
+});
+
 it("reads a consistent retained link closure while another request adds Evidence", async () => {
   const [late, ...records] = retainedChain();
   const { session, links } = await connect({ records });
