@@ -216,6 +216,8 @@
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
+- Keep unselected values from filtered CSV and TSV rows out of their metadata while preserving adjacent context. [#24014](https://github.com/morluto/rea/pull/24014). Thanks @ShuaixinHuang.
+
 - Keep the next page cursor, continuation flag and match count in CSV and TSV export metadata. [#23129](https://github.com/morluto/rea/pull/23129). Thanks @Plastic-time.
 
 - Keep the text, data and relocations of a compressed bFLT executable when bytes follow its gzip stream, and report those bytes instead of joining a second stream or skipping zero padding. [#23338](https://github.com/morluto/rea/pull/23338). Thanks @Plastic-time.
