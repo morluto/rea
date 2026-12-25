@@ -964,6 +964,15 @@ Reconstruction never executes a script.
 
 ### Extract embedded images
 
+Early movies can share one set of JPEG tables. For
+[`DefineBits`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=139),
+REA joins each image to the movie's single `JPEGTables` record.
+`conversion: "jpeg"` identifies the assembled file. It has no physical
+`source_location`. The normalized offset points to the image's start
+marker in the movie. The media allowance counts the full size of every
+assembled JPEG, including the reused tables. Missing, duplicate or
+invalid tables leave the image tag payload in `.bin`.
+
 Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
 tag gets an occurrence such as `images/1.jpeg` in definition order.
 SWF 8 and later can also carry PNG or GIF89a data here. Select the

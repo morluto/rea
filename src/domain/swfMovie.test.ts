@@ -829,7 +829,7 @@ const opacityImage = (alpha: Buffer, code: 35 | 90 = 35) =>
   swfTag(code, splitImagePayload(code, embeddedImages().jpeg, alpha));
 const sixPixels = Buffer.of(0, 51, 102, 153, 204, 255);
 const sixCompressed = deflateSync(sixPixels);
-const maskOf = (
+const firstImage = (
   data: Buffer,
   expanded?: number,
   maximum = DEFAULT_SWF_READER_LIMITS.movie_bytes,
@@ -842,10 +842,143 @@ const maskOf = (
   return result.value.images[0]!;
 };
 
+const splitJpeg = () => {
+  const { jpeg } = embeddedImages();
+  const boundary = jpeg.indexOf(Buffer.of(0xff, 0xc0));
+  expect(boundary).toBeGreaterThan(2);
+  const tables = Buffer.concat([
+    jpeg.subarray(0, boundary),
+    Buffer.of(0xff, 0xd9),
+  ]);
+  const scans = Buffer.concat([Buffer.of(0xff, 0xd8), jpeg.subarray(boundary)]);
+  return { jpeg, tables, scans };
+};
+
+const sharedPhoto = (scans: Buffer, id = 17) =>
+  Buffer.concat([Buffer.of(id, 0), scans]);
+
+it.each(["FWS", "CWS"])(
+  "reconstructs several JPEGs with one shared table in %s",
+  (signature) => {
+    const { jpeg, tables, scans } = splitJpeg();
+    const first = swfTag(6, sharedPhoto(scans));
+    const data = swfMovie(
+      [first, swfTag(8, tables), swfTag(6, sharedPhoto(scans, 18))],
+      signature,
+    );
+    const result = decode(data);
+    if (!result.ok) throw new Error(result.error.message);
+    const entries = result.value.images;
+    expect(entries).toHaveLength(2);
+    const normalized = swfMovie([
+      first,
+      swfTag(8, tables),
+      swfTag(6, sharedPhoto(scans, 18)),
+    ]);
+    for (const [i, entry] of entries.entries()) {
+      expect(entry.bytes.equals(jpeg)).toBe(true);
+      expect(entry.metadata).toMatchObject({
+        tag_code: 6,
+        character_id: i + 17,
+        conversion: "jpeg",
+        image_format: "jpeg",
+        width: 3,
+        height: 2,
+        normalized_payload_offset:
+          i === 0 ? normalized.indexOf(scans) : normalized.lastIndexOf(scans),
+      });
+    }
+  },
+);
+
+it("skips legacy marker pairs on tables and scans only before SWF 8", () => {
+  const { jpeg, tables, scans } = splitJpeg();
+  const prefix = Buffer.from("ffd9ffd8", "hex");
+  const payload = sharedPhoto(Buffer.concat([prefix, scans]));
+  const data = swfMovie([
+    swfTag(8, Buffer.concat([prefix, tables])),
+    swfTag(6, payload),
+  ]);
+  data[3] = 7;
+  const entry = firstImage(data);
+  expect(entry.bytes.equals(jpeg)).toBe(true);
+  expect(entry.metadata.normalized_payload_offset).toBe(
+    data.lastIndexOf(scans),
+  );
+  data[3] = 8;
+  expect(firstImage(data).bytes.equals(payload)).toBe(true);
+});
+
+it("retains the original DefineBits payload if the table is missing or invalid", () => {
+  const { tables, scans } = splitJpeg();
+  const raw = sharedPhoto(scans);
+  const record = swfTag(6, raw);
+  for (const tags of [
+    [record],
+    [swfTag(8, tables), record, swfTag(8, tables)],
+    [swfTag(8, tables.subarray(0, -1)), record],
+    [swfTag(8, Buffer.from("ffd8ffd9", "hex")), record],
+    [swfTag(8, Buffer.from("ffd8ffdb000300ffd9", "hex")), record],
+    [swfTag(8, Buffer.from("ffd8ffc4000300ffd9", "hex")), record],
+    [swfTag(8, Buffer.from("ffd8ffdbffff00ffd9", "hex")), record],
+    [swfTag(8, scans), record],
+  ]) {
+    const entry = firstImage(swfMovie(tags));
+    expect(entry.metadata).toMatchObject({
+      tag_code: 6,
+      image_format: null,
+      conversion: tags.length === 1 ? "unsupported" : "malformed",
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  }
+});
+
+it("does not join a JPEG table to PNG bytes, short scans or invalid character IDs", () => {
+  const { tables, scans } = splitJpeg();
+  const { png } = embeddedImages();
+  for (const raw of [
+    sharedPhoto(png),
+    sharedPhoto(scans.subarray(0, -2)),
+    sharedPhoto(scans, 0),
+    Buffer.of(1),
+  ]) {
+    const entry = firstImage(swfMovie([swfTag(8, tables), swfTag(6, raw)]));
+    expect(entry.metadata.image_format).toBeNull();
+    expect(entry.bytes.equals(raw)).toBe(true);
+  }
+});
+
+it("charges the repeated table before joining every JPEG", () => {
+  const { jpeg, tables, scans } = splitJpeg();
+  const raw = sharedPhoto(scans);
+  const tag = swfTag(6, raw);
+  const data = swfMovie([swfTag(8, tables), tag, tag]);
+  const expected = jpeg.length * 2;
+  const result = decode(data, data.length, expected - 1);
+  if (!result.ok) throw new Error(result.error.message);
+  const [first, second] = result.value.images;
+  expect(first?.bytes.equals(jpeg)).toBe(true);
+  expect(second?.bytes.equals(raw)).toBe(true);
+  expect(second?.metadata).toMatchObject({
+    image_format: null,
+    conversion: "limited",
+    conversion_limits: [
+      {
+        parameter: "artifact_limits.expanded_bytes",
+        effective: expected - 1,
+        required_at_least: expected,
+      },
+    ],
+  });
+  const exact = decode(data, data.length, expected);
+  if (!exact.ok) throw new Error(exact.error.message);
+  expect(exact.value.images[1]?.bytes.equals(jpeg)).toBe(true);
+});
+
 it.each([35, 90] as const)(
   "exports exact grayscale samples from tag %i",
   (code) => {
-    const image = maskOf(swfMovie([opacityImage(sixCompressed, code)]));
+    const image = firstImage(swfMovie([opacityImage(sixCompressed, code)]));
     expect(image.alpha?.bytes).toEqual(sixCompressed);
     expect(image.alpha?.metadata).toMatchObject({
       encoding: "zlib",
@@ -882,7 +1015,7 @@ it.each([
 ])(
   "preserves invalid compressed opacity data without generating a mask %#",
   (alpha) => {
-    const image = maskOf(swfMovie([opacityImage(alpha)]));
+    const image = firstImage(swfMovie([opacityImage(alpha)]));
     expect(image.alpha?.bytes).toEqual(alpha);
     expect(image.alpha?.metadata.conversion).toBe("malformed");
     expect(image.alphaPng).toBeUndefined();
@@ -896,7 +1029,7 @@ it.each(["FWS", "CWS"] as const)(
     const tag = opacityImage(sixCompressed);
     const data = swfMovie([tag], signature);
     const inflated = signature === "FWS" ? 0 : swfMovie([tag]).length - 8;
-    const png = maskOf(data).alphaPng!;
+    const png = firstImage(data).alphaPng!;
     expect(png).toBeDefined();
     const minimum = inflated + 6 + 8 + png.bytes.length;
     for (const [effective, required] of [
@@ -904,7 +1037,7 @@ it.each(["FWS", "CWS"] as const)(
       [inflated + 13, inflated + 14],
       [minimum - 1, minimum],
     ] as const) {
-      const image = maskOf(data, effective);
+      const image = firstImage(data, effective);
       expect(image.alphaPng).toBeUndefined();
       expect(image.alpha?.metadata).toMatchObject({
         conversion: "limited",
@@ -917,7 +1050,7 @@ it.each(["FWS", "CWS"] as const)(
         ],
       });
     }
-    expect(maskOf(data, minimum).alphaPng?.bytes).toEqual(png.bytes);
+    expect(firstImage(data, minimum).alphaPng?.bytes).toEqual(png.bytes);
   },
 );
 
@@ -926,7 +1059,7 @@ it.each([0, 56, 57, 58, 61])(
   (available) => {
     const data = swfMovie([opacityImage(sixCompressed)]);
     const effective = 6 + 8 + available;
-    const image = maskOf(data, effective);
+    const image = firstImage(data, effective);
     expect(image.alphaPng).toBeUndefined();
     expect(image.alpha?.bytes).toEqual(sixCompressed);
     expect(image.alpha?.metadata).toMatchObject({
@@ -944,7 +1077,7 @@ it.each([0, 56, 57, 58, 61])(
 
 it("charges a joined stream before an earlier opacity mask", () => {
   const mask = opacityImage(sixCompressed);
-  const png = maskOf(swfMovie([mask])).alphaPng!;
+  const png = firstImage(swfMovie([mask])).alphaPng!;
   const data = swfMovie([mask, mp3StreamHead, streamBlock]);
   const minimum = 2 + 6 + 8 + png.bytes.length;
   const limited = decode(data, data.length, minimum - 1);
@@ -966,7 +1099,7 @@ it("charges a joined stream before an earlier opacity mask", () => {
 
 it("returns the unused PNG allowance to the next image", () => {
   const first = opacityImage(sixCompressed);
-  const png = maskOf(swfMovie([first])).alphaPng!;
+  const png = firstImage(swfMovie([first])).alphaPng!;
   const data = swfMovie([first, opacityImage(sixCompressed, 90)]);
   const minimum = 2 * (6 + 8 + png.bytes.length);
   const parsed = decode(data, data.length, minimum);
@@ -991,7 +1124,7 @@ it("bounds the decoded mask using the declared dimensions before inflation", () 
   const data = swfMovie([
     swfTag(35, splitImagePayload(35, jpeg, sixCompressed)),
   ]);
-  const image = maskOf(data, data.length, data.length);
+  const image = firstImage(data, data.length, data.length);
   expect(image.alpha?.metadata).toMatchObject({
     conversion: "limited",
     conversion_limits: [

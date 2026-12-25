@@ -1,0 +1,100 @@
+import { BinaryReader } from "./binaryContainer.js";
+
+const legacyPrefix = Buffer.from("ffd9ffd8ffd8", "hex");
+
+export const jpegPrefixBytes = (bytes: Buffer, version: number) =>
+  version < 8 && bytes.subarray(0, legacyPrefix.length).equals(legacyPrefix)
+    ? 4
+    : 0;
+
+const segment = (reader: BinaryReader, offset: number) => {
+  const { bytes } = reader;
+  let at = offset;
+  if (bytes[at++] !== 0xff) return;
+  while (bytes[at] === 0xff) at++;
+  if (at + 3 > bytes.length - 2) return;
+  const marker = bytes[at++]!;
+  if (!marker || (marker >= 0xd0 && marker <= 0xd9)) return;
+  const size = reader.u16(at);
+  if (size < 2 || at + size > bytes.length - 2) return;
+  return { marker, at, size };
+};
+
+const completeTables = (bytes: Buffer, marker: number) => {
+  let at = 0;
+  while (at < bytes.length) {
+    const info = bytes[at++]!;
+    if ((info & 15) > 3 || info > 0x13) return false;
+    if (marker === 0xdb) {
+      at += info >>> 4 === 0 ? 64 : 128;
+    } else {
+      if (at + 16 > bytes.length) return false;
+      let symbols = 0;
+      for (let i = 0; i < 16; i++) symbols += bytes[at++]!;
+      if (!symbols || symbols > 256) return false;
+      at += symbols;
+    }
+  }
+  return at !== 0 && at === bytes.length;
+};
+
+export const readJpegTables = (input: Buffer, version: number) => {
+  const bytes = input.subarray(jpegPrefixBytes(input, version));
+  const reader = new BinaryReader(bytes, false, "swf");
+  const end = bytes.length - 2;
+  if (end < 2 || reader.u16(0) !== 0xffd8 || reader.u16(end) !== 0xffd9)
+    return null;
+  let cursor = 2;
+  let found = false;
+  while (cursor < end) {
+    const part = segment(reader, cursor);
+    if (!part) return null;
+    const { marker, at, size } = part;
+    if (marker === 0xdb || marker === 0xc4) {
+      if (!completeTables(bytes.subarray(at + 2, at + size), marker))
+        return null;
+      found = true;
+    } else if (marker === 0xdd) {
+      if (size !== 4) return null;
+    } else if (marker !== 0xfe && (marker < 0xe0 || marker > 0xef)) return null;
+    cursor = at + size;
+  }
+  return found ? bytes.subarray(0, end) : null;
+};
+
+export const jpegDimensions = (bytes: Buffer) => {
+  const reader = new BinaryReader(bytes, false, "swf");
+  if (bytes.length < 4 || reader.u16(bytes.length - 2) !== 0xffd9) return;
+  let at = 2;
+  let frame: { width: number; height: number } | undefined;
+  while (at < bytes.length - 2) {
+    const part = segment(reader, at);
+    if (!part) return;
+    const { marker, size } = part;
+    at = part.at;
+    if (marker === 0xda) {
+      if (
+        size < 8 ||
+        size !== 6 + 2 * bytes[at + 2]! ||
+        at + size === bytes.length - 2
+      )
+        return;
+      return frame;
+    }
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    ) {
+      if (frame || size < 11 || size !== 8 + 3 * bytes[at + 7]!) return;
+      const height = reader.u16(at + 3);
+      const width = reader.u16(at + 5);
+      if (!width || !height) return;
+      frame = { width, height };
+    }
+    at += size;
+  }
+  return;
+};
