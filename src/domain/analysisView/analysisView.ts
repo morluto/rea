@@ -3,6 +3,7 @@ import { projectArtifactComparisonView } from "./artifactComparisonView.js";
 import { projectBundleComparisonView } from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
+import { projectNetTraceView } from "./netTraceView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
@@ -208,6 +209,7 @@ const retainedViewProjectors: {
   inspect_web_network_capture: projectWebNetworkCaptureView,
   inspect_pcap_capture: projectPcapCaptureView,
   inspect_evtx_archive: projectEvtxArchiveView,
+  inspect_nettrace: projectNetTraceView,
   procedure_pseudo_code: projectProcedurePseudocodeView,
   read_bytes: projectNativeByteReadView,
   inspect_native_instruction: projectNativeInstructionReferencesView,

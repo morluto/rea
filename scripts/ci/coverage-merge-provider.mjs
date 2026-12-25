@@ -1,6 +1,7 @@
 import { constants } from "node:buffer";
 import { hash } from "node:crypto";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
 
 import v8 from "@vitest/coverage-v8";
@@ -450,6 +451,29 @@ function createCoverageMerger(coverage, reportCount) {
   };
 }
 
+const readOnlyReporters = new Set([
+  "text",
+  fileURLToPath(new URL("./coverage-files-reporter.mjs", import.meta.url)),
+]);
+
+async function generateReports(provider, coverage) {
+  const reporters = provider.resolveOptions()?.reporter;
+  if (!reporters?.every(([name]) => readOnlyReporters.has(name)))
+    return provider.generateReports(coverage, true);
+
+  const files = Object.values(coverage.toJSON());
+  try {
+    for (const file of files) {
+      const read = file.getLineCoverage;
+      let lines;
+      file.getLineCoverage = () => (lines ??= read.call(file));
+    }
+    await provider.generateReports(coverage, true);
+  } finally {
+    for (const file of files) delete file.getLineCoverage;
+  }
+}
+
 export default {
   async getProvider() {
     const provider = await v8.getProvider();
@@ -459,7 +483,7 @@ export default {
       const coverage = provider.createCoverageMap();
       const mergeReport = createCoverageMerger(coverage, reports.length);
       for (const report of reports) mergeReport(report);
-      await provider.generateReports(coverage, true);
+      await generateReports(provider, coverage);
     };
     return provider;
   },

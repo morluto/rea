@@ -55,5 +55,24 @@ jobs:
             tar -xf -
             test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$EXPECTED_SYSTEM"
             nix flake check --no-write-lock-file -L
+            (
+              HOME=$(mktemp -d)
+              export HOME
+              version=$(nix --offline eval --raw --impure --expr "(builtins.fromJSON (builtins.readFile ./package.json)).version")
+              checkApp() {
+                local app=(nix --offline run --no-write-lock-file "$1" --)
+                local actual
+                actual=$("${app[@]}" --version)
+                test "$actual" = "$version"
+                "${app[@]}" setup --client claude_code --skill=false --yes --json > /dev/null
+              }
+              checkApp .
+              test -s "$HOME/.claude.json"
+              sha256sum "$HOME/.claude.json" > "$HOME/client.sha256"
+              checkApp .#rea
+              sha256sum --check "$HOME/client.sha256"
+            )
+            nix build --no-link -L --file nix/test-home-manager.nix
+            nix build --no-link -L --file nix/test-home-manager.nix vm
             nix build --no-write-lock-file --no-link -L .#nixos-test
           '

@@ -20,6 +20,7 @@ import {
 import { parseMcpOutputSchemaProfile } from "./config/mcpOutputSchemaProfile.js";
 import { DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET } from "./config/mcpToolsListPageBudget.js";
 import { parseMcpToolFamilies } from "./config/mcpToolFamilies.js";
+import { toolFamilyScope } from "./contracts/toolFamilyIds.js";
 import { parseMcpToolCatalogProfile } from "./config/mcpToolCatalogProfile.js";
 import {
   DISCOVER_TOOLS,
@@ -573,10 +574,7 @@ const doctorExpectationForEnvironment = async (
     outputProfile.ok ? outputProfile.value : undefined,
   );
   const families = parseMcpToolFamilies(environment.REA_MCP_TOOL_FAMILIES);
-  const selection =
-    families.ok && families.value !== undefined
-      ? new Set(families.value)
-      : undefined;
+  const selection = families.ok ? toolFamilyScope(families.value) : undefined;
   const catalogProfile = parseMcpToolCatalogProfile(
     environment.REA_MCP_TOOL_CATALOG_PROFILE,
   );

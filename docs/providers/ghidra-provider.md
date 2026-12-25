@@ -92,6 +92,20 @@ provider stays bound to the target; runtime failure never selects another
 provider automatically. The contracts below describe Ghidra observations,
 not equivalence with another engine's pseudocode or analysis database.
 
+## Compiled bridge cache
+
+Ghidra compiles REA's Java bridge when a session starts. On Linux and macOS, REA
+keeps the compiled classes in `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge`
+(`~/Library/Caches/rea/ghidra-bridge` on macOS) and copies them into later
+sessions, so only the first start compiles them. The cache holds no target data.
+
+REA compiles the bridge again when the bridge sources, a library in the Ghidra
+installation, the Ghidra release or the JDK changes. It keeps the eight most
+recently used builds. If the directory is missing, unwritable, or writable by
+other accounts, the session starts without the cache. You can delete the
+directory at any time; `rea uninstall --purge-data` also removes it. Windows
+sessions compile the bridge on every start.
+
 ## Request payload ceiling
 
 Ghidra requests use `REA_BRIDGE_MAX_REQUEST_BYTES`: default 16 MiB, with a

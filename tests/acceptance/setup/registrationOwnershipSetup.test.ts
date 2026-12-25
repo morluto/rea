@@ -328,6 +328,7 @@ for (const [runtime, launcher] of [
   ["removed", ["rea-agents", "scripts", "rea.mjs"]],
   ["current", ["rea-agents", "scripts", "rea.mjs"]],
   ["removed", [".bin", "rea"]],
+  ["current", [".bin", "rea-agents"]],
 ] as const)
   cliTest(
     `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime, ${launcher.join("/")})`,
