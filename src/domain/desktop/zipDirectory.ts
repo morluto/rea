@@ -82,6 +82,17 @@ const directoryCandidate = (
   return deferred ? undefined : classic;
 };
 
+const DIGITAL_SIGNATURE_RECORD = 0x05054b50;
+
+const isDigitalSignatureRecord = (
+  reader: BinaryReader,
+  at: number,
+  end: number,
+): boolean =>
+  end - at >= 6 &&
+  reader.u32(at) === DIGITAL_SIGNATURE_RECORD &&
+  at + 6 + reader.u16(at + 4) === end;
+
 const directoryEnd = (reader: BinaryReader) => {
   let empty: ReturnType<typeof directoryCandidate>;
   for (const eocd of zipEndOfCentralDirectoryCandidates(reader.bytes)) {
@@ -189,6 +200,11 @@ export const scanZipDirectory = (
   let count = 0;
   let seen = 0;
   for (let at = start; at < located.end;) {
+    if (BigInt(seen) === located.entries) {
+      if (!isDigitalSignatureRecord(reader, at, located.end)) return undefined;
+      at = located.end;
+      break;
+    }
     const extent =
       at === start && located.first !== undefined
         ? located.first

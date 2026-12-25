@@ -17,6 +17,31 @@ it("returns the inflated bytes of a deflate member", async () => {
   expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
 });
 
+it("reads a member beside a central-directory digital signature", async () => {
+  const archive = zipArchive([{ name: "profile.txt", data: "hello" }]);
+  const end = archive.length - 22;
+  const signature = Buffer.alloc(10);
+  signature.writeUInt32LE(0x05054b50, 0);
+  signature.writeUInt16LE(4, 4);
+  const signed = Buffer.concat([
+    archive.subarray(0, end),
+    signature,
+    archive.subarray(end),
+  ]);
+  signed.writeUInt32LE(
+    archive.readUInt32LE(end + 12) + signature.length,
+    end + signature.length + 12,
+  );
+  expect(scanZipDirectory(signed, 1)).toMatchObject({
+    count: 1,
+    centralRecordCount: 1,
+  });
+  const read = await readZipMemberBytes(signed);
+  expect(read.ok).toBe(true);
+  if (!read.ok) return;
+  expect(read.value.map((member) => member.name)).toEqual(["profile.txt"]);
+});
+
 it("returns a deflate member marked with the MS-DOS directory bit", async () => {
   const text = "kept-value";
   const read = await readZipMemberBytes(
