@@ -4,6 +4,7 @@ import {
   type Entry,
   type EntryGetDataOptions,
   type FileEntry,
+  type LocalDirectory,
   type Writer,
 } from "@zip.js/zip.js";
 
@@ -25,15 +26,18 @@ const LOCAL_CHECK_FIELDS = [
   "uncompressedSize",
 ] as const;
 
-const onlyOmitsLocalChecks = (entry: FileEntry, cause: unknown): boolean =>
-  cause instanceof Error &&
-  "reason" in cause &&
-  cause.reason === WARNING_MISMATCHED_LOCAL_FILE_HEADER_CRC32_OR_SIZES &&
-  entry.localDirectory?.bitFlag.dataDescriptor === false &&
-  LOCAL_CHECK_FIELDS.every((field) => {
-    const local = entry.localDirectory?.[field];
-    return local === 0 || local === entry[field];
-  });
+const onlyOmitsLocalChecks = (entry: FileEntry, cause: unknown): boolean => {
+  const local: Partial<LocalDirectory> | undefined = entry.localDirectory;
+  return (
+    cause instanceof Error &&
+    "reason" in cause &&
+    cause.reason === WARNING_MISMATCHED_LOCAL_FILE_HEADER_CRC32_OR_SIZES &&
+    local?.bitFlag?.dataDescriptor === false &&
+    LOCAL_CHECK_FIELDS.every(
+      (field) => local[field] === 0 || local[field] === entry[field],
+    )
+  );
+};
 
 export const readZipMemberData = async <T>(
   entry: FileEntry,
