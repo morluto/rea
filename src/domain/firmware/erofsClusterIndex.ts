@@ -88,10 +88,10 @@ export const readErofsClusterMap = async (
   if (
     inode.layout === EROFS_LAYOUT.compressedCompact &&
     !wholeFilePacked &&
-    clusterBits > LARGEST_COMPACT_CLUSTER_BITS
+    (clusterBits !== blockBits || clusterBits > LARGEST_COMPACT_CLUSTER_BITS)
   )
     throw erofsUnsupported(
-      `inode ${String(inode.number)} uses a compact index with ${String(2 ** clusterBits)}-byte clusters`,
+      `inode ${String(inode.number)} uses a compact index with ${String(2 ** clusterBits)}-byte clusters in ${String(2 ** blockBits)}-byte blocks`,
       offset + 7,
       "h_clusterbits",
     );
@@ -134,7 +134,6 @@ export class ErofsClusterIndex {
   constructor(
     private readonly inode: ErofsInode,
     private readonly map: ErofsClusterMap,
-    blockSize: number,
     private readonly read: ErofsMetadataRead,
   ) {
     this.#clusterBytes = 2 ** map.clusterBits;
@@ -150,7 +149,11 @@ export class ErofsClusterIndex {
               packEntries: 1,
             },
           ]
-        : this.#compactRegions(Math.ceil(inode.size / blockSize));
+        : this.#compactRegions();
+  }
+
+  get bytes(): number {
+    return this.end - this.#regions[0]!.offset;
   }
 
   get end(): number {
@@ -189,7 +192,7 @@ export class ErofsClusterIndex {
     }
   }
 
-  #compactRegions(blocks: number): readonly IndexRegion[] {
+  #compactRegions(): readonly IndexRegion[] {
     const { headerEnd, narrowPacks, clusterBits } = this.map;
     const aligned = Math.ceil(headerEnd / COMPACT_ALIGNMENT);
     const lead = Math.min(
@@ -197,8 +200,10 @@ export class ErofsClusterIndex {
       (aligned * COMPACT_ALIGNMENT - headerEnd) / 4,
     );
     const narrow =
-      narrowPacks && clusterBits <= LARGEST_NARROW_CLUSTER_BITS && lead < blocks
-        ? Math.floor((blocks - lead) / COMPACT_ENTRIES.narrow) *
+      narrowPacks &&
+      clusterBits <= LARGEST_NARROW_CLUSTER_BITS &&
+      lead < this.count
+        ? Math.floor((this.count - lead) / COMPACT_ENTRIES.narrow) *
           COMPACT_ENTRIES.narrow
         : 0;
     const wide = { packBytes: COMPACT_PACK.wide, packEntries: 2 };

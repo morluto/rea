@@ -115,6 +115,7 @@ export class ErofsArtifactReader extends FilesystemImageArtifactReader<
 
 class ErofsImageVolume implements FilesystemImageVolume<ErofsInode> {
   readonly #volume: ErofsVolume;
+  #packedIndexCharged = false;
 
   constructor(
     readonly superblock: ErofsSuperblock,
@@ -167,7 +168,16 @@ class ErofsImageVolume implements FilesystemImageVolume<ErofsInode> {
         const refusal = erofsDecoderRefusal(algorithm, offset);
         if (refusal !== undefined) throw refusal;
         decoded += 1;
-      } else decoded += 1;
+      } else {
+        const packed = await this.#packedInode(
+          file,
+          extent.offset,
+          extent.length,
+        );
+        if (!this.#packedIndexCharged) await this.#volume.chargeIndex(packed);
+        this.#packedIndexCharged = true;
+        decoded += 1;
+      }
     }
     if (decoded > 0) return { layout: "compressed", firstStored: undefined };
     return {
@@ -232,11 +242,11 @@ class ErofsImageVolume implements FilesystemImageVolume<ErofsInode> {
     );
   }
 
-  async *#packedChunks(
+  async #packedInode(
     file: ErofsInode,
     offset: number,
     length: number,
-  ): AsyncGenerator<Buffer> {
+  ): Promise<ErofsInode> {
     const { packedInode } = this.superblock;
     if (packedInode === 0 || file.number === packedInode)
       throw erofsMalformed(
@@ -244,6 +254,23 @@ class ErofsImageVolume implements FilesystemImageVolume<ErofsInode> {
         file.offset,
         "h_fragmentoff",
       );
+    const packed = await this.node(packedInode);
+    const end = offset + length;
+    if (end > packed.size)
+      throw erofsMalformed(
+        `inode ${String(file.number)} refers to packed bytes ${String(offset)} to ${String(end - 1)} of ${String(packed.size)}`,
+        file.offset,
+        "h_fragmentoff",
+      );
+    return packed;
+  }
+
+  async *#packedChunks(
+    file: ErofsInode,
+    offset: number,
+    length: number,
+  ): AsyncGenerator<Buffer> {
+    const packed = await this.#packedInode(file, offset, length);
     const end = offset + length;
     let position = offset;
     const latest = this.packed.latest;
@@ -256,13 +283,6 @@ class ErofsImageVolume implements FilesystemImageVolume<ErofsInode> {
       if (held.length > 0) yield held;
     }
     if (position >= end) return;
-    const packed = await this.node(packedInode);
-    if (end > packed.size)
-      throw erofsMalformed(
-        `inode ${String(file.number)} refers to packed bytes ${String(offset)} to ${String(end - 1)} of ${String(packed.size)}`,
-        file.offset,
-        "h_fragmentoff",
-      );
     for await (const extent of this.#volume.extents(packed, position)) {
       if (position >= end) return;
       if (extent.kind === "packed")

@@ -412,6 +412,22 @@ describe("packed data shared by several files", () => {
     const image = await listing(bytes);
     expectImageContent(image.contents.get("first"), packed.subarray(0, 100));
     expect(image.contents.get("late")).toMatch(/packed bytes 0 to 89999/u);
+    expect(image.coverage?.status).toBe("unknown");
+  });
+
+  it("counts the packed data's index once toward the mapping limit", async () => {
+    const { bytes } = buildErofsImage(files.slice(0, 5), options);
+    const indexBytes = Math.ceil(packed.length / BLOCK) * 4;
+    await expect(
+      listing(bytes, { mapping_bytes: 5 * 8 + 8 + indexBytes - 32 }),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      message: expect.stringContaining("artifact_limits.erofs.mapping_bytes"),
+    });
+    const image = await listing(bytes, {
+      mapping_bytes: 5 * 8 + 8 + indexBytes + 32,
+    });
+    expect(image.coverage?.status).toBe("complete");
   });
 });
 
@@ -507,7 +523,43 @@ describe("damaged and incomplete images", () => {
       damage: ({ bytes, inodeOffset }) => {
         bytes.writeUInt32LE(9999, inodeOffset.get("file")! + 16);
       },
+      reason: /outside the filesystem, which ends at byte \d+/u,
+      stage: "listing",
+    },
+    {
+      name: "data that points into the bytes after the filesystem",
+      node: { path: "file", data: large },
+      damage: ({ bytes, inodeOffset }) => {
+        bytes.writeUInt32LE(
+          bytes.length / BLOCK,
+          inodeOffset.get("file")! + 16,
+        );
+        return Buffer.concat([bytes, Buffer.alloc(large.length + BLOCK)]);
+      },
+      reason: /outside the filesystem, which ends at byte \d+/u,
+      stage: "listing",
+    },
+    {
+      name: "data that the shortened image lacks",
+      node: { path: "file", data: large },
+      damage: ({ bytes, inodeOffset }) => {
+        const blocks = bytes.length / BLOCK;
+        bytes.writeUInt32LE(blocks + 100, 1024 + 36);
+        bytes.writeUInt32LE(blocks + 1, inodeOffset.get("file")! + 16);
+      },
       reason: /past the \d+ available image bytes/u,
+      stage: "listing",
+    },
+    {
+      name: "a compact index whose clusters are larger than a block",
+      node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }], {
+        index: "compact",
+      }),
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 7]! |= 1;
+      },
+      reason: /compact index with 8192-byte clusters in 4096-byte blocks/u,
       stage: "listing",
     },
   ])(
