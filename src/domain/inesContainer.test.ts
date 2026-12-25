@@ -182,6 +182,26 @@ it.each([
   },
 );
 
+it.each([8, 9, 10, 11])(
+  "refuses nonzero classic reserved header byte %i",
+  (index) => {
+    const bytes = header();
+    bytes[index] = 1;
+    expect(parseInesLayout(bytes, 16_400)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed",
+        format: "ines",
+        detail: expect.stringContaining(
+          `reserved header byte ${String(index)} is nonzero`,
+        ),
+        offset: index,
+        field: "bytes 8..15",
+      },
+    });
+  },
+);
+
 it.each([
   {
     label: "short header",
