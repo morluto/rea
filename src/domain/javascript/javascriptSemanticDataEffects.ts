@@ -95,7 +95,7 @@ export const collectJavaScriptSemanticDataEffects = (
   const configuration = configurations.output;
   const requests = candidateRequests.output.filter(
     ({ node, operation }) =>
-      !hostRefusesJavaScriptRequest(node, operation.method),
+      !hostRefusesJavaScriptRequest(node, operation.method, state),
   );
   const defaults = collectDefaults(context, configuration);
   const responseConsumers = collectResponseConsumers(context, requests);

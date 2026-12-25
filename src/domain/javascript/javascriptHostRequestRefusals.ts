@@ -9,6 +9,11 @@ import {
   staticObjectPropertyReader,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
+import {
+  intrinsicPrototypeMemberMayHaveChanged,
+  opaqueCodeMayChangeGlobalRead,
+} from "./javascriptSemanticEffectLog.js";
+import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 
 /** RFC 9110 `token`, the grammar of methods, header names and subprotocols. */
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
@@ -70,7 +75,22 @@ const provenBody = (node: t.Node): boolean => {
   );
 };
 
-const fetchRefused = (node: t.Node): boolean => {
+const inheritedIteratorMayHaveChanged = (
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  state: JavaScriptSemanticAnalysisState,
+  constructor: "Object" | "Array",
+): boolean =>
+  intrinsicPrototypeMemberMayHaveChanged(
+    state,
+    constructor,
+    "Symbol.iterator",
+    node,
+  ) || opaqueCodeMayChangeGlobalRead(node.callee, state, constructor, node);
+
+const fetchRefused = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
   if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
     return false;
   const [input, init] = node.arguments;
@@ -115,10 +135,17 @@ const fetchRefused = (node: t.Node): boolean => {
   const record = unwrapJavaScriptExpression(headers.value).node;
   if (!t.isObjectExpression(record)) return false;
   const names = recordHeaderNames(record);
-  return names !== undefined && names.some((name) => !TOKEN.test(name));
+  return (
+    names !== undefined &&
+    names.some((name) => !TOKEN.test(name)) &&
+    !inheritedIteratorMayHaveChanged(node, state, "Object")
+  );
 };
 
-const webSocketRefused = (node: t.Node): boolean => {
+const webSocketRefused = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
   if (!t.isNewExpression(node)) return false;
   const [target, protocols] = node.arguments;
   if (target === undefined || t.isSpreadElement(target)) return false;
@@ -137,18 +164,19 @@ const webSocketRefused = (node: t.Node): boolean => {
     const name = stringValue(element ?? undefined);
     return name === undefined ? [] : [name];
   });
-  return (
+  const refused =
     known.some((name) => !TOKEN.test(name)) ||
-    new Set(known).size !== known.length
-  );
+    new Set(known).size !== known.length;
+  return refused && !inheritedIteratorMayHaveChanged(node, state, "Array");
 };
 
 export const hostRefusesJavaScriptRequest = (
   node: t.Node,
   method: string,
+  state: JavaScriptSemanticAnalysisState,
 ): boolean =>
   method === "fetch"
-    ? fetchRefused(node)
+    ? fetchRefused(node, state)
     : method === "WebSocket"
-      ? webSocketRefused(node)
+      ? webSocketRefused(node, state)
       : false;
