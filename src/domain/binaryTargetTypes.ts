@@ -329,6 +329,15 @@ type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
     readonly managed?: never;
   };
 
+export interface MachODebugCompanion {
+  readonly sourcePath: string;
+  readonly memberPath: string;
+  readonly memberSha256: string;
+  readonly memberSizeBytes: number;
+  readonly memberSlice?: UniversalMachOSlice;
+  readonly uuid: string;
+}
+
 export type BinaryTarget =
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
   | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
@@ -348,9 +357,17 @@ export type BinaryTarget =
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
+      readonly debugCompanion?: MachODebugCompanion;
     })
   | (ExecutableTarget & {
-      readonly format: "mach-o" | "dos-mz" | "dos-com";
+      readonly format: "mach-o";
+      readonly universalSlice?: never;
+      readonly executableRole?: never;
+      readonly managed?: never;
+      readonly debugCompanion?: MachODebugCompanion;
+    })
+  | (ExecutableTarget & {
+      readonly format: "dos-mz" | "dos-com";
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
@@ -362,6 +379,7 @@ export type BinaryTarget =
       readonly universalContainerKind?: "fat32" | "fat64";
       readonly executableRole?: never;
       readonly managed?: never;
+      readonly debugCompanion?: MachODebugCompanion;
     })
   | (BinaryTargetIdentity & {
       readonly kind: "executable";

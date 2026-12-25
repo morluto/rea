@@ -260,6 +260,24 @@ describe("RomfsArtifactReader boundaries", () => {
       },
     });
   });
+
+  it("reports the measured volume-name bounds when the name runs to the end of the file", async () => {
+    const bytes = Buffer.alloc(24);
+    bytes.write("-rom1fs-", 0, "latin1");
+    bytes.writeUInt32BE(24, 8);
+    bytes.fill(0x61, 16);
+    const path = await writeBoundaryImage(bytes);
+    await expect(readBoundary(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "romfs",
+        offset: 16,
+        field: "volume_name",
+        extent: { availableBytes: 8, requiredBytes: 9 },
+      },
+    });
+  });
 });
 
 describe("RomfsArtifactReader partial inventories", () => {

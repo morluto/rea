@@ -28,6 +28,7 @@ describe("REA's CLI command table", () => {
           vector_table_address: "--vector-table-address",
           entry_point: "--entry-point",
           flash_offset: "--flash-offset",
+          dsym_path: "--dsym-path",
           provider_id: "--provider",
           snapshot_path: "--snapshot",
         },

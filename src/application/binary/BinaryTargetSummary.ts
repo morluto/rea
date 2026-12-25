@@ -34,6 +34,17 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
       : target.format === "gamecube-dol"
         ? { entry_point: target.entryPoint }
         : {}),
+    ...(target.format !== "mach-o" && target.format !== "mach-o-universal"
+      ? {}
+      : target.debugCompanion === undefined
+        ? {}
+        : {
+            debug_companion: {
+              source_path: target.debugCompanion.sourcePath,
+              uuid: target.debugCompanion.uuid,
+              member_sha256: target.debugCompanion.memberSha256,
+            },
+          }),
     ...(target.format === "esp-app-program"
       ? {
           ...espAppSelectionFields(target),
