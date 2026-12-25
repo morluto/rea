@@ -11,7 +11,6 @@ import { err, type Result } from "../domain/result.js";
 import type { AnalysisExecution } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "./binary/BinarySessionPort.js";
 import {
-  analysisErrorWithCleanupFailure,
   analysisErrorWithCloseRejection,
   withInheritedCleanupOwnership,
 } from "../domain/analysisErrorCleanup.js";
@@ -39,8 +38,8 @@ export const directAnalysisCleanupFailure = (
 ) => ({
   ok: false as const,
   error: result.ok
-    ? error
-    : analysisErrorWithCleanupFailure(result.error, error),
+    ? failedFinalization(error)
+    : analysisErrorWithCloseRejection(result.error, error),
   cleanup: { error, result },
   ...(callerInputPath === undefined ? {} : { callerInputPath }),
 });
@@ -67,12 +66,10 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   return closed.ok ? value : onCleanupFailure(value, closed.error);
 };
 
-export const managedAnalysisCleanupFailure = (
-  result: Result<AnalysisExecution, AnalysisError>,
+const failedFinalization = (
   error: AnalysisError,
-): Result<AnalysisExecution, AnalysisError> => {
-  if (!result.ok)
-    return err(analysisErrorWithCloseRejection(result.error, error));
+  completed?: JsonValue,
+): AnalysisError => {
   const failure = new ProviderAdapterError(
     error instanceof ProviderAdapterError ? error.providerId : "rea",
     "close_binary",
@@ -85,9 +82,21 @@ export const managedAnalysisCleanupFailure = (
       },
       ...childFailureDiagnostics(
         { cleanup_error: { error } },
-        { partial_observation: jsonValueSchema.parse(result.value) },
+        completed === undefined
+          ? undefined
+          : { partial_observation: completed },
       ),
     },
   );
-  return err(withInheritedCleanupOwnership(failure, error));
+  return withInheritedCleanupOwnership(failure, error);
 };
+
+export const managedAnalysisCleanupFailure = (
+  result: Result<AnalysisExecution, AnalysisError>,
+  error: AnalysisError,
+): Result<AnalysisExecution, AnalysisError> =>
+  err(
+    result.ok
+      ? failedFinalization(error, jsonValueSchema.parse(result.value))
+      : analysisErrorWithCloseRejection(result.error, error),
+  );

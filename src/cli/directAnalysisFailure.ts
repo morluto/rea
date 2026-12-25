@@ -88,6 +88,36 @@ const directFailureProjection = (
     projectInvocationFailure(failure, callerInputPath);
   if (failed === undefined) return project(error);
   const { result } = failed;
+  if (!error.cleanupIncomplete) {
+    if (!result.ok) return project(error);
+    const history = error.diagnosticsFor("invocation");
+    return {
+      ...project(error),
+      message: "Analysis completed before the first cleanup attempt failed.",
+      remediation: {
+        action: "Cleanup has since completed. Use the returned observation.",
+      },
+      details: {
+        cleanup: "complete",
+        ...(history === undefined ? {} : { cleanup_history: history }),
+        partial_observation: result.value,
+      },
+    };
+  }
+  if (
+    !result.ok &&
+    failed.error.carriesCleanup &&
+    !failed.error.cleanupIncomplete
+  ) {
+    const primary = project(result.error);
+    const history = error.diagnosticsFor("invocation");
+    return history === undefined
+      ? primary
+      : {
+          ...primary,
+          details: { ...primary.details, cleanup_history: history },
+        };
+  }
   const cleanup = project(failed.error);
   if (!result.ok) {
     const primary = project(result.error);
