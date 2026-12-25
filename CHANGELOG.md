@@ -194,7 +194,7 @@
 
 - Keep the namespace and member name visible in [ActionScript 3 interface calls](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods), including lookups on Haxe maps. Distinguish private fields by their namespace pool entries, even when the namespace strings match.
 
-- Follow parameters and initial values captured by closures, including strings, numbers, Booleans, nulls, empty collections and calculated values. [Source positions](https://github.com/morluto/rea/pull/23839) and [local debug records](https://github.com/morluto/rea/pull/23768) can appear during closure setup, class export and exception handling. Thanks @XiaoBinGan.
+- Follow parameters and initial values captured by closures, including strings, numbers, Booleans, nulls, empty collections and calculated values. [Source positions](https://github.com/morluto/rea/pull/23839) and [local debug records](https://github.com/morluto/rea/pull/23768) can appear during closure setup, class export and exception handling, and before switch cases. Thanks @XiaoBinGan.
 
 - Trace calls, constructors, casts, enumeration and default XML namespaces. When a property search spans namespaces, the listing keeps the lookup index, name and strictness of the search. Public members named like keywords use brackets.
 
