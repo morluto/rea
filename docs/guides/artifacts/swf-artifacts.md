@@ -949,6 +949,14 @@ inside the enclosing arm. The final cases of two nested switches can
 resume at the same instruction when earlier cases in both switches jump
 to it. More than 32 nested switches returns `limited`.
 
+A switch table can appear inside an `if` branch or a comparison in a
+sparse switch. Its labels must stay inside that branch. If the switch and
+the branch end at the same instruction, the listing closes the switch
+first and shows the shared code once. That includes a shared final
+`returnvoid`. If every case returns or throws, the listing resumes at
+the end of the branch only when the last case ends there. A jump left
+after a return can confirm that boundary but cannot set it.
+
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
@@ -978,6 +986,19 @@ statement text. If it runs out, look for `limited`. Increase
 Reconstruction never executes a script.
 
 ### Extract embedded images
+
+Early movies can share one set of JPEG tables. For
+[`DefineBits`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=139),
+REA joins each image to the movie's single `JPEGTables` record.
+`conversion: "jpeg"` identifies the assembled file. It has no physical
+`source_location`. The normalized offset points to the image's start
+marker in the movie. The media allowance counts the full size of every
+assembled JPEG, including the reused tables. Missing, duplicate or
+invalid tables leave the image tag payload in `.bin`. Every 8-bit or 16-bit
+[quantization value](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=44)
+must be nonzero. A
+[Huffman table](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=54)
+must leave the all-ones code unused at every length.
 
 Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
 tag gets an occurrence such as `images/1.jpeg` in definition order.
@@ -1032,9 +1053,12 @@ rejected image if both bytes are present.
 
 For [`DefineBitsLossless`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=142)
 and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=144),
-`bitmap_format: 5` gives one four-byte record per pixel. REA exports an
+`bitmap_format: 5` gives one four-byte record per pixel. With
+`bitmap_format: 3`, each pixel selects one of up to 256 palette entries.
+REA skips padding at the end of each row and keeps the original tag
+if a pixel refers outside the palette. Both formats produce an
 RGB or RGBA PNG in the same definition order as embedded images. For
-RGBA pixels, it reverses premultiplication and rounds to the nearest
+RGBA pixels, REA reverses premultiplication and rounds to the nearest
 channel value. A fully transparent pixel becomes transparent black.
 
 A generated PNG reports `conversion: "png"` and no physical
@@ -1095,8 +1119,10 @@ two endpoints separately. For example, `morphs/1.start.svg` and
 `morphs/1.end.svg` show the first morph at ratios 0 and 65535. Both
 carry the same character ID. Check `morph_endpoint` to tell them apart.
 REA applies the shared style changes to each endpoint's geometry and
-uses its own bounds, line widths and colors. It exports solid fills and
-strokes. It does not interpolate intermediate frames.
+uses its own bounds, line widths and colors. Each SVG keeps its endpoint's
+matrix, stop positions and colors for [linear and radial gradients](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=151).
+Both tags support gradient fills. Tag 84 also supports gradient strokes.
+REA does not interpolate intermediate frames.
 
 If either endpoint cannot be converted, `morphs/1.bin` holds the complete
 tag payload. Morph numbering is independent of the static shapes above.

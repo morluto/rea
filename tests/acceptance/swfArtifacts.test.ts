@@ -5,7 +5,11 @@ import { expect } from "vitest";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { deflateSync } from "node:zlib";
-import { embeddedImages, splitImagePayload } from "../fixtures/swfImage.js";
+import {
+  embeddedImages,
+  splitJpeg,
+  splitImagePayload,
+} from "../fixtures/swfImage.js";
 import { swfShape, morphShape } from "../fixtures/swfShape.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { haxeBatches, mtascEcho } from "../fixtures/swfCompiler.js";
@@ -629,6 +633,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-images-");
     const images = embeddedImages();
+    const { tables, scans } = splitJpeg(images.jpeg);
     const unknown = Buffer.of(99, 0, 7, 8);
     const tags = [
       ...Object.values(images).map((bytes, i) =>
@@ -642,6 +647,8 @@ cliTest(
           deflateSync(Buffer.of(255, 22, 44, 88, 128, 64, 32, 16)),
         ]),
       ),
+      tag(8, tables),
+      tag(6, Buffer.concat([Buffer.of(24, 0), scans])),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -674,7 +681,25 @@ cliTest(
       });
       expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
       const expected = { ...images, bin: unknown };
-      expect(inventory.occurrences).toHaveLength(6);
+      expect(inventory.occurrences).toHaveLength(7);
+      const assembled = "images/6.jpeg";
+      expect(inventory.occurrences[6]).toMatchObject({
+        logical_path: assembled,
+        format_metadata: {
+          kind: "swf-image",
+          tag_code: 6,
+          character_id: 24,
+          conversion: "jpeg",
+          image_format: "jpeg",
+          width: 3,
+          height: 2,
+        },
+        source_location: null,
+      });
+      for (const dir of [cliRoot, mcpRoot])
+        expect((await readFile(join(dir, assembled))).equals(images.jpeg)).toBe(
+          true,
+        );
       const bitmap = "images/5.png";
       expect(inventory.occurrences[5]).toMatchObject({
         logical_path: bitmap,

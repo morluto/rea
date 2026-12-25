@@ -261,3 +261,98 @@ it.each(["FWS", "CWS"])(
     );
   },
 );
+
+const indexed = (
+  palette: Buffer,
+  rows: Buffer,
+  width: number,
+  height: number,
+  colors: number,
+) => {
+  const block = payload(Buffer.concat([palette, rows]), width, height, 3);
+  return Buffer.concat([
+    block.subarray(0, 7),
+    Buffer.of(colors - 1),
+    block.subarray(7),
+  ]);
+};
+
+it.each([20, 36] as const)(
+  "uses tag %i palette entries and skips each row's own padding",
+  (code) => {
+    const rgb = Buffer.of(14, 33, 110, 240, 250, 20);
+    const rgba = Buffer.of(14, 33, 110, 255, 120, 0, 90, 128);
+    const indices = Buffer.of(0, 1, 0, 255, 1, 0, 1, 84);
+    const raw = indexed(code === 20 ? rgb : rgba, indices, 3, 2, 2);
+    const entry = images([swfTag(code, raw)])[0]!;
+    expect(entry.metadata).toMatchObject({
+      tag_code: code,
+      bitmap_format: 3,
+      width: 3,
+      height: 2,
+      conversion: "png",
+      normalized_payload_offset: 26,
+    });
+    const dark = code === 20 ? rgb.subarray(0, 3) : rgba.subarray(0, 4);
+    const light = code === 20 ? rgb.subarray(3) : Buffer.of(239, 0, 179, 128);
+    const filter = Buffer.of(0);
+    const expected = Buffer.concat([
+      filter,
+      dark,
+      light,
+      dark,
+      filter,
+      light,
+      dark,
+      light,
+    ]);
+    expect(pngRows(entry.bytes, code === 20 ? 2 : 6).equals(expected)).toBe(
+      true,
+    );
+  },
+);
+
+it.each([1, 2, 3, 4, 5])(
+  "handles an indexed width of %i with one palette entry",
+  (width) => {
+    const aligned = Math.ceil(width / 4) * 4;
+    const indices = Buffer.alloc(2 * aligned);
+    const tag = swfTag(20, indexed(Buffer.of(1, 2, 3), indices, width, 2, 1));
+    const entry = images([tag])[0]!;
+    const row = Buffer.alloc(1 + 3 * width);
+    row.fill(Buffer.of(1, 2, 3), 1);
+    expect(pngRows(entry.bytes, 2).equals(Buffer.concat([row, row]))).toBe(
+      true,
+    );
+  },
+);
+
+it("uses index 255 when the size byte represents 256 colors", () => {
+  const palette = Buffer.alloc(256 * 4);
+  palette.set([7, 10, 29, 255], 255 * 4);
+  const raw = indexed(palette, Buffer.of(0, 255, 255, 0), 2, 1, 256);
+  const entry = images([swfTag(36, raw)])[0]!;
+  expect(pngRows(entry.bytes, 6)).toEqual(
+    Buffer.of(0, 0, 0, 0, 0, 7, 10, 29, 255),
+  );
+});
+
+it.each([
+  [20, indexed(Buffer.of(1, 2, 3), Buffer.of(1, 0, 0, 0), 1, 1, 1)],
+  [36, indexed(Buffer.of(1, 2, 3, 0), Buffer.alloc(4), 1, 1, 1)],
+  [36, indexed(Buffer.of(1, 2, 3, 4), Buffer.alloc(4), 1, 1, 2)],
+  [20, indexed(Buffer.of(1, 2, 3), Buffer.of(0, 0, 0), 3, 1, 1)],
+  [20, indexed(Buffer.of(1, 2, 3), Buffer.alloc(8), 4, 1, 1)],
+  [36, Buffer.of(1, 0, 3, 1, 0, 1, 0, 0)],
+] as const)(
+  "keeps invalid palettes, indices and rows in the original tag %#",
+  (code, raw) => {
+    const entry = images([swfTag(code, raw)])[0]!;
+    expect(entry.metadata).toMatchObject({
+      bitmap_format: 3,
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  },
+);

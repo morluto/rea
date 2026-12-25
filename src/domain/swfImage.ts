@@ -1,4 +1,9 @@
 import {
+  jpegDimensions,
+  jpegMarkerPairBytes,
+  jpegPrefixBytes,
+} from "./swfJpeg.js";
+import {
   mediaLimit,
   reserve,
   stoppedBy,
@@ -25,63 +30,6 @@ interface OpacityPlane {
 
 const endPng = Buffer.from("0000000049454e44ae426082", "hex");
 const gif = Buffer.from("GIF89a");
-const strayMarkers = Buffer.from("ffd9ffd8", "hex");
-const strayJpegPrefix = Buffer.from("ffd9ffd8ffd8", "hex");
-
-const jpegDimensions = (bytes: Buffer) => {
-  const reader = new BinaryReader(bytes, false, "swf");
-  if (bytes.length < 4 || reader.u16(bytes.length - 2) !== 0xffd9) return;
-  let at = 2;
-  let frame: { width: number; height: number } | undefined;
-  let strayMarkersAt: number | undefined;
-  while (at < bytes.length - 2) {
-    if (bytes[at++] !== 0xff) return;
-    while (bytes[at] === 0xff) at++;
-    if (at + 3 > bytes.length - 2) return;
-    const marker = bytes[at++]!;
-    if (
-      !frame &&
-      strayMarkersAt === undefined &&
-      bytes.subarray(at - 2, at + 2).equals(strayMarkers)
-    ) {
-      strayMarkersAt = at - 2;
-      at += 2;
-      continue;
-    }
-    if (!marker || (marker >= 0xd0 && marker <= 0xd9)) return;
-    const size = reader.u16(at);
-    if (size < 2 || at + size > bytes.length - 2) return;
-    if (marker === 0xda) {
-      if (
-        size < 8 ||
-        size !== 6 + 2 * bytes[at + 2]! ||
-        at + size === bytes.length - 2
-      )
-        return;
-      return (
-        frame && {
-          ...frame,
-          ...(strayMarkersAt === undefined ? {} : { strayMarkersAt }),
-        }
-      );
-    }
-    if (
-      marker >= 0xc0 &&
-      marker <= 0xcf &&
-      marker !== 0xc4 &&
-      marker !== 0xc8 &&
-      marker !== 0xcc
-    ) {
-      if (frame || size < 11 || size !== 8 + 3 * bytes[at + 7]!) return;
-      const height = reader.u16(at + 3);
-      const width = reader.u16(at + 5);
-      if (!width || !height) return;
-      frame = { width, height };
-    }
-    at += size;
-  }
-  return;
-};
 
 const imageSize = (
   bytes: Buffer,
@@ -114,7 +62,7 @@ const imageFormat = (image: Buffer, version: number) => {
 };
 
 export interface SwfImageRecord {
-  readonly code: 21 | 35 | 90;
+  readonly code: 6 | 21 | 35 | 90;
   readonly bytes: Buffer;
   readonly tagOffset: number;
   readonly payloadOffset: number;
@@ -123,6 +71,7 @@ export interface SwfImageRecord {
 export const readSwfImage = (
   { code, bytes, tagOffset, payloadOffset }: SwfImageRecord,
   version: number,
+  tables: Buffer | null | undefined,
   budgets: SwfMediaBudgets,
 ): SwfImage => {
   const reader = new BinaryReader(bytes, true, "swf");
@@ -149,38 +98,40 @@ export const readSwfImage = (
       height: null,
     },
   });
-  const header = code === 21 ? 2 : code === 35 ? 6 : 8;
+  const header = code === 35 ? 6 : code === 90 ? 8 : 2;
   if (!character_id || bytes.length <= header) return raw("malformed");
-  const end = code === 21 ? bytes.length : header + reader.u32(2);
+  const end = header === 2 ? bytes.length : header + reader.u32(2);
   if (end === header || end > bytes.length) return raw("malformed");
   const encoded = bytes.subarray(header, end);
-  const start = encoded
-    .subarray(0, strayJpegPrefix.length)
-    .equals(strayJpegPrefix)
-    ? header + strayMarkers.length
-    : header;
+  const start =
+    header + jpegPrefixBytes(encoded, code === 6 ? version : undefined);
   const image = bytes.subarray(start, end);
   const format = imageFormat(image, version);
-  if (!format) return raw("unsupported");
+  if (!format || (code === 6 && format !== "jpeg")) return raw("unsupported");
   if (end < bytes.length && format !== "jpeg") return raw("malformed");
   const size = imageSize(image, format);
   if (!size) return raw("malformed");
   const { strayMarkersAt, ...dimensions } = size;
-  let output = image;
+  const parts: Buffer[] = [];
+  if (code === 6) {
+    if (!tables) return raw(tables === undefined ? "unsupported" : "malformed");
+    parts.push(tables);
+  }
   if (strayMarkersAt !== undefined) {
-    const length = image.length - strayMarkers.length;
+    parts.push(
+      image.subarray(code === 6 ? 2 : 0, strayMarkersAt),
+      image.subarray(strayMarkersAt + jpegMarkerPairBytes),
+    );
+  } else if (code === 6) parts.push(image.subarray(2));
+  let output = image;
+  if (parts.length) {
+    const length = parts.reduce((total, part) => total + part.length, 0);
     try {
       reserve(budgets.output, length, mediaLimit);
     } catch (cause) {
       return raw("limited", stoppedBy(cause, budgets));
     }
-    output = Buffer.concat(
-      [
-        image.subarray(0, strayMarkersAt),
-        image.subarray(strayMarkersAt + strayMarkers.length),
-      ],
-      length,
-    );
+    output = Buffer.concat(parts, length);
   }
   return {
     bytes: output,
@@ -194,10 +145,10 @@ export const readSwfImage = (
             normalized_removed_markers_offset:
               payloadOffset + start + strayMarkersAt,
           }),
-      conversion: "embedded",
+      conversion: code === 6 ? "jpeg" : "embedded",
       image_format: format,
     },
-    ...(code !== 21 && end < bytes.length
+    ...((code === 35 || code === 90) && end < bytes.length
       ? {
           alpha: {
             bytes: bytes.subarray(end),
