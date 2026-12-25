@@ -1,26 +1,25 @@
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../../domain/portableBundleName.js";
 import { setImmediate } from "node:timers/promises";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { summarizeEnvironmentCoverage } from "../../domain/analysisView/environmentCoverageView.js";
 import {
   TEMPLATE_RULES,
   type TemplateRule,
 } from "../../domain/analysisView/environmentManifestRules.js";
-import type { Evidence } from "../../domain/evidence.js";
 import type { EnvironmentBuildReport } from "../../domain/environmentBundleExport.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
 import {
-  BUNDLE_NAME_CONSTRAINT,
   ENVIRONMENT_EXPORT_OPERATION,
-  isPortableBundleName,
   planEnvironmentBundle,
-  registryPackageSource,
-  type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import {
   anonymousOrigin,
@@ -44,10 +43,8 @@ import {
 } from "./environmentSource.js";
 import { prepareServedState } from "./environmentState.js";
 
-/** Operation name the build command's own refusals report; each stage keeps its own. */
 export const ENVIRONMENT_BUILD_OPERATION = "environment-build";
 
-/** The opt-in rules the rebuild pipeline selects for every published capture-built environment. */
 export const DEFAULT_BUILD_TEMPLATE_RULES: readonly TemplateRule[] = [
   "after-uid-literal",
   "opaque-token",
@@ -55,10 +52,8 @@ export const DEFAULT_BUILD_TEMPLATE_RULES: readonly TemplateRule[] = [
   "prefix-variance",
 ];
 
-/** What the capture argument is, decided from its file name before anything is read. */
 export type EnvironmentBuildCaptureInput = "har" | "evidence";
 
-/** A HAR file is inspected; a JSON file must already be capture Evidence. */
 export const classifyBuildCapture = (
   path: string,
 ): Result<EnvironmentBuildCaptureInput, AnalysisInputError> => {
@@ -83,28 +78,21 @@ export const classifyBuildCapture = (
   );
 };
 
-/** Rules in the views' fixed order, so the report and manifest list them canonically. */
-export const canonicalTemplateRules = (
+const canonicalTemplateRules = (
   rules: readonly TemplateRule[],
 ): TemplateRule[] => TEMPLATE_RULES.filter((rule) => rules.includes(rule));
 
 export interface EnvironmentBuildInput {
-  /** The capture Evidence the bundle ships, read or serialized once. */
   readonly capture: EnvironmentExportFile;
   readonly captureInput: EnvironmentBuildCaptureInput;
-  /** The capture argument, absolute; names a loopback capture's environment. */
   readonly capturePath: string;
   readonly templateRules: readonly TemplateRule[];
-  /** Absolute bundle root, absent or empty; may be absent only for a dry run. */
   readonly directory?: string | undefined;
   readonly name?: string | undefined;
   readonly packageTarball?: string | undefined;
   readonly dryRun: boolean;
-  /** Called as each stage starts. */
   readonly progress?: ((stage: string) => void) | undefined;
-  /** Checked between stages; a build cancelled before the write writes nothing. */
   readonly signal?: AbortSignal | undefined;
-  /** Refuse an existing directory and never create its parent, as MCP output directories require. */
   readonly exclusiveDestination?: boolean | undefined;
 }
 
@@ -149,23 +137,22 @@ const repeatedRules = (): AnalysisInputError =>
     },
   ]);
 
-/** A cancellation, naming the bundle when it arrived after the bundle was written. */
 const cancelled = async (
   signal: AbortSignal | undefined,
   written?: string,
 ): Promise<AnalysisCancelledError | undefined> => {
-  // The stages are synchronous; yield so a pending interrupt is dispatched before checking.
   if (signal !== undefined) await setImmediate();
   return signal?.aborted === true
-    ? new AnalysisCancelledError(ENVIRONMENT_BUILD_OPERATION, {
-        cause: signal.reason,
-        ...(written === undefined
+    ? cancelledBy(
+        ENVIRONMENT_BUILD_OPERATION,
+        signal,
+        written === undefined
           ? {}
           : {
               userMessage: `The build was cancelled after it wrote the bundle at ${written}.`,
               diagnostics: { output_directory: written, bundle_written: true },
-            }),
-      })
+            },
+      )
     : undefined;
 };
 
@@ -190,7 +177,7 @@ const unnamed = (path: string): AnalysisInputError =>
   new AnalysisInputError(
     ENVIRONMENT_BUILD_OPERATION,
     {
-      userMessage: `The capture's origin is a loopback or IP address, and ${path === "" ? "retained Evidence has no file name to take one from" : `${path} yields no portable environment name (${BUNDLE_NAME_CONSTRAINT})`}; name the environment.`,
+      userMessage: `The capture's origin is a loopback or IP address, and ${path === "" ? "retained Evidence has no file name to take one from" : `${path} yields no portable environment name (${PORTABLE_BUNDLE_NAME_CONSTRAINT})`}; name the environment.`,
     },
     [
       {
@@ -215,7 +202,6 @@ const missingDirectory = (): AnalysisInputError =>
     ],
   );
 
-/** The given name; else the manifest's, unless its origin is anonymous, when the capture file names it. */
 const environmentName = (
   input: EnvironmentBuildInput,
   manifest: { readonly name: string; readonly origin: string },
@@ -233,24 +219,9 @@ const environmentName = (
   return ok(name);
 };
 
-/** A path as one POSIX shell word. */
 const shellWord = (path: string): string =>
   /^[\w./@%+=:,-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
 
-const packageSourceValue = (
-  source: EnvironmentPackageSource,
-): EnvironmentBuildReport["package_source"] =>
-  source.kind === "registry"
-    ? { kind: "registry", specifier: source.specifier }
-    : { kind: "tarball", path: source.path };
-
-/**
- * Build an agent environment bundle from capture Evidence: project the
- * manifest from the in-memory capture, authenticate the pair, prepare the
- * state the bundle's server derives and summarize what it serves, then write
- * the bundle with the export unless this is a dry run. Every file equals what
- * inspect-analysis-view and environment-export produce from the same capture.
- */
 export const buildEnvironment = async (
   input: EnvironmentBuildInput,
 ): Promise<Result<EnvironmentBuildReport, AnalysisError>> => {
@@ -271,6 +242,8 @@ export const buildEnvironment = async (
   const capture = evidence.value;
   const templateRules = canonicalTemplateRules(input.templateRules);
   input.progress?.("manifest");
+  const { inspectAnalysisView } =
+    await import("../analysisView/AnalysisViewService.js");
   const projected = await inspectAnalysisView(
     {
       source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
@@ -313,8 +286,7 @@ export const buildEnvironment = async (
   const beforeState = await cancelled(input.signal);
   if (beforeState !== undefined) return err(beforeState);
   input.progress?.("state");
-  // Prepared as the export prepares it, so its report and the bundle's README match the three-step path.
-  const served = prepareServedState(source.value, input.capture.value, {
+  const served = await prepareServedState(source.value, input.capture.value, {
     name,
     operation: ENVIRONMENT_EXPORT_OPERATION,
   });
@@ -323,10 +295,6 @@ export const buildEnvironment = async (
     ...savedCredentialWarnings(capture.parameters),
   );
 
-  const packageSource: EnvironmentPackageSource =
-    input.packageTarball === undefined
-      ? registryPackageSource()
-      : { kind: "tarball", path: input.packageTarball };
   const base = {
     name,
     capture: {
@@ -354,9 +322,9 @@ export const buildEnvironment = async (
   if (input.dryRun) {
     const beforePlan = await cancelled(input.signal);
     if (beforePlan !== undefined) return err(beforePlan);
-    const plan = planEnvironmentBundle(source.value, {
+    const plan = await planEnvironmentBundle(source.value, {
       name,
-      packageSource,
+      packageTarball: input.packageTarball,
       served: () => served,
     });
     if (!plan.ok) return plan;
@@ -370,9 +338,13 @@ export const buildEnvironment = async (
     ];
     if (
       plan.value.copies.tarball !== null &&
-      input.packageTarball !== undefined
+      plan.value.packageSource.kind === "tarball"
     ) {
-      const bytes = await packageTarballBytes(input.packageTarball);
+      const bytes = await packageTarballBytes(
+        plan.value.packageSource.path,
+        ENVIRONMENT_BUILD_OPERATION,
+        input.signal,
+      );
       if (!bytes.ok) return bytes;
       files.push({ path: plan.value.copies.tarball, bytes: bytes.value });
     }
@@ -383,7 +355,7 @@ export const buildEnvironment = async (
       directory: input.directory ?? null,
       ...base,
       tool_count: plan.value.toolCount,
-      package_source: packageSourceValue(packageSource),
+      package_source: plan.value.packageSource,
       files,
       next: [],
     });
@@ -409,11 +381,10 @@ export const buildEnvironment = async (
     directory,
     ...base,
     tool_count: exported.value.tool_count,
-    package_source: packageSourceValue(packageSource),
+    package_source: exported.value.package_source,
     files: [...exported.value.files],
     next: [`agent-env run ${shellWord(directory)}`],
   };
-  // A cancellation that arrives during the write still names the bundle it wrote.
   const afterWrite = await cancelled(input.signal, directory);
   return afterWrite === undefined ? ok(report) : err(afterWrite);
 };

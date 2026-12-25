@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -8,6 +7,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.skipIf(process.platform === "win32")(
   "reports each refused local file before device commands",
@@ -36,12 +36,11 @@ it.skipIf(process.platform === "win32")(
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client({ name: "adb-input-refusal", version: "1" });
+    const client = await linkFixtureClient(server, {
+      name: "adb-input-refusal",
+      version: "1",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     for (const { selected, hostCode } of [
       {
         selected: relative(process.cwd(), join(root, "missing")),
@@ -104,7 +103,7 @@ it.skipIf(process.platform === "win32")(
           details: {
             issues: [
               {
-                path: [field],
+                path: [field.replaceAll("_", "-")],
                 reason: "invalid_value",
                 observed: {
                   path: selected,

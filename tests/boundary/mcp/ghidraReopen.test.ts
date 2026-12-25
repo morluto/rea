@@ -5,7 +5,6 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -25,6 +24,8 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { readInventory } from "./sessionMcpHarness.js";
 
 const fixturePath = fileURLToPath(
   new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
@@ -39,6 +40,8 @@ type FixtureLaunch = {
 class FixtureLauncher implements GhidraLauncher {
   readonly launches: FixtureLaunch[] = [];
   readonly requests: string[] = [];
+  readonly handshakeReports: Record<string, unknown>[] = [];
+  mode: "success" | "interruptible_tools" = "success";
   cleanupAllowed = true;
   cleanupAttempts = 0;
 
@@ -57,6 +60,8 @@ class FixtureLauncher implements GhidraLauncher {
           profileDigest: session.profileDigest,
           targetSha256: session.targetSha256,
           transport: session.transport,
+          mode: this.mode,
+          handshakeReports: this.handshakeReports.shift() ?? {},
         }),
       },
     });
@@ -100,29 +105,27 @@ class FixtureLauncher implements GhidraLauncher {
 const installationHost: GhidraInstallationHost = {
   platform: "linux",
   architecture: "x64",
-  readText: () => "application.version=12.1.4\napplication.java.min=21\n",
+  readText: () => "application.version=12.2\napplication.java.min=25\n",
   executable: () => true,
   probeJava: () =>
     javaProbeOk<GhidraJavaObservation>({
       osArch: "amd64",
       osName: "Linux",
-      version: "21.0.11",
-      major: 21,
-      home: "/fixture/jdk-21",
+      version: "25.0.1",
+      major: 25,
+      home: "/fixture/jdk-25",
       bits: 64,
       runtime: "jdk",
     }),
 };
 
-// Only installation discovery and the Java bridge are simulated. Requests use
-// the production client, real child/socket and public MCP session routing.
 const connectGhidra = async () => {
   const directory = await createTestTempDirectory("rea-ghidra-reopen-");
   const target = join(directory, "target.elf");
   const source = elf(2, 1, 62);
   await writeFile(target, source);
   const config = parseConfig({
-    GHIDRA_INSTALL_DIR: "/fixture/ghidra_12.1.4_PUBLIC",
+    GHIDRA_INSTALL_DIR: "/fixture/ghidra_12.2_PUBLIC",
   });
   if (!config.ok) throw config.error;
   const launcher = new FixtureLauncher();
@@ -166,9 +169,10 @@ const connectGhidra = async () => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client({ name: "ghidra-reopen", version: "1.0.0" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const mcp = await linkFixtureClient(server, {
+    name: "ghidra-reopen",
+    version: "1.0.0",
+  });
   const close = async () => {
     launcher.cleanupAllowed = true;
     await Promise.allSettled([mcp.close(), server.close()]);
@@ -187,17 +191,11 @@ const connectGhidra = async () => {
     for (const launched of launcher.launches) await expectReleased(launched);
     expect(Buffer.compare(await readFile(target), source)).toBe(0);
   };
-  try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
-  } catch (cause) {
-    await close();
-    throw cause;
-  }
   return {
     clients,
     launcher,
     close,
+    activity: async () => (await readInventory(mcp)).result.analysis_activity,
     open: () =>
       mcp.callTool({ name: "open_binary", arguments: { path: target } }),
     query: (addressSuffix: number) =>
@@ -206,6 +204,22 @@ const connectGhidra = async () => {
         arguments: { address: `0x200${addressSuffix}` },
       }),
   };
+};
+
+const UNCOMMITTED_SEEDS = {
+  analysis_seeds: {
+    format: "rea-ghidra-seeds-v1",
+    sha256: "b".repeat(64),
+    entries: 1,
+    function_created: 1,
+    function_existing: 0,
+    function_failed: 0,
+    code_decoded: 0,
+    code_failed: 0,
+    label_applied: 0,
+    label_failed: 0,
+    unmapped: 0,
+  },
 };
 
 const firstLaunch = (launcher: FixtureLauncher): FixtureLaunch => {
@@ -259,6 +273,60 @@ const disconnect = async (
 describe.skipIf(process.platform === "win32")(
   "Ghidra MCP session recovery over Unix sockets",
   () => {
+    it("reports only admitted Ghidra work across cancellation and queue drain", async () => {
+      const harness = await connectGhidra();
+      const caller = new AbortController();
+      try {
+        harness.launcher.mode = "interruptible_tools";
+        expect((await harness.open()).isError).not.toBe(true);
+        expect(await harness.activity()).toEqual({
+          status: "not_observed",
+          providers: [],
+        });
+        expect((await harness.query(1)).isError).not.toBe(true);
+        const client = harness.clients[0]!;
+        const active = client.callTool(
+          "procedure_pseudo_code",
+          { document: null, procedure: "fixture_main" },
+          { signal: caller.signal },
+        );
+        await expect
+          .poll(() => harness.launcher.requests)
+          .toContain("procedure_pseudo_code");
+        const queued = client.callToolIfReady("list_segments", {});
+        expect(await harness.activity()).toMatchObject({
+          status: "busy",
+          providers: [
+            {
+              provider: { id: "ghidra" },
+              active: {
+                request_id: expect.any(Number),
+                operation: "procedure_pseudo_code",
+                elapsed_ms: expect.any(Number),
+                caller_state: "waiting",
+              },
+              queued_requests: 1,
+            },
+          ],
+        });
+        caller.abort();
+        await expect(active).resolves.toMatchObject({
+          ok: false,
+          error: { kind: "cancelled" },
+        });
+        await expect(queued).resolves.toMatchObject({ ok: true });
+        expect(await harness.activity()).toMatchObject({
+          status: "idle",
+          providers: [
+            { provider: { id: "ghidra" }, active: null, queued_requests: 0 },
+          ],
+        });
+      } finally {
+        caller.abort();
+        await harness.close();
+      }
+    });
+
     it("keeps open lazy, reuses a live child, and replaces an exited child on reopen", async () => {
       const harness = await connectGhidra();
       try {
@@ -340,6 +408,84 @@ describe.skipIf(process.platform === "win32")(
         expect(harness.launcher.launches).toHaveLength(1);
         expect((await harness.query(2)).isError).not.toBe(true);
         expect(harness.clients).toHaveLength(2);
+        expect(harness.launcher.launches).toHaveLength(2);
+      } finally {
+        await harness.close();
+      }
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "Ghidra MCP handshake rejection over Unix sockets",
+  () => {
+    it("refuses an uncommitted handshake report before the first query and replaces that session on reopen", async () => {
+      const harness = await connectGhidra();
+      try {
+        harness.launcher.handshakeReports.push(UNCOMMITTED_SEEDS);
+        expect((await harness.open()).isError).not.toBe(true);
+        expect(harness.launcher.launches).toHaveLength(0);
+        expect(parseMcpToolError(await harness.query(1))).toMatchObject({
+          error: {
+            details: {
+              operation: "list_strings",
+              diagnostics: {
+                reason: expect.stringContaining(
+                  "reported analysis seeds that the profile did not commit",
+                ),
+              },
+            },
+          },
+        });
+        const rejected = firstLaunch(harness.launcher);
+        await expectReleased(rejected);
+        expect(harness.launcher.requests).not.toContain("list_strings");
+
+        expect((await harness.query(2)).isError).toBe(true);
+        expect(harness.launcher.launches).toHaveLength(1);
+        expect(harness.launcher.requests).not.toContain("list_strings");
+
+        expect((await harness.open()).isError).not.toBe(true);
+        expect((await harness.query(3)).isError).not.toBe(true);
+        expect(harness.clients).toHaveLength(2);
+        expect(harness.launcher.launches).toHaveLength(2);
+        await expect
+          .poll(() =>
+            harness.launcher.requests.filter(
+              (method) => method === "list_strings",
+            ),
+          )
+          .toHaveLength(1);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it("retains a rejected session's failed cleanup and refuses replacement until it can be retried", async () => {
+      const harness = await connectGhidra();
+      try {
+        harness.launcher.handshakeReports.push(UNCOMMITTED_SEEDS);
+        harness.launcher.cleanupAllowed = false;
+        expect((await harness.open()).isError).not.toBe(true);
+        expect(parseMcpToolError(await harness.query(1))).toMatchObject({
+          error: { code: "cleanup_incomplete" },
+        });
+        expect(harness.launcher.cleanupAttempts).toBe(1);
+        expect(harness.launcher.requests).not.toContain("list_strings");
+        const rejected = firstLaunch(harness.launcher);
+        await access(rejected.runtimeRoot);
+
+        expect(parseMcpToolError(await harness.open())).toMatchObject({
+          error: { code: "cleanup_incomplete" },
+        });
+        expect(harness.launcher.cleanupAttempts).toBe(2);
+        expect(harness.launcher.launches).toHaveLength(1);
+        await access(rejected.runtimeRoot);
+
+        harness.launcher.cleanupAllowed = true;
+        expect((await harness.open()).isError).not.toBe(true);
+        await expectReleased(rejected);
+        expect((await harness.query(2)).isError).not.toBe(true);
         expect(harness.launcher.launches).toHaveLength(2);
       } finally {
         await harness.close();

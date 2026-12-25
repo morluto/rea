@@ -1,7 +1,5 @@
-import { open, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
-export const NATIVE_ARTIFACTS = ["jq", "sharex.exe", "freedos.edlin.exe"];
 const normalized = (value) => value.normalized_result;
 
 const retainedEntryViews = async (
@@ -57,8 +55,6 @@ const retainedEntryViews = async (
       parent_evidence_id: view.parent_evidence_id,
     });
   }
-  // Exercise the advertised summary recipe separately. A known refusal
-  // is recorded as such; it does not validate a nonexistent capability.
   try {
     const summary = await call("inspect_analysis_view", {
       source: { kind: "retained-evidence", evidence_id: info.evidence_id },
@@ -88,8 +84,6 @@ const retainedEntryViews = async (
 };
 
 const retainedJqMain = async (call, ToolFailure) => {
-  // This exact application entry is materialized in the pinned jq entry's
-  // observed MOV RDI, 0x401f00 instruction, not an original-source claim.
   let main;
   const mainEvidenceIds = [];
   let sourceId;
@@ -158,8 +152,6 @@ export const measureNativeEntry = async ({
 }) => {
   await call("open_binary", { path: values.path, provider_id: "ghidra" });
   try {
-    // DOS addresses follow the actual admitted load image. A file header
-    // offset is not a provider address or proof of runtime execution.
     let loadImage, loadImageEvidenceId;
     if (seed === undefined) {
       const imageEvidence = await call("inspect_native_load_image", {});
@@ -191,7 +183,7 @@ export const measureNativeEntry = async ({
         ? await retainedJqMain(call, ToolFailure)
         : {};
     return {
-      artifact_sha256: info.subject?.digest.sha256,
+      artifact_sha256: info.subject?.identity.sha256,
       entry_address: address,
       containing_procedure: normalized(containing),
       procedure: n.procedure,
@@ -232,41 +224,4 @@ export const measureNativeEntry = async ({
   } finally {
     await call("close_binary", {});
   }
-};
-
-export const nativeEntrySeed = async (artifact, path) => {
-  if (artifact === "jq") {
-    const file = await open(path, "r");
-    let header;
-    try {
-      header = (await file.read(Buffer.alloc(32), 0, 32, 0)).buffer;
-    } finally {
-      await file.close();
-    }
-    if (header.subarray(0, 6).toString("hex") !== "7f454c460201")
-      throw new Error("Expected ELF64 little endian entry seed");
-    return `0x${header.readBigUInt64LE(24).toString(16)}`;
-  }
-  if (artifact === "sharex.exe") {
-    const bytes = await readFile(path);
-    const pe = bytes.readUInt32LE(0x3c);
-    const optional = pe + 24;
-    if (
-      bytes.subarray(pe, pe + 4).toString("hex") !== "50450000" ||
-      bytes.readUInt16LE(pe + 4) !== 0x8664 ||
-      bytes.readUInt16LE(optional) !== 0x20b ||
-      bytes.readUInt32LE(optional + 108) <= 14 ||
-      bytes.readUInt32LE(optional + 112 + 14 * 8) !== 0 ||
-      bytes.readUInt32LE(optional + 116 + 14 * 8) !== 0
-    )
-      throw new Error(
-        "Expected the pinned native PE32+ entry seed without CLR metadata",
-      );
-    const address =
-      bytes.readBigUInt64LE(optional + 24) +
-      BigInt(bytes.readUInt32LE(optional + 16));
-    return `0x${address.toString(16)}`;
-  }
-  if (artifact === "freedos.edlin.exe") return undefined;
-  throw new Error("Select a pinned native artifact");
 };

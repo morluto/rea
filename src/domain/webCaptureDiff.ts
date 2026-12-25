@@ -1,4 +1,7 @@
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
+import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -18,20 +21,14 @@ import { fingerprintWebCaptureFrames } from "./webCaptureFrameComparison.js";
 type Dimension = WebCaptureDimension;
 type Change = WebCaptureChange;
 
-/** Compare normalized observations without treating incomplete absence as proof. */
 export const compareWebCaptures = (
   input: CompareWebCapturesInput,
 ): WebCaptureDiff => {
   const before = input.before.inspection;
   const after = input.after.inspection;
   const dimensions = compareWebCaptureDimensions(input);
-  const statuses = Object.values(dimensions).map(({ status }) => status);
   return webCaptureDiffSchema.parse({
-    overall_status: statuses.includes("changed")
-      ? "changed"
-      : statuses.includes("unknown")
-        ? "unknown"
-        : "unchanged",
+    overall_status: comparisonStatusForRows(Object.values(dimensions)),
     before_target: {
       target_id: before.target.target_id,
       url: before.target.url,
@@ -42,7 +39,7 @@ export const compareWebCaptures = (
     },
     dimensions,
     limitations: [
-      "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable.",
+      "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable. A changed dimension with a non-null reason had incomplete coverage, so its total_changes is a lower bound and further changes may be hidden.",
       ...(!domValueLengthsComparable(before.dom, after.dom)
         ? [
             "DOM value-length comparison is unknown because units are missing or different; independent structural differences can still establish a change.",
@@ -55,24 +52,25 @@ export const compareWebCaptures = (
   });
 };
 
-const compareIdentities = (
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-): Change[] => {
-  const changes: Change[] = [];
-  for (const [identity, fingerprint] of before) {
-    const next = after.get(identity);
-    if (next === undefined) changes.push({ identity, change: "removed" });
-    else if (next !== fingerprint)
-      changes.push({ identity, change: "modified" });
-  }
-  for (const identity of after.keys())
-    if (!before.has(identity)) changes.push({ identity, change: "added" });
-  return changes.sort(
-    (left, right) =>
-      compareUnicodeCodePoints(left.identity, right.identity) ||
-      compareUnicodeCodePoints(left.change, right.change),
-  );
+const finishDimension = (
+  changes: Change[],
+  incompleteReason: string | null,
+): Dimension => {
+  if (changes.length > 0)
+    return {
+      status: "changed",
+      total_changes: changes.length,
+      changes,
+      reason: incompleteReason,
+    };
+  return incompleteReason === null
+    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
+    : {
+        status: "unknown",
+        total_changes: 0,
+        changes: [],
+        reason: incompleteReason,
+      };
 };
 
 const compareDimension = (
@@ -82,34 +80,26 @@ const compareDimension = (
   reason: string,
   inventoryComplete: boolean | ((identity: string) => boolean) = complete,
 ): Dimension => {
-  // Membership evidence can be complete even when selected content is unknown.
-  const all = compareIdentities(before, after).filter(
-    ({ identity, change }) =>
-      change === "modified" ||
-      (typeof inventoryComplete === "boolean"
-        ? inventoryComplete
-        : inventoryComplete(identity)),
+  const membershipKnown =
+    typeof inventoryComplete === "boolean"
+      ? () => inventoryComplete
+      : inventoryComplete;
+  const changes: Change[] = [];
+  for (const [identity, fingerprint] of before) {
+    const next = after.get(identity);
+    if (next === undefined) {
+      if (membershipKnown(identity))
+        changes.push({ identity, change: "removed" });
+    } else if (next !== fingerprint)
+      changes.push({ identity, change: "modified" });
+  }
+  for (const identity of after.keys())
+    if (!before.has(identity) && membershipKnown(identity))
+      changes.push({ identity, change: "added" });
+  changes.sort((left, right) =>
+    compareUnicodeCodePoints(left.identity, right.identity),
   );
-  if (all.length > 0)
-    return {
-      status: "changed",
-      total_changes: all.length,
-      changes: all,
-      reason: null,
-    };
-  return complete
-    ? {
-        status: "unchanged",
-        total_changes: 0,
-        changes: [],
-        reason: null,
-      }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason,
-      };
+  return finishDimension(changes, complete ? null : reason);
 };
 
 const accessibilityDimension = (
@@ -125,35 +115,11 @@ const accessibilityDimension = (
     after.accessibility.nodes.every((node) => node.role !== null);
   const reason =
     "Accessibility tree, role, or text capture was incomplete in at least one observation.";
-  if (!nodesComparable)
-    return {
-      status: "unknown",
-      total_changes: 0,
-      changes: [],
-      reason,
-    };
+  if (!nodesComparable) return finishDimension([], reason);
   return compareDimension(
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          before.accessibility,
-          after.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          after.accessibility,
-          before.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
-    beforeAccess.complete && afterAccess.complete && rolesComplete,
+    accessibilityMap(before.accessibility, after.accessibility, textComparable),
+    accessibilityMap(after.accessibility, before.accessibility, textComparable),
+    textComparable && rolesComplete,
     reason,
   );
 };
@@ -173,12 +139,6 @@ const storageDimension = (
     before.storage,
     after.storage,
   );
-  const indexedDbVersionCovered = [before.storage, after.storage].every(
-    (storage) =>
-      storage.content_fingerprints
-        .filter(({ scope }) => scope === "indexed_db_schema")
-        .every(({ projection_version }) => projection_version === 2),
-  );
   return compareDimension(
     storageMap(
       before.storage,
@@ -194,10 +154,9 @@ const storageDimension = (
     ),
     keysComplete &&
       usageComplete &&
-      indexedDbVersionCovered &&
       before.storage.fingerprints_complete &&
       after.storage.fingerprints_complete,
-    "Storage fingerprints, inventories, usage, quota, or IndexedDB schema version coverage were unavailable or truncated in at least one observation.",
+    "Storage fingerprints, inventories, usage, or quota were unavailable or truncated in at least one observation.",
     keysComplete,
   );
 };
@@ -213,9 +172,10 @@ const compareWebCaptureDimensions = (
     resources: compareResources(
       before.resources,
       after.resources,
-      sectionsComplete(before, ["resources"]) &&
-        sectionsComplete(after, ["resources"]),
-      "Resource inventory or content-size evidence was incomplete in at least one observation.",
+      sectionsComplete(before, ["resources"]),
+      sectionsComplete(after, ["resources"]),
+      resourceInventoryReadable(before),
+      resourceInventoryReadable(after),
     ),
     network: networkDimension(before, after),
     metadata: compareAggregate(
@@ -232,12 +192,21 @@ const compareWebCaptureDimensions = (
   };
 };
 
+const resourceInventoryReadable = (inspection: WebPageInspection): boolean =>
+  !inspection.completeness.unavailable_sections.includes("resources");
+
 const compareResources = (
   before: WebPageInspection["resources"],
   after: WebPageInspection["resources"],
-  complete: boolean,
-  reason: string,
+  beforeComplete: boolean,
+  afterComplete: boolean,
+  beforeReadable: boolean,
+  afterReadable: boolean,
 ): Dimension => {
+  const reason =
+    "Resource inventory or content-size evidence was incomplete in at least one observation.";
+  if (!beforeReadable || !afterReadable) return finishDimension([], reason);
+  const complete = beforeComplete && afterComplete;
   const left = resourceGroups(before);
   const right = resourceGroups(after);
   const changes: Change[] = [];
@@ -246,36 +215,30 @@ const compareResources = (
     const leftSizes = left.get(identity);
     const rightSizes = right.get(identity);
     if (leftSizes === undefined || rightSizes === undefined) {
-      if (!complete) unresolved = true;
-      else
+      const absenceProven =
+        leftSizes === undefined ? beforeComplete : afterComplete;
+      if (absenceProven)
         changes.push({
           identity,
           change: leftSizes === undefined ? "added" : "removed",
         });
+      else unresolved = true;
       continue;
     }
-    // Stable inventories deduplicate identical observations. A null size also
-    // loses multiplicity, so do not infer modifications from the remaining
-    // known sizes in a group that contains unknown size evidence.
     if (leftSizes.has(null) || rightSizes.has(null)) {
       unresolved = true;
       continue;
     }
-    if (!sameResourceSizes(leftSizes, rightSizes))
+    if (
+      (beforeComplete && !resourceSizesContained(rightSizes, leftSizes)) ||
+      (afterComplete && !resourceSizesContained(leftSizes, rightSizes))
+    )
       changes.push({ identity, change: "modified" });
   }
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes: changes.sort((leftChange, rightChange) =>
-        compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
-      ),
-      reason: null,
-    };
-  if (!complete || unresolved)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
-  return { status: "unchanged", total_changes: 0, changes: [], reason: null };
+  changes.sort((leftChange, rightChange) =>
+    compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
+  );
+  return finishDimension(changes, complete && !unresolved ? null : reason);
 };
 
 const resourceGroups = (
@@ -292,11 +255,10 @@ const resourceGroups = (
   return groups;
 };
 
-const sameResourceSizes = (
-  left: ReadonlySet<number | null>,
-  right: ReadonlySet<number | null>,
-): boolean =>
-  left.size === right.size && [...left].every((size) => right.has(size));
+const resourceSizesContained = (
+  observed: ReadonlySet<number | null>,
+  complete: ReadonlySet<number | null>,
+): boolean => [...observed].every((size) => complete.has(size));
 
 type BodyShapeSources = {
   readonly request: boolean;
@@ -324,7 +286,6 @@ const networkIdentity = (
 ): string =>
   `net_${digestCanonicalValue({ method: request.method, url: request.url, resource_type: request.resource_type })}`;
 
-/** An unknown request type can match any observed type at the same method/URL. */
 const networkIdentityCoverage = (
   before: WebPageInspection,
   after: WebPageInspection,
@@ -384,7 +345,6 @@ const redirectMetadataFields = [
 ] as const;
 type NetworkMetadataField = (typeof redirectMetadataFields)[number];
 
-/** Own both comparable fields and completeness instead of deriving it from set sizes. */
 const sharedNetworkMetadata = (
   before: WebPageInspection,
   after: WebPageInspection,
@@ -414,7 +374,7 @@ const sharedNetworkMetadata = (
     for (const request of inspection.network.requests) {
       const identity = networkIdentity(request);
       retainKnownFields(identity, request, networkResponseFields);
-      for (const [index, redirect] of (request.redirects ?? []).entries())
+      for (const [index, redirect] of request.redirects.entries())
         retainKnownFields(
           redirectNetworkIdentity(identity, index),
           redirect,
@@ -426,7 +386,6 @@ const sharedNetworkMetadata = (
 
 const redirectNetworkIdentity = (identity: string, index: number): string =>
   compositeKey([identity, "redirect", index]);
-/** Section lists and per-kind dropped counts independently limit absence evidence. */
 const networkInventoryComplete = (
   inspection: WebPageInspection,
   sections: readonly (
@@ -473,13 +432,8 @@ const networkDimension = (
       "websocket_frames",
     ]),
   );
-  const webSocketInventoryComplete = [before, after].every(
-    (inspection) =>
-      networkInventoryComplete(inspection, [
-        "websocket_connections",
-        "websocket_frames",
-      ]) && webSocketOpcodesKnown(inspection),
-  );
+  const webSocketInventoryComplete =
+    webSocketFramesComplete && [before, after].every(webSocketOpcodesKnown);
   const requestIdentities = networkIdentityCoverage(before, after);
   const metadata = sharedNetworkMetadata(before, after);
   const selected = bodyShapesSelected(before) && bodyShapesSelected(after);
@@ -581,8 +535,6 @@ const networkDimension = (
     requestIdentities.complete
       ? "Network capture or selected HTTP/WebSocket payload-shape coverage is limited, unavailable, incomplete, or includes dropped network events."
       : "HTTP request identity is incomplete because a resource type is unavailable; potentially matching type groups cannot establish membership/content changes or complete network equality.",
-    // HTTP maps already retain only directionally proven membership/content
-    // changes. WebSocket inventory uses its own coverage independently.
     (identity) =>
       identity.startsWith("net_")
         ? true
@@ -591,16 +543,12 @@ const networkDimension = (
   if (metadata.complete) return compared;
   const responseEvidenceReason =
     "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
-  if (compared.status === "changed") return compared;
-  return {
-    status: "unknown",
-    total_changes: 0,
-    changes: [],
-    reason:
-      compared.reason === null
-        ? responseEvidenceReason
-        : `${responseEvidenceReason} ${compared.reason}`,
-  };
+  return finishDimension(
+    compared.changes,
+    compared.reason === null
+      ? responseEvidenceReason
+      : `${responseEvidenceReason} ${compared.reason}`,
+  );
 };
 
 const networkMap = (
@@ -618,58 +566,52 @@ const networkMap = (
   const grouped = new Map<string, string[]>();
   for (const request of inspection.network.requests) {
     const identity = networkIdentity(request);
-    // A missing type can move repeated requests between these buckets. Neither
-    // their counts nor fingerprints establish a change to that typed group.
     if (projection.ambiguousIdentities.has(identity)) continue;
     const shapes = sources.get(identity);
-    const values = grouped.get(identity) ?? [];
     const response: Record<string, unknown> = {};
     for (const field of projection.metadataFields.get(identity) ?? [])
       response[field] = request[field];
-    values.push(
-      digestCanonicalValue({
-        ...response,
-        redirects: (request.redirects ?? []).map(
-          (
-            {
-              request_timestamp: _requestTimestamp,
-              redirect_event_timestamp: _redirectEventTimestamp,
-              ...redirect
-            },
-            index,
-          ) => {
-            const response: Partial<
-              Record<NetworkMetadataField, number | string>
-            > = {};
-            for (const field of projection.metadataFields.get(
-              redirectNetworkIdentity(identity, index),
-            ) ?? [])
-              if (redirect[field] !== null) response[field] = redirect[field];
-            return {
-              url: redirect.url,
-              response_url: redirect.response_url,
-              method: redirect.method,
-              ...response,
-            };
+    const fingerprint = digestCanonicalValue({
+      ...response,
+      redirects: request.redirects.map(
+        (
+          {
+            request_timestamp: _requestTimestamp,
+            redirect_event_timestamp: _redirectEventTimestamp,
+            ...redirect
           },
-        ),
-        ...(projection.initiatorsComplete
-          ? { initiator: request.initiator }
-          : {}),
-        ...(shapes?.request === true
-          ? { request_shape: request.body_shapes.request }
-          : {}),
-        ...(shapes?.response === true
-          ? { response_shape: request.body_shapes.response }
-          : {}),
-      }),
-    );
-    grouped.set(identity, values);
+          index,
+        ) => {
+          const response: Partial<
+            Record<NetworkMetadataField, number | string>
+          > = {};
+          for (const field of projection.metadataFields.get(
+            redirectNetworkIdentity(identity, index),
+          ) ?? [])
+            if (redirect[field] !== null) response[field] = redirect[field];
+          return {
+            url: redirect.url,
+            response_url: redirect.response_url,
+            method: redirect.method,
+            ...response,
+          };
+        },
+      ),
+      ...(projection.initiatorsComplete
+        ? { initiator: request.initiator }
+        : {}),
+      ...(shapes?.request === true
+        ? { request_shape: request.body_shapes.request }
+        : {}),
+      ...(shapes?.response === true
+        ? { response_shape: request.body_shapes.response }
+        : {}),
+    });
+    appendToMapList(grouped, identity, fingerprint);
   }
   return grouped;
 };
 
-/** A partial multiset may omit any sample, including a distinct response. */
 const networkComparisonMaps = (
   before: ReadonlyMap<string, readonly string[]>,
   after: ReadonlyMap<string, readonly string[]>,
@@ -699,14 +641,8 @@ const samplesContained = (
   samples: readonly string[],
   complete: readonly string[],
 ): boolean => {
-  const counts = new Map<string, number>();
-  for (const sample of complete)
-    counts.set(sample, (counts.get(sample) ?? 0) + 1);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
+  const counts = countValues(complete);
+  for (const sample of samples) if (!consumeCount(counts, sample)) return false;
   return true;
 };
 
@@ -766,8 +702,6 @@ const webSocketPayloadMaps = (
 ): readonly [ReadonlyMap<string, string>, ReadonlyMap<string, string>] => {
   const left = new Map<string, string>();
   const right = new Map<string, string>();
-  // Retained positions cannot identify frames after any frame or connection
-  // omission. A matching direction/opcode sequence does not prove alignment.
   if (!inventoryComplete) return [left, right];
   for (const [groupKey, beforeGroup] of beforeGroups) {
     const afterGroup = afterGroups.get(groupKey);
@@ -776,6 +710,7 @@ const webSocketPayloadMaps = (
       beforeGroup.connections.length !== afterGroup.connections.length
     )
       continue;
+    // optional-fact-default: equal connection counts; with none there are no events to pair.
     const eventCount = beforeGroup.connections[0]?.events.length ?? 0;
     const comparableBytes = new Set<number>();
     const comparableShapes = new Set<number>();
@@ -789,8 +724,6 @@ const webSocketPayloadMaps = (
         )
       )
         comparableBytes.add(index);
-      // Compare only when every same-metadata connection has shape evidence
-      // on both sides; this avoids assigning an unknown shape to a known one.
       if (
         selected &&
         beforeGroup.connections.every((connection) =>
@@ -832,20 +765,13 @@ const webMcpDimension = (
   before: WebMcpDiscovery | null,
   after: WebMcpDiscovery | null,
 ): Dimension => {
-  const groups = (discovery: WebMcpDiscovery | null) => {
-    const result = new Map<string, Tool[]>();
-    for (const tool of discovery?.tools.items ?? []) {
-      const identity = `webmcp_${digestCanonicalValue({
-        name: tool.name,
-        frame_url: tool.frame_url,
-        owner_origin: tool.owner_origin,
-      })}`;
-      const tools = result.get(identity) ?? [];
-      tools.push(tool);
-      result.set(identity, tools);
-    }
-    return result;
-  };
+  const groups = (discovery: WebMcpDiscovery | null) =>
+    groupByNonNullKey(
+      // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
+      discovery?.tools.items ?? [],
+      ({ name, frame_url, owner_origin }) =>
+        `webmcp_${digestCanonicalValue({ name, frame_url, owner_origin })}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete = webMcpComplete(before);
@@ -861,12 +787,8 @@ const webMcpDimension = (
       valuesComplete = false;
       continue;
     }
-    // Multiple same-name owners at the same URL cannot be paired by frame ID.
-    // Keep this uncertainty rather than selecting a duplicate by capture order.
     if (beforeTools.length > 1 || afterTools.length > 1) {
       valuesComplete = false;
-      // Complete counts can contradict one another even when individual
-      // owners cannot be paired. Do not discard that independent proof.
       if (
         inventoryComplete ||
         (beforeComplete && afterTools.length > beforeTools.length) ||
@@ -905,7 +827,6 @@ const webMcpDimension = (
 
 type Tool = WebMcpDiscovery["tools"]["items"][number];
 
-/** Compare only declaration facts retained by both captures. */
 const projectWebMcpTools = (
   beforeTool: Tool | undefined,
   afterTool: Tool | undefined,
@@ -928,8 +849,6 @@ const projectWebMcpTools = (
     !consequentialKnown
   )
     valuesComplete = false;
-  // A missing stack or malformed coordinate is not a different source.
-  // Compare only jointly observed components, but retain unknown coverage.
   const beforeSource = beforeTool?.registration_source;
   const afterSource = afterTool?.registration_source;
   const sourcePresent = beforeSource != null && afterSource != null;
@@ -1042,7 +961,6 @@ const incompleteSections = (completeness: {
     ...completeness.unavailable_sections,
   ]);
 
-/** Whole-collection digest differences cannot prove a change across omissions. */
 const compareAggregate = (
   identity: string,
   before: unknown,
@@ -1062,10 +980,8 @@ const domValueLengthsComparable = (
   after: WebPageInspection["dom"],
 ): boolean =>
   (before.nodes.length === 0 && after.nodes.length === 0) ||
-  (before.node_value_length_unit !== undefined &&
-    before.node_value_length_unit === after.node_value_length_unit);
+  before.node_value_length_unit === after.node_value_length_unit;
 
-/** Compare parsed node facts without serializing or copying the inventories. */
 const domNodesDiffer = (
   before: WebPageInspection["dom"]["nodes"],
   after: WebPageInspection["dom"]["nodes"],
@@ -1114,22 +1030,12 @@ const domDimension = (
     changes.push({ identity: "document", change: "modified" });
   if (framesComplete && beforeFrames !== afterFrames)
     changes.push({ identity: "frames", change: "modified" });
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes,
-      reason: null,
-    };
-  return nodesComplete && framesComplete && lengthsComparable
-    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason:
-          "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
-      };
+  return finishDimension(
+    changes,
+    nodesComplete && framesComplete && lengthsComparable
+      ? null
+      : "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
+  );
 };
 
 type ScriptMapCandidate<Metadata> = {
@@ -1140,7 +1046,6 @@ type ScriptMapSlot<Metadata> = ScriptMapCandidate<Metadata> & {
   readonly unknown: boolean;
 };
 
-/** A declaration needs more placements than its exact slots plus every unknown. */
 const declarationCountsExceed = <Metadata>(
   needed: readonly ScriptMapCandidate<Metadata>[],
   slots: readonly ScriptMapSlot<Metadata>[],
@@ -1148,16 +1053,11 @@ const declarationCountsExceed = <Metadata>(
   if (needed.length > slots.length) return true;
   let unknown = 0;
   const exact = new Map<string | null, number>();
-  for (const slot of slots) {
-    if (slot.unknown) {
-      unknown += 1;
-      continue;
-    }
-    exact.set(slot.declaration, (exact.get(slot.declaration) ?? 0) + 1);
-  }
+  for (const slot of slots)
+    if (slot.unknown) unknown += 1;
+    else incrementCount(exact, slot.declaration);
   const required = new Map<string | null, number>();
-  for (const item of needed)
-    required.set(item.declaration, (required.get(item.declaration) ?? 0) + 1);
+  for (const { declaration } of needed) incrementCount(required, declaration);
   let surplus = 0;
   for (const [declaration, count] of required) {
     const available = exact.get(declaration) ?? 0;
@@ -1189,11 +1089,13 @@ const groupScriptMapFacts = <
   Item extends ScriptMapCandidate<Metadata>,
 >(
   items: readonly Item[],
-  keyFor: (item: Item) => string,
+  slotUnknown?: (item: Item) => boolean,
 ): Array<Item & { count: number }> => {
   const groups = new Map<string, Item & { count: number }>();
   for (const item of items) {
-    const key = keyFor(item);
+    const facts: unknown[] = [metadataEntries(item.metadata), item.declaration];
+    if (slotUnknown !== undefined) facts.push(slotUnknown(item));
+    const key = compositeKey(facts);
     const existing = groups.get(key);
     if (existing === undefined) groups.set(key, { ...item, count: 1 });
     else existing.count += 1;
@@ -1201,7 +1103,6 @@ const groupScriptMapFacts = <
   return [...groups.values()];
 };
 
-/** Every declaration can use every slot, so counts already decide the result. */
 const scriptMapMetadataFitsAll = <Metadata>(
   needed: readonly CountedScriptMapGroup<Metadata>[],
   slots: readonly CountedScriptMapSlot<Metadata>[],
@@ -1211,10 +1112,6 @@ const scriptMapMetadataFitsAll = <Metadata>(
     slots.every((slot) => metadataCompatible(item.metadata, slot.metadata)),
   );
 
-/**
- * True when identical groups cannot be placed. Flow moves whole counts, so
- * repeated scripts do not become a dense assignment graph.
- */
 const scriptMapGroupAssignmentExceeds = <Metadata>(
   needed: readonly CountedScriptMapGroup<Metadata>[],
   slots: readonly CountedScriptMapSlot<Metadata>[],
@@ -1275,11 +1172,6 @@ const scriptMapGroupAssignmentExceeds = <Metadata>(
   return false;
 };
 
-/**
- * True when observed declarations cannot be placed on the other capture.
- * Identical scripts share one count, so repeated declarations are not retried
- * as separate permutations.
- */
 const scriptMapFactsExceed = <Metadata>(
   needed: readonly ScriptMapCandidate<Metadata>[],
   slots: readonly ScriptMapSlot<Metadata>[],
@@ -1287,16 +1179,8 @@ const scriptMapFactsExceed = <Metadata>(
 ): boolean => {
   if (needed.length === 0) return false;
   if (declarationCountsExceed(needed, slots)) return true;
-  const needGroups = groupScriptMapFacts(needed, (item) =>
-    compositeKey([metadataEntries(item.metadata), item.declaration]),
-  );
-  const slotGroups = groupScriptMapFacts(slots, (slot) =>
-    compositeKey([
-      metadataEntries(slot.metadata),
-      slot.declaration,
-      slot.unknown,
-    ]),
-  );
+  const needGroups = groupScriptMapFacts(needed);
+  const slotGroups = groupScriptMapFacts(slots, ({ unknown }) => unknown);
   if (scriptMapMetadataFitsAll(needGroups, slotGroups, metadataCompatible))
     return false;
   return scriptMapGroupAssignmentExceeds(
@@ -1311,18 +1195,11 @@ const scriptsDimension = (
   after: WebPageInspection,
 ): Dimension => {
   type Script = WebPageInspection["scripts"]["items"][number];
-  const groups = (inspection: WebPageInspection) => {
-    const result = new Map<string, Script[]>();
-    for (const script of inspection.scripts.items) {
-      // Inventory keys include optional metadata. Their spelling cannot prove
-      // semantic identity when that metadata is missing in another capture.
-      const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      const items = result.get(identity) ?? [];
-      items.push(script);
-      result.set(identity, items);
-    }
-    return result;
-  };
+  const groups = (inspection: WebPageInspection) =>
+    groupByNonNullKey(
+      inspection.scripts.items,
+      ({ url }) => `scrg_${digestCanonicalValue(url)}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete =
@@ -1331,9 +1208,6 @@ const scriptsDimension = (
   const afterComplete =
     sectionsComplete(after, ["scripts"]) &&
     after.completeness.dropped_events.scripts === 0;
-  // A null declaration may represent an omitted URL. The capture ledger is
-  // section-wide, so it cannot identify which null script was affected.
-  // Unavailable map bodies alone do not erase an observed declaration.
   const declarationMayBeOmitted = (inspection: WebPageInspection) =>
     inspection.completeness.policy_filtered_sections.includes("source_maps") ||
     inspection.completeness.truncated_sections.includes("source_maps") ||
@@ -1356,14 +1230,19 @@ const scriptsDimension = (
   for (const identity of new Set([...previous.keys(), ...next.keys()])) {
     const prior = previous.get(identity) ?? [];
     const later = next.get(identity) ?? [];
+    const bothObserved = prior.length > 0 && later.length > 0;
     const all = [...prior, ...later];
-    const fields = (
-      ["cdp_hash", "length", "is_module", "language"] as const
-    ).filter((field) => all.every((script) => script[field] !== null));
+    const metadataFields = [
+      "cdp_hash",
+      "length",
+      "is_module",
+      "language",
+    ] as const;
+    const fields = metadataFields.filter((field) =>
+      all.every((script) => script[field] !== null),
+    );
     const sourceComparable =
-      prior.length > 0 &&
-      later.length > 0 &&
-      all.every((script) => script.source.included);
+      bothObserved && all.every((script) => script.source.included);
     const mapComparable =
       prior.every(
         (script) => script.source_map_url !== null || !beforeMayOmitDeclaration,
@@ -1371,15 +1250,6 @@ const scriptsDimension = (
       later.every(
         (script) => script.source_map_url !== null || !afterMayOmitDeclaration,
       );
-    // Match declarations only within the same fully observed metadata group.
-    // An omitted declaration can explain one value in its own group, not a
-    // declaration associated with a different observed script hash.
-    const metadataFields = [
-      "cdp_hash",
-      "length",
-      "is_module",
-      "language",
-    ] as const;
     type ScriptMetadata = Partial<
       Record<
         (typeof metadataFields)[number] | "source_sha256",
@@ -1406,9 +1276,6 @@ const scriptsDimension = (
           right[field] === undefined ||
           left[field] === right[field],
       );
-    // Each script keeps the metadata it actually observed. A null field does
-    // not erase that field for the rest of the URL group, and an omitted
-    // declaration can explain only one compatible script.
     const mapFactsExceed = (
       observed: readonly Script[],
       observedMayOmit: boolean,
@@ -1434,8 +1301,7 @@ const scriptsDimension = (
     };
     const provenMapDifference =
       !mapComparable &&
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       ((afterComplete &&
         mapFactsExceed(
           prior,
@@ -1450,11 +1316,9 @@ const scriptsDimension = (
             prior,
             beforeMayOmitDeclaration,
           )));
-    if (prior.length > 0 && later.length > 0 && !mapComparable)
-      valuesComplete = false;
+    if (bothObserved && !mapComparable) valuesComplete = false;
     if (
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       (!fields.includes("length") ||
         !fields.includes("is_module") ||
         !fields.includes("language") ||
@@ -1483,29 +1347,22 @@ const scriptsDimension = (
       !(afterComplete && !samplesContained(priorSamples, laterSamples))
     )
       continue;
+    const sampleDigest = (samples: string[], side: "before" | "after") =>
+      digestCanonicalValue({
+        samples: samples.sort(),
+        proof: provenMapDifference ? side : null,
+      });
     if (prior.length > 0)
-      left.set(
-        identity,
-        digestCanonicalValue({
-          samples: priorSamples.sort(),
-          proof: provenMapDifference ? "before" : null,
-        }),
-      );
+      left.set(identity, sampleDigest(priorSamples, "before"));
     if (later.length > 0)
-      right.set(
-        identity,
-        digestCanonicalValue({
-          samples: laterSamples.sort(),
-          proof: provenMapDifference ? "after" : null,
-        }),
-      );
+      right.set(identity, sampleDigest(laterSamples, "after"));
   }
   return compareDimension(
     left,
     right,
     beforeComplete && afterComplete && valuesComplete,
     "Script inventory, source-map declarations, or corresponding source/metadata evidence was incomplete in at least one observation.",
-    true, // Selected map entries already carry their directional absence proof.
+    true,
   );
 };
 
@@ -1532,7 +1389,6 @@ const accessibilityComparable = (
 ): {
   readonly text: boolean;
   readonly nodes: boolean;
-  readonly complete: boolean;
 } => {
   const text =
     inspection.accessibility.text_capture.status === "included" &&
@@ -1555,19 +1411,18 @@ const accessibilityComparable = (
       textOnlyPolicyFilter) &&
     inspection.accessibility.total_nodes ===
       inspection.accessibility.nodes.length;
-  const complete = text && nodes;
-  return { text, nodes, complete };
+  return { text, nodes };
 };
 
-const accessibilityProjection = (
+const accessibilityMap = (
   accessibility: WebPageInspection["accessibility"],
   other: WebPageInspection["accessibility"],
   includeText: boolean,
-): unknown => {
+): ReadonlyMap<string, string> => {
   const nodeIndexes = new Map(
     accessibility.nodes.map((node, index) => [node.node_id, index]),
   );
-  return {
+  const projection = {
     total_nodes: accessibility.total_nodes,
     nodes: accessibility.nodes.map((node, index) => ({
       parent_index:
@@ -1585,10 +1440,15 @@ const accessibilityProjection = (
         : {}),
     })),
   };
+  return singleton("accessibility_tree", digestCanonicalValue(projection));
 };
 
 const storageKeysComparable = (inspection: WebPageInspection): boolean =>
   sectionsComplete(inspection, ["storage_keys"]);
+
+const storageFingerprintKey = (
+  fingerprint: WebPageInspection["storage"]["content_fingerprints"][number],
+) => `${fingerprint.scope}:${fingerprint.identity_sha256}`;
 
 const storageMap = (
   storage: WebPageInspection["storage"],
@@ -1623,7 +1483,7 @@ const storageMap = (
     add("cache", storage.cache_names);
   }
   for (const fingerprint of storage.content_fingerprints) {
-    const identity = `${fingerprint.scope}:${fingerprint.identity_sha256}`;
+    const identity = storageFingerprintKey(fingerprint);
     if (!fingerprintIdentities.has(identity)) continue;
     map.set(
       `storage:content:${identity}`,
@@ -1637,43 +1497,20 @@ const storageFingerprintIdentities = (
   before: WebPageInspection["storage"],
   after: WebPageInspection["storage"],
 ): ReadonlySet<string> => {
-  const beforeComplete = completeStorageFingerprints(before);
-  const afterComplete = completeStorageFingerprints(after);
-  const bothComplete =
-    before.fingerprints_complete && after.fingerprints_complete;
-  const candidates = bothComplete
-    ? new Set([...beforeComplete.keys(), ...afterComplete.keys()])
-    : new Set(
-        [...beforeComplete.keys()].filter((identity) =>
-          afterComplete.has(identity),
-        ),
-      );
+  const beforeComplete = completeStorageFingerprintKeys(before);
+  const afterComplete = completeStorageFingerprintKeys(after);
+  if (before.fingerprints_complete && after.fingerprints_complete)
+    return new Set([...beforeComplete, ...afterComplete]);
   return new Set(
-    [...candidates].filter((identity) => {
-      const beforeSchema = beforeComplete.get(identity);
-      const afterSchema = afterComplete.get(identity);
-      if ((beforeSchema ?? afterSchema)?.scope !== "indexed_db_schema")
-        return true;
-      return (
-        beforeSchema === undefined ||
-        afterSchema === undefined ||
-        beforeSchema.projection_version === afterSchema.projection_version
-      );
-    }),
+    [...beforeComplete].filter((identity) => afterComplete.has(identity)),
   );
 };
 
-const completeStorageFingerprints = (
+const completeStorageFingerprintKeys = (
   storage: WebPageInspection["storage"],
-): ReadonlyMap<
-  string,
-  WebPageInspection["storage"]["content_fingerprints"][number]
-> =>
-  new Map(
-    storage.content_fingerprints
-      .filter(({ complete }) => complete)
-      .map((fingerprint) => [
-        `${fingerprint.scope}:${fingerprint.identity_sha256}`,
-        fingerprint,
-      ]),
-  );
+): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const fingerprint of storage.content_fingerprints)
+    if (fingerprint.complete) keys.add(storageFingerprintKey(fingerprint));
+  return keys;
+};

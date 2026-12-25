@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import { z } from "zod";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, runFileCli } from "../../support/cli/cliFixture.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
   "traces reassignment inputs through the public analysis and trace commands",
@@ -27,9 +27,6 @@ cliTest(
         join(directory, "main.js"),
         `const accel = 0.001; let speed = 6; const state = { speed: 6 }; export function update() { ${body} }`,
       );
-      // The compiled CLI prepares Darwin ownership helpers; hosts that select
-      // a matching SDK explicitly must pass that selection through, as the
-      // other compiled-CLI lifecycle tests do.
       const environment: { readonly SDKROOT: string } | Record<string, never> =
         process.env.SDKROOT === undefined
           ? {}
@@ -51,9 +48,10 @@ cliTest(
       const trace = {
         arguments: ["trace-javascript-semantics", queryFile, "--json"],
       };
-      const traced = await (name === "declaration"
-        ? cli.run(trace)
-        : runFileCli(cli, trace));
+      const traced = await cli.run({
+        ...trace,
+        freshProcess: name === "declaration",
+      });
       expect(traced.exitCode, `${name} traced: ${traced.stderr}`).toBe(0);
       const { normalized_result: result } = z
         .object({ normalized_result: javaScriptSemanticTraceResultSchema })
@@ -65,8 +63,6 @@ cliTest(
             node.label === label,
         ),
       ).toBe(true);
-      // Later property reads remain uncertain after a mutable write. Follow
-      // candidates explicitly rather than upgrading their pre-existing resolution.
       await writeFile(
         queryFile,
         JSON.stringify({
@@ -74,7 +70,7 @@ cliTest(
           query: { ...query.query, include_ambiguous_dynamic_edges: true },
         }),
       );
-      const expanded = await runFileCli(cli, {
+      const expanded = await cli.run({
         arguments: ["trace-javascript-semantics", queryFile, "--json"],
       });
       expect(expanded.exitCode, `${name} expanded: ${expanded.stderr}`).toBe(0);
@@ -86,5 +82,4 @@ cliTest(
       );
     }
   },
-  120_000,
 );

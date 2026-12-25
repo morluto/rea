@@ -1,30 +1,41 @@
+import { assertPackagedSkillRecoveryPinned } from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FULL_CATALOG_IDENTITY } from "../dist/catalogIdentity.js";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 
-import { parseTarListing } from "./lib/verify-package-listing.mjs";
+import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
-import { pluginPackageMetadata } from "./lib/plugin-package.mjs";
+import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
+import {
+  extractPluginPlatforms,
+  packPluginPlatforms,
+  pluginPackageMetadata,
+  pluginPlatformPackages,
+} from "./lib/plugin-package.mjs";
 
 const { parseSkillManifestMetadata } = await importVerifierSource(
   new URL("../src/domain/skillManifest.ts", import.meta.url).href,
   import.meta.url,
 );
 
-/** Create a tarball and assert production packaging constraints. */
-export async function verifyPackagePack({ root, workspace, commands }) {
-  const packDirectory = join(workspace, "pack");
-  await mkdir(packDirectory);
-  const stagingDirectory = join(workspace, "plugin-package");
-  await mkdir(stagingDirectory);
+async function stagePluginPackage(root, stagingDirectory, commands) {
   const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
+    (
+      await commands.execNpm(["pack", "--dry-run", "--json"], {
+        cwd: root,
+        env: tarballEnvironment(process.env),
+      })
+    ).stdout,
   );
-  // Reuse npm's file selection, then project metadata in an owned directory.
-  // Source files and the development lock are never rewritten by packaging.
+  const directories = new Set();
+  const runtime = [];
+  const inputs = [];
   for (const { path } of files) {
     const source = resolve(root, path);
     const contained = relative(root, source);
@@ -35,9 +46,18 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     )
       throw new Error(`npm selected a path outside the package: ${path}`);
     const destination = join(stagingDirectory, contained);
-    await mkdir(dirname(destination), { recursive: true });
-    await copyFile(source, destination);
+    directories.add(dirname(destination));
+    const batch = contained.startsWith(`dist${sep}`) ? runtime : inputs;
+    batch.push({ source, destination });
   }
+  const copy = (batch) =>
+    runSettledConcurrent(batch, 32, ({ source, destination }) =>
+      copyFile(source, destination),
+    );
+  await runSettledConcurrent([...directories], 32, (directory) =>
+    mkdir(directory, { recursive: true }),
+  );
+  await copy(inputs);
   const { packageJson, shrinkwrap } = pluginPackageMetadata(
     JSON.parse(await readFile(join(root, "package.json"), "utf8")),
     JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")),
@@ -50,68 +70,68 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     join(stagingDirectory, "npm-shrinkwrap.json"),
     `${JSON.stringify(shrinkwrap, null, 2)}\n`,
   );
-  // Materialize exactly the locked runtime tree without executing installers.
-  await commands.execNpm(
-    ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
-    { cwd: stagingDirectory },
-  );
-  if (packageJson.dependencies?.["@lydell/node-pty"] !== undefined) {
-    // npm ci filters foreign-platform optional packages. Include the exact locked
-    // PTY archives as well, without re-resolving the installed dependency tree.
-    const ptyManifest = JSON.parse(
-      await readFile(
-        join(stagingDirectory, "node_modules/@lydell/node-pty/package.json"),
-        "utf8",
-      ),
-    );
-    const platformDirectory = join(workspace, "plugin-platform-packages");
-    await mkdir(platformDirectory);
-    for (const dependency of Object.keys(ptyManifest.optionalDependencies)) {
-      const destination = join(stagingDirectory, "node_modules", dependency);
-      if (
-        await access(destination).then(
-          () => true,
-          (cause) => {
-            if (cause.code !== "ENOENT") throw cause;
-            return false;
+  await runSettledConcurrent(
+    [
+      () => copy(runtime),
+      () =>
+        commands.installWithoutScripts(
+          "ci",
+          ["--omit=dev", "--no-audit", "--no-fund"],
+          {
+            cwd: stagingDirectory,
+            env: packageInstallEnvironment(process.env),
           },
-        )
+        ),
+    ],
+    2,
+    (prepare) => prepare(),
+  );
+  return shrinkwrap;
+}
+
+export async function verifyPackagePack({
+  root,
+  workspace,
+  commands,
+  catalog,
+  extractPlugin = false,
+}) {
+  const packDirectory = join(workspace, "pack");
+  const stagingDirectory = join(workspace, "plugin-package");
+  await runSettledConcurrent(
+    [packDirectory, stagingDirectory],
+    2,
+    (directory) => mkdir(directory),
+  );
+  const shrinkwrap = await stagePluginPackage(root, stagingDirectory, commands);
+  const missing = [];
+  const platformDirectory = join(workspace, "plugin-platform-packages");
+  await mkdir(platformDirectory);
+  for (const locked of pluginPlatformPackages(shrinkwrap)) {
+    const destination = join(stagingDirectory, locked.path);
+    if (
+      await access(destination).then(
+        () => true,
+        (cause) => {
+          if (cause.code !== "ENOENT") throw cause;
+          return false;
+        },
       )
-        continue;
-      const locked = shrinkwrap.packages[`node_modules/${dependency}`];
-      if (locked?.version === undefined || locked.integrity === undefined)
-        throw new Error(
-          `Plugin platform dependency is not locked: ${dependency}`,
-        );
-      const [archive] = JSON.parse(
-        (
-          await commands.execNpm(
-            [
-              "pack",
-              "--ignore-scripts",
-              "--json",
-              "--pack-destination",
-              platformDirectory,
-              `${dependency}@${locked.version}`,
-            ],
-            { cwd: platformDirectory },
-          )
-        ).stdout,
-      );
-      if (archive.integrity !== locked.integrity)
-        throw new Error(
-          `Plugin platform archive differs from the lock: ${dependency}`,
-        );
-      await mkdir(destination, { recursive: true });
-      await commands.exec("tar", [
-        "-xzf",
-        join(platformDirectory, archive.filename),
-        "-C",
-        destination,
-        "--strip-components=1",
-      ]);
-    }
+    )
+      continue;
+    missing.push(locked);
   }
+  const archives = await packPluginPlatforms(
+    missing,
+    platformDirectory,
+    commands,
+  );
+  await extractPluginPlatforms(
+    archives,
+    platformDirectory,
+    stagingDirectory,
+    commands,
+  );
   const tarball = join(
     packDirectory,
     (
@@ -119,28 +139,36 @@ export async function verifyPackagePack({ root, workspace, commands }) {
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),
   );
-  const packedFiles = parseTarListing(
-    (await commands.exec("tar", ["-tf", tarball])).stdout,
+  const extractionRoot = join(
+    workspace,
+    extractPlugin ? "extracted-plugin" : "packed-metadata",
   );
-  const packedManifest = JSON.parse(
-    (await commands.exec("tar", ["-xOf", tarball, "package/package.json"]))
-      .stdout,
-  );
+  await mkdir(extractionRoot);
+  const packedFiles = await extractPackageFiles({
+    commands,
+    tarball,
+    extractionRoot,
+    extractPlugin,
+  });
+  const packedFileSet = new Set(packedFiles);
+  const readPackedText = async (archivePath) => {
+    if (!packedFileSet.has(archivePath))
+      throw new Error(`package omitted ${archivePath}`);
+    return readFile(join(extractionRoot, archivePath), "utf8");
+  };
+  const readPackedJson = async (archivePath) =>
+    JSON.parse(await readPackedText(archivePath));
+  const packedManifest = await readPackedJson("package/package.json");
+  if (packedManifest.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   if (packedManifest.mcpName !== "io.github.morluto/rea")
     throw new Error("package did not retain its MCP Registry ownership marker");
-  const packedLock = JSON.parse(
-    (
-      await commands.exec("tar", [
-        "-xOf",
-        tarball,
-        "package/npm-shrinkwrap.json",
-      ])
-    ).stdout,
-  );
+  const packedLock = await readPackedJson("package/npm-shrinkwrap.json");
   if (
     packedManifest.overrides !== undefined ||
     packedManifest.devDependencies !== undefined ||
@@ -156,28 +184,13 @@ export async function verifyPackagePack({ root, workspace, commands }) {
       "package is not installable under the Claude plugin dependency policy",
     );
   for (const dependency of Object.keys(packedManifest.dependencies))
-    if (
-      !packedFiles.includes(`package/node_modules/${dependency}/package.json`)
-    )
+    if (!packedFileSet.has(`package/node_modules/${dependency}/package.json`))
       throw new Error(
         `Plugin runtime dependency is not bundled: ${dependency}`,
       );
-  const pty = JSON.parse(
-    (
-      await commands.exec("tar", [
-        "-xOf",
-        tarball,
-        "package/node_modules/@lydell/node-pty/package.json",
-      ])
-    ).stdout,
-  );
-  for (const dependency of Object.keys(pty.optionalDependencies))
-    if (
-      !packedFiles.includes(`package/node_modules/${dependency}/package.json`)
-    )
-      throw new Error(
-        `Plugin PTY platform dependency is missing: ${dependency}`,
-      );
+  for (const { name, path } of pluginPlatformPackages(packedLock))
+    if (!packedFileSet.has(`package/${path}/package.json`))
+      throw new Error(`Plugin platform dependency is missing: ${name}`);
   if (
     packedManifest.scripts?.postinstall !== undefined ||
     packedManifest.dependencies?.["node-pty"] !== undefined ||
@@ -189,8 +202,12 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     packedManifest.bin?.["rea-agents"] !== "scripts/rea.mjs"
   )
     throw new Error("package did not expose both rea command entry points");
-  if (!packedFiles.includes("package/scripts/lib/cli-process-environment.mjs"))
+  if (!packedFileSet.has("package/scripts/lib/cli-compiled-runtime.mjs"))
+    throw new Error("package omitted the compiled CLI runtime check");
+  if (!packedFileSet.has("package/scripts/lib/cli-process-environment.mjs"))
     throw new Error("package omitted the CLI process environment owner");
+  if (!packedFileSet.has("package/scripts/lib/runtime-admission.mjs"))
+    throw new Error("package omitted the CLI runtime admission owner");
   if (packedFiles.some((path) => path.startsWith("package/.agents/")))
     throw new Error(
       "package included authored skill sources instead of only the generated bundle",
@@ -201,17 +218,17 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     );
   if (packedFiles.some((path) => path.startsWith("package/.cache/")))
     throw new Error("package included development cache or test metadata");
-  const skill = (
-    await commands.exec("tar", [
-      "-xOf",
-      tarball,
-      "package/skills/reverse-engineer-anything/SKILL.md",
-    ])
-  ).stdout;
+  const skill = await readPackedText(
+    "package/skills/reverse-engineer-anything/SKILL.md",
+  );
+  const identity =
+    catalog ??
+    (await import("../dist/contracts/catalog/catalogIdentity.js"))
+      .DEFAULT_CATALOG_IDENTITY;
   const skillMetadata = parseSkillManifestMetadata(skill);
   if (
     !skillMetadata.ok ||
-    skillMetadata.value.toolCount !== FULL_CATALOG_IDENTITY.counts.mcp_tools ||
+    skillMetadata.value.toolCount !== identity.counts.mcp_tools ||
     skillMetadata.value.hasCatalogDigest
   )
     throw new Error(
@@ -221,19 +238,9 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
   ]) {
-    const manifest = JSON.parse(
-      (await commands.exec("tar", ["-xOf", tarball, `package/${path}`])).stdout,
-    );
+    const manifest = await readPackedJson(`package/${path}`);
     const serverConfig = path.startsWith(".codex")
-      ? JSON.parse(
-          (
-            await commands.exec("tar", [
-              "-xOf",
-              tarball,
-              "package/.codex-plugin/mcp.json",
-            ])
-          ).stdout,
-        )
+      ? await readPackedJson("package/.codex-plugin/mcp.json")
       : manifest;
     const expectedArgs = [
       `${path.startsWith(".claude") ? "${CLAUDE_PLUGIN_ROOT}/" : "./"}scripts/plugin-mcp-launcher.mjs`,
@@ -260,23 +267,50 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     for (const icon of icons)
       if (
         icon !== "./assets/rea-plugin.png" ||
-        !packedFiles.includes(`package/${icon.slice(2)}`)
+        !packedFileSet.has(`package/${icon.slice(2)}`)
       )
         throw new Error(`Packaged plugin ${path} is missing its shared icon`);
   }
-  if (packedFiles.includes("package/.mcp.json"))
-    throw new Error("Plugin metadata must not register a project MCP server");
-  if (!packedFiles.includes("package/.codex-plugin/mcp.json"))
-    throw new Error("Packaged Codex MCP server declaration is missing");
-  if (!packedFiles.includes("package/scripts/plugin-mcp-launcher.mjs"))
-    throw new Error("Packaged plugin launcher is missing");
+  const cursorManifest = await readPackedJson(
+    "package/.cursor-plugin/plugin.json",
+  );
+  const cursorServer = await readPackedJson("package/mcp.json");
+  const cursorLogo = String(cursorManifest.logo ?? "").replace(/^\.\//u, "");
+  const cursorSkill =
+    "package/.cursor-plugin/skills/reverse-engineer-anything/SKILL.md";
   if (
-    skill.includes(`${packedManifest.name}@latest`) ||
-    !skill.includes(`${packedManifest.name}@${packedManifest.version}`)
+    cursorManifest.version !== packedManifest.version ||
+    cursorManifest.skills !== ".cursor-plugin/skills" ||
+    cursorLogo !== "assets/rea-plugin.png" ||
+    cursorManifest.mcpServers !== undefined ||
+    cursorServer.mcpServers?.rea?.command !== "npx" ||
+    JSON.stringify(cursorServer.mcpServers?.rea?.args) !==
+      JSON.stringify([
+        "-y",
+        `${packedManifest.name}@${packedManifest.version}`,
+        "mcp",
+      ]) ||
+    !packedFileSet.has(`package/${cursorLogo}`) ||
+    !packedFileSet.has(cursorSkill)
   )
     throw new Error(
-      "Packaged plugin skill recovery is not pinned to the shipped runtime",
+      "Packaged Cursor plugin does not ship the pinned server, skill, and logo",
     );
+  if (packedFileSet.has("package/.mcp.json"))
+    throw new Error("Plugin metadata must not register a project MCP server");
+  if (!packedFileSet.has("package/scripts/plugin-mcp-launcher.mjs"))
+    throw new Error("Packaged plugin launcher is missing");
+  assertPackagedSkillRecoveryPinned(
+    skill,
+    `${packedManifest.name}@latest`,
+    `${packedManifest.name}@${packedManifest.version}`,
+  );
   await verifyPackedBridge({ tarball, packedFiles, commands });
-  return { tarball };
+  return {
+    tarball,
+    installSpec: `${packedManifest.name}@${tarball}`,
+    ...(extractPlugin
+      ? { extractedCli: join(extractionRoot, "package", "scripts", "rea.mjs") }
+      : {}),
+  };
 }

@@ -5,7 +5,6 @@ const GHIDRA_JAVA_PROPERTIES_CODES = [
   "malformed_unicode_escape",
 ] as const;
 
-/** Stable identity for a Java properties escape that invalidates the file. */
 export type GhidraJavaPropertiesCode =
   (typeof GHIDRA_JAVA_PROPERTIES_CODES)[number];
 
@@ -50,7 +49,6 @@ export const parseGhidraJavaProperties = (
 const isPropertyWhitespace = (value: string | undefined): boolean =>
   value === " " || value === "\t" || value === "\f";
 
-/** Join odd-backslash continuations while stripping leading continuation space. */
 function* logicalPropertyLines(content: string): Generator<string> {
   let physicalStart = 0;
   let logical = "";
@@ -63,12 +61,12 @@ function* logicalPropertyLines(content: string): Generator<string> {
       content[physicalEnd] !== "\r"
     )
       physicalEnd += 1;
-    let line = content.slice(physicalStart, physicalEnd);
+    const raw = content.slice(physicalStart, physicalEnd);
     let leading = 0;
-    while (isPropertyWhitespace(line[leading])) leading += 1;
+    while (isPropertyWhitespace(raw[leading])) leading += 1;
+    const line = raw.slice(leading);
     const comment =
-      !continuing && (line[leading] === "#" || line[leading] === "!");
-    if (continuing) line = line.slice(leading);
+      logical.length === 0 && (line[0] === "#" || line[0] === "!");
     let continued = false;
     if (!comment) {
       let slashes = 0;
@@ -92,8 +90,6 @@ function* logicalPropertyLines(content: string): Generator<string> {
         ? physicalEnd + 2
         : physicalEnd + 1;
   }
-  // Properties.load still consumes the accumulated line when EOF follows a
-  // continuation marker; the marker itself was already removed above.
   if (continuing) yield logical;
 }
 

@@ -1,3 +1,5 @@
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { copyFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -11,6 +13,7 @@ import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { ok } from "../../../src/domain/result.js";
+import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -21,12 +24,6 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const evidenceOf = <Schema extends z.ZodType>(schema: Schema) =>
-  z.object({
-    evidence_id: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    normalized_result: schema,
-  });
 const countSchema = z.object({
   returned: z.number(),
   total: z.number().nullable(),
@@ -149,7 +146,7 @@ mcpTest(
     const { empty, segment, dependency, command, report } =
       binaryUncertainFixture();
     const source = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "inspect_macho",
@@ -161,13 +158,14 @@ mcpTest(
       throw new Error("No provider expected");
     });
     onTestFinished(async () => {
-      await session.close();
+      const closed = await session.close();
+      if (!closed.ok) throw closed.error;
     });
     const client = await mcp.connect(
       createServer(
         { kind: "session", session },
         {
-          environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
+          environment: { ...process.env },
         },
       ),
       undefined,
@@ -179,7 +177,7 @@ mcpTest(
       schemaValidation.assertions,
     );
     expect(
-      tool.ajv.validate(tool.outputSchema, source),
+      tool.ajv.validate(canonicalOutputSchema(tool.name), source),
       JSON.stringify(tool.ajv.errors),
     ).toBe(true);
     const view = await advertisedMcpToolSchemas(
@@ -200,15 +198,11 @@ mcpTest(
         view.ajv.validate(view.inputSchema, request),
         JSON.stringify(view.ajv.errors),
       ).toBe(true);
-      const reply = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: request,
-      });
+      const reply = await client.callTool(
+        { name: "inspect_analysis_view", arguments: request },
+        { toolDefinition: view.toolDefinition },
+      );
       expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-      expect(
-        view.ajv.validate(view.outputSchema, reply.structuredContent),
-        JSON.stringify(view.ajv.errors),
-      ).toBe(true);
       const result = parseEvidence(reply.structuredContent).normalized_result;
       expect(result).toMatchObject({
         item: [expected],
@@ -221,7 +215,6 @@ mcpTest(
           ]),
         });
     }
-    // A historical record can omit all fields introduced for exact byte names.
     const historicalSegment = {
       name: "__TEXT",
       vm_address: "0x0",
@@ -233,7 +226,7 @@ mcpTest(
       sections: empty,
     };
     const historical = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "inspect_macho",
@@ -250,21 +243,20 @@ mcpTest(
       },
     );
     expect(
-      tool.ajv.validate(tool.outputSchema, historical),
+      tool.ajv.validate(canonicalOutputSchema(tool.name), historical),
       JSON.stringify(tool.ajv.errors),
     ).toBe(true);
-    const oldView = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "inline", evidence: historical },
-        view: { kind: "macho", facet: "segments" },
+    const oldView = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "inline", evidence: historical },
+          view: { kind: "macho", facet: "segments" },
+        },
       },
-    });
+      { toolDefinition: view.toolDefinition },
+    );
     expect(oldView.isError, JSON.stringify(oldView.content)).not.toBe(true);
-    expect(
-      view.ajv.validate(view.outputSchema, oldView.structuredContent),
-      JSON.stringify(view.ajv.errors),
-    ).toBe(true);
     expect(
       parseEvidence(oldView.structuredContent).normalized_result,
     ).toMatchObject({ item: [historicalSegment], source_exhaustive: true });
@@ -272,7 +264,7 @@ mcpTest(
 );
 
 mcpTest(
-  "pages ambiguous imports and exact exports under the advertised MCP schema",
+  "pages ambiguous imports and exact exports through the served MCP schema",
   async ({ mcp, onTestFinished }) => {
     const empty = { items: [], total: 0, exhaustive: true, limitations: [] };
     const imported = {
@@ -315,7 +307,7 @@ mcpTest(
       limitations: [],
     });
     const source = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "inspect_macho",
@@ -327,13 +319,14 @@ mcpTest(
       throw new Error("Imported views must not start a provider");
     });
     onTestFinished(async () => {
-      await session.close();
+      const closed = await session.close();
+      if (!closed.ok) throw closed.error;
     });
     const client = await mcp.connect(
       createServer(
         { kind: "session", session },
         {
-          environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
+          environment: { ...process.env },
         },
       ),
       undefined,
@@ -352,19 +345,16 @@ mcpTest(
         source: { kind: "inline", evidence: source },
         view: { kind: "macho", facet },
       };
-      expect(
-        schemas.ajv.validate(schemas.inputSchema, request),
-        JSON.stringify(schemas.ajv.errors),
-      ).toBe(true);
-      const reply = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: request,
-      });
+      for (const schema of [schemas.inputSchema, schemas.canonicalInputSchema])
+        expect(
+          schemas.ajv.validate(schema, request),
+          JSON.stringify(schemas.ajv.errors),
+        ).toBe(true);
+      const reply = await client.callTool(
+        { name: "inspect_analysis_view", arguments: request },
+        { toolDefinition: schemas.toolDefinition },
+      );
       expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-      expect(
-        schemas.ajv.validate(schemas.outputSchema, reply.structuredContent),
-        JSON.stringify(schemas.ajv.errors),
-      ).toBe(true);
       expect(
         pageSchema.parse(
           parseEvidence(reply.structuredContent).normalized_result,
@@ -397,7 +387,6 @@ describe.skipIf(process.platform !== "darwin")(
         const full = evidenceOf(inspectMachoSchema).parse(
           complete.structuredContent,
         );
-        // Omitted detail keeps the default Evidence parameters unchanged.
         expect(full.parameters).toEqual({});
 
         const summarized = await client.callTool({
@@ -410,7 +399,6 @@ describe.skipIf(process.platform !== "darwin")(
         const summary = evidenceOf(summarySchema).parse(
           summarized.structuredContent,
         ).normalized_result;
-        // Delivery detail never reaches the tools or the source Evidence ID.
         expect(summary.parent_evidence_id).toBe(full.evidence_id);
         const report = full.normalized_result;
         expect(summary.summary.uuid).toBe(report.uuid);
@@ -430,7 +418,6 @@ describe.skipIf(process.platform !== "darwin")(
           report.imports.items[0]?.name ?? "_",
         );
 
-        // Every facet must reassemble the unparsed complete rows exactly.
         const raw = z
           .object({ normalized_result: z.record(z.string(), z.unknown()) })
           .parse(complete.structuredContent).normalized_result;
@@ -486,8 +473,8 @@ describe.skipIf(process.platform !== "darwin")(
           },
         });
         expect(wrongKind.isError).toBe(true);
-        expect(JSON.stringify(wrongKind.content)).toContain(
-          "Mach-O inspection supports summary and macho views.",
+        expect(JSON.stringify(wrongKind.content)).toMatch(
+          /summary and macho views/iu,
         );
       },
     );
@@ -511,7 +498,8 @@ mcpTest(
       close: () => Promise.resolve(ok(null)),
     }));
     onTestFinished(async () => {
-      await session.close();
+      const closed = await session.close();
+      if (!closed.ok) throw closed.error;
     });
     const opened = await session.open(target);
     if (!opened.ok) throw opened.error;
@@ -523,7 +511,6 @@ mcpTest(
       refused.push(
         await client.callTool({ name, arguments: { detail: "summary" } }),
       );
-    // Neither analysis ran only to be discarded by the delivery refusal.
     expect(executed.filter((operation) => operation !== "health")).toEqual([]);
     for (const result of refused)
       expect(parseMcpToolError(result)).toMatchObject({

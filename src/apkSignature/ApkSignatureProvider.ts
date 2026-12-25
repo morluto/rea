@@ -1,25 +1,29 @@
-import { createHash } from "node:crypto";
+import { nodeSha2Hash } from "../kernel/nodeSha2Hash.js";
 import { apkSignatureAdmission } from "./ApkSignatureAdmission.js";
 
-import { createAnalysisExecution } from "../application/AnalysisProvider.js";
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   ApkSignatureExecution,
+  ApkSignatureInspectInput,
   ApkSignaturePort,
-} from "../application/apkSignature/ApkSignaturePort.js";
-import { readStableArtifact } from "../artifacts/readStableArtifact.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+} from "../ports/apkSignature/ApkSignaturePort.js";
 import {
+  resolveApkSignatureBudgets,
+  type ApkSignatureBudgetValues,
+} from "../domain/apkSignature/apkSignatureQuery.js";
+import {
+  closeArtifactScope,
+  withStableArtifactHandle,
   assertArtifactReadActive,
-  bindArtifactFileCleanup,
-} from "../artifacts/ArtifactFileOperation.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+  ArtifactResourceScope,
+  type StableArtifactHandle,
+} from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   APK_BLOCK_ID,
-  locateApkSigningBlock,
-  parseZipTail,
+  locateApkSigningBlockFromReader,
+  parseZipTailFromReader,
   type ApkSigningBlock,
   type ZipTail,
 } from "../domain/apkSignature/apkSigningBlock.js";
@@ -42,13 +46,12 @@ import {
   type ApkSignatureResult,
 } from "../domain/apkSignature/apkSignatureReport.js";
 import {
-  computeApkContentDigest,
-  type HashFactory,
+  computeApkContentDigestStreaming,
+  type ContentDigestAlgorithm,
 } from "../domain/apkSignature/apkContentDigest.js";
 import {
   centralDirectoryV1SignatureEntries,
   detectV1Signature,
-  MAX_V1_SIGNERS,
   type ApkDuplicateName,
   type ApkDuplicateNameSample,
   type ApkDuplicateNames,
@@ -64,17 +67,14 @@ import {
   mapCentralDirectoryError,
   v1SignerCapacityError,
 } from "./apkSignatureFailures.js";
-import {
-  APK_SIGNATURE_LIMITS,
-  APK_SIGNATURE_PROVIDER_IDENTITY,
-} from "./ApkSignatureRelease.js";
+import { APK_SIGNATURE_PROVIDER_IDENTITY } from "./ApkSignatureRelease.js";
 import {
   certificateBytes,
   certificateFacts,
   jsonStringBytes,
 } from "./apkCertificateFacts.js";
 import {
-  decodeV1Signer,
+  decodeV1SignerFromReader,
   projectedV1SignerBytes,
   v1PostureFingerprint,
   v1SignerFacts,
@@ -87,48 +87,52 @@ const OPERATION = "inspect_apk_signature";
 type Signer = ApkSignatureResult["schemes"]["v2"]["signers"][number];
 type SignerV3 = ApkSignatureResult["schemes"]["v3"]["signers"][number];
 
-/** Compares a signed digest with the recomputed content digest; null when not computable. */
 interface DigestMatcher {
   readonly match: (algorithmId: number, signed: Uint8Array) => boolean | null;
-  /** True once a SHA-256/512 digest was requested but the layout prevented recomputing it. */
   readonly layoutPreventedRecompute: () => boolean;
 }
 
-const nodeHash: HashFactory = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
-
-/** Recompute each content digest at most once per algorithm, lazily. */
-const digestMatcher = (
-  bytes: Uint8Array,
+const buildDigestMatcher = async (
+  handle: StableArtifactHandle,
   tail: ZipTail,
   blockStart: number | null,
-): DigestMatcher => {
-  const cache = new Map<"sha256" | "sha512", Uint8Array | null>();
+  centralDirectory: Uint8Array,
+  eocdBytes: Uint8Array,
+  schemes: readonly DecodedScheme[],
+): Promise<DigestMatcher> => {
+  const cache = new Map<ContentDigestAlgorithm, Uint8Array | null>();
+  if (blockStart !== null) {
+    const needed = new Set<ContentDigestAlgorithm>();
+    for (const scheme of schemes)
+      for (const { signer } of scheme.signers)
+        for (const digest of signer.digests) {
+          const algorithm = contentDigestAlgorithm(digest.algorithmId);
+          if (algorithm === "sha256" || algorithm === "sha512")
+            needed.add(algorithm);
+        }
+    for (const algorithm of needed)
+      cache.set(
+        algorithm,
+        await computeApkContentDigestStreaming(
+          {
+            size: handle.size,
+            readRange: handle.readRange,
+            centralDirectory,
+            eocd: eocdBytes,
+          },
+          { tail, blockStart, algorithm },
+          nodeSha2Hash,
+        ),
+      );
+  }
   return {
     match: (algorithmId, signed) => {
       const algorithm = contentDigestAlgorithm(algorithmId);
-      // verity (fs-verity Merkle) digests and unknown algorithms are not recomputed.
       if (
         blockStart === null ||
         (algorithm !== "sha256" && algorithm !== "sha512")
       )
         return null;
-      if (!cache.has(algorithm))
-        cache.set(
-          algorithm,
-          computeApkContentDigest(
-            bytes,
-            { tail, blockStart, algorithm },
-            nodeHash,
-          ),
-        );
       const computed = cache.get(algorithm) ?? null;
       return computed === null ? null : Buffer.from(computed).equals(signed);
     },
@@ -137,7 +141,6 @@ const digestMatcher = (
   };
 };
 
-/** Proof-of-rotation capability bits (apksig SigningCertificateLineage). */
 const capabilities = (
   flags: number,
 ): SignerV3["rotation"]["lineage"][number]["capabilities"] => ({
@@ -148,7 +151,6 @@ const capabilities = (
   auth: (flags & 0x10) !== 0,
 });
 
-/** A decoded signer plus its decoded (or failed) declared lineage. */
 interface DecodedSigner {
   readonly signer: ApkSigner;
   readonly rotation:
@@ -165,23 +167,24 @@ interface DecodedScheme {
 
 const lineageOf = (
   signer: ApkSigner,
+  version: Exclude<ApkSchemeVersion, "v2">,
+  maxLineageNodes: number,
 ): Result<DecodedSigner["rotation"], ApkSchemeError> => {
   const attribute = signer.attributes.find(
     (a) => a.id === PROOF_OF_ROTATION_ATTR_ID,
   );
   if (attribute === undefined) return ok({ present: false });
-  const nodes = decodeRotationLineage(attribute.value);
+  const nodes = decodeRotationLineage(
+    attribute.value,
+    version,
+    maxLineageNodes,
+  );
   if (nodes.ok) return ok({ present: true, nodes: nodes.value });
-  // A malformed lineage is reported, not dropped; an over-cap lineage is refused.
   return nodes.error.kind === "malformed-signer"
     ? ok({ present: true, decodeError: nodes.error.detail })
     : nodes;
 };
 
-/**
- * Upper bound on the result size from decoded counts, before materialising
- * any of it. The stamp certificate is no larger than its block value.
- */
 const projectedOutputBytes = (
   schemes: readonly DecodedScheme[],
   v1: ApkV1Signature,
@@ -267,7 +270,6 @@ const v3Signer = (
   rotation: rotationFacts(decoded.rotation),
 });
 
-/** All recomputed digests agree → true; any mismatch → false; none computed → null. */
 const selfConsistency = (
   signers: readonly { readonly digests: Signer["digests"] }[],
 ): boolean | null => {
@@ -278,7 +280,6 @@ const selfConsistency = (
   return results.every(Boolean);
 };
 
-/** A reported block-scheme signer as the posture derivation reads it. */
 const postureSigner = (signer: Signer | SignerV3): ApkPostureSigner => {
   const fingerprint = signer.certificate?.sha256_fingerprint ?? null;
   if (!("rotation" in signer) || !signer.rotation.present)
@@ -296,13 +297,8 @@ const postureSigner = (signer: Signer | SignerV3): ApkPostureSigner => {
   };
 };
 
-/** Longest name prefix a limitation quotes; the stored length is stated past it. */
 const NAME_DISPLAY_BYTES = 256;
 
-/**
- * A duplicated name as a limitation shows it: JSON-quoted, and cut at a
- * UTF-8 boundary within NAME_DISPLAY_BYTES with its stored length.
- */
 const displayName = ({ name, storedBytes }: ApkDuplicateName): string => {
   const encoded = Buffer.from(name, "utf8");
   if (encoded.length <= NAME_DISPLAY_BYTES) return JSON.stringify(name);
@@ -320,15 +316,14 @@ const listed = ({ count, sample }: ApkDuplicateNameSample): string => {
 const plural = (count: number): string =>
   `${String(count)} ${count === 1 ? "name" : "names"}`;
 
-/** Why apksig would reject the v1 signature of an archive with duplicate names. */
-const duplicateEntriesLimitation = (
+const v1DirectoryLimitation = (
   duplicates: ApkDuplicateNames,
 ): string | null => {
   const { count, records, apksigRecords, unread } = duplicates;
-  if (count === 0 && unread.count === 0) return null;
   const partial = apksigRecords < records;
+  if (!partial && count === 0 && unread.count === 0) return null;
   const scope = partial
-    ? `apksig reads only the first ${String(apksigRecords)} of the ${String(records)} central-directory records (it takes the count from the classic end-of-central-directory record's 16-bit field and ignores the Zip64 count). `
+    ? `apksig reads only the first ${String(apksigRecords)} of the ${String(records)} central-directory records (it takes the count from the classic end-of-central-directory record's 16-bit field and ignores the Zip64 count).`
     : "";
   const within =
     count > 0
@@ -336,105 +331,156 @@ const duplicateEntriesLimitation = (
       : "";
   const beyond =
     unread.count > 0
-      ? `${count > 0 ? " " : ""}${plural(unread.count)} (${listed(unread)}) ${unread.count === 1 ? "is" : "are"} duplicated only by records past those, which apksig does not read.`
+      ? `${plural(unread.count)} (${listed(unread)}) ${unread.count === 1 ? "is" : "are"} duplicated only by records past those, which apksig does not read.`
       : "";
-  return `${scope}${within}${beyond}`;
+  return [scope, within, beyond].filter(Boolean).join(" ");
 };
 
 const LAYOUT_LIMITATION =
   "The content digest was not recomputed because the central directory is not immediately followed by the end-of-central-directory record (declared size mismatch or an intervening Zip64 record); matches_apk is null for those digests.";
 
-/** Read exactly the selected APK bytes and report its signature schemes. */
 export class ApkSignatureProvider implements ApkSignaturePort {
-  /** Owns the selected file's descriptor, retaining it when closing fails. */
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      if (
-        !(cause instanceof ArtifactReaderFailure) ||
-        cause.cleanup === undefined
-      )
-        throw cause;
-      const error = new ProviderCleanupError(
-        APK_SIGNATURE_PROVIDER_IDENTITY.id,
-        cause.cleanup.resources,
-        { reason: cause.cleanup.reason },
-        { cause, operation: OPERATION },
-      );
-      bindArtifactFileCleanup(cause, error);
-      throw error;
-    }
+  close(): Promise<void> {
+    return closeArtifactScope(
+      this.#resources,
+      APK_SIGNATURE_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
   async inspect(
-    input: { readonly path: string },
+    input: ApkSignatureInspectInput,
     options?: ExecutionOptions,
   ): Promise<Result<ApkSignatureExecution, AnalysisError>> {
+    const budgets = resolveApkSignatureBudgets(input);
+    let identity:
+      | { readonly sha256: string; readonly bytes: number }
+      | undefined;
     try {
       return await this.#resources.run(async () => {
         const release = await apkSignatureAdmission.acquire(options?.signal);
         try {
-          const selected = await readStableArtifact(
+          return await withStableArtifactHandle(
             input.path,
-            APK_SIGNATURE_LIMITS.inputBytes,
-            options?.signal,
-            undefined,
-            this.#resources,
+            budgets.max_file_bytes,
+            {
+              retainBytes: (size) => Math.min(size, 4),
+              signal: options?.signal,
+              resourceScope: this.#resources,
+              onIdentity: (observed) => {
+                identity = observed;
+              },
+            },
+            async (handle) => {
+              assertArtifactReadActive(options?.signal);
+              const analyzed = await this.#analyze(
+                handle,
+                {
+                  path: input.path,
+                  sha256: handle.sha256,
+                  bytes: handle.size,
+                },
+                budgets,
+              );
+              assertArtifactReadActive(options?.signal);
+              return analyzed;
+            },
           );
-          assertArtifactReadActive(options?.signal);
-          const analyzed = this.#analyze(selected.bytes, {
-            path: input.path,
-            sha256: selected.sha256,
-            bytes: selected.bytes.length,
-          });
-          assertArtifactReadActive(options?.signal);
-          return analyzed;
         } finally {
           release();
         }
       });
     } catch (cause: unknown) {
-      return err(apkSignatureFailure(cause, input.path));
+      return err(
+        apkSignatureFailure(
+          cause,
+          input.path,
+          identity,
+          budgets.max_file_bytes,
+        ),
+      );
     }
   }
 
-  #analyze(
-    bytes: Uint8Array,
+  async #analyze(
+    handle: StableArtifactHandle,
     artifact: { path: string; sha256: string; bytes: number },
-  ): Result<ApkSignatureExecution, AnalysisError> {
-    const tail = parseZipTail(bytes);
-    if (!tail.ok) return err(mapApkBlockError(tail.error, artifact.path));
-    const block = locateApkSigningBlock(bytes, tail.value);
+    budgets: ApkSignatureBudgetValues,
+  ): Promise<Result<ApkSignatureExecution, AnalysisError>> {
+    const tailRead = await parseZipTailFromReader(handle);
+    if (!tailRead.ok)
+      return err(mapApkBlockError(tailRead.error, artifact.path));
+    const { tail, eocdBytes } = tailRead.value;
+    const block = await locateApkSigningBlockFromReader(
+      handle,
+      tail,
+      budgets.max_signing_block_pairs,
+    );
     if (!block.ok) return err(mapApkBlockError(block.error, artifact.path));
 
-    const v1Read = readV1(bytes, tail.value, block.value);
+    const centralDirectory =
+      tail.centralDirectorySize === 0
+        ? new Uint8Array(0)
+        : await handle.readRange(
+            tail.centralDirectoryOffset,
+            tail.centralDirectorySize,
+          );
+    const v1Read = await readV1(
+      handle,
+      centralDirectory,
+      tail,
+      block.value,
+      artifact.path,
+      budgets,
+    );
     if (!v1Read.ok) return v1Read;
     const { v1, decoded: v1Decoded, duplicates } = v1Read.value;
 
-    const v2 = decodeScheme(block.value, APK_BLOCK_ID.signatureV2, "v2");
-    if (!v2.ok) return err(v2.error);
-    const v3 = decodeScheme(block.value, APK_BLOCK_ID.signatureV3, "v3");
-    if (!v3.ok) return err(v3.error);
-    const v31 = decodeScheme(block.value, APK_BLOCK_ID.signatureV31, "v3.1");
-    if (!v31.ok) return err(v31.error);
+    const v2 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV2,
+      "v2",
+      artifact.path,
+      budgets,
+    );
+    if (!v2.ok) return v2;
+    const v3 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV3,
+      "v3",
+      artifact.path,
+      budgets,
+    );
+    if (!v3.ok) return v3;
+    const v31 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV31,
+      "v3.1",
+      artifact.path,
+      budgets,
+    );
+    if (!v31.ok) return v31;
 
-    // Account for representation expansion before allocating the report.
     const projected = projectedOutputBytes(
       [v2.value, v3.value, v31.value],
       v1,
       v1Decoded,
       sourceStampPair(block.value)?.value,
     );
-    if (projected > APK_SIGNATURE_LIMITS.outputBytes)
-      return err(apkOutputBudgetError(projected));
+    if (projected > budgets.max_output_bytes)
+      return err(
+        apkOutputBudgetError(projected, budgets.max_output_bytes, false),
+      );
 
-    const matcher = digestMatcher(
-      bytes,
-      tail.value,
+    const matcher = await buildDigestMatcher(
+      handle,
+      tail,
       block.value?.blockStart ?? null,
+      centralDirectory,
+      eocdBytes,
+      [v2.value, v3.value, v31.value],
     );
     const v1signers = v1Decoded.map(v1SignerFacts);
     const v2signers = v2.value.signers.map((s) =>
@@ -503,18 +549,19 @@ export class ApkSignatureProvider implements ApkSignaturePort {
           ]),
       ...APK_SIGNATURE_LIMITATIONS,
       ...(matcher.layoutPreventedRecompute() ? [LAYOUT_LIMITATION] : []),
-      ...[duplicateEntriesLimitation(duplicates)].filter(
+      ...[v1DirectoryLimitation(duplicates)].filter(
         (note): note is string => note !== null,
       ),
       ...v1SignerNotes(v1Decoded),
       ...derived.notes,
     ];
-    // The budget covers everything emitted: limitations repeat archive names.
     const serialized = Buffer.byteLength(
       JSON.stringify({ result, limitations }),
     );
-    if (serialized > APK_SIGNATURE_LIMITS.outputBytes)
-      return err(apkOutputBudgetError(serialized));
+    if (serialized > budgets.max_output_bytes)
+      return err(
+        apkOutputBudgetError(serialized, budgets.max_output_bytes, true),
+      );
 
     const format =
       (zipPackageFormatForPath(artifact.path) ?? "zip") === "apk"
@@ -530,45 +577,49 @@ export class ApkSignatureProvider implements ApkSignaturePort {
   }
 }
 
-/**
- * v1 signing from the central directory, with each paired block decoded. A
- * directory that cannot be walked leaves v1 unknown and is refused.
- */
-const readV1 = (
-  bytes: Uint8Array,
+const readV1 = async (
+  handle: StableArtifactHandle,
+  centralDirectory: Uint8Array,
   tail: ZipTail,
   block: ApkSigningBlock | null,
-): Result<
-  {
-    readonly v1: ApkV1Signature;
-    readonly decoded: DecodedV1Signer[];
-    readonly duplicates: ApkDuplicateNames;
-  },
-  AnalysisError
+  path: string,
+  budgets: ApkSignatureBudgetValues,
+): Promise<
+  Result<
+    {
+      readonly v1: ApkV1Signature;
+      readonly decoded: DecodedV1Signer[];
+      readonly duplicates: ApkDuplicateNames;
+    },
+    AnalysisError
+  >
 > => {
   const entries = centralDirectoryV1SignatureEntries(
-    bytes,
-    tail.centralDirectoryOffset,
+    centralDirectory,
+    0,
     tail.centralDirectorySize,
     tail.totalEntries,
     tail.classicEntryCount,
+    tail.centralDirectoryOffset,
+    budgets.max_v1_signature_entries,
   );
-  if (!entries.ok) return err(mapCentralDirectoryError(entries.error));
+  if (!entries.ok) return err(mapCentralDirectoryError(entries.error, path));
   const v1 = detectV1Signature(entries.value.entries);
-  if (v1.signers.length > MAX_V1_SIGNERS)
-    return err(v1SignerCapacityError(MAX_V1_SIGNERS));
-  // Entry data lies before the signing block, or the directory without one.
+  if (v1.signers.length > budgets.max_v1_signers)
+    return err(
+      v1SignerCapacityError(budgets.max_v1_signers, v1.signers.length),
+    );
   const entriesEnd = block?.blockStart ?? tail.centralDirectoryOffset;
+  const decoded: DecodedV1Signer[] = [];
+  for (const signer of v1.signers)
+    decoded.push(await decodeV1SignerFromReader(handle, signer, entriesEnd));
   return ok({
     v1,
     duplicates: entries.value.duplicates,
-    decoded: v1.signers.map((signer) =>
-      decodeV1Signer(bytes, signer, entriesEnd),
-    ),
+    decoded,
   });
 };
 
-/** The declared stamp certificate, preferring the V2 stamp block as apksig does. */
 const sourceStampPair = (block: ApkSigningBlock | null) =>
   block?.pairs.find((p) => p.id === APK_BLOCK_ID.sourceStampV2) ??
   block?.pairs.find((p) => p.id === APK_BLOCK_ID.sourceStampV1);
@@ -589,29 +640,33 @@ const sourceStampFacts = (
     : {
         present: true,
         certificate: null,
-        decode_error:
-          certificate.error.kind === "malformed-signer"
-            ? certificate.error.detail
-            : `more ${certificate.error.resource} than ${String(certificate.error.limit)}`,
+        decode_error: certificate.error.detail,
       };
 };
 
-/** Decode one scheme's signers and their declared lineages, mapping failures by scheme. */
 const decodeScheme = (
   block: ApkSigningBlock | null,
   id: number,
   version: ApkSchemeVersion,
+  path: string,
+  budgets: ApkSignatureBudgetValues,
 ): Result<DecodedScheme, AnalysisError> => {
   const pair = block?.pairs.find((p) => p.id === id);
   if (pair === undefined)
     return ok({ present: false, signers: [], uninterpretedBytes: 0 });
-  const signers = decodeSigners(pair.value, version);
-  if (!signers.ok) return err(mapApkSchemeError(signers.error, version));
+  const signers = decodeSigners(pair.value, version, {
+    maxSigners: budgets.max_signers,
+    maxElements: budgets.max_scheme_elements,
+  });
+  if (!signers.ok) return err(mapApkSchemeError(signers.error, version, path));
   const decoded: DecodedSigner[] = [];
   for (const signer of signers.value.signers) {
     const rotation =
-      version === "v2" ? ok({ present: false } as const) : lineageOf(signer);
-    if (!rotation.ok) return err(mapApkSchemeError(rotation.error, version));
+      version === "v2"
+        ? ok({ present: false } as const)
+        : lineageOf(signer, version, budgets.max_lineage_nodes);
+    if (!rotation.ok)
+      return err(mapApkSchemeError(rotation.error, version, path));
     decoded.push({ signer, rotation: rotation.value });
   }
   return ok({

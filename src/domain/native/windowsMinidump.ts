@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 import type { BinaryArchitecture } from "../binaryTargetTypes.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -7,10 +12,9 @@ const uint32 = z.number().int().min(0).max(0xffffffff);
 const count = z.number().int().nonnegative();
 const hex64 = z.string().regex(/^0x(?:0|[1-9a-f][0-9a-f]{0,15})$/);
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
-/** Validated original file range; offsets are RVAs from the start of the dump. */
+
 const range = z.strictObject({ offset: count, bytes: count });
 
-/** Minidump stream types interpreted by the initial profile. */
 export const WINDOWS_MINIDUMP_INTERPRETED_STREAMS = {
   3: "ThreadListStream",
   4: "ModuleListStream",
@@ -20,7 +24,6 @@ export const WINDOWS_MINIDUMP_INTERPRETED_STREAMS = {
   9: "Memory64ListStream",
 } as const satisfies Readonly<Record<number, string>>;
 
-/** PROCESSOR_ARCHITECTURE_* values whose identity is named, not interpreted. */
 export const WINDOWS_MINIDUMP_ARCHITECTURES = {
   0: { name: "x86", evidence: "x86" },
   5: { name: "arm", evidence: "arm" },
@@ -30,9 +33,12 @@ export const WINDOWS_MINIDUMP_ARCHITECTURES = {
   Record<number, { name: string; evidence: BinaryArchitecture }>
 >;
 
-/** AMD64 CONTEXT integer, flags and segment fields with their original offsets and widths. */
+export const WINDOWS_MINIDUMP_AMD64_CONTEXT_FLAGS_OFFSET = 0x30;
+export const WINDOWS_MINIDUMP_CONTEXT_ARCHITECTURE_MASK = 0x00ff0000;
+export const WINDOWS_MINIDUMP_AMD64_CONTEXT_ARCHITECTURE = 0x00100000;
+
 export const WINDOWS_MINIDUMP_AMD64_CONTEXT = [
-  ["context_flags", 0x30, 4],
+  ["context_flags", WINDOWS_MINIDUMP_AMD64_CONTEXT_FLAGS_OFFSET, 4],
   ["mxcsr", 0x34, 4],
   ["cs", 0x38, 2],
   ["ds", 0x3a, 2],
@@ -59,38 +65,51 @@ export const WINDOWS_MINIDUMP_AMD64_CONTEXT = [
   ["r15", 0xf0, 8],
   ["rip", 0xf8, 8],
 ] as const;
-/** Bytes through `Rip`; complete AMD64 CONTEXT records are 1232 bytes. */
+
 export const WINDOWS_MINIDUMP_AMD64_CONTEXT_MIN_BYTES = 0x100;
+
+export const WINDOWS_MINIDUMP_FORMAT = "windows-minidump";
+export const WINDOWS_MINIDUMP_NAME_BYTES_LIMIT = "recorded-module-name-bytes";
 
 export const MAX_INSPECT_MINIDUMP_FILE_BYTES = 1073741824;
 export const MAX_INSPECT_MINIDUMP_ENTRIES = 1048576;
 
-/** Explicit recorded dump selection with independent read and inventory budgets. */
+const WINDOWS_MINIDUMP_BUDGETS = {
+  max_file_bytes: {
+    minimum: 32,
+    maximum: MAX_INSPECT_MINIDUMP_FILE_BYTES,
+    default_value: 268435456,
+    unit: "bytes",
+  },
+  max_entries: {
+    minimum: 1,
+    maximum: MAX_INSPECT_MINIDUMP_ENTRIES,
+    default_value: 65536,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+export const windowsMinidumpBudgetLimit = parameterBudgetLimitFor(
+  WINDOWS_MINIDUMP_BUDGETS,
+);
+
 export const inspectWindowsMinidumpInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a supplied Windows minidump (.dmp)",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(32)
-    .max(MAX_INSPECT_MINIDUMP_FILE_BYTES)
-    .default(268435456)
-    .describe("Maximum stable artifact bytes to read (default 256 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_MINIDUMP_ENTRIES)
-    .default(65536)
-    .describe(
-      "Maximum directory, thread, module and memory descriptors to examine; exceeding it fails without partial success",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    WINDOWS_MINIDUMP_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 256 MiB)"),
+  max_entries: parameterBudgetSchema(
+    WINDOWS_MINIDUMP_BUDGETS.max_entries,
+  ).describe(
+    "Maximum directory, thread, module and memory descriptors and decoded context registers to examine. Exceeding the limit fails the inventory.",
+  ),
 });
 
 const context = z.strictObject({
   location: range,
-  /** Interpreted only for AMD64 dumps with a context covering `Rip`. */
+
   registers: z
     .array(
       z.strictObject({
@@ -110,14 +129,13 @@ const memoryDescriptor = z.strictObject({
   location: range,
 });
 
-/** Recorded minidump facts; historical IDs and module names never identify current processes or files. */
 export const windowsMinidumpSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),
     sha256,
     bytes: count,
   }),
-  format: z.literal("windows-minidump"),
+  format: z.literal(WINDOWS_MINIDUMP_FORMAT),
   header: z.strictObject({
     location: range,
     version: uint32,

@@ -1,30 +1,46 @@
+import { stringOrNull } from "../domain/stringOrNull.js";
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { readCudaTarget } from "./CudaTarget.js";
 import {
+  type AmdGpuAbi,
   type AmdGpuTargetIdentity,
+  readAmdGpuElfAbi,
   readAmdGpuElfProcessor,
   readAmdGpuNoteTarget,
 } from "./AmdGpuTarget.js";
 import type { GpuPayloadTarget } from "./GpuObject.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { elfNoteLayout } from "../domain/native/elfNoteLayout.js";
+import {
+  ELF_NOTE_HEADER_BYTES,
+  elfNoteSectionStorage,
+  readElfNoteFrame,
+} from "../domain/native/elfNoteLayout.js";
 import {
   CudaMetadataBudget,
   readCudaInfo,
   readCudaParameters,
 } from "./CudaInfo.js";
 import type { GpuKernel, GpuLocation } from "../domain/gpu/gpuCodeObjects.js";
+import { AmdPalMetadataReader, type AmdPalNotes } from "./AmdGpuPalMetadata.js";
+import type { ZstandardFramePause } from "../domain/compression/zstandardExactFrame.js";
 import {
   BinaryReader,
   BinaryFormatFailure,
   BinaryResourceFailure,
-} from "../native/metadata/BinaryContainer.js";
+} from "../domain/binaryContainer.js";
 import {
   readElfSectionDirectory,
   type NativeSection,
   type NativeSectionDirectory,
-} from "../native/metadata/NativeSectionDirectory.js";
-import { readElfString } from "../native/metadata/ElfStringTable.js";
-import { readElfSymbol } from "../domain/elfSymbol.js";
+} from "../domain/native/nativeSectionDirectory.js";
+import { readElfStringBytes } from "../domain/native/elfStringBytes.js";
+import { decodeElfExportName } from "../domain/native/nativeExports.js";
+import { elfSymbolSize, readElfSymbol } from "../domain/elfSymbol.js";
+import {
+  ELF_SHN_XINDEX,
+  ElfSymbolSectionIndexTables,
+  readElfSymbolSectionReference,
+} from "../domain/elfSymbolSectionIndex.js";
 import {
   gpuCount,
   readGpuNativeDirectory,
@@ -32,10 +48,15 @@ import {
   type GpuSource,
 } from "./GpuSource.js";
 import {
-  AMD_METADATA_BYTES,
+  DEFAULT_GPU_METADATA_BYTES,
+  GPU_METADATA_BYTES_LIMIT,
+  formatGpuByteBudget,
+  type GpuCodeObjectsBudgets,
+} from "../domain/gpu/gpuCodeObjectsBudgets.js";
+import {
+  AmdMetadataValueBudget,
   amdCount,
   amdRecord,
-  amdString,
   readAmdMetadata,
 } from "./AmdGpuMetadata.js";
 const sectionBytes = (
@@ -43,7 +64,7 @@ const sectionBytes = (
   section: NativeSection,
   budget?: CudaMetadataBudget,
 ): Promise<Buffer> => {
-  if (!section.file_backed || (section.flags & 0x800n) !== 0n)
+  if (!section.file_backed || section.compressed)
     rejectGpu("GPU metadata section has no supported uncompressed file range");
   budget?.read(gpuCount(section.size));
   return source.read(gpuCount(section.offset), gpuCount(section.size));
@@ -87,12 +108,28 @@ const blankKernel = (
   sources: { parameters: null, registers: null, shared: null, private: null },
   limitations: [],
 });
+const cudaSymbolKernel = (
+  source: GpuSource,
+  id: string,
+  nameBytes: Buffer,
+  location: GpuLocation,
+): GpuKernel => {
+  const decoded = decodeElfExportName(nameBytes);
+  const kernel = blankKernel(source, id, decoded.name, location);
+  if (!decoded.name_utf8_decodable)
+    kernel.limitations.push(
+      `CUDA kernel symbol name is not valid UTF-8; name shows its bytes as Latin-1 (base64 ${decoded.name_bytes_base64!})`,
+    );
+  return kernel;
+};
 export const readGpuElfKernels = async (
   source: GpuSource,
   kind: "cubin" | "amdgpu",
   onKernel: (kernel: GpuKernel) => void,
+  pause: ZstandardFramePause,
   preparedAmd?: AmdElfMetadata,
   onTarget?: (target: GpuPayloadTarget) => void,
+  budgets?: GpuCodeObjectsBudgets,
 ): Promise<{
   limitations: string[];
   coverage: "complete" | "partial";
@@ -101,13 +138,20 @@ export const readGpuElfKernels = async (
     return amdKernels(source, preparedAmd, onKernel, onTarget);
   const directory = await readGpuNativeDirectory(
     source,
-    readElfSectionDirectory(source.size),
+    readElfSectionDirectory(
+      source.size,
+      budgets?.maxStructureBytes === undefined
+        ? undefined
+        : { structureBytes: budgets.maxStructureBytes },
+    ),
+    pause,
+    budgets?.maxStructureBytes,
   );
   if (directory.machine !== (kind === "cubin" ? 190 : 224))
     rejectGpu("GPU entry kind disagrees with ELF machine");
   if (kind === "cubin") {
     onTarget?.(readCudaTarget(source, directory));
-    const coverage = await cudaKernels(source, directory, onKernel);
+    const coverage = await cudaKernels(source, directory, onKernel, budgets);
     return {
       coverage,
       limitations: [
@@ -124,7 +168,7 @@ export const readGpuElfKernels = async (
       ],
     };
   }
-  const metadata = await readAmdElfMetadata(source, directory);
+  const metadata = await readAmdElfMetadata(source, directory, budgets);
   const parsed = amdKernels(
     source,
     metadata.ok ? metadata.value : metadata.error.partial,
@@ -137,11 +181,12 @@ export const readGpuElfKernels = async (
 const indexCudaMetadata = async (
   source: GpuSource,
   directory: NativeSectionDirectory,
+  budgets?: GpuCodeObjectsBudgets,
 ) => {
   const infosByText = new Map<number, NativeSection[]>(),
     sharedByText = new Map<number, NativeSection[]>();
   const registerFacts = new Map<string, Map<number, GpuLocation>>();
-  const budget = new CudaMetadataBudget(),
+  const budget = new CudaMetadataBudget(budgets),
     seenMetadata = new Set<string>();
   for (const row of directory.sections) {
     const map =
@@ -152,30 +197,25 @@ const indexCudaMetadata = async (
           : undefined;
     const global = row.type === 0x70000000 && row.name === ".nv.info";
     if (map === undefined && !global) continue;
-    // The same scoped byte declaration may be aliased by many ELF headers.
     const key = `${row.type}:${row.flags}:${row.name}:${row.offset}:${row.size}:${row.link}:${row.info}`;
     if (seenMetadata.has(key)) continue;
     budget.retain(key);
     seenMetadata.add(key);
     if (map !== undefined) {
       budget.retain({ text: row.info, section: row.index });
-      const values = map.get(row.info) ?? [];
-      values.push(row);
-      map.set(row.info, values);
+      appendToMapList(map, row.info, row);
     }
     if (global) {
-      for (const record of readCudaInfo(
-        await sectionBytes(source, row, budget),
-        directory.little,
-        budget,
-      )) {
+      const infoBytes = await sectionBytes(source, row, budget);
+      const infoReader = new BinaryReader(infoBytes, directory.little, "elf");
+      for (const record of readCudaInfo(infoBytes, directory.little, budget)) {
         if (record.format !== 4 || record.attribute !== 0x2f) continue;
         if (record.data.length !== 8)
           rejectGpu("CUDA register count record has an unsupported extent");
-        const r = new BinaryReader(record.data, directory.little),
-          key = `${row.link}:${r.u32(0)}`;
+        const base = record.offset + 4,
+          key = `${row.link}:${infoReader.u32(base)}`;
         const values = registerFacts.get(key) ?? new Map<number, GpuLocation>();
-        const value = r.u32(4);
+        const value = infoReader.u32(base + 4);
         if (!values.has(value)) {
           const location = site(source, row, record.offset, record.length);
           budget.retain({ symbol: key, value, location });
@@ -209,15 +249,22 @@ const attachCudaResources = (
   const registerRows = index.registerFacts.get(symbolKey);
   const registerValues = new Set(registerRows?.keys());
   const sectionRegisters = text.info >>> 24;
-  kernel.registers.physical =
-    registerValues.size === 1
-      ? [...registerValues][0]!
-      : registerValues.size === 0 && sectionRegisters !== 0
-        ? sectionRegisters
-        : null;
-  if (registerValues.size === 1)
+  const singleInfoRegister =
+    registerValues.size === 1 ? [...registerValues][0]! : null;
+  const registerConflict =
+    registerValues.size > 1 ||
+    (singleInfoRegister !== null &&
+      sectionRegisters !== 0 &&
+      singleInfoRegister !== sectionRegisters);
+  if (registerConflict) {
+    kernel.limitations.push(
+      "Conflicting CUDA register declarations; physical count remains unknown",
+    );
+  } else if (singleInfoRegister !== null) {
+    kernel.registers.physical = singleInfoRegister;
     kernel.sources.registers = registerRows!.values().next().value!;
-  else if (sectionRegisters !== 0)
+  } else if (sectionRegisters !== 0) {
+    kernel.registers.physical = sectionRegisters;
     kernel.sources.registers = {
       container_id: source.containerId,
       offset: text.header_offset,
@@ -225,18 +272,9 @@ const attachCudaResources = (
       section_index: text.index,
       section_name: text.name,
     };
-  const registerConflict =
-    registerValues.size > 1 ||
-    (kernel.registers.physical !== null &&
-      sectionRegisters !== 0 &&
-      kernel.registers.physical !== sectionRegisters);
-  if (registerConflict) {
-    kernel.registers.physical = null;
-    kernel.limitations.push(
-      "Conflicting CUDA register declarations; physical count remains unknown",
-    );
   }
   const shared = index.sharedByText.get(text.index) ?? [];
+  const sharedConflict = shared.length > 1;
   kernel.shared_bytes =
     shared.length === 1
       ? gpuCount(shared[0]!.size)
@@ -251,22 +289,37 @@ const attachCudaResources = (
       section_index: shared[0]!.index,
       section_name: shared[0]!.name,
     };
-  return registerConflict ? "partial" : "complete";
+  if (sharedConflict) {
+    kernel.limitations.push(
+      "Conflicting CUDA shared memory declarations; shared byte count remains unknown",
+    );
+  }
+  const sharedUnknown = shared.length === 0 && !index.allNamesKnown;
+  if (sharedUnknown) {
+    kernel.limitations.push(
+      "CUDA section names are not all known, so a shared memory section cannot be ruled out; shared byte count remains unknown",
+    );
+  }
+  return registerConflict || sharedConflict || sharedUnknown
+    ? "partial"
+    : "complete";
 };
 
 const cudaKernels = async (
   source: GpuSource,
   directory: NativeSectionDirectory,
   onKernel: (kernel: GpuKernel) => void,
+  budgets?: GpuCodeObjectsBudgets,
 ): Promise<"complete" | "partial"> => {
-  const index = await indexCudaMetadata(source, directory);
+  const index = await indexCudaMetadata(source, directory, budgets);
+  const extendedTables = new ElfSymbolSectionIndexTables(directory.sections);
   let complete = index.allNamesKnown;
   let symbolTables = 0;
   for (const section of directory.sections) {
     if (section.type !== 2 && section.type !== 11) continue;
     symbolTables++;
     const width = gpuCount(section.entry_size),
-      minimum = directory.bits === 64 ? 24 : 16;
+      minimum = elfSymbolSize(directory.bits);
     if (width < minimum || section.size % BigInt(width) !== 0n)
       rejectGpu("CUBIN symbol table width is invalid");
     const namesSection = directory.sections[section.link];
@@ -289,39 +342,40 @@ const cudaKernels = async (
           parsedSymbol.error.message,
         );
       const symbol = parsedSymbol.value;
-      // STO_CUDA_ENTRY distinguishes launchable kernels from ordinary device functions.
       if (symbol.type !== 2 || (symbol.other & 0x10) === 0) continue;
-      let sectionIndex = symbol.section_index;
-      if (sectionIndex === 0xffff) {
+      const sectionIndex = symbol.section_index;
+      if (sectionIndex === ELF_SHN_XINDEX) {
         if (extendedIndices === null) {
-          const matches = directory.sections.filter(
-            (row) => row.type === 18 && row.link === section.index,
+          const extended = extendedTables.tableFor(
+            section.index,
+            BigInt(symbolCount),
           );
-          if (matches.length !== 1)
-            rejectGpu(
-              "CUBIN extended symbol section-index table is unavailable",
-            );
-          const extended = matches[0]!;
-          if (
-            extended.entry_size !== 4n ||
-            extended.size !== BigInt(symbolCount) * 4n
-          )
-            rejectGpu(
-              "CUBIN extended symbol section-index table has an invalid extent",
-            );
-          extendedIndices = await sectionBytes(source, extended, index.budget);
+          if (!extended.ok) return rejectGpu(`CUBIN ${extended.error.message}`);
+          extendedIndices = await sectionBytes(
+            source,
+            extended.value,
+            index.budget,
+          );
         }
-        sectionIndex = new BinaryReader(extendedIndices, directory.little).u32(
-          (offset / width) * 4,
-        );
       }
-      const text = directory.sections[sectionIndex];
+      const resolved = readElfSymbolSectionReference(
+        sectionIndex,
+        offset / width,
+        directory.sections.length,
+        directory.little,
+        extendedIndices ?? undefined,
+      );
+      if (!resolved.ok) return rejectGpu(`CUBIN ${resolved.error.message}`);
+      const text =
+        resolved.value.kind === "section"
+          ? directory.sections[resolved.value.index]
+          : undefined;
       if (text === undefined || text.type !== 1 || (text.flags & 4n) === 0n)
         rejectGpu("CUBIN kernel symbol has no executable section");
-      const kernel = blankKernel(
+      const kernel = cudaSymbolKernel(
         source,
         `sym:${section.index}:${offset / width}`,
-        readElfString(names, symbol.name_offset),
+        readElfStringBytes(names, symbol.name_offset),
         site(source, section, offset, width),
       );
       if (
@@ -371,6 +425,7 @@ export interface AmdElfMetadata {
   readonly targetIdentity: AmdGpuTargetIdentity | null;
   readonly targetMetadata: import("../domain/gpu/gpuCodeObjects.js").GpuObject["amd_target_metadata"];
   readonly limitations: string[];
+  readonly pal: AmdPalNotes | null;
   readonly notes: {
     section: NativeSection;
     noteOffset: number;
@@ -379,21 +434,50 @@ export interface AmdElfMetadata {
     kernels: unknown[];
   }[];
 }
-/** One bounded parsed owner for target discovery and later selected kernel projection. */
+const readHsaNote = (metadata: Record<string, unknown>) => {
+  const target = stringOrNull(metadata["amdhsa.target"]);
+  const kernels = metadata["amdhsa.kernels"];
+  return {
+    target,
+    target_state: !Object.hasOwn(metadata, "amdhsa.target")
+      ? ("absent" as const)
+      : target === null
+        ? ("invalid" as const)
+        : ("declared" as const),
+    kernels: Array.isArray(kernels) ? (kernels as unknown[]) : null,
+  };
+};
+const legacyAmdNoteLimitation = (abi: AmdGpuAbi, type: number) =>
+  abi === "amdhsa" && (type === 10 || type === 11)
+    ? "Legacy AMDGPU YAML metadata is outside MessagePack coverage"
+    : abi === "amdpal" && type === 12
+      ? "Legacy AMDGPU PAL register metadata is outside MessagePack coverage"
+      : null;
 export const readAmdElfMetadata = async (
   source: GpuSource,
   directory: NativeSectionDirectory,
+  budgets?: Pick<
+    GpuCodeObjectsBudgets,
+    | "maxMetadataBytes"
+    | "maxParserVisits"
+    | "maxParserEntries"
+    | "maxTokenBytes"
+  >,
 ): Promise<
   Result<
     AmdElfMetadata,
     { kind: "incomplete-amd-metadata"; cause: unknown; partial: AmdElfMetadata }
   >
 > => {
+  const maxMetadataBytes =
+    budgets?.maxMetadataBytes ?? DEFAULT_GPU_METADATA_BYTES;
   const limitations: string[] = [];
   const notes: AmdElfMetadata["notes"] = [];
   let retainedBytes = 0;
   let unsupportedNotes = false;
   let targetMetadata: AmdElfMetadata["targetMetadata"] = null;
+  let pal: AmdPalMetadataReader | null = null;
+  const valueBudget = new AmdMetadataValueBudget();
   const observed = (): AmdElfMetadata => {
     const targets = new Set(
       (targetMetadata?.notes ?? []).flatMap(({ target }) =>
@@ -423,21 +507,31 @@ export const readAmdElfMetadata = async (
     if (limitation !== null && !limitations.includes(limitation))
       limitations.push(limitation);
     const target = conflict ? null : (noteTarget ?? processor);
-    // LLVM notes use both the empty and explicit `unknown` environment forms.
     const targetIdentity = conflict
       ? null
       : (noteIdentity ??
         (noteTarget === null && processor !== null
           ? { key: processor, processor }
           : null));
-    return { target, targetIdentity, targetMetadata, limitations, notes };
+    return {
+      target,
+      targetIdentity,
+      targetMetadata,
+      limitations,
+      pal: pal?.result() ?? null,
+      notes,
+    };
   };
   try {
-    if (directory.machine !== 224)
+    if (directory.machine !== 224 || directory.elf_os_abi === null)
       rejectGpu("AMDGPU metadata requires an AMDGPU ELF machine");
+    const osAbi = directory.elf_os_abi!;
+    const abi = readAmdGpuElfAbi(osAbi);
     targetMetadata = {
       flags: `0x${directory.flags.toString(16).padStart(8, "0")}`,
       processor: readAmdGpuElfProcessor(directory.flags),
+      os_abi: osAbi,
+      abi,
       header_location: {
         container_id: source.containerId,
         offset: 0,
@@ -448,72 +542,102 @@ export const readAmdElfMetadata = async (
       note_coverage: "partial",
       notes: [],
     };
+    if (abi === "mesa3d" || abi === "unknown")
+      throw new BinaryFormatFailure(
+        "unsupported",
+        abi === "mesa3d"
+          ? "AMDGPU Mesa3D-ABI metadata is outside HSA kernel and PAL pipeline coverage"
+          : `AMDGPU ELF OS ABI ${String(osAbi)} is not a recognized AMDGPU runtime ABI; its metadata is outside coverage`,
+      );
+    if (abi === "amdpal") pal = new AmdPalMetadataReader();
 
     for (const section of directory.sections) {
-      if (section.type !== 7) continue;
+      if (elfNoteSectionStorage(section) === "not-note") continue;
       const sectionSize = gpuCount(section.size);
-      if (sectionSize > AMD_METADATA_BYTES - retainedBytes)
+      if (sectionSize > maxMetadataBytes - retainedBytes)
         throw new BinaryResourceFailure(
           "structure",
-          AMD_METADATA_BYTES,
-          "AMDGPU ELF note discovery exceeds the 8 MiB retained metadata budget",
+          maxMetadataBytes,
+          `AMDGPU ELF note discovery exceeds the ${formatGpuByteBudget(maxMetadataBytes)} retained metadata budget`,
+          GPU_METADATA_BYTES_LIMIT,
+          "bytes",
         );
       retainedBytes += sectionSize;
-      const bytes = await sectionBytes(source, section),
-        r = new BinaryReader(bytes, directory.little);
+      const bytes = await sectionBytes(source, section);
       for (let p = 0; p < bytes.length;) {
-        if (bytes.length - p < 12) rejectGpu("Truncated ELF note header");
-        const namesize = r.u32(p),
-          size = r.u32(p + 4),
-          type = r.u32(p + 8);
-        // AMDGPU metadata uses four-byte note padding regardless of section alignment.
-        const layout = elfNoteLayout(namesize, size, 4);
-        const nameOffset = p + 12,
-          desc = p + layout.descriptor,
-          end = p + layout.next;
-        r.range(nameOffset, namesize, "ELF note vendor");
-        r.range(desc, size, "ELF note descriptor");
-        if (end > bytes.length)
-          rejectGpu("ELF note alignment extends outside its section");
+        const frame = readElfNoteFrame(
+          bytes.subarray(p, p + ELF_NOTE_HEADER_BYTES),
+          directory.little,
+          4,
+          bytes.length - p,
+        );
+        if (!frame.ok) return rejectGpu(frame.error.message);
+        const {
+          namesz,
+          descsz: size,
+          type,
+          descriptor,
+          next,
+          framing,
+        } = frame.value;
+        if (framing !== "complete")
+          rejectGpu("ELF note entry exceeds its declared note section");
+        const nameOffset = p + ELF_NOTE_HEADER_BYTES;
+        const desc = p + descriptor;
         const vendor = bytes
-          .subarray(nameOffset, nameOffset + namesize)
+          .subarray(nameOffset, nameOffset + namesz)
           .toString("latin1")
           .replace(/\0$/u, "");
         if (vendor === "AMDGPU" && type === 32) {
+          const location = site(source, section, desc, size);
           const metadata = amdRecord(
-            readAmdMetadata(bytes.subarray(desc, desc + size)),
+            readAmdMetadata(
+              bytes.subarray(desc, desc + size),
+              pal === null ? "string" : "string-or-unsigned",
+              valueBudget,
+              budgets,
+            ),
           );
           if (metadata === null) rejectGpu("AMDGPU metadata is not a map");
-          const target = amdString(metadata?.["amdhsa.target"]);
-          const target_state = !Object.hasOwn(metadata!, "amdhsa.target")
-            ? "absent"
-            : target === null
-              ? "invalid"
-              : "declared";
-          if (target_state === "invalid") unsupportedNotes = true;
+          const hsa = pal === null ? readHsaNote(metadata!) : null;
           targetMetadata.notes.push({
-            target,
-            target_state,
-            location: site(source, section, desc, size),
+            target: hsa?.target ?? null,
+            target_state: hsa?.target_state ?? "absent",
+            location,
           });
-          const kernels = metadata?.["amdhsa.kernels"];
-          if (!Array.isArray(kernels))
+          if (hsa?.target_state === "invalid") unsupportedNotes = true;
+          if (hsa === null) pal!.read(metadata!, location);
+          else if (hsa.kernels === null)
             return rejectGpu("AMDGPU metadata has no valid kernel array");
-          notes.push({ section, noteOffset: p, desc, size, kernels });
-        } else if (vendor === "AMD" && (type === 10 || type === 11)) {
-          unsupportedNotes = true;
-          limitations.push(
-            "Legacy AMDGPU YAML metadata is outside MessagePack coverage",
-          );
+          else
+            notes.push({
+              section,
+              noteOffset: p,
+              desc,
+              size,
+              kernels: hsa.kernels,
+            });
+        } else if (vendor === "AMD") {
+          const legacy = legacyAmdNoteLimitation(abi, type);
+          if (legacy !== null) {
+            unsupportedNotes = true;
+            limitations.push(legacy);
+          }
         }
-        p = end;
+        p += next;
       }
     }
     targetMetadata.note_coverage =
       unsupportedNotes || directory.sections.length === 0
         ? "partial"
         : "complete";
-    if (notes.length === 0)
+    if (pal !== null) {
+      if (pal.result() === null)
+        throw new BinaryFormatFailure(
+          "unsupported",
+          "No AMDGPU PAL MessagePack pipeline metadata was available",
+        );
+    } else if (notes.length === 0)
       throw new BinaryFormatFailure(
         "unsupported",
         "No AMDGPU v3+ MessagePack kernel metadata was available",
@@ -534,6 +658,7 @@ const amdKernels = (
     value: prepared.target,
     identity: prepared.targetIdentity,
     amdMetadata: prepared.targetMetadata,
+    amdPal: prepared.pal?.metadata ?? null,
     scope: "amdgpu",
   });
   for (const {
@@ -545,7 +670,7 @@ const amdKernels = (
   } of prepared.notes) {
     for (let index = 0; index < rows.length; index++) {
       const value = amdRecord(rows[index]);
-      const name = value === null ? null : amdString(value[".name"]);
+      const name = value === null ? null : stringOrNull(value[".name"]);
       if (value === null || name === null)
         rejectGpu("AMDGPU kernel metadata has no name");
       const kernel = blankKernel(
@@ -561,7 +686,7 @@ const amdKernels = (
         shared: kernel.location,
         private: kernel.location,
       };
-      kernel.symbol = amdString(value![".symbol"]);
+      kernel.symbol = stringOrNull(value![".symbol"]);
       kernel.parameter_bytes = amdCount(value![".kernarg_segment_size"]);
       kernel.shared_bytes = amdCount(value![".group_segment_fixed_size"]);
       kernel.private_bytes = amdCount(value![".private_segment_fixed_size"]);
@@ -574,13 +699,13 @@ const amdKernels = (
         kernel.parameters = args.map((argument, ordinal) => {
           const row = amdRecord(argument);
           if (row === null) rejectGpu("Malformed AMDGPU argument metadata");
-          const kind = amdString(row![".value_kind"]);
+          const kind = stringOrNull(row![".value_kind"]);
           return {
             ordinal,
-            name: amdString(row![".name"]),
+            name: stringOrNull(row![".name"]),
             offset: amdCount(row![".offset"]),
             size: amdCount(row![".size"]),
-            type: amdString(row![".type_name"]),
+            type: stringOrNull(row![".type_name"]),
             hidden: kind === null ? null : kind.startsWith("hidden_"),
           };
         });
@@ -591,8 +716,12 @@ const amdKernels = (
       onKernel(kernel);
     }
   }
+  const limitations = [
+    ...prepared.limitations,
+    ...(prepared.pal?.limitations ?? []),
+  ];
   return {
-    limitations: prepared.limitations,
-    coverage: prepared.limitations.length === 0 ? "complete" : "partial",
+    limitations,
+    coverage: limitations.length === 0 ? "complete" : "partial",
   };
 };

@@ -1,3 +1,5 @@
+import { completeCapture } from "./browserCompleteness.fixture.js";
+import { unknownTarget } from "./targetIdentity.js";
 import { describe, expect, it } from "vitest";
 
 import { createEvidence } from "./evidence.js";
@@ -47,25 +49,7 @@ const discovery = (annotations: Record<string, unknown>): WebMcpDiscovery =>
         },
       ],
     },
-    completeness: {
-      status: "complete_within_window",
-      conditions: ["complete_within_window"],
-      policy_filtered_sections: [],
-      attach_limited_sections: [],
-      truncated_sections: [],
-      unavailable_sections: [],
-      excluded: [],
-      dropped_events: {
-        scripts: 0,
-        network_requests: 0,
-        console_events: 0,
-        websocket_connections: 0,
-        websocket_frames: 0,
-        webmcp_tools: 0,
-        timeline_events: 0,
-        total: 0,
-      },
-    },
+    completeness: completeCapture(),
     limitations: [],
   });
 
@@ -101,7 +85,7 @@ describe("WebMCP discovery consequential annotation", () => {
       consequential: true,
       autosubmit: null,
     });
-    const evidence = createEvidence(undefined, PROVIDER, {
+    const evidence = createEvidence(unknownTarget("not-observed"), PROVIDER, {
       predicateType: "rea.webmcp-discovery",
       operation: "discover_webmcp_tools",
       parameters: {},

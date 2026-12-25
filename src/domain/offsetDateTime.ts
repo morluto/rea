@@ -1,8 +1,12 @@
 import { z } from "zod";
+import { trimTrailing } from "../kernel/trimEdges.js";
+
+const isZeroDigit = (character: string): boolean => character === "0";
+const trimFraction = (digits: string): string =>
+  trimTrailing(digits, isZeroDigit);
 
 export interface OffsetDateTimeInstant {
   readonly epochSecond: number;
-  /** Exact fractional second with insignificant trailing zeroes removed. */
   readonly fraction: string;
 }
 
@@ -23,7 +27,6 @@ export const offsetDateTimeSchema = z
     "Use an ISO-8601 date-time with an explicit UTC offset",
   );
 
-/** The same established timestamp grammar with the UTC `Z` designator only. */
 export const utcDateTimeSchema = z
   .string()
   .regex(
@@ -31,7 +34,6 @@ export const utcDateTimeSchema = z
     "Use an ISO-8601 date-time in UTC",
   );
 
-/** Parse an already validated offset timestamp without losing sub-millisecond precision. */
 export const parseOffsetDateTimeInstant = (
   value: string,
 ): OffsetDateTimeInstant => {
@@ -51,7 +53,7 @@ export const parseOffsetDateTimeInstant = (
     );
   return {
     epochSecond: wholeSecondMilliseconds / 1000,
-    fraction: fractionalDigits?.replace(/0+$/u, "") ?? "",
+    fraction: trimFraction(fractionalDigits ?? ""),
   };
 };
 
@@ -65,8 +67,7 @@ export interface RecordedDateTimeReading {
   };
 }
 
-/** Distinguish invalid supported spellings from formats this reader does not interpret. */
-export const inspectRecordedDateTime = (
+const inspectRecordedDateTime = (
   value: string,
 ):
   | { readonly kind: "valid"; readonly reading: RecordedDateTimeReading }
@@ -101,7 +102,6 @@ export const inspectRecordedDateTime = (
   };
 };
 
-/** Parse recorded ISO spelling once, retaining its exact instant and formatting facts. */
 export const readRecordedDateTime = (
   value: string,
 ): RecordedDateTimeReading | undefined => {
@@ -109,7 +109,6 @@ export const readRecordedDateTime = (
   return inspected.kind === "valid" ? inspected.reading : undefined;
 };
 
-/** Interpret recorded starts once, preserving exact ISO facts and legacy native-Date admission. */
 export const readRecordedStart = (
   value: string,
 ):
@@ -134,7 +133,6 @@ export const readRecordedStart = (
     : undefined;
 };
 
-/** Convert a Date.now-style integer into the same exact comparison shape. */
 export const offsetDateTimeInstantFromEpochMilliseconds = (
   epochMilliseconds: number,
 ): OffsetDateTimeInstant => {
@@ -142,16 +140,22 @@ export const offsetDateTimeInstantFromEpochMilliseconds = (
     throw new TypeError("Expected finite epoch milliseconds.");
   if (Math.abs(epochMilliseconds) > Number.MAX_SAFE_INTEGER)
     return { epochSecond: epochMilliseconds / 1000, fraction: "" };
-  const epochSecond = Math.floor(epochMilliseconds / 1000);
-  const millisecondsWithinSecond = epochMilliseconds - epochSecond * 1000;
+  const { seconds, fraction } = secondsFromMilliseconds(
+    Math.abs(epochMilliseconds),
+  );
+  if (epochMilliseconds >= 0) return { epochSecond: seconds, fraction };
+  if (fraction === "") return { epochSecond: -seconds, fraction };
+  const complement = 10n ** BigInt(fraction.length) - BigInt(fraction);
   return {
-    epochSecond,
-    fraction: fractionalSecondFromMilliseconds(millisecondsWithinSecond),
+    epochSecond: -seconds - 1,
+    fraction: String(complement).padStart(fraction.length, "0"),
   };
 };
 
-const fractionalSecondFromMilliseconds = (milliseconds: number): string => {
-  if (milliseconds === 0) return "";
+const secondsFromMilliseconds = (
+  milliseconds: number,
+): { readonly seconds: number; readonly fraction: string } => {
+  if (milliseconds === 0) return { seconds: 0, fraction: "" };
   const [coefficient = "", exponentText] = String(milliseconds)
     .toLowerCase()
     .split("e");
@@ -162,16 +166,48 @@ const fractionalSecondFromMilliseconds = (milliseconds: number): string => {
   const digits = coefficient.replace(".", "");
   const fraction =
     decimalPosition <= 0
-      ? `0.${"0".repeat(-decimalPosition)}${digits}`
-      : decimalPosition < digits.length
-        ? `${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`
-        : `${digits}${"0".repeat(decimalPosition - digits.length)}`;
-  return (
-    fraction.includes(".") ? fraction.slice(fraction.indexOf(".") + 1) : ""
-  ).replace(/0+$/u, "");
+      ? "0".repeat(-decimalPosition) + digits
+      : digits.slice(decimalPosition);
+  return {
+    seconds:
+      decimalPosition <= 0
+        ? 0
+        : Number(digits.slice(0, decimalPosition).padEnd(decimalPosition, "0")),
+    fraction: trimFraction(fraction),
+  };
 };
 
-/** Compare instants exactly while treating absent fraction digits as zeroes. */
+export const addOffsetDateTimeMilliseconds = (
+  start: OffsetDateTimeInstant,
+  milliseconds: number,
+): OffsetDateTimeInstant | undefined => {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined;
+  if (milliseconds === 0) return start;
+  const duration = secondsFromMilliseconds(milliseconds);
+  const wholeSeconds = start.epochSecond + duration.seconds;
+  if (!Number.isSafeInteger(wholeSeconds)) return undefined;
+  const length = Math.max(start.fraction.length, duration.fraction.length);
+  const digits: string[] = [];
+  let carry = 0;
+  for (let index = length - 1; index >= 0; index--) {
+    const sum =
+      (start.fraction.charCodeAt(index) || 48) -
+      48 +
+      (duration.fraction.charCodeAt(index) || 48) -
+      48 +
+      carry;
+    digits.push(String(sum % 10));
+    carry = Math.floor(sum / 10);
+  }
+  const epochSecond = wholeSeconds + carry;
+  return Number.isSafeInteger(epochSecond)
+    ? {
+        epochSecond,
+        fraction: trimFraction(digits.reverse().join("")),
+      }
+    : undefined;
+};
+
 export const compareOffsetDateTimeInstants = (
   left: OffsetDateTimeInstant,
   right: OffsetDateTimeInstant,

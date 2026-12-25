@@ -5,7 +5,9 @@ import {
   createJavaScriptApplicationNode,
 } from "./javascriptApplicationGraph.js";
 import {
+  graphComparisonInput,
   artifactEvidence,
+  fixtureNode,
   completeCoverage,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
@@ -14,45 +16,36 @@ const LEFT_SHA = "a".repeat(64);
 const RIGHT_SHA = "b".repeat(64);
 const LIMITATION =
   "Source is outside the caller-selected source_paths; it was inventoried but not analyzed.";
-const evidenceId = (character: string) => `ev_${character.repeat(64)}`;
 const node = (sha256: string, path: string) =>
-  createJavaScriptApplicationNode({
-    kind: "javascript-asset",
-    identity: { strategy: "content-digest", stability: "global-exact", sha256 },
-    observations: [
-      {
-        label: path,
-        properties: { path },
-        evidence: artifactEvidence(sha256, path),
-      },
-    ],
-  });
+  fixtureNode(
+    "javascript-asset",
+    { strategy: "content-digest", stability: "global-exact", sha256 },
+    path,
+    { path },
+    artifactEvidence(sha256, path),
+  );
 const unavailableScope = (
   artifactSha: string,
   state: "unknown" | "unavailable" = "unavailable",
 ) =>
-  createJavaScriptApplicationNode({
-    kind: "unknown",
-    identity: {
+  fixtureNode(
+    "unknown",
+    {
       strategy: "artifact-local-key",
       stability: "artifact-version",
       artifact_sha256: artifactSha,
       namespace: "static-parse-scope",
       key: "select-javascript-sources:lib.js",
     },
-    observations: [
-      {
-        label: "lib.js parse scope",
-        properties: { path: "lib.js", operation: "select-javascript-sources" },
-        evidence: {
-          ...artifactEvidence(artifactSha, "lib.js"),
-          state,
-          confidence: "unknown",
-          limitations: [LIMITATION],
-        },
-      },
-    ],
-  });
+    "lib.js parse scope",
+    { path: "lib.js", operation: "select-javascript-sources" },
+    {
+      ...artifactEvidence(artifactSha, "lib.js"),
+      state,
+      confidence: "unknown",
+      limitations: [LIMITATION],
+    },
+  );
 const observedAssetWithUnavailableFact = () => {
   const digest = "e".repeat(64);
   return createJavaScriptApplicationNode({
@@ -94,51 +87,9 @@ const compare = (
   left: ReturnType<typeof node>[],
   right: ReturnType<typeof node>[],
 ) =>
-  compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: evidenceId("1"),
-      rootArtifactSha256: LEFT_SHA,
-      graph: graph(left),
-    },
-    right: {
-      evidenceId: evidenceId("2"),
-      rootArtifactSha256: RIGHT_SHA,
-      graph: graph(right),
-    },
-    leftNativeEvidence: [],
-    rightNativeEvidence: [],
-  });
-
-it("keeps unmatched unavailable scopes unknown in either direction", () => {
-  const leftRoot = node("d".repeat(64), "main.js");
-  const rightRoot = node("d".repeat(64), "main.js");
-  const leftScope = unavailableScope(LEFT_SHA);
-  const rightScope = unavailableScope(RIGHT_SHA);
-  const forward = compare([leftRoot], [rightRoot, rightScope]);
-  const reverse = compare([leftRoot, leftScope], [rightRoot]);
-
-  expect(
-    forward.items.find(
-      ({ right_node_id }) => right_node_id === rightScope.node_id,
-    ),
-  ).toMatchObject({
-    status: "unknown",
-    dimensions: ["availability"],
-    limitations: [LIMITATION],
-    evidence_links: [evidenceId("1"), evidenceId("2")],
-  });
-  expect(
-    reverse.items.find(
-      ({ left_node_id }) => left_node_id === leftScope.node_id,
-    ),
-  ).toMatchObject({
-    status: "unknown",
-    dimensions: ["availability"],
-    limitations: [LIMITATION],
-  });
-  expect(forward.summary).toMatchObject({ added: 0, removed: 0, unknown: 1 });
-  expect(reverse.summary).toMatchObject({ added: 0, removed: 0, unknown: 1 });
-});
+  compareJavaScriptApplicationVersions(
+    graphComparisonInput(graph(left), graph(right)),
+  );
 
 it("keeps matched unavailable scopes unknown with their source limitation", () => {
   const leftRoot = node("d".repeat(64), "main.js");
@@ -162,75 +113,75 @@ it("retains unknown scope facts and reports genuine entity changes", () => {
   const leftRoot = node("d".repeat(64), "main.js");
   const rightRoot = node("d".repeat(64), "main.js");
   const unknown = unavailableScope(RIGHT_SHA, "unknown");
-  const added = node("e".repeat(64), "new.js");
+  const unavailable = unavailableScope(LEFT_SHA);
   const removed = node("f".repeat(64), "removed.js");
-  const mixedEvidenceAddition = observedAssetWithUnavailableFact();
-  const unknownResult = compare([leftRoot], [rightRoot, unknown]);
-  const addedResult = compare([leftRoot], [rightRoot, added]);
-  const removedResult = compare([leftRoot, removed], [rightRoot]);
-  const mixedResult = compare([leftRoot], [rightRoot, mixedEvidenceAddition]);
+  const added = observedAssetWithUnavailableFact();
+  const result = compare(
+    [leftRoot, removed, unavailable],
+    [rightRoot, added, unknown],
+  );
 
-  expect(
-    unknownResult.items.find(
-      ({ right_node_id }) => right_node_id === unknown.node_id,
-    ),
-  ).toMatchObject({ status: "unknown", limitations: [LIMITATION] });
-  expect(unknownResult.summary).toMatchObject({ added: 0, unknown: 1 });
-  expect(
-    addedResult.items.find(
-      ({ right_node_id }) => right_node_id === added.node_id,
-    ),
-  ).toMatchObject({ status: "added", dimensions: ["availability"] });
-  expect(addedResult.summary.added).toBe(1);
-  expect(
-    mixedResult.items.find(
-      ({ right_node_id }) => right_node_id === mixedEvidenceAddition.node_id,
-    ),
-  ).toMatchObject({ status: "added", limitations: [LIMITATION] });
-  expect(mixedResult.summary.added).toBe(1);
-  expect(
-    removedResult.items.find(
-      ({ left_node_id }) => left_node_id === removed.node_id,
-    ),
-  ).toMatchObject({ status: "removed", dimensions: ["availability"] });
-  expect(removedResult.summary.removed).toBe(1);
-  expect(
-    compare(
-      [leftRoot, node("c".repeat(64), "same.js")],
-      [rightRoot, node("c".repeat(64), "same.js")],
-    ).summary,
-  ).toMatchObject({
-    unchanged: 2,
-    added: 0,
-    removed: 0,
+  expect(result.summary).toEqual({
+    unchanged: 1,
+    added: 1,
+    removed: 1,
+    changed: 0,
+    unknown: 2,
   });
+  expect(result.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        left_node_id: unavailable.node_id,
+        right_node_id: null,
+        status: "unknown",
+        dimensions: ["availability"],
+        limitations: [LIMITATION],
+      }),
+      expect.objectContaining({
+        left_node_id: null,
+        right_node_id: unknown.node_id,
+        status: "unknown",
+        dimensions: ["availability"],
+        limitations: [LIMITATION],
+      }),
+      expect.objectContaining({
+        left_node_id: removed.node_id,
+        right_node_id: null,
+        status: "removed",
+        dimensions: ["availability"],
+      }),
+      expect.objectContaining({
+        left_node_id: null,
+        right_node_id: added.node_id,
+        status: "added",
+        dimensions: ["availability"],
+        limitations: [LIMITATION],
+      }),
+    ]),
+  );
 });
 
 it("does not treat unexamined source metadata as a file change", () => {
   const asset = (digest: string, selected: boolean, unpacked: boolean) =>
-    createJavaScriptApplicationNode({
-      kind: "javascript-asset",
-      identity: {
+    fixtureNode(
+      "javascript-asset",
+      {
         strategy: "content-digest",
         stability: "global-exact",
         sha256: digest,
       },
-      observations: [
-        {
-          label: "lib.js",
-          properties: {
-            path: "lib.js",
-            file_kind: "javascript",
-            bytes: 5,
-            unpacked,
-            text_status: selected ? "included" : "outside-analysis-scope",
-            parse_status: selected ? "complete" : null,
-            vendor_markers: selected ? ["example"] : [],
-          },
-          evidence: artifactEvidence(digest, "lib.js"),
-        },
-      ],
-    });
+      "lib.js",
+      {
+        path: "lib.js",
+        file_kind: "javascript",
+        bytes: 5,
+        unpacked,
+        text_status: selected ? "included" : "outside-analysis-scope",
+        parse_status: selected ? "complete" : null,
+        vendor_markers: selected ? ["example"] : [],
+      },
+      artifactEvidence(digest, "lib.js"),
+    );
   const left = asset("e".repeat(64), true, false);
   const right = asset("e".repeat(64), false, false);
   for (const [before, after] of [
@@ -258,30 +209,26 @@ it("keeps excluded JSON observations unknown without hiding inventoried differen
     state: "included" | "excluded" | "invalid",
     unpacked: boolean,
   ) =>
-    createJavaScriptApplicationNode({
-      kind: "artifact",
-      identity: {
+    fixtureNode(
+      "artifact",
+      {
         strategy: "content-digest",
         stability: "global-exact",
         sha256: "d".repeat(64),
       },
-      observations: [
-        {
-          label: "data.json",
-          properties: {
-            path: "data.json",
-            file_kind: "json",
-            unpacked,
-            text_status:
-              state === "excluded" ? "outside-analysis-scope" : "included",
-            json_parse_status: state === "excluded" ? null : state,
-            json_top_level_keys: state === "included" ? ["key"] : [],
-            omitted_json_top_level_keys: state === "excluded" ? null : 0,
-          },
-          evidence: artifactEvidence("d".repeat(64), "data.json"),
-        },
-      ],
-    });
+      "data.json",
+      {
+        path: "data.json",
+        file_kind: "json",
+        unpacked,
+        text_status:
+          state === "excluded" ? "outside-analysis-scope" : "included",
+        json_parse_status: state === "excluded" ? null : state,
+        json_top_level_keys: state === "included" ? ["key"] : [],
+        omitted_json_top_level_keys: state === "excluded" ? null : 0,
+      },
+      artifactEvidence("d".repeat(64), "data.json"),
+    );
   expect(
     compare([json("included", false)], [json("excluded", false)]).items[0],
   ).toMatchObject({
@@ -301,27 +248,23 @@ it("keeps excluded JSON observations unknown without hiding inventoried differen
 
 it("uses package parsing rather than JSON-module status for package files", () => {
   const asset = (status: "included" | "invalid" | null) =>
-    createJavaScriptApplicationNode({
-      kind: "artifact",
-      identity: {
+    fixtureNode(
+      "artifact",
+      {
         strategy: "content-digest",
         stability: "global-exact",
         sha256: "c".repeat(64),
       },
-      observations: [
-        {
-          label: "package.json",
-          properties: {
-            path: "package.json",
-            file_kind: "package-json",
-            text_status: "included",
-            json_parse_status: null,
-            package_parse_status: status,
-          },
-          evidence: artifactEvidence("c".repeat(64), "package.json"),
-        },
-      ],
-    });
+      "package.json",
+      {
+        path: "package.json",
+        file_kind: "package-json",
+        text_status: "included",
+        json_parse_status: null,
+        package_parse_status: status,
+      },
+      artifactEvidence("c".repeat(64), "package.json"),
+    );
   expect(
     compare([asset("included")], [asset("included")]).items[0],
   ).toMatchObject({ status: "unchanged" });

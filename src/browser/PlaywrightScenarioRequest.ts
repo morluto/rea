@@ -1,5 +1,5 @@
-import { constants as bufferConstants } from "node:buffer";
-import { getHeapStatistics } from "node:v8";
+import { addAbortListener } from "node:events";
+import { Deadline } from "../domain/deadline.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -24,18 +24,22 @@ import {
   type BrowserScenarioSaveResponse,
 } from "../domain/browserScenarioValues.js";
 import type { BrowserScenarioSecrets } from "./BrowserScenarioSecrets.js";
+import {
+  scenarioSerializationAllowance,
+  scenarioQueryLength,
+  uriComponentLength,
+} from "./BrowserScenarioSerialization.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 type RequestAction = Extract<BrowserScenarioAction, { action: "request" }>;
 
-/** What the page's fetch returned; a redirect is not followed, so its status is unknown. */
 type PageResponse =
   | { readonly status: number; readonly body?: string }
   | { readonly redirected: true }
   | { readonly left: string }
   | { readonly error: string };
 
-/** A request step that could not be sent or did not answer as expected. */
-export class ScenarioRequestError extends Error {
+class ScenarioRequestError extends Error {
   override readonly name = "ScenarioRequestError";
 }
 
@@ -54,7 +58,6 @@ interface PageValueStep {
   readonly secrets: BrowserScenarioSecrets;
 }
 
-/** Read a value from the page, a cookie or a local storage entry, and redact it from later records under a label. */
 const readPageValue = async (
   step: PageValueStep,
   value: Extract<
@@ -123,7 +126,6 @@ const readPageValue = async (
   return read;
 };
 
-/** One part of Basic credentials: a literal, secret or saved value, or a value read from the page. */
 const credentialPart = (
   step: PageValueStep,
   part: BrowserScenarioCredentialPart,
@@ -133,7 +135,6 @@ const credentialPart = (
     ? readPageValue(step, part, label)
     : step.secrets.value(part);
 
-/** Resolve one header value; values read from the page, and credentials built from them, are redacted from later records. */
 const headerValue = async (
   step: PageValueStep,
   header: BrowserScenarioRequestHeader,
@@ -160,19 +161,11 @@ const headerValue = async (
   return readPageValue(step, value, label);
 };
 
-/** Append declared query entries after any literal query the path carries, leaving that query as written. */
 const withQuery = (
   url: URL,
   entries: readonly (readonly [string, string])[],
 ): string => {
   if (entries.length === 0) return url.href;
-  const added = entries
-    .map(
-      ([name, value]) =>
-        `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
-    )
-    .join("&");
-  // fetch drops the fragment; cut it at its "#" even when nothing follows it.
   const hash = url.href.indexOf("#");
   const base = hash < 0 ? url.href : url.href.slice(0, hash);
   const separator = !base.includes("?")
@@ -180,22 +173,29 @@ const withQuery = (
     : base.endsWith("?") || base.endsWith("&")
       ? ""
       : "&";
+  const budget =
+    scenarioSerializationAllowance() - base.length - separator.length;
+  if (scenarioQueryLength(entries, budget, "uri-component") > budget)
+    throw requestEnvelopeError();
+  const added = entries
+    .map(
+      ([name, value]) =>
+        `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
+    )
+    .join("&");
   return `${base}${separator}${added}`;
 };
 
-/** What a request step sends: the URL, the origin it must be sent from, and the call. */
 interface PageRequest {
   readonly url: string;
   readonly origin: string;
   readonly method: string;
   readonly headers: [string, string][];
   readonly body: string | undefined;
-  readonly deadline: number | undefined;
-  /** Return the response text up to this many characters, for a step that saves values from it. */
+  readonly deadlineEpochMs: number | undefined;
   readonly readLimit: number | undefined;
 }
 
-/** Send the request with the page's own fetch, from the page's main world, and read the whole answer. */
 const sendFromPage = (
   page: Page,
   request: PageRequest,
@@ -217,16 +217,25 @@ const sendFromPage = (
           "Request steps require a page without a controlling service worker so cancellation can guard dispatch.",
       };
     const remaining =
-      request.deadline === undefined
+      request.deadlineEpochMs === undefined
         ? undefined
-        : request.deadline - Date.now();
+        : request.deadlineEpochMs - Date.now();
     if (remaining !== undefined && remaining <= 0)
       return { error: "The request ran out of time before it was sent." };
     const controller = new AbortController();
     const timer =
       remaining === undefined
         ? undefined
-        : setTimeout(() => controller.abort(), remaining);
+        : setTimeout(
+            () =>
+              controller.abort(
+                new DOMException(
+                  "The request ran out of time.",
+                  "TimeoutError",
+                ),
+              ),
+            remaining,
+          );
     try {
       const answer = await fetch(request.url, {
         method: request.method,
@@ -238,7 +247,6 @@ const sendFromPage = (
       });
       if (answer.type === "opaqueredirect") return { redirected: true };
       if (request.readLimit !== undefined) {
-        // Keep the text only up to the limit, so a large answer is never held whole.
         const reader = answer.body?.getReader();
         if (reader === undefined) return { status: answer.status, body: "" };
         const decoder = new TextDecoder("utf-8", {
@@ -272,7 +280,9 @@ const sendFromPage = (
         }
       return { status: answer.status };
     } catch (cause: unknown) {
-      controller.abort();
+      controller.abort(
+        new DOMException("The request is no longer needed.", "AbortError"),
+      );
       return {
         error: cause instanceof Error ? cause.message : String(cause),
       };
@@ -281,11 +291,6 @@ const sendFromPage = (
     }
   }, request);
 
-/**
- * Send one request from the page with its own fetch, cookies and session, as
- * the application's frontend would, and read the whole response so the
- * capture can record it. The page must be on the scenario's start origin.
- */
 export const performScenarioRequest = async (input: {
   readonly page: Page;
   readonly action: RequestAction;
@@ -298,7 +303,7 @@ export const performScenarioRequest = async (input: {
   const deadline =
     action.timeout_ms === undefined
       ? undefined
-      : Date.now() + action.timeout_ms;
+      : Deadline.after(action.timeout_ms);
   const pageOrigin = originOf(page.url());
   if (pageOrigin !== startOrigin)
     throw new ScenarioRequestError(
@@ -315,7 +320,7 @@ export const performScenarioRequest = async (input: {
   );
   const step = { page, url, stepId: action.step_id, secrets };
   const headers: [string, string][] = [];
-  const envelopeLimit = requestSerializationAllowance();
+  const envelopeLimit = scenarioSerializationAllowance();
   let headerBytes = 2;
   const headerValues = new Map<string, number>();
   const appendHeader = (name: string, value: string): void => {
@@ -347,9 +352,7 @@ export const performScenarioRequest = async (input: {
   );
   if (action.json !== undefined && !hasContentType)
     appendHeader("content-type", "application/json");
-  // A step the boundary abandoned, or whose time ran out while values were read, sends nothing.
-  const remaining = deadline === undefined ? undefined : deadline - Date.now();
-  if (signal?.aborted === true || (remaining !== undefined && remaining <= 0))
+  if (signal?.aborted === true || deadline?.expired() === true)
     throw new ScenarioRequestError(
       `Request step ${action.step_id} ran out of time before its request was sent.`,
     );
@@ -362,7 +365,10 @@ export const performScenarioRequest = async (input: {
     method: action.method,
     headers,
     body: json === undefined ? undefined : JSON.stringify(json),
-    deadline,
+    deadlineEpochMs:
+      deadline === undefined
+        ? undefined
+        : deadline.wallClockEpochMs(Date.now()),
     readLimit:
       action.save.length > 0 ? MAX_SAVED_RESPONSE_CHARACTERS : undefined,
   };
@@ -374,7 +380,7 @@ export const performScenarioRequest = async (input: {
         method: action.method,
         headers: [],
         body: request.body ?? null,
-        deadline: deadline ?? null,
+        deadlineEpochMs: request.deadlineEpochMs ?? null,
         readLimit: request.readLimit ?? null,
       },
       envelopeLimit,
@@ -384,9 +390,6 @@ export const performScenarioRequest = async (input: {
     envelopeLimit
   )
     throw requestEnvelopeError();
-  // The browser can queue evaluate behind a busy page. Keep a host-side gate
-  // until that evaluation settles, including after the step boundary stops
-  // waiting. A queued fetch then observes live cancellation at dispatch.
   const dispatchUrl = new URL(target);
   dispatchUrl.hash = "";
   const matches = (url: URL): boolean => url.href === dispatchUrl.href;
@@ -412,10 +415,7 @@ export const performScenarioRequest = async (input: {
       await route.fallback();
       return;
     }
-    if (
-      signal?.aborted === true ||
-      (deadline !== undefined && Date.now() >= deadline)
-    )
+    if (signal?.aborted === true || deadline?.expired() === true)
       await route.abort("aborted");
     else {
       await route.fallback();
@@ -459,29 +459,28 @@ export const performScenarioRequest = async (input: {
       if (primaryFailure !== undefined)
         throw new AggregateError(
           [primaryFailure.cause, cause],
-          `Scenario request failed: ${primaryFailure.cause instanceof Error ? primaryFailure.cause.message : String(primaryFailure.cause)}; route cleanup failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Scenario request failed: ${errorMessage(primaryFailure.cause)}; route cleanup failed: ${errorMessage(cause)}`,
           { cause: primaryFailure.cause },
         );
       throw cause;
     }
   }
   if (action.save.length > 0) {
+    assertResponseSaveActive(action.step_id, deadline, signal);
     saveValues(action.step_id, response.body, action.save, secrets);
     if (observedRequest !== undefined && !ambiguousRequest)
       secrets.markResponseSecretsReady(observedRequest);
   }
 };
 
-/** A URL path segment a URL parser drops or folds into its parent: `.`, `..` or a percent-encoded spelling of one. */
 const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/iu;
 
-/** A path or URL with its `placeholder`s filled, each value percent-encoded; a request path's are spelled as written. A filled path segment a URL path would drop as a dot segment fails the step. */
 export const withSavedPlaceholders = (
   text: string,
   secrets: BrowserScenarioSecrets,
   placeholder: RegExp = SAVED_PLACEHOLDER,
 ): string => {
-  const limit = requestSerializationAllowance();
+  const limit = scenarioSerializationAllowance();
   let expandedUnits = text.length;
   if (expandedUnits > limit)
     throw new ScenarioRequestError(
@@ -493,8 +492,7 @@ export const withSavedPlaceholders = (
       let replacement = encoded.get(name);
       if (replacement === undefined) {
         const raw = String(secrets.savedValue(name));
-        // A UTF-16 unit needs at most nine ASCII characters under URI encoding.
-        if (raw.length * 9 > limit)
+        if (uriComponentLength(raw, limit) > limit)
           throw new ScenarioRequestError(
             "Saved URL encoding exceeds the current heap/string serialization allowance.",
           );
@@ -510,7 +508,6 @@ export const withSavedPlaceholders = (
     });
   const pathEnd = text.search(/[?#]/u);
   const path = pathEnd < 0 ? text : text.slice(0, pathEnd);
-  // WHATWG special URLs treat literal backslashes as path separators too.
   const filledPath = path.replace(/[^/\\]+/gu, (segment) => {
     const filled = fill(segment);
     if (filled !== segment && DOT_SEGMENT.test(filled))
@@ -522,8 +519,6 @@ export const withSavedPlaceholders = (
   return filledPath + (pathEnd < 0 ? "" : fill(text.slice(pathEnd)));
 };
 
-/** Whether a request a UI step triggered is the one its `save_response` names: method, start origin, and path with `{*}` matching one segment. */
-/** A `save_response` path's segments as a browser spells a URL path, percent-encoded as its URL parser would, `{*}` kept. */
 const pathPattern = (path: string): readonly string[] => {
   const pathname = path.split("?")[0]!;
   let wildcard = "~rea-wildcard~";
@@ -553,18 +548,29 @@ const namesResponse = (
   );
 };
 
-/** Settle as the work does, or fail the step once its deadline passes or it is cancelled, so late work saves nothing. */
+const assertResponseSaveActive = (
+  stepId: string,
+  deadline: Deadline | undefined,
+  signal: AbortSignal | undefined,
+): void => {
+  if (signal?.aborted === true || deadline?.expired() === true)
+    throw new ScenarioRequestError(
+      `Step ${stepId} ended before its saved response was read, so nothing was saved.`,
+    );
+};
+
 const beforeStepEnds = <T>(
   work: Promise<T>,
   stepId: string,
-  deadline: number | undefined,
+  deadline: Deadline | undefined,
   signal: AbortSignal | undefined,
 ): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscription: Disposable | undefined;
     const settle = (): void => {
       if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", end);
+      subscription?.[Symbol.dispose]();
     };
     const end = (): void => {
       settle();
@@ -575,8 +581,7 @@ const beforeStepEnds = <T>(
       );
     };
     work.catch(() => undefined);
-    const remaining =
-      deadline === undefined ? undefined : deadline - Date.now();
+    const remaining = deadline?.remainingMs();
     if (
       signal?.aborted === true ||
       (remaining !== undefined && remaining <= 0)
@@ -585,7 +590,7 @@ const beforeStepEnds = <T>(
       return;
     }
     if (remaining !== undefined) timer = setTimeout(end, remaining);
-    signal?.addEventListener("abort", end, { once: true });
+    if (signal) subscription = addAbortListener(signal, end);
     work.then(
       (value) => {
         settle();
@@ -598,17 +603,11 @@ const beforeStepEnds = <T>(
     );
   });
 
-/** A UI step's wait for the response its `save_response` names: `saved` waits and saves, `stop` stops watching requests. */
 export interface SavedResponseWait {
   readonly saved: () => Promise<void>;
   readonly stop: () => void;
 }
 
-/**
- * Observe a new matching response while the UI step waits; matching does not prove action causality.
- * Requests already running are excluded. Competing requests observed before binding are ambiguous.
- * The step still requires a 2xx JSON response within its timeout or the page's default timeout.
- */
 export const awaitSavedResponse = (
   page: Page,
   step: {
@@ -621,7 +620,7 @@ export const awaitSavedResponse = (
   },
 ): SavedResponseWait => {
   const { stepId, spec, startOrigin, timeout, secrets, signal } = step;
-  const deadline = timeout === undefined ? undefined : Date.now() + timeout;
+  const deadline = timeout === undefined ? undefined : Deadline.after(timeout);
   const pattern = pathPattern(spec.path);
   const started = new Set<Request>();
   const protectResponse = secrets.responseProtector(stepId, spec.save);
@@ -641,15 +640,16 @@ export const awaitSavedResponse = (
     (response) => started.has(response.request()),
     timeout === undefined ? {} : { timeout },
   );
-  // The step may fail before it waits; the rejection is reported by the wait, or not at all.
   waiting.catch(() => undefined);
   const saved = async (): Promise<void> => {
     let response: Awaited<typeof waiting>;
     try {
       response = await beforeStepEnds(waiting, stepId, deadline, signal);
-    } catch {
+    } catch (cause: unknown) {
+      if (cause instanceof ScenarioRequestError) throw cause;
       throw new ScenarioRequestError(
-        `Step ${stepId}: no ${spec.method} ${spec.path} response arrived before the step's timeout, so nothing was saved.`,
+        `Step ${stepId}: no ${spec.method} ${spec.path} response could be read, so nothing was saved: ${errorMessage(cause)}`,
+        { cause },
       );
     }
     const assertUnambiguous = (): void => {
@@ -672,6 +672,7 @@ export const awaitSavedResponse = (
     if (!body.ok)
       throw new ScenarioRequestError(`Step ${stepId}: ${body.error.message}`);
     assertUnambiguous();
+    assertResponseSaveActive(stepId, deadline, signal);
     saveValues(stepId, body.value, spec.save, secrets);
     secrets.markResponseSecretsReady(response.request());
   };
@@ -683,22 +684,11 @@ const requestEnvelopeError = (): ScenarioRequestError =>
     "Expanded request envelope exceeds the current heap/string serialization allowance; reduce repeated values or raise the parent Node heap and restart.",
   );
 
-/** Allow for the expanded tree, stringify, Playwright transport and browser-side copies. */
-const REQUEST_JSON_ALLOCATION_FACTOR = 16;
-const requestSerializationAllowance = (): number =>
-  Math.min(
-    bufferConstants.MAX_STRING_LENGTH,
-    Math.floor(
-      getHeapStatistics().total_available_size / REQUEST_JSON_ALLOCATION_FACTOR,
-    ),
-  );
-
-/** Count serialization expansion without allocating substituted strings or their serialized copies. */
 const admitSavedJson = (
   value: JsonValue,
   secrets: BrowserScenarioSecrets,
 ): void => {
-  const limit = requestSerializationAllowance();
+  const limit = scenarioSerializationAllowance();
   let bytes = 0;
   const savedSizes = new Map<string, number>();
   const charge = (size: number): void => {
@@ -758,10 +748,6 @@ const admitSavedJson = (
   visit(value);
 };
 
-/**
- * The step's JSON body with its `{saved:name}` placeholders filled: a string that is only a placeholder becomes the
- * saved value, keeping its JSON type, and a placeholder inside a longer string is filled as text.
- */
 const withSavedJson = (
   value: unknown,
   secrets: BrowserScenarioSecrets,
@@ -786,7 +772,6 @@ const withSavedJson = (
   return value;
 };
 
-/** Save the values a step names from a JSON response, for later steps. */
 const saveValues = (
   stepId: string,
   body: string | Uint8Array | undefined,
@@ -803,9 +788,7 @@ const saveValues = (
     try {
       secrets.save(`${stepId}.${name}`, name, value, secret);
     } catch (cause) {
-      throw new ScenarioRequestError(
-        `Step ${stepId}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
+      throw new ScenarioRequestError(`Step ${stepId}: ${errorMessage(cause)}`);
     }
   }
 };

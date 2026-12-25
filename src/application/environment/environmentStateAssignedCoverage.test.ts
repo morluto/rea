@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
+import { numberedUuid as uuid } from "../../../tests/fixtures/environmentStateWrites.js";
 
-const uuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-/** Two held books and a create whose `mixed` joins the generated id and the sent slug; the held books put `heldPrefix` before theirs. */
 const slugBooks = (heldPrefix = "") => {
   const item = (id: number, slug: string, prefix = "") => ({
     id,
@@ -41,7 +38,6 @@ describe("assigned values preserve every recorded relation", () => {
   });
 
   it("freezes a copied member when another template would retain its old value", () => {
-    // The held books spell `mixed` otherwise, so no composition explains it and a template around the id keeps the slug.
     const books = slugBooks("x-");
     expect(books.state.writes.get("post_books")).toMatchObject({
       served: true,
@@ -97,7 +93,6 @@ describe("assigned values preserve every recorded relation", () => {
         rows: [{ id: uuid(2) }],
       };
       const after = { ...first, name: "After", rows: [{ id: uuid(3) }] };
-      // Keep the request-only alias out of the output's non-renewed fields.
       if (source === "request-only") first.ownerId = after.ownerId = uuid(8);
       const body =
         source === "sent"
@@ -140,17 +135,21 @@ describe("assigned values preserve every recorded relation", () => {
     expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
       served: true,
     });
-    const answer = books.answer("patch_books_by_id", {
-      id: "1",
-      body: { name: "Changed" },
-    }).body;
-    expect(answer).toMatchObject({
-      name: "Changed",
-      rows: [{ id: expect.any(String) }, { id: expect.any(String) }],
+    const renewed = ["Changed", "Changed again"].map((name) => {
+      const answer = books.answer("patch_books_by_id", {
+        id: "1",
+        body: { name },
+      }).body;
+      expect(answer).toMatchObject({
+        name,
+        rows: [{ id: expect.any(String) }, { id: expect.any(String) }],
+      });
+      const rows = (answer as { rows: { id: string }[] }).rows;
+      expect(rows[0]!.id).not.toBe(lettered("a"));
+      expect(rows[0]!.id).toBe(rows[0]!.id.toLowerCase());
+      expect(rows[1]!.id).toBe(rows[0]!.id.toUpperCase());
+      return rows[0]!.id;
     });
-    const rows = (answer as { rows: { id: string }[] }).rows;
-    expect(rows[0]!.id).not.toBe(lettered("a"));
-    expect(rows[0]!.id).toBe(rows[0]!.id.toLowerCase());
-    expect(rows[1]!.id).toBe(rows[0]!.id.toUpperCase());
+    expect(renewed[0]).not.toBe(renewed[1]);
   });
 });

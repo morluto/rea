@@ -4,6 +4,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
+// distinct-adapter: CLI checks compiled file requests and exit status. MCP checks SDK admission, bundle provenance and duplicate workspace surfaces.
+
 import { completeReconstructionCoverageData } from "../../../src/domain/reconstructionCoverage.fixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -20,18 +22,51 @@ const currentCoverage = () => {
   };
 };
 
-const evaluate = async (cli: TestCli, coverage: unknown) => {
+const evaluate = async (
+  cli: TestCli,
+  coverage: unknown,
+  boundaryId = "replacement.cli",
+) => {
   const root = await createTestTempDirectory("rea-coverage-cli-");
   const input = join(root, "request.json");
-  await writeFile(
-    input,
-    JSON.stringify({ coverage, boundary_id: "replacement.cli" }),
-  );
+  await writeFile(input, JSON.stringify({ coverage, boundary_id: boundaryId }));
   return cli.run({
     arguments: ["evaluate-reconstruction-coverage", input, "--json"],
     cwd: root,
   });
 };
+
+cliTest(
+  "distinguishes malformed boundary IDs from unknown IDs across CLI and stdio MCP",
+  async ({ cli }) => {
+    const coverage = currentCoverage();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const [boundaryId, reason] of [
+      ["replacement cli", "invalid_format"],
+      ["replacement.other", "invalid_value"],
+      ["replacement.missing", "invalid_value"],
+    ] as const) {
+      const result = await evaluate(cli, coverage, boundaryId);
+      expect(result.exitCode).toBe(1);
+      const mcp = await call("evaluate_reconstruction_coverage", {
+        coverage,
+        boundary_id: boundaryId,
+      });
+      expect(mcp.isError).toBe(true);
+      const issue = {
+        path: ["boundary_id"],
+        reason,
+        ...(reason === "invalid_value"
+          ? { message: "Unknown reconstruction boundary: " + boundaryId }
+          : {}),
+      };
+      const refusal = { code: "invalid_request", details: { issues: [issue] } };
+      expect(result.json).toMatchObject(refusal);
+      expect(parseMcpToolError(mcp).error).toMatchObject(refusal);
+    }
+  },
+);
 
 cliTest(
   "evaluates complete inline coverage through the compiled CLI",

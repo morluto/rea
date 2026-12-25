@@ -1,131 +1,151 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
-import type { WindowsMinidumpPort } from "./WindowsMinidumpPort.js";
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import { insideArtifact } from "./artifactRange.js";
+import type {
+  ExecutionOptions,
+  ProviderIdentity,
+} from "../../ports/AnalysisProvider.js";
+import type { WindowsMinidumpPort } from "../../ports/binaryDiagnostics/WindowsMinidumpPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import type { BinaryArchitecture } from "../../domain/binaryTargetTypes.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
   inspectWindowsMinidumpInputSchema,
   WINDOWS_MINIDUMP_ARCHITECTURES,
   windowsMinidumpSchema,
+  type InspectWindowsMinidumpInput,
   type WindowsMinidump,
-  type WindowsMinidumpRange,
 } from "../../domain/native/windowsMinidump.js";
-import { err, type Result } from "../../domain/result.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import { parseAnalysisInput } from "../AnalysisInput.js";
+import type { Result } from "../../domain/result.js";
+import {
+  executeArtifactInspection,
+  reportAtPath,
+} from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_windows_minidump";
 
-/** Shared CLI/MCP validation and Evidence composition for recorded minidumps. */
-export class WindowsMinidumpService {
-  constructor(readonly provider: WindowsMinidumpPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
-  async inspect(
-    rawInput: unknown,
+export class WindowsMinidumpService extends BinaryDiagnosticService<WindowsMinidumpPort> {
+  inspect(
+    input: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    const input = parseAnalysisInput(
-      OPERATION,
-      rawInput,
-      inspectWindowsMinidumpInputSchema,
-      options?.signal,
-    );
-    if (!input.ok) return input;
-    const result = await this.provider.inspect(input.value, options);
-    if (!result.ok) return result;
-    const report = windowsMinidumpSchema.safeParse(result.value);
-    if (
-      !report.success ||
-      report.data.artifact.path !== input.value.path ||
-      report.data.artifact.bytes > input.value.max_file_bytes ||
-      report.data.coverage.examined_entries > input.value.max_entries ||
-      !validRanges(report.data)
-    )
-      return err(
-        new AnalysisOutputError(
-          OPERATION,
+    return executeArtifactInspection(
+      {
+        operation: OPERATION,
+        inputSchema: inspectWindowsMinidumpInputSchema,
+        outputSchema: windowsMinidumpSchema,
+        provider: this.provider,
+        invalidOutputMessage:
           "Windows minidump provider returned malformed output or changed artifact identity.",
-        ),
-      );
-    const value = report.data;
-    const architecture =
-      value.system === null
-        ? undefined
-        : (
-            WINDOWS_MINIDUMP_ARCHITECTURES as Readonly<
-              Record<number, { evidence: BinaryArchitecture }>
-            >
-          )[value.system.processor_architecture]?.evidence;
-    return completeProviderEvidence(
-      createEvidence(
-        {
-          path: value.artifact.path,
-          format: "file",
-          ...(architecture === undefined ? {} : { architecture }),
-          sha256: value.artifact.sha256,
-        },
-        this.provider.identity,
-        {
-          operation: OPERATION,
-          parameters: input.value,
-          result: value,
-          rawResult: null,
-          confidence: "observed",
-          limitations: value.limitations,
-          locations: [{ kind: "artifact-path", path: value.artifact.path }],
-        },
-      ),
-      options?.signal,
+        validateReport: reportAtPath(validReport),
+        buildEvidence: observedMinidumpEvidence,
+      },
+      input,
+      options,
     );
   }
 }
 
-/** Every published source range must lie inside the original artifact. */
-const validRanges = (report: WindowsMinidump): boolean => {
-  const inside = ({ offset, bytes }: WindowsMinidumpRange) =>
-    offset <= report.artifact.bytes - bytes;
-  const contextRanges = (
+const observedMinidumpEvidence = (
+  report: WindowsMinidump,
+  identity: ProviderIdentity,
+  input: InspectWindowsMinidumpInput,
+): Evidence => {
+  const architectures: Readonly<
+    Record<number, { evidence: BinaryArchitecture }>
+  > = WINDOWS_MINIDUMP_ARCHITECTURES;
+  const architecture =
+    report.system === null
+      ? undefined
+      : architectures[report.system.processor_architecture]?.evidence;
+  const { path, sha256 } = report.artifact;
+  return createEvidence(
+    {
+      path,
+      format: "file",
+      ...(architecture === undefined ? {} : { architecture }),
+      sha256,
+    },
+    identity,
+    {
+      operation: OPERATION,
+      parameters: input,
+      result: report,
+      rawResult: null,
+      confidence: "observed",
+      limitations: report.limitations,
+      locations: [{ kind: "artifact-path", path }],
+    },
+  );
+};
+
+const validReport = (
+  report: WindowsMinidump,
+  input: InspectWindowsMinidumpInput,
+): boolean => {
+  const {
+    artifact,
+    coverage,
+    header,
+    streams,
+    system,
+    threads,
+    exception,
+    modules,
+    memory,
+  } = report;
+  const inside = insideArtifact(artifact.bytes);
+  const contextInside = (
     context: WindowsMinidump["threads"][number]["context"],
-  ): WindowsMinidumpRange[] => [
-    context.location,
-    ...(context.registers ?? []).map((r) => r.location),
-  ];
-  const ranges: WindowsMinidumpRange[] = [
-    report.header.location,
-    report.header.directory_location,
-    ...report.streams.flatMap((s) => [s.entry_location, s.location]),
-    ...(report.system === null ? [] : [report.system.location]),
-    ...report.threads.flatMap((t) => [
-      t.entry_location,
-      t.stack.location,
-      ...contextRanges(t.context),
-    ]),
-    ...(report.exception === null
-      ? []
-      : [
-          report.exception.location,
-          ...contextRanges(report.exception.context),
-        ]),
-    ...report.modules.flatMap((m) => [
-      m.entry_location,
-      m.name_location,
-      m.cv_record_location,
-      m.misc_record_location,
-    ]),
-    ...report.memory.flatMap((m) => [m.descriptor_location, m.location]),
-  ];
+  ): boolean =>
+    inside(context.location) &&
+    (context.registers?.every(({ location }) => inside(location)) ?? true);
+  const registers =
+    threads.reduce(
+      (sum, thread) => sum + (thread.context.registers?.length ?? 0),
+      0,
+    ) + (exception?.context.registers?.length ?? 0);
   return (
-    ranges.every(inside) &&
-    report.streams.every((stream, index) => stream.index === index) &&
-    report.threads.every((thread, index) => thread.index === index) &&
-    report.modules.every((module, index) => module.index === index) &&
-    report.header.stream_count === report.streams.length &&
-    report.coverage.unknown_streams ===
-      report.streams.filter((s) => s.interpretation === "unknown").length
+    artifact.bytes <= input.max_file_bytes &&
+    coverage.examined_entries <= input.max_entries &&
+    coverage.examined_entries ===
+      streams.length +
+        threads.length +
+        modules.length +
+        memory.length +
+        registers &&
+    header.stream_count === streams.length &&
+    coverage.unknown_streams ===
+      streams.filter(({ interpretation }) => interpretation === "unknown")
+        .length &&
+    inside(header.location) &&
+    inside(header.directory_location) &&
+    streams.every(
+      (stream, index) =>
+        stream.index === index &&
+        inside(stream.entry_location) &&
+        inside(stream.location),
+    ) &&
+    (system === null || inside(system.location)) &&
+    threads.every(
+      (thread, index) =>
+        thread.index === index &&
+        inside(thread.entry_location) &&
+        inside(thread.stack.location) &&
+        contextInside(thread.context),
+    ) &&
+    (exception === null ||
+      (inside(exception.location) && contextInside(exception.context))) &&
+    modules.every(
+      (module, index) =>
+        module.index === index &&
+        inside(module.entry_location) &&
+        inside(module.name_location) &&
+        inside(module.cv_record_location) &&
+        inside(module.misc_record_location),
+    ) &&
+    memory.every(
+      ({ descriptor_location, location }) =>
+        inside(descriptor_location) && inside(location),
+    )
   );
 };

@@ -27,7 +27,10 @@ import {
 
 const table = (bytes: Uint8Array) => {
   const decoded = decodeEspPartitionTable(bytes);
-  if (!decoded.ok) throw new Error(decoded.error);
+  if (!decoded.ok)
+    throw typeof decoded.error === "string"
+      ? new Error(decoded.error)
+      : decoded.error;
   return decoded.value;
 };
 
@@ -48,6 +51,7 @@ describe("ESP partition tables", () => {
     );
     expect(decoded.md5.status).toBe("valid");
     expect(decoded.md5.entryOffset).toBe(7 * 32);
+    expect(decoded.md5.entriesAfterChecksum).toBe(0);
     expect(decoded.length).toBe(9 * 32);
     expect(decoded.limitations).toEqual([]);
     expect(decoded.partitions.map(({ label }) => label)).toEqual([
@@ -79,6 +83,7 @@ describe("ESP partition tables", () => {
     expect(decoded.md5).toEqual({
       status: "absent",
       entryOffset: null,
+      entriesAfterChecksum: 0,
       stored: null,
       computed: null,
     });
@@ -90,9 +95,10 @@ describe("ESP partition tables", () => {
       partitionTable(TWO_OTA_PARTITIONS, { md5: "corrupt" }),
     );
     expect(decoded.md5.status).toBe("invalid");
+    expect(decoded.md5.entriesAfterChecksum).toBe(0);
     expect(decoded.partitions).toHaveLength(6);
     expect(decoded.limitations).toEqual([
-      "The partition table MD5 at 0xc0 does not match the entries before it; ESP-IDF's bootloader rejects the table.",
+      expect.stringMatching(/MD5.*0xc0.*does not match.*bootloader rejects/iu),
     ]);
   });
 
@@ -122,9 +128,9 @@ describe("ESP partition tables", () => {
       "no terminating entry within 96 entries (0xc00 bytes)",
     ],
     [
-      "short bytes",
+      "input ending exactly between entries",
       partitionEntry(TWO_OTA_PARTITIONS[0]!),
-      "the bytes end at 0x20, inside entry 1",
+      "the bytes end at table-relative offset 0x20 before entry 1, with no terminating entry",
     ],
   ])("rejects %s as not a table", (_name, bytes, reason) => {
     expect(decodeEspPartitionTable(bytes)).toEqual({
@@ -153,7 +159,6 @@ describe("ESP partition tables", () => {
     ).partitions;
     expect(decoded).toMatchObject({
       label: null,
-      // The source bytes stay comparable when the label is not UTF-8.
       labelHex: "78ff",
       encrypted: true,
       unknownFlags: 0x8000_0000,
@@ -175,13 +180,12 @@ describe("ESP partition tables", () => {
     );
     expect(boot.factory?.label).toBe("factory2");
     expect(boot.otadata?.label).toBe("otadata2");
-    // A same-subtype OTA entry replaces the slot but still counts.
     expect(boot.otaSlots.get(0)?.label).toBe("again");
     expect(boot.otaAppCount).toBe(3);
     expect(boot.limitations).toEqual([
-      "The table declares otadata 2 times (partitions #1, #7); ESP-IDF's bootloader uses the last.",
-      "The table declares factory 2 times (partitions #3, #6); ESP-IDF's bootloader uses the last.",
-      "The table declares ota_0 2 times (partitions #4, #8); ESP-IDF's bootloader uses the last.",
+      expect.stringMatching(/otadata.*2.*#1.*#7.*bootloader.*last/iu),
+      expect.stringMatching(/factory.*2.*#3.*#6.*bootloader.*last/iu),
+      expect.stringMatching(/ota_0.*2.*#4.*#8.*bootloader.*last/iu),
     ]);
   });
 });
@@ -218,7 +222,6 @@ describe("ESP otadata selection", () => {
       crc_matches: false,
       valid: false,
     });
-    // The CRC otatool v5.5.2 wrote for ota_seq 1 in the real-tool lane.
     expect(
       decodeEspOtaRecord(otaRecord({ seq: 1, crc: 0x4743_989a }), 0),
     ).toMatchObject({ crc_matches: true, valid: true });
@@ -236,7 +239,6 @@ describe("ESP otadata selection", () => {
       partition_index: 4,
       basis: "otadata",
     });
-    // An invalid state removes a record; a tie keeps record 0.
     expect(
       select(otaRecord({ seq: 6, state: 3 }), otaRecord({ seq: 5 })),
     ).toMatchObject({ active_record: 1, slot: 0 });
@@ -245,7 +247,6 @@ describe("ESP otadata selection", () => {
       slot: 1,
       partition_index: 5,
     });
-    // ota_seq 0 is set; (0 - 1) wraps to 0xFFFFFFFF, and 0xFFFFFFFF % 2 is 1.
     expect(select(otaRecord({ seq: 0 }), erased)).toMatchObject({
       active_record: 0,
       slot: 1,
@@ -265,15 +266,12 @@ describe("ESP otadata selection", () => {
       slot: 0,
       partition_index: 4,
     });
-    // Boot index 0 stands without an ota_0 partition.
     const onlyOta1 = noFactory.filter(({ label }) => label !== "ota_0");
     expect(select(erased, erased, onlyOta1)).toMatchObject({
       basis: "ota_0-fallback",
       slot: 0,
       partition_index: null,
     });
-    // A set sequence with a bad CRC is not unusable, but no record is valid:
-    // the factory index, with no factory partition to name.
     expect(
       select(otaRecord({ seq: 2, crc: 1 }), erased, noFactory),
     ).toMatchObject({ basis: "factory-fallback", partition_index: null });
@@ -285,7 +283,6 @@ describe("ESP otadata selection", () => {
 
   it("indexes OTA slots by subtype, so a missing subtype selects no partition", () => {
     const gapped = partitions().filter(({ label }) => label !== "ota_0");
-    // Two OTA apps would be counted, but only ota_1 exists: seq 1 selects slot 0.
     const withSecond = [
       ...gapped,
       { ...gapped.at(-1)!, index: 9, subtype: 0x12, label: "ota_2" },
@@ -314,7 +311,6 @@ describe("ESP boot selection without a derivable slot", () => {
       partition_index: 3,
       running_partition: "unknown",
     });
-    // No record is read, so the records assumption does not apply.
     expect(selection.assumptions).toHaveLength(3);
     const factoryOnly = withoutOtadata.filter(
       ({ label }) => !label?.startsWith("ota_"),
@@ -322,7 +318,6 @@ describe("ESP boot selection without a derivable slot", () => {
     expect(
       selectEspBootPartition(espBootPartitions(factoryOnly), undefined),
     ).toMatchObject({ basis: "no-otadata", partition_index: 3 });
-    // Without a factory app the bootloader still selects the factory index.
     expect(
       selectEspBootPartition(
         espBootPartitions(
@@ -361,7 +356,6 @@ describe("ESP boot selection without a derivable slot", () => {
       partition_index: null,
       assumptions: [],
     });
-    // Without an OTA app the bootloader does not need the records.
     const noOtaApps = partitions().filter(
       ({ label }) => !label?.startsWith("ota_"),
     );
@@ -371,7 +365,6 @@ describe("ESP boot selection without a derivable slot", () => {
   });
 
   it("selects nothing from a rejected table and treats an otadata at offset 0 as absent", () => {
-    // An MD5 mismatch fails esp_partition_table_verify before any selection.
     expect(
       select(otaRecord({ seq: 1 }), erased, partitions(), 0x2000),
     ).toMatchObject({
@@ -398,7 +391,6 @@ describe("ESP boot selection without a derivable slot", () => {
       assumptions: [],
       running_partition: "unknown",
     });
-    // bootloader_utility_get_selected_boot_partition takes offset 0 for no otadata.
     expect(
       selectEspBootPartition(espBootPartitions(partitions()), {
         offset: 0,
@@ -438,7 +430,6 @@ describe("ESP bootloader location", () => {
       limitations: [
         "An esp32 image is at flash 0x0, but its ROM loads the bootloader from 0x1000; the dump may not start at flash 0x0.",
       ],
-      // Its chip and offset let the caller look for the origin it implies.
       misplacedImage: {
         chip: expect.objectContaining({ target: "esp32" }),
         fileOffset: 0,
@@ -475,7 +466,6 @@ describe("ESP bootloader location", () => {
     expect(await espImageSegmentsEnd(read, 0, bootloader.length)).toBe(
       declared,
     );
-    // Segments that run past the file end at the file.
     expect(await espImageSegmentsEnd(read, 0, 40)).toBe(40);
   });
 
@@ -490,4 +480,28 @@ describe("ESP bootloader location", () => {
       { flashAddress: 0x2000, fileOffset: 0x1000 },
     ]);
   });
+});
+
+it("keeps and discloses partitions after a matching prefix MD5", () => {
+  const [first, second, third] = TWO_OTA_PARTITIONS;
+  const prefix = partitionTable([first!]);
+  const decoded = table(
+    Buffer.concat([
+      prefix.subarray(0, 64),
+      partitionEntry(second!),
+      partitionEntry(third!),
+      prefix.subarray(64),
+    ]),
+  );
+  expect(decoded.md5).toMatchObject({
+    status: "valid",
+    entryOffset: 32,
+    entriesAfterChecksum: 2,
+  });
+  expect(decoded.md5.stored).toBe(decoded.md5.computed);
+  expect(decoded.partitions.map(({ label }) => label)).toEqual([
+    first?.label,
+    second?.label,
+    third?.label,
+  ]);
 });

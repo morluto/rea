@@ -17,6 +17,7 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const fixture = fileURLToPath(
   new URL("../../fixtures/processCaptureCancellation.mjs", import.meta.url),
@@ -37,9 +38,11 @@ const readMarker = async (root: string): Promise<Marker> => {
         JSON.parse(await readFile(join(root, "ready.json"), "utf8")),
       );
     } catch (cause: unknown) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     }
     await delay(25);
@@ -59,14 +62,11 @@ const isRunning = async (pid: number): Promise<boolean> => {
 };
 
 const waitForExit = async (pid: number): Promise<void> => {
-  await expect
-    .poll(() => isRunning(pid), { timeout: 3_000, interval: 25 })
-    .toBe(false);
+  await expect.poll(() => isRunning(pid), { interval: 25 }).toBe(false);
 };
 
 const cleanupFixture = async (marker: Marker | undefined): Promise<void> => {
   if (marker === undefined) return;
-  // Teardown uses the fixture's capture run token, never a bare PID kill.
   const result = await cleanupOwnedProcessGroup({
     runId: marker.runId,
     leaderPid: marker.rootPid,
@@ -270,10 +270,13 @@ itWithCaptureCapability(
       },
     );
     const server = createServer({ kind: "session", session }, { logger });
-    const client = new Client({
-      name: "process-settlement-cancellation",
-      version: "1",
-    });
+    const client = new Client(
+      {
+        name: "process-settlement-cancellation",
+        version: "1",
+      },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     let marker: Marker | undefined;
     onTestFinished(async () => {
       await finishCleanup([
@@ -308,7 +311,6 @@ itWithCaptureCapability(
       throw new Error("Settlement fixture did not report its descendant");
     await waitForExit(marker.rootPid);
     expect(await isRunning(marker.childPid)).toBe(true);
-    // The root has exited while the descendant keeps its owned group alive.
     await delay(100);
     controller.abort(new Error("cancel settlement fixture"));
     await cancelled;

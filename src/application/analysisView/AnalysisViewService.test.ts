@@ -1,3 +1,5 @@
+import { fileSubjectTarget } from "../../../tests/fixtures/evidenceSubject.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -21,7 +23,7 @@ import {
   parseEvidence,
   rebindEvidenceToTargetPath,
 } from "../../domain/evidence.js";
-import { inspectAnalysisViewInputSchema } from "../../domain/analysisView/analysisView.js";
+import { inspectAnalysisViewInputSchema } from "../../domain/analysisView/analysisViewRequest.js";
 import { functionDossierSchema } from "../../domain/native/functionDossier.js";
 import { ghidraFunctionDossier } from "../../domain/ghidraValues.fixture.js";
 import {
@@ -38,17 +40,59 @@ import { WEB_NETWORK_CAPTURE_LIMITS } from "../../domain/webNetworkCapture.js";
 
 import { isImmutableJsonSnapshot } from "../../domain/immutableJson.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import {
-  SCENARIO_EXCHANGES,
-  scenarioCaptureEvidence,
-  scenarioCaptureFixture,
-} from "../../../tests/fixtures/browserScenarioCapture.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import * as queuedInterrupts from "../../process/queuedInterrupts.js";
+import * as jsonSerialization from "../../domain/jsonSerialization.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import * as evidenceFileSource from "./evidenceFileSource.js";
+
+const INLINE_VIEW_KINDS = [
+  "summary",
+  "capture",
+  "api-surface",
+  "environment-manifest",
+  "environment-state",
+] as const;
+
+it("seals an entropy page without freezing caller-owned Evidence", async () => {
+  const path = "/fixtures/entropy.bin";
+  const sha256 = "a".repeat(64);
+  const blocks = [{ offset: 0, length: 4096, entropy: 2 }];
+  const parent = createEvidence(
+    { path, sha256, format: "raw-binary" },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "inspect_byte_entropy",
+      parameters: {},
+      result: {
+        artifact: { path, sha256, bytes: 4096 },
+        block_size: 4096,
+        window: { offset: 0, length: 4096 },
+        file_entropy: 2,
+        thresholds: { high: 7.5, low: 1 },
+        blocks,
+        runs: [],
+        limitations: [],
+      },
+    },
+  );
+  const source = parent.normalized_result as { blocks: typeof blocks };
+  const derived = await inspectAnalysisView({
+    source: { kind: "inline", evidence: parent },
+    view: { kind: "byte-entropy", collection: "blocks" },
+  });
+  if (!derived.ok) throw derived.error;
+  expect(isImmutableJsonSnapshot(derived.value.normalized_result)).toBe(true);
+  expect(derived.value.normalized_result).toMatchObject({
+    items: blocks,
+    parent_evidence_id: parent.evidence_id,
+  });
+  expect(parseEvidence(derived.value)).toEqual(derived.value);
+  expect(Object.isFrozen(source)).toBe(false);
+  expect(Object.isFrozen(source.blocks[0])).toBe(false);
+});
 
 it("projects retained GPU source facts while delivering the caller's rebound subject", () => {
   const sha256 = "a".repeat(64);
@@ -113,12 +157,10 @@ it("projects retained GPU source facts while delivering the caller's rebound sub
     });
   }
   expect(ledger.forAnalysis(original.evidence_id)).toBe(retained);
-  // Local path metadata may be rebound before first retention or bundle import.
   const aliasLedger = new EvidenceLedger();
   expect(aliasLedger.record(selected).ok).toBe(true);
   const imported = new EvidenceLedger();
   expect(imported.import(aliasLedger.export()).ok).toBe(true);
-  // Importing metadata into an existing ledger must preserve view validity too.
   expect(ledger.import(aliasLedger.export()).ok).toBe(true);
   for (const sourceLedger of [aliasLedger, imported, ledger]) {
     const result = projectRetainedAnalysis(
@@ -188,9 +230,9 @@ it.each(["inline", "retained-evidence", "invalid"] as const)(
   },
 );
 
-it.each([false, true])(
-  "summarizes the selected observation path rather than older retained display metadata (history=%s)",
-  (history) => {
+it.each(["new observation", "changed path", "changed name"] as const)(
+  "summarizes selected display metadata for %s",
+  (scenario) => {
     const makeParent = (path: string) =>
       createEvidence(
         { path, format: "pe", sha256: "c".repeat(64) },
@@ -202,21 +244,29 @@ it.each([false, true])(
         },
       );
     const previous = makeParent("/old/fixture.exe");
-    const selected = makeParent("/selected/fixture.exe");
+    const selected =
+      scenario === "changed name"
+        ? rebindEvidenceToTargetPath(previous, {
+            ...fileSubjectTarget(previous.subject),
+            name: "selected display",
+          })
+        : makeParent("/selected/fixture.exe");
     expect(selected.evidence_id).toBe(previous.evidence_id);
     const ledger = new EvidenceLedger();
-    if (history) expect(ledger.record(previous).ok).toBe(true);
+    if (scenario !== "new observation")
+      expect(ledger.record(previous).ok).toBe(true);
     const summary = summarizeRetainedAnalysis(selected, {
       recordEvidence: (evidence) => ledger.record(evidence),
       evidenceById: (id) => ledger.forAnalysis(id),
     });
     if (!summary.ok) throw summary.error;
     expect(summary.value.evidence_links).toEqual([selected.evidence_id]);
-    expect(summary.value.subject?.local_path).toBe(
-      selected.subject?.local_path,
-    );
-    expect(ledger.get(selected.evidence_id)?.subject?.local_path).toBe(
-      history ? previous.subject?.local_path : selected.subject?.local_path,
+    expect(summary.value.subject).toEqual({
+      ...selected.subject,
+      name: scenario === "changed name" ? "selected display" : "fixture.exe",
+    });
+    expect(ledger.get(selected.evidence_id)?.subject).toEqual(
+      scenario === "new observation" ? selected.subject : previous.subject,
     );
   },
 );
@@ -229,14 +279,10 @@ it("keeps retained admission and payload ownership for a large capture when only
   expect(ledger.record(parent).ok).toBe(true);
   const retained = ledger.forAnalysis(parent.evidence_id)!;
   const payload = retained.normalized_result;
-  const subject = retained.subject!;
+  const subject = retained.subject;
   const selected = rebindEvidenceToTargetPath(retained, {
+    ...fileSubjectTarget(subject),
     path: "/selected/capture.har",
-    sha256: subject.digest.sha256,
-    format: subject.format,
-    ...(subject.architecture === null
-      ? {}
-      : { architecture: subject.architecture }),
   });
   const retention = {
     recordEvidence: (evidence: Evidence) => ledger.record(evidence),
@@ -362,7 +408,7 @@ it("reports inline Evidence identity failures at the complete source path", asyn
           {
             path: ["source", "evidence", "evidence_id"],
             reason: "invalid_value",
-            message: "Evidence semantic identifier does not match its record",
+            message: expect.stringMatching(/semantic identifier.*not match/iu),
           },
         ],
       },
@@ -410,7 +456,6 @@ it("projects a small native view from an authenticated >10 MiB retained dossier"
     { kind: "artifact-path", path: "/fixtures/large.exe" },
     { kind: "address", address: "0x401000" },
   ]);
-  // The summary describes the same function, so its envelope keeps the address.
   const summary = await inspectAnalysisView(
     { source: input.source, view: { kind: "summary" } },
     (id) => (id === parent.evidence_id ? parent : undefined),
@@ -475,7 +520,6 @@ it("never seals a view as more certain than its parent Evidence", async () => {
         limitations: layout.limitations,
       },
     );
-    // Inline CLI/MCP views and retained summary delivery share one sealing owner.
     const views = [
       await inspectAnalysisView({
         source: { kind: "inline", evidence: parent },
@@ -491,6 +535,14 @@ it("never seals a view as more certain than its parent Evidence", async () => {
         { kind: "summary" },
       ),
     ];
+    expect(views[0]).toMatchObject({
+      ok: true,
+      value: {
+        normalized_result: {
+          coverage: { examined: 1, total: 1, exhausted: true },
+        },
+      },
+    });
     for (const view of views) {
       if (!view.ok) throw view.error;
       expect(view.value.confidence).toBe(expected);
@@ -540,9 +592,19 @@ it("resolves same-session retained JavaScript Evidence without re-running analys
     lookup,
   );
   if (!item.ok) throw item.error;
-  expect(JSON.stringify(item.value.normalized_result)).toContain(
-    "export const secret = 1;",
-  );
+  expect(item.value.normalized_result).toMatchObject({
+    kind: "item",
+    item: {
+      path: "renderer.js",
+      observations: expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            source: "export const secret = 1;\n",
+          }),
+        }),
+      ]),
+    },
+  });
 });
 
 it("rejects stale retained IDs and unsupported parent operations", async () => {
@@ -564,7 +626,7 @@ it("rejects stale retained IDs and unsupported parent operations", async () => {
     },
   });
   const unsupported = createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: "inspect_recorded_crash",
@@ -578,7 +640,7 @@ it("rejects stale retained IDs and unsupported parent operations", async () => {
   });
   expect(rejected).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisUnsupportedTargetError" },
+    error: { _tag: "AnalysisInputError", conformsToInputContract: true },
   });
   expect(
     await inspectAnalysisView({
@@ -594,12 +656,16 @@ it("rejects stale retained IDs and unsupported parent operations", async () => {
 it("preserves an absent parent subject instead of guessing its format", async () => {
   const analysis = analysisViewJavaScriptAnalysisWithSource();
   const original = analysisViewJavaScriptEvidence(analysis);
-  const parent = createEvidence(undefined, original.provider, {
-    operation: original.operation,
-    parameters: {},
-    result: original.normalized_result,
-    limitations: original.limitations,
-  });
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    original.provider,
+    {
+      operation: original.operation,
+      parameters: {},
+      result: original.normalized_result,
+      limitations: original.limitations,
+    },
+  );
   const result = await inspectAnalysisView(
     {
       source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
@@ -608,7 +674,7 @@ it("preserves an absent parent subject instead of guessing its format", async ()
     () => parent,
   );
   if (!result.ok) throw result.error;
-  expect(result.value.subject).toBeNull();
+  expect(result.value.subject.identity.kind).toBe("unknown");
   expect(result.value.locations).toEqual([
     { kind: "artifact-path", path: analysis.input_path },
   ]);
@@ -708,7 +774,6 @@ it("seals inferred and literal HAR pages, including a null artifact digest", asy
   const capture = analysisViewCaptureFixture();
   capture.artifact.sha256 = null;
   const parent = analysisViewCaptureEvidence(capture);
-  // Any templated group in the full grouping makes every page inferred.
   for (const [offset, confidence] of [
     [0, "inferred"],
     [11, "inferred"],
@@ -719,7 +784,7 @@ it("seals inferred and literal HAR pages, including a null artifact digest", asy
     });
     if (!result.ok) throw result.error;
     expect(result.value.confidence).toBe(confidence);
-    expect(result.value.subject).toBeNull();
+    expect(result.value.subject.identity.kind).toBe("unknown");
     expect(parseEvidence(result.value)).toEqual(result.value);
   }
   expect(
@@ -729,7 +794,7 @@ it("seals inferred and literal HAR pages, including a null artifact digest", asy
     }),
   ).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisUnsupportedTargetError" },
+    error: { _tag: "AnalysisTargetFailureError" },
   });
 });
 
@@ -822,7 +887,7 @@ it("seals an inferred environment manifest and a derived manifest without templa
   });
   if (!derived.ok) throw derived.error;
   expect(derived.value.confidence).toBe("derived");
-  expect(derived.value.subject).toBeNull();
+  expect(derived.value.subject.identity.kind).toBe("unknown");
   expect(derived.value.normalized_result).toMatchObject({
     templated_groups: 0,
     tools: [{ name: "get_org" }, { name: "get_search" }, { name: "get_user" }],
@@ -837,7 +902,7 @@ it("seals an inferred environment manifest and a derived manifest without templa
     }),
   ).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisUnsupportedTargetError" },
+    error: { _tag: "AnalysisTargetFailureError" },
   });
 });
 
@@ -859,20 +924,18 @@ it("seals an inferred environment state whose values are the recorded ones", asy
     name: "grafana-example",
     parent_evidence_id: parent.evidence_id,
     timeline: "recorded-start-time",
+    entities: expect.arrayContaining([
+      expect.objectContaining({
+        type: "/api/folders",
+        id: "fg1jo91e57e2ob",
+        fields: expect.objectContaining({ title: "probe folder" }),
+      }),
+    ]),
   });
-  expect(JSON.stringify(sealed.value.normalized_result)).toContain(
-    "probe folder",
-  );
   expect(parseEvidence(sealed.value)).toEqual(sealed.value);
 });
 
-it.each([
-  "summary",
-  "capture",
-  "api-surface",
-  "environment-manifest",
-  "environment-state",
-] as const)(
+it.each(INLINE_VIEW_KINDS)(
   "rejects inline accessors before parsing a %s view",
   async (kind) => {
     let accessed = false;
@@ -906,13 +969,7 @@ it.each([
   },
 );
 
-it.each([
-  "summary",
-  "capture",
-  "api-surface",
-  "environment-manifest",
-  "environment-state",
-] as const)(
+it.each(INLINE_VIEW_KINDS)(
   "rejects nested, hidden and inherited inline accessors for %s",
   async (kind) => {
     const parent = analysisViewCaptureEvidence();
@@ -943,7 +1000,6 @@ it.each([
       { data: cyclic, path: ["self"] },
     ];
     for (const { data, path } of cases) {
-      // A complete envelope reaches payload parsing and Evidence authentication.
       const input = {
         source: {
           kind: "inline" as const,
@@ -970,167 +1026,89 @@ it.each([
   },
 );
 
-it.each([
-  ["own map", "map", false],
-  ["own iterator", Symbol.iterator, false],
-  ["own constructor", "constructor", false],
-  ["inherited map", "map", true],
-  ["inherited iterator", Symbol.iterator, true],
-] as const)(
-  "rejects array %s accessors without invoking them",
-  async (_name, key, inherited) => {
+it.each(INLINE_VIEW_KINDS)(
+  "preserves ordinary inline Evidence for %s",
+  async (kind) => {
     const parent = analysisViewCaptureEvidence();
-    let accessed = false;
-    const array: unknown[] = [];
-    const owner: object = inherited ? Object.create(Array.prototype) : array;
-    Object.defineProperty(owner, key, {
-      get() {
-        accessed = true;
-        throw new Error("Array behavior must remain inert");
-      },
+    const before = JSON.stringify(parent);
+    const result = await inspectAnalysisView({
+      source: { kind: "inline", evidence: parent },
+      view: { kind },
     });
-    if (inherited) Object.setPrototypeOf(array, owner);
-    for (const kind of [
-      "summary",
-      "capture",
-      "api-surface",
-      "environment-manifest",
-      "environment-state",
-    ] as const) {
-      const result = await inspectAnalysisView({
-        source: { kind: "inline", evidence: { ...parent, raw_result: array } },
-        view: { kind },
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisInputError" },
-      });
-    }
-    expect(accessed).toBe(false);
+    if (!result.ok) throw result.error;
+    expect(parseEvidence(result.value)).toEqual(result.value);
+    expect(result.value.environment).toBeNull();
+    expect(result.value.evidence_links).toEqual([parent.evidence_id]);
+    expect(result.value.normalized_result).toMatchObject({
+      kind,
+      parent_evidence_id: parent.evidence_id,
+    });
+    expect(JSON.stringify(parent)).toBe(before);
+    expect(Object.isFrozen(parent)).toBe(false);
   },
 );
 
-it("rejects callable array overrides and subclass species before parsing", async () => {
-  const parent = analysisViewCaptureEvidence();
-  let invoked = false;
-  const callback = () => {
-    invoked = true;
-    throw new Error("Array callbacks must remain inert");
-  };
-  class CustomArray extends Array<unknown> {
-    static override get [Symbol.species](): ArrayConstructor {
-      return callback();
-    }
-  }
-  for (const array of [
-    Object.defineProperty([], "map", { value: callback }),
-    Object.defineProperty([], Symbol.iterator, { value: callback }),
-    new CustomArray(),
-  ])
-    for (const kind of [
-      "summary",
-      "capture",
-      "api-surface",
-      "environment-manifest",
-      "environment-state",
-    ] as const) {
-      const result = await inspectAnalysisView({
-        source: { kind: "inline", evidence: { ...parent, raw_result: array } },
-        view: { kind },
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisInputError" },
-      });
-    }
-  expect(invoked).toBe(false);
-});
+const hostileArray = (key: string | symbol, get: () => never) =>
+  Object.defineProperty([], key, { get });
+const hostilePrototype = (key: string | symbol, get: () => never) =>
+  Object.setPrototypeOf(
+    [],
+    Object.defineProperty(Object.create(Array.prototype), key, { get }),
+  );
 
-it.each([
-  "summary",
-  "capture",
-  "api-surface",
-  "environment-manifest",
-  "environment-state",
-] as const)("preserves ordinary inline Evidence for %s", async (kind) => {
-  const parent = analysisViewCaptureEvidence();
-  const before = JSON.stringify(parent);
-  const result = await inspectAnalysisView({
-    source: { kind: "inline", evidence: parent },
-    view: { kind },
-  });
-  if (!result.ok) throw result.error;
-  expect(parseEvidence(result.value)).toEqual(result.value);
-  expect(result.value.evidence_links).toEqual([parent.evidence_id]);
-  expect(result.value.normalized_result).toMatchObject({
-    kind,
-    parent_evidence_id: parent.evidence_id,
-  });
-  expect(JSON.stringify(parent)).toBe(before);
-  expect(Object.isFrozen(parent)).toBe(false);
-});
-
-it("rejects executable constructor values before schema plain-object checks", async () => {
-  const parent = analysisViewCaptureEvidence();
-  let invoked = false;
-  const constructor = () => undefined;
-  Object.defineProperty(constructor, "prototype", {
-    get() {
-      invoked = true;
-      throw new Error("Constructor metadata must remain inert");
+it.each<[string, (trap: () => never) => unknown]>([
+  ["an own map accessor", (trap) => hostileArray("map", trap)],
+  ["an own iterator accessor", (trap) => hostileArray(Symbol.iterator, trap)],
+  ["an own constructor accessor", (trap) => hostileArray("constructor", trap)],
+  ["an inherited map accessor", (trap) => hostilePrototype("map", trap)],
+  [
+    "an own map function",
+    (value) => Object.defineProperty([], "map", { value }),
+  ],
+  [
+    "an array subclass species",
+    (trap) =>
+      new (class extends Array<unknown> {
+        static override get [Symbol.species](): ArrayConstructor {
+          return trap();
+        }
+      })(),
+  ],
+  [
+    "a constructor with a prototype accessor",
+    (get) => ({
+      constructor: Object.defineProperty(() => undefined, "prototype", { get }),
+    }),
+  ],
+  [
+    "an object proxy",
+    (trap) => new Proxy({}, { getPrototypeOf: trap, ownKeys: trap, get: trap }),
+  ],
+  ["a function proxy", (trap) => new Proxy(() => undefined, { get: trap })],
+  [
+    "a revoked proxy",
+    () => {
+      const revoked = Proxy.revocable([], {});
+      revoked.revoke();
+      return revoked.proxy;
     },
+  ],
+])("rejects %s in inline Evidence without running it", async (_, hostile) => {
+  const trap = vi.fn((): never => {
+    throw new Error("Inline Evidence must remain inert");
   });
-  for (const kind of [
-    "summary",
-    "capture",
-    "api-surface",
-    "environment-manifest",
-    "environment-state",
-  ] as const) {
+  const evidence = {
+    ...analysisViewCaptureEvidence(),
+    raw_result: hostile(trap),
+  };
+  for (const kind of INLINE_VIEW_KINDS)
     expect(
       await inspectAnalysisView({
-        source: {
-          kind: "inline",
-          evidence: { ...parent, raw_result: { constructor } },
-        },
+        source: { kind: "inline", evidence },
         view: { kind },
       }),
     ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-  }
-  expect(invoked).toBe(false);
-});
-
-it("rejects inline proxy values before reflection or parsing can run traps", async () => {
-  const parent = analysisViewCaptureEvidence();
-  let invoked = false;
-  const trap = () => {
-    invoked = true;
-    throw new Error("Proxy behavior must remain inert");
-  };
-  const revoked = Proxy.revocable([], {});
-  revoked.revoke();
-  for (const value of [
-    new Proxy({}, { getPrototypeOf: trap, ownKeys: trap, get: trap }),
-    new Proxy(() => undefined, { get: trap }),
-    revoked.proxy,
-  ])
-    for (const kind of [
-      "summary",
-      "capture",
-      "api-surface",
-      "environment-manifest",
-      "environment-state",
-    ] as const) {
-      const result = await inspectAnalysisView({
-        source: { kind: "inline", evidence: { ...parent, raw_result: value } },
-        view: { kind },
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisInputError" },
-      });
-    }
-  expect(invoked).toBe(false);
+  expect(trap).not.toHaveBeenCalled();
 });
 
 it("keeps ignored array metadata inert through parsing and projection", async () => {
@@ -1159,13 +1137,7 @@ it("keeps ignored array metadata inert through parsing and projection", async ()
   for (let index = 0; index < 10_000; index += 1)
     Object.defineProperty(array, `metadata-${index}`, { get: getter });
   Object.defineProperty(array, Symbol("metadata"), { get: getter });
-  for (const kind of [
-    "summary",
-    "capture",
-    "api-surface",
-    "environment-manifest",
-    "environment-state",
-  ] as const) {
+  for (const kind of INLINE_VIEW_KINDS) {
     const result = await inspectAnalysisView({
       source: { kind: "inline", evidence: parent },
       view: { kind },
@@ -1178,7 +1150,6 @@ it("keeps ignored array metadata inert through parsing and projection", async ()
 });
 
 it("keeps inline-envelope admission live alongside capture validation and grouping", async () => {
-  // Each clone alone fits; both graphs coexist while the view is projected.
   const capture = analysisViewObjectDenseCapture(40_000);
   const parent = analysisViewCaptureEvidence(capture);
   for (const kind of ["summary", "capture"] as const) {
@@ -1221,7 +1192,6 @@ it("admits raw_result and parameters before authenticating a portable capture", 
         source: { kind: "inline", evidence: { ...parent, [field]: dense } },
         view: { kind },
       });
-      // Refuse expansion before hashing can report the deliberately stale ID.
       expect(result).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisResourceConstraintError", resource: "memory" },
@@ -1265,7 +1235,6 @@ describe("inspectAnalysisView", () => {
     const reported = capture.records[0]!.reported as {
       response: { content: { text: string } };
     };
-    // Inline admission charges about 14 bytes per character; this body alone overruns it.
     reported.response.content.text = "a".repeat(
       Math.ceil(WEB_NETWORK_CAPTURE_LIMITS.outputBytes / 14) + 1024,
     );
@@ -1368,7 +1337,6 @@ describe("inspectAnalysisView", () => {
       undefined,
       { signal: controller.signal },
     );
-    // Queued before the request yields after its synchronous work, so it is seen even if the read already finished.
     setImmediate(() => controller.abort(reason));
     const result = await running;
     expect(result).toMatchObject({
@@ -1382,9 +1350,6 @@ describe("inspectAnalysisView", () => {
 it("prioritizes queued cancellation over a file authentication failure", async () => {
   const controller = new AbortController();
   const reason = Object.freeze({ requested: "cancel-after-authentication" });
-  // Model an event callback which queues the caller's cancellation notification
-  // as authentication finishes. The service must dispatch that notification
-  // before accepting the authentication failure.
   const read = vi
     .spyOn(evidenceFileSource, "readEvidenceFileSource")
     .mockImplementationOnce(async () => {
@@ -1488,7 +1453,14 @@ it.each(["file", "bundle"] as const)(
       await createTestTempDirectory("rea-view-invalid-"),
       "invalid.json",
     );
-    await writeFile(path, "{}");
+    const invalid =
+      kind === "file"
+        ? {
+            ...analysisViewCaptureEvidence(),
+            evidence_id: `ev_${"0".repeat(64)}`,
+          }
+        : {};
+    await writeFile(path, JSON.stringify(invalid));
     const controller = new AbortController();
     const dispatch = queuedInterrupts.dispatchQueuedInterrupts;
     const interrupt = vi
@@ -1576,6 +1548,108 @@ it.each(["file", "bundle"] as const)(
 );
 
 it.each(["file", "bundle"] as const)(
+  "preserves authenticated %s parent Evidence when cancellation interrupts the JSON scan",
+  async (kind) => {
+    const parent = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "test_document",
+        parameters: {},
+        result: { text: "a".repeat(96 * 1024) },
+      },
+    );
+    const path = join(
+      await createTestTempDirectory("rea-view-json-cancellation-"),
+      "source.json",
+    );
+    await writeFile(
+      path,
+      JSON.stringify(kind === "file" ? parent : createEvidenceBundle([parent])),
+    );
+    const controller = new AbortController();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+    serialize.mockImplementation((value, pretty) => {
+      if (
+        value !== null &&
+        typeof value === "object" &&
+        "evidence_id" in value &&
+        value.evidence_id === parent.evidence_id
+      )
+        setImmediate(() => controller.abort("during-json-scan"));
+      return jsonParts(value, pretty);
+    });
+    try {
+      const result = await inspectAnalysisView(
+        {
+          source:
+            kind === "file"
+              ? { kind: "evidence-file", path }
+              : { kind: "retained-evidence", evidence_id: parent.evidence_id },
+          view: { kind: "evidence-json", limit: 1 },
+        },
+        undefined,
+        {
+          signal: controller.signal,
+          ...(kind === "bundle" ? { evidenceBundlePath: path } : {}),
+        },
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCancelledError",
+          cause: "during-json-scan",
+          partialObservation: parent,
+        },
+      });
+    } finally {
+      serialize.mockRestore();
+    }
+  },
+);
+
+it("rejects an incompatible Evidence JSON parent before scanning", async () => {
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "read_bytes",
+      predicateType: "rea.unrelated",
+      parameters: {},
+      result: { text: "a".repeat(96 * 1024) },
+    },
+  );
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  try {
+    expect(
+      await inspectAnalysisView(
+        {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { kind: "evidence-json", limit: 1 },
+        },
+        () => parent,
+        { signal: new AbortController().signal },
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [
+          { path: ["source", "predicate_type"], reason: "invalid_value" },
+        ],
+      },
+    });
+    expect(serialize).not.toHaveBeenCalled();
+  } finally {
+    serialize.mockRestore();
+  }
+});
+
+it.each(["file", "bundle"] as const)(
   "preserves completed %s view Evidence when cancellation arrives after projection",
   async (kind) => {
     const parent = analysisViewCaptureEvidence();
@@ -1630,7 +1704,7 @@ it.each(["file", "bundle"] as const)(
   "preserves a produced %s projection failure when cancellation arrives",
   async (kind) => {
     const parent = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "inspect_recorded_crash",
@@ -1673,44 +1747,10 @@ it.each(["file", "bundle"] as const)(
       expect(controller.signal.aborted).toBe(true);
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "AnalysisUnsupportedTargetError" },
+        error: { _tag: "AnalysisInputError", conformsToInputContract: true },
       });
     } finally {
       interrupt.mockRestore();
     }
   },
 );
-
-describe("inspectAnalysisView scenario parents", () => {
-  const view = manifestView;
-
-  it("accepts from a file a scenario capture whose response bodies exceed the inline budget", async () => {
-    const blob = "a".repeat(
-      Math.ceil(WEB_NETWORK_CAPTURE_LIMITS.outputBytes / 14) + 1024,
-    );
-    const parent = scenarioCaptureEvidence(
-      scenarioCaptureFixture(
-        SCENARIO_EXCHANGES.map((exchange, index) =>
-          index === 1 ? { ...exchange, body: `{"blob":"${blob}"}` } : exchange,
-        ),
-      ),
-    );
-    expect(
-      await inspectAnalysisView({
-        source: { kind: "inline", evidence: parent },
-        view,
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisResourceConstraintError", resource: "memory" },
-    });
-    const fromFile = await inspectAnalysisView({
-      source: { kind: "evidence-file", path: await writeEvidenceFile(parent) },
-      view,
-    });
-    if (!fromFile.ok) throw fromFile.error;
-    expect(fromFile.value.parameters).toMatchObject({
-      parent_evidence_id: parent.evidence_id,
-    });
-  });
-});

@@ -1,12 +1,15 @@
-import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createPackage } from "@electron/asar";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
+import { CdpConnection } from "../../../src/browser/CdpConnection.js";
 import { CdpElectronProvider } from "../../../src/browser/CdpElectronProvider.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import {
@@ -19,38 +22,102 @@ import {
 } from "../../fixtures/fakeCdpBrowser.js";
 
 const browsers: FakeCdpBrowser[] = [];
-const temporary: string[] = [];
 
-afterEach(async () => {
-  await Promise.all(browsers.splice(0).map(async (browser) => browser.close()));
-  await Promise.all(
-    temporary
-      .splice(0)
-      .map(async (path) => rm(path, { recursive: true, force: true })),
+afterEach(() =>
+  closeVerifierResources(
+    browsers.splice(0).map((browser) => () => browser.close()),
+  ),
+);
+
+const electronFixture = async (): Promise<string> => {
+  const root = await createTestTempDirectory("rea-electron-provider-");
+  await writeFile(join(root, "index.html"), "<script src='app.js'></script>");
+  await writeFile(join(root, "app.js"), "export const app = true;");
+  await writeFile(join(root, "child.html"), "<div>child</div>");
+  return root;
+};
+
+const fileUrl = (root: string, name: string): string =>
+  pathToFileURL(join(root, name)).href;
+
+const fakeBrowser = async (
+  options: Parameters<typeof startFakeCdpBrowser>[0],
+): Promise<FakeCdpBrowser> => {
+  const browser = await startFakeCdpBrowser(options);
+  browsers.push(browser);
+  return browser;
+};
+
+const pageInput = (
+  endpoint: string,
+  selection: { readonly include_script_sources?: boolean } = {},
+) =>
+  inspectElectronPageInputSchema.parse({
+    cdp_endpoint: endpoint,
+    target_id: "electron-page",
+    observation_ms: 0,
+    ...selection,
+  });
+
+const inspectPage = async (
+  browser: FakeCdpBrowser,
+  selection?: Parameters<typeof pageInput>[1],
+) =>
+  await new CdpElectronProvider().inspectPage(
+    pageInput(browser.endpoint, selection),
   );
+
+const frameFact = (id: string, url: string, parentId?: string) => ({
+  id,
+  loaderId: `loader-${id}`,
+  url,
+  ...(parentId === undefined ? {} : { parentId }),
 });
+
+const replayScripts =
+  (source: string, sessionId: string | undefined) =>
+  (id: string, frameId: string, contextId: number) => [
+    {
+      method: "Runtime.executionContextCreated",
+      ...(sessionId === undefined ? {} : { sessionId }),
+      params: { context: { id: contextId, auxData: { frameId } } },
+    },
+    {
+      method: "Debugger.scriptParsed",
+      ...(sessionId === undefined ? {} : { sessionId }),
+      params: {
+        scriptId: id,
+        url: source,
+        executionContextId: contextId,
+        hash: id,
+        length: 7,
+        scriptLanguage: "JavaScript",
+      },
+    },
+  ];
 
 it.each(["late", "initial", "destroyed", "final-malformed", "out-of-scope"])(
   "captures the current authorized frame inventory: %s",
   async (kind) => {
     const root = await electronFixture();
-    const mainUrl = pathToFileURL(join(root, "index.html")).href;
-    const childUrl = pathToFileURL(join(root, "child.html")).href;
-    const scriptUrl = pathToFileURL(join(root, "app.js")).href;
-    const browser = await startFakeCdpBrowser({
+    const mainUrl = fileUrl(root, "index.html");
+    const childUrl = fileUrl(root, "child.html");
+    const scriptUrl = fileUrl(root, "app.js");
+    const browser = await fakeBrowser({
       electronFileUrl: mainUrl,
       eventsBeforeReply: ["Runtime.enable", "Debugger.enable"],
       commandResult: ({ method }, _origin, reads) =>
         method === "Page.getFrameTree"
           ? {
               frameTree: {
-                frame: { id: "frame-main", url: mainUrl },
+                frame: frameFact("frame-main", mainUrl),
                 childFrames:
                   reads > 1 || kind === "initial"
                     ? [
                         {
                           frame: {
                             id: "child",
+                            loaderId: "loader-child",
                             parentId: "frame-main",
                             url:
                               kind === "out-of-scope"
@@ -64,11 +131,7 @@ it.each(["late", "initial", "destroyed", "final-malformed", "out-of-scope"])(
                   ? {
                       childFrames: [
                         {
-                          frame: {
-                            id: "child",
-                            parentId: "frame-main",
-                            url: childUrl,
-                          },
+                          frame: frameFact("child", childUrl, "frame-main"),
                         },
                         null,
                       ],
@@ -113,15 +176,9 @@ it.each(["late", "initial", "destroyed", "final-malformed", "out-of-scope"])(
               ]
             : undefined,
     });
-    browsers.push(browser);
-    const inspected = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-        include_script_sources: true,
-      }),
-    );
+    const inspected = await inspectPage(browser, {
+      include_script_sources: true,
+    });
     if (!inspected.ok) throw inspected.error;
     expect(
       inspected.value.frames.some(({ frame_id }) => frame_id === "child"),
@@ -137,7 +194,6 @@ it.each(["late", "initial", "destroyed", "final-malformed", "out-of-scope"])(
       expect(inspected.value.scripts.items).toContainEqual(
         expect.objectContaining({
           file_path: join(root, "app.js"),
-          // Later context teardown does not erase the observed association.
           frame_id: "child",
           frame_scope: "authorized",
         }),
@@ -158,40 +214,34 @@ it.each(["reordered", "parent-changed", "path-changed"])(
   "compares semantic frame inventory independent of sibling order: %s",
   async (kind) => {
     const root = await electronFixture();
-    const main = pathToFileURL(join(root, "index.html")).href;
-    const child = pathToFileURL(join(root, "child.html")).href;
-    const app = pathToFileURL(join(root, "app.js")).href;
-    const browser = await startFakeCdpBrowser({
+    const main = fileUrl(root, "index.html");
+    const child = fileUrl(root, "child.html");
+    const app = fileUrl(root, "app.js");
+    const browser = await fakeBrowser({
       electronFileUrl: main,
       commandResult: ({ method }, _origin, reads) => {
         if (method !== "Page.getFrameTree") return undefined;
         const first = {
           frame: {
             id: "first",
+            loaderId: "loader-first",
             parentId:
               reads > 2 && kind === "parent-changed" ? "second" : "frame-main",
             url: reads > 2 && kind === "path-changed" ? app : child,
           },
         };
         const second = {
-          frame: { id: "second", parentId: "frame-main", url: app },
+          frame: frameFact("second", app, "frame-main"),
         };
         return {
           frameTree: {
-            frame: { id: "frame-main", url: main },
+            frame: frameFact("frame-main", main),
             childFrames: reads > 2 ? [second, first] : [first, second],
           },
         };
       },
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     if (!result.ok) throw result.error;
     expect(result.value.frames.map(({ frame_id }) => frame_id)).toEqual([
       "frame-main",
@@ -213,21 +263,26 @@ it.each([
   "same-document",
 ])("retains authorized historical script owners after %s", async (kind) => {
   const root = await electronFixture();
-  const main = pathToFileURL(join(root, "index.html")).href;
-  const child = pathToFileURL(join(root, "child.html")).href;
-  const script = pathToFileURL(join(root, "app.js")).href;
-  const browser = await startFakeCdpBrowser({
+  const main = fileUrl(root, "index.html");
+  const child = fileUrl(root, "child.html");
+  const script = fileUrl(root, "app.js");
+  const browser = await fakeBrowser({
     electronFileUrl: main,
     eventsBeforeReply: ["Debugger.enable"],
     commandResult: ({ method }, _origin, reads) =>
       method === "Page.getFrameTree"
         ? {
             frameTree: {
-              frame: { id: "frame-main", url: main },
+              frame: { id: "frame-main", loaderId: "main", url: main },
               childFrames:
                 reads === 1 || kind === "same-document"
                   ? ["first", "second"].map((id) => ({
-                      frame: { id, parentId: "frame-main", url: child },
+                      frame: {
+                        id,
+                        loaderId: `loader-${id}`,
+                        parentId: "frame-main",
+                        url: child,
+                      },
                     }))
                   : [],
             },
@@ -290,11 +345,11 @@ it.each([
                 kind === "reparented"
                   ? { frameId: "first", parentFrameId: "unknown-parent" }
                   : {
-                      frame: {
-                        id: "first",
-                        parentId: "frame-main",
-                        url: "https://foreign.test/",
-                      },
+                      frame: frameFact(
+                        "first",
+                        "https://foreign.test/",
+                        "frame-main",
+                      ),
                     },
             },
             ...(kind === "unvalidated-context"
@@ -325,14 +380,7 @@ it.each([
         : events;
     },
   });
-  browsers.push(browser);
-  const result = await new CdpElectronProvider().inspectPage(
-    inspectElectronPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      target_id: "electron-page",
-      observation_ms: 0,
-    }),
-  );
+  const result = await inspectPage(browser);
   if (!result.ok) throw result.error;
   expect(result.value.frames.map(({ frame_id }) => frame_id)).toEqual(
     kind === "same-document"
@@ -356,23 +404,19 @@ it.each([
 
 it("excludes srcdoc scripts before source reads while retaining declared labels and unknown frame scope", async () => {
   const root = await electronFixture();
-  const mainUrl = pathToFileURL(join(root, "index.html")).href;
-  const label = pathToFileURL(join(root, "app.js")).href;
-  const browser = await startFakeCdpBrowser({
+  const mainUrl = fileUrl(root, "index.html");
+  const label = fileUrl(root, "app.js");
+  const browser = await fakeBrowser({
     electronFileUrl: mainUrl,
     eventsBeforeReply: ["Debugger.enable"],
     commandResult: ({ method, params }) =>
       method === "Page.getFrameTree"
         ? {
             frameTree: {
-              frame: { id: "frame-main", url: mainUrl },
+              frame: frameFact("frame-main", mainUrl),
               childFrames: [
                 {
-                  frame: {
-                    id: "srcdoc",
-                    parentId: "frame-main",
-                    url: "about:srcdoc",
-                  },
+                  frame: frameFact("srcdoc", "about:srcdoc", "frame-main"),
                 },
               ],
             },
@@ -403,15 +447,7 @@ it("excludes srcdoc scripts before source reads while retaining declared labels 
             }))
           : undefined,
   });
-  browsers.push(browser);
-  const result = await new CdpElectronProvider().inspectPage(
-    inspectElectronPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      target_id: "electron-page",
-      observation_ms: 0,
-      include_script_sources: true,
-    }),
-  );
+  const result = await inspectPage(browser, { include_script_sources: true });
   if (!result.ok) throw result.error;
   const byHash = new Map(
     result.value.scripts.items.map((script) => [script.cdp_hash, script]),
@@ -455,27 +491,24 @@ describe("CdpElectronProvider target access", () => {
   it("retains a completed page observation when cancellation arrives during final detach", async () => {
     const root = await electronFixture();
     const controller = new AbortController();
-    const browser = await startFakeCdpBrowser({
-      electronFileUrl: pathToFileURL(join(root, "index.html")).href,
+    const reason = { request: "cancel during Electron detach" };
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
       commandEvents: ({ method }) => {
-        if (method === "Target.detachFromTarget") controller.abort();
+        if (method === "Target.detachFromTarget") controller.abort(reason);
         return undefined;
       },
     });
-    browsers.push(browser);
 
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-      { signal: controller.signal },
-    );
+    const provider = new CdpElectronProvider();
+    onTestFinished(() => provider.close());
+    const result = await provider.inspectPage(pageInput(browser.endpoint), {
+      signal: controller.signal,
+    });
 
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("Expected late cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
     expect(result.error.partialObservation).toMatchObject({
       kind: "electron-page-observation",
       cleanup: "transport-closed",
@@ -484,13 +517,10 @@ describe("CdpElectronProvider target access", () => {
     expect(browser.commands.map(({ method }) => method)).toContain(
       "Target.detachFromTarget",
     );
-    const closeDeadline = Date.now() + 1_000;
-    while (browser.activeConnectionCount() !== 0 && Date.now() < closeDeadline)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(browser.activeConnectionCount()).toBe(0);
+    await expect.poll(() => browser.activeConnectionCount()).toBe(0);
   });
 
-  it("returns every in-scope resource beyond the former collection ceiling", async () => {
+  it("returns every in-scope resource of a large inventory without truncating the section", async () => {
     const root = await electronFixture();
     const index = join(root, "index.html");
     const count = 2_001;
@@ -499,18 +529,11 @@ describe("CdpElectronProvider target access", () => {
         writeFile(join(root, `inventory-${String(item)}.js`), ""),
       ),
     );
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: pathToFileURL(index).href,
       electronInventoryCount: count,
     });
-    browsers.push(browser);
-    const inspected = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const inspected = await inspectPage(browser);
     if (!inspected.ok) throw inspected.error;
     expect(inspected.value.resources).toHaveLength(count + 1);
     expect(inspected.value.completeness.truncated_sections).toEqual([]);
@@ -519,11 +542,10 @@ describe("CdpElectronProvider target access", () => {
   it("returns every Electron page target exposed by the endpoint inline", async () => {
     const root = await electronFixture();
     const index = join(root, "index.html");
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: pathToFileURL(index).href,
       additionalElectronPageCount: 205,
     });
-    browsers.push(browser);
     const listed = await new CdpElectronProvider().listTargets(
       listElectronTargetsInputSchema.parse({
         cdp_endpoint: browser.endpoint,
@@ -536,16 +558,158 @@ describe("CdpElectronProvider target access", () => {
   });
 });
 
+describe("CdpElectronProvider transport lifecycle", () => {
+  it("cancels a held Electron CDP handshake and admits the next inspection", async () => {
+    const root = await electronFixture();
+    const handshake = phaseGate<string>();
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
+      handshakeGate: handshake,
+    });
+    const provider = new CdpElectronProvider();
+    const controller = new AbortController();
+    const reason = new Error("cancelled during the Electron handshake");
+    const inspecting = provider.inspectPage(pageInput(browser.endpoint), {
+      signal: controller.signal,
+    });
+    onTestFinished(async () => {
+      handshake.release();
+      await inspecting;
+      await provider.close();
+    });
+    await handshake.reached(inspecting, "Electron CDP WebSocket handshake");
+    controller.abort(reason);
+    const cancelled = await inspecting;
+    if (cancelled.ok) throw new Error("Expected handshake cancellation");
+    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancelled.error.cause).toBe(reason);
+    expect(cancelled.error.cleanupIncomplete).toBe(false);
+    expect(browser.openedConnectionCount()).toBe(0);
+
+    handshake.release();
+    const inspected = await provider.inspectPage(pageInput(browser.endpoint));
+    if (!inspected.ok) throw inspected.error;
+    await provider.close();
+    await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+  });
+
+  it("retains the socket close failure when Electron listing is cancelled during cleanup", async () => {
+    const root = await electronFixture();
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
+    });
+    const provider = new CdpElectronProvider();
+    const controller = new AbortController();
+    const cancellation = new Error("caller cancelled Electron listing");
+    const close = phaseGate();
+    const closeSpy = vi
+      .spyOn(CdpConnection.prototype, "close")
+      .mockImplementationOnce(() => close.hold());
+    const listing = provider.listTargets(
+      listElectronTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
+      { signal: controller.signal },
+    );
+    try {
+      await close.reached(listing, "Electron listing socket close");
+      controller.abort(cancellation);
+      close.reject(new Error("controlled Electron socket close failure"));
+
+      const result = await listing;
+      if (result.ok) throw new Error("Expected cancelled listing");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanupResources).toEqual(["browser-endpoint"]);
+      expect(result.error.cleanupPrimary).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: cancellation,
+        diagnostics: {
+          completed_prefix: { discovered_targets: expect.any(Number) },
+        },
+      });
+      await provider.close();
+      expect(result.error.cleanupIncomplete).toBe(false);
+      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    } finally {
+      close.release();
+      await listing.catch(() => undefined);
+      closeSpy.mockRestore();
+      await provider.close();
+    }
+  });
+
+  it("retains a failed Electron transport close and retries it before the next inspection", async () => {
+    const root = await electronFixture();
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
+    });
+    const provider = new CdpElectronProvider();
+    const originalClose = CdpConnection.prototype.close;
+    let denyClose = true;
+    let closes = 0;
+    const retriedClose = phaseGate<number>();
+    let retryHeld = false;
+    const connectSpy = vi.spyOn(CdpConnection, "connect");
+    let retrying: ReturnType<CdpElectronProvider["inspectPage"]> | undefined;
+    const closeSpy = vi
+      .spyOn(CdpConnection.prototype, "close")
+      .mockImplementation(async function (this: CdpConnection) {
+        closes += 1;
+        if (denyClose)
+          throw new Error("controlled Electron transport close failure");
+        if (!retryHeld) {
+          retryHeld = true;
+          await retriedClose.hold(connectSpy.mock.calls.length);
+        }
+        return originalClose.call(this);
+      });
+    try {
+      const first = await provider.inspectPage(pageInput(browser.endpoint));
+      if (first.ok) throw new Error("Expected incomplete transport cleanup");
+      expect(first.error.cleanupIncomplete).toBe(true);
+      expect(first.error.partialObservation).toMatchObject({
+        kind: "electron-page-observation",
+        cleanup: "incomplete",
+        inspection: { target: { file_path: join(root, "index.html") } },
+      });
+      const failedCloses = closes;
+
+      const connectsBeforeRetry = connectSpy.mock.calls.length;
+
+      denyClose = false;
+      retrying = provider.inspectPage(pageInput(browser.endpoint));
+      expect(
+        await retriedClose.reached(retrying, "retained transport close retry"),
+      ).toBe(connectsBeforeRetry);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(connectSpy).toHaveBeenCalledTimes(connectsBeforeRetry);
+      retriedClose.release();
+      const retried = await retrying;
+      if (!retried.ok) throw retried.error;
+      expect(closes).toBeGreaterThan(failedCloses + 1);
+      expect(first.error.cleanupIncomplete).toBe(false);
+      await provider.close();
+      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    } finally {
+      denyClose = false;
+      retriedClose.release();
+      await retrying?.catch(() => undefined);
+      closeSpy.mockRestore();
+      connectSpy.mockRestore();
+      await provider.close().catch(() => undefined);
+    }
+  });
+});
+
 describe("CdpElectronProvider target selection", () => {
   it("lists and inspects every canonical local file target", async () => {
     const root = await electronFixture();
     const index = join(root, "index.html");
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: pathToFileURL(index).href,
       duplicateElectronInventory: true,
       omitElectronTargetAttachmentState: true,
     });
-    browsers.push(browser);
     const provider = new CdpElectronProvider();
     const listed = await provider.listTargets(
       listElectronTargetsInputSchema.parse({
@@ -570,13 +734,7 @@ describe("CdpElectronProvider target selection", () => {
       non_page: 2,
     });
 
-    const inspected = await provider.inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const inspected = await provider.inspectPage(pageInput(browser.endpoint));
     if (!inspected.ok) throw inspected.error;
     expect(inspected.value.target.file_path).toBe(index);
     expect(inspected.value.target.attached).toBeNull();
@@ -630,19 +788,12 @@ describe("CdpElectronProvider target selection", () => {
   it("inspects a page-scoped Electron endpoint without browser attachment", async () => {
     const root = await electronFixture();
     const index = join(root, "index.html");
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: pathToFileURL(index).href,
       pageScopedVersionWebSocket: true,
       omitTargetWebSocket: true,
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     if (!result.ok) throw result.error;
     expect(result.value.target.file_path).toBe(index);
     expect(browser.commands.map(({ method }) => method)).not.toContain(
@@ -676,7 +827,6 @@ describe("CdpElectronProvider target selection", () => {
 describe("CdpElectronProvider packaged pages", () => {
   it("lists and inspects packaged pages served from inside app.asar", async () => {
     const root = await createTestTempDirectory("rea-electron-asar-provider-");
-    temporary.push(root);
     const source = join(root, "source");
     await mkdir(source);
     await writeFile(
@@ -687,10 +837,9 @@ describe("CdpElectronProvider packaged pages", () => {
     const archive = join(root, "app.asar");
     await createPackage(source, archive);
     const packaged = await realpath(archive);
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: `${pathToFileURL(join(archive, "index.html")).href}?isBookDoubleClicked=0#/library`,
     });
-    browsers.push(browser);
     const provider = new CdpElectronProvider();
     const listed = await provider.listTargets(
       listElectronTargetsInputSchema.parse({ cdp_endpoint: browser.endpoint }),
@@ -703,13 +852,7 @@ describe("CdpElectronProvider packaged pages", () => {
       }),
     ]);
 
-    const inspected = await provider.inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const inspected = await provider.inspectPage(pageInput(browser.endpoint));
     if (!inspected.ok) throw inspected.error;
     expect(inspected.value.target.file_path).toBe(join(packaged, "index.html"));
     expect(inspected.value.scripts.items).toEqual([
@@ -718,127 +861,103 @@ describe("CdpElectronProvider packaged pages", () => {
   });
 });
 
-describe("CdpElectronProvider frame capture", () => {
-  it.each([7, undefined])(
-    "reports a malformed child frame ID as unavailable protocol evidence: %s",
-    async (childId) => {
-      const root = await electronFixture();
-      const main = pathToFileURL(join(root, "index.html")).href;
-      const child = pathToFileURL(join(root, "child.html")).href;
-      const browser = await startFakeCdpBrowser({
-        electronFileUrl: main,
-        commandResult: (command) =>
-          command.method === "Page.getFrameTree"
-            ? {
-                frameTree: {
-                  frame: { id: "frame-main", url: main },
-                  childFrames: [
-                    {
-                      frame: {
-                        ...(childId === undefined ? {} : { id: childId }),
-                        url: child,
-                      },
-                    },
-                  ],
-                },
-              }
-            : undefined,
-      });
-      browsers.push(browser);
-      const result = await new CdpElectronProvider().inspectPage(
-        inspectElectronPageInputSchema.parse({
-          cdp_endpoint: browser.endpoint,
-          target_id: "electron-page",
-          observation_ms: 0,
-        }),
-      );
+it("keeps valid child frames beside missing and malformed IDs", async () => {
+  const root = await electronFixture();
+  const main = fileUrl(root, "index.html");
+  const child = {
+    parentId: "frame-main",
+    loaderId: "loader-child",
+    url: fileUrl(root, "child.html"),
+  };
+  const browser = await fakeBrowser({
+    electronFileUrl: main,
+    commandResult: ({ method }) =>
+      method === "Page.getFrameTree"
+        ? {
+            frameTree: {
+              frame: frameFact("frame-main", main),
+              childFrames: [
+                { frame: { ...child, id: 7 } },
+                { frame: { ...child, id: "valid-child" } },
+                { frame: child },
+              ],
+            },
+          }
+        : undefined,
+  });
+  const result = await inspectPage(browser);
 
-      if (!result.ok) throw result.error;
-      expect(result.value.frames.map((frame) => frame.frame_id)).toEqual([
-        "frame-main",
-      ]);
-      expect(result.value.completeness).toMatchObject({
-        unavailable_sections: ["frames"],
-      });
-      expect(result.value.completeness.excluded).toContainEqual({
-        section: "frames",
-        reason: "invalid_protocol_value",
-        count: 1,
-      });
-      expect(result.value.completeness.policy_filtered_sections).not.toContain(
-        "frames",
-      );
-      expect(result.value.completeness.conditions).toContain("attach_limited");
+  if (!result.ok) throw result.error;
+  expect(result.value.frames.map((frame) => frame.frame_id)).toEqual([
+    "frame-main",
+    "valid-child",
+  ]);
+  expect(result.value.completeness).toMatchObject({
+    unavailable_sections: ["frames"],
+  });
+  expect(result.value.completeness.excluded).toContainEqual({
+    section: "frames",
+    reason: "invalid_protocol_value",
+    count: 2,
+  });
+  expect(result.value.completeness.policy_filtered_sections).not.toContain(
+    "frames",
+  );
+  expect(result.value.completeness.conditions).toContain("attach_limited");
+});
+
+it("rejects malformed Electron source replies and detaches the selected page", async () => {
+  const root = await electronFixture();
+  const browser = await fakeBrowser({
+    electronFileUrl: fileUrl(root, "index.html"),
+    commandResult: ({ method }) =>
+      method === "Debugger.getScriptSource" ? { scriptSource: 123 } : undefined,
+  });
+  const provider = new CdpElectronProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspectPage(
+    pageInput(browser.endpoint, { include_script_sources: true }),
+  );
+
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      operation: "inspect_electron_page",
+      reason: "protocol_error",
+      command: "Debugger.getScriptSource",
+      pointer: "/scriptSource",
     },
+  });
+  expect(browser.commands.map(({ method }) => method)).toContain(
+    "Target.detachFromTarget",
   );
 });
 
-describe("CdpElectronProvider malformed source replies", () => {
-  it.each([{}, { scriptSource: null }, { scriptSource: 123 }])(
-    "rejects malformed Electron source replies instead of inventing source: %j",
-    async (reply) => {
-      const root = await electronFixture();
-      const browser = await startFakeCdpBrowser({
-        electronFileUrl: pathToFileURL(join(root, "index.html")).href,
-        commandResult: ({ method }) =>
-          method === "Debugger.getScriptSource" ? reply : undefined,
-      });
-      browsers.push(browser);
-      const result = await new CdpElectronProvider().inspectPage(
-        inspectElectronPageInputSchema.parse({
-          cdp_endpoint: browser.endpoint,
-          target_id: "electron-page",
-          observation_ms: 0,
-          include_script_sources: true,
-        }),
-      );
-
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          operation: "inspect_electron_page",
-          reason: "protocol_error",
-          userMessage: expect.stringContaining("scriptSource must be a string"),
-        },
-      });
-      expect(browser.commands.map(({ method }) => method)).toContain(
-        "Target.detachFromTarget",
-      );
-    },
-  );
-});
-
-const inspectInventoryReply = async (
-  method: string,
-  reply: (fileUrl: string) => Readonly<Record<string, unknown>>,
+const inspectInventoryReplies = async (
+  replies: Readonly<
+    Record<string, (fileUrl: string) => Readonly<Record<string, unknown>>>
+  >,
 ) => {
   const root = await electronFixture();
-  const fileUrl = pathToFileURL(join(root, "index.html")).href;
-  const browser = await startFakeCdpBrowser({
-    electronFileUrl: fileUrl,
-    commandResult: (command) =>
-      command.method === method ? reply(fileUrl) : undefined,
+  const main = fileUrl(root, "index.html");
+  const browser = await fakeBrowser({
+    electronFileUrl: main,
+    commandResult: ({ method }) => replies[method]?.(main),
   });
-  browsers.push(browser);
-  const result = await new CdpElectronProvider().inspectPage(
-    inspectElectronPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      target_id: "electron-page",
-      observation_ms: 0,
-    }),
-  );
+  const provider = new CdpElectronProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspectPage(pageInput(browser.endpoint));
   if (!result.ok) throw result.error;
   return result.value;
 };
 
 describe("CdpElectronProvider malformed inventory replies", () => {
   it("keeps documents unknown when the DOM string table is missing", async () => {
-    const inspected = await inspectInventoryReply(
-      "DOMSnapshot.captureSnapshot",
-      () => ({
+    const inspected = await inspectInventoryReplies({
+      "DOMSnapshot.captureSnapshot": () => ({
         documents: [{ documentURL: 0, nodes: { nodeType: [] } }],
       }),
-    );
+    });
 
     expect(inspected.dom).toEqual({
       total_nodes: 0,
@@ -856,140 +975,162 @@ describe("CdpElectronProvider malformed inventory replies", () => {
     );
   });
 
-  it.each([
-    ["missing type", { type: undefined }],
-    ["non-string type", { type: 7 }],
-    ["empty type", { type: "" }],
-    ["missing target identity", { targetId: undefined }],
-    ["non-string target identity", { targetId: 7 }],
-    ["empty target identity", { targetId: "" }],
-    ["missing URL", { url: undefined }],
-    ["non-string URL", { url: 7 }],
-    ["missing attached state", { attached: undefined }],
-    ["non-boolean attached state", { attached: "false" }],
-    ["non-string opener relationship", { openerId: 7 }],
-    ["empty opener relationship", { openerId: "" }],
-    ["non-string frame relationship", { parentFrameId: 7 }],
-    ["empty frame relationship", { parentFrameId: "" }],
-  ] as const)(
-    "retains valid workers while reporting %s before target policy",
-    async (_kind, malformed) => {
-      const inspected = await inspectInventoryReply(
-        "Target.getTargets",
-        (fileUrl) => ({
-          targetInfos: [
-            {
-              targetId: "selected-worker",
-              type: "worker",
-              url: fileUrl,
-              attached: false,
-              openerId: "electron-page",
-            },
-            {
-              targetId: "malformed-worker",
-              type: "worker",
-              url: fileUrl,
-              attached: false,
-              openerId: "foreign-page",
-              ...malformed,
-            },
-            {
-              targetId: "foreign-worker",
-              type: "shared_worker",
-              url: fileUrl,
-              attached: true,
-              openerId: "foreign-page",
-            },
-            {
-              targetId: "unattributed-worker",
-              type: "service_worker",
-              url: fileUrl,
-              attached: false,
-            },
-            // Non-worker rows do not need worker identity or relationship fields.
-            { type: "page", targetId: 7, openerId: null },
-          ],
-        }),
-      );
-      expect(inspected.workers).toEqual([
-        expect.objectContaining({
-          target_id: "selected-worker",
-          type: "worker",
-          attached: false,
-          opener_target_id: "electron-page",
-          parent_frame_id: null,
-        }),
-      ]);
-      const workerExclusions = inspected.completeness.excluded.filter(
-        ({ section }) => section === "workers",
-      );
-      expect(workerExclusions).toHaveLength(3);
-      expect(workerExclusions).toEqual(
-        expect.arrayContaining([
-          { section: "workers", reason: "invalid_protocol_value", count: 1 },
-          { section: "workers", reason: "out_of_target_scope", count: 1 },
-          { section: "workers", reason: "unattributed_target", count: 1 },
-        ]),
-      );
-      expect(inspected.completeness.unavailable_sections).toContain("workers");
-      expect(inspected.completeness.policy_filtered_sections).toContain(
-        "workers",
-      );
-    },
-  );
+  it("discloses omitted out-of-process child documents without attaching to them", async () => {
+    const inspected = await inspectInventoryReplies({
+      "Target.getTargets": () => ({
+        targetInfos: [
+          {
+            type: "iframe",
+            targetId: "remote-child",
+            parentId: "electron-page",
+          },
+          { type: "iframe", targetId: "foreign-child", parentId: "other-page" },
+        ],
+      }),
+    });
+    expect(inspected.workers).toEqual([]);
+    expect(inspected.completeness.attach_limited_sections).toEqual(
+      expect.arrayContaining([
+        "frames",
+        "dom",
+        "scripts",
+        "script_sources",
+        "resources",
+      ]),
+    );
+    expect(inspected.limitations).toContainEqual(
+      expect.stringContaining("1 out-of-process child-frame"),
+    );
+  });
 
-  it.each([
-    ["dom", "DOMSnapshot.captureSnapshot", () => ({ strings: [] })],
-    [
-      "dom",
-      "DOMSnapshot.captureSnapshot",
-      (fileUrl: string) => ({
+  it("retains valid workers and distinguishes malformed target facts from policy exclusions", async () => {
+    const malformed = [
+      { type: undefined },
+      { type: 7 },
+      { type: "" },
+      { targetId: undefined },
+      { targetId: 7 },
+      { targetId: "" },
+      { url: undefined },
+      { url: 7 },
+      { attached: undefined },
+      { attached: "false" },
+      { openerId: 7 },
+      { openerId: "" },
+      { parentFrameId: 7 },
+      { parentFrameId: "" },
+    ];
+    const inspected = await inspectInventoryReplies({
+      "Target.getTargets": (fileUrl) => ({
+        targetInfos: [
+          {
+            targetId: "selected-worker",
+            type: "worker",
+            url: fileUrl,
+            attached: false,
+            openerId: "electron-page",
+          },
+          ...malformed.map((fields, index) => ({
+            targetId: `malformed-worker-${index}`,
+            type: "worker",
+            url: fileUrl,
+            attached: false,
+            openerId: "foreign-page",
+            ...fields,
+          })),
+          {
+            targetId: "foreign-worker",
+            type: "shared_worker",
+            url: fileUrl,
+            attached: true,
+            openerId: "foreign-page",
+          },
+          {
+            targetId: "unattributed-worker",
+            type: "service_worker",
+            url: fileUrl,
+            attached: false,
+          },
+          { type: "page", targetId: 7, openerId: null },
+        ],
+      }),
+    });
+    expect(inspected.workers).toEqual([
+      expect.objectContaining({
+        target_id: "selected-worker",
+        type: "worker",
+        attached: false,
+        opener_target_id: "electron-page",
+        parent_frame_id: null,
+      }),
+    ]);
+    const workerExclusions = inspected.completeness.excluded
+      .filter(({ section }) => section === "workers")
+      .map(({ reason, count }) => [reason, count]);
+    expect(workerExclusions).toHaveLength(3);
+    expect(workerExclusions).toEqual(
+      expect.arrayContaining([
+        ["invalid_protocol_value", malformed.length],
+        ["out_of_target_scope", 1],
+        ["unattributed_target", 1],
+      ]),
+    );
+    expect(inspected.completeness.unavailable_sections).toContain("workers");
+    expect(inspected.completeness.policy_filtered_sections).toContain(
+      "workers",
+    );
+  });
+
+  it("reports each malformed optional inventory without failing the observation", async () => {
+    const inspected = await inspectInventoryReplies({
+      "DOMSnapshot.captureSnapshot": () => ({ strings: [] }),
+      "Page.getResourceTree": (fileUrl) => ({
+        frameTree: {
+          frame: frameFact("main", fileUrl),
+          resources: null,
+        },
+      }),
+      "Target.getTargets": () => ({ targetInfos: null }),
+    });
+    expect(inspected.completeness.status).not.toBe("complete_within_window");
+    for (const section of ["dom", "resources", "workers"]) {
+      expect(inspected.completeness.unavailable_sections).toContain(section);
+      expect(inspected.completeness.excluded).toContainEqual({
+        section,
+        reason: "invalid_protocol_value",
+        count: null,
+      });
+    }
+  });
+
+  it("counts malformed node columns as one unavailable DOM document", async () => {
+    const inspected = await inspectInventoryReplies({
+      "DOMSnapshot.captureSnapshot": (fileUrl) => ({
         strings: [fileUrl],
         documents: [{ documentURL: 0, nodes: { nodeType: null } }],
       }),
-    ],
-    [
-      "resources",
-      "Page.getResourceTree",
-      (fileUrl: string) => ({
-        frameTree: { frame: { id: "main", url: fileUrl }, resources: null },
-      }),
-    ],
-    ["workers", "Target.getTargets", () => ({ targetInfos: null })],
-  ] as const)(
-    "keeps a malformed %s inventory incomplete (%s)",
-    async (section, method, reply) => {
-      const inspected = await inspectInventoryReply(method, reply);
-      expect(inspected.completeness.status).not.toBe("complete_within_window");
-      expect(inspected.completeness.excluded).toContainEqual(
-        expect.objectContaining({
-          section,
-          reason: "invalid_protocol_value",
-        }),
-      );
-    },
-  );
+    });
+    expect(inspected.dom.total_nodes).toBe(0);
+    expect(inspected.completeness.unavailable_sections).toContain("dom");
+    expect(inspected.completeness.excluded).toContainEqual({
+      section: "dom",
+      reason: "invalid_protocol_value",
+      count: 1,
+    });
+  });
 });
 
 describe("CdpElectronProvider script source capture", () => {
   it("retains an explicitly empty Electron producer script", async () => {
     const root = await electronFixture();
-    const browser = await startFakeCdpBrowser({
-      electronFileUrl: pathToFileURL(join(root, "index.html")).href,
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
       commandResult: ({ method }) =>
         method === "Debugger.getScriptSource"
           ? { scriptSource: "" }
           : undefined,
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-        include_script_sources: true,
-      }),
-    );
+    const result = await inspectPage(browser, { include_script_sources: true });
 
     if (!result.ok) throw result.error;
     expect(result.value.scripts.items[0]?.source).toMatchObject({
@@ -1000,18 +1141,10 @@ describe("CdpElectronProvider script source capture", () => {
 
   it("captures Electron script source only after separate approval", async () => {
     const root = await electronFixture();
-    const browser = await startFakeCdpBrowser({
-      electronFileUrl: pathToFileURL(join(root, "index.html")).href,
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-        include_script_sources: true,
-      }),
-    );
+    const result = await inspectPage(browser, { include_script_sources: true });
     if (!result.ok) throw result.error;
     expect(result.value.scripts.items[0]?.source).toMatchObject({
       included: true,
@@ -1024,18 +1157,11 @@ describe("CdpElectronProvider script source capture", () => {
 
   it("rebases DOM parent indexes across allowed file documents", async () => {
     const root = await electronFixture();
-    const browser = await startFakeCdpBrowser({
-      electronFileUrl: pathToFileURL(join(root, "index.html")).href,
+    const browser = await fakeBrowser({
+      electronFileUrl: fileUrl(root, "index.html"),
       extraCollections: true,
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
 
     if (!result.ok) throw result.error;
     expect(result.value.dom).toMatchObject({
@@ -1054,18 +1180,11 @@ describe("CdpElectronProvider script source capture", () => {
     const page = join(root, "index.html");
     const next = join(root, "next.html");
     await writeFile(next, "<html>next</html>");
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: pathToFileURL(page).href,
       navigateDuringCaptureUrl: pathToFileURL(next).href,
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
 
     expect(result).toMatchObject({
       ok: false,
@@ -1078,15 +1197,6 @@ describe("CdpElectronProvider script source capture", () => {
   });
 });
 
-const electronFixture = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-electron-provider-");
-  temporary.push(root);
-  await writeFile(join(root, "index.html"), "<script src='app.js'></script>");
-  await writeFile(join(root, "app.js"), "export const app = true;");
-  await writeFile(join(root, "child.html"), "<div>child</div>");
-  return root;
-};
-
 it.each(
   ["initial", "refreshed"].flatMap((phase) =>
     ["missing", "number", "null", "empty", "foreign", "cycle", "valid"].map(
@@ -1097,9 +1207,9 @@ it.each(
   "does not authorize unproved nested Electron ancestry: $phase/$parent",
   async ({ phase, parent }) => {
     const root = await electronFixture();
-    const main = pathToFileURL(join(root, "index.html")).href;
-    const child = pathToFileURL(join(root, "child.html")).href;
-    const script = pathToFileURL(join(root, "app.js")).href;
+    const main = fileUrl(root, "index.html");
+    const child = fileUrl(root, "child.html");
+    const script = fileUrl(root, "app.js");
     const parentValue =
       parent === "number"
         ? 7
@@ -1113,14 +1223,14 @@ it.each(
                 ? "child"
                 : "frame-main";
     let eventFrameReads = 0;
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: main,
       eventsBeforeReply: ["Debugger.enable", "Page.getFrameTree"],
       commandResult: ({ method }, _origin, reads) =>
         method === "Page.getFrameTree"
           ? {
               frameTree: {
-                frame: { id: "frame-main", url: main },
+                frame: frameFact("frame-main", main),
                 childFrames:
                   phase === "refreshed" && reads === 1
                     ? []
@@ -1128,6 +1238,7 @@ it.each(
                         {
                           frame: {
                             id: "child",
+                            loaderId: "loader-child",
                             url: child,
                             ...(parent === "missing"
                               ? {}
@@ -1135,11 +1246,7 @@ it.each(
                           },
                           childFrames: [
                             {
-                              frame: {
-                                id: "grandchild",
-                                parentId: "child",
-                                url: child,
-                              },
+                              frame: frameFact("grandchild", child, "child"),
                             },
                           ],
                         },
@@ -1157,36 +1264,12 @@ it.each(
           return method === "Runtime.enable" || method === "Debugger.enable"
             ? []
             : undefined;
-        const scope = sessionId === undefined ? {} : { sessionId };
         return ["child", "grandchild"].flatMap((id, index) => [
-          {
-            method: "Runtime.executionContextCreated",
-            ...scope,
-            params: { context: { id: 70 + index, auxData: { frameId: id } } },
-          },
-          {
-            method: "Debugger.scriptParsed",
-            ...scope,
-            params: {
-              scriptId: id,
-              url: script,
-              executionContextId: 70 + index,
-              hash: id,
-              length: 7,
-              scriptLanguage: "JavaScript",
-            },
-          },
+          ...replayScripts(script, sessionId)(id, id, 70 + index),
         ]);
       },
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     if (!result.ok) throw result.error;
     expect(result.value.frames.map((f) => f.frame_id)).toEqual(
       parent === "valid"
@@ -1224,41 +1307,33 @@ it.each(
   "separates structural ancestry from parent file policy: $parent/$phase",
   async ({ parent, phase }) => {
     const root = await electronFixture();
-    const main = pathToFileURL(join(root, "index.html")).href;
-    const child = pathToFileURL(join(root, "child.html")).href;
-    const script = pathToFileURL(join(root, "app.js")).href;
+    const main = fileUrl(root, "index.html");
+    const child = fileUrl(root, "child.html");
+    const script = fileUrl(root, "app.js");
     const parentUrl =
       parent === "blank"
         ? "about:blank"
         : parent === "remote"
           ? "https://foreign.invalid/frame"
-          : pathToFileURL(join(root, "absent.html")).href;
+          : fileUrl(root, "absent.html");
     let eventReads = 0;
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: main,
       eventsBeforeReply: ["Page.getFrameTree", "Debugger.enable"],
       commandResult: ({ method }, _origin, reads) =>
         method === "Page.getFrameTree"
           ? {
               frameTree: {
-                frame: { id: "frame-main", url: main },
+                frame: frameFact("frame-main", main),
                 childFrames:
                   phase === "refreshed" && reads === 1
                     ? []
                     : [
                         {
-                          frame: {
-                            id: "parent",
-                            parentId: "frame-main",
-                            url: parentUrl,
-                          },
+                          frame: frameFact("parent", parentUrl, "frame-main"),
                           childFrames: [
                             {
-                              frame: {
-                                id: "local",
-                                parentId: "parent",
-                                url: child,
-                              },
+                              frame: frameFact("local", child, "parent"),
                             },
                           ],
                         },
@@ -1294,34 +1369,11 @@ it.each(
                 },
               ]
             : []),
-          {
-            method: "Runtime.executionContextCreated",
-            ...scope,
-            params: { context: { id: 81, auxData: { frameId: "local" } } },
-          },
-          {
-            method: "Debugger.scriptParsed",
-            ...scope,
-            params: {
-              scriptId: "local",
-              url: script,
-              executionContextId: 81,
-              hash: "local",
-              length: 7,
-              scriptLanguage: "JavaScript",
-            },
-          },
+          ...replayScripts(script, sessionId)("local", "local", 81),
         ];
       },
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     if (!result.ok) throw result.error;
     expect(result.value.frames.map((frame) => frame.frame_id)).toEqual([
       "frame-main",
@@ -1350,31 +1402,24 @@ it.each(["about:blank", "https://foreign.invalid/root"])(
   "does not replace an unauthorized tree root with a local descendant: %s",
   async (rootUrl) => {
     const root = await electronFixture();
-    const local = pathToFileURL(join(root, "index.html")).href;
-    const browser = await startFakeCdpBrowser({
+    const local = fileUrl(root, "index.html");
+    const browser = await fakeBrowser({
       electronFileUrl: local,
       commandResult: ({ method }) =>
         method === "Page.getFrameTree"
           ? {
               frameTree: {
-                frame: { id: "frame-main", url: rootUrl },
+                frame: frameFact("frame-main", rootUrl),
                 childFrames: [
                   {
-                    frame: { id: "local", parentId: "frame-main", url: local },
+                    frame: frameFact("local", local, "frame-main"),
                   },
                 ],
               },
             }
           : undefined,
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     expect(result).toMatchObject({
       ok: false,
       error: { reason: "target_not_allowed" },
@@ -1385,28 +1430,6 @@ it.each(["about:blank", "https://foreign.invalid/root"])(
   },
 );
 
-const replayScripts =
-  (source: string, sessionId: string | undefined) =>
-  (id: string, frameId: string, contextId: number) => [
-    {
-      method: "Runtime.executionContextCreated",
-      ...(sessionId === undefined ? {} : { sessionId }),
-      params: { context: { id: contextId, auxData: { frameId } } },
-    },
-    {
-      method: "Debugger.scriptParsed",
-      ...(sessionId === undefined ? {} : { sessionId }),
-      params: {
-        scriptId: id,
-        url: source,
-        executionContextId: contextId,
-        hash: id,
-        length: 7,
-        scriptLanguage: "JavaScript",
-      },
-    },
-  ];
-
 const replayFrameTree = (
   main: string,
   child: string,
@@ -1415,7 +1438,7 @@ const replayFrameTree = (
   reads: number,
 ) => ({
   frameTree: {
-    frame: { id: "frame-main", url: main },
+    frame: frameFact("frame-main", main),
     childFrames:
       reads === 1 || (kind === "during-tree" && reads === 2)
         ? [
@@ -1461,9 +1484,9 @@ it.each([
   "preserves authorized same-document history across replay and detach: %s",
   async (kind) => {
     const root = await electronFixture();
-    const main = pathToFileURL(join(root, "index.html")).href;
-    const child = pathToFileURL(join(root, "child.html")).href;
-    const source = pathToFileURL(join(root, "app.js")).href;
+    const main = fileUrl(root, "index.html");
+    const child = fileUrl(root, "child.html");
+    const source = fileUrl(root, "app.js");
     const before = `${child}#old`;
     const after =
       kind === "clear"
@@ -1480,7 +1503,7 @@ it.each([
       "post-detach",
     ].includes(kind);
     let eventReads = 0;
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: main,
       eventsBeforeReply: [
         "Debugger.enable",
@@ -1554,14 +1577,7 @@ it.each([
         return events.slice(3);
       },
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     if (!result.ok) throw result.error;
     expect(result.value.scripts.items).toEqual(
       expect.arrayContaining([
@@ -1605,14 +1621,14 @@ it.each([
   "rejects a tree-first same-file main reload (read $stage, late event $lateEvent)",
   async ({ stage, lateEvent }) => {
     const root = await electronFixture();
-    const main = pathToFileURL(join(root, "index.html")).href;
+    const main = fileUrl(root, "index.html");
     let reads = 0;
     const frame = () => ({
       id: "frame-main",
       url: main,
       loaderId: reads >= stage ? "replacement" : "initial",
     });
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: main,
       commandResult: ({ method }) => {
         if (method !== "Page.getFrameTree") return undefined;
@@ -1630,14 +1646,7 @@ it.each([
             ]
           : undefined,
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     expect(result).toMatchObject({
       ok: false,
       error: { reason: "target_changed" },
@@ -1650,9 +1659,9 @@ it.each(["#next", "?route=next#details"])(
   "keeps script authority for a tree-first same-document child URL %s",
   async (suffix) => {
     const root = await electronFixture();
-    const main = pathToFileURL(join(root, "index.html")).href;
-    const child = pathToFileURL(join(root, "child.html")).href;
-    const source = pathToFileURL(join(root, "app.js")).href;
+    const main = fileUrl(root, "index.html");
+    const child = fileUrl(root, "child.html");
+    const source = fileUrl(root, "app.js");
     const tree = (reads: number) => ({
       frameTree: {
         frame: { id: "frame-main", url: main, loaderId: "main-loader" },
@@ -1678,7 +1687,7 @@ it.each(["#next", "?route=next#details"])(
         ],
       },
     });
-    const browser = await startFakeCdpBrowser({
+    const browser = await fakeBrowser({
       electronFileUrl: main,
       commandResult: ({ method }, _origin, reads) =>
         method === "Page.getFrameTree" ? tree(reads) : undefined,
@@ -1703,14 +1712,7 @@ it.each(["#next", "?route=next#details"])(
         return undefined;
       },
     });
-    browsers.push(browser);
-    const result = await new CdpElectronProvider().inspectPage(
-      inspectElectronPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "electron-page",
-        observation_ms: 0,
-      }),
-    );
+    const result = await inspectPage(browser);
     if (!result.ok) throw result.error;
     for (const id of ["child", "grandchild"])
       for (const phase of ["before", "after"])

@@ -15,7 +15,6 @@ const artifactSectionSchema = browserStepArtifactsSchema.keyof();
 export type ArtifactSection = z.infer<typeof artifactSectionSchema>;
 
 const countSchema = z.number().int().nonnegative();
-/** Section names by recorded state; not_requested sections are omitted. */
 export const stepSectionsSchema = z.strictObject({
   captured: z.array(artifactSectionSchema),
   missing: z.array(artifactSectionSchema),
@@ -40,18 +39,17 @@ export const summaryStepSchema = z.strictObject({
     sequence_end: countSchema,
   }),
   sections: stepSectionsSchema,
+  // lifecycle-state: how far the step capture got (browserScenarioCompletenessSchema status); sections names missing and truncated sections.
   completeness: z.enum(["complete", "incomplete", "truncated"]),
 });
 
 export const focusAccessibilitySchema = z.strictObject({
   focus_step_index: countSchema,
   focus: z.enum(["first-unsuccessful-step", "last-step"]),
-  /** The step whose tree is returned: the focus step, or the nearest earlier step that captured one. */
   step_index: countSchema.nullable(),
   accessibility: browserStepArtifactsSchema.shape.accessibility,
 });
 
-/** Compact capture overview; complete records stay in the retained parent. */
 export const browserScenarioSummarySchema = z.strictObject({
   browser: retainedBrowserScenarioCaptureSchema.shape.browser,
   scenario: retainedBrowserScenarioCaptureSchema.shape.scenario,
@@ -106,7 +104,6 @@ const transactionSelection = {
     ),
 };
 
-/** Collection-specific fields are validated rather than silently ignored. */
 export const browserScenarioViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -166,7 +163,6 @@ export type BrowserScenarioViewRequest = z.output<
   typeof browserScenarioViewRequestSchema
 >;
 
-/** One exact step whose unselected captured sections are named rather than returned. */
 export const stepRowSchema = z.strictObject({
   step_index: countSchema,
   step_id: z.string().min(1),
@@ -234,7 +230,6 @@ export const browserScenarioViewItemsSchema = z.discriminatedUnion(
   ],
 );
 
-/** Capture-wide facts every page repeats so exhaustion is not read as completeness. */
 export const browserScenarioViewContextSchema = z.strictObject({
   source_completeness: browserScenarioCompletenessSchema,
   source_events: z.strictObject({

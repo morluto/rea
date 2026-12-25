@@ -8,13 +8,16 @@ import type {
   ElectronStaticValue,
   ElectronUtilityProcessFinding,
   ElectronWebPreference,
+  ElectronWindowConstructor,
 } from "./electronStaticAnalysisTypes.js";
 import { contextBridgeExposureArguments } from "./javascriptContextBridgeExposure.js";
 import {
   boundedExpression,
   collectContextBridgeMembers,
+  electronCandidateAuthority,
   electronCalleePath,
   electronStaticValue,
+  readExactElectronLiteral,
 } from "./electronStaticAnalysisValues.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addLocatedFinding } from "./javascriptStaticAnalysisFindings.js";
@@ -37,18 +40,40 @@ import {
   hasElectronOptionObjectCandidate,
   resolveElectronOptionObject,
 } from "./electronStaticOptionObjects.js";
+import {
+  ELECTRON_WINDOW_CONSTRUCTOR_SURFACES,
+  electronWindowConstructor,
+  type ElectronWindowConstructorSurface,
+} from "./electronWindowConstructorSurfaces.js";
 
-/** Inspect BrowserWindow, contextBridge, and utility-process syntax. */
+const constructorSurfaces = (
+  constructor: ElectronWindowConstructor,
+): ElectronWindowConstructorSurface =>
+  ELECTRON_WINDOW_CONSTRUCTOR_SURFACES[constructor];
+
+const electronWindowConstructorOf = (
+  callee: t.Node,
+  context: JavaScriptFindingContext,
+): ElectronWindowConstructor | undefined => {
+  const path = electronCalleePath(callee, context);
+  const name = path?.length === 1 ? path[0] : undefined;
+  return name === undefined ? undefined : electronWindowConstructor(name);
+};
+
 export const inspectElectronBrowserNode = (
   node: t.Node,
   context: JavaScriptFindingContext,
 ): void => {
   if (t.isNewExpression(node)) {
-    const path = electronCalleePath(node.callee, context);
-    if (path?.length === 1 && path[0] === "BrowserWindow") {
-      if (needsConstantOptions(node))
-        context.accumulator.pendingBrowserWindows.push(node);
-      else inspectBrowserWindow(node, context);
+    const constructor = electronWindowConstructorOf(node.callee, context);
+    if (constructor !== undefined) {
+      const preferences = constructorSurfaces(constructor).preferences;
+      if (preferences && needsConstantOptions(node))
+        context.accumulator.pendingBrowserWindows.push({
+          node,
+          constructor,
+        });
+      else inspectBrowserWindow(node, context, constructor);
     }
   }
   if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node)) return;
@@ -67,7 +92,6 @@ const needsConstantOptions = (node: t.NewExpression): boolean => {
   );
 };
 
-/** Batch deferred options after the shared mutation index can yield safely. */
 export function* finishElectronBrowserWindowsSteps(
   context: JavaScriptFindingContext,
   index: JavaScriptBindingIndex,
@@ -75,7 +99,7 @@ export function* finishElectronBrowserWindowsSteps(
   const pending = context.accumulator.pendingBrowserWindows;
   if (pending.length === 0) return;
   if (
-    pending.some((node) => {
+    pending.some(({ node }) => {
       const argument = argumentNode(node.arguments[0]);
       const options = argument && unwrapJavaScriptExpression(argument).node;
       if (t.isIdentifier(options))
@@ -88,12 +112,10 @@ export function* finishElectronBrowserWindowsSteps(
     })
   )
     yield* index.indexMemberMutationFactsSteps();
-  for (const node of pending) {
-    inspectBrowserWindow(node, context, index);
+  for (const { node, constructor } of pending) {
+    inspectBrowserWindow(node, context, constructor, index);
     yield;
   }
-  // Inline findings arrive during traversal; deferred findings join that same
-  // source-ordered collection before module attribution and public projection.
   context.accumulator.browserWindows.sort(
     (left, right) => left.offset - right.offset,
   );
@@ -103,17 +125,22 @@ export function* finishElectronBrowserWindowsSteps(
 const inspectBrowserWindow = (
   node: t.NewExpression,
   context: JavaScriptFindingContext,
+  constructorName: ElectronWindowConstructor,
   index?: JavaScriptBindingIndex,
 ): void => {
+  const readsPreferences = constructorSurfaces(constructorName).preferences;
   const argument = argumentNode(node.arguments[0]);
   const options =
     argument === undefined
       ? undefined
       : unwrapJavaScriptExpression(argument).node;
-  const resolvedOptions =
-    (index &&
-      resolveElectronOptionObject(options, node, index, ["webPreferences"])) ??
-    options;
+  const resolvedOptions = readsPreferences
+    ? ((index &&
+        resolveElectronOptionObject(options, node, index, [
+          "webPreferences",
+        ])) ??
+      options)
+    : options;
   const lookup = staticObjectProperty(resolvedOptions, "webPreferences");
   const declaredPreferences =
     lookup.status === "explicit"
@@ -133,12 +160,16 @@ const inspectBrowserWindow = (
   ];
   const collected = collectWindowOptions(
     context.source,
-    lookup.status,
-    resolvedPreferences,
+    readsPreferences ? lookup.status : "missing",
+    readsPreferences ? resolvedPreferences : undefined,
     context.pathIntrinsics,
   );
   context.accumulator.unknownFindings += collected.unknown;
   const finding: ElectronBrowserWindowFinding = {
+    ...electronCandidateAuthority(node.callee, context),
+    ...(constructorName === "BrowserWindow"
+      ? {}
+      : { window_constructor: constructorName }),
     options_status:
       resolvedOptions === undefined
         ? "missing"
@@ -155,6 +186,7 @@ const inspectBrowserWindow = (
     location: range(node),
   };
   if (
+    finding.loader_authority !== "candidate" &&
     finding.preload_path !== null &&
     finding.preload_resolution_context !== null
   )
@@ -166,14 +198,14 @@ const inspectBrowserWindow = (
         role: "preload",
         path: finding.preload_path,
         resolution_context: finding.preload_resolution_context,
-        mechanism: "BrowserWindow:webPreferences.preload",
+        mechanism: `${constructorName}:webPreferences.preload`,
         module_key: null,
         location: range(node),
       },
     });
   addLocatedFinding(context, {
     collection: context.accumulator.browserWindows,
-    key: "electron-window\0BrowserWindow",
+    key: `electron-window\0${constructorName}`,
     node,
     value: finding,
   });
@@ -259,7 +291,7 @@ const collectWebPreferences = (
         : undefined;
     const value: ElectronStaticValue =
       path === undefined
-        ? electronStaticValue(source, property.value)
+        ? electronStaticValue(source, property.value, readExactElectronLiteral)
         : { status: "literal", value: path, expression: null };
     if (value.status === "dynamic") unknown += 1;
     preferences.push({ name, value });
@@ -305,6 +337,7 @@ const inspectContextBridge = (
         ? { api_key: key.value, api_key_expression: null }
         : { api_key: null, api_key_expression: null };
   const finding: ElectronContextBridgeFinding = {
+    ...electronCandidateAuthority(node.callee, context),
     ...apiKey,
     world: exposure.world,
     world_id: worldId,
@@ -334,14 +367,12 @@ const inspectUtilityProcess = (
     moduleNode === undefined
       ? undefined
       : staticPath(moduleNode, context.pathIntrinsics);
-  // Electron treats a non-array object in the argv slot as the options.
   const shapes = context.expressionShapes;
   const options = optionsAfterOptionalArgv(node.arguments, shapes);
   const serviceNameProperty =
     options === undefined || shapes.isNullish(options)
       ? { status: "missing" as const }
       : staticObjectProperty(options, "serviceName", shapes.isNullish);
-  // A nullish serviceName selects Electron's default display name.
   const declaredName =
     serviceNameProperty.status === "explicit" &&
     !shapes.isNullish(serviceNameProperty.value)
@@ -373,6 +404,7 @@ const inspectUtilityProcess = (
           module_expression: null,
         };
   const finding: ElectronUtilityProcessFinding = {
+    ...electronCandidateAuthority(node.callee, context),
     ...moduleReference,
     service_name: serviceName ?? null,
     module_key: null,

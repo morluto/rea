@@ -1,28 +1,27 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVerifierCommands } from "../../lib/verify-commands.mjs";
-import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../lib/verifier-fixture.mjs";
 
-// Optional verification tool only; the UF2 reader starts no tool.
 const python = process.env.REA_ESPTOOL_PYTHON ?? "python3";
 const entrypoint = fileURLToPath(new URL("../../rea.mjs", import.meta.url));
 const options = { maxBuffer: 16 * 1024 * 1024, timeout: 120_000 };
-/** Every tool runs as an owned process tree that close() stops. */
 const commands = await createVerifierCommands();
 
-let workspace;
+const fixture = await VerifierFixture.open({ prefix: "rea-uf2-esptool-" });
+fixture.releaseAfter(() => commands.close());
+const workspace = fixture.path;
 const path = (name) => join(workspace, name);
 
-/** Deterministic input bytes; lengths include one that is not word-aligned. */
 const input = (length, seed) =>
   Buffer.from(Array.from({ length }, (_, index) => (index * 13 + seed) & 0xff));
 
-// `otadata` matches the table's block count, so esptool's per-input numbering
-// from 0 puts both inputs in one numbering group.
 const FILES = {
   bootloader: input(1000, 1),
   table: input(3072, 2),
@@ -66,7 +65,6 @@ const tool = async (args) => {
   return `${stdout}${stderr}`;
 };
 
-/** esptool's own family ID for a chip: the oracle REA's table must match. */
 const familyOf = async (chip) => {
   const { stdout } = await commands.exec(
     python,
@@ -108,7 +106,6 @@ const inventoryOf = async (file) =>
 const rootOf = (inventory) =>
   inventory.occurrences.find((row) => row.logical_path === ".").format_metadata;
 
-/** Write the inputs, merge each case with esptool, and concatenate the cases. */
 const produce = async (v5) => {
   for (const [name, bytes] of Object.entries(FILES))
     await writeFile(path(`${name}.bin`), bytes);
@@ -129,7 +126,6 @@ const produce = async (v5) => {
     ]);
     entry.familyId = await familyOf(entry.chip);
   }
-  // The UF2 specification makes a multi-family file by concatenation.
   await writeFile(
     path("concatenated.uf2"),
     Buffer.concat(
@@ -138,7 +134,6 @@ const produce = async (v5) => {
   );
 };
 
-/** Root facts a complete file from these cases must report. */
 const expectedRoot = (included) => {
   const blocks = included.flatMap((entry) =>
     entry.layout.map(([, name]) => ({
@@ -148,8 +143,6 @@ const expectedRoot = (included) => {
     })),
   );
   const total = blocks.reduce((sum, { count }) => sum + count, 0);
-  // Inputs of one chip with equal block counts form one numbering group,
-  // and every input after the first in a group repeats its numbers.
   const groups = new Map();
   for (const { group, count } of blocks)
     groups.set(group, [...(groups.get(group) ?? []), count]);
@@ -172,7 +165,6 @@ const expectedRoot = (included) => {
   };
 };
 
-/** Every input must come back at its address under esptool's familyID. */
 const check = async (file, included) => {
   const inventory = await inventoryOf(file);
   assert.equal(inventory.manifest.root_format, "uf2", file);
@@ -263,11 +255,10 @@ const checkLostBlock = async () => {
   };
 };
 
-await withVerifierCleanup(async () => {
+const verify = async () => {
   const versionText = await tool(["version"]);
   const version = /\bv?(\d+)\.(\d+)\.(\d+)\b/u.exec(versionText);
   assert.ok(version, `Unrecognized esptool version: ${versionText}`);
-  workspace = await mkdtemp(join(tmpdir(), "rea-uf2-esptool-"));
   await produce(Number(version[1]) >= 5);
   const report = { esptool: version[0], cases: [] };
   for (const entry of CASES)
@@ -275,10 +266,6 @@ await withVerifierCleanup(async () => {
   report.cases.push(await check("concatenated.uf2", CASES));
   report.cases.push(await checkLostBlock());
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-}, [
-  () => commands.close(),
-  () =>
-    workspace === undefined
-      ? undefined
-      : rm(workspace, { recursive: true, force: true }),
-]);
+};
+
+await withVerifierFixture(fixture, verify);

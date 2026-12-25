@@ -1,11 +1,13 @@
+import { callOk, structured } from "../../support/mcp/toolResult.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -13,10 +15,13 @@ import type {
   AnalysisClient,
   AnalysisProvider,
   CapabilityDescriptor,
-} from "../../../src/application/AnalysisProvider.js";
+} from "../../../src/ports/AnalysisProvider.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -25,6 +30,7 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import {
   createResidualUnknown,
+  residualUnknownSchema,
   updateResidualUnknown,
 } from "../../../src/domain/residualUnknown.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
@@ -52,15 +58,7 @@ const providerWithCapabilities = (
       reason: null,
       pagination: "none",
       exhaustive: true,
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limits: {
         maxResults: null,
         maxPayloadBytes: null,
@@ -74,6 +72,7 @@ const providerWithCapabilities = (
     capabilities: () => capabilities,
     createClient: () => ({
       execute: (operation) => {
+        if (operation === "health") return Promise.resolve(ok(null));
         return Promise.resolve(
           err(
             new AnalysisCapabilityUnavailableError(
@@ -89,21 +88,64 @@ const providerWithCapabilities = (
   };
 };
 
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
-};
+it("accepts a minimal unknown through the advertised MCP contract and retains complete defaults", async () => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Recording an unknown must not open a provider");
+  });
+  const client = await connectFixtureClient(
+    createServer({ kind: "session", session }),
+    { name: "unknown-defaults", version: "1" },
+    resources,
+  );
+  const definition = (await client.listTools()).tools.find(
+    (tool) => tool.name === "record_unknown",
+  );
+  if (definition === undefined)
+    throw new Error("Missing record_unknown contract");
+  expect(definition.inputSchema.required).toEqual(
+    expect.arrayContaining(["question", "severity", "domain"]),
+  );
+  for (const field of [
+    "required_authority",
+    "required_confidence",
+    "required_environment",
+    "recommended_probes",
+    "relationships",
+  ])
+    expect(definition.inputSchema.required).not.toContain(field);
+
+  const input = {
+    question: "Can this operation complete offline?",
+    severity: "medium",
+    domain: "protocol",
+  };
+  const response = await client.callTool({
+    name: "record_unknown",
+    arguments: input,
+  });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const record = residualUnknownSchema.parse(structured(response).result);
+  expect(record).toMatchObject({
+    ...input,
+    required_authority: null,
+    required_confidence: "inferred",
+    required_environment: null,
+    recommended_probes: [],
+    relationships: [],
+    supporting_evidence_ids: [],
+    contradicting_evidence_ids: [],
+  });
+  expect(session.listUnknowns({ domain: "protocol" })).toEqual([record]);
+  const incomplete: Record<string, unknown> = { ...record };
+  delete incomplete.required_confidence;
+  expect(residualUnknownSchema.safeParse(incomplete).success).toBe(false);
+});
 
 it("rejects divergent imported histories without suggesting an unchanged retry", async () => {
   const root = await createTestTempDirectory("rea-unknown-divergent-");
   const provider = { id: "fixture", name: "Fixture", version: "1" };
   const records = ["create", "left", "right"].map((operation) =>
-    createEvidence(undefined, provider, {
+    createEvidence(unknownTarget("not-observed"), provider, {
       operation,
       parameters: {},
       result: {},
@@ -153,12 +195,11 @@ it("rejects divergent imported histories without suggesting an unchanged retry",
     throw new Error("no target");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "conflicting-history", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "conflicting-history", version: "1" },
+    resources,
+  );
   const emptyExport = await client.callTool({
     name: "export_evidence_bundle",
     arguments: { path: join(root, "empty-export.json") },
@@ -193,7 +234,6 @@ it("rejects divergent imported histories without suggesting an unchanged retry",
     expect(parseMcpToolError(conflict).error).toMatchObject({
       code: "evidence_integrity_mismatch",
       retryable: false,
-      remediation: { action: expect.stringContaining("cannot reconcile") },
       details: { diagnostics: { unknown_id: initial.unknown_id, revision: 2 } },
     });
     const after = await client.callTool({
@@ -209,16 +249,12 @@ it("does not record capability unavailability without supporting Evidence", asyn
     providerWithCapabilities(["procedure_pseudo_code"]),
   );
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "unavailable-unknown", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  await client.callTool({
-    name: "open_binary",
-    arguments: { path: process.execPath },
-  });
+  const client = await connectFixtureClient(
+    server,
+    { name: "unavailable-unknown", version: "1" },
+    resources,
+  );
+  await callOk(client, "open_binary", { path: process.execPath });
 
   const unavailable = await client.callTool({
     name: "procedure_pseudo_code",
@@ -229,7 +265,13 @@ it("does not record capability unavailability without supporting Evidence", asyn
   expect(unavailable.isError).toBe(true);
   expect(structured(unavailable)).toMatchObject({
     error: {
-      category: "unavailable",
+      code: "capability_unavailable",
+      category: "unsupported_provider",
+      details: {
+        provider_id: "fixture",
+        operation: "procedure_pseudo_code",
+        reason: "Decompiler is not installed.",
+      },
     },
   });
   expect(
@@ -264,7 +306,7 @@ it("records capture disagreement as a contradicted unknown", async () => {
     ],
   });
   const captureEvidence = (capture: typeof left) =>
-    createEvidence(undefined, PROCESS_PROVIDER, {
+    createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
       predicateType: "rea.process-capture",
       operation: "capture_process_scenario",
       parameters: {},
@@ -277,12 +319,11 @@ it("records capture disagreement as a contradicted unknown", async () => {
   expect(session.recordEvidence(leftEvidence).ok).toBe(true);
   expect(session.recordEvidence(rightEvidence).ok).toBe(true);
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "comparison-unknown", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "comparison-unknown", version: "1" },
+    resources,
+  );
 
   const mismatched = await client.callTool({
     name: "compare_process_captures",
@@ -367,15 +408,14 @@ it("records capture disagreement as a contradicted unknown", async () => {
   ).toEqual(beforeRepeat);
 });
 
-it("pages filtered unknown heads through the public MCP contract", async () => {
+it("pages filtered Unknowns without narrowing MCP completion", async () => {
   const session = createTestBinarySession(providerWithCapabilities([]));
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "unknown-pagination", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "unknown-pagination", version: "1" },
+    resources,
+  );
 
   const created = [
     ["matching c", "high", "pagination"],
@@ -508,6 +548,27 @@ it("pages filtered unknown heads through the public MCP contract", async () => {
     ).success,
   ).toBe(true);
 
+  const list = vi.spyOn(session, "listUnknowns");
+  const complete = async (value: string) =>
+    (
+      await client.complete({
+        ref: { type: "ref/prompt", name: "audit_residual_unknowns" },
+        argument: { name: "unknown_id", value },
+      })
+    ).completion;
+  expect(await complete("ＵＮＫ_")).toEqual({
+    values: defaultPage.items.map(({ unknown_id }) => unknown_id),
+    total: 5,
+    hasMore: false,
+  });
+  expect(await complete(detachedHead.unknown_id.toUpperCase())).toEqual({
+    values: [detachedHead.unknown_id],
+    total: 1,
+    hasMore: false,
+  });
+  expect((await complete("unk_z")).values).toEqual([]);
+  expect(list).not.toHaveBeenCalled();
+
   for (const arguments_ of [
     { limit: 0 },
     { offset: -1 },
@@ -524,12 +585,11 @@ it("pages filtered unknown heads through the public MCP contract", async () => {
 it("reports contradictory unknown input as a correctable request", async () => {
   const session = createTestBinarySession(providerWithCapabilities([]));
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "unknown-input", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "unknown-input", version: "1" },
+    resources,
+  );
   const fields = {
     severity: "medium",
     required_authority: "analyst-inference",
@@ -568,9 +628,19 @@ it("reports contradictory unknown input as a correctable request", async () => {
     code: "invalid_request",
     category: "invalid_input",
     retryable: false,
-    details: { reason: "already-exists" },
+    message: expect.stringContaining(created.unknown_id),
     remediation: {
-      action: expect.stringContaining("do not repeat record_unknown"),
+      action: expect.stringMatching(
+        new RegExp(
+          `Reuse unknown_id ${created.unknown_id}.*expected_revision ${String(created.revision)}`,
+          "iu",
+        ),
+      ),
+    },
+    details: {
+      reason: "already-exists",
+      existing_unknown_id: created.unknown_id,
+      current_revision: created.revision,
     },
   });
   const evidenceId = created.mutation_evidence_ids[0];
@@ -641,11 +711,11 @@ it("returns exact committed unknown receipts when creation and update replies ov
     { kind: "session", session },
     { delivery: createToolResultDelivery(8 * 1024) },
   );
-  const client = new Client({ name: "unknown-overflow-receipt", version: "1" });
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(st);
-  await client.connect(ct);
+  const client = await connectFixtureClient(
+    server,
+    { name: "unknown-overflow-receipt", version: "1" },
+    resources,
+  );
   const fields = {
     severity: "medium",
     supporting_evidence_ids: [],
@@ -666,6 +736,11 @@ it("returns exact committed unknown receipts when creation and update replies ov
     expect(parseMcpToolError(response)).toMatchObject({
       error: {
         code: "resource_constraint",
+        remediation: {
+          action: expect.stringContaining(
+            "Do not repeat the completed call; its change was committed.",
+          ),
+        },
         details: {
           reported_limits: {
             committed_unknown: {
@@ -677,19 +752,11 @@ it("returns exact committed unknown receipts when creation and update replies ov
               kind: "retained-evidence",
               evidence_id: unknown.mutation_evidence_ids[0],
             },
+            next_operation: "export_evidence_bundle",
           },
-        },
-        remediation: {
-          action: expect.stringContaining(
-            "Do not repeat the completed mutation",
-          ),
         },
       },
     });
-    const recovery = parseMcpToolError(response).error.remediation.action;
-    expect(recovery).toContain("export_evidence_bundle");
-    expect(recovery).not.toContain("or page list_unknowns");
-    expect(recovery).toContain("may be too large");
     for (const id of unknown.mutation_evidence_ids)
       expect(session.evidenceById(id)).toBeDefined();
   };
@@ -699,9 +766,9 @@ it("returns exact committed unknown receipts when creation and update replies ov
     arguments: { offset: 0, limit: 1 },
   });
   expect(singlePage.isError).toBe(true);
-  expect(parseMcpToolError(singlePage).error.remediation.action).toContain(
-    "export_evidence_bundle",
-  );
+  expect(parseMcpToolError(singlePage).error).toMatchObject({
+    details: { reported_limits: { next_operation: "export_evidence_bundle" } },
+  });
   const directory = await createTestTempDirectory("rea-unknown-overflow-");
   const path = join(directory, "bundle.json");
   const exported = await client.callTool({
@@ -731,12 +798,11 @@ it("returns exact committed unknown receipts when creation and update replies ov
 it("preserves graph constraint facts and rejects atomically until input is corrected", async () => {
   const session = createTestBinarySession(providerWithCapabilities([]));
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "unknown-constraint", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "unknown-constraint", version: "1" },
+    resources,
+  );
   const fields = {
     severity: "medium",
     required_authority: "controlled-replay",
@@ -781,9 +847,6 @@ it("preserves graph constraint facts and rejects atomically until input is corre
       category: "invalid_input",
       retryable: false,
       details: { reason: "constraint", constraint },
-      remediation: {
-        action: expect.stringContaining("Do not repeat the unchanged call"),
-      },
     });
     expect(await good("get_evidence_bundle")).toEqual(empty);
   }
@@ -842,7 +905,9 @@ it("preserves graph constraint facts and rejects atomically until input is corre
   ).error;
   expect(conflict).toMatchObject({
     code: "revision_conflict",
-    retryable: true,
+    retryable: false,
+    details: { reason: "revision-conflict", current_revision: 2 },
+    remediation: { action: expect.stringContaining("expected_revision 2") },
   });
 });
 
@@ -852,11 +917,11 @@ it("recovers an oversized list with same-session paging or export", async () => 
     { kind: "session", session },
     { delivery: createToolResultDelivery(8 * 1024) },
   );
-  const client = new Client({ name: "unknown-list-recovery", version: "1" });
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(st);
-  await client.connect(ct);
+  const client = await connectFixtureClient(
+    server,
+    { name: "unknown-list-recovery", version: "1" },
+    resources,
+  );
   const fields = {
     severity: "medium",
     domain: "overflow-list",
@@ -879,11 +944,10 @@ it("recovers an oversized list with same-session paging or export", async () => 
       arguments: { domain: "overflow-list" },
     }),
   ).error;
-  expect(overflow.code).toBe("resource_constraint");
-  expect(overflow.remediation.action).toContain("same connection");
-  expect(overflow.remediation.action).toContain("smaller limit");
-  expect(overflow.remediation.action).toContain("export_evidence_bundle");
-  expect(overflow.remediation.action).not.toContain("CLI JSON");
+  expect(overflow).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { next_operation: "list_unknowns" } },
+  });
   const first = await client.callTool({
     name: "list_unknowns",
     arguments: { domain: "overflow-list", offset: 0, limit: 1 },

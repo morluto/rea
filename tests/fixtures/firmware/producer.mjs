@@ -101,53 +101,53 @@ if (args.includes("--version")) {
       is_multi_file: false,
     });
     const hash = (value) => ({ __typename__: "HashReport", sha256: value });
+    const rootGzipTask = (subtask) => ({
+      task: task(input, 0, ""),
+      reports: [
+        stat(input, bytes.length),
+        hash(sha256),
+        {
+          __typename__: "ChunkReport",
+          id: "gzip-id",
+          start_offset: 0,
+          end_offset: bytes.length,
+          size: bytes.length,
+          handler_name: "gzip",
+          is_encrypted: false,
+          extraction_reports: [],
+        },
+      ],
+      subtasks: [subtask],
+    });
     const childTask = task(child, depth, "gzip-id");
+    const nestedUnknownRecords = (childSize, digest) => [
+      {
+        task: childTask,
+        reports: [
+          stat(child, childSize),
+          hash(digest),
+          {
+            __typename__: "UnknownChunkReport",
+            id: "unknown-id",
+            start_offset: 0,
+            end_offset: content.length,
+            size: content.length,
+          },
+        ],
+        subtasks: [],
+      },
+      rootGzipTask(childTask),
+    ];
     if (mode === "nested-unknown") {
-      const nestedUnknownRecords = [
-        {
-          task: childTask,
-          reports: [
-            stat(child, content.length),
-            hash(childHash),
-            {
-              __typename__: "UnknownChunkReport",
-              id: "unknown-id",
-              start_offset: 0,
-              end_offset: content.length,
-              size: content.length,
-            },
-          ],
-          subtasks: [],
-        },
-        {
-          task: task(input, 0, ""),
-          reports: [
-            stat(input, bytes.length),
-            hash(sha256),
-            {
-              __typename__: "ChunkReport",
-              id: "gzip-id",
-              start_offset: 0,
-              end_offset: bytes.length,
-              size: bytes.length,
-              handler_name: "gzip",
-              is_encrypted: false,
-              extraction_reports: [],
-            },
-          ],
-          subtasks: [childTask],
-        },
-      ];
-      await writeFile(reportPath, JSON.stringify(nestedUnknownRecords));
+      await writeFile(
+        reportPath,
+        JSON.stringify(nestedUnknownRecords(content.length, childHash)),
+      );
     }
     if (mode === "nested-unknown-oversized") {
-      // The child exceeds the firmware input limit, so a fresh run cannot
-      // accept it even though the unknown chunk's range is small.
       const oversized = 128 * 1024 * 1024 + 1;
       await truncate(child, oversized);
       const oversizedDigest = createHash("sha256");
-      // Reuse one buffer under the real engine's address-space ceiling instead
-      // of depending on when Node collects the stream's retired chunk buffers.
       const source = await open(child, "r");
       try {
         const buffer = Buffer.alloc(64 * 1024);
@@ -165,46 +165,12 @@ if (args.includes("--version")) {
         await source.close();
       }
       const oversizedHash = oversizedDigest.digest("hex");
-      const nestedUnknownRecords = [
-        {
-          task: childTask,
-          reports: [
-            stat(child, oversized),
-            hash(oversizedHash),
-            {
-              __typename__: "UnknownChunkReport",
-              id: "unknown-id",
-              start_offset: 0,
-              end_offset: content.length,
-              size: content.length,
-            },
-          ],
-          subtasks: [],
-        },
-        {
-          task: task(input, 0, ""),
-          reports: [
-            stat(input, bytes.length),
-            hash(sha256),
-            {
-              __typename__: "ChunkReport",
-              id: "gzip-id",
-              start_offset: 0,
-              end_offset: bytes.length,
-              size: bytes.length,
-              handler_name: "gzip",
-              is_encrypted: false,
-              extraction_reports: [],
-            },
-          ],
-          subtasks: [childTask],
-        },
-      ];
-      await writeFile(reportPath, JSON.stringify(nestedUnknownRecords));
+      await writeFile(
+        reportPath,
+        JSON.stringify(nestedUnknownRecords(oversized, oversizedHash)),
+      );
     }
     if (mode === "depth-orphan") {
-      // A depth-limited directory with nothing published under it cannot
-      // re-root a fresh run.
       const mid = join(output, "rootfs", "config");
       await mkdir(mid, { recursive: true });
       const midTask = task(mid, depth, "gzip-id");
@@ -214,30 +180,11 @@ if (args.includes("--version")) {
           reports: [stat(mid, 0, true)],
           subtasks: [],
         },
-        {
-          task: task(input, 0, ""),
-          reports: [
-            stat(input, bytes.length),
-            hash(sha256),
-            {
-              __typename__: "ChunkReport",
-              id: "gzip-id",
-              start_offset: 0,
-              end_offset: bytes.length,
-              size: bytes.length,
-              handler_name: "gzip",
-              is_encrypted: false,
-              extraction_reports: [],
-            },
-          ],
-          subtasks: [midTask],
-        },
+        rootGzipTask(midTask),
       ];
       await writeFile(reportPath, JSON.stringify(orphanRecords));
     }
     if (mode === "depth-reentry") {
-      // A depth-limited directory with two published children that can each
-      // re-root a fresh run, proving neither target is lost during indexing.
       const mid = join(output, "rootfs", "config");
       const innerPath = join(mid, "inner.gz");
       const secondPath = join(mid, "second.gz");
@@ -276,24 +223,7 @@ if (args.includes("--version")) {
           ],
           subtasks: [innerTask, secondTask],
         },
-        {
-          task: task(input, 0, ""),
-          reports: [
-            stat(input, bytes.length),
-            hash(sha256),
-            {
-              __typename__: "ChunkReport",
-              id: "gzip-id",
-              start_offset: 0,
-              end_offset: bytes.length,
-              size: bytes.length,
-              handler_name: "gzip",
-              is_encrypted: false,
-              extraction_reports: [],
-            },
-          ],
-          subtasks: [midTask],
-        },
+        rootGzipTask(midTask),
       ];
       await writeFile(reportPath, JSON.stringify(depthReentryRecords));
       process.exitCode = 0;

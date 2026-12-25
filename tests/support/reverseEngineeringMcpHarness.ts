@@ -1,4 +1,15 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import pino from "pino";
+
+import type { EvidenceLookup } from "../../src/application/EvidenceInputResolver.js";
+import type { EvidenceWriter } from "../../src/application/investigation/InvestigationRecordPort.js";
+import type { WithAdmittedAnalysis } from "../../src/server/analysisAdmission.js";
+import type { EvidenceMcpServer } from "../../src/server/EvidenceMcpServer.js";
+import type { ExternalMutationAdmission } from "../../src/server/externalMutationAdmission.js";
+import {
+  registerServiceTools,
+  type ReverseEngineeringToolOptions,
+} from "../../src/server/serviceToolBindings.js";
+import { createToolResultDelivery } from "../../src/server/toolResult.js";
 
 type RegisteredHandler = (input: unknown, context: unknown) => Promise<unknown>;
 
@@ -9,17 +20,18 @@ export const invokeWithLiveSignal = (
   handler(input, { mcpReq: { signal: new AbortController().signal } });
 
 export const createReverseEngineeringMcpHarness = (): {
-  server: McpServer;
+  server: EvidenceMcpServer;
   handler: (name: string) => RegisteredHandler;
 } => {
   const registrations = new Map<string, RegisteredHandler>();
   const server = {
+    delivery: createToolResultDelivery(2 * 1024 * 1024),
     registerTool: (
       name: string,
       _options: unknown,
       handler: RegisteredHandler,
     ) => registrations.set(name, handler),
-  } as unknown as McpServer;
+  } as unknown as EvidenceMcpServer;
 
   return {
     server,
@@ -31,3 +43,24 @@ export const createReverseEngineeringMcpHarness = (): {
     },
   };
 };
+
+export const registerReverseEngineeringTools = (
+  server: EvidenceMcpServer,
+  service: ReverseEngineeringToolOptions["service"],
+  options: {
+    readonly recordEvidence?: EvidenceWriter["recordEvidence"];
+    readonly evidenceById?: EvidenceLookup;
+    readonly withAdmittedAnalysis?: WithAdmittedAnalysis;
+    readonly session?: ExternalMutationAdmission;
+  } = {},
+): void =>
+  registerServiceTools(
+    server,
+    { reverseEngineering: { service, session: options.session } },
+    {
+      logger: pino({ enabled: false }),
+      recordEvidence: options.recordEvidence,
+      evidenceById: options.evidenceById,
+      withAdmittedAnalysis: options.withAdmittedAnalysis,
+    },
+  );

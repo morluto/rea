@@ -1,8 +1,16 @@
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { PACKET_ARTIFACTS } from "./packet-entry.mjs";
-import { SIGNAL_ARTIFACTS } from "./signal-entry.mjs";
+
+const packetArtifacts = new Set([
+  "wireshark-pgsql-jdbc.pcap",
+  "wireshark-dns.cap",
+  "wireshark-dhcp.pcap",
+]);
+const signalArtifacts = new Set([
+  "sigrok-uart-max3232e.sr",
+  "sigrok-i2c-nunchuk.sr",
+]);
 
 const { values } = parseArgs({
   options: {
@@ -53,8 +61,6 @@ const settingDifferences = sameSettings.filter(
         typeof left.native_question === "string")) &&
       !/^[a-f0-9]{64}$/.test(left[key] ?? "")),
 );
-// Producer/view IDs identify different delivery observations; a named recovery
-// describes the delivery path. All selected analyst facts still must agree.
 const facts = (answer) =>
   Object.fromEntries(
     Object.entries(answer).filter(
@@ -75,14 +81,9 @@ for (const [side, answer] of [
       value: answer.evidence_ids,
     });
 }
-// Recording delivery observations preserve each actual receipt's identity, limitations
-// and view coverage. Summary/page scopes differ from complete source scope;
-// retain them separately rather than equating page exhaustion with capture
-// coverage. Repeated equivalent deliveries must also match every observation
-// field except the receipt and parent IDs, which identify their own invocations.
 if (
-  Object.hasOwn(PACKET_ARTIFACTS, left.artifact) ||
-  Object.hasOwn(SIGNAL_ARTIFACTS, left.artifact) ||
+  packetArtifacts.has(left.artifact) ||
+  signalArtifacts.has(left.artifact) ||
   ["wireshark-http.cap", "wireshark-http_redirects.pcapng"].includes(
     left.artifact,
   )
@@ -103,9 +104,9 @@ if (
     });
     if (
       left.delivery === right.delivery &&
-      (!Object.hasOwn(PACKET_ARTIFACTS, left.artifact) ||
+      (!packetArtifacts.has(left.artifact) ||
         left.packet_selection === right.packet_selection) &&
-      (!Object.hasOwn(SIGNAL_ARTIFACTS, left.artifact) ||
+      (!signalArtifacts.has(left.artifact) ||
         left.signal_selection === right.signal_selection)
     ) {
       answer.delivery_observations = answer.delivery_observations.map(
@@ -121,9 +122,6 @@ if (
     }
   }
 }
-// Binwalk assigns a new opaque region UUID in each invocation. Preserve both
-// original lookup values in this report; compare the observed region facts
-// separately. The product and original replies retain those IDs unchanged.
 if (left.artifact === "openwrt.bin") {
   for (const [side, answer] of [
     ["left", a],
@@ -139,9 +137,6 @@ if (left.artifact === "openwrt.bin") {
     }
   }
 }
-// JavaScript result budgets depend on observed parent heap availability.
-// Preserve their exact values on both sides, then compare the coverage facts
-// and fixed worker limits. Never exclude status, omitted counts or families.
 if (
   left.artifact === "obsidian.asar" &&
   left.javascript_question === "selected"

@@ -1,12 +1,11 @@
 import { ProcessAdmissionError } from "../ProcessAdmissionError.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { Budget } from "../../domain/budget.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
 import type { TerminalFrame } from "../../domain/process/processCapture.js";
 
-// A capture-local trie, bounded construction work and a reusable span index.
-// These are resource ceilings, not guesses about whether an input is private.
 const MAX_STATES = 65_536;
 const MAX_BUILD_WORK = 8_388_608;
 const MAX_PROJECTION_WORK = 67_108_864;
@@ -31,9 +30,6 @@ const capacity = (limit: string, requested: number, maximum: number) =>
     },
   );
 
-/** Yield terminal text positions while consuming VT controls in linear time.
- * Source positions remain UTF-16 offsets; byte accounting stays with the producer.
- */
 const visibleUnits = function* (parts: readonly string[]) {
   let state:
     | "text"
@@ -79,7 +75,7 @@ const visibleUnits = function* (parts: readonly string[]) {
             ? "csi"
             : code === 0x5d
               ? "osc"
-              : [0x50, 0x58, 0x5e, 0x5f].includes(code)
+              : code === 0x50 || code === 0x58 || code === 0x5e || code === 0x5f
                 ? "string"
                 : code >= 0x20 && code <= 0x2f
                   ? "intermediate"
@@ -102,7 +98,7 @@ const visibleUnits = function* (parts: readonly string[]) {
         state = "osc";
         continue;
       }
-      if ([0x90, 0x98, 0x9e, 0x9f].includes(code)) {
+      if (code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
         state = "string";
         continue;
       }
@@ -116,10 +112,9 @@ const visibleUnits = function* (parts: readonly string[]) {
   }
 };
 
-/** One run's exact, explicit literals; never shared across captures. */
 export class ProcessSensitiveOutput {
   #index = new Uint32Array(0);
-  #work = 0;
+  readonly #work = new Budget(MAX_PROJECTION_WORK);
   #failure: AnalysisError | undefined;
 
   constructor(private readonly prefixes: readonly Prefix[]) {}
@@ -140,9 +135,13 @@ export class ProcessSensitiveOutput {
   }
 
   #consume(units: number): void {
-    this.#work += units;
-    if (this.#work > MAX_PROJECTION_WORK)
-      throw capacity("projection_work_units", this.#work, MAX_PROJECTION_WORK);
+    this.#work.charge(units, () =>
+      capacity(
+        "projection_work_units",
+        this.#work.used + units,
+        MAX_PROJECTION_WORK,
+      ),
+    );
   }
 
   #advance(state: number, code: number): number {
@@ -172,7 +171,6 @@ export class ProcessSensitiveOutput {
     return includeTrailingPrefix && this.#prefix(state).depth > 0;
   }
 
-  /** Nonexpanding projection, including matches across original chunk boundaries. */
   project(
     parts: readonly string[],
     includeTrailingPrefix = false,
@@ -260,8 +258,6 @@ export class ProcessSensitiveOutput {
         projected.push(start === 0 ? part : value + part.slice(start));
         position += part.length;
       }
-      // Removing a literal can join two public fragments into another declared
-      // literal. Never put that newly formed spelling into retained Evidence.
       return ok(
         this.#contains(projected, includeTrailingPrefix)
           ? projected.map(() => "")
@@ -278,7 +274,6 @@ export class ProcessSensitiveOutput {
     return err(failure);
   }
 
-  /** Publish no original-value backup, while retaining frame identity/order. */
   projectRawFrames(
     frames: TerminalFrame[],
     coverageGap: boolean,
@@ -326,7 +321,6 @@ export class ProcessSensitiveOutput {
   }
 }
 
-/** Compile once before launch; CR/LF frame input rather than private payload. */
 export const createProcessSensitiveOutput = (
   scenario: ProcessScenario,
 ): Result<ProcessSensitiveOutput | undefined, AnalysisError> => {

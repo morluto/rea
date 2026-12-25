@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  javaScriptRuntime,
   supportsJavaScriptRuntime,
   supportsNodeVersion,
-} from "./runtimeVersion.js";
+} from "./runtimeSupport.js";
+import { javaScriptRuntime } from "./runtimeVersion.js";
 
 describe("supported Node.js versions", () => {
   it.each([
@@ -52,7 +52,6 @@ describe("supported JavaScript runtimes", () => {
   it.each([
     [{ id: "node", version: "24.22.1" }, true],
     [{ id: "node", version: "24.18.0" }, false],
-    // Bun is judged by its Node.js compatibility version, not its own.
     [
       { id: "bun", version: "1.4.2", nodeCompatibilityVersion: "26.12.1" },
       true,

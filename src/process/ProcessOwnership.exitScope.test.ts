@@ -95,7 +95,10 @@ it.each([
         ),
       processIdentities: async (selected) =>
         new Map<number, ProcessIdentityObservation>(
-          selected.map((process) => {
+          selected.map(({ pid }) => {
+            const process = [parent, child].find((entry) => entry.pid === pid);
+            if (process === undefined)
+              return [pid, { state: "absent", reason: "not-in-snapshot" }];
             if (process.pid === parent.pid && ++parentReads > 2) {
               reparented = true;
               return [
@@ -130,13 +133,11 @@ it.each([
       evidenceOwner: owner,
     });
     if (mode === "reused") {
-      // A replacement process cannot inherit the original child's history.
       expect(result.cleaned).toBe(true);
       expect(owner.candidates).not.toContainEqual(
         expect.objectContaining({ pid: child.pid }),
       );
     } else {
-      // The original child stays live even though its parent has exited.
       expect(result.cleaned).toBe(false);
       expect(owner.candidates).toContainEqual(
         expect.objectContaining({
@@ -170,10 +171,15 @@ it("shares native exit waiting before signaling healthy groups in one cleanup at
     processIdentities: async (selected) => {
       clock += 25;
       return new Map<number, ProcessIdentityObservation>(
-        selected.map((process) => [
-          process.pid,
-          identity(process, process.pid !== root.pid),
-        ]),
+        selected.map(({ pid }) => {
+          const process = rows.find((entry) => entry.pid === pid);
+          return [
+            pid,
+            process === undefined
+              ? { state: "absent", reason: "not-in-snapshot" }
+              : identity(process, process.pid !== root.pid),
+          ];
+        }),
       );
     },
     signalGroup: vi.fn((group) => {
@@ -194,8 +200,6 @@ it("shares native exit waiting before signaling healthy groups in one cleanup at
     );
     expect(result.cleaned).toBe(false);
     expect(firstSignalAt).toBeDefined();
-    // Controlled native-observation time, not a wall-clock timeout: three
-    // stuck helpers must not each add another full second before root signal.
     expect(firstSignalAt).toBeLessThan(2_000);
   } finally {
     nativeClock.mockRestore();

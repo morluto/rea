@@ -26,12 +26,10 @@ it.each([
     );
     try {
       await expect
-        .poll(
-          async () =>
-            (await fakeKunaCalls(fixture.kuna)).some(
-              ({ argv }) => argv[0] === "strings",
-            ),
-          { timeout: 5000 },
+        .poll(async () =>
+          (await fakeKunaCalls(fixture.kuna)).some(
+            ({ argv }) => argv[0] === "strings",
+          ),
         )
         .toBe(true);
       caller.abort(reason);
@@ -70,12 +68,10 @@ it.each(["peer", "last"] as const)(
         : undefined;
     try {
       await expect
-        .poll(
-          async () =>
-            (await fakeKunaCalls(fixture.kuna)).some(
-              ({ argv }) => argv[0] === "decompile",
-            ),
-          { timeout: 5000 },
+        .poll(async () =>
+          (await fakeKunaCalls(fixture.kuna)).some(
+            ({ argv }) => argv[0] === "decompile",
+          ),
         )
         .toBe(true);
       caller.abort(reason);
@@ -96,6 +92,49 @@ it.each(["peer", "last"] as const)(
     }
   },
 );
+
+it("keeps only the unconfirmed command after a mixed close and clears it on retry", async () => {
+  const first = unprovenCleanupLauncher("decompile");
+  const second = unprovenCleanupLauncher("decompile");
+  let current = first;
+  const fixture = await session(
+    "rea-kuna-mixed-close-",
+    { decompile: "hang" },
+    { REA_KUNA_TIMEOUT_MS: "500" },
+    (options) => current.launcher(options),
+    2,
+  );
+  const client = fixture.open();
+  try {
+    for (const [procedure, owner] of [
+      ["main", first],
+      ["parse", second],
+    ] as const) {
+      current = owner;
+      const result = await client.execute("procedure_pseudo_code", {
+        procedure,
+        analysis: "independent_fresh",
+      });
+      if (result.ok) throw new Error("Expected retained command cleanup");
+      expect(result.error.cleanupIncomplete).toBe(true);
+    }
+    expect(client.pendingCommandStops?.()).toEqual([
+      { providerId: "kuna", unconfirmedStops: 2 },
+    ]);
+    first.release();
+    expect((await client.close()).ok).toBe(false);
+    expect(client.pendingCommandStops?.()).toEqual([
+      { providerId: "kuna", unconfirmedStops: 1 },
+    ]);
+    second.release();
+    expect((await client.close()).ok).toBe(true);
+    expect(client.pendingCommandStops?.()).toEqual([]);
+  } finally {
+    first.release();
+    second.release();
+    expect((await client.close()).ok).toBe(true);
+  }
+});
 
 it("keeps cancellation output and primary reason while exact command cleanup is retried", async () => {
   const unproven = unprovenCleanupLauncher("strings");
@@ -146,8 +185,21 @@ it("keeps cancellation output and primary reason while exact command cleanup is 
       client.close(),
       client.close(),
     ]);
-    expect(rootFailure.ok).toBe(false);
     if (rootFailure.ok) throw new Error("Expected workspace cleanup failure");
+    expect(rootFailure.error.cause).toBeInstanceOf(AggregateError);
+    expect(rootFailure.error).toMatchObject({
+      operation: "close_binary",
+      cleanupResources: [workspace.path],
+      cause: {
+        errors: [
+          {
+            operation: "close_binary",
+            cleanupResources: [workspace.path],
+            cause: expect.any(AggregateError),
+          },
+        ],
+      },
+    });
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toEqual([workspace.path]);
     expect(refuseRootClose).toHaveBeenCalledTimes(1);

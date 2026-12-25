@@ -1,16 +1,28 @@
 import { setImmediate } from "node:timers/promises";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import { BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  decodeLimit,
+  malformedInput,
+  truncatedInput,
+  unrecognizedInput,
+  unsupportedInput,
+} from "../../domain/parseFailure.js";
 import {
   WINDOWS_MINIDUMP_AMD64_CONTEXT,
+  WINDOWS_MINIDUMP_AMD64_CONTEXT_ARCHITECTURE,
+  WINDOWS_MINIDUMP_AMD64_CONTEXT_FLAGS_OFFSET,
   WINDOWS_MINIDUMP_AMD64_CONTEXT_MIN_BYTES,
+  WINDOWS_MINIDUMP_CONTEXT_ARCHITECTURE_MASK,
   WINDOWS_MINIDUMP_ARCHITECTURES,
   WINDOWS_MINIDUMP_INTERPRETED_STREAMS,
+  WINDOWS_MINIDUMP_FORMAT as FORMAT,
+  WINDOWS_MINIDUMP_NAME_BYTES_LIMIT,
   type InspectWindowsMinidumpInput,
   type WindowsMinidump,
   type WindowsMinidumpRange,
 } from "../../domain/native/windowsMinidump.js";
 
-const SIGNATURE = 0x504d444d; // "MDMP"
+const SIGNATURE = 0x504d444d;
 const VERSION = 0xa793;
 const HEADER_BYTES = 32;
 const DIRECTORY_ENTRY_BYTES = 12;
@@ -21,17 +33,14 @@ const EXCEPTION_BYTES = 168;
 const SYSTEM_INFO_BYTES = 56;
 const MAX_NAME_BYTES = 65536;
 const YIELD_EVERY = 1024;
-// Cumulative recorded-name bytes; each byte expands into a decoded string and
-// two hex characters, so repeated descriptors must not multiply allocations.
 export const MAX_TOTAL_NAME_BYTES = 16 * 1024 * 1024;
 const EXCEPTION_PARAMETER_SLOTS = 15;
 
 const failure = (message: string): never => {
-  throw new ArtifactReaderFailure("format", message);
+  throw malformedInput(FORMAT, message);
 };
 const hex = (value: bigint): string => `0x${value.toString(16)}`;
 
-/** Decode a bounded stream subset; never resolves symbols, files or live processes. */
 export const parseWindowsMinidump = async (
   bytes: Buffer,
   artifact: WindowsMinidump["artifact"],
@@ -39,16 +48,22 @@ export const parseWindowsMinidump = async (
   signal?: AbortSignal,
 ): Promise<WindowsMinidump> => {
   signal?.throwIfAborted();
+  const reader = new BinaryReader(bytes, true, FORMAT);
+  const entryLimit = (required: number | bigint) =>
+    decodeLimit(
+      FORMAT,
+      `Minidump inventory exceeds the ${String(input.max_entries)} entry budget.`,
+      { name: "max_entries", maximum: input.max_entries, required },
+    );
   let examined = 0;
-  const examine = async (entries: number): Promise<void> => {
-    if (examined + entries > input.max_entries)
-      throw new ArtifactReaderFailure(
-        "limit",
-        `Minidump descriptors exceed the ${String(input.max_entries)} entry budget.`,
-        { boundary: "capacity" },
-      );
-    const before = examined;
+  const reserveEntries = (entries: number): void => {
+    if (entries > input.max_entries - examined)
+      throw entryLimit(examined + entries);
     examined += entries;
+  };
+  const examine = async (entries: number): Promise<void> => {
+    const before = examined;
+    reserveEntries(entries);
     if (
       Math.floor(before / YIELD_EVERY) !== Math.floor(examined / YIELD_EVERY)
     ) {
@@ -56,7 +71,6 @@ export const parseWindowsMinidump = async (
       signal?.throwIfAborted();
     }
   };
-  // Yield inside every descriptor loop so cancellation and peer requests run.
   const tick = async (index: number): Promise<void> => {
     if (index % YIELD_EVERY === YIELD_EVERY - 1) {
       await setImmediate();
@@ -68,25 +82,40 @@ export const parseWindowsMinidump = async (
     length: number,
     what: string,
   ): WindowsMinidumpRange => {
-    if (offset < 0 || length < 0 || offset > bytes.length - length)
-      failure(
+    if (offset < 0 || length < 0)
+      failure(`${what} has a negative offset or size.`);
+    if (offset > bytes.length - length)
+      throw truncatedInput(
+        FORMAT,
         `${what} range 0x${offset.toString(16)}+0x${length.toString(16)} is truncated by the ${String(bytes.length)}-byte file.`,
+        {
+          offset,
+          extent: {
+            availableBytes: Math.max(0, bytes.length - offset),
+            requiredBytes: length,
+          },
+        },
       );
     return { offset, bytes: length };
   };
   const location = (at: number, what: string): WindowsMinidumpRange => {
     require(at, 8, `${what} location descriptor`);
-    return require(bytes.readUInt32LE(at + 4), bytes.readUInt32LE(at), what);
+    return require(reader.u32(at + 4), reader.u32(at), what);
   };
 
   require(0, HEADER_BYTES, "Minidump header");
-  if (bytes.readUInt32LE(0) !== SIGNATURE)
-    failure("Missing MDMP minidump signature.");
-  const versionWord = bytes.readUInt32LE(4);
+  if (reader.u32(0) !== SIGNATURE)
+    throw unrecognizedInput(FORMAT, "Missing MDMP minidump signature.", {
+      offset: 0,
+    });
+  const versionWord = reader.u32(4);
   if ((versionWord & 0xffff) !== VERSION)
-    failure("Unsupported minidump header version.");
-  const streamCount = bytes.readUInt32LE(8);
-  const directoryRva = bytes.readUInt32LE(12);
+    throw unsupportedInput(FORMAT, "Unsupported minidump header version.", {
+      offset: 4,
+      undecodedContent: true,
+    });
+  const streamCount = reader.u32(8);
+  const directoryRva = reader.u32(12);
   await examine(streamCount);
   const directory = require(directoryRva, streamCount *
     DIRECTORY_ENTRY_BYTES, "Stream directory");
@@ -100,7 +129,7 @@ export const parseWindowsMinidump = async (
   for (let index = 0; index < streamCount; index++) {
     await tick(index);
     const at = directoryRva + index * DIRECTORY_ENTRY_BYTES;
-    const type = bytes.readUInt32LE(at);
+    const type = reader.u32(at);
     const stream = location(at + 4, `Stream ${String(index)}`);
     const typeName =
       (WINDOWS_MINIDUMP_INTERPRETED_STREAMS as Record<number, string>)[type] ??
@@ -126,27 +155,35 @@ export const parseWindowsMinidump = async (
   }
   rejectOverlaps(occupied);
 
-  const system = byType.has(7) ? readSystem(bytes, byType.get(7)!) : null;
+  const system = byType.has(7) ? readSystem(reader, byType.get(7)!) : null;
   const amd64 = system?.processor_architecture === 9;
   const readContext = (
     at: number,
     what: string,
   ): WindowsMinidump["threads"][number]["context"] => {
     const ctx = location(at, what);
+    if (
+      !amd64 ||
+      ctx.bytes < WINDOWS_MINIDUMP_AMD64_CONTEXT_MIN_BYTES ||
+      (reader.u32(ctx.offset + WINDOWS_MINIDUMP_AMD64_CONTEXT_FLAGS_OFFSET) &
+        WINDOWS_MINIDUMP_CONTEXT_ARCHITECTURE_MASK) !==
+        WINDOWS_MINIDUMP_AMD64_CONTEXT_ARCHITECTURE
+    )
+      return { location: ctx, registers: null };
+    reserveEntries(WINDOWS_MINIDUMP_AMD64_CONTEXT.length);
     return {
       location: ctx,
-      registers:
-        amd64 && ctx.bytes >= WINDOWS_MINIDUMP_AMD64_CONTEXT_MIN_BYTES
-          ? WINDOWS_MINIDUMP_AMD64_CONTEXT.map(([name, offset, width]) => ({
-              name,
-              value: hex(
-                width === 8
-                  ? bytes.readBigUInt64LE(ctx.offset + offset)
-                  : BigInt(bytes.readUIntLE(ctx.offset + offset, width)),
-              ),
-              location: { offset: ctx.offset + offset, bytes: width },
-            }))
-          : null,
+      registers: WINDOWS_MINIDUMP_AMD64_CONTEXT.map(
+        ([name, offset, width]) => ({
+          name,
+          value: hex(
+            width === 2
+              ? BigInt(reader.u16(ctx.offset + offset))
+              : reader.word(ctx.offset + offset, width === 8 ? 64 : 32),
+          ),
+          location: { offset: ctx.offset + offset, bytes: width },
+        }),
+      ),
     };
   };
 
@@ -162,10 +199,9 @@ export const parseWindowsMinidump = async (
         type as keyof typeof WINDOWS_MINIDUMP_INTERPRETED_STREAMS
       ];
     if (stream.bytes < 4) failure(`${name} is shorter than its count.`);
-    const entries = bytes.readUInt32LE(stream.offset);
+    const entries = reader.u32(stream.offset);
     await examine(entries);
     const body = entries * entryBytes;
-    // Some writers align entries to 8 bytes after the 32-bit count.
     const padding =
       stream.bytes === 4 + body ? 4 : stream.bytes === 8 + body ? 8 : null;
     if (padding === null)
@@ -181,7 +217,6 @@ export const parseWindowsMinidump = async (
   const threads: WindowsMinidump["threads"] = [];
   for (const [index, at] of (await listEntries(3, THREAD_BYTES)).entries()) {
     const stack = location(at + 32, `Thread ${String(index)} stack memory`);
-    // Stacks share the memory overlap check; identical aliases stay allowed.
     memoryContents.push({
       range: stack,
       what: `thread ${String(index)} stack`,
@@ -189,13 +224,13 @@ export const parseWindowsMinidump = async (
     threads.push({
       index,
       entry_location: { offset: at, bytes: THREAD_BYTES },
-      historical_thread_id: bytes.readUInt32LE(at),
-      suspend_count: bytes.readUInt32LE(at + 4),
-      priority_class: bytes.readUInt32LE(at + 8),
-      priority: bytes.readUInt32LE(at + 12),
-      teb: hex(bytes.readBigUInt64LE(at + 16)),
+      historical_thread_id: reader.u32(at),
+      suspend_count: reader.u32(at + 4),
+      priority_class: reader.u32(at + 8),
+      priority: reader.u32(at + 12),
+      teb: hex(reader.word(at + 16, 64)),
       stack: {
-        start_address: hex(bytes.readBigUInt64LE(at + 24)),
+        start_address: hex(reader.word(at + 24, 64)),
         location: stack,
       },
       context: readContext(at + 40, `Thread ${String(index)} context`),
@@ -207,17 +242,21 @@ export const parseWindowsMinidump = async (
   let nameBytesTotal = 0;
   for (const [index, at] of (await listEntries(4, MODULE_BYTES)).entries()) {
     await tick(index);
-    const nameRva = bytes.readUInt32LE(at + 20);
+    const nameRva = reader.u32(at + 20);
     require(nameRva, 4, `Module ${String(index)} name length`);
-    const nameBytes = bytes.readUInt32LE(nameRva);
+    const nameBytes = reader.u32(nameRva);
     if (nameBytes % 2 !== 0 || nameBytes > MAX_NAME_BYTES)
       failure(`Module ${String(index)} name has an invalid UTF-16 length.`);
     nameBytesTotal += nameBytes;
     if (nameBytesTotal > MAX_TOTAL_NAME_BYTES)
-      throw new ArtifactReaderFailure(
-        "limit",
+      throw decodeLimit(
+        FORMAT,
         `Recorded module names exceed the ${String(MAX_TOTAL_NAME_BYTES)}-byte decoding budget.`,
-        { boundary: "memory" },
+        {
+          name: WINDOWS_MINIDUMP_NAME_BYTES_LIMIT,
+          maximum: MAX_TOTAL_NAME_BYTES,
+          required: nameBytesTotal,
+        },
       );
     const name = require(nameRva +
       4, nameBytes, `Module ${String(index)} name`);
@@ -225,10 +264,10 @@ export const parseWindowsMinidump = async (
     modules.push({
       index,
       entry_location: { offset: at, bytes: MODULE_BYTES },
-      base_address: hex(bytes.readBigUInt64LE(at)),
-      image_bytes: bytes.readUInt32LE(at + 8),
-      checksum: bytes.readUInt32LE(at + 12),
-      timestamp: bytes.readUInt32LE(at + 16),
+      base_address: hex(reader.word(at, 64)),
+      image_bytes: reader.u32(at + 8),
+      checksum: reader.u32(at + 12),
+      timestamp: reader.u32(at + 16),
       recorded_name: raw.toString("utf16le"),
       recorded_name_utf16le_hex: raw.toString("hex"),
       name_location: name,
@@ -251,7 +290,7 @@ export const parseWindowsMinidump = async (
     memory.push({
       source: "memory-list",
       descriptor_location: { offset: at, bytes: MEMORY_BYTES },
-      start_address: hex(bytes.readBigUInt64LE(at)),
+      start_address: hex(reader.word(at, 64)),
       bytes: hex(BigInt(content.bytes)),
       location: content,
     });
@@ -260,31 +299,28 @@ export const parseWindowsMinidump = async (
   if (memory64 !== undefined) {
     if (memory64.bytes < 16)
       failure("Memory64ListStream is shorter than its header.");
-    const entries = bytes.readBigUInt64LE(memory64.offset);
-    if (entries > BigInt(input.max_entries))
-      throw new ArtifactReaderFailure(
-        "limit",
-        `Minidump descriptors exceed the ${String(input.max_entries)} entry budget.`,
-        { boundary: "capacity" },
-      );
+    const entries = reader.word(memory64.offset, 64);
+    if (entries > BigInt(input.max_entries)) throw entryLimit(entries);
     await examine(Number(entries));
     if (BigInt(memory64.bytes) !== 16n + entries * 16n)
       failure("Memory64ListStream descriptor count does not match its range.");
-    let rva = bytes.readBigUInt64LE(memory64.offset + 8);
+    let rva = reader.word(memory64.offset + 8, 64);
     for (let index = 0; index < Number(entries); index++) {
       await tick(index);
       const at = memory64.offset + 16 + index * MEMORY_BYTES;
-      const size = bytes.readBigUInt64LE(at + 8);
+      const size = reader.word(at + 8, 64);
       if (rva + size > BigInt(bytes.length))
-        failure(
+        throw truncatedInput(
+          FORMAT,
           `Memory64 range ${String(index)} is truncated or incomplete in the file.`,
+          { offset: at },
         );
       const content = { offset: Number(rva), bytes: Number(size) };
       memoryContents.push({ range: content, what: "memory64 content" });
       memory.push({
         source: "memory64-list",
         descriptor_location: { offset: at, bytes: MEMORY_BYTES },
-        start_address: hex(bytes.readBigUInt64LE(at)),
+        start_address: hex(reader.word(at, 64)),
         bytes: hex(size),
         location: content,
       });
@@ -299,21 +335,21 @@ export const parseWindowsMinidump = async (
     if (exceptionStream.bytes < EXCEPTION_BYTES)
       failure("ExceptionStream is incomplete.");
     const at = exceptionStream.offset;
-    const declared = bytes.readUInt32LE(at + 32);
+    const declared = reader.u32(at + 32);
     if (declared > EXCEPTION_PARAMETER_SLOTS)
       failure(
         `ExceptionStream declares ${String(declared)} parameters; the record holds at most ${String(EXCEPTION_PARAMETER_SLOTS)}.`,
       );
     exception = {
       location: exceptionStream,
-      historical_thread_id: bytes.readUInt32LE(at),
-      code: bytes.readUInt32LE(at + 8),
-      flags: bytes.readUInt32LE(at + 12),
-      nested_record: hex(bytes.readBigUInt64LE(at + 16)),
-      address: hex(bytes.readBigUInt64LE(at + 24)),
+      historical_thread_id: reader.u32(at),
+      code: reader.u32(at + 8),
+      flags: reader.u32(at + 12),
+      nested_record: hex(reader.word(at + 16, 64)),
+      address: hex(reader.word(at + 24, 64)),
       declared_parameters: declared,
       parameters: Array.from({ length: declared }, (_u, i) =>
-        hex(bytes.readBigUInt64LE(at + 40 + i * 8)),
+        hex(reader.word(at + 40 + i * 8, 64)),
       ),
       context: readContext(at + 160, "Exception context"),
     };
@@ -346,21 +382,21 @@ export const parseWindowsMinidump = async (
     );
   if (amd64)
     limitations.push(
-      "AMD64 register values are reported as recorded; ContextFlags validity per register class is not interpreted.",
+      "The context must carry the AMD64 architecture marker before register values are reported. ContextFlags validity per register class is not interpreted.",
     );
 
   return {
     artifact,
-    format: "windows-minidump",
+    format: FORMAT,
     header: {
       location: { offset: 0, bytes: HEADER_BYTES },
       version: versionWord & 0xffff,
       implementation_version: versionWord >>> 16,
       stream_count: streamCount,
       directory_location: directory,
-      checksum: bytes.readUInt32LE(16),
-      timestamp: bytes.readUInt32LE(20),
-      flags: hex(bytes.readBigUInt64LE(24)),
+      checksum: reader.u32(16),
+      timestamp: reader.u32(20),
+      flags: hex(reader.word(24, 64)),
     },
     streams,
     system,
@@ -378,13 +414,13 @@ export const parseWindowsMinidump = async (
 };
 
 const readSystem = (
-  bytes: Buffer,
+  reader: BinaryReader,
   stream: WindowsMinidumpRange,
 ): NonNullable<WindowsMinidump["system"]> => {
   if (stream.bytes < SYSTEM_INFO_BYTES)
     failure("SystemInfoStream is incomplete.");
   const at = stream.offset;
-  const architecture = bytes.readUInt16LE(at);
+  const architecture = reader.u16(at);
   return {
     location: stream,
     processor_architecture: architecture,
@@ -395,18 +431,17 @@ const readSystem = (
           { name: "x86" | "arm" | "amd64" | "arm64" }
         >
       )[architecture]?.name ?? null,
-    processor_level: bytes.readUInt16LE(at + 2),
-    processor_revision: bytes.readUInt16LE(at + 4),
-    processors: bytes[at + 6]!,
-    product_type: bytes[at + 7]!,
-    major_version: bytes.readUInt32LE(at + 8),
-    minor_version: bytes.readUInt32LE(at + 12),
-    build_number: bytes.readUInt32LE(at + 16),
-    platform_id: bytes.readUInt32LE(at + 20),
+    processor_level: reader.u16(at + 2),
+    processor_revision: reader.u16(at + 4),
+    processors: reader.u8(at + 6),
+    product_type: reader.u8(at + 7),
+    major_version: reader.u32(at + 8),
+    minor_version: reader.u32(at + 12),
+    build_number: reader.u32(at + 16),
+    platform_id: reader.u32(at + 20),
   };
 };
 
-/** Non-identical overlapping ranges make the recorded layout ambiguous. */
 const rejectOverlaps = (
   ranges: readonly { range: WindowsMinidumpRange; what: string }[],
   allowIdentical = false,

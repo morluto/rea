@@ -7,11 +7,18 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { expect } from "vitest";
 
 import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const expectedLink = (
+  path: string,
+  target: string,
+  state: "internal" | "external" | "missing",
+) => expect.objectContaining({ path, target, target_state: state });
 
 cliTest.skipIf(process.platform === "win32")(
   "resolves source symlink targets through native traversal across retargeting and missing files",
@@ -58,66 +65,38 @@ cliTest.skipIf(process.platform === "win32")(
     const first = await run();
     expect(first.entries).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          path: "selected.js",
-          target: "first/source.js",
-          target_state: "internal",
-        }),
-        expect.objectContaining({
-          path: "parent.js",
-          target: "source.js",
-          target_state: "internal",
-        }),
-        expect.objectContaining({
-          path: "missing-parent.js",
-          target: `${root}/absent/../source.js`,
-          target_state: "missing",
-        }),
-        expect.objectContaining({
-          path: "directory-required.js",
-          target: `${root}/source.js/`,
-          target_state: "missing",
-        }),
-        expect.objectContaining({
-          path: "file-parent.js",
-          target: `${root}/source.js/..`,
-          target_state: "missing",
-        }),
-        expect.objectContaining({
-          path: "file-parent-child.js",
-          target: `${root}/source.js/../source.js`,
-          target_state: "missing",
-        }),
+        expectedLink("selected.js", "first/source.js", "internal"),
+        expectedLink("parent.js", "source.js", "internal"),
+        expectedLink(
+          "missing-parent.js",
+          `${root}/absent/../source.js`,
+          "missing",
+        ),
+        expectedLink("directory-required.js", `${root}/source.js/`, "missing"),
+        expectedLink("file-parent.js", `${root}/source.js/..`, "missing"),
+        expectedLink(
+          "file-parent-child.js",
+          `${root}/source.js/../source.js`,
+          "missing",
+        ),
       ]),
     );
     await unlink(alias);
     await symlink(join(root, "second/deep"), alias);
     const second = await run();
     expect(second.entries).toContainEqual(
-      expect.objectContaining({
-        path: "selected.js",
-        target: "second/source.js",
-        target_state: "internal",
-      }),
+      expectedLink("selected.js", "second/source.js", "internal"),
     );
     await unlink(join(root, "second/source.js"));
     const missing = await run();
     expect(missing.entries).toContainEqual(
-      expect.objectContaining({
-        path: "selected.js",
-        target: "second/source.js",
-        target_state: "missing",
-      }),
+      expectedLink("selected.js", "second/source.js", "missing"),
     );
     await unlink(alias);
     await symlink(join(outside, "deep"), alias);
     const external = await run();
     expect(external.entries).toContainEqual(
-      expect.objectContaining({
-        path: "selected.js",
-        target: join(outside, "source.js"),
-        target_state: "external",
-      }),
+      expectedLink("selected.js", join(outside, "source.js"), "external"),
     );
     expect(
       external.entries
@@ -132,3 +111,40 @@ cliTest.skipIf(process.platform === "win32")(
     );
   },
 );
+
+for (const target of ["sub/missing", "sub/missing/", "sub/"]) {
+  cliTest.skipIf(process.platform === "win32")(
+    `retains relocated source commitments for ${target}`,
+    async ({ cli }) => {
+      const work = await createTestTempDirectory("rea-reference-relocation-");
+      const commitments = [];
+      for (const side of ["left", "right"]) {
+        const root = join(work, side);
+        await mkdir(join(root, "sub"), { recursive: true });
+        await writeFile(join(root, "sub", "keep.txt"), "keep\n");
+        await symlink(target, join(root, "link"));
+        const reply = await cli.run({
+          arguments: [
+            "import-reference-source",
+            root,
+            "--detail=summary",
+            "--json",
+          ],
+        });
+        expect(reply.exitCode, reply.stderr).toBe(0);
+        const parsed = z
+          .object({
+            manifest: z.object({
+              root_sha256: z.string(),
+              graph_sha256: z.string(),
+              manifest_id: z.string(),
+            }),
+          })
+          .parse(reply.json);
+        commitments.push(parsed.manifest);
+        expect(await readlink(join(root, "link"))).toBe(target);
+      }
+      expect(commitments[0]).toEqual(commitments[1]);
+    },
+  );
+}

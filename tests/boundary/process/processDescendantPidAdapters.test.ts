@@ -14,6 +14,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const exec = promisify(execFile);
 const fixture = fileURLToPath(
@@ -56,10 +57,13 @@ itWithCaptureCapability.each([
         throw new Error("Process capture must not launch a binary provider");
       });
       const server = createServer({ kind: "session", session });
-      client = new Client({
-        name: "descendant-pid-normalization",
-        version: "1",
-      });
+      client = new Client(
+        {
+          name: "descendant-pid-normalization",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      );
       const connected = client;
       onTestFinished(async () => {
         await connected.close();
@@ -100,6 +104,21 @@ itWithCaptureCapability.each([
       const identity = identitySchema.parse(
         JSON.parse(await readFile(identityPath, "utf8")),
       );
+      expect(
+        evidence.subject,
+        "the subject names the observed root by PID and start identity, and withholds both when the caller normalized PIDs",
+      ).toEqual({
+        identity: pids
+          ? { kind: "unknown", reason: "withheld-by-caller" }
+          : {
+              kind: "process",
+              pid: identity.root_pid,
+              start_time: expect.stringMatching(/\S/u),
+              executable_sha256: capture.manifest.executable_sha256,
+            },
+        name: null,
+        local_path: null,
+      });
       const original = `root pid ${identity.root_pid}\r\nchild pid ${identity.child_pid}\r\ncount 9007199254740991\r\n`;
       const expected = pids
         ? "root pid <pid>\r\nchild pid <pid>\r\ncount 9007199254740991\r\n"
@@ -141,8 +160,16 @@ itWithCaptureCapability.each([
     }
     const [first, second] = captures;
     if (first === undefined) throw new Error("Capture was not retained");
-    if (second !== undefined)
-      expect(compareProcessCaptures(first, second).terminal).toBe("unchanged");
+    if (second !== undefined) {
+      const finalScreen = (capture: typeof first) => {
+        const frame = capture.rendered_frames.at(-1);
+        if (frame === undefined)
+          throw new Error("Final terminal screen was not retained");
+        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;
+        return screen;
+      };
+      expect(finalScreen(second)).toEqual(finalScreen(first));
+    }
     const legacyContract = { ...first.manifest.comparison_contract };
     delete legacyContract.terminal_observation_version;
     const legacy = parseProcessCapture({

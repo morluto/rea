@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
-import { access } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
+import { randomUUID } from "node:crypto";
+import { access, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it, onTestFinished, vi } from "vitest";
 
-import { createWebTextArtifact } from "../domain/webContentArtifact.js";
-import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
+import { webBundleWorkerScript as makeScript } from "../../tests/fixtures/webBundleAnalysis.js";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
@@ -11,10 +12,15 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import {
+  primaryAnalysisError,
   resolvedAnalysisError,
   type AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { javaScriptRuntime } from "../domain/runtimeVersion.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
+import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
 import {
   webBundleHeapExhaustedReason,
   webBundleHeapExhaustedRemediation,
@@ -22,32 +28,22 @@ import {
 } from "../domain/webBundleAnalysis.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../process/JavaScriptWorkerMemoryLimit.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
+import * as ownershipObservation from "../process/ProcessOwnershipObservation.js";
 import {
   spawnOwnedProviderProcess,
   type ProviderProcessHandle,
 } from "../process/ProviderProcess.js";
-import { WebBundleAnalysisWorker } from "./WebBundleAnalysisWorker.js";
+import {
+  WebBundleAnalysisWorker,
+  WebBundleWorkerCleanup,
+} from "./WebBundleAnalysisWorker.js";
 import { WEB_BUNDLE_WORKER_LIMITS } from "./WebBundleAnalysisWorkerProtocol.js";
-
-const makeScript = (text: string): IncludedScript => ({
-  script_key: `scr_${createHash("sha256").update(text).digest("hex")}`,
-  frame_id: "frame-1",
-  url: "https://app.example.test/app.js",
-  origin: "https://app.example.test",
-  cdp_hash: null,
-  length: Buffer.byteLength(text),
-  is_module: false,
-  language: "JavaScript",
-  source_map_url: null,
-  resource_reconciliation: {
-    status: "unmatched",
-    reason: "no_exact_sanitized_url",
-  },
-  source: {
-    included: true,
-    artifact: createWebTextArtifact(text, "application/javascript"),
-  },
-});
+import {
+  JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT,
+  javaScriptMemberMutationRefusal,
+} from "../domain/javascript/javascriptSemanticWorkAllowance.js";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const sourceWorkerProgram = (
   hangMarker?: string,
@@ -56,7 +52,7 @@ const sourceWorkerProgram = (
 ): string => `
   const { serveWebBundleAnalysisWorker } = await import(${JSON.stringify(new URL("./WebBundleAnalysisWorkerServer.ts", import.meta.url).href)});
   const { analyzeCapturedWebScript } = await import(${JSON.stringify(new URL("../domain/webBundleAnalyzer.ts", import.meta.url).href)});
-  const analyze = (script) => {
+  const analyze = (script, precision, allowance) => {
     if (${JSON.stringify(hangMarker)} !== undefined && script.source.artifact.text === ${JSON.stringify(hangMarker)}) {
       for (;;) {}
     }
@@ -66,7 +62,7 @@ const sourceWorkerProgram = (
     }
     if (${JSON.stringify(stderrMarker)} !== undefined)
       process.stderr.write(${JSON.stringify(stderrMarker)} + "\\n");
-    return analyzeCapturedWebScript(script);
+    return analyzeCapturedWebScript(script, precision, allowance);
   };
   await serveWebBundleAnalysisWorker(analyze);
 `;
@@ -99,30 +95,31 @@ type TestMode =
         | "truncated-exit"
         | "abort-first-exit"
         | "tail-exit"
+        | "tail-exit-held-pipe"
         | "malformed"
         | "wrong-job-failure"
         | "resource-failure"
+        | "work-refusal"
         | "final-frame-held-pipe"
         | "zero-exit-held-pipe"
-        | "heap-exit";
+        | "heap-exit"
+        | "heap-exit-after-noise";
     };
 
+const tailRelease = "release-stderr-tail";
+const lateTailMarker = "late tail marker";
+const lateTailProgram = (holdPipe: boolean): string => `
+  const { existsSync } = require("node:fs");
+  const wait = setInterval(() => {
+    if (!existsSync(${JSON.stringify(tailRelease)})) return;
+    clearInterval(wait);
+    process.stderr.write(${JSON.stringify(lateTailMarker)});
+    ${holdPipe ? "setInterval(() => {}, 1000);" : ""}
+  }, 10);
+`;
+
 const protocolWorkerProgram = (
-  failure:
-    | "wrong-id"
-    | "oversized-control"
-    | "oversized-result"
-    | "late-failure"
-    | "exit-7"
-    | "truncated-exit"
-    | "abort-first-exit"
-    | "tail-exit"
-    | "malformed"
-    | "wrong-job-failure"
-    | "resource-failure"
-    | "final-frame-held-pipe"
-    | "zero-exit-held-pipe"
-    | "heap-exit",
+  failure: Extract<TestMode, { kind: "protocol" }>["failure"],
 ): string => `
   import { createInterface } from "node:readline";
   import { spawn } from "node:child_process";
@@ -133,17 +130,16 @@ const protocolWorkerProgram = (
   input.once("line", (line) => {
     const request = JSON.parse(line);
     ${
-      failure === "heap-exit"
-        ? `process.stderr.write("allocation failed\\n", () => process.exit(7));`
+      failure === "heap-exit" || failure === "heap-exit-after-noise"
+        ? `process.stderr.write(${failure === "heap-exit" ? '""' : '"x".repeat(300 * 1024) + "\\n"'} + "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7));`
         : failure === "zero-exit-held-pipe"
           ? `const program = "setTimeout(() => process.exit(0), 300);";
            spawn(process.execPath, ["-e", program], { stdio: ["ignore", "inherit", "inherit"] });
            process.exit(0);`
           : failure === "exit-7"
             ? `process.stderr.write("controlled exit 7\\n", () => process.exit(7));`
-            : failure === "tail-exit"
-              ? `const lateProgram = "setTimeout(() => { process.stderr.write('late tail marker'); setTimeout(() => process.exit(0), 500); }, 50);";
-             spawn(process.execPath, ["-e", lateProgram], { stdio: ["ignore", "ignore", "inherit"] });
+            : failure === "tail-exit" || failure === "tail-exit-held-pipe"
+              ? `spawn(process.execPath, ["-e", ${JSON.stringify(lateTailProgram(failure === "tail-exit-held-pipe"))}], { stdio: ["ignore", "ignore", "inherit"] });
              process.stderr.write("early exit marker\\n", () => process.exit(7));`
               : failure === "truncated-exit"
                 ? `process.stderr.write("x".repeat(300 * 1024), () => process.exit(7));`
@@ -157,19 +153,22 @@ const protocolWorkerProgram = (
                       : failure === "resource-failure"
                         ? `send({ kind: "failure", id: request.id, reason: "resource", message: "bounded result capacity" });
                  setInterval(() => {}, 1_000);`
-                        : failure === "final-frame-held-pipe"
-                          ? `const frame = JSON.stringify({ kind: "failure", id: request.id, reason: "output", message: "final frame from descendant" });
+                        : failure === "work-refusal"
+                          ? `send({ kind: "failure", id: request.id, reason: "resource", limits: { ${JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT}: request.member_mutation_allowance.alias_states, sent_source: request.member_mutation_allowance.source }, message: "work allowance" });
+                 setInterval(() => {}, 1_000);`
+                          : failure === "final-frame-held-pipe"
+                            ? `const frame = JSON.stringify({ kind: "failure", id: request.id, reason: "output", message: "final frame from descendant" });
                const program = "setTimeout(() => { process.stdout.write(" + JSON.stringify(frame + "\\n") + "); setInterval(() => {}, 1000); }, 100);";
                spawn(process.execPath, ["-e", program], { stdio: ["ignore", "inherit", "inherit"] });
                process.exit(7);`
-                          : failure === "late-failure"
-                            ? `process.stdout.write(JSON.stringify({ kind: "failure", id: request.id, reason: "output", message: "failure frame before abort" }) + "\\n");
+                            : failure === "late-failure"
+                              ? `process.stdout.write(JSON.stringify({ kind: "failure", id: request.id, reason: "output", message: "failure frame before abort" }) + "\\n");
            setInterval(() => {}, 1_000);`
-                            : failure === "wrong-id"
-                              ? `send({ kind: "phase", id: ${JSON.stringify(randomUUID())}, phase: "analyze" });`
-                              : failure === "oversized-control"
-                                ? `process.stdout.write("x".repeat(70 * 1024) + "\\n");`
-                                : `send({ kind: "complete", id: request.id, result: { bytes: request.result_budget_bytes + 1, sha256: "${"0".repeat(64)}" } });`
+                              : failure === "wrong-id"
+                                ? `send({ kind: "phase", id: ${JSON.stringify(randomUUID())}, phase: "analyze" });`
+                                : failure === "oversized-control"
+                                  ? `process.stdout.write("x".repeat(70 * 1024) + "\\n");`
+                                  : `send({ kind: "complete", id: request.id, result: { bytes: request.result_budget_bytes + 1, sha256: "${"0".repeat(64)}" } });`
     }
   });
 `;
@@ -268,11 +267,27 @@ const launcherFor = (
   };
 };
 
-const failureOf = <Value>(
+const failureOf = (
   result: Awaited<ReturnType<WebBundleAnalysisWorker["analyze"]>>,
 ): AnalysisError => {
   if (result.ok) throw new Error("Expected web worker failure");
   return result.error.error;
+};
+
+const analysisFailure = async (input: {
+  readonly worker: TestMode;
+  readonly script: string;
+  readonly onSpawn: (spawned: SpawnedTestProcess) => void;
+  readonly signal: AbortSignal;
+}): Promise<AnalysisError> => {
+  const worker = new WebBundleAnalysisWorker(
+    128,
+    launcherFor(input.worker, { onSpawn: input.onSpawn }),
+  );
+  onTestFinished(() => worker.close());
+  return failureOf(
+    await worker.analyze(makeScript(input.script), 5_000, input.signal),
+  );
 };
 
 const waitForExit = async (child: ProviderProcessHandle): Promise<void> => {
@@ -293,6 +308,218 @@ const waitForExit = async (child: ProviderProcessHandle): Promise<void> => {
     if (child.exitCode !== null || child.signalCode !== null) finish();
   });
 };
+
+it("keeps Swift setup recovery when preparing web script analysis", async () => {
+  const cause = new DarwinProcessOwnershipInspectionError(
+    "macOS process ownership helper compilation failed via xcrun",
+    {
+      capturedOutput: {
+        stdout: "",
+        stderr: "missing Swift",
+        truncated: false,
+        exit_code: 1,
+        signal: null,
+      },
+    },
+  );
+  const prepare = vi
+    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+    .mockRejectedValue(cause);
+  const worker = new WebBundleAnalysisWorker();
+  try {
+    const error = failureOf(await worker.analyze(makeScript("0"), 5_000));
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.capturedOutput).toEqual(cause.capturedOutput);
+    expect(projectAnalysisError(error)).toMatchObject({
+      message: cause.message,
+      remediation: {
+        action: ownershipObservation.DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+      },
+      details: { diagnostics: { stage: "ownership_preparation" } },
+    });
+  } finally {
+    prepare.mockRestore();
+    await worker.close();
+  }
+});
+
+it.each([false, true])(
+  "preserves physical ownership inspection failure when cancellation follows (same reason: %s)",
+  async (sameReason) => {
+    const controller = new AbortController();
+    const physical = new Error("inspection physically failed");
+    const reason = sameReason ? physical : { cancelled: "late" };
+    const prepare = vi
+      .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+      .mockImplementation(async () => {
+        controller.abort(reason);
+        throw physical;
+      });
+    const worker = new WebBundleAnalysisWorker();
+    try {
+      const result = await worker.analyze(
+        makeScript("0"),
+        5_000,
+        controller.signal,
+      );
+      const error = failureOf(result);
+      expect(error).toBeInstanceOf(AnalysisOutputError);
+      expect(error.cause).toBe(physical);
+      expect(
+        error.secondaryFailures.some((failure) => failure.cause === reason),
+      ).toBe(true);
+    } finally {
+      prepare.mockRestore();
+      await worker.close();
+    }
+  },
+);
+
+it.each(["reason", "normalized-exec"] as const)(
+  "retains %s cancellation from ownership inspection",
+  async (kind) => {
+    const controller = new AbortController();
+    const reason = { caller: "cancel" };
+    const prepare = vi
+      .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+      .mockImplementation(async () => {
+        controller.abort(reason);
+        throw kind === "reason"
+          ? new ProcessOwnershipInspectionCancelled(reason)
+          : ProcessOwnershipInspectionCancelled.from(
+              new ExecFileOutputCancelledError(reason),
+            );
+      });
+    const worker = new WebBundleAnalysisWorker();
+    try {
+      const result = await worker.analyze(
+        makeScript("0"),
+        5_000,
+        controller.signal,
+      );
+      const error = failureOf(result);
+      expect(error).toBeInstanceOf(AnalysisCancelledError);
+      expect(error.cause).toBe(reason);
+    } finally {
+      prepare.mockRestore();
+      await worker.close();
+    }
+  },
+);
+
+it.each([false, true])(
+  "retains the ownership helper through exact cleanup retry (caller cancelled: %s)",
+  async (cancelled) => {
+    const controller = new AbortController();
+    const reason = { caller: "cancel" };
+    const cleanup = new ProviderCleanupError(
+      "process-ownership",
+      ["helper-root"],
+      {},
+      { operation: "prepare_owned_process" },
+    );
+    let closes = 0;
+    const failure = new DarwinProcessOwnershipInspectionError(
+      "helper cleanup failed",
+      {
+        ...(cancelled ? { cancellation: { reason } } : {}),
+        cleanupFailure: cleanup,
+        cleanupOwner: {
+          close: async () => {
+            closes++;
+            releaseOwnedCleanup(cleanup);
+          },
+        },
+      },
+    );
+    const prepare = vi
+      .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+      .mockImplementation(async () => {
+        if (cancelled) controller.abort(reason);
+        throw failure;
+      });
+    const worker = new WebBundleAnalysisWorker();
+    try {
+      const error = failureOf(
+        await worker.analyze(makeScript("0"), 5_000, controller.signal),
+      );
+      const primary = primaryAnalysisError(error);
+      if (cancelled) {
+        expect(primary).toBeInstanceOf(AnalysisCancelledError);
+        expect(primary.cause).toBe(reason);
+      } else expect(primary.cause).toBe(failure);
+      expect(error).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: ["helper-root"],
+      });
+      expect(closes).toBe(0);
+      await worker.close();
+      expect(error).toMatchObject({
+        cleanupIncomplete: false,
+        cleanupResources: [],
+      });
+      expect(closes).toBe(1);
+    } finally {
+      try {
+        await worker.close();
+      } finally {
+        prepare.mockRestore();
+      }
+    }
+  },
+);
+
+it("keeps a refused script's syntax facts and states the allowance the host sent", async () => {
+  const source = [
+    "/* __webpack_require__ */ function probe(input, env) { var m; if (env.first) m = env.first.info;",
+    ...Array.from(
+      { length: 4 },
+      (_, index) =>
+        `if (/case${String(index)}/.test(input)) m = m[${String(index % 2)}];`,
+    ),
+    "m[1] = input.length; var c = new Map(); c.get('k'); fetch('/refused'); return m; }",
+  ].join(" ");
+  const script = makeScript(source);
+  const allowance = { aliasStates: 8, source: "runtime" } as const;
+  const worker = new WebBundleAnalysisWorker(
+    WEB_BUNDLE_WORKER_LIMITS.heapMb,
+    launcherFor({ kind: "source" }),
+  );
+  try {
+    const result = await worker.analyze(
+      script,
+      10_000,
+      undefined,
+      undefined,
+      allowance,
+    );
+    if (!result.ok) throw result.error.error;
+    const refusal = javaScriptMemberMutationRefusal(
+      "analyze_web_bundle",
+      allowance,
+    );
+    expect(result.value).toEqual({
+      status: "unavailable",
+      script_key: script.script_key,
+      reason: "resource_constraint",
+      detail: expect.stringContaining("more than 8 alias states"),
+      limit: refusal.limit,
+      remediation: projectAnalysisError(refusal).remediation.action,
+      partial: {
+        refused_phase: "member-mutations",
+        parse_status: "parsed",
+        inferences: [
+          expect.objectContaining({
+            kind: "bundle_runtime",
+            value: "webpack",
+          }),
+        ],
+      },
+    });
+  } finally {
+    await worker.close();
+  }
+});
 
 it("reuses one real owned worker for completed facts from consecutive scripts", async () => {
   const children: ProviderProcessHandle[] = [];
@@ -365,41 +592,26 @@ it("retains exit-7 output when abort follows the observed exit", async () => {
   for (const abortAfterExit of [false, true]) {
     const reason = { opaque: "exit observed before abort" };
     const controller = new AbortController();
-    const worker = new WebBundleAnalysisWorker(
-      128,
-      launcherFor(
-        { kind: "protocol", failure: "exit-7" },
-        {
-          onSpawn: ({ process: child }) => {
-            if (abortAfterExit)
-              child.once("exit", () =>
-                queueMicrotask(() => controller.abort(reason)),
-              );
-          },
-        },
-      ),
-    );
-    try {
-      const result = await worker.analyze(
-        makeScript("fetch('/exit-7');"),
-        5_000,
-        controller.signal,
-      );
-      const error = failureOf(result);
-      expect(error).toBeInstanceOf(AnalysisOutputError);
-      expect(error.capturedOutput?.exit_code).toBe(7);
-      expect(error.capturedOutput?.stderr).toContain("controlled exit 7");
-      if (abortAfterExit) {
-        expect(error.secondaryFailures).toHaveLength(1);
-        expect(error.secondaryFailures[0]).toBeInstanceOf(
-          AnalysisCancelledError,
-        );
-        expect(error.secondaryFailures[0]?.cause).toBe(reason);
-      } else {
-        expect(error.secondaryFailures).toHaveLength(0);
-      }
-    } finally {
-      await worker.close();
+    const error = await analysisFailure({
+      worker: { kind: "protocol", failure: "exit-7" },
+      script: "fetch('/exit-7');",
+      signal: controller.signal,
+      onSpawn: ({ process: child }) => {
+        if (abortAfterExit)
+          child.once("exit", () =>
+            queueMicrotask(() => controller.abort(reason)),
+          );
+      },
+    });
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.capturedOutput?.exit_code).toBe(7);
+    expect(error.capturedOutput?.stderr).toContain("controlled exit 7");
+    if (abortAfterExit) {
+      expect(error.secondaryFailures).toHaveLength(1);
+      expect(error.secondaryFailures[0]).toBeInstanceOf(AnalysisCancelledError);
+      expect(error.secondaryFailures[0]?.cause).toBe(reason);
+    } else {
+      expect(error.secondaryFailures).toHaveLength(0);
     }
   }
 });
@@ -425,8 +637,6 @@ it("keeps cancellation when abort is observed before a later child exit", async 
     return {
       ...spawned,
       cleanup: async () => {
-        // Cancellation is already observed. Explicitly release the fixture's
-        // later exit before invoking the real process-group cleanup owner.
         spawned.process.stdin?.write("{}\n");
         await waitForExit(spawned.process);
         return spawned.cleanup === undefined
@@ -455,36 +665,23 @@ it("keeps a code-0 exit pending while an inherited output pipe can still produce
   for (const abortAfterExit of [false, true]) {
     const reason = { opaque: "code-0 exit while inherited pipe is open" };
     const controller = new AbortController();
-    const worker = new WebBundleAnalysisWorker(
-      128,
-      launcherFor(
-        { kind: "protocol", failure: "zero-exit-held-pipe" },
-        {
-          onSpawn: ({ process: child }) => {
-            if (abortAfterExit)
-              child.once("exit", () =>
-                queueMicrotask(() => controller.abort(reason)),
-              );
-          },
-        },
-      ),
-    );
-    try {
-      const result = await worker.analyze(
-        makeScript("fetch('/zero-exit-held-pipe');"),
-        5_000,
-        controller.signal,
-      );
-      const error = failureOf(result);
-      if (abortAfterExit) {
-        expect(error).toBeInstanceOf(AnalysisCancelledError);
-        expect(error.cause).toBe(reason);
-      } else {
-        expect(error).toBeInstanceOf(AnalysisOutputError);
-        expect(error.capturedOutput?.exit_code).toBe(0);
-      }
-    } finally {
-      await worker.close();
+    const error = await analysisFailure({
+      worker: { kind: "protocol", failure: "zero-exit-held-pipe" },
+      script: "fetch('/zero-exit-held-pipe');",
+      signal: controller.signal,
+      onSpawn: ({ process: child }) => {
+        if (abortAfterExit)
+          child.once("exit", () =>
+            queueMicrotask(() => controller.abort(reason)),
+          );
+      },
+    });
+    if (abortAfterExit) {
+      expect(error).toBeInstanceOf(AnalysisCancelledError);
+      expect(error.cause).toBe(reason);
+    } else {
+      expect(error).toBeInstanceOf(AnalysisOutputError);
+      expect(error.capturedOutput?.exit_code).toBe(0);
     }
   }
 });
@@ -492,76 +689,46 @@ it("keeps a code-0 exit pending while an inherited output pipe can still produce
 it("retains EOF without a terminal response when abort follows the close event", async () => {
   const reason = { opaque: "abort queued after owned output close" };
   const controller = new AbortController();
-  const worker = new WebBundleAnalysisWorker(
-    128,
-    launcherFor(
-      { kind: "protocol", failure: "zero-exit-held-pipe" },
-      {
-        onSpawn: ({ process: child }) => {
-          child.once("close", () =>
-            queueMicrotask(() => controller.abort(reason)),
-          );
-        },
-      },
-    ),
-  );
-  try {
-    const result = await worker.analyze(
-      makeScript("fetch('/eof-before-abort');"),
-      5_000,
-      controller.signal,
-    );
-    const error = failureOf(result);
-    expect(error).toBeInstanceOf(AnalysisOutputError);
-    expect(error.message).toContain("output closed before completing");
-    expect(error.capturedOutput?.exit_code).toBe(0);
-    expect(error.secondaryFailures).toHaveLength(1);
-    expect(error.secondaryFailures[0]).toBeInstanceOf(AnalysisCancelledError);
-    expect(error.secondaryFailures[0]?.cause).toBe(reason);
-  } finally {
-    await worker.close();
-  }
+  const error = await analysisFailure({
+    worker: { kind: "protocol", failure: "zero-exit-held-pipe" },
+    script: "fetch('/eof-before-abort');",
+    signal: controller.signal,
+    onSpawn: ({ process: child }) => {
+      child.once("close", () => queueMicrotask(() => controller.abort(reason)));
+    },
+  });
+  expect(error).toBeInstanceOf(AnalysisOutputError);
+  expect(error.message).toContain("output closed before completing");
+  expect(error.capturedOutput?.exit_code).toBe(0);
+  expect(error.secondaryFailures).toHaveLength(1);
+  expect(error.secondaryFailures[0]).toBeInstanceOf(AnalysisCancelledError);
+  expect(error.secondaryFailures[0]?.cause).toBe(reason);
 });
 
 it("retains startup EOF without a ready frame when abort follows the close event", async () => {
   for (const abortAfterClose of [false, true]) {
     const reason = { opaque: "abort queued after startup output close" };
     const controller = new AbortController();
-    const worker = new WebBundleAnalysisWorker(
-      128,
-      launcherFor(
-        { kind: "exit-before-ready" },
-        {
-          onSpawn: ({ process: child }) => {
-            if (abortAfterClose)
-              child.once("close", () =>
-                queueMicrotask(() => controller.abort(reason)),
-              );
-          },
-        },
-      ),
-    );
-    try {
-      const result = await worker.analyze(
-        makeScript("fetch('/startup-eof');"),
-        5_000,
-        controller.signal,
-      );
-      const error = failureOf(result);
-      expect(error).toBeInstanceOf(AnalysisOutputError);
-      expect(error.message).toContain("output closed before completing");
-      expect(error.capturedOutput?.exit_code).toBe(0);
-      if (abortAfterClose) {
-        expect(error.secondaryFailures).toHaveLength(1);
-        expect(error.secondaryFailures[0]).toBeInstanceOf(
-          AnalysisCancelledError,
-        );
-        expect(error.secondaryFailures[0]?.cause).toBe(reason);
-      } else {
-        expect(error.secondaryFailures).toHaveLength(0);
-      }
-    } finally {
-      await worker.close();
+    const error = await analysisFailure({
+      worker: { kind: "exit-before-ready" },
+      script: "fetch('/startup-eof');",
+      signal: controller.signal,
+      onSpawn: ({ process: child }) => {
+        if (abortAfterClose)
+          child.once("close", () =>
+            queueMicrotask(() => controller.abort(reason)),
+          );
+      },
+    });
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.message).toContain("output closed before completing");
+    expect(error.capturedOutput?.exit_code).toBe(0);
+    if (abortAfterClose) {
+      expect(error.secondaryFailures).toHaveLength(1);
+      expect(error.secondaryFailures[0]).toBeInstanceOf(AnalysisCancelledError);
+      expect(error.secondaryFailures[0]?.cause).toBe(reason);
+    } else {
+      expect(error.secondaryFailures).toHaveLength(0);
     }
   }
 });
@@ -569,74 +736,46 @@ it("retains startup EOF without a ready frame when abort follows the close event
 it("retains exit-time truncation when abort follows an oversized stderr exit", async () => {
   const reason = { opaque: "oversized stderr exit observed before abort" };
   const controller = new AbortController();
-  const worker = new WebBundleAnalysisWorker(
-    128,
-    launcherFor(
-      { kind: "protocol", failure: "truncated-exit" },
-      {
-        onSpawn: ({ process: child }) => {
-          child.once("exit", () =>
-            queueMicrotask(() => controller.abort(reason)),
-          );
-        },
-      },
-    ),
+  const error = await analysisFailure({
+    worker: { kind: "protocol", failure: "truncated-exit" },
+    script: "fetch('/truncated-exit');",
+    signal: controller.signal,
+    onSpawn: ({ process: child }) => {
+      child.once("exit", () => queueMicrotask(() => controller.abort(reason)));
+    },
+  });
+  expect(error).toBeInstanceOf(AnalysisOutputError);
+  expect(error.capturedOutput?.exit_code).toBe(7);
+  expect(error.capturedOutput?.truncated).toBe(true);
+  expect(Buffer.byteLength(error.capturedOutput?.stderr ?? "")).toBeLessThan(
+    300 * 1024,
   );
-  try {
-    const result = await worker.analyze(
-      makeScript("fetch('/truncated-exit');"),
-      5_000,
-      controller.signal,
-    );
-    const error = failureOf(result);
-    expect(error).toBeInstanceOf(AnalysisOutputError);
-    expect(error.capturedOutput?.exit_code).toBe(7);
-    expect(error.capturedOutput?.truncated).toBe(true);
-    expect(Buffer.byteLength(error.capturedOutput?.stderr ?? "")).toBeLessThan(
-      300 * 1024,
-    );
-    expect(error.secondaryFailures[0]?.cause).toBe(reason);
-  } finally {
-    await worker.close();
-  }
+  expect(error.secondaryFailures[0]?.cause).toBe(reason);
 });
 
 it("keeps malformed protocol output primary when abort follows its observation", async () => {
   const reason = { opaque: "malformed frame observed before abort" };
   for (const abortAfterFrame of [false, true]) {
     const controller = new AbortController();
-    const worker = new WebBundleAnalysisWorker(
-      128,
-      launcherFor(
-        { kind: "protocol", failure: "malformed" },
-        {
-          onSpawn: ({ process: child }) => {
-            if (abortAfterFrame)
-              child.stdout?.on("data", (chunk) => {
-                if (String(chunk).includes("{not-json}"))
-                  queueMicrotask(() => controller.abort(reason));
-              });
-          },
-        },
-      ),
-    );
-    try {
-      const result = await worker.analyze(
-        makeScript("fetch('/malformed');"),
-        5_000,
-        controller.signal,
-      );
-      const error = failureOf(result);
-      expect(error).toBeInstanceOf(AnalysisOutputError);
-      expect(error.message).toContain("Invalid web analyzer control frame");
-      if (abortAfterFrame) {
-        expect(error.secondaryFailures).toHaveLength(1);
-        expect(error.secondaryFailures[0]?.cause).toBe(reason);
-      } else {
-        expect(error.secondaryFailures).toHaveLength(0);
-      }
-    } finally {
-      await worker.close();
+    const error = await analysisFailure({
+      worker: { kind: "protocol", failure: "malformed" },
+      script: "fetch('/malformed');",
+      signal: controller.signal,
+      onSpawn: ({ process: child }) => {
+        if (abortAfterFrame)
+          child.stdout?.on("data", (chunk) => {
+            if (String(chunk).includes("{not-json}"))
+              queueMicrotask(() => controller.abort(reason));
+          });
+      },
+    });
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.message).toContain("Invalid web analyzer control frame");
+    if (abortAfterFrame) {
+      expect(error.secondaryFailures).toHaveLength(1);
+      expect(error.secondaryFailures[0]?.cause).toBe(reason);
+    } else {
+      expect(error.secondaryFailures).toHaveLength(0);
     }
   }
 });
@@ -644,30 +783,53 @@ it("keeps malformed protocol output primary when abort follows its observation",
 it("does not let a failure frame for another job replace cancellation", async () => {
   const reason = { opaque: "unrelated frame observed before abort" };
   const controller = new AbortController();
+  const error = await analysisFailure({
+    worker: { kind: "protocol", failure: "wrong-job-failure" },
+    script: "fetch('/wrong-job');",
+    signal: controller.signal,
+    onSpawn: ({ process: child }) => {
+      child.stdout?.on("data", (chunk) => {
+        if (String(chunk).includes("failure for another request"))
+          queueMicrotask(() => controller.abort(reason));
+      });
+    },
+  });
+  expect(error).toBeInstanceOf(AnalysisCancelledError);
+  expect(error.cause).toBe(reason);
+  expect(error.secondaryFailures).toHaveLength(0);
+});
+
+it("sends the accepted member-mutation allowance and names its setting on refusal", async () => {
   const worker = new WebBundleAnalysisWorker(
     128,
-    launcherFor(
-      { kind: "protocol", failure: "wrong-job-failure" },
-      {
-        onSpawn: ({ process: child }) => {
-          child.stdout?.on("data", (chunk) => {
-            if (String(chunk).includes("failure for another request"))
-              queueMicrotask(() => controller.abort(reason));
-          });
-        },
-      },
-    ),
+    launcherFor({ kind: "protocol", failure: "work-refusal" }),
   );
   try {
-    const result = await worker.analyze(
-      makeScript("fetch('/wrong-job');"),
-      5_000,
-      controller.signal,
+    const error = failureOf(
+      await worker.analyze(
+        makeScript("fetch('/work');"),
+        5_000,
+        undefined,
+        undefined,
+        { aliasStates: 2048, source: "setting" },
+      ),
     );
-    const error = failureOf(result);
-    expect(error).toBeInstanceOf(AnalysisCancelledError);
-    expect(error.cause).toBe(reason);
-    expect(error.secondaryFailures).toHaveLength(0);
+    if (!(error instanceof AnalysisResourceConstraintError))
+      throw new Error("Expected a worker resource constraint failure");
+    expect(error).toMatchObject({
+      resource: "cpu",
+      retryable: false,
+      limit: {
+        setting: "javascript.member_mutation_alias_states",
+        effective_value: 2048,
+        source: "setting",
+      },
+    });
+    expect(error.fixedAllowance).toBeUndefined();
+    expect(error.reportedLimits).toMatchObject({
+      [JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT]: 2048,
+      sent_source: "setting",
+    });
   } finally {
     await worker.close();
   }
@@ -724,36 +886,58 @@ it("consumes a final frame before an inherited descendant pipe closes", async ()
   }
 });
 
-it("projects a heap-marker exit with the runtime's exhausted resource", async () => {
-  const heapMb = 256;
-  const worker = new WebBundleAnalysisWorker(
-    heapMb,
-    launcherFor({ kind: "protocol", failure: "heap-exit" }),
-  );
-  try {
-    const error = failureOf(
-      await worker.analyze(makeScript("report heap exit"), 15_000),
-    );
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    const exhaustion = webBundleMemoryExhaustion({
-      runtime: javaScriptRuntime(process.versions).id,
+it.each(["heap-exit", "heap-exit-after-noise"] as const)(
+  "projects a heap-marker exit with the runtime's exhausted resource (%s)",
+  async (failure) => {
+    const heapMb = 256;
+    const worker = new WebBundleAnalysisWorker(
       heapMb,
-      memoryLimitReached: false,
-      processMemoryLimitBytes: javaScriptWorkerMemoryLimitBytes(heapMb),
-    });
-    expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
-    expect(error).toMatchObject({
-      remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
-      reportedLimits: {
-        max_heap_mb: heapMb,
-        worker_process_memory_limit_bytes:
-          javaScriptWorkerMemoryLimitBytes(heapMb),
-      },
-    });
-  } finally {
-    await worker.close();
-  }
-});
+      launcherFor({ kind: "protocol", failure }),
+    );
+    try {
+      const error = failureOf(
+        await worker.analyze(makeScript("report heap exit"), 15_000),
+      );
+      expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+      const exhaustion = webBundleMemoryExhaustion({
+        runtime: javaScriptRuntime(process.versions).id,
+        heapMb,
+        memoryLimitReached: false,
+        processMemoryLimitBytes: javaScriptWorkerMemoryLimitBytes(heapMb),
+      });
+      expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
+      const action = projectAnalysisError(error).remediation.action;
+      if (exhaustion.kind === "bun-allocation")
+        expect(action).toBe(webBundleHeapExhaustedRemediation(exhaustion));
+      else expect(action).toContain("max_heap_mb");
+      expect(error).toMatchObject({
+        ...(exhaustion.kind === "bun-allocation"
+          ? {}
+          : {
+              limit: {
+                control_kind: "parameter",
+                parameter: "max_heap_mb",
+                effective_value: heapMb,
+              },
+            }),
+        reportedLimits: {
+          max_heap_mb: heapMb,
+          worker_process_memory_limit_bytes:
+            javaScriptWorkerMemoryLimitBytes(heapMb),
+        },
+        diagnostics: {
+          runtime_exhaustion_report: {
+            runtime: "v8",
+            stream: "stderr",
+            line_complete: true,
+          },
+        },
+      });
+    } finally {
+      await worker.close();
+    }
+  },
+);
 
 it("does not classify heap-marker stderr from a healthy worker as exhaustion", async () => {
   const worker = new WebBundleAnalysisWorker(
@@ -780,37 +964,36 @@ it("projects late stderr tails with completeness from the actual selection point
   for (const abortAfterExit of [false, true]) {
     const reason = { opaque: "abort after exit but after late stderr tail" };
     const controller = new AbortController();
-    const worker = new WebBundleAnalysisWorker(
-      128,
-      launcherFor(
-        { kind: "protocol", failure: "tail-exit" },
-        {
-          onSpawn: ({ process: child }) => {
-            if (abortAfterExit)
-              child.once("exit", () =>
-                setTimeout(() => controller.abort(reason), 150),
-              );
-          },
-        },
-      ),
-    );
-    try {
-      const result = await worker.analyze(
-        makeScript("fetch('/late-tail');"),
-        5_000,
-        controller.signal,
-      );
-      const error = failureOf(result);
-      expect(error).toBeInstanceOf(AnalysisOutputError);
-      expect(error.capturedOutput?.stderr).toContain("early exit marker");
-      expect(error.capturedOutput?.stderr).toContain("late tail marker");
-      expect(error.capturedOutput?.truncated).toBe(abortAfterExit);
-      if (abortAfterExit)
-        expect(error.secondaryFailures[0]?.cause).toBe(reason);
-      else expect(error.secondaryFailures).toHaveLength(0);
-    } finally {
-      await worker.close();
-    }
+    const error = await analysisFailure({
+      worker: {
+        kind: "protocol",
+        failure: abortAfterExit ? "tail-exit-held-pipe" : "tail-exit",
+      },
+      script: "fetch('/late-tail');",
+      signal: controller.signal,
+      onSpawn: ({ process: child, root }) => {
+        child.once("exit", () => {
+          if (root !== undefined)
+            void writeFile(join(root, tailRelease), "").catch(
+              (cause: unknown) => controller.abort(cause),
+            );
+        });
+        if (!abortAfterExit) return;
+        let seen = "";
+        child.stderr?.on("data", function observe(chunk: Buffer) {
+          seen += chunk.toString("utf8");
+          if (!seen.includes(lateTailMarker)) return;
+          child.stderr?.off("data", observe);
+          queueMicrotask(() => controller.abort(reason));
+        });
+      },
+    });
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.capturedOutput?.stderr).toContain("early exit marker");
+    expect(error.capturedOutput?.stderr).toContain(lateTailMarker);
+    expect(error.capturedOutput?.truncated).toBe(abortAfterExit);
+    if (abortAfterExit) expect(error.secondaryFailures[0]?.cause).toBe(reason);
+    else expect(error.secondaryFailures).toHaveLength(0);
   }
 });
 
@@ -878,7 +1061,7 @@ it("contains child heap exhaustion and reuses the host for a later script", asyn
     expect(roots[0]).toBe(roots[1]);
     await access(roots[0]!);
     await worker.close();
-    await expect(access(roots[0]!)).rejects.toThrow();
+    await expect(access(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await worker.close();
   }
@@ -924,7 +1107,7 @@ it("cancels during the late ready handshake and retains failed cleanup until exa
     await worker.close();
     expect(error.cleanupIncomplete).toBe(false);
     expect(resolvedAnalysisError(error).cause).toBe(reason);
-    await expect(access(children[0]?.root ?? "")).rejects.toThrow();
+    await expectRemoved(children[0]?.root);
     await waitForExit(children[0]!.process);
   } finally {
     if (
@@ -1019,7 +1202,6 @@ it("preserves literal replacement characters in valid UTF-8 worker facts", async
       makeScript("fetch('/literal-�');"),
       10_000,
     );
-    expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(result.error.error.message);
     if (result.value.status !== "analyzed")
       throw new Error("Expected analyzed worker facts");
@@ -1035,3 +1217,115 @@ it("preserves literal replacement characters in valid UTF-8 worker facts", async
     path: root,
   });
 });
+
+it("retries independent browser workers once while an earlier exact owner remains stuck", async () => {
+  const cleanup = new WebBundleWorkerCleanup();
+  const failures = [true, true];
+  const attempts = [0, 0];
+  const roots: string[] = [];
+  let spawning = 0;
+  let releaseSpawns: () => void = () => {};
+  const bothSpawning = new Promise<void>((resolve) => {
+    releaseSpawns = resolve;
+  });
+  const workers = [0, 1].map((index) => {
+    const launch = launcherFor({ kind: "protocol", failure: "malformed" });
+    return new WebBundleAnalysisWorker(
+      128,
+      async (request) => {
+        const child = await launch(request);
+        roots[index] = request.cwd!;
+        if (++spawning === 2) releaseSpawns();
+        await bothSpawning;
+        return {
+          ...child,
+          cleanup: async () => {
+            attempts[index]! += 1;
+            return failures[index]
+              ? {
+                  cleaned: false,
+                  reason: `exact worker ${index} cleanup blocked`,
+                }
+              : child.cleanup!();
+          },
+        };
+      },
+      cleanup,
+    );
+  });
+  try {
+    const results = await Promise.all(
+      workers.map((worker) =>
+        worker.analyze(makeScript("fetch('/mixed-cleanup');"), 10_000),
+      ),
+    );
+    const errors = results.map(failureOf);
+    expect(errors.every((error) => error.cleanupIncomplete)).toBe(true);
+    expect(attempts).toEqual([1, 1]);
+    failures[1] = false;
+    await expect(cleanup.retry()).rejects.toThrow(ProviderCleanupError);
+    expect(attempts).toEqual([2, 2]);
+    expect(errors[0]?.cleanupIncomplete).toBe(true);
+    expect(errors[1]?.cleanupIncomplete).toBe(false);
+    await access(roots[0]!);
+    await expect(access(roots[1]!)).rejects.toMatchObject({ code: "ENOENT" });
+    failures[0] = false;
+    await cleanup.retry();
+    expect(attempts).toEqual([3, 2]);
+    expect(errors[0]?.cleanupIncomplete).toBe(false);
+    await expect(access(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    failures.fill(false);
+    await Promise.all(workers.map((worker) => worker.close()));
+    await cleanup.retry();
+  }
+});
+
+it.each(["typed", "physical"] as const)(
+  "preserves %s ownership-admission facts from the recording worker launcher",
+  async (kind) => {
+    const controller = new AbortController();
+    const physical = new Error("physical worker admission failure");
+    const reason =
+      kind === "physical" ? physical : { caller: "cancel worker admission" };
+    const prepare = vi
+      .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+      .mockResolvedValue();
+    const launcher = vi.fn<typeof spawnOwnedProviderProcess>(
+      async (options) => {
+        expect(options.signal).toBeDefined();
+        controller.abort(reason);
+        expect(options.signal?.reason).toBe(reason);
+        throw kind === "typed"
+          ? new ProcessOwnershipInspectionCancelled(reason)
+          : physical;
+      },
+    );
+    const worker = new WebBundleAnalysisWorker(128, launcher);
+    try {
+      const error = failureOf(
+        await worker.analyze(makeScript("0"), 5_000, controller.signal),
+      );
+      if (kind === "typed")
+        expect(error).toBeInstanceOf(AnalysisCancelledError);
+      else {
+        expect(error).toBeInstanceOf(AnalysisOutputError);
+        expect(
+          error.secondaryFailures.some((failure) => failure.cause === reason),
+        ).toBe(true);
+      }
+      expect(error.cause).toBe(reason);
+      expect(launcher).toHaveBeenCalledOnce();
+      launcher.mockImplementationOnce(launcherFor({ kind: "source" }));
+      const recovered = await worker.analyze(
+        makeScript("fetch('/after-admission');"),
+        5_000,
+      );
+      expect(recovered.ok).toBe(true);
+      expect(launcher).toHaveBeenCalledTimes(2);
+    } finally {
+      prepare.mockRestore();
+      await worker.close();
+    }
+  },
+);

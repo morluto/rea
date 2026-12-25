@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   buildNodeSeaBlob,
@@ -15,6 +16,7 @@ import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
 } from "../../src/domain/artifactGraph.js";
+// distinct-adapter: CLI checks real Node-produced SEA blobs, empty-body asset-table refusal and outer ELF fallback limitations. MCP checks PE parser budget reporting when Node SEA inventory exhausts.
 
 cliTest.for(["elf", "mach-o", "pe"] as const)(
   "inventories and extracts %s SEA through the compiled CLI",
@@ -37,13 +39,7 @@ cliTest.for(["elf", "mach-o", "pe"] as const)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("node-sea");
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -110,18 +106,11 @@ cliTest(
     ]);
     expect(generated.exitCode, generated.stdout + generated.stderr).toBe(0);
     const source = join(root, "application");
-    // Node produces the blob; only its ELF carrier is synthetic.
     await writeFile(source, nodeSeaElf({ blob: await readFile(blobPath) }));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("complete");
     expect(
       graph.occurrences.find(
@@ -153,7 +142,6 @@ cliTest(
       { name: "data/café.txt", body: "composed key" },
       { name: "data/cafe\u0301.txt", body: "decomposed key" },
     ];
-    // The SEA blob follows Node's format; nodeSeaElf supplies a synthetic carrier.
     await writeFile(
       source,
       nodeSeaElf({
@@ -274,26 +262,42 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("node-sea");
     expect(
-      inspection.next_probes.map((probe) => probe.operation),
+      graph.occurrences.find((row) => row.logical_path === "main"),
+    ).toMatchObject({
+      artifact_kind: "javascript",
+      artifact_format: "javascript-bundle",
+      format_metadata: {
+        kind: "node-sea-entry",
+        role: "main-script",
+        source_path: "main",
+      },
+    });
+    expect(
+      inspection.next_probes.map(({ operation }) => operation),
     ).not.toContain("analyze_javascript_application");
   },
 );
 
-cliTest("rejects a malformed SEA blob through the CLI", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-sea-invalid-cli-");
-  const source = join(root, "application");
-  await writeFile(source, nodeSeaElf({ blob: Buffer.alloc(16) }));
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stdout + result.stderr).toContain("Node SEA blob magic");
-});
+cliTest(
+  "falls back to outer ELF inventory with a limitation for a malformed SEA blob through the CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sea-invalid-cli-");
+    const source = join(root, "application");
+    await writeFile(source, nodeSeaElf({ blob: Buffer.alloc(16) }));
+    const result = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(result);
+    expect(graph.manifest.root_format).toBe("elf");
+    expect(graph.limitations).toContainEqual(
+      expect.stringMatching(/Node SEA recognition remains unknown/iu),
+    );
+    expect(graph.limitations).toContainEqual(expect.stringMatching(/magic/iu));
+  },
+);
 
 cliTest(
   "refuses an empty-body SEA asset table over its record bound",
@@ -315,8 +319,49 @@ cliTest(
       arguments: ["inspect-artifact", source, "--json"],
     });
     expect(result.exitCode).not.toBe(0);
-    expect(result.stdout + result.stderr).toContain(
-      "Node SEA asset count exceeds",
+    expect(result.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reason: "limit",
+        boundary: "capacity",
+        reader_limit: {
+          parameter: "artifact_limits.node_sea.asset_count",
+          effective_value: 100_000,
+          required_value: 100_001,
+          unit: "count",
+          can_increase: true,
+        },
+      },
+    });
+  },
+);
+
+cliTest(
+  "keeps ELF inventory and reports the blob-relative SEA shortage through inspect-artifact",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sea-cut-cli-");
+    const source = join(root, "application");
+    const blob = buildNodeSeaBlob({ codePath: "a.js", main: "abc" });
+    const carrier = nodeSeaElf({ blob: blob.subarray(0, -1) });
+    await writeFile(source, carrier);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
     );
+    expect(graph.manifest.root_format).toBe("elf");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "."),
+    ).toMatchObject({
+      artifact_format: "elf",
+    });
+    expect(graph.limitations).toContainEqual(
+      expect.stringMatching(/Node SEA recognition remains unknown/iu),
+    );
+    expect(graph.limitations).toContainEqual(
+      expect.stringContaining(
+        `value at blob offset ${blob.length - 3} has 2 bytes and needs at least 3`,
+      ),
+    );
+    expect((await readFile(source)).equals(carrier)).toBe(true);
   },
 );

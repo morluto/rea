@@ -1,11 +1,11 @@
 import { types } from "node:util";
 import { z } from "zod";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
+import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
-/** Maximum JSON nesting accepted before recursive result cloning. */
 export const MAX_JSON_DEPTH = 1000;
 
-/** JSON-safe value shared by domain, application, and adapter boundaries. */
 export type JsonValue =
   | string
   | number
@@ -14,26 +14,145 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+export const equalJsonValues = (
+  left: JsonValue | undefined,
+  right: JsonValue | undefined,
+): boolean => {
+  if (left === right) return true;
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== "object" ||
+    typeof right !== "object"
+  )
+    return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++)
+      if (!equalJsonValues(left[index], right[index])) return false;
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys)
+    if (
+      !Object.prototype.propertyIsEnumerable.call(right, key) ||
+      !equalJsonValues(left[key], right[key])
+    )
+      return false;
+  return true;
+};
+
+const jsonTokenUnit = (code: number): boolean =>
+  (code >= 0x30 && code <= 0x39) ||
+  (code >= 0x41 && code <= 0x5a) ||
+  (code >= 0x61 && code <= 0x7a) ||
+  code === 0x2b ||
+  code === 0x2d ||
+  code === 0x2e;
+
+export const countJsonValues = (source: string, limit: number): number => {
+  let values = 0;
+  let inString = false;
+  let inToken = false;
+  for (let index = 0; index < source.length; index++) {
+    const code = source.charCodeAt(index);
+    if (inString) {
+      if (code === 0x5c) index++;
+      else if (code === 0x22) inString = false;
+      continue;
+    }
+    if (jsonTokenUnit(code)) {
+      if (inToken) continue;
+      inToken = true;
+    } else {
+      inToken = false;
+      if (code === 0x22) inString = true;
+      else if (code !== 0x7b && code !== 0x5b) continue;
+    }
+    values++;
+    if (values > limit) return values;
+  }
+  return values;
+};
+
 const immutableValidation = new WeakMap<object, string | undefined>();
 
-/** Validate JSON meaning and nesting without cloning a trusted immutable value. */
-export const jsonValueValidationIssue = (root: unknown): string | undefined => {
-  const steps = jsonValueValidationSteps(root);
+interface JsonValidationOptions {
+  readonly omitUndefinedMembers?: boolean;
+  readonly sharedContainers?: WeakSet<object> | undefined;
+}
+
+export const jsonValueValidationIssue = (
+  root: unknown,
+  options: JsonValidationOptions = {},
+): string | undefined => {
+  const steps = jsonValueValidationSteps(root, options);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
   }
 };
 
-function* ownEnumerableKeys(value: Record<string, unknown>): Generator<string> {
-  for (const key in value) if (Object.hasOwn(value, key)) yield key;
-}
+export const jsonValueExceedsDepth = (
+  root: JsonValue,
+  limit: number,
+): boolean => {
+  type DepthFrame =
+    | {
+        readonly kind: "array";
+        readonly value: readonly JsonValue[];
+        index: number;
+      }
+    | {
+        readonly kind: "object";
+        readonly value: Record<string, JsonValue>;
+        readonly keys: readonly string[];
+        index: number;
+      };
+  const frames: DepthFrame[] = [];
+  let value: JsonValue = root;
+  let depth = 0;
+  let inspect = true;
+  for (;;) {
+    if (inspect) {
+      if (depth > limit) return true;
+      if (Array.isArray(value)) {
+        if (value.length > 0) frames.push({ kind: "array", value, index: 0 });
+      } else if (isRecord(value)) {
+        const keys = Object.keys(value);
+        if (keys.length > 0)
+          frames.push({ kind: "object", value, keys, index: 0 });
+      }
+      inspect = false;
+      continue;
+    }
+    const frame = frames[frames.length - 1];
+    if (frame === undefined) return false;
+    if (frame.kind === "array") {
+      if (frame.index >= frame.value.length) {
+        frames.pop();
+        continue;
+      }
+      value = frame.value[frame.index++]!;
+      depth = frames.length;
+      inspect = true;
+      continue;
+    }
+    if (frame.index >= frame.keys.length) {
+      frames.pop();
+      continue;
+    }
+    value = frame.value[frame.keys[frame.index++]!]!;
+    depth = frames.length;
+    inspect = true;
+  }
+};
 
-/** Validate JSON in bounded steps; cache only authenticated immutable roots. */
 export function* jsonValueValidationSteps(
   root: unknown,
+  options: JsonValidationOptions = {},
 ): Generator<void, string | undefined> {
   const immutable =
     typeof root === "object" && root !== null && isImmutableJsonSnapshot(root)
@@ -50,15 +169,35 @@ export function* jsonValueValidationSteps(
         readonly kind: "array";
         readonly value: unknown[];
         readonly depth: number;
+        deepest: number;
         index: number;
       }
     | {
         readonly kind: "object";
         readonly value: Record<string, unknown>;
         readonly depth: number;
-        readonly keys: Generator<string>;
+        deepest: number;
+        readonly keys: readonly string[];
+        index: number;
       };
   const pending: Frame[] = [];
+  const { sharedContainers } = options;
+  const sharedDepths =
+    sharedContainers === undefined
+      ? undefined
+      : new WeakMap<object, number | null>();
+  const updateParentDepth = (deepest: number): void => {
+    const parent = pending[pending.length - 1];
+    if (parent !== undefined && deepest > parent.deepest)
+      parent.deepest = deepest;
+  };
+  const complete = (frame: Frame): void => {
+    pending.pop();
+    if (sharedContainers?.has(frame.value))
+      sharedDepths?.set(frame.value, frame.deepest - frame.depth);
+    if (sharedContainers !== undefined) updateParentDepth(frame.deepest);
+  };
+  const nestingError = `JSON value exceeds maximum nesting depth of ${MAX_JSON_DEPTH}. This release has no runtime override.`;
   let value = root;
   let depth = 0;
   let inspect = true;
@@ -69,10 +208,25 @@ export function* jsonValueValidationSteps(
         examined = 0;
         yield;
       }
-      if (depth > MAX_JSON_DEPTH)
-        return finish(
-          `JSON value exceeds maximum nesting depth of ${MAX_JSON_DEPTH}. This release has no runtime override.`,
-        );
+      if (depth > MAX_JSON_DEPTH) return finish(nestingError);
+      if (
+        sharedDepths !== undefined &&
+        typeof value === "object" &&
+        value !== null &&
+        sharedContainers?.has(value)
+      ) {
+        const cachedDepth = sharedDepths.get(value);
+        if (cachedDepth === null)
+          return finish("JSON values cannot contain circular references");
+        if (cachedDepth !== undefined) {
+          if (depth + cachedDepth > MAX_JSON_DEPTH) return finish(nestingError);
+          updateParentDepth(depth + cachedDepth);
+          inspect = false;
+          continue;
+        }
+        sharedDepths.set(value, null);
+      }
+      if (sharedContainers !== undefined) updateParentDepth(depth);
       if (typeof value === "object" && value !== null && types.isProxy(value))
         return finish("JSON values cannot contain proxies");
       if (
@@ -90,6 +244,7 @@ export function* jsonValueValidationSteps(
           kind: "array",
           value,
           depth,
+          deepest: depth,
           index: 0,
         });
         inspect = false;
@@ -104,7 +259,9 @@ export function* jsonValueValidationSteps(
           kind: "object",
           value,
           depth,
-          keys: ownEnumerableKeys(value),
+          deepest: depth,
+          keys: Object.keys(value),
+          index: 0,
         });
         inspect = false;
       } else return finish("Invalid JSON value");
@@ -115,7 +272,7 @@ export function* jsonValueValidationSteps(
     if (frame === undefined) return finish(undefined);
     if (frame.kind === "array") {
       if (frame.index >= frame.value.length) {
-        pending.pop();
+        complete(frame);
         continue;
       }
       const index = frame.index++;
@@ -130,43 +287,66 @@ export function* jsonValueValidationSteps(
       continue;
     }
 
-    const next = frame.keys.next();
-    if (next.done) {
-      pending.pop();
+    if (frame.index >= frame.keys.length) {
+      complete(frame);
       continue;
     }
-    const descriptor = Object.getOwnPropertyDescriptor(frame.value, next.value);
+    const key = frame.keys[frame.index++]!;
+    const descriptor = Object.getOwnPropertyDescriptor(frame.value, key);
     if (descriptor?.enumerable !== true) continue;
     if (!Object.hasOwn(descriptor, "value"))
       return finish("JSON objects cannot contain accessors");
+    if (options.omitUndefinedMembers === true && descriptor.value === undefined)
+      continue;
     value = descriptor.value;
     depth = frame.depth + 1;
     inspect = true;
   }
 }
 
-const preserveJsonValue = (value: JsonValue): JsonValue => {
+const copyJsonValue = (
+  value: JsonValue,
+  borrowImmutable: boolean,
+  omitUndefinedMembers = false,
+): JsonValue => {
   const immutableCandidate: unknown = value;
-  if (isImmutableJsonSnapshot(immutableCandidate)) return value;
+  if (borrowImmutable && isImmutableJsonSnapshot(immutableCandidate))
+    return value;
   if (Array.isArray(value)) {
-    const copy: JsonValue[] = [];
-    for (let index = 0; index < value.length; index += 1)
-      copy.push(preserveJsonValue(value[index]!));
+    const length = value.length;
+    const copy = new Array<JsonValue>(length);
+    for (let index = 0; index < length; index += 1)
+      copy[index] = copyJsonValue(
+        value[index]!,
+        borrowImmutable,
+        omitUndefinedMembers,
+      );
     return copy;
   }
   if (value !== null && typeof value === "object") {
     const copy: Record<string, JsonValue> = {};
-    for (const key of ownEnumerableKeys(value))
-      Object.defineProperty(copy, key, {
-        value: preserveJsonValue(value[key]!),
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
+    const keys = Object.keys(value);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index]!;
+      const member: JsonValue | undefined = value[key];
+      if (member === undefined && omitUndefinedMembers) continue;
+      const copied = copyJsonValue(
+        member!,
+        borrowImmutable,
+        omitUndefinedMembers,
+      );
+      setJsonProperty(copy, key, copied);
+    }
     return copy;
   }
   return value;
 };
+
+const preserveJsonValue = (value: JsonValue): JsonValue =>
+  copyJsonValue(value, true);
+
+const detachJsonValue = (value: JsonValue): JsonValue =>
+  copyJsonValue(value, false);
 
 const validatedJsonValue = z
   .unknown()
@@ -176,10 +356,8 @@ const validatedJsonValue = z
       context.addIssue({ code: "custom", message: issue, continue: false });
   })
   .transform((value) => value as JsonValue);
-// Keep both stages nonrecursive in public and Standard Schema projections.
 validatedJsonValue._zod.toJSONSchema = () => ({});
 
-/** Parse bounded JSON and retain all own data members without prototype setters. */
 export const jsonValueSchema = z
   .unknown()
   .nonoptional()
@@ -187,7 +365,26 @@ export const jsonValueSchema = z
   .transform(preserveJsonValue);
 jsonValueSchema._zod.toJSONSchema = () => ({});
 
-/** Validate JSON that the current boundary exclusively owns, without a second full-tree copy. */
+export const serializedJsonValueSchema = z
+  .unknown()
+  .nonoptional()
+  .superRefine((value, context) => {
+    const issue = jsonValueValidationIssue(value, {
+      omitUndefinedMembers: true,
+    });
+    if (issue !== undefined)
+      context.addIssue({ code: "custom", message: issue, continue: false });
+  })
+  .transform((value) => copyJsonValue(value as JsonValue, true, true));
+serializedJsonValueSchema._zod.toJSONSchema = () => ({});
+
+export const detachedJsonValueSchema = z
+  .unknown()
+  .nonoptional()
+  .pipe(validatedJsonValue)
+  .transform(detachJsonValue);
+detachedJsonValueSchema._zod.toJSONSchema = () => ({});
+
 export const ownedJsonValueSchema = z
   .unknown()
   .nonoptional()
@@ -201,11 +398,13 @@ const objectValidation = z.custom<Record<string, JsonValue>>(
 const objectProjection = () => ({ type: "object", additionalProperties: {} });
 objectValidation._zod.toJSONSchema = objectProjection;
 
-/** JSON object boundary for caller-visible parameter maps. */
 export const jsonObjectSchema = jsonValueSchema.pipe(objectValidation);
 jsonObjectSchema._zod.toJSONSchema = objectProjection;
 
-/** Validate an exclusively owned JSON object while retaining its existing tree. */
+export const detachedJsonObjectSchema =
+  detachedJsonValueSchema.pipe(objectValidation);
+detachedJsonObjectSchema._zod.toJSONSchema = objectProjection;
+
 export const ownedJsonObjectSchema =
   ownedJsonValueSchema.pipe(objectValidation);
 ownedJsonObjectSchema._zod.toJSONSchema = objectProjection;

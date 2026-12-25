@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS } from "../analysisResourceLimits.js";
 
-/** A decompiler p-code varnode location or literal value. */
 export const nativeVarnodeSchema = z.strictObject({
   kind: z.enum(["constant", "address", "register", "unique", "other"]),
   size_bytes: z.int().nonnegative(),
@@ -11,7 +11,6 @@ export const nativeVarnodeSchema = z.strictObject({
     .nullable(),
 });
 
-/** One high-p-code operation recovered for a single function. */
 export const nativePcodeOperationSchema = z.strictObject({
   id: z.string().min(1),
   address: z.string().min(1),
@@ -23,14 +22,12 @@ export const nativePcodeOperationSchema = z.strictObject({
   output: nativeVarnodeSchema.nullable(),
 });
 
-/** A def-use relation between operations in one recovered HighFunction. */
 export const nativePcodeDefUseSchema = z.strictObject({
   definition: z.string().min(1),
   use: z.string().min(1),
   input_index: z.int().nonnegative(),
 });
 
-/** Memory and branch operations as directly named by Ghidra p-code. */
 export const nativePcodeEffectSchema = z.strictObject({
   operation: z.string().min(1),
   kind: z.enum([
@@ -45,13 +42,30 @@ export const nativePcodeEffectSchema = z.strictObject({
   value_input: z.int().nonnegative().nullable(),
 });
 
-/** Bounded data-flow observations; STORE is not necessarily a persistent/global write. */
+export const nativeValueFlowLimitsSchema = z.strictObject({
+  max_operations: z.int().min(1).max(MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS),
+  max_inputs_per_operation: z
+    .int()
+    .min(1)
+    .max(MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS),
+  max_edges: z.int().min(1).max(MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS),
+});
+export type NativeValueFlowLimits = z.infer<typeof nativeValueFlowLimitsSchema>;
+
 export const availableNativeValueFlowSchema = z.strictObject({
   available: z.literal(true),
   provenance: z.literal("ghidra-high-pcode"),
+  limits: nativeValueFlowLimitsSchema,
+  limits_reached: z.array(
+    z.enum(["max_operations", "max_inputs_per_operation", "max_edges"]),
+  ),
   operations: z.array(nativePcodeOperationSchema),
   def_use: z.array(nativePcodeDefUseSchema),
-  effects: z.array(nativePcodeEffectSchema),
+  effects: z
+    .array(nativePcodeEffectSchema)
+    .describe(
+      "Observed p-code effects. Memory reads and writes cover LOAD and STORE operations only; direct memory address varnodes in other operations are excluded. An empty list does not establish no memory access.",
+    ),
   parameters: z.array(
     z.strictObject({
       ordinal: z.int().nonnegative(),
@@ -82,10 +96,6 @@ export const nativeValueFlowSchema = z.discriminatedUnion("available", [
   unavailableNativeValueFlowSchema,
 ]);
 
-/** Lightweight retained metadata; historical records may omit newer omission counts.
- * Strip full flow collections without parsing or copying them. An empty recorded
- * unavailable reason remains source evidence even though new producers forbid it.
- */
 export const nativeValueFlowMetadataSchema = z.union([
   availableNativeValueFlowSchema
     .pick({
@@ -95,14 +105,8 @@ export const nativeValueFlowMetadataSchema = z.union([
       known_omitted_inputs: true,
       known_omitted_edges: true,
     })
-    .partial({
-      omitted_operations_lower_bound: true,
-      known_omitted_inputs: true,
-      known_omitted_edges: true,
-    })
     .strip(),
   unavailableNativeValueFlowSchema
     .pick({ available: true, reason: true })
-    .extend({ reason: z.string() })
     .strip(),
 ]);

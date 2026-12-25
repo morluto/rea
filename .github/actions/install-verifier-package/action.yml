@@ -1,0 +1,39 @@
+name: Install the locked REA verifier package
+description: Pack the checkout and install its frozen runtime dependency tree in runner storage.
+inputs:
+  pack-scripts:
+    description: Run the package prepack lifecycle.
+    default: "true"
+  install-scripts:
+    description: Run runtime dependency install scripts.
+    default: "false"
+outputs:
+  command:
+    description: The executable REA entrypoint in the installed package.
+    value: ${{ steps.install.outputs.command }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        PACK_SCRIPTS: ${{ inputs.pack-scripts }}
+        INSTALL_SCRIPTS: ${{ inputs.install-scripts }}
+      run: |
+        work=$(mktemp -d "$RUNNER_TEMP/rea-verifier.XXXXXXXX")
+        pack_flags=()
+        install_flags=()
+        if [[ "$PACK_SCRIPTS" != true ]]; then pack_flags+=(--ignore-scripts); fi
+        if [[ "$INSTALL_SCRIPTS" != true ]]; then install_flags+=(--ignore-scripts); fi
+
+        tarball=$(npm pack --silent --pack-destination "$work" "${pack_flags[@]}")
+        tar -xzf "$work/$tarball" -C "$work"
+        # Registration verifies the package manifest under node_modules/rea-agents.
+        package="$work/node_modules/rea-agents"
+        mkdir -p "$work/node_modules" "$work/bin"
+        mv "$work/package" "$package"
+        cp package-lock.json "$package/"
+        npm ci --prefix "$package" --omit=dev --no-audit --no-fund "${install_flags[@]}"
+        ln -s ../node_modules/rea-agents/scripts/rea.mjs "$work/bin/rea"
+        test -x "$work/bin/rea"
+        printf 'command=%s\n' "$work/bin/rea" >> "$GITHUB_OUTPUT"

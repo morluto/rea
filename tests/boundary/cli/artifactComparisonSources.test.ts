@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { artifactComparisonResultSchema } from "../../../src/domain/artifactComparison.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -26,10 +27,10 @@ const retained = (evidenceId: string) => ({
   evidence_id: evidenceId,
 });
 
-/** Two archives inspected in one stdio MCP session. */
 const inspectedPair = async (
   prefix: string,
-  profile: "full" | "compact" = "compact",
+  profile: "compact" = "compact",
+  families = "session,artifact",
 ) => {
   const root = await createTestTempDirectory(prefix);
   const one = join(root, "one.zip");
@@ -37,7 +38,7 @@ const inspectedPair = async (
   await writeZip(one, { "a.txt": "same" });
   await writeZip(two, { "a.txt": "same", "b.txt": "new" });
   const { call, client } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "session,artifact",
+    REA_MCP_TOOL_FAMILIES: families,
     REA_MCP_INPUT_SCHEMA_PROFILE: profile,
     REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
     NODE_OPTIONS: "--max-old-space-size=2048",
@@ -58,9 +59,8 @@ const inspectedPair = async (
   return { root, one, call, client, inspect, left, right };
 };
 
-cliTest.for(["full", "compact"] as const)(
+cliTest.for(["compact"] as const)(
   "gives one comparison for retained, inline, file and mixed sources through MCP and the CLI (%s)",
-  { timeout: 60_000 },
   async (profile, { cli }) => {
     const { root, one, call, client, inspect, left, right } =
       await inspectedPair("rea-artifact-sources-", profile);
@@ -101,7 +101,12 @@ cliTest.for(["full", "compact"] as const)(
       path: bundle,
       evidence_id: right.evidence_id,
     };
+    const sameBundle = {
+      left: { ...rightInBundle, evidence_id: left.evidence_id },
+      right: rightInBundle,
+    };
     for (const input of [
+      sameBundle,
       { left: retained(left.evidence_id), right: retained(right.evidence_id) },
       { left: { kind: "evidence-file", path: leftFile }, right: rightInBundle },
       { left: retained(left.evidence_id), right: rightInBundle },
@@ -109,7 +114,6 @@ cliTest.for(["full", "compact"] as const)(
     ])
       expect((await compare(input)).evidence_id).toBe(inline.evidence_id);
 
-    // A retained summary still resolves to its exact complete parent.
     const summary = await inspect(one, "summary");
     const { parent_evidence_id: parentId } = z
       .object({ parent_evidence_id: z.string() })
@@ -137,8 +141,6 @@ cliTest.for(["full", "compact"] as const)(
       right: rightInBundle,
     };
 
-    // The CLI resolves relative file paths from its working directory and
-    // reaches the same comparison through the shared workflow.
     for (const [input, expectedId] of [
       [
         {
@@ -148,6 +150,7 @@ cliTest.for(["full", "compact"] as const)(
         inline.evidence_id,
       ],
       [{ left, right: rightInBundle }, inline.evidence_id],
+      [sameBundle, inline.evidence_id],
       [fileSummary, viaSummary.evidence_id],
     ] as const) {
       const request = join(root, "request.json");
@@ -160,7 +163,6 @@ cliTest.for(["full", "compact"] as const)(
       expect(parseEvidence(compared.json).evidence_id).toBe(expectedId);
     }
 
-    // A new server must resolve the summary's parent from its own source file.
     await client.close();
     const summaryOnly = join(root, "summary-only.json");
     await writeFile(summaryOnly, JSON.stringify(summary));
@@ -175,7 +177,7 @@ cliTest.for(["full", "compact"] as const)(
       left: { kind: "evidence-file", path: summaryOnly },
     });
     expect(parseMcpToolError(missingParent).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { evidence_id: parentId, reason: "missing", actual: null },
     });
     const fresh = await freshCall("compare_artifacts", fileSummary);
@@ -192,7 +194,6 @@ cliTest(
     const { root, one, call, right } = await inspectedPair(
       "rea-artifact-refusals-",
     );
-    // Evidence the CLI produced was never retained by this MCP session.
     const produced = await cli.run({
       arguments: ["inspect-artifact", one, "--json"],
     });
@@ -203,7 +204,7 @@ cliTest(
       right: retained(right.evidence_id),
     });
     expect(parseMcpToolError(missing).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",
@@ -215,7 +216,11 @@ cliTest(
     const exported = await call("export_evidence_bundle", { path: bundle });
     expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
     const absent = await call("compare_artifacts", {
-      left: retained(right.evidence_id),
+      left: {
+        kind: "evidence-file",
+        path: bundle,
+        evidence_id: right.evidence_id,
+      },
       right: {
         kind: "evidence-file",
         path: bundle,
@@ -229,7 +234,6 @@ cliTest(
       },
     });
 
-    // A one-shot CLI command has no session to resolve a retained reference.
     const request = join(root, "request.json");
     await writeFile(
       request,
@@ -247,12 +251,125 @@ cliTest(
     });
     expect(refused.exitCode).not.toBe(0);
     expect(refused.json).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",
         actual: null,
       },
     });
+  },
+);
+
+cliTest(
+  "retains the complete comparison behind the CLI and MCP summaries",
+  async ({ cli }) => {
+    const { root, left, right, call } = await inspectedPair(
+      "rea-comparison-summary-",
+      "compact",
+      "session,artifact,application",
+    );
+    const request = { left, right };
+    const summaryResult = await call("compare_artifacts", {
+      ...request,
+      detail: "summary",
+    });
+    expect(summaryResult.isError, JSON.stringify(summaryResult)).not.toBe(true);
+    const summary = parseEvidence(summaryResult.structuredContent);
+    const view = z
+      .object({
+        parent_evidence_id: z.string(),
+        summary: z.object({
+          status: z.string(),
+          counts: z.object({ added: z.number(), unknown: z.number() }),
+          retained_changes: z.number(),
+        }),
+      })
+      .parse(summary.normalized_result);
+    expect(view.summary).toMatchObject({
+      status: "changed",
+      counts: { added: 1, unknown: 0 },
+      retained_changes: 2,
+    });
+    const changes = await call("inspect_analysis_view", {
+      source: retained(view.parent_evidence_id),
+      view: { kind: "artifact-comparison", offset: 1, limit: 1 },
+    });
+    expect(changes.isError, JSON.stringify(changes)).not.toBe(true);
+    expect(
+      parseEvidence(changes.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: view.parent_evidence_id,
+      status: "changed",
+      coverage: { total: 2, examined: 1, next_offset: null },
+      items: [{ logical_path: "b.txt", classification: "added" }],
+    });
+    const page = await call("inspect_analysis_view", {
+      source: retained(view.parent_evidence_id),
+      view: { kind: "evidence-json", offset: 0, limit: 16384 },
+    });
+    expect(page.isError, JSON.stringify(page)).not.toBe(true);
+    const pageResult = z
+      .object({
+        text: z.string(),
+        coverage: z.object({ exhausted: z.boolean() }),
+      })
+      .parse(parseEvidence(page.structuredContent).normalized_result);
+    expect(pageResult.coverage.exhausted).toBe(true);
+    const complete = parseEvidence(JSON.parse(pageResult.text));
+    expect(complete.evidence_id).toBe(view.parent_evidence_id);
+    expect(complete.evidence_links).toEqual([
+      left.evidence_id,
+      right.evidence_id,
+    ]);
+    expect(
+      artifactComparisonResultSchema.parse(complete.normalized_result).changes,
+    ).toHaveLength(2);
+
+    const document = join(root, "request.json");
+    const bundlePath = join(root, "comparison-summary.json");
+    await writeFile(document, JSON.stringify(request));
+    const refused = await cli.run({
+      arguments: [
+        "compare-artifacts",
+        document,
+        "--detail",
+        "summary",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.json).toMatchObject({ code: "invalid_request" });
+
+    const compared = await cli.run({
+      arguments: [
+        "compare-artifacts",
+        document,
+        "--detail",
+        "summary",
+        "--evidence_output",
+        bundlePath,
+        "--json",
+      ],
+    });
+    expect(compared.exitCode, compared.stderr).toBe(0);
+    const delivered = z.object({ summary: z.unknown() }).parse(compared.json);
+    expect(parseEvidence(delivered.summary).normalized_result).toMatchObject({
+      parent_evidence_id: complete.evidence_id,
+      summary: view.summary,
+    });
+    const bundle = parseEvidenceBundle(
+      JSON.parse(await readFile(bundlePath, "utf8")),
+    );
+    expect(bundle.records).toContainEqual(complete);
+    expect(bundle.records.map(({ evidence_id }) => evidence_id)).toEqual(
+      expect.arrayContaining(complete.evidence_links),
+    );
+
+    const baseline = await cli.run({
+      arguments: ["compare-artifacts", document, "--json"],
+    });
+    expect(baseline.exitCode, baseline.stderr).toBe(0);
+    expect(parseEvidence(baseline.json)).toEqual(complete);
   },
 );

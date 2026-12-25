@@ -1,6 +1,15 @@
 import { crc32, zstdCompressSync } from "node:zlib";
 
-/** One non-Zip64 member, independently framed from the PKWARE APPNOTE records. */
+export const zstandardWindowFrameFixture = (windowDescriptor: number) => {
+  const content = Buffer.from("REA independent frame control\n");
+  const compressed = Buffer.from(
+    "28b52ffd0090f1000052454120696e646570656e64656e74206672616d6520636f6e74726f6c0a",
+    "hex",
+  );
+  compressed[5] = windowDescriptor;
+  return { content, compressed };
+};
+
 export const zstandardZipFixture = (
   content: Buffer,
   options: {
@@ -8,9 +17,10 @@ export const zstandardZipFixture = (
     readonly crc?: number;
     readonly declaredSize?: number;
     readonly compressed?: Buffer;
+    readonly name?: string;
   } = {},
 ): Buffer => {
-  const name = Buffer.from("member.txt");
+  const name = Buffer.from(options.name ?? "member.txt");
   const compressed = options.compressed ?? zstdCompressSync(content);
   const method = options.method ?? 93;
   const checksum = options.crc ?? crc32(content);
@@ -19,7 +29,7 @@ export const zstandardZipFixture = (
   local.writeUInt32LE(0x04034b50, 0);
   local.writeUInt16LE(63, 4);
   local.writeUInt16LE(method, 8);
-  local.writeUInt16LE(0x5021, 12); // 2020-01-01, DOS date.
+  local.writeUInt16LE(0x5021, 12);
   local.writeUInt32LE(checksum, 14);
   local.writeUInt32LE(compressed.length, 18);
   local.writeUInt32LE(declaredSize, 22);
@@ -41,4 +51,24 @@ export const zstandardZipFixture = (
   end.writeUInt32LE(central.length + name.length, 12);
   end.writeUInt32LE(local.length + name.length + compressed.length, 16);
   return Buffer.concat([local, name, compressed, central, name, end]);
+};
+
+export const zstandardZipRefusalFixture = (
+  name: string,
+  kind: "window" | "dictionary",
+): Buffer => {
+  const { content, compressed } = zstandardWindowFrameFixture(
+    kind === "window" ? 0x90 : 0x50,
+  );
+  if (kind === "window")
+    return zstandardZipFixture(content, { name, compressed });
+  compressed[4] = 1;
+  return zstandardZipFixture(content, {
+    name,
+    compressed: Buffer.concat([
+      compressed.subarray(0, 6),
+      Buffer.of(1),
+      compressed.subarray(6),
+    ]),
+  });
 };

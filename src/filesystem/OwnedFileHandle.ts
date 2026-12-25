@@ -1,7 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 
-/** Close admission for one owned file handle. `code` is the stable identity. */
-export class OwnedFileHandleError extends Error {
+class OwnedFileHandleError extends Error {
   readonly _tag = "OwnedFileHandleError";
 
   constructor(readonly code: "handle_invalidated") {
@@ -16,7 +15,6 @@ type CloseState =
   | { readonly kind: "closed" }
   | { readonly kind: "failed"; readonly cause: unknown };
 
-/** One file handle whose close result must remain truthful across retries. */
 export class OwnedFileHandle<
   Handle extends Pick<FileHandle, "fd" | "close"> = FileHandle,
 > {
@@ -24,7 +22,6 @@ export class OwnedFileHandle<
 
   constructor(readonly handle: Handle) {}
 
-  /** Close the owned handle, retaining an unconfirmed close as a sticky failure. */
   close(): Promise<void> {
     if (this.#state.kind === "closed") return Promise.resolve();
     if (this.#state.kind === "closing") return this.#state.attempt;

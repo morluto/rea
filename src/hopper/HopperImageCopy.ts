@@ -1,14 +1,13 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import {
-  HopperCancelledError,
-  HopperStartError,
-} from "../domain/hopperErrors.js";
+import { HopperCancelledError, HopperStartError } from "./HopperErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface HopperImageCopyFileSystem {
   readonly open: typeof open;
@@ -17,13 +16,9 @@ export interface HopperImageCopyOptions {
   readonly resourceScope: ArtifactResourceScope;
   readonly fileSystem?: HopperImageCopyFileSystem;
   readonly signal?: AbortSignal;
-  readonly observer?: {
-    readonly afterChunkWritten?: (copiedBytes: number) => Promise<void>;
-  };
 }
 const defaultFileSystem: HopperImageCopyFileSystem = { open };
 
-/** Bind ordinary executable opens to the selected digest before Hopper sees a path. */
 export const prepareHopperExecutableImage = async (
   sourcePath: string,
   sourceSha256: string,
@@ -37,7 +32,6 @@ export const prepareHopperExecutableImage = async (
     resourceScope: options.resourceScope,
     fileSystem: options.fileSystem,
     signal: options.signal,
-    observer: options.observer,
     selectBytes: (bytes) => {
       hash.update(bytes);
       return bytes;
@@ -52,7 +46,7 @@ export const prepareHopperExecutableImage = async (
         userMessage: `Executable source ${sourcePath} changed before launch: expected SHA-256 ${sourceSha256}, observed ${observed}. Open the stable source again.`,
       }),
     );
-  return options.signal?.aborted
+  return isAborted(options.signal)
     ? err(new HopperCancelledError(options.signal.reason))
     : ok(destination);
 };
@@ -90,30 +84,27 @@ interface HopperImageCopyFinalization {
   readonly retained: readonly HopperImageCleanupAttempt[];
 }
 
-/** Own source/output handles and copy finalization for every prepared executable layout. */
 export const copyHopperSource = async (options: {
   readonly sourcePath: string;
   readonly destination: string;
   readonly signal: AbortSignal | undefined;
-  readonly observer: HopperImageCopyOptions["observer"] | undefined;
   readonly resourceScope: ArtifactResourceScope;
   readonly fileSystem: HopperImageCopyFileSystem | undefined;
   readonly selectBytes: (chunk: Buffer, position: number) => Buffer | undefined;
   readonly failureContext: string;
 }): Promise<Result<number, HopperStartError | HopperCancelledError>> => {
-  if (options.signal?.aborted)
+  if (isAborted(options.signal))
     return err(new HopperCancelledError(options.signal.reason));
   const operation = await performHopperImageCopy(options);
   const cancellationBeforeFinalization = operation.cancelled.cancelled
     ? operation.cancelled
-    : options.signal?.aborted === true
+    : isAborted(options.signal)
       ? { cancelled: true as const, reason: options.signal.reason }
       : { cancelled: false as const };
   const finalization = await closeHopperImageHandles(operation, options);
   const cancelled =
     cancellationBeforeFinalization.cancelled ||
-    (finalization.closeFailures.length === 0 &&
-      options.signal?.aborted === true);
+    (finalization.closeFailures.length === 0 && isAborted(options.signal));
   const cancelReason = cancellationBeforeFinalization.cancelled
     ? cancellationBeforeFinalization.reason
     : options.signal?.reason;
@@ -136,7 +127,6 @@ const performHopperImageCopy = async (options: {
   readonly sourcePath: string;
   readonly destination: string;
   readonly signal: AbortSignal | undefined;
-  readonly observer: HopperImageCopyOptions["observer"] | undefined;
   readonly fileSystem: HopperImageCopyFileSystem | undefined;
   readonly selectBytes: (chunk: Buffer, position: number) => Buffer | undefined;
 }): Promise<HopperImageCopyOperation> => {
@@ -170,7 +160,7 @@ const performHopperImageCopy = async (options: {
   try {
     let position = 0;
     for await (const bytes of readFileHandleChunks(source.handle)) {
-      if (options.signal?.aborted)
+      if (isAborted(options.signal))
         return {
           copied,
           operationFailure: { failed: false },
@@ -182,7 +172,6 @@ const performHopperImageCopy = async (options: {
       if (selected !== undefined && selected.length > 0) {
         await output.handle.writeFile(selected);
         copied += selected.length;
-        await options.observer?.afterChunkWritten?.(copied);
       }
       position += bytes.length;
     }
@@ -249,10 +238,7 @@ const hopperImageCopyFailure = (options: {
       "hopper",
       [attempt.owner.resource],
       {
-        reason:
-          attempt.cause instanceof Error
-            ? attempt.cause.message
-            : String(attempt.cause),
+        reason: errorMessage(attempt.cause),
       },
       { cause: attempt.cause },
     );

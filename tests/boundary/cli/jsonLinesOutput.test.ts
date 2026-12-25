@@ -1,38 +1,26 @@
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+import { constants } from "node:buffer";
 import { Writable } from "node:stream";
 
-import { Cli, z } from "incur";
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
+import { z } from "zod";
 import { estimateTokenCount } from "tokenx";
 import { describe, expect, it } from "vitest";
 
-import {
-  createCliResultOutput,
-  streamCliCommandResults,
-} from "../../../src/cli/cliResultOutput.js";
-import {
-  JSON_LINES_SELECTION_REMEDIATION,
-  jsonLinesErrorRecord,
-} from "../../../src/cli/jsonLines.js";
-import { parseCliOutputArguments } from "../../../src/cliOutput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
+import { jsonLinesErrorRecord } from "../../../src/cli/jsonLines.js";
+import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
+import { CliOutcome, logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const capture = (args: readonly string[]) => {
-  const chunks: Buffer[] = [];
-  const destination = new Writable({
-    write(chunk: Buffer, _encoding, callback) {
-      chunks.push(chunk);
-      callback();
-    },
-  });
-  const output = createCliResultOutput(
-    parseCliOutputArguments(args),
-    destination,
-  );
+  const { output, destination, text: readText } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing output owner");
   return {
     output,
     destination,
-    text: () => Buffer.concat(chunks).toString("utf8"),
+    text: readText,
   };
 };
 const lines = (text: string): unknown[] =>
@@ -125,7 +113,6 @@ describe("row-oriented CLI JSON Lines", () => {
 type Observed = readonly { path: (string | number)[]; shape: string }[];
 const at = (shape: string, ...path: (string | number)[]) => ({ path, shape });
 
-/** Assert the caller-error classification and its structured facts, not prose. */
 const selectionRefusal = (
   stream: ReturnType<typeof capture>,
   option: "format" | "filter-output",
@@ -133,13 +120,15 @@ const selectionRefusal = (
 ) => {
   const error = stream.output.error;
   expect(lines(stream.text())).toEqual([jsonLinesErrorRecord(error)]);
-  // A completed analysis refused only by its output selection is a request the
-  // caller changes, not unreadable provider output.
   expect(error).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
     retryable: false,
-    remediation: { action: JSON_LINES_SELECTION_REMEDIATION },
+    remediation: {
+      action: expect.stringMatching(
+        /--format json.*record collection.*--filter-output/iu,
+      ),
+    },
     recovery: { kind: "inspect_input_contract", operation: "fixture" },
     details: {
       operation: "fixture",
@@ -149,7 +138,6 @@ const selectionRefusal = (
   const [issue] = z
     .array(z.object({ message: z.string().min(1) }))
     .parse(error?.details?.issues);
-  // The issue explanation is delivered in the top-level message.
   expect(error?.message).toContain(issue?.message);
 };
 
@@ -196,6 +184,11 @@ describe("JSON Lines selection refusals", () => {
   it.each<[string[], "format" | "filter-output", Observed]>([
     [[], "format", [at("null", "data", "normalized_result", "rows")]],
     [
+      ["--filter-output", "normalized_result.list.0.id"],
+      "filter-output",
+      [at("string", "data", "normalized_result", "list", "0", "id")],
+    ],
+    [
       ["--filter-output", "normalized_result.missing"],
       "filter-output",
       [at("absent", "data", "normalized_result", "missing")],
@@ -205,7 +198,10 @@ describe("JSON Lines selection refusals", () => {
     async (filter, option, observed) => {
       const stream = capture(["--format", "jsonl", "--full-output", ...filter]);
       await stream.output.write(
-        { evidence_id: "ev:parent", normalized_result: { rows: null } },
+        {
+          evidence_id: "ev:parent",
+          normalized_result: { rows: null, list: [{ id: "first" }] },
+        },
         metadata,
       );
       expect(lines(stream.text())).toEqual([
@@ -228,6 +224,11 @@ describe("JSON Lines selection refusals", () => {
     ["nested.value", [at("null", "nested", "value")]],
     ["nested.absent", [at("absent", "nested", "absent")]],
     ["nested.list[0,1]", [at("array", "nested", "list")]],
+    ["nested.list.0", [at("number", "nested", "list", "0")]],
+    ["nested.list.2", [at("absent", "nested", "list", "2")]],
+    ["nested.list.map", [at("absent", "nested", "list", "map")]],
+    ["nested.list.length", [at("number", "nested", "list", "length")]],
+    ["table.values.0.0", [at("object", "table", "values", "0", "0")]],
     ["table", [at("object", "table")]],
     ["table.values", [at("array", "table", "values")]],
     ["rows,items", [at("array", "rows"), at("array", "items")]],
@@ -257,6 +258,11 @@ describe("JSON Lines selection refusals", () => {
 describe("JSON Lines admission and selection", () => {
   it.each([
     { value: [1, "two", null, false, [3]] },
+    {
+      value: Object.assign([1, "two", null, false, [3]], {
+        page: { rows: [4] },
+      }),
+    },
     { value: { rows: [1, "two", null, false, [3]] } },
   ])(
     "emits primitive and array records verbatim, one per line: %j",
@@ -384,7 +390,10 @@ describe("JSON Lines counting and transport", () => {
         checks: [{ ok: false, name: "source" }],
         diagnostics: { path: "/caller/path" },
       };
-      await stream.output.write(failure, metadata);
+      await stream.output.write(
+        new CliOutcome(failure, { kind: "completedReport" }),
+        metadata,
+      );
       expect(lines(stream.text())).toEqual([
         jsonLinesErrorRecord(
           full
@@ -413,9 +422,9 @@ describe("JSON Lines counting and transport", () => {
     },
   );
 
-  it("counts exactly the emitted representation, including escaped multiline text and final context", async () => {
+  it("counts single and multi-buffer records, including escaped multiline text and final context", async () => {
     const value = {
-      rows: [{ text: "雪𝟠\nline".repeat(4096) }, { text: 'escaped"\\\t' }],
+      rows: [{ text: "雪𝟠\nline".repeat(16384) }, { text: 'escaped"\\\t' }],
       coverage: { complete: false, reasons: ["unknown remainder"] },
     };
     const args = ["--format", "jsonl", "--full-output"];
@@ -424,6 +433,38 @@ describe("JSON Lines counting and transport", () => {
     const counter = capture([...args, "--token-count"]);
     await counter.output.write(value, metadata);
     expect(counter.text()).toBe(`${estimateTokenCount(stream.text())}\n`);
+  });
+
+  it("gives oversized token-count records output representation recovery", async () => {
+    const leaf = "x".repeat(64 * 1024);
+    const count = Math.ceil(constants.MAX_STRING_LENGTH / leaf.length) + 1;
+    const counter = capture(["--format", "jsonl", "--token-count"]);
+
+    await counter.output.write(
+      { rows: [{ methods: Array.from({ length: count }, () => leaf) }] },
+      metadata,
+    );
+
+    expect(lines(counter.text())).toEqual([
+      jsonLinesErrorRecord(counter.output.error),
+    ]);
+    expect(counter.output.error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      remediation: {
+        action: expect.stringMatching(
+          /completed report or Evidence record.*complete CLI JSON can stream.*Remove --token-count/u,
+        ),
+      },
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "fixture",
+          allowance: "The JavaScript runtime single-string length limit",
+          allowance_kind: "output",
+        },
+      },
+    });
   });
 
   it("bounds a large escaped field and observes destination backpressure through the final metadata", async () => {
@@ -465,25 +506,23 @@ describe("JSON Lines counting and transport", () => {
       },
     ];
     const stream = capture(["--format", "jsonl"]);
-    const cli = Cli.create("explicit-success", { sync: false }).command(
-      "rows",
-      {
-        run: () =>
-          logCliCommand(
-            silentLogger,
-            "rows",
-            async () => value,
-            () => false,
-          ),
-      },
-    );
-    streamCliCommandResults(cli, stream.output);
+    const cli = createCommandCli(stream.output);
+    registerCliCommand(cli, "rows", {
+      run: () =>
+        logCliCommand(
+          silentLogger,
+          "rows",
+          async () => value,
+          () => false,
+        ),
+    });
+
     await cli.serve(["rows", "--format", "jsonl"], { stdout: () => undefined });
     expect(lines(stream.text())).toEqual(value);
   });
 });
 
-describe("SDK-owned JSON Lines parser diagnostics", () => {
+describe("Command-owned JSON Lines parser diagnostics", () => {
   it.each([false, true])(
     "retains counted parser diagnostics (full: %s)",
     async (full) => {
@@ -496,26 +535,31 @@ describe("SDK-owned JSON Lines parser diagnostics", () => {
       ];
       for (const extra of [[], ["--zzz-bogus"]]) {
         const stream = capture(args);
-        const cli = Cli.create("sdk-count", { sync: false }).command("rows", {
+        const cli = createCommandCli(stream.output);
+        registerCliCommand(cli, "rows", {
           args: z.object({ required: z.string() }),
-          run: () => [{ id: "row" }],
+          run: () => new CliOutcome([{ id: "row" }]),
         });
-        streamCliCommandResults(cli, stream.output);
+
         let status = 0;
         await cli.serve([...args, ...extra], {
           stdout: (text) => {
-            stream.output.captureSdkOutput(text);
+            stream.destination.write(text);
           },
           exit: (code) => {
             status = code;
           },
         });
-        await stream.output.finishSdkOutput(status);
+        await stream.output.finish();
         expect(status).toBe(1);
-        const diagnostic = {
-          code: extra.length === 0 ? "VALIDATION_ERROR" : "UNKNOWN",
-          message: expect.any(String),
-        };
+        const diagnostic =
+          extra.length === 0
+            ? { code: "VALIDATION_ERROR", message: expect.any(String) }
+            : {
+                code: "PARSE_ERROR",
+                message: expect.any(String),
+                retryable: false,
+              };
         expect(lines(stream.text())).toEqual([
           expect.objectContaining({
             $rea: "jsonl/v1",
@@ -535,27 +579,27 @@ describe("SDK-owned JSON Lines parser diagnostics", () => {
   );
 });
 
-describe("SDK-owned JSON Lines outcomes", () => {
-  it("uses SDK status to frame validation errors and resets ownership between invocations", async () => {
+describe("Command-owned JSON Lines outcomes", () => {
+  it("frames parsed validation failures and resets output ownership between invocations", async () => {
     const stream = capture(["--format", "jsonl"]);
-    const cli = Cli.create("sdk-status", { sync: false }).command("rows", {
+    const cli = createCommandCli(stream.output);
+    registerCliCommand(cli, "rows", {
       args: z.object({ required: z.string() }),
-      run: () => [{ id: "row" }],
+      run: () => new CliOutcome([{ id: "row" }]),
     });
-    streamCliCommandResults(cli, stream.output);
+
     const serve = async (args: string[]) => {
       let status = 0;
       stream.output.begin(parseCliOutputArguments(args));
       await cli.serve(args, {
         stdout: (text) => {
-          if (!stream.output.handled && !stream.output.captureSdkOutput(text))
-            throw new Error("Unexpected delegation");
+          stream.destination.write(text);
         },
         exit: (code) => {
           status = code;
         },
       });
-      await stream.output.finishSdkOutput(status);
+      await stream.output.finish();
       return status;
     };
     expect(await serve(["rows", "--format", "jsonl"])).toBe(1);
@@ -567,88 +611,5 @@ describe("SDK-owned JSON Lines outcomes", () => {
     expect(await serve(["rows", "present", "--format", "jsonl"])).toBe(0);
     expect(lines(stream.text())[1]).toEqual({ id: "row" });
     expect(stream.output.error).toBeUndefined();
-  });
-
-  it.each([
-    { failure: false, count: false },
-    { failure: true, count: false },
-    { failure: false, count: true },
-    { failure: true, count: true },
-  ])(
-    "preserves sentinel outcomes under counting (%j)",
-    async ({ failure, count }) => {
-      const args = [
-        "result",
-        "--format",
-        "jsonl",
-        ...(count ? ["--token-count"] : []),
-      ];
-      const stream = capture(args);
-      const cli = Cli.create("sdk-sentinel", { sync: false }).command(
-        "result",
-        {
-          run: (context) =>
-            failure
-              ? context.error({
-                  code: "EXPLICIT_FAILURE",
-                  message: "Caller-owned error",
-                })
-              : context.ok({
-                  code: "EXPLICIT_FAILURE",
-                  message: "Successful data",
-                }),
-        },
-      );
-      streamCliCommandResults(cli, stream.output);
-      let status = 0;
-      await cli.serve(args, {
-        stdout: (text) => {
-          stream.output.captureSdkOutput(text);
-        },
-        exit: (code) => {
-          status = code;
-        },
-      });
-      expect(stream.text()).toBe("");
-      await stream.output.finishSdkOutput(status);
-      expect(lines(stream.text())[0]).toEqual(
-        count && !failure
-          ? estimateTokenCount(
-              JSON.stringify({
-                code: "EXPLICIT_FAILURE",
-                message: "Successful data",
-              }) + "\n",
-            )
-          : failure
-            ? jsonLinesErrorRecord({
-                code: "EXPLICIT_FAILURE",
-                message: "Caller-owned error",
-              })
-            : { code: "EXPLICIT_FAILURE", message: "Successful data" },
-      );
-    },
-  );
-
-  it("delegates generator events immediately without retaining the stream", async () => {
-    const stream = capture(["--format", "jsonl"]);
-    const delegated: string[] = [];
-    const cli = Cli.create("sdk-stream", { sync: false }).command("events", {
-      run: async function* () {
-        yield { text: "first" };
-        expect(delegated.length).toBeGreaterThan(0);
-        yield { text: "second" };
-      },
-    });
-    streamCliCommandResults(cli, stream.output);
-    await cli.serve(["events", "--format", "jsonl"], {
-      stdout: (text) => {
-        expect(stream.output.captureSdkOutput(text)).toBe(false);
-        delegated.push(text);
-      },
-    });
-    await stream.output.finishSdkOutput(0);
-    expect(stream.text()).toBe("");
-    expect(delegated.join("")).toContain("first");
-    expect(delegated.join("")).toContain("second");
   });
 });

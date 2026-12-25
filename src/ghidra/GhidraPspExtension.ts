@@ -4,28 +4,27 @@ import { lstat, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
-import {
-  AnalysisCancelledError,
-  AnalysisCapabilityUnavailableError,
-} from "../domain/analysisErrorCore.js";
+import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "../providers/classifyProviderFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import { parseGhidraJavaProperties } from "./GhidraJavaProperties.js";
 
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
-import { OwnedDirectoryHandle } from "../filesystem/OwnedDirectoryHandle.js";
 import {
+  type ArtifactResourceScope,
+  ArtifactReaderFailure,
+  AnalysisCleanupLease,
   assertArtifactReadActive,
-  artifactFileCancellationCause,
   artifactFilePrimaryFacts,
-  bindArtifactFileCleanup,
   withArtifactRegularFile,
-} from "../artifacts/ArtifactFileOperation.js";
+} from "../resources/index.js";
+import { OwnedDirectoryHandle } from "../filesystem/OwnedDirectoryHandle.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Installed processor code and data, distinct from REA's analysis-extension ABI. */
 export const ghidraPspExtensionSchema = z.strictObject({
   id: z.literal("ghidra-allegrex"),
   root: z.string().refine(isAbsolute),
@@ -34,7 +33,6 @@ export const ghidraPspExtensionSchema = z.strictObject({
 });
 export type GhidraPspExtension = z.infer<typeof ghidraPspExtensionSchema>;
 
-// Resource bounds for scanning a caller-installed extension, not target limits.
 const MAX_ENTRIES = 1024;
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 16;
@@ -47,7 +45,6 @@ const REQUIRED = [
   "data/languages/allegrex.cspec",
 ];
 
-/** Read-only fingerprint of all installed files; no home scanning or installation. */
 export const inspectGhidraPspExtension = async (
   root: string,
   ghidraVersion: string,
@@ -59,7 +56,7 @@ export const inspectGhidraPspExtension = async (
       fingerprint(root, ghidraVersion, resources, signal),
     );
   } catch (cause: unknown) {
-    throw ghidraPspInspectionError(cause);
+    throw classifyProviderFailure(cause, GHIDRA_PSP_INSPECTION_DIALECT);
   }
 };
 
@@ -73,7 +70,7 @@ const fingerprint = async (
   if (!isAbsolute(root) || (await realpath(root)) !== root)
     throw new GhidraAdmissionError("canonical_path");
   const files: string[] = [];
-  let entries = 1; // The root itself consumes one inventory entry.
+  let entries = 1;
   const visit = async (relative: string, depth: number): Promise<void> => {
     assertArtifactReadActive(signal);
     if (depth > MAX_DEPTH)
@@ -134,8 +131,6 @@ const fingerprint = async (
         const buffer = Buffer.alloc(Math.min(65536, before.size + 1));
         let offset = 0;
         const chunks: Buffer[] = [];
-        // Serial reads keep final close behind every native read. One extra byte
-        // detects growth without a stream's read-ahead or unbounded allocation.
         while (offset <= before.size) {
           assertArtifactReadActive(signal);
           const { bytesRead } = await handle.read(
@@ -167,8 +162,6 @@ const fingerprint = async (
       },
     );
   }
-  // Ghidra's extension.properties version is the compatible Ghidra version,
-  // not the extension release (e.g. v21.4); content identity supplies the latter.
   const parsedProperties = parseGhidraJavaProperties(
     properties.toString("latin1"),
   );
@@ -194,7 +187,6 @@ const fingerprint = async (
   };
 };
 
-/** Resolve prerequisites before opening or admitting cached PSP analysis. */
 export const resolveGhidraPspExtension = async (
   installation: GhidraInstallationInspection,
   resources: ArtifactResourceScope,
@@ -226,48 +218,35 @@ export const resolveGhidraPspExtension = async (
       ),
     );
   } catch (cause: unknown) {
-    return err(ghidraPspInspectionError(cause));
+    return err(classifyProviderFailure(cause, GHIDRA_PSP_INSPECTION_DIALECT));
   }
 };
 
-/** Preserve the producer's primary failure and its live cleanup dependencies. */
-const ghidraPspInspectionError = (cause: unknown): AnalysisError => {
-  if (cause instanceof AnalysisError) return cause;
-  const cleanup =
-    cause instanceof ArtifactReaderFailure ? cause.cleanup : undefined;
-  const { cause: primary } = artifactFilePrimaryFacts(cause);
-  const admission =
-    primary instanceof GhidraAdmissionError ? primary : undefined;
-  const identity =
-    admission?.code ??
-    (primary instanceof Error ? primary.message : String(primary));
-  const reason = `PSP_EXTENSION_UNAVAILABLE: ${identity} Use a compatible caller-installed ghidra-allegrex under GHIDRA_INSTALL_DIR/Ghidra/Extensions; REA does not install it.`;
-  const diagnostics =
-    admission === undefined
-      ? undefined
-      : { code: admission.code, ...admission.detail };
-  const error =
-    cause instanceof ArtifactReaderFailure && cause.reason === "cancelled"
-      ? new AnalysisCancelledError("resolve_analysis_profile", {
-          cause: artifactFileCancellationCause(cause),
-          cleanup,
-        })
-      : new AnalysisCapabilityUnavailableError(
-          "ghidra",
-          "resolve_analysis_profile",
-          reason,
-          {
-            cause,
-            userMessage: reason,
-            cleanup,
-            ...(diagnostics === undefined ? {} : { diagnostics }),
-          },
-        );
-  bindArtifactFileCleanup(cause, error);
-  return error;
+const GHIDRA_PSP_INSPECTION_DIALECT: ProviderFailureDialect = {
+  providerId: "ghidra",
+  operation: "resolve_analysis_profile",
+  unclassified: (cause, details) => {
+    const { cause: primary } = artifactFilePrimaryFacts(cause);
+    const admission =
+      primary instanceof GhidraAdmissionError ? primary : undefined;
+    const identity = admission?.code ?? errorMessage(primary);
+    const reason = `PSP_EXTENSION_UNAVAILABLE: ${identity} Use a compatible caller-installed ghidra-allegrex under GHIDRA_INSTALL_DIR/Ghidra/Extensions; REA does not install it.`;
+    return new AnalysisCapabilityUnavailableError(
+      "ghidra",
+      "resolve_analysis_profile",
+      reason,
+      {
+        ...details,
+        cause,
+        userMessage: reason,
+        ...(admission === undefined
+          ? {}
+          : { diagnostics: { code: admission.code, ...admission.detail } }),
+      },
+    );
+  },
 };
 
-/** Close before descending, retaining the exact directory owner on uncertainty. */
 const readChildren = async (
   path: string,
   remainingEntries: number,
@@ -313,11 +292,12 @@ const readChildren = async (
               { cause: signal.reason },
             )
           : attempt.cause;
-    const error = ghidraPspInspectionError(
+    const error = classifyProviderFailure(
       ArtifactReaderFailure.withCleanup(
         primary,
         ArtifactReaderFailure.cleanupObservation(attempt.cause, path),
       ),
+      GHIDRA_PSP_INSPECTION_DIALECT,
     );
     lease.bindCleanupError(error);
     throw error;

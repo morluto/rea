@@ -4,7 +4,6 @@ import { analyzeCapturedWebScript } from "../../../src/domain/webBundleAnalyzer.
 import { buildCapturedWebBundleAnalysis } from "../../../src/domain/webBundleAnalyzerResult.js";
 import { isIncludedScript } from "../../../src/domain/webBundleAnalyzerState.js";
 
-/** Compose the production script parser and result merger for semantic fixtures. */
 export const analyzeWebBundleFixture = (
   inspection: WebPageInspection,
   sourceMaps: WebBundleAnalysis["observations"]["source_maps"] = {
@@ -18,6 +17,6 @@ export const analyzeWebBundleFixture = (
   return buildCapturedWebBundleAnalysis(
     inspection,
     sourceMaps,
-    sourceScripts.map(analyzeCapturedWebScript),
+    sourceScripts.map((script) => analyzeCapturedWebScript(script)),
   );
 };

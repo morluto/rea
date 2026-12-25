@@ -1,15 +1,16 @@
-import { cdpFrameRecordFacts } from "./CdpFrameIdentity.js";
-import type { InspectWebPageInput } from "../domain/browserObservation.js";
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  sanitizeBrowserUrl,
+  FILE_PAGE_ORIGIN,
+} from "../domain/browserObservation.js";
+import { fileUrlScopeKey } from "./CdpFileScope.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
+import type { CdpFrameTree, CdpResourceTree } from "./protocol/CdpFrameTree.js";
+import type { CdpCommandResult } from "./protocol/CdpCommands.js";
 import {
   allowedSanitizedUrl,
-  admitRecords,
   numberValue,
-  resourceContentSize,
   recordValue,
   recordsValue,
-  requiredRecord,
   cdpStringValue,
   type UnknownRecord,
 } from "./CdpCaptureValues.js";
@@ -38,9 +39,8 @@ export type CapturedResource = Omit<
   "resource_key"
 > & { readonly rawUrl: string };
 
-/** Normalize allowed frames and retain the enclosing tree's root identity. */
 export const captureFrames = (
-  result: unknown,
+  tree: CdpFrameTree,
   allowedOrigins: ReadonlySet<string>,
   maximum?: number,
   completeness?: CdpCaptureCompleteness,
@@ -48,20 +48,14 @@ export const captureFrames = (
   readonly items: WebPageInspection["frames"];
   readonly root: WebPageInspection["frames"][number] | undefined;
 } => {
-  const root = recordValue(recordValue(result)?.frameTree);
-  if (root === undefined) {
-    completeness?.exclude("frames", "invalid_protocol_value");
-    return { items: [], root: undefined };
-  }
+  if (tree.omittedFrames)
+    completeness?.exclude("frames", "invalid_protocol_value", null);
   const items: WebPageInspection["frames"] = [];
   let rootFrame: WebPageInspection["frames"][number] | undefined;
-  for (const tree of walkFrameTrees(root, (omittedCount) =>
-    completeness?.exclude("frames", "invalid_protocol_value", omittedCount),
-  )) {
-    const frame = recordValue(tree.frame);
-    const identity = cdpFrameRecordFacts(frame);
+  for (const node of tree.frames) {
+    const identity = node.facts;
     const frameId = identity.frameId;
-    const observation = observeCdpFrameUrl(frame);
+    const observation = node.url;
     const scopeUrl =
       observation.kind === "missing" ? undefined : observation.scopeUrl;
     const facts = classifyCdpFrameUrl(observation, allowedOrigins);
@@ -80,10 +74,10 @@ export const captureFrames = (
       continue;
     }
     if (maximum !== undefined && items.length >= maximum) continue;
-    // Only the enclosing tree's root may legitimately omit parent evidence.
+    const isRoot = node === tree.root;
     if (
       identity.parentIssue !== null ||
-      (tree !== root && identity.parentRelation === "root")
+      (!isRoot && identity.parentRelation === "root")
     )
       completeness?.exclude("frames", "invalid_protocol_value");
     const captured = {
@@ -93,8 +87,7 @@ export const captureFrames = (
       origin: facts.origin,
     };
     items.push(captured);
-    if (tree === root && identity.parentRelation === "root")
-      rootFrame = captured;
+    if (isRoot && identity.parentRelation === "root") rootFrame = captured;
   }
   return { items, root: rootFrame };
 };
@@ -108,7 +101,6 @@ export type CdpFrameUrlObservation =
   | { readonly kind: "invalid_fragment"; readonly scopeUrl: string }
   | { readonly kind: "missing" };
 
-/** Parse identity and scope facts once; an invalid fragment cannot erase its base origin. */
 export const observeCdpFrameUrl = (
   frame: UnknownRecord | undefined,
 ): CdpFrameUrlObservation => {
@@ -126,12 +118,6 @@ export const observeCdpFrameUrl = (
   };
 };
 
-export const observeMainFrameUrl = (result: unknown): CdpFrameUrlObservation =>
-  observeCdpFrameUrl(
-    recordValue(recordValue(requiredRecord(result).frameTree)?.frame),
-  );
-
-/** Policy and readable identity are independent facts, including on malformed frames. */
 export const classifyCdpFrameUrl = (
   observation: CdpFrameUrlObservation,
   allowedOrigins: ReadonlySet<string>,
@@ -143,15 +129,20 @@ export const classifyCdpFrameUrl = (
   if (observation.kind === "missing")
     return { scope: "unknown", origin: null, url: undefined };
   const base = sanitizeBrowserUrl(observation.scopeUrl);
+  const fileKey =
+    base.origin === null ? fileUrlScopeKey(observation.scopeUrl) : undefined;
+  const allowedFile = fileKey !== undefined && allowedOrigins.has(fileKey);
   const scope =
     base.origin === null
-      ? "unsupported"
+      ? allowedFile
+        ? "approved"
+        : "unsupported"
       : allowedOrigins.has(base.origin)
         ? "approved"
         : "outside_policy";
   return {
     scope,
-    origin: base.origin,
+    origin: allowedFile ? FILE_PAGE_ORIGIN : base.origin,
     url:
       observation.kind === "observed" && scope === "approved"
         ? sanitizeBrowserUrl(observation.url).url
@@ -159,55 +150,37 @@ export const classifyCdpFrameUrl = (
   };
 };
 
-/** Read the complete identity only when the protocol established it. */
-export const cdpFrameUrl = (
-  frame: UnknownRecord | undefined,
-): string | undefined => {
-  const observed = observeCdpFrameUrl(frame);
-  return observed.kind === "observed" ? observed.url : undefined;
-};
-
-export const mainFrameUrl = (result: unknown): string | undefined => {
-  const observed = observeMainFrameUrl(result);
-  return observed.kind === "observed" ? observed.url : undefined;
-};
-
-/** Normalize every allowed resource. */
 export const captureResources = (
-  result: unknown,
+  tree: CdpResourceTree,
   allowedOrigins: ReadonlySet<string>,
   completeness?: CdpCaptureCompleteness,
 ): {
   readonly items: readonly CapturedResource[];
 } => {
-  const root = recordValue(recordValue(result)?.frameTree);
-  if (root === undefined) {
-    completeness?.exclude("resources", "invalid_protocol_value");
-    return { items: [] };
-  }
+  if (tree.omittedResources)
+    completeness?.exclude("resources", "invalid_protocol_value", null);
+  if (tree.malformedResources > 0)
+    completeness?.exclude(
+      "resources",
+      "invalid_protocol_value",
+      tree.malformedResources,
+    );
   const items: CapturedResource[] = [];
-  for (const resource of frameTreeResources(root, (count) =>
-    completeness?.exclude("resources", "invalid_protocol_value", count),
-  )) {
+  for (const resource of tree.resources) {
     const url = allowedSanitizedUrl(resource.url, allowedOrigins);
     if (url === undefined || url.origin === null) {
-      completeness?.exclude(
-        "resources",
-        exclusionReasonForUrl(cdpStringValue(resource.url)),
-      );
+      completeness?.exclude("resources", exclusionReasonForUrl(resource.url));
       continue;
     }
-    const type = cdpStringValue(resource.type);
-    const mimeType = cdpStringValue(resource.mimeType);
+    const { type, mimeType, contentSize } = resource;
     if (type === undefined || type.length === 0 || mimeType === undefined) {
       completeness?.exclude("resources", "invalid_protocol_value");
       continue;
     }
-    const contentSize = resourceContentSize(resource.contentSize);
     if (!contentSize.ok)
       completeness?.exclude("resources", "invalid_protocol_value");
     items.push({
-      rawUrl: cdpStringValue(resource.url) ?? "",
+      rawUrl: resource.url ?? "",
       url: url.url,
       origin: url.origin,
       type,
@@ -216,54 +189,6 @@ export const captureResources = (
     });
   }
   return { items };
-};
-
-/**
- * Yield resource records from every frame of a resource tree. A missing or
- * non-array `resources` list, or a non-record entry, is reported as invalid
- * rather than read as an empty frame.
- */
-export const frameTreeResources = function* (
-  root: UnknownRecord,
-  onInvalid: (count: number | null) => void,
-): Generator<UnknownRecord> {
-  for (const tree of walkFrameTrees(root, onInvalid)) {
-    if (!Array.isArray(tree.resources)) {
-      onInvalid(null);
-      continue;
-    }
-    for (const entry of tree.resources) {
-      const resource = recordValue(entry);
-      if (resource === undefined) onInvalid(1);
-      else yield resource;
-    }
-  }
-};
-
-export const walkFrameTrees = function* (
-  root: UnknownRecord,
-  onMalformedChild?: (omittedCount: number | null) => void,
-): Generator<UnknownRecord> {
-  const pending = [root];
-  while (pending.length > 0) {
-    const tree = pending.pop();
-    if (tree === undefined) return;
-    const rawChildren = tree.childFrames;
-    if (rawChildren !== undefined && !Array.isArray(rawChildren))
-      onMalformedChild?.(null);
-    const children = Array.isArray(rawChildren)
-      ? rawChildren.flatMap((child) => {
-          const parsed = recordValue(child);
-          if (parsed === undefined) onMalformedChild?.(null);
-          return parsed === undefined ? [] : [parsed];
-        })
-      : [];
-    for (let index = children.length - 1; index >= 0; index -= 1) {
-      const child = children[index];
-      if (child !== undefined) pending.push(child);
-    }
-    yield tree;
-  }
 };
 
 interface DomMetadataCapture {
@@ -279,39 +204,39 @@ export interface DomCapture extends DomMetadataCapture {
   readonly nodes: WebPageInspection["dom"]["nodes"];
 }
 
-// Bound retained projections and outstanding CDP reads independently of page size.
-// Eight leaves room for the session's other cancellation listeners.
+export const emptyDomCapture: DomCapture = {
+  total: 0,
+  nodeValueLengthUnit: "utf16-code-units",
+  nodes: [],
+  urls: [],
+  agentHints: [],
+  excludedUrls: 0,
+  unresolvedSvgNodes: 0,
+};
+
 const DOM_METADATA_BATCH_SIZE = 8;
 
 interface PendingDomMetadata {
   readonly options: DomMetadataOptions;
-  // Undefined means no query is needed; null means the candidate has no valid ID.
   readonly svgQuery: DomSvgNodeQuery | null | undefined;
 }
 
-/** Project one snapshot, requesting bounded batches of SVG identity facts. */
 export function* captureDom(
-  result: unknown,
+  root: CdpCommandResult<"DOMSnapshot.captureSnapshot">,
   allowedOrigins: ReadonlySet<string>,
-  input: InspectWebPageInput,
   completeness?: CdpCaptureCompleteness,
 ): Generator<
   readonly DomSvgNodeQuery[],
   DomCapture,
   readonly (boolean | undefined)[]
 > {
-  const root = requiredRecord(result);
-  const strings = Array.isArray(root.strings)
-    ? root.strings.map(cdpStringValue)
-    : [];
+  const strings = root.strings.map(cdpStringValue);
   const nodes: WebPageInspection["dom"]["nodes"] = [];
   const urls: WebPageInspection["metadata"]["dom_urls"] = [];
   const agentHints: WebPageInspection["metadata"]["agent_hints"] = [];
   let excludedUrls = 0;
   let total = 0;
   let unresolvedSvgNodes = 0;
-  if (!Array.isArray(root.strings))
-    excludeDocumentEvidence(completeness, "invalid_protocol_value", null);
   for (const document of snapshotDocuments(root.documents, (count) =>
     excludeDocumentEvidence(completeness, "invalid_protocol_value", count),
   )) {
@@ -358,17 +283,28 @@ export function* captureDom(
       const { nodeType, nodeName, nodeValue, parent, attributes } =
         admitted.value;
       const nodeIndex = baseIndex + index;
-      const attributeNames = [...new Set(attributes.map(([name]) => name))];
+      let attributeSet: Set<string> | undefined;
+      let attributeNames: string[];
+      if (attributes.length === 0) {
+        attributeNames = [];
+      } else {
+        attributeSet = new Set<string>();
+        for (let a = 0; a < attributes.length; a += 1) {
+          attributeSet.add(attributes[a]![0]);
+        }
+        attributeNames = [...attributeSet];
+      }
       const domElement = domXmlElement(ancestry, index);
       const htmlTagName = domHtmlTagName(nodeName, domElement);
       if (domElement.xmlDocument === undefined)
         completeness?.exclude("metadata", "invalid_protocol_value");
       let svgQuery: DomSvgNodeQuery | null | undefined;
       if (
+        attributeSet !== undefined &&
         domElement.xmlDocument === false &&
         nodeType === 1 &&
-        attributeNames.includes("xlink:href") &&
-        !attributeNames.includes("href")
+        attributeSet.has("xlink:href") &&
+        !attributeSet.has("href")
       ) {
         const backendNodeId = backendNodeIds[index];
         svgQuery =
@@ -386,7 +322,6 @@ export function* captureDom(
         svgQuery,
         options: {
           attributes,
-          // The BASE element itself resolves against the document fallback URL.
           baseUrl: htmlTagName === "base" ? documentUrl : baseUrl,
           documentUrl,
           nodeIndex,
@@ -430,8 +365,7 @@ export function* captureDom(
   };
 }
 
-/** Skipped document facts also make their derived URL and hint inventory incomplete. */
-const excludeDocumentEvidence = (
+export const excludeDocumentEvidence = (
   completeness: CdpCaptureCompleteness | undefined,
   reason: BrowserExclusionReason,
   count: number | null = 1,
@@ -440,24 +374,15 @@ const excludeDocumentEvidence = (
   completeness?.exclude("metadata", reason, count);
 };
 
-/**
- * Read DOMSnapshot documents. A snapshot always describes at least one
- * document, so a missing or empty list is invalid rather than an empty DOM.
- */
 export const snapshotDocuments = (
-  value: unknown,
-  onInvalid: (count: number | null) => void,
-): readonly UnknownRecord[] => {
-  if (!Array.isArray(value) || value.length === 0) {
-    onInvalid(null);
-    return [];
-  }
-  return value.flatMap((item) => {
+  values: CdpCommandResult<"DOMSnapshot.captureSnapshot">["documents"],
+  onInvalid: (count: number) => void,
+): readonly UnknownRecord[] =>
+  values.flatMap((item) => {
     const document = recordValue(item);
     if (document === undefined) onInvalid(1);
     return document === undefined ? [] : [document];
   });
-};
 
 function* captureDomMetadata(
   pending: readonly PendingDomMetadata[],
@@ -505,7 +430,7 @@ function* captureDomMetadata(
 }
 
 export const captureAccessibility = (
-  results: readonly unknown[],
+  results: readonly CdpCommandResult<"Accessibility.getFullAXTree">[],
   options: {
     readonly includeText: boolean;
     readonly unavailable?: boolean;
@@ -517,16 +442,7 @@ export const captureAccessibility = (
   readonly textCapture: WebPageInspection["accessibility"]["text_capture"];
   readonly hasUnobservedChildren: boolean;
 } => {
-  const all = results.flatMap((result) => {
-    const inventory = admitRecords(requiredRecord(result).nodes);
-    if (inventory === undefined) {
-      options.completeness?.exclude(
-        "accessibility",
-        "invalid_protocol_value",
-        null,
-      );
-      return [];
-    }
+  const all = results.flatMap(({ nodes: inventory }) => {
     const nodes: {
       readonly nodeId: string;
       readonly parentId: string | null;
@@ -568,8 +484,6 @@ export const captureAccessibility = (
           childIds.length !== node.childIds.length)
       )
         malformedCount += 1;
-      // Identity admission owns these facts. Projection and coverage consume
-      // the same parsed IDs, including usable siblings of malformed fields.
       nodes.push({
         nodeId,
         parentId:
@@ -703,7 +617,6 @@ interface DomMetadataOptions {
   readonly xlinkHref: string | undefined;
 }
 
-/** Interpret the element once using its resolved namespace, not its raw prefix. */
 const domHtmlTagName = (
   nodeName: string,
   element: Pick<
@@ -718,9 +631,6 @@ const domHtmlTagName = (
       ? (element.localName ?? "")
       : "";
 
-// Chrome reads an SVG XLink href only when href itself is absent, and an
-// empty href still wins. HTML keeps the literal attribute name `xlink:href`.
-// XML uses any prefix bound to the XLink namespace. Both are stored as href.
 const hrefAttributeValue = (
   pairs: ReadonlyMap<string, string>,
   attribute: string,
@@ -748,7 +658,6 @@ const domMetadata = (
   } = options;
   const pairs = new Map<string, string>();
   for (const [name, value] of attributes) {
-    // HTML keeps the first declaration; SVG/XML spelling stays case-sensitive.
     if (!pairs.has(name)) pairs.set(name, value);
   }
   const tagName = htmlTagName;
@@ -756,8 +665,6 @@ const domMetadata = (
   for (const attribute of domUrlAttributes) {
     const value = hrefAttributeValue(pairs, attribute, options);
     if (value === undefined) continue;
-    // Chrome strips HTML whitespace for FORM.action, while submit controls
-    // use the document URL only for an exactly empty formaction attribute.
     const usesDocumentUrl =
       (tagName === "form" &&
         attribute === "action" &&
@@ -777,11 +684,14 @@ const domMetadata = (
       destination_scope: destination.scope,
     });
   }
-  const rel = (pairs.get("rel") ?? "")
-    .toLowerCase()
-    // HTML link type tokens are separated by ASCII whitespace only.
-    .split(/[\t\n\f\r ]+/u)
-    .filter((value) => agentRelValues.includes(value));
+  const rel = [
+    ...new Set(
+      (pairs.get("rel") ?? "")
+        .toLowerCase()
+        .split(/[\t\n\f\r ]+/u)
+        .filter((value) => agentRelValues.includes(value)),
+    ),
+  ];
   const href = urls.find(({ attribute }) => attribute === "href")?.url ?? null;
   const agentHints =
     tagName === "link" && rel.length > 0
@@ -814,7 +724,6 @@ const domDestination = (
       scope: "approved",
     };
   } catch (cause: unknown) {
-    // Unparseable URLs are out of scope, not failures.
     void cause;
     return { url: null, scope: "unsupported" };
   }

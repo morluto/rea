@@ -1,52 +1,37 @@
 import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSourceCoordinates.js";
 import type { ElectronProtocolFinding } from "../../domain/javascript/electronStaticAnalysisTypes.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   artifactLocalIdentity,
-  javascriptAnalysisCoverage,
   type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
-import { astObservationEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import {
   addElectronInferenceEdge,
+  electronFindingEvidence,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
+  type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
-
-interface ProtocolInput {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
-  readonly value: ElectronProtocolFinding;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
-}
 
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*$/u;
 
 const REGISTRATION_LIMITATION =
   "A registration call is present in source; successful registration, control-flow reachability and operating-system or session routing are not established.";
 
-/** Project custom URL scheme registrations as schemes the application claims. */
 export const addElectronProtocolBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const value of javascript.electron.protocols)
       addProtocolRegistration({ context, file, value, coverage });
   }
 };
 
-const addProtocolRegistration = (input: ProtocolInput): void => {
+const addProtocolRegistration = (
+  input: ElectronFindingInput<ElectronProtocolFinding>,
+): void => {
   const { context, file, value, coverage } = input;
-  const source = electronFindingSourceNode(
-    context,
-    file,
-    value.module_key,
-    value.module_runtime,
-  );
+  const source = electronFindingSourceNode(context, file, value);
   if (source === undefined) return;
   const literal = value.scheme.status === "literal";
   const raw = value.scheme.value;
@@ -55,7 +40,6 @@ const addProtocolRegistration = (input: ProtocolInput): void => {
     literal && typeof raw === "string" && URL_SCHEME.test(raw)
       ? raw.toLowerCase()
       : null;
-  // A non-string or malformed literal is observed exactly but names no scheme.
   const invalid = literal && scheme === null;
   const facts = {
     scheme,
@@ -67,6 +51,9 @@ const addProtocolRegistration = (input: ProtocolInput): void => {
     role: value.role,
     session: value.session,
     enabled_privileges: value.enabled_privileges,
+    ...(value.loader_authority === "candidate"
+      ? { loader_authority: "candidate" }
+      : {}),
   };
   const limitations =
     scheme !== null
@@ -80,18 +67,15 @@ const addProtocolRegistration = (input: ProtocolInput): void => {
             REGISTRATION_LIMITATION,
             "The scheme expression is dynamic; its runtime value remains unknown.",
           ];
-  // Scheme names are case-insensitive; retain their spelling separately from
-  // canonical identity. One node per scheme across the artifact, so one both
-  // privileged and handled is one entry point with several registrations.
   const node = context.accumulator.addNode({
     kind: "url-scheme",
     identity:
-      scheme === null
+      scheme === null || value.loader_authority === "candidate"
         ? artifactLocalIdentity(
             file.sha256,
-            "electron-dynamic-url-scheme",
-            // Identical bytes at two paths are separate occurrences whose
-            // expressions can resolve differently.
+            value.loader_authority === "candidate"
+              ? "electron-candidate-url-scheme"
+              : "electron-dynamic-url-scheme",
             `${file.path}:${value.api}:${javascriptSourceRangeKey(value.location)}`,
           )
         : electronObservationIdentity(
@@ -103,14 +87,17 @@ const addProtocolRegistration = (input: ProtocolInput): void => {
       {
         label: scheme ?? value.scheme.expression ?? String(value.scheme.value),
         properties: facts,
-        evidence: astObservationEvidence({
-          sha256: file.sha256,
-          path: file.path,
-          range: value.location,
-          operation: "observe-protocol-registration",
-          coverage,
-          limitations,
-        }),
+        evidence: electronFindingEvidence(
+          {
+            sha256: file.sha256,
+            path: file.path,
+            range: value.location,
+            operation: "observe-protocol-registration",
+            coverage,
+            limitations,
+          },
+          value.loader_authority,
+        ),
       },
     ],
   });
@@ -120,9 +107,9 @@ const addProtocolRegistration = (input: ProtocolInput): void => {
     file,
     range: value.location,
     coverage,
-    // Granting privileges exposes the scheme; the other roles claim its links.
     relation: value.role === "privileged-scheme" ? "exposes" : "handles",
     operation: "map-protocol-registration",
+    loaderAuthority: value.loader_authority,
     properties: facts,
     limitations,
   });

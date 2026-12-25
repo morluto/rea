@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { afterEach, expect, it } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -9,6 +9,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 const operations = [
@@ -32,7 +33,7 @@ it.each(operations)(
     }));
     const makeEvidence = (operation: ObservationOperation): Evidence =>
       createEvidence(
-        undefined,
+        unknownTarget("not-observed"),
         {
           id: "observation-fixture",
           name: "Observation fixture",
@@ -88,9 +89,7 @@ it.each(operations)(
           analyzeBundle: unused,
           observeSession: unused,
           discoverWebMcpTools: unused,
-          compareCaptures: unused,
           captureScreenshot: unused,
-          compareScreenshots: unused,
         },
         browserScenarioCapture: {
           identity,
@@ -110,15 +109,15 @@ it.each(operations)(
         },
       },
     );
-    const client = new Client({
-      name: "partial-observation-delivery",
-      version: "1",
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(client, server, session);
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectFixtureClient(
+      server,
+      {
+        name: "partial-observation-delivery",
+        version: "1",
+      },
+      resources,
+    );
+    resources.push(session);
 
     const scenarioExample = toolContract("capture_browser_scenario")
       .examples[0];

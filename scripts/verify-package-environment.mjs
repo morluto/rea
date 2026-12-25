@@ -2,8 +2,8 @@ import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { supportedClients } from "../dist/application/SupportedClients.js";
+import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 
-/** Create an isolated prefix, fake PATH, client configs, and environment. */
 export async function verifyPackageEnvironment({
   root,
   workspace,
@@ -55,15 +55,15 @@ export async function verifyPackageEnvironment({
   )?.markerPath;
   if (claudeDir === undefined)
     throw new Error("Claude Desktop fixture has no configuration directory");
-  const codexDir = join(home, ".codex");
+  const homeEnvironment = packageVerifierHomeEnvironment(home, process.env);
   const cursorDir = join(home, ".cursor");
   await Promise.all([
     mkdir(claudeDir, { recursive: true }),
-    mkdir(codexDir, { recursive: true }),
+    mkdir(homeEnvironment.CODEX_HOME, { recursive: true }),
     mkdir(cursorDir, { recursive: true }),
   ]);
   const claudeConfig = join(claudeDir, "claude_desktop_config.json");
-  const codexConfig = join(codexDir, "config.toml");
+  const codexConfig = join(homeEnvironment.CODEX_HOME, "config.toml");
   const codexTarget = join(home, "managed-codex.toml");
   const cursorConfig = join(cursorDir, "mcp.json");
   const cursorTarget = join(home, "managed-cursor.json");
@@ -73,27 +73,7 @@ export async function verifyPackageEnvironment({
   await symlink(codexTarget, codexConfig);
   await symlink(cursorTarget, cursorConfig);
   const environment = {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join(home, "AppData", "Roaming"),
-    LOCALAPPDATA: join(home, "AppData", "Local"),
-    CLAUDE_CONFIG_DIR: home,
-    CODEX_HOME: codexDir,
-    COPILOT_HOME: join(home, ".copilot"),
-    GROK_HOME: join(home, ".grok"),
-    SAND_DATA_ROOT: join(home, ".grokbot"),
-    OMP_PROFILE: undefined,
-    PI_CODING_AGENT_DIR: undefined,
-    PI_CONFIG_DIR: undefined,
-    PI_PROFILE: undefined,
-    QWEN_HOME: undefined,
-    OPENCODE_CONFIG: undefined,
-    OPENCODE_CONFIG_DIR: undefined,
-    GEMINI_CLI_HOME: undefined,
-    GEMINI_CLI_SYSTEM_SETTINGS_PATH: undefined,
-    GEMINI_CLI_SYSTEM_DEFAULTS_PATH: undefined,
-    XDG_CONFIG_HOME: join(home, ".config"),
+    ...homeEnvironment,
     PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
     REA_ANALYSIS_PROVIDER: "auto",
     ...packageHopperEnvironment(root),
@@ -117,7 +97,7 @@ export async function verifyPackageEnvironment({
   };
 }
 
-export const packageHopperEnvironment = (root, platform = process.platform) => {
+const packageHopperEnvironment = (root, platform = process.platform) => {
   const fakeLauncher = join(root, "tests/fixtures/fakeLauncher.mjs");
   if (platform !== "linux")
     return {

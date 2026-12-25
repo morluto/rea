@@ -1,10 +1,9 @@
+import { captureBudgets } from "../CaptureBudgets.js";
 import { err, ok } from "../../../domain/result.js";
 import type { ProtobufDecoding } from "../../../domain/protobufWire.js";
-import { WEB_NETWORK_CAPTURE_LIMITS } from "../../../domain/webNetworkCapture.js";
 import { CaptureFormatError } from "../CaptureFormatError.js";
 import { ProtobufBudget } from "./ProtobufWire.js";
 
-/** One owner for frame boundaries used by exclusion and field interpretation. */
 export const readGrpcFrame = (
   data: Uint8Array,
   at: number,
@@ -36,7 +35,6 @@ export const readGrpcFrame = (
   });
 };
 
-/** Decode padded stream chunks into one source-bounded buffer, never a chunk inventory. */
 const decodeText = async (
   body: Uint8Array,
   work: ProtobufBudget,
@@ -80,9 +78,6 @@ export interface PreparedProtobufBody {
   readonly excluded?: "explicit-sensitive-value" | "transport-credential";
 }
 
-/** Complete credential inspection before schema I/O, fact budgets or recoverable errors.
- * Its temporary storage is bounded by admitted source bytes, independently of field expansion.
- */
 export const prepareProtobufBody = async (
   body: Uint8Array,
   framing: ProtobufDecoding["framing"],
@@ -92,10 +87,10 @@ export const prepareProtobufBody = async (
   },
   signal?: AbortSignal,
 ): Promise<PreparedProtobufBody> => {
-  if (body.length > WEB_NETWORK_CAPTURE_LIMITS.inputBytes)
+  if (body.length > captureBudgets().inputBytes)
     throw new CaptureFormatError(
-      "limit",
-      "Protobuf body exceeds the admitted 32 MiB source bound",
+      { name: "protobuf-body", maximum: captureBudgets().inputBytes },
+      `Protobuf body exceeds max_input_bytes (${String(captureBudgets().inputBytes)} bytes)`,
     );
   const work = new ProtobufBudget(signal);
   await work.checkpoint();
@@ -124,7 +119,6 @@ export const prepareProtobufBody = async (
     if (frame.flags === 128) {
       let start = frame.payload_offset;
       for (let index = start; index <= frame.end; index++) {
-        // Large/malformed lines remain source-bounded and cancellation stays cooperative.
         if ((index - start) % 256 === 0) await work.checkpoint();
         if (index !== frame.end && data[index] !== 10) continue;
         let colon = start;

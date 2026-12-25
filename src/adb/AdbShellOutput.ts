@@ -1,4 +1,5 @@
 import { collectNumericIssues } from "./AdbNumericIssues.js";
+import { ADB_COMPONENT_PATTERN } from "../domain/adb/adbDeviceAnalysis.js";
 import type {
   AdbDisplayNumericIssues,
   AdbPackageNumericIssues,
@@ -10,14 +11,6 @@ import {
   type AdbUnparsedLines,
 } from "./AdbUnparsedLines.js";
 
-/**
- * Parsers for fixed observation commands REA runs through `adb shell`.
- *
- * Formats follow toybox output on Android 8+ (verified against an Android 14
- * emulator). Unparseable lines are sampled and counted rather than dropped so
- * callers can see the format drift instead of silently losing rows.
- */
-
 export interface AdbProcessEntry {
   readonly user: string;
   readonly pid: number;
@@ -27,8 +20,6 @@ export interface AdbProcessEntry {
   readonly name: string;
 }
 
-// Toybox emits one separator before the unpadded final NAME column.
-// Remaining whitespace belongs to argv[0], not the table layout.
 const PROCESS_LINE =
   /^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+) (.+)$/u;
 
@@ -37,7 +28,6 @@ const safeInteger = (text: string): number | null => {
   return Number.isSafeInteger(value) ? value : null;
 };
 
-/** Parse `ps -A` output; the header line is preserved verbatim as `columns`. */
 export const parseProcessListOutput = (
   stdout: string,
 ): {
@@ -83,7 +73,6 @@ export interface AdbFeatureEntry {
 
 const FEATURE_LINE = /^feature:([^=\s]+)(?:=(0x[0-9a-fA-F]+|\d+))?$/u;
 
-/** Parse `pm list features` output, including hex GL versions. */
 export const parseFeatureListOutput = (
   stdout: string,
 ): {
@@ -117,7 +106,6 @@ export interface AdbServiceEntry {
 
 const SERVICE_LINE = /^\s*(?:\d+\s+)?([A-Za-z0-9._$/-]+):\s*\[([^\]]*)\]\s*$/u;
 
-/** Parse `service list` output, tolerating numbered and plain formats. */
 export const parseServiceListOutput = (
   stdout: string,
 ): {
@@ -151,7 +139,6 @@ const DENSITY_BARE = /^(\d+)$/u;
 
 type DisplayNumericIssue = AdbDisplayNumericIssues["sample"][number];
 
-/** Parse declarations before admission so a malformed last declaration stays owned. */
 export const parseWmSizeOutput = (
   stdout: string,
 ): {
@@ -198,7 +185,6 @@ export const parseWmSizeOutput = (
   };
 };
 
-/** Labeled physical density dominates the first bare declaration, even when malformed. */
 export const parseWmDensityOutput = (
   stdout: string,
 ): {
@@ -248,7 +234,6 @@ export const parseWmDensityOutput = (
   };
 };
 
-/** Own declaration identity and omission before deriving a singular summary. */
 export const parseWindowFocusOutput = (
   stdout: string,
 ): AdbWindowFocusObservation => {
@@ -319,49 +304,30 @@ export const parseWindowFocusOutput = (
   };
 };
 
-export interface AdbPackageDetails {
-  readonly versionName: string | null;
-  /** Signed 64-bit long version code exactly as Package Manager prints it. */
-  readonly versionCode: string | null;
-  readonly firstInstallTime: string | null;
-  readonly lastUpdateTime: string | null;
-  readonly installerPackageName: string | null;
-  readonly userId: number | null;
-  readonly pkgFlags: string | null;
+interface ParsedPackageFields {
+  versionName: string | null;
+  versionCode: string | null;
+  firstInstallTime: string | null;
+  lastUpdateTime: string | null;
+  installerPackageName: string | null;
+  userId: number | null;
+  pkgFlags: string | null;
+}
+
+export interface AdbPackageDetails extends Readonly<ParsedPackageFields> {
   readonly requestedPermissions: number | null;
   readonly numericIssues: AdbPackageNumericIssues;
 }
 
 const DETAIL_LINE = /^\s+([A-Za-z][A-Za-z0-9_]*)=(.*)$/u;
 
-/**
- * Package Manager prints its `String` fields by concatenation, so an absent
- * `installerPackageName` appears as the literal text `null`
- * (morluto/rea#3943). No installer can be named "null", so an empty value or
- * that sentinel is the absence of the fact and becomes the nullable result's
- * null. `versionName` keeps the printed text: a manifest may declare the
- * string "null" on purpose, and the parser cannot tell the two apart.
- */
 const absentInstallerOrName = (value: string): string | null =>
   value === "" || value === "null" ? null : value;
 
-/**
- * Project `dumpsys package PACKAGE` output. Only the listed fields are
- * extracted; the input is version-dependent and everything else is ignored
- * by design rather than guessed.
- */
 export const parseDumpsysPackageOutput = (
   stdout: string,
 ): AdbPackageDetails => {
-  const details: {
-    versionName: string | null;
-    versionCode: string | null;
-    firstInstallTime: string | null;
-    lastUpdateTime: string | null;
-    installerPackageName: string | null;
-    userId: number | null;
-    pkgFlags: string | null;
-  } = {
+  const details: ParsedPackageFields = {
     versionName: null,
     versionCode: null,
     firstInstallTime: null,
@@ -377,7 +343,6 @@ export const parseDumpsysPackageOutput = (
   let permissions = 0;
   let parsedPackageAvailable: boolean | null = null;
   for (const line of stdout.split(/\r?\n/u)) {
-    // Hidden system packages describe a separate section, not the requested package.
     if (/^\s*Hidden system packages:\s*$/u.test(line)) break;
     const permissionsHeader = /^(\s*)requested permissions:\s*$/u.exec(line);
     if (permissionsHeader !== null) {
@@ -388,8 +353,6 @@ export const parseDumpsysPackageOutput = (
     if (permissionsIndent !== null) {
       const indentation = /^\s*/u.exec(line)![0].length;
       if (line.trim() !== "" && indentation > permissionsIndent) {
-        // Android 10 and 11 may append ": restricted=true" to a row. The
-        // section is indentation-delimited; permission strings are arbitrary.
         permissions += 1;
         continue;
       }
@@ -399,8 +362,6 @@ export const parseDumpsysPackageOutput = (
     const match = DETAIL_LINE.exec(line);
     if (match === null) continue;
     const key = match[1]!;
-    // versionName is an arbitrary manifest string, printed verbatim by AOSP.
-    // Only the fields with their own structured grammar are normalized below.
     const rawValue = match[2]!;
     const value = rawValue.trim();
     if (key === "pkg" && parsedPackageAvailable === null) {
@@ -409,9 +370,16 @@ export const parseDumpsysPackageOutput = (
         parsedPackageAvailable = true;
     } else if (key === "versionName" && details.versionName === null)
       details.versionName = rawValue;
-    else if (key === "versionCode" && details.versionCode === null) {
-      const parsed = /^(-?\d+)/u.exec(value);
-      if (parsed !== null) details.versionCode = parsed[1]!;
+    else if (key === "versionCode") {
+      const parsed = /^(-?\d+)(?=\s|$)/u.exec(value);
+      if (parsed === null)
+        issues.add({
+          command: "dumpsys package",
+          field: "version_code",
+          reason: "invalid_format",
+          raw_line: line,
+        });
+      else if (details.versionCode === null) details.versionCode = parsed[1]!;
     } else if (key === "firstInstallTime" && details.firstInstallTime === null)
       details.firstInstallTime = value === "" ? null : value;
     else if (key === "lastUpdateTime" && details.lastUpdateTime === null)
@@ -422,7 +390,7 @@ export const parseDumpsysPackageOutput = (
     )
       details.installerPackageName = absentInstallerOrName(value);
     else if (key === "userId" || key === "appId") {
-      const parsed = /^(\d+)/u.exec(value);
+      const parsed = /^(\d+)(?:\s|$)/u.exec(value);
       const admitted = parsed === null ? null : safeInteger(parsed[1]!);
       if (admitted === null)
         issues.add({
@@ -435,8 +403,6 @@ export const parseDumpsysPackageOutput = (
     } else if (key === "pkgFlags" && details.pkgFlags === null)
       details.pkgFlags = value === "" ? null : value;
   }
-  // `dumpsys` omits this section both for known-empty inventories and when
-  // Package Manager has no parsed package; only the former is a known zero.
   const requestedPermissions =
     parsedPackageAvailable === false
       ? null
@@ -448,10 +414,6 @@ export const parseDumpsysPackageOutput = (
   return { ...details, requestedPermissions, numericIssues: issues.facts() };
 };
 
-/**
- * Parse `settings get` output. Android prints the literal string `null` for
- * absent keys; that is reported as a device-side null observation.
- */
 export const parseSettingsGetOutput = (
   stdout: string,
 ): {
@@ -463,28 +425,17 @@ export const parseSettingsGetOutput = (
   return { value: trimmed, deviceReportedNull: false };
 };
 
-/** Parse the host-side completion line from `adb bugreport`. */
 export const parseBugreportCopiedPath = (stdout: string): string | null => {
   const match = /^Bug report copied to (.+)\r?$/mu.exec(stdout.trim());
   return match === null ? null : match[1]!;
 };
 
-/**
- * Read the digest from one `sha256sum FILE` line, or null when the output
- * names none. GNU sha256sum starts the line with a backslash when it escaped
- * the echoed name; the digest itself is never escaped.
- */
 export const parseSha256sumOutput = (stdout: string): string | null =>
   /^\\?([a-f0-9]{64}) [ *]/u.exec(stdout)?.[1] ?? null;
 
-/** Read the device's `Failure [REASON]` verdict from package-change output. */
 export const packageChangeFailureReason = (output: string): string | null =>
   /Failure \[([^\]]+)\]/u.exec(output)?.[1] ?? null;
 
-/**
- * Parse `adb install`/`adb uninstall` output. adb can print `Failure [...]`
- * with a zero exit code, so the text decides, not the exit status.
- */
 export const parsePackageChangeOutput = (
   stdout: string,
 ):
@@ -497,19 +448,20 @@ export const parsePackageChangeOutput = (
   return { status: "unknown", reason: null };
 };
 
-/**
- * Parse `cmd package resolve-activity --brief` output: the component is the
- * last non-empty line.
- */
-export const parseResolveActivityOutput = (stdout: string): string | null => {
-  const lines = stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !/^No activity found$/iu.test(line));
-  return lines.length === 0 ? null : lines[lines.length - 1]!;
+export const parseResolveActivityOutput = (
+  stdout: string,
+  packageName: string,
+):
+  | { readonly status: "resolved"; readonly component: string }
+  | { readonly status: "not_found" }
+  | { readonly status: "unknown" } => {
+  const line = stdout.trim().split(/\r?\n/u).at(-1)!.trim();
+  if (/^No activity found$/iu.test(line)) return { status: "not_found" };
+  if (ADB_COMPONENT_PATTERN.test(line) && line.startsWith(`${packageName}/`))
+    return { status: "resolved", component: line };
+  return { status: "unknown" };
 };
 
-/** Parsed facts and verdict from the full `am start -W` report. */
 export interface AmStartOutput {
   readonly status: "started" | "refused";
   readonly startedActivity: string | null;
@@ -518,10 +470,6 @@ export interface AmStartOutput {
   readonly reason: string | null;
 }
 
-/**
- * Parse the complete `am start -W` report. `Starting:` records an attempt;
- * hard errors and any non-ok Activity Manager status determine the verdict.
- */
 export const parseAmStartOutput = (
   stdout: string,
   stderr = "",
@@ -554,8 +502,6 @@ export const parseAmStartOutput = (
         ),
     }));
 
-  // Prefer the underlying Java throwable over the generic Activity Manager
-  // wrapper, regardless of which line or stream printed it first.
   const error =
     errorLines.find(({ throwable }) => throwable) ??
     errorLines.find(

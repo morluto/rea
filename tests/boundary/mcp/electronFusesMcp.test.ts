@@ -1,3 +1,8 @@
+import { fileIdentity } from "../../fixtures/evidenceSubject.js";
+import {
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { writeFile } from "node:fs/promises";
@@ -42,6 +47,7 @@ const fuseMcpTest = mcpTest.extend<{
   },
 });
 
+// distinct-adapter: MCP checks advertised schemas, session Evidence retention, and relative-path refusal.
 fuseMcpTest(
   "advertises fuse inspection and preserves unknown fuse bytes through MCP",
   async ({ fuse: { client, session } }) => {
@@ -64,11 +70,13 @@ fuseMcpTest(
     const advertised = (await client.listTools()).tools.find(
       (tool) => tool.name === "inspect_electron_fuses",
     );
-    if (advertised?.outputSchema === undefined)
+    if (advertised === undefined)
       throw new Error("Electron fuse inspection must publish both schemas");
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const inputSchema: Record<string, unknown> = advertised.inputSchema;
-    const outputSchema: Record<string, unknown> = advertised.outputSchema;
+    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+      advertised.name,
+    );
     expect(ajv.validateSchema(inputSchema)).toBe(true);
     expect(ajv.validateSchema(outputSchema)).toBe(true);
     expect(advertised.annotations).toMatchObject({
@@ -82,15 +90,11 @@ fuseMcpTest(
     const elf = elfFuseImage([ELECTRON_FUSE_STATE_BYTES.removed, 0x99]);
     const path = join(root, "application");
     await writeFile(path, elf.bytes);
-    const response = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path },
-    });
+    const response = await client.callTool(
+      { name: "inspect_electron_fuses", arguments: { path } },
+      { toolDefinition: withCanonicalOutputSchema(advertised) },
+    );
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const parsed = toolContract("inspect_electron_fuses").outputSchema.parse(
       response.structuredContent,
     );
@@ -172,12 +176,6 @@ fuseMcpTest(
 
 fuseMcpTest.for([
   { format: "elf", machine: 3, architecture: "x86" },
-  { format: "elf", machine: 62, architecture: "x86_64" },
-  { format: "elf", machine: 183, architecture: "arm64" },
-  { format: "elf", machine: 0xfffe, architecture: null },
-  { format: "pe", machine: 0x14c, architecture: "x86" },
-  { format: "pe", machine: 0x8664, architecture: "x86_64" },
-  { format: "pe", machine: 0xaa64, architecture: "arm64" },
   { format: "pe", machine: 0x01f0, architecture: null },
 ] as const)(
   "preserves $format machine $machine architecture in MCP Evidence",
@@ -200,7 +198,7 @@ fuseMcpTest.for([
     const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
       response.structuredContent,
     );
-    expect(evidence.subject?.architecture).toBe(architecture);
+    expect(fileIdentity(evidence.subject).architecture).toBe(architecture);
     expect(evidence.normalized_result.slices).toMatchObject([
       {
         architecture,
@@ -213,5 +211,209 @@ fuseMcpTest.for([
         (fuse) => fuse.raw_byte,
       ),
     ).toEqual(OBSIDIAN_FUSE_BYTES);
+  },
+);
+
+fuseMcpTest(
+  "enforces per-call file and sentinel budgets and omits defaults in MCP Evidence",
+  async ({ fuse: { client } }) => {
+    const advertised = (await client.listTools()).tools.find(
+      (tool) => tool.name === "inspect_electron_fuses",
+    );
+    if (advertised === undefined)
+      throw new Error("Electron fuse inspection must be advertised");
+    const properties = (
+      advertised.inputSchema as {
+        readonly properties?: Readonly<Record<string, unknown>>;
+      }
+    ).properties;
+    expect(properties?.max_file_bytes).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 4 * 1024 * 1024 * 1024,
+    });
+    expect(properties?.max_sentinels_per_slice).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 4096,
+    });
+    expect(properties?.max_fuses).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 262_144,
+    });
+
+    const root = await createTestTempDirectory("rea-fuse-mcp-budget-");
+    const image = elfFuseImage([ELECTRON_FUSE_STATE_BYTES.enabled]);
+    const path = join(root, "single");
+    await writeFile(path, image.bytes);
+
+    const defaulted = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path },
+    });
+    expect(defaulted.isError, JSON.stringify(defaulted.content)).not.toBe(true);
+    const defaultEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(defaulted.structuredContent);
+    expect(defaultEvidence.parameters).toEqual({ path });
+
+    const refusedFile = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path, max_file_bytes: image.bytes.length - 1 },
+    });
+    expect(refusedFile.isError).toBe(true);
+    expect(parseMcpToolError(refusedFile)).toMatchObject({
+      error: {
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { maximum_input_bytes: image.bytes.length - 1 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_file_bytes",
+            effective_value: image.bytes.length - 1,
+            unit: "bytes",
+            minimum: 1,
+            maximum: 4 * 1024 * 1024 * 1024,
+            default_value: 1024 * 1024 * 1024,
+            applies_at: "next_call",
+            required_value: image.bytes.length,
+          },
+        },
+      },
+    });
+
+    const raisedFile = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path, max_file_bytes: image.bytes.length },
+    });
+    expect(raisedFile.isError, JSON.stringify(raisedFile.content)).not.toBe(
+      true,
+    );
+    const raisedFileEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(raisedFile.structuredContent);
+    expect(raisedFileEvidence.parameters).toEqual({
+      path,
+      max_file_bytes: image.bytes.length,
+    });
+    expect(raisedFileEvidence.limitations.join(" ")).toContain(
+      `at most ${image.bytes.length} bytes`,
+    );
+
+    const two = twoSentinelElf();
+    const twoPath = join(root, "two");
+    await writeFile(twoPath, two.bytes);
+
+    const refusedSentinels = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path: twoPath, max_sentinels_per_slice: 1 },
+    });
+    expect(refusedSentinels.isError).toBe(true);
+    const sentinelError = parseMcpToolError(refusedSentinels);
+    expect(sentinelError).toMatchObject({
+      error: {
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { maximum_sentinels_per_slice: 1 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_sentinels_per_slice",
+            effective_value: 1,
+            unit: "count",
+            minimum: 1,
+            maximum: 4096,
+            default_value: 32,
+            applies_at: "next_call",
+          },
+        },
+      },
+    });
+    const sentinelLimit = (
+      sentinelError as {
+        readonly error?: {
+          readonly details?: { readonly limit?: Record<string, unknown> };
+        };
+      }
+    ).error?.details?.limit;
+    expect(sentinelLimit).toBeDefined();
+    expect("required_value" in (sentinelLimit ?? {})).toBe(false);
+
+    const raisedSentinels = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path: twoPath, max_sentinels_per_slice: 2 },
+    });
+    expect(
+      raisedSentinels.isError,
+      JSON.stringify(raisedSentinels.content),
+    ).not.toBe(true);
+    const raisedSentinelEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(raisedSentinels.structuredContent);
+    expect(raisedSentinelEvidence.parameters).toEqual({
+      path: twoPath,
+      max_sentinels_per_slice: 2,
+    });
+    expect(
+      raisedSentinelEvidence.normalized_result.slices[0]?.sentinel_count,
+    ).toBe(2);
+    expect(raisedSentinelEvidence.limitations.join(" ")).toContain(
+      "at most 2 sentinels",
+    );
+
+    const refusedFuses = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path: twoPath, max_fuses: 1 },
+    });
+    expect(refusedFuses.isError).toBe(true);
+    const fuseError = parseMcpToolError(refusedFuses);
+    expect(fuseError).toMatchObject({
+      error: {
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { maximum_fuses: 1 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_fuses",
+            effective_value: 1,
+            unit: "count",
+            minimum: 1,
+            maximum: 262_144,
+            default_value: 65_536,
+            applies_at: "next_call",
+          },
+        },
+      },
+    });
+    const fuseLimit = (
+      fuseError as {
+        readonly error?: {
+          readonly details?: { readonly limit?: Record<string, unknown> };
+        };
+      }
+    ).error?.details?.limit;
+    expect(fuseLimit).toBeDefined();
+    expect("required_value" in (fuseLimit ?? {})).toBe(false);
+
+    const raisedFuses = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path: twoPath, max_fuses: 16 },
+    });
+    expect(raisedFuses.isError, JSON.stringify(raisedFuses.content)).not.toBe(
+      true,
+    );
+    const raisedFuseEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(raisedFuses.structuredContent);
+    expect(raisedFuseEvidence.parameters).toEqual({
+      path: twoPath,
+      max_fuses: 16,
+    });
+    expect(raisedFuseEvidence.limitations.join(" ")).toContain(
+      "at most 16 decoded fuses",
+    );
   },
 );

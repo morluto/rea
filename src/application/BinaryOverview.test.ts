@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { EnhancedTools } from "./EnhancedTools.js";
-import { createAnalysisExecution } from "./AnalysisProvider.js";
+import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -28,7 +28,15 @@ it("uses the provider-owned overview without requesting complete inventories", a
       );
     },
   });
-  expect(await tools.execute("binary_overview", {})).toEqual(ok(result));
+  expect(await tools.execute("binary_overview", {})).toEqual(
+    ok({
+      ...result,
+      inventory_coverage: {
+        scope: "provider_inventory",
+        discovery_coverage: "unknown",
+      },
+    }),
+  );
   expect(calls).toEqual(["read_binary_inventory_summary"]);
 });
 
@@ -140,6 +148,10 @@ it("counts canonical fallback inventories including typed and display-only strin
       document: "selected",
       procedure_count: 1,
       string_count: 2,
+      inventory_coverage: {
+        scope: "provider_inventory",
+        discovery_coverage: "unknown",
+      },
     }),
   );
   expect(await fallbackOverview([], []).execute("binary_overview", {})).toEqual(
@@ -147,6 +159,10 @@ it("counts canonical fallback inventories including typed and display-only strin
       document: "selected",
       procedure_count: 0,
       string_count: 0,
+      inventory_coverage: {
+        scope: "provider_inventory",
+        discovery_coverage: "unknown",
+      },
     }),
   );
 });

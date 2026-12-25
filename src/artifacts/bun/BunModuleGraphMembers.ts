@@ -1,10 +1,18 @@
+import {
+  DEFAULT_BUN_READER_LIMITS,
+  type BunReaderLimits,
+} from "../../domain/artifactReaderLimits.js";
+import { isStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  unaccountedBytes,
+  type UnaccountedBytes,
+} from "../../domain/unaccountedBytes.js";
+import { BinaryReader } from "../../domain/binaryContainer.js";
 import { setImmediate } from "node:timers/promises";
-import { ArtifactReaderFailure } from "../ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../resources/index.js";
 import {
   BUN_RECORD_BYTES_1_3_3,
   BUN_RECORD_BYTES_1_3_9,
-  MAX_BUN_MODULE_COUNT,
-  MAX_BUN_RETAINED_BYTES,
   bunMetadataBytesLimit,
   bunFormatFailure,
   bunModuleCountLimit,
@@ -15,10 +23,6 @@ import {
   type BunGraphData,
 } from "./BunModuleGraphLayout.js";
 
-/**
- * Loader discriminants are append-only in Bun 1.4.4 `src/ast/loader.rs`.
- * Unknown ids stay raw. The stale C header value for TOML is not used.
- */
 const LOADERS = [
   "jsx",
   "js",
@@ -42,6 +46,11 @@ const LOADERS = [
   "json5",
   "md",
   "xml",
+  "binary",
+  "empty",
+  "copy",
+  "local-css",
+  "global-css",
 ] as const;
 
 const MODULE_FORMATS = ["none", "esm", "cjs"] as const;
@@ -66,7 +75,7 @@ export interface BunDecodedModule {
   readonly moduleInfo: BunByteRange | null;
   readonly bytecodeOrigin: BunTextFact | null;
   readonly encoding: number;
-  readonly encodingName: "binary" | "latin1" | "utf8" | null;
+  readonly encodingName: "binary" | "latin1" | "utf8" | "utf16" | null;
   readonly loader: number;
   readonly loaderName: string | null;
   readonly moduleFormat: number;
@@ -81,15 +90,12 @@ export interface BunDecodedGraph {
   readonly flags: number;
   readonly compileExecArgv: BunTextFact;
   readonly modules: readonly BunDecodedModule[];
+  readonly unaccounted: UnaccountedBytes;
 }
 
-/**
- * Decode one located payload. Record size is selected by which known layout
- * is structurally valid. An unknown or ambiguous size is unsupported, not a
- * malformed graph. Flag bits stay raw: Bun 1.3 and 1.4 reuse the low bits.
- */
 export const decodeBunModuleGraph = async (
   graph: LocatedBunGraph,
+  limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
 ): Promise<BunDecodedGraph> => {
   const { data } = graph;
   const table = graph.modules;
@@ -101,9 +107,8 @@ export const decodeBunModuleGraph = async (
     throw unsupported(
       `record table length ${String(table.length)} matches no known revision`,
     );
-  // Count admission precedes table allocation, independently of payload size.
-  if (candidates.every((size) => table.length / size > MAX_BUN_MODULE_COUNT))
-    throw bunModuleCountLimit(table.length / Math.max(...candidates));
+  if (candidates.every((size) => table.length / size > limits.module_count))
+    throw bunModuleCountLimit(table.length / Math.max(...candidates), limits);
   const records = await data.read(table.offset, table.length);
   let recordBytes = candidates[0]!;
   if (candidates.length > 1) {
@@ -111,13 +116,10 @@ export const decodeBunModuleGraph = async (
     for (const recordBytes of candidates)
       assessments.push({
         recordBytes,
-        failure: await assessLayout(
-          data,
-          records,
-          recordBytes,
-          graph.entryPointId,
-        ),
+        failure: await assessLayout(graph, records, recordBytes, limits),
       });
+    for (const { failure } of assessments)
+      if (failure?.reason === "limit") throw failure;
     const valid = assessments.filter((item) => item.failure === null);
     if (valid.length > 1)
       throw unsupported(
@@ -145,20 +147,17 @@ export const decodeBunModuleGraph = async (
       "compile_exec_argv pointer exceeds the Bun module graph",
     );
   const modules: BunDecodedModule[] = [];
-  // Bound repeated pointer expansion before decoding strings. JSON escaping and
-  // UTF-16 strings can expand each source byte; aliased names count per record.
+  const extents = [extent(table, false), extent(graph.compileExecArgv, true)];
   let retained = graph.compileExecArgv.length * 6;
-  if (retained > MAX_BUN_RETAINED_BYTES) throw bunMetadataBytesLimit(retained);
+  if (retained > limits.representation_bytes)
+    throw bunMetadataBytesLimit(retained, limits);
   for (let index = 0; index < count; index += 1) {
-    const record = records.subarray(
-      index * recordBytes,
-      (index + 1) * recordBytes,
-    );
+    const record = readRecord(records, index, recordBytes);
     retained += 512 + readPointer(record, 0).length * 6;
     if (recordBytes === BUN_RECORD_BYTES_1_3_9)
       retained += readPointer(record, 40).length * 6;
-    if (retained > MAX_BUN_RETAINED_BYTES)
-      throw bunMetadataBytesLimit(retained);
+    if (retained > limits.representation_bytes)
+      throw bunMetadataBytesLimit(retained, limits);
     if (index % 256 === 0) await setImmediate();
     if (candidates.length === 1) {
       const failure = await recordPointerFailure(
@@ -169,6 +168,8 @@ export const decodeBunModuleGraph = async (
       );
       if (failure !== null) throw failure;
     }
+    for (const [offset, nul] of recordFields(recordBytes))
+      extents.push(extent(readPointer(record, offset), nul));
     modules.push(await decodeRecord(data, record, index, revision));
   }
   return {
@@ -180,8 +181,33 @@ export const decodeBunModuleGraph = async (
       true,
     ),
     modules,
+    unaccounted: unaccountedBytes(0, data.length, extents),
   };
 };
+
+const extent = (pointer: BunStringPointer, nul: boolean) => ({
+  offset: pointer.offset,
+  size: pointer.length + (nul && pointer.length > 0 ? 1 : 0),
+});
+
+const NARROW_RECORD_FIELDS = [
+  [0, true, "name"],
+  [8, true, "contents"],
+  [16, false, "sourcemap"],
+  [24, false, "bytecode"],
+] as const;
+const WIDE_RECORD_FIELDS = [
+  ...NARROW_RECORD_FIELDS,
+  [32, false, "module_info"],
+  [40, true, "bytecode_origin"],
+] as const;
+
+const recordFields = (
+  recordBytes: number,
+): readonly (readonly [number, boolean, string])[] =>
+  recordBytes === BUN_RECORD_BYTES_1_3_9
+    ? WIDE_RECORD_FIELDS
+    : NARROW_RECORD_FIELDS;
 
 const recordSizes = (length: number): readonly number[] => {
   const sizes: number[] = [];
@@ -190,53 +216,50 @@ const recordSizes = (length: number): readonly number[] => {
   return sizes;
 };
 
+const readRecord = (
+  records: Buffer,
+  index: number,
+  width: number,
+): BinaryReader =>
+  new BinaryReader(
+    records.subarray(index * width, (index + 1) * width),
+    true,
+    "bun-standalone",
+  );
+
 const assessLayout = async (
-  data: BunGraphData,
+  graph: LocatedBunGraph,
   records: Buffer,
   recordBytes: number,
-  entryPointId: number,
+  limits: BunReaderLimits,
 ): Promise<ArtifactReaderFailure | null> => {
+  const { data, entryPointId } = graph;
   const count = records.length / recordBytes;
-  if (count > MAX_BUN_MODULE_COUNT) return bunModuleCountLimit(count);
-  for (let index = 0; index < count; index += 1) {
-    const record = records.subarray(
-      index * recordBytes,
-      (index + 1) * recordBytes,
-    );
-    if (index % 256 === 0) await setImmediate();
-    const failure = await recordPointerFailure(data, record, recordBytes);
-    if (failure !== null) return failure;
-  }
   if (entryPointId >= count)
     return bunFormatFailure(
       `entry_point_id ${String(entryPointId)} is outside the module table`,
     );
+  for (
+    let index = 0;
+    index < Math.min(count, limits.module_count);
+    index += 1
+  ) {
+    const record = readRecord(records, index, recordBytes);
+    if (index % 256 === 0) await setImmediate();
+    const failure = await recordPointerFailure(data, record, recordBytes);
+    if (failure !== null) return failure;
+  }
+  if (count > limits.module_count) return bunModuleCountLimit(count, limits);
   return null;
 };
 
 const recordPointerFailure = async (
   data: BunGraphData,
-  record: Buffer,
+  record: BinaryReader,
   recordBytes: number,
   verifyTextNuls = true,
 ): Promise<ArtifactReaderFailure | null> => {
-  const fields: readonly (readonly [number, boolean, string])[] =
-    recordBytes === BUN_RECORD_BYTES_1_3_9
-      ? [
-          [0, true, "name"],
-          [8, true, "contents"],
-          [16, false, "sourcemap"],
-          [24, false, "bytecode"],
-          [32, false, "module_info"],
-          [40, true, "bytecode_origin"],
-        ]
-      : [
-          [0, true, "name"],
-          [8, true, "contents"],
-          [16, false, "sourcemap"],
-          [24, false, "bytecode"],
-        ];
-  for (const [offset, nul, label] of fields) {
+  for (const [offset, nul, label] of recordFields(recordBytes)) {
     const failure = await pointerFailure(
       data,
       readPointer(record, offset),
@@ -250,16 +273,17 @@ const recordPointerFailure = async (
 
 const decodeRecord = async (
   data: BunGraphData,
-  record: Buffer,
+  record: BinaryReader,
   index: number,
   revision: BunLayoutRevision,
 ): Promise<BunDecodedModule> => {
   const wide = revision === "bun-1.3.9";
   const metadataAt = wide ? 48 : 32;
-  const encoding = record[metadataAt] ?? 0;
-  const loader = record[metadataAt + 1] ?? 0;
-  const moduleFormat = record[metadataAt + 2] ?? 0;
-  const side = record[metadataAt + 3] ?? 0;
+  const bytes = record.bytes;
+  const encoding = bytes[metadataAt] ?? 0;
+  const loader = bytes[metadataAt + 1] ?? 0;
+  const moduleFormat = bytes[metadataAt + 2] ?? 0;
+  const side = bytes[metadataAt + 3] ?? 0;
   const name = await readNul(data, readPointer(record, 0), "name");
   const contents = readPointer(record, 8);
   const sourcemap = optionalRange(readPointer(record, 16));
@@ -271,13 +295,10 @@ const decodeRecord = async (
         false,
       )
     : null;
-  // Discriminant 2 was an unused Utf8 slot. Bun 1.4.4 reuses it, on the
-  // 52-byte record only, for little-endian UTF-16. No version discriminator
-  // distinguishes these meanings, so keep the wide layout value unnamed.
   const encodingName =
     encoding === 2
       ? wide
-        ? null
+        ? "utf16"
         : "utf8"
       : named(["binary", "latin1"] as const, encoding);
   return {
@@ -315,8 +336,7 @@ const named = <Names extends readonly string[]>(
 const textFact = (bytes: Buffer, emptyIsText: boolean): BunTextFact => {
   if (bytes.length === 0)
     return emptyIsText ? { text: "", hex: null } : { text: null, hex: null };
-  const text = bytes.toString("utf8");
-  if (Buffer.from(text, "utf8").equals(bytes)) return { text, hex: null };
+  if (isStrictUtf8(bytes)) return { text: bytes.toString("utf8"), hex: null };
   return { text: null, hex: bytes.toString("hex") };
 };
 

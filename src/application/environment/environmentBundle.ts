@@ -1,6 +1,12 @@
-import { normalizeHttpHostname } from "../../domain/httpHostname.js";
+import { pythonLiteral } from "../../domain/pythonLiteral.js";
+import {
+  parsePortableBundleName,
+  PORTABLE_BUNDLE_NAME_PATTERN,
+  PORTABLE_BUNDLE_NAME_MAX_LENGTH,
+} from "../../domain/portableBundleName.js";
 import { PRODUCT_IDENTITY } from "../../identity.js";
 import { PACKAGE_METADATA } from "../../generatedPackageMetadata.js";
+import type { EnvironmentBuildReport } from "../../domain/environmentBundleExport.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -13,63 +19,37 @@ import {
 import { EnvironmentStateStore } from "./environmentStateStore.js";
 import type { EnvironmentToolDefinition } from "./environmentTools.js";
 
-/** Operation name every refusal of the export command reports. */
 export const ENVIRONMENT_EXPORT_OPERATION = "environment-export";
 
-/** The image the exported Dockerfile builds from; the agentenv runner builds it with Docker. */
-export const BUNDLE_BASE_IMAGE = `node:${PACKAGE_METADATA.pinnedNodeVersion}-bookworm-slim`;
+const BUNDLE_BASE_IMAGE = `node:${PACKAGE_METADATA.pinnedNodeVersion}-bookworm-slim`;
 
-/** The port the agentenv framework maps for an MCP server env; it sets the host but not the port. */
-export const BUNDLE_MCP_PORT = 18765;
-/** Host names the exported env container is addressed by: the published loopback port and the compose service name. */
-export const BUNDLE_ALLOWED_HOSTS = "127.0.0.1,localhost";
+const BUNDLE_MCP_PORT = 18765;
+const BUNDLE_ALLOWED_HOSTS = "127.0.0.1,localhost";
 
-/** Name of the packed CLI inside the env folder when a tarball is exported. */
-export const BUNDLE_TARBALL_NAME = "rea-agents.tgz";
+const BUNDLE_TARBALL_NAME = "rea-agents.tgz";
 
-/** Folder and env id rule: a kebab-case label the agentenv framework accepts as a local id. */
-const BUNDLE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-// A compose service name is one DNS label, whose wire limit is 63 octets.
-const BUNDLE_NAME_MAX_LENGTH = 63;
-export const BUNDLE_NAME_CONSTRAINT = `a kebab-case label of at most ${String(BUNDLE_NAME_MAX_LENGTH)} characters, excluding Windows device names, that remains unchanged as an HTTP service hostname`;
-/** Win32 reserves these device names for files and folders, so the env folder can never take one. */
-const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/u;
+export type EnvironmentPackageSource = Readonly<
+  EnvironmentBuildReport["package_source"]
+>;
 
-/** Whether a name can be the env folder and env id: the checks the export applies. */
-export const isPortableBundleName = (name: string): boolean =>
-  validateBundleName(name).ok;
-
-/** Where the Dockerfile installs the CLI from. */
-export type EnvironmentPackageSource =
-  | { readonly kind: "registry"; readonly specifier: string }
-  | { readonly kind: "tarball"; readonly path: string };
-
-/** One text file of the bundle, relative to the bundle root. */
 export interface EnvironmentBundleFile {
   readonly path: string;
   readonly content: string;
 }
 
-/** The answer the verifier checks: one tool called without arguments, as the bundle's server answers it. */
 export interface EnvironmentServedCheck {
   readonly tool: string;
-  /** The record whose status and provenance the answer carries. */
   readonly recordOrdinal: number;
   readonly status: number | null;
 }
 
-/** Everything the export writes, derived from the source and the state its server derives. */
 export interface EnvironmentBundlePlan {
   readonly name: string;
   readonly packageSource: EnvironmentPackageSource;
-  /** Tools the bundle serves: every manifest tool for replay; from a state, the read tools and the served write tools. */
   readonly toolCount: number;
   readonly check: EnvironmentServedCheck | null;
-  /** Whether the bundle serves from the state, as `environment-serve` reports it. */
   readonly state: PreparedState["report"];
-  /** Text files the export writes; manifest and evidence are copied byte-exact beside them. */
   readonly files: readonly EnvironmentBundleFile[];
-  /** Relative paths of the byte-exact copies in write order. */
   readonly copies: {
     readonly manifest: string;
     readonly evidence: string;
@@ -78,30 +58,22 @@ export interface EnvironmentBundlePlan {
 }
 
 export interface EnvironmentBundleOptions {
-  /** Folder and env id; defaults to the manifest's kebab-case name. */
   readonly name?: string | undefined;
-  readonly packageSource: EnvironmentPackageSource;
-  /** Prepares the state the bundle's server serves under the checked bundle name, as that server prepares it. */
-  readonly served: (name: string) => PreparedState;
+  readonly packageTarball?: string | undefined;
+  readonly served: (name: string) => PreparedState | Promise<PreparedState>;
 }
-
-/** The registry source pinning the exact version of this build. */
-export const registryPackageSource = (): EnvironmentPackageSource => ({
-  kind: "registry",
-  specifier: PRODUCT_IDENTITY.registrationPackageSpecifier,
-});
 
 const nameError = (name: string): AnalysisInputError =>
   new AnalysisInputError(
     ENVIRONMENT_EXPORT_OPERATION,
     {
-      userMessage: `The bundle name ${JSON.stringify(name)} is not a portable kebab-case label of at most ${String(BUNDLE_NAME_MAX_LENGTH)} characters.`,
+      userMessage: `The bundle name ${JSON.stringify(name)} is not a portable kebab-case label of at most ${String(PORTABLE_BUNDLE_NAME_MAX_LENGTH)} characters.`,
     },
     [
       {
         path: ["name"],
         reason: "invalid_format",
-        expected: BUNDLE_NAME.source,
+        expected: PORTABLE_BUNDLE_NAME_PATTERN.source,
         message:
           "The bundle name is the env folder and env id; use lowercase letters, digits and single hyphens, excluding Windows device names.",
       },
@@ -119,36 +91,34 @@ const reservedNameError = (name: string): AnalysisInputError =>
         path: ["name"],
         reason: "invalid_value",
         message:
-          "con, prn, aux, nul, com1-com9 and lpt1-lpt9 are reserved file names on Windows.",
+          "con, prn, aux, nul, com0-com9 and lpt0-lpt9 are reserved file names on Windows; choose a different bundle name.",
       },
     ],
   );
 
-/** One owner admits the same folder, environment id and HTTP service hostname. */
 const validateBundleName = (
   name: string,
 ): Result<string, AnalysisInputError> => {
-  if (!BUNDLE_NAME.test(name) || name.length > BUNDLE_NAME_MAX_LENGTH)
-    return err(nameError(name));
-  if (WINDOWS_RESERVED_NAME.test(name)) return err(reservedNameError(name));
-  if (normalizeHttpHostname(name) !== name)
-    return err(
-      new AnalysisInputError(
-        ENVIRONMENT_EXPORT_OPERATION,
+  const parsed = parsePortableBundleName(name);
+  if (parsed.ok) return parsed;
+  if (parsed.error === "format") return err(nameError(name));
+  if (parsed.error === "reserved") return err(reservedNameError(name));
+  return err(
+    new AnalysisInputError(
+      ENVIRONMENT_EXPORT_OPERATION,
+      {
+        userMessage: `The bundle name ${JSON.stringify(name)} cannot be used unchanged as an HTTP host name. Choose a name such as replay-1.`,
+      },
+      [
         {
-          userMessage: `The bundle name ${JSON.stringify(name)} cannot be used unchanged as an HTTP host name. Choose a name such as replay-1.`,
+          path: ["name"],
+          reason: "invalid_value",
+          message:
+            "The service name must remain a hostname rather than be rejected or interpreted as an IP address.",
         },
-        [
-          {
-            path: ["name"],
-            reason: "invalid_value",
-            message:
-              "The service name must remain a hostname rather than be rejected or interpreted as an IP address.",
-          },
-        ],
-      ),
-    );
-  return ok(name);
+      ],
+    ),
+  );
 };
 
 const installLine = (source: EnvironmentPackageSource): string =>
@@ -156,12 +126,10 @@ const installLine = (source: EnvironmentPackageSource): string =>
     ? `RUN npm install -g --ignore-scripts --no-fund --no-audit ${source.specifier}`
     : `COPY ${BUNDLE_TARBALL_NAME} /tmp/\nRUN npm install -g --ignore-scripts --no-fund --no-audit /tmp/${BUNDLE_TARBALL_NAME} && rm /tmp/${BUNDLE_TARBALL_NAME}`;
 
-/** The agentenv local sandbox probes container readiness with python3 inside the container; the slim image has none. */
 const READINESS_PROBE_LAYER =
   "RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*";
 
-/** The Dockerfile text: pinned base image, readiness probe interpreter, pinned CLI, listener defaults, non-root user. */
-export const bundleDockerfile = (
+const bundleDockerfile = (
   source: EnvironmentPackageSource,
   name?: string,
 ): string =>
@@ -169,21 +137,15 @@ export const bundleDockerfile = (
     `FROM ${BUNDLE_BASE_IMAGE}`,
     `ENV MCP_HOST=0.0.0.0`,
     `ENV MCP_PORT=${String(BUNDLE_MCP_PORT)}`,
-    // The env container binds outside loopback for the framework's published port and
-    // gateway proxy, so it names the hosts they address it by; the gateway reaches it
-    // as the compose service name (the environment name) and host-side clients go
-    // through the published loopback port.
     `ENV MCP_ALLOWED_HOSTS=${BUNDLE_ALLOWED_HOSTS}${name === undefined ? "" : `,${name}`}`,
     READINESS_PROBE_LAYER,
     installLine(source),
-    // Owned by the runtime user, so a private host umask cannot make the inputs unreadable.
     "COPY --chown=node:node manifest.json evidence.json /env/",
     "USER node",
     'CMD ["rea","environment-serve","/env/manifest.json","--evidence","/env/evidence.json"]',
     "",
   ].join("\n");
 
-/** The first served GET tool without path parameters whose answer to no arguments is not an error, answered as the server answers it. */
 const servedCheck = (
   tools: readonly EnvironmentToolDefinition[],
   answer: EnvironmentToolAnswer,
@@ -201,11 +163,7 @@ const servedCheck = (
   return null;
 };
 
-const pythonLiteral = (value: string | number | null): string =>
-  value === null ? "None" : JSON.stringify(value);
-
-/** The verifier script in the shape of the agentenv echo example's `verify(mcp_url)`. */
-export const bundleVerifier = (
+const bundleVerifier = (
   plan: Pick<EnvironmentBundlePlan, "toolCount" | "check" | "state">,
 ): string =>
   [
@@ -249,8 +207,7 @@ export const bundleVerifier = (
     "",
   ].join("\n");
 
-/** The smoke task: deploy the env locally, then run the verifier against it. */
-export const bundleSmokeTask = (name: string): string =>
+const bundleSmokeTask = (name: string): string =>
   `${JSON.stringify(
     [
       { id: "env", type: "deploy_env", env_id: name, sandbox_type: "local" },
@@ -276,7 +233,6 @@ type ReadmePlan = Pick<
   "name" | "packageSource" | "toolCount" | "check" | "state"
 >;
 
-/** What this bundle serves: the state the export derived, or replay and why. */
 const servedHere = (source: EnvironmentSource, plan: ReadmePlan): string => {
   const { state } = plan;
   return state.served
@@ -288,11 +244,7 @@ from their recordings because the state is unavailable
 (\`${state.code}\`: ${state.message}).`;
 };
 
-/** The bundle README: provenance, what the environment serves and does not establish, how to run it, and the rights note. */
-export const bundleReadme = (
-  source: EnvironmentSource,
-  plan: ReadmePlan,
-): string => {
+const bundleReadme = (source: EnvironmentSource, plan: ReadmePlan): string => {
   const { manifest } = source;
   const check =
     plan.check === null
@@ -364,17 +316,14 @@ Do not publish this bundle without the rights to that content.
 `;
 };
 
-/** Derive every file of the bundle from an authenticated source, the state its server derives and the package source. */
-export const planEnvironmentBundle = (
+export const planEnvironmentBundle = async (
   source: EnvironmentSource,
   options: EnvironmentBundleOptions,
-): Result<EnvironmentBundlePlan, AnalysisError> => {
+): Promise<Result<EnvironmentBundlePlan, AnalysisError>> => {
   const name = options.name ?? source.manifest.name;
   const admitted = validateBundleName(name);
   if (!admitted.ok) return admitted;
-  // Prepared only after the name checks, under the name the bundle's server serves.
-  const { state, report } = options.served(name);
-  // The catalog and answers the bundle's server will have, so the verifier and README predict them.
+  const { state, report } = await options.served(name);
   const catalog = servedCatalog(
     source,
     state,
@@ -390,9 +339,16 @@ export const planEnvironmentBundle = (
     ),
   );
   const envFolder = `envs/${name}`;
+  const packageSource: EnvironmentPackageSource =
+    options.packageTarball === undefined
+      ? {
+          kind: "registry",
+          specifier: PRODUCT_IDENTITY.registrationPackageSpecifier,
+        }
+      : { kind: "tarball", path: options.packageTarball };
   const base = {
     name,
-    packageSource: options.packageSource,
+    packageSource,
     toolCount: catalog.value.tools.length,
     check,
     state: report,
@@ -407,7 +363,7 @@ export const planEnvironmentBundle = (
       },
       {
         path: `${envFolder}/Dockerfile`,
-        content: bundleDockerfile(options.packageSource, name),
+        content: bundleDockerfile(packageSource, name),
       },
       {
         path: `artifacts/check_${name}/verify.py`,
@@ -419,7 +375,7 @@ export const planEnvironmentBundle = (
       manifest: `${envFolder}/manifest.json`,
       evidence: `${envFolder}/evidence.json`,
       tarball:
-        options.packageSource.kind === "tarball"
+        packageSource.kind === "tarball"
           ? `${envFolder}/${BUNDLE_TARBALL_NAME}`
           : null,
     },

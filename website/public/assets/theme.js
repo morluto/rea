@@ -1,7 +1,5 @@
-// This small, blocking head script applies the theme before the first paint.
 (() => {
   const root = document.documentElement;
-  const system = window.matchMedia("(prefers-color-scheme: dark)");
   const storageKey = "rea-theme";
   const parseChoice = (value) =>
     value === "light" || value === "dark" ? value : null;
@@ -15,37 +13,44 @@
   }
 
   const applyTheme = () => {
-    const theme = choice ?? (system.matches ? "dark" : "light");
+    const theme = choice ?? "dark";
     root.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#1e1e2e" : "#ffffff";
+    const metadata = document.querySelector('meta[name="theme-color" i]');
+    if (metadata !== null) {
+      metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
+    }
     window.dispatchEvent(new Event("website-theme-change"));
   };
 
   applyTheme();
-  system.addEventListener("change", () => {
-    if (choice === null) applyTheme();
+  let savedChoice = choice;
+  const syncTheme = () => {
+    if (storage === null) return;
+    let next;
+    try {
+      next = parseChoice(storage.getItem(storageKey));
+    } catch {
+      return;
+    }
+    if (next === savedChoice) return;
+    savedChoice = next;
+    choice = next;
+    applyTheme();
+  };
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) syncTheme();
   });
   window.addEventListener("storage", (event) => {
     if (
       storage !== null &&
       event.storageArea === storage &&
       (event.key === storageKey || event.key === null)
-    ) {
-      try {
-        // Another tab may have written a newer choice while this event waited.
-        choice = parseChoice(storage.getItem(storageKey));
-      } catch {
-        return;
-      }
-      applyTheme();
-    }
+    )
+      syncTheme();
   });
 
-  const initializeToggle = async () => {
-    const button = document.querySelector("[data-theme-toggle]");
-    if (button === null) return;
-    const { t } = await import("./i18n.js");
+  const initializeToggle = async (button) => {
+    let t = (message) => message;
     const updateLabel = () => {
       const label =
         root.dataset.theme === "dark"
@@ -55,21 +60,38 @@
       button.title = label;
     };
     window.addEventListener("website-theme-change", updateLabel);
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       choice = root.dataset.theme === "dark" ? "light" : "dark";
       try {
         storage?.setItem(storageKey, choice);
+        savedChoice = choice;
       } catch {
         // Retain the choice for this page even if it cannot be saved.
       }
       applyTheme();
     });
     updateLabel();
-    button.hidden = false;
+    try {
+      const { t: translate } = await import("./i18n.js");
+      t = translate;
+      updateLabel();
+    } catch (cause) {
+      console.error("Theme label translation failed", cause);
+    }
   };
-  document.addEventListener("DOMContentLoaded", () => {
-    initializeToggle().catch((cause) => {
+  const setupToggle = () => {
+    const button = document.querySelector("[data-theme-toggle]");
+    if (button === null) return;
+    initializeToggle(button).catch((cause) => {
+      button.hidden = true;
       console.error("Theme toggle initialization failed", cause);
     });
-  });
+  };
+  if (
+    document.readyState === "interactive" ||
+    document.readyState === "complete"
+  )
+    setupToggle();
+  else document.addEventListener("DOMContentLoaded", setupToggle);
 })();

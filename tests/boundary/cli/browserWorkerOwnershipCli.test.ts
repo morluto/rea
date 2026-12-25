@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -14,15 +14,9 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const browsers: FakeCdpBrowser[] = [];
-const temporary: string[] = [];
 
 afterEach(async () => {
   await Promise.all(browsers.splice(0).map(async (browser) => browser.close()));
-  await Promise.all(
-    temporary
-      .splice(0)
-      .map(async (root) => rm(root, { recursive: true, force: true })),
-  );
 });
 
 const normalizedResult = (value: unknown): unknown => {
@@ -127,14 +121,12 @@ cliTest(
       ),
     ).toBe(true);
   },
-  20_000,
 );
 
 cliTest(
   "uses the same ownership facts for passive Electron worker inspection",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-worker-ownership-");
-    temporary.push(root);
     await writeFile(join(root, "index.html"), "<html></html>");
     await writeFile(join(root, "worker.js"), "void 0;");
     const browser = await startFakeCdpBrowser({
@@ -205,5 +197,123 @@ cliTest(
       ),
     ).toBe(true);
   },
-  20_000,
+);
+
+cliTest(
+  "filters an unowned worker by URL scope through inspect-web-page",
+  async ({ cli }) => {
+    const browser = await startFakeCdpBrowser({
+      commandResult: ({ method }) => {
+        if (method !== "Target.getTargets") return undefined;
+        const worker = {
+          type: "service_worker",
+          title: "Fixture",
+          attached: false,
+          canAccessOpener: false,
+        };
+        return {
+          targetInfos: [
+            {
+              ...worker,
+              targetId: "withheld-extension",
+              url: "chrome-extension://fixture/background.js",
+            },
+            {
+              ...worker,
+              targetId: "withheld-foreign-origin",
+              url: "https://foreign.test/sw.js",
+            },
+          ],
+        };
+      },
+    });
+    browsers.push(browser);
+    const evidenceInvocation = await cli.run({
+      arguments: [
+        "inspect-web-page",
+        browser.endpoint,
+        "allowed-page",
+        "--observation-ms",
+        "0",
+        "--json",
+      ],
+      environment: process.env,
+    });
+    expect(evidenceInvocation.exitCode, evidenceInvocation.stderr).toBe(0);
+    const evidence = evidenceInvocation.json;
+    const inspection = webPageInspectionSchema.parse(
+      normalizedResult(evidence),
+    );
+    expect(inspection.workers).toEqual([]);
+    expect(inspection.completeness.unavailable_sections).not.toContain(
+      "workers",
+    );
+    expect(inspection.completeness.policy_filtered_sections).toContain(
+      "workers",
+    );
+    expect(
+      inspection.completeness.excluded.filter(
+        ({ section }) => section === "workers",
+      ),
+    ).toEqual([
+      { section: "workers", reason: "disallowed_origin", count: 1 },
+      { section: "workers", reason: "unsupported_url", count: 1 },
+    ]);
+    expect(JSON.stringify(evidence)).not.toContain("withheld-");
+  },
+);
+
+cliTest(
+  "filters an unowned Electron worker outside the file scope",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-worker-ownership-");
+    await writeFile(join(root, "index.html"), "<html></html>");
+    const browser = await startFakeCdpBrowser({
+      electronFileUrl: pathToFileURL(join(root, "index.html")).href,
+      commandResult: ({ method }) => {
+        if (method !== "Target.getTargets") return undefined;
+        return {
+          targetInfos: [
+            {
+              type: "service_worker",
+              title: "Fixture",
+              attached: false,
+              canAccessOpener: false,
+              targetId: "withheld-extension",
+              url: "chrome-extension://fixture/background.js",
+            },
+          ],
+        };
+      },
+    });
+    browsers.push(browser);
+    const evidenceInvocation = await cli.run({
+      arguments: [
+        "inspect-electron-page",
+        browser.endpoint,
+        "electron-page",
+        "--observation-ms",
+        "0",
+        "--json",
+      ],
+      environment: process.env,
+    });
+    expect(evidenceInvocation.exitCode, evidenceInvocation.stderr).toBe(0);
+    const evidence = evidenceInvocation.json;
+    const inspection = electronPageInspectionSchema.parse(
+      normalizedResult(evidence),
+    );
+    expect(inspection.workers).toEqual([]);
+    expect(inspection.completeness.unavailable_sections).not.toContain(
+      "workers",
+    );
+    expect(
+      inspection.completeness.excluded.filter(
+        ({ section }) => section === "workers",
+      ),
+    ).toEqual([
+      { section: "workers", reason: "out_of_target_scope", count: 1 },
+    ]);
+    expect(JSON.stringify(evidence)).not.toContain("withheld-");
+  },
 );

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   HopperCancelledError,
   HopperProcessError,
-} from "../../../../src/domain/hopperErrors.js";
+} from "../../../../src/hopper/HopperErrors.js";
 import { ok } from "../../../../src/domain/result.js";
 import type {
   BridgeLauncher,
@@ -13,7 +13,6 @@ import type {
 } from "../../../../src/hopper/BridgeLauncher.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 
-/** A launcher process that exits 3 on its own, before any bridge readiness. */
 class ObservedExitLauncher implements BridgeLauncher {
   #notified = false;
 
@@ -91,12 +90,12 @@ describe("Hopper startup failure priority", () => {
     if (!(error instanceof HopperProcessError)) return;
     expect(error.exitCode).toBe(3);
     expect(error.stage).toBe("launch");
-  }, 30_000);
+  });
 
   it("reports the same launcher exit without any cancellation", async () => {
     const error = await start("never");
     expect(error._tag).toBe("HopperProcessError");
-  }, 30_000);
+  });
 
   it("keeps cancellation first when its abort handler causes the later launcher exit", async () => {
     const controller = new AbortController();
@@ -117,5 +116,5 @@ describe("Hopper startup failure priority", () => {
     } finally {
       await client.close().catch(() => undefined);
     }
-  }, 30_000);
+  });
 });

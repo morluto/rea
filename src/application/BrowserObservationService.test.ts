@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { BrowserObservationPort } from "./BrowserObservationPort.js";
+import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
 import {
   listBrowserTargets,
   inspectWebPage,
@@ -18,13 +18,14 @@ import {
   expectKeptPartial,
   expectOutputError,
   expectOwnerError,
-} from "./ownerObservationExpectation.fixture.js";
+} from "../../tests/fixtures/ownerObservationExpectation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { err, ok } from "../domain/result.js";
 import { passiveNetworkCapture } from "../../tests/fixtures/passiveNetworkCapture.js";
 import { analyzeWebBundleFixture } from "../../tests/support/browser/analyzeWebBundleFixture.js";
 import { analyzeWebBundleInputSchema } from "../domain/webBundleAnalysis.js";
 import { inspectWebPageInputSchema } from "../domain/browserObservation.js";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 const input = {
   cdp_endpoint: {
@@ -34,6 +35,7 @@ const input = {
   },
   allowed_origins: [],
 };
+const listInput = { ...input, allowed_file_paths: [] };
 
 const report: BrowserTargetList = {
   browser: {
@@ -59,7 +61,7 @@ const provider = (
 it("keeps live browser inventory Evidence observed with external-service authority", async () => {
   const result = await listBrowserTargets(
     provider(async () => ok(report)),
-    input,
+    listInput,
   );
   expect(result).toMatchObject({
     ok: true,
@@ -78,7 +80,7 @@ it("retains completed browser inventory Evidence when the provider completes aft
       controller.abort();
       return ok(report);
     }),
-    input,
+    listInput,
     { signal: controller.signal },
   );
   expect(result.ok).toBe(false);
@@ -98,7 +100,7 @@ it("does not let late cancellation hide invalid completed browser output", async
   } as unknown as BrowserTargetList;
   const output = await listBrowserTargets(
     provider(async () => ok(malformed)),
-    input,
+    listInput,
   );
   expectOutputError(output);
 
@@ -108,7 +110,7 @@ it("does not let late cancellation hide invalid completed browser output", async
       controller.abort();
       return ok(malformed);
     }),
-    input,
+    listInput,
     { signal: controller.signal },
   );
   expectOutputError(late);
@@ -182,7 +184,7 @@ it.each([true, false])(
     });
     if (wrapperRetainsFacts)
       expect(failure.partialObservation).toBe(primary.partialObservation);
-    failure.resolveCleanup();
+    releaseOwnedCleanup(failure);
     expect(resolvedAnalysisError(failure)).toBe(primary);
     expect(
       parseEvidence(
@@ -286,7 +288,6 @@ it("retains completed bundle facts as bundle Evidence after cancellation", async
     total_analysis_timeout_ms: 1000,
   });
   const result = await analyzeWebBundle(browser, selected);
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected cancellation");
   expect(result.error).toBe(failure);
   expect(result.error.cause).toBe(reason);
@@ -310,10 +311,9 @@ it("preserves a prior caller reason without admitting browser work", async () =>
     provider(async () => {
       throw new Error("Cancelled inventory must not start");
     }),
-    input,
+    listInput,
     { signal: AbortSignal.abort(reason) },
   );
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected cancelled inventory");
   expect(result.error._tag).toBe("AnalysisCancelledError");
   expect(result.error.cause).toBe(reason);

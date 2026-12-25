@@ -19,6 +19,8 @@ import type {
   JavaScriptSemanticModuleLink,
 } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  explicitJavaScriptLoaderMode,
+  hasCaseVariantJavaScriptLoaderSuffix,
   isJsonModuleTarget,
   moduleResolutionModeForJavaScriptReference,
 } from "../../domain/javascript/javascriptModuleResolutionMode.js";
@@ -48,12 +50,18 @@ interface SemanticAnalysis {
   readonly ir: JavaScriptModuleSemanticIr;
 }
 
+interface ModuleRelationshipEvidence {
+  readonly coverage: JavaScriptArtifactGraphCoverage;
+  readonly limitations: readonly string[];
+}
+
 interface RelationshipInput {
   readonly context: JavaScriptArtifactGraphContext;
   readonly file: JavaScriptArtifactFile;
   readonly semantic: SemanticAnalysis;
   readonly source: ApplicationNode;
   readonly link: JavaScriptSemanticModuleLink;
+  readonly evidence: ModuleRelationshipEvidence;
 }
 
 type ResolvedModuleTarget = {
@@ -77,7 +85,6 @@ type ResolvedModuleTarget = {
     }
 );
 
-/** Create one path-scoped source-module identity for every analyzed source file. */
 export const addJavaScriptSourceModules = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -88,8 +95,12 @@ export const addJavaScriptSourceModules = (
     if (asset === undefined || semantic === null || program === undefined)
       continue;
     const exports = semantic.ir.moduleLinks
-      .flatMap(({ exportedName, kind }) =>
-        exportedName === null || kind === "type-import" ? [] : [exportedName],
+      .flatMap(({ exportedName, kind, loaderAuthority }) =>
+        exportedName === null ||
+        kind === "type-import" ||
+        loaderAuthority === "candidate"
+          ? []
+          : [exportedName],
       )
       .sort(compareUnicodeCodePoints);
     const typeExports = semantic.ir.moduleLinks
@@ -97,7 +108,18 @@ export const addJavaScriptSourceModules = (
         exportedName === null || kind !== "type-import" ? [] : [exportedName],
       )
       .sort(compareUnicodeCodePoints);
-    const retainedExports = [...new Set(exports)];
+    const coverage = semanticCoverage(semantic.ir.coverage);
+    const retainedExportSet = new Set(exports);
+    const retainedExports = [...retainedExportSet];
+    const candidateExportNames = new Set(
+      semantic.ir.moduleLinks.flatMap(({ exportedName, loaderAuthority }) =>
+        exportedName !== null &&
+        loaderAuthority === "candidate" &&
+        !retainedExportSet.has(exportedName)
+          ? [exportedName]
+          : [],
+      ),
+    );
     const source = context.accumulator.addNode({
       kind: "javascript-module",
       identity: artifactLocalIdentity(
@@ -124,15 +146,22 @@ export const addJavaScriptSourceModules = (
             export_relationships: exports.length,
             export_names: retainedExports,
             type_export_names: [...new Set(typeExports)],
-            omitted_export_names: 0,
+            omitted_export_names: candidateExportNames.size,
           },
           evidence: astObservationEvidence({
             sha256: file.sha256,
             path: file.path,
             range: program.location,
             operation: "recover-source-module",
-            coverage: semanticCoverage(semantic),
-            limitations: semantic.ir.limitations,
+            coverage,
+            limitations: [
+              ...semantic.ir.limitations,
+              ...(candidateExportNames.size === 0
+                ? []
+                : [
+                    "Candidate CommonJS export names are not included in the proven export names; the candidate relationships are retained separately.",
+                  ]),
+            ],
           }),
         },
       ],
@@ -143,21 +172,18 @@ export const addJavaScriptSourceModules = (
       target: source,
       file,
       range: program.location,
-      coverage: semanticCoverage(semantic),
+      coverage,
       properties: { logical_module_key: file.path },
     });
   }
 };
 
-/** Relationship compositions the application graph cannot represent, for disclosure. */
 export interface JavaScriptModuleRelationshipOmissions {
-  /** Import specifiers that resolved back to the importing module itself. */
   readonly selfImports: number;
 }
 
 type RelationshipOmissionCounter = { selfImports: number };
 
-/** Compose bounded CommonJS and ESM binding relationships across artifact files. */
 export function* addJavaScriptModuleRelationshipsSteps(
   context: JavaScriptArtifactGraphContext,
 ): Generator<void, JavaScriptModuleRelationshipOmissions> {
@@ -166,11 +192,12 @@ export function* addJavaScriptModuleRelationshipsSteps(
     const { file, semantic } = analyzed;
     const source = context.sourceModuleNodes.get(file.path);
     if (semantic === null || source === undefined) continue;
+    let evidence: ModuleRelationshipEvidence | undefined;
     for (const link of semantic.ir.moduleLinks) {
-      // One module can export thousands of bindings, each with return shapes.
       yield;
       if (link.kind === "type-import") continue;
-      const input = { context, file, semantic, source, link };
+      evidence ??= moduleRelationshipEvidence(semantic.ir);
+      const input = { context, file, semantic, source, link, evidence };
       if (isExportLink(link)) addExportRelationship(input, omissions);
       else if (link.specifier !== null)
         addImportRelationship(input, source, omissions, {
@@ -188,13 +215,18 @@ const addExportRelationship = (
 ): void => {
   const { context, file, semantic, source, link } = input;
   if (link.exportedName === null) return;
-  const baseCoverage = semanticCoverage(semantic);
-  const returnShapes = projectJavaScriptExportReturnShapes({
-    ir: semantic.ir,
-    link,
-    modulePath: file.path,
-    baseCoverage,
-  });
+  const baseCoverage = input.evidence.coverage;
+  const candidate = link.loaderAuthority === "candidate";
+  const candidateLimitation =
+    "The module wrapper is unknown, so this export is only a candidate.";
+  const returnShapes = candidate
+    ? null
+    : projectJavaScriptExportReturnShapes({
+        ir: semantic.ir,
+        link,
+        modulePath: file.path,
+        baseCoverage,
+      });
   const exported = context.accumulator.addNode({
     kind: "javascript-module",
     identity: artifactLocalIdentity(
@@ -214,14 +246,20 @@ const addExportRelationship = (
           local_name: link.localName,
           imported_name: link.importedName,
           declared_specifier: link.specifier,
+          ...(candidate ? { loader_authority: "candidate" } : {}),
         },
-        evidence: astObservationEvidence({
+        evidence: (candidate
+          ? staticInferenceEvidence
+          : astObservationEvidence)({
           sha256: file.sha256,
           path: file.path,
           range: link.location,
           operation: "recover-module-export",
           coverage: baseCoverage,
-          limitations: semantic.ir.limitations,
+          limitations: candidate
+            ? [...semantic.ir.limitations, candidateLimitation]
+            : semantic.ir.limitations,
+          ...(candidate ? { confidence: "low" as const } : {}),
         }),
       },
       ...(returnShapes === null
@@ -247,7 +285,12 @@ const addExportRelationship = (
     target_node_id: exported.node_id,
     relation: "exposes",
     properties: relationshipProperties(link, null),
-    evidence: relationshipEvidence(input, "expose-module-export", []),
+    evidence: relationshipEvidence(
+      input,
+      "expose-module-export",
+      candidate ? [candidateLimitation] : [],
+      candidate ? "low" : "high",
+    ),
   });
   const origin = moduleOriginForExport(semantic.ir, link);
   if (origin !== null)
@@ -260,11 +303,7 @@ const addImportRelationship = (
   omissions: RelationshipOmissionCounter,
   origin: JavaScriptModuleOrigin,
 ): void => {
-  const target = resolveModuleTarget(input, origin.specifier);
-  // A specifier that resolves back to the importing module itself (a literal
-  // self-import, self-require, or artifact-confined path alias)
-  // cannot become an edge: the application graph forbids self-referential
-  // edges, and emitting one fails result validation for the whole analysis.
+  const target = resolveModuleTarget(input, origin);
   if (target.node.node_id === source.node_id) {
     omissions.selfImports += 1;
     return;
@@ -289,24 +328,41 @@ const addImportRelationship = (
 
 const resolveModuleTarget = (
   input: RelationshipInput,
-  specifier: string,
+  origin: JavaScriptModuleOrigin,
 ): ResolvedModuleTarget => {
-  const resolution = resolveArtifactPathByContext({
-    declaredPath: specifier,
-    sourcePath: input.file.path,
-    context: "module-specifier",
-    files: input.context.filesByPath,
-    jsonDocuments: input.context.analysis.jsonDocuments,
-    directoryPaths: input.context.directoryPaths,
-    unanalyzedFiles: input.context.unanalyzedFiles,
-    moduleKind: moduleResolutionModeForJavaScriptReference(
-      input.file.path,
-      input.link.kind === "require" || input.link.kind === "commonjs-export"
-        ? "require"
-        : "static-import",
-      input.link.resolutionMode,
-    ),
-  });
+  const specifier = origin.specifier;
+  let resolution: ArtifactPathResolution;
+  if (
+    input.link.loaderAuthority === "candidate" ||
+    origin.loaderAuthority === "candidate"
+  ) {
+    resolution = {
+      declared_path: specifier,
+      resolution_context: "module-specifier",
+      resolution_status: "unavailable",
+      resolved_path: null,
+      limitations: [
+        "The module loader is unknown, so this dependency cannot be resolved against the source file.",
+      ],
+    };
+  } else {
+    resolution = resolveArtifactPathByContext({
+      declaredPath: specifier,
+      sourcePath: input.file.path,
+      context: "module-specifier",
+      files: input.context.filesByPath,
+      jsonDocuments: input.context.analysis.jsonDocuments,
+      directoryPaths: input.context.directoryPaths,
+      unanalyzedFiles: input.context.unanalyzedFiles,
+      moduleKind: moduleResolutionModeForJavaScriptReference(
+        input.file.path,
+        input.link.kind === "require" || input.link.kind === "commonjs-export"
+          ? "require"
+          : "static-import",
+        input.link.resolutionMode,
+      ),
+    });
+  }
   if (resolution.resolution_status !== "resolved")
     return {
       node: unresolvedModuleNode(input, specifier, resolution),
@@ -368,9 +424,12 @@ const unresolvedModuleNode = (
           path: input.file.path,
           range: input.link.location,
           operation: "retain-unresolved-semantic-module",
-          coverage: semanticCoverage(input.semantic),
+          coverage: input.evidence.coverage,
           confidence: "low",
-          limitations: input.semantic.ir.limitations,
+          limitations: [
+            ...input.semantic.ir.limitations,
+            ...resolution.limitations,
+          ],
         }),
       },
     ],
@@ -387,6 +446,9 @@ const moduleOriginForExport = (
         : { resolutionMode: link.resolutionMode }),
       specifier: link.specifier,
       importedPath: link.importedName === null ? [] : [link.importedName],
+      ...(link.loaderAuthority === "candidate"
+        ? { loaderAuthority: "candidate" as const }
+        : {}),
     };
   if (link.localName === null) return null;
   const program = ir.scopes.find(({ kind }) => kind === "program");
@@ -394,9 +456,14 @@ const moduleOriginForExport = (
     ({ name, scopeId }) =>
       name === link.localName && scopeId === program?.scopeId,
   );
-  return binding?.provenance.status === "module" &&
-    binding.provenance.origins.length === 1
-    ? (binding.provenance.origins[0] ?? null)
+  const provenance = binding?.provenance;
+  if (provenance === undefined || provenance.origins.length !== 1) return null;
+  const origin = provenance.origins[0];
+  return origin !== undefined &&
+    (provenance.status === "module" ||
+      (provenance.status === "ambiguous" &&
+        origin.loaderAuthority === "candidate"))
+    ? origin
     : null;
 };
 
@@ -406,7 +473,14 @@ const relationshipProperties = (
   origin?: JavaScriptModuleOrigin,
 ) => ({
   module_link_kind: link.kind,
-  ...moduleResolutionModeProperties(link.resolutionMode),
+  ...(link.loaderAuthority === "candidate" ||
+  origin?.loaderAuthority === "candidate"
+    ? { loader_authority: "candidate" }
+    : {}),
+  ...(link.loaderAuthority === "candidate" ||
+  origin?.loaderAuthority === "candidate"
+    ? { resolution_mode: null }
+    : moduleResolutionModeProperties(link.resolutionMode)),
   specifier: origin?.specifier ?? link.specifier,
   imported_name: origin?.importedPath.at(-1) ?? link.importedName,
   imported_path: origin?.importedPath ?? [],
@@ -430,26 +504,36 @@ const relationshipEvidence = (
     path: input.file.path,
     range: input.link.location,
     operation,
-    coverage: semanticCoverage(input.semantic),
+    coverage: input.evidence.coverage,
     confidence,
-    limitations: [
-      ...input.semantic.ir.limitations,
-      ...semanticCoverageResourceLimits(input.semantic.ir.coverage).map(
-        semanticResourceLimitReason,
-      ),
-      ...limitations,
-    ],
+    limitations: [...input.evidence.limitations, ...limitations],
   });
 
+const moduleRelationshipEvidence = ({
+  coverage,
+  limitations,
+}: JavaScriptModuleSemanticIr): ModuleRelationshipEvidence => {
+  const resourceLimits = semanticCoverageResourceLimits(coverage);
+  return {
+    coverage: semanticCoverage(coverage, resourceLimits),
+    limitations: [
+      ...limitations,
+      ...resourceLimits.map((limit) =>
+        semanticResourceLimitReason(limit, coverage.precision),
+      ),
+    ],
+  };
+};
+
 const semanticCoverage = (
-  semantic: SemanticAnalysis,
+  coverage: JavaScriptModuleSemanticIr["coverage"],
+  resourceLimits = semanticCoverageResourceLimits(coverage),
 ): JavaScriptArtifactGraphCoverage => {
-  const resourceLimits = semanticCoverageResourceLimits(semantic.ir.coverage);
-  if (semantic.ir.coverage.status === "complete" && resourceLimits.length === 0)
+  if (coverage.status === "complete" && resourceLimits.length === 0)
     return completeApplicationCoverage();
   return partialApplicationCoverage(
-    semanticResourceLimitCoverage(resourceLimits),
-    semantic.ir.coverage.omittedCount,
+    semanticResourceLimitCoverage(resourceLimits, coverage.precision),
+    coverage.omittedCount,
   );
 };
 
@@ -457,23 +541,25 @@ const moduleFormat = (
   path: string,
   ir: JavaScriptModuleSemanticIr,
 ): "commonjs" | "esm" | "mixed" | "unknown" => {
+  const loader = explicitJavaScriptLoaderMode(path);
+  if (loader === "module") return "esm";
+  if (loader === "commonjs") return "commonjs";
+  if (hasCaseVariantJavaScriptLoaderSuffix(path)) return "unknown";
   const extension = posix.extname(path).toLowerCase();
-  if (extension === ".mjs" || extension === ".mts") return "esm";
-  if (extension === ".cjs" || extension === ".cts") return "commonjs";
   if (extension === ".ts" || extension === ".tsx") return "unknown";
-  const esm = ir.moduleLinks.some(({ kind }) =>
-    ["import", "export", "re-export"].includes(kind),
-  );
-  const commonJs = ir.moduleLinks.some(({ kind }) =>
-    ["require", "commonjs-export"].includes(kind),
-  );
-  return esm && commonJs
-    ? "mixed"
-    : esm
-      ? "esm"
-      : commonJs
-        ? "commonjs"
-        : "unknown";
+  let esm = false;
+  let commonJs = false;
+  for (const { kind, loaderAuthority } of ir.moduleLinks) {
+    if (kind === "import" || kind === "export" || kind === "re-export")
+      esm = true;
+    else if (
+      loaderAuthority !== "candidate" &&
+      (kind === "require" || kind === "commonjs-export")
+    )
+      commonJs = true;
+    if (esm && commonJs) return "mixed";
+  }
+  return esm ? "esm" : commonJs ? "commonjs" : "unknown";
 };
 
 const isExportLink = (link: JavaScriptSemanticModuleLink): boolean =>

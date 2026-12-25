@@ -1,26 +1,22 @@
-/** JSON parsing without throws at an input boundary. */
+import { decodeStrictUtf8 } from "./strictUtf8.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 export type SafeJsonParseResult =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly error: string; readonly cause: unknown };
 
-/** Decode complete UTF-8 JSON without replacing malformed bytes or stripping a BOM. */
+const failedParse = (cause: unknown) =>
+  ({ ok: false, error: errorMessage(cause), cause }) as const;
+
 export const safeParseUtf8Json = (bytes: Uint8Array): SafeJsonParseResult => {
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
+    text = decodeStrictUtf8(bytes, "preserve");
   } catch (cause: unknown) {
-    return {
-      ok: false,
-      error: cause instanceof Error ? cause.message : String(cause),
-      cause,
-    };
+    return failedParse(cause);
   }
   return safeParseJson(text);
 };
 
-/** Parse JSON text, returning the failure reason instead of throwing. */
 export const safeParseJson = (
   value: string,
   reviver?: (
@@ -32,10 +28,6 @@ export const safeParseJson = (
   try {
     return { ok: true, value: JSON.parse(value, reviver) as unknown };
   } catch (cause: unknown) {
-    return {
-      ok: false,
-      error: cause instanceof Error ? cause.message : String(cause),
-      cause,
-    };
+    return failedParse(cause);
   }
 };

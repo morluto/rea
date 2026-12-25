@@ -1,13 +1,73 @@
 import { expect, it, vi } from "vitest";
+import { inspectAndroidJniLibrary } from "../../../src/domain/android/androidJniLibrary.js";
 import {
-  decodeJniModifiedUtf8,
-  inspectAndroidJniLibrary,
-} from "../../../src/native/android/AndroidJniLibrary.js";
-import { androidJniLibraryFactsSchema } from "../../../src/domain/android/androidJniLibraryFacts.js";
+  androidJniLibraryFactsSchema,
+  type AndroidJniLibraryFacts,
+} from "../../../src/domain/android/androidJniLibraryFacts.js";
 import { projectAndroidJniBindings } from "../../../src/domain/android/androidJniBindings.js";
 import { jniElfFixture } from "../../fixtures/android/jniElf.js";
 import { elfAliasedVersionImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import * as nativeExportNames from "../../../src/domain/native/nativeExports.js";
+
+const projectSingleMethod = (
+  facts: AndroidJniLibraryFacts,
+  name: string,
+  descriptor: string,
+) =>
+  projectAndroidJniBindings({
+    apk: { path: "/selected/large-native.apk", sha256: "a".repeat(64) },
+    selection: {},
+    inventory: {
+      scope: "apk-root-dex-declarations",
+      methods: [
+        {
+          source_index: 0,
+          class_name: "fixture.Owner",
+          method_name: name,
+          descriptor,
+          dex_entry: "classes.dex",
+          dex_entry_index: 0,
+          class_index: 0,
+          method_index: 0,
+        },
+      ],
+      coverage: {
+        status: "complete",
+        dex_entries: 1,
+        examined_dex_entries: 1,
+        examined_classes: 1,
+        examined_methods: 1,
+      },
+      unknowns: [],
+      manifest_splits: {
+        status: "observed",
+        required_split_types: [],
+        split_required: false,
+      },
+    },
+    libraries: [
+      {
+        library_id: "selected-library",
+        source_index: 0,
+        source_key: "zip-entry:0",
+        path: "lib/arm64-v8a/libfixture.so",
+        source_path: "lib/arm64-v8a/libfixture.so",
+        abi: "arm64-v8a",
+        sha256: "b".repeat(64),
+        size: 4096,
+        declared_size: 4096,
+        compressed_size: 4096,
+        facts,
+        failure: null,
+      },
+    ],
+    libraryInventory: {
+      status: "complete",
+      examined_entries: 1,
+      selected_libraries: 1,
+      unknowns: [],
+    },
+  });
 
 it.each(["name", "descriptor"] as const)(
   "keeps a %s beyond the string read allowance unknown and preserves later valid entries",
@@ -35,55 +95,7 @@ it.each(["name", "descriptor"] as const)(
         .flatMap((table) => table.entries)
         .map((entry) => entry.name),
     ).toEqual(["overload", "𐐀"]);
-    const report = projectAndroidJniBindings({
-      apk: { path: "/selected/large-native.apk", sha256: "a".repeat(64) },
-      selection: {},
-      inventory: {
-        scope: "apk-root-dex-declarations",
-        methods: [
-          {
-            source_index: 0,
-            class_name: "fixture.Owner",
-            method_name: name,
-            descriptor,
-            dex_entry: "classes.dex",
-            dex_entry_index: 0,
-            class_index: 0,
-            method_index: 0,
-          },
-        ],
-        coverage: {
-          status: "complete",
-          dex_entries: 1,
-          examined_dex_entries: 1,
-          examined_classes: 1,
-          examined_methods: 1,
-        },
-        unknowns: [],
-      },
-      libraries: [
-        {
-          library_id: "selected-library",
-          source_index: 0,
-          source_key: "zip-entry:0",
-          path: "lib/arm64-v8a/libfixture.so",
-          source_path: "lib/arm64-v8a/libfixture.so",
-          abi: "arm64-v8a",
-          sha256: "b".repeat(64),
-          size: bytes.length,
-          declared_size: bytes.length,
-          compressed_size: bytes.length,
-          facts: parsed.value,
-          failure: null,
-        },
-      ],
-      libraryInventory: {
-        status: "complete",
-        examined_entries: 1,
-        selected_libraries: 1,
-        unknowns: [],
-      },
-    });
+    const report = projectSingleMethod(parsed.value, name, descriptor);
     if (!report.ok) throw new Error(report.error.kind);
     expect(report.value.bindings[0]).toMatchObject({
       status: "unknown",
@@ -94,21 +106,34 @@ it.each(["name", "descriptor"] as const)(
 );
 
 it.each([
-  [64, 183, "rela"],
-  [64, 62, "rela"],
-  [32, 40, "rel"],
-  [32, 3, "rel"],
-  [64, 183, "relr"],
-  [64, 62, "relr"],
-  [32, 40, "relr"],
-  [32, 3, "relr"],
+  [64, 183, "rela", false],
+  [64, 62, "rela", false],
+  [32, 40, "rel", false],
+  [32, 3, "rel", false],
+  [64, 183, "relr", false],
+  [64, 62, "relr", false],
+  [32, 40, "relr", false],
+  [32, 3, "relr", false],
+  [64, 183, "rela", true],
+  [64, 62, "rela", true],
+  [32, 40, "rel", true],
+  [32, 3, "rel", true],
+  [64, 183, "relr", false, "android"],
+  [64, 62, "relr", false, "android"],
+  [32, 40, "relr", false, "android"],
+  [32, 3, "relr", false, "android"],
 ] as const)(
-  "decodes %s-bit machine %s %s static tables with complete slot provenance",
-  async (bits, machine, encoding) => {
-    const fixture = jniElfFixture({ bits, machine, encoding });
+  "decodes %s-bit machine %s %s static tables (APS2: %s) with complete slot provenance",
+  async (bits, machine, encoding, packed, relrTags?: "android") => {
+    const fixture = jniElfFixture({
+      bits,
+      machine,
+      encoding,
+      ...(relrTags ? { relrTags } : {}),
+      ...(packed ? { packing: "aps2" } : {}),
+    });
     const original = Buffer.from(fixture.bytes);
     const result = await inspectAndroidJniLibrary(fixture.bytes);
-    expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(result.error.message);
     expect(androidJniLibraryFactsSchema.safeParse(result.value).success).toBe(
       true,
@@ -160,6 +185,15 @@ it.each([
       ],
     ]);
     const first = result.value.tables[0]?.entries[0];
+    if (packed)
+      expect(first?.slots.map((slot) => slot.relocation)).toEqual(
+        [0, 1, 2].map((index) => ({
+          encoding,
+          record_file_offset: 0x806,
+          kind: machine === 183 ? 1027 : machine === 40 ? 23 : 8,
+          packing: { format: "aps2", group_entry_index: index },
+        })),
+      );
     expect(
       first?.slots.map((slot) => [
         slot.role,
@@ -200,11 +234,20 @@ it("does not limit the writable scan to named or read-only relocation data", asy
   });
 });
 
-it.each([32, 64] as const)(
-  "keeps later valid entries after a %s-bit unresolved function relocation",
-  async (bits) => {
+it.each([
+  [32, undefined],
+  [64, undefined],
+  [32, "aps2"],
+  [64, "aps2"],
+] as const)(
+  "keeps later valid entries after a %s-bit unresolved function relocation (packing: %s)",
+  async (bits, packing) => {
     const result = await inspectAndroidJniLibrary(
-      jniElfFixture({ bits, symbolicFirstFunction: true }).bytes,
+      jniElfFixture({
+        bits,
+        symbolicFirstFunction: true,
+        ...(packing === undefined ? {} : { packing }),
+      }).bytes,
     );
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.coverage).toMatchObject({
@@ -220,9 +263,9 @@ it.each([32, 64] as const)(
   },
 );
 
-it("keeps exports and explicit unknown table coverage for Android packed relocations", async () => {
+it("keeps exports and explicit unknown table coverage for unsupported APS1 relocations", async () => {
   const result = await inspectAndroidJniLibrary(
-    jniElfFixture({ packed: true }).bytes,
+    jniElfFixture({ packing: "aps1" }).bytes,
   );
   if (!result.ok) throw new Error(result.error.message);
   expect(result.value.exports).toHaveLength(2);
@@ -232,20 +275,23 @@ it("keeps exports and explicit unknown table coverage for Android packed relocat
     relocations_status: "unknown",
     tables_status: "unknown",
   });
-  expect(result.value.unknowns.join("\n")).toContain("APS2");
+  expect(result.value.unknowns.join("\n")).toContain("APS1");
 });
 
-it("rejects a leading RELR bitmap rather than interpreting it as an address", async () => {
-  const { bytes } = jniElfFixture({ encoding: "relr" });
-  bytes.writeBigUInt64LE(7n, 0x800);
-  expect(await inspectAndroidJniLibrary(bytes)).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: "RELR bitmap has no preceding address",
-    },
-  });
-});
+it.each(["standard", "android"] as const)(
+  "rejects a leading RELR bitmap with %s tags rather than interpreting it as an address",
+  async (relrTags) => {
+    const { bytes } = jniElfFixture({ encoding: "relr", relrTags });
+    bytes.writeBigUInt64LE(7n, 0x800);
+    expect(await inspectAndroidJniLibrary(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed",
+        message: "RELR bitmap has no preceding address",
+      },
+    });
+  },
+);
 
 it("preserves later candidates after malformed Modified UTF-8 and a malformed JNI descriptor", async () => {
   const { bytes } = jniElfFixture();
@@ -261,19 +307,121 @@ it("preserves later candidates after malformed Modified UTF-8 and a malformed JN
 });
 
 it.each([
-  [[], ""],
-  [[0xc0, 0x80], "\0"],
-  [[0xed, 0xa0, 0x81, 0xed, 0xb0, 0x80], "𐐀"],
-  [[0xed, 0xa0, 0x80], "\ud800"],
-  [[0], undefined],
+  [64, 183],
+  [64, 62],
+  [32, 40],
+  [32, 3],
+] as const)(
+  "decodes %s-bit machine %s table entries registered with the fast-JNI prefix",
+  async (bits, machine) => {
+    const { bytes, word } = jniElfFixture({ bits, machine });
+    bytes.write("!(I)I\0", 0x460, "latin1");
+    bytes.write("!([Ljava/lang/String;)J\0", 0x4a0, "latin1");
+    const result = await inspectAndroidJniLibrary(bytes);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(androidJniLibraryFactsSchema.parse(result.value)).toEqual(
+      result.value,
+    );
+    expect(result.value.coverage.tables_status).toBe("complete");
+    expect(
+      result.value.tables.map((table) =>
+        table.entries.map((entry) => [
+          entry.name,
+          entry.descriptor,
+          entry.signature_prefix,
+        ]),
+      ),
+    ).toEqual([
+      [
+        ["call_猫", "()V", undefined],
+        ["overload", "(I)I", "!"],
+      ],
+      [["𐐀", "([Ljava/lang/String;)J", "!"]],
+    ]);
+    expect(result.value.tables[0]?.entries[1]?.slots[1]).toMatchObject({
+      role: "signature",
+      address: `0x${(0x10500 + 4 * word).toString(16)}`,
+      value: "0x10460",
+    });
+  },
+);
+
+it("binds a fast-JNI table entry to its Java declaration and keeps the prefix", async () => {
+  const { bytes } = jniElfFixture();
+  bytes.write("!(I)I\0", 0x460, "latin1");
+  const parsed = await inspectAndroidJniLibrary(bytes);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const report = projectSingleMethod(parsed.value, "overload", "(I)I");
+  if (!report.ok) throw new Error(report.error.kind);
+  const candidate = report.value.candidates.find(
+    ({ name }) => name === "overload",
+  );
+  expect(candidate).toMatchObject({
+    descriptor: "(I)I",
+    class_attribution: "unique-native-pair",
+    table: { entry: { descriptor: "(I)I", signature_prefix: "!" } },
+  });
+  expect(report.value.bindings).toMatchObject([
+    {
+      status: "matched",
+      coverage: "complete",
+      candidate_ids: [candidate?.candidate_id],
+    },
+  ]);
+});
+
+it.each(["!!(I)I", "!", " !(I)I", "(!I)I", "(I)I!"])(
+  "rejects the signature %o and preserves its neighbors",
+  async (signature) => {
+    const { bytes } = jniElfFixture();
+    bytes.write(`${signature}\0`, 0x460, "latin1");
+    const result = await inspectAndroidJniLibrary(bytes);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(
+      result.value.tables
+        .flatMap((table) => table.entries)
+        .map((entry) => entry.name),
+    ).toEqual(["call_猫", "𐐀"]);
+  },
+);
+
+it.each([
+  [[], "X"],
+  [[0xc0, 0x80], undefined],
+  [[0xed, 0xa0, 0x81, 0xed, 0xb0, 0x80], "X𐐀"],
+  [[0xed, 0xa0, 0x80], "X\ud800"],
   [[0xc0, 0x81], undefined],
   [[0xc1, 0xbf], undefined],
   [[0xe0, 0x80, 0x80], undefined],
   [[0xf0, 0x90, 0x90, 0x80], undefined],
   [[0xe7, 0x8c], undefined],
   [[0x80], undefined],
-] as const)("decodes exact Modified UTF-8 bytes %o", (bytes, value) => {
-  expect(decodeJniModifiedUtf8(Uint8Array.from(bytes))).toBe(value);
+] as const)(
+  "admits JNI names with Modified UTF-8 bytes %o",
+  async (encoded, name) => {
+    const { bytes } = jniElfFixture();
+    bytes.fill(0, 0x400, 0x420);
+    bytes.set([0x58, ...encoded, 0], 0x400);
+    const result = await inspectAndroidJniLibrary(bytes);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(
+      result.value.tables
+        .flatMap((table) => table.entries)
+        .map((entry) => entry.name),
+    ).toEqual([...(name === undefined ? [] : [name]), "overload", "𐐀"]);
+  },
+);
+
+it("rejects an empty JNI method name while preserving later candidates", async () => {
+  const { bytes } = jniElfFixture();
+  bytes[0x400] = 0;
+  const result = await inspectAndroidJniLibrary(bytes);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(
+    result.value.tables
+      .flatMap((table) => table.entries)
+      .map((entry) => entry.name),
+  ).toEqual(["overload", "𐐀"]);
 });
 
 it("returns explicit cancellation before decoding and never runs a target", async () => {

@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { createWindowsMinidumpService } from "../../../src/composition/binaryDiagnostics.js";
+import { describe, expect, it, vi } from "vitest";
+import { createWindowsMinidumpService } from "../../../src/composition/binaryDiagnostics/windowsMinidump.js";
 import { windowsMinidumpFixture } from "../../../src/native/minidump/WindowsMinidump.fixture.js";
+import * as minidumpParser from "../../../src/native/minidump/WindowsMinidumpParser.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("Windows minidump stable filesystem boundary", () => {
@@ -21,20 +23,17 @@ describe("Windows minidump stable filesystem boundary", () => {
     });
   });
 
-  it("reports non-file, malformed and truncated selections as input errors", async () => {
+  it("reports non-file selections as input errors", async () => {
     const root = await createTestTempDirectory("rea-minidump-invalid-");
     const path = join(root, "crash.dmp");
     const alias = join(root, "alias.dmp");
-    const truncated = join(root, "truncated.dmp");
     const { bytes } = windowsMinidumpFixture();
     await writeFile(path, bytes);
-    await writeFile(truncated, bytes.subarray(0, 200));
     await symlink(path, alias);
     const service = createWindowsMinidumpService();
     for (const [candidate, reason] of [
       [root, "invalid_format"],
       [alias, "invalid_format"],
-      [truncated, "invalid_format"],
       [join(root, "missing.dmp"), "invalid_value"],
     ] as const) {
       const result = await service.inspect({ path: candidate });
@@ -47,21 +46,83 @@ describe("Windows minidump stable filesystem boundary", () => {
     }
   });
 
+  it("retains the read artifact identity when parsing fails", async () => {
+    const root = await createTestTempDirectory("rea-minidump-truncated-");
+    const path = join(root, "truncated.dmp");
+    const bytes = windowsMinidumpFixture().bytes.subarray(0, 200);
+    await writeFile(path, bytes);
+    const service = createWindowsMinidumpService();
+    try {
+      const result = await service.inspect({ path });
+      if (result.ok) throw new Error("Expected a truncated minidump failure");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "truncated", format: "windows-minidump" },
+        partialObservation: {
+          kind: "file-snapshot-hash",
+          path,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          bytes: bytes.length,
+        },
+      });
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("classifies cancellation after the file read and retains the observed identity", async () => {
+    const root = await createTestTempDirectory("rea-minidump-parse-cancel-");
+    const path = join(root, "crash.dmp");
+    const { bytes } = windowsMinidumpFixture();
+    await writeFile(path, bytes);
+    const service = createWindowsMinidumpService();
+    const controller = new AbortController();
+    const reason = new Error("cancel at the minidump parser");
+    const original = minidumpParser.parseWindowsMinidump;
+    const parsing = vi
+      .spyOn(minidumpParser, "parseWindowsMinidump")
+      .mockImplementationOnce((...args) => {
+        controller.abort(reason);
+        return original(...args);
+      });
+    try {
+      const result = await service.inspect(
+        { path },
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(parsing).toHaveBeenCalledOnce();
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+        partialObservation: {
+          kind: "file-snapshot-hash",
+          path,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          bytes: bytes.length,
+        },
+      });
+    } finally {
+      parsing.mockRestore();
+      await service.close();
+    }
+  });
+
   it("returns typed budget and cancellation failures", async () => {
     const root = await createTestTempDirectory("rea-minidump-budget-");
     const path = join(root, "crash.dmp");
     await writeFile(path, windowsMinidumpFixture().bytes);
     const service = createWindowsMinidumpService();
     for (const [input, resource, setting] of [
-      [{ path, max_file_bytes: 64 }, "file-size", /max_file_bytes above 64/],
-      [{ path, max_entries: 2 }, "capacity", /max_entries above 2/],
+      [{ path, max_file_bytes: 64 }, "file-size", "max_file_bytes"],
+      [{ path, max_entries: 2 }, "capacity", "max_entries"],
     ] as const) {
       const result = await service.inspect(input);
       if (result.ok) throw new Error("Expected budget failure");
       expect(result.error).toMatchObject({
         _tag: "AnalysisResourceConstraintError",
         resource,
-        remediationAction: expect.stringMatching(setting),
+        limit: expect.objectContaining({ parameter: setting }),
       });
     }
     const result = await service.inspect(

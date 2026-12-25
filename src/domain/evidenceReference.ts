@@ -1,14 +1,17 @@
 import { z } from "zod";
 import { prefixedDigestSchema } from "./digests.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
+import {
+  declareBorrowedEvidenceInput,
+  declareEvidenceInput,
+  declareEvidenceReferenceAlternative,
+} from "./evidenceInputContract.js";
 
-/** Exact reference to Evidence already retained by the current session. */
 export const retainedEvidenceReferenceSchema = z.strictObject({
   kind: z.literal("retained-evidence"),
   evidence_id: prefixedDigestSchema("ev"),
 });
 
-/** One completed Evidence record read from a local Evidence file or bundle. */
 export const evidenceFileReferenceSchema = z.strictObject({
   kind: z.literal("evidence-file"),
   path: absoluteLocalPathStringSchema.describe(
@@ -23,16 +26,44 @@ export const evidenceFileReferenceSchema = z.strictObject({
 
 import { evidenceSchema } from "./evidence.js";
 
-/** Portable observation or exact retained identity; semantic authentication follows admission. */
-export const evidenceInputSchema = z.union([
-  evidenceSchema,
-  retainedEvidenceReferenceSchema,
-]);
+export const evidenceInputSchema = declareEvidenceInput(
+  z.union([evidenceSchema, retainedEvidenceReferenceSchema]),
+);
 export type EvidenceInput = z.output<typeof evidenceInputSchema>;
 
-/** Evidence input, or one record read from a local Evidence file or bundle. */
-export const evidenceSourceInputSchema = z.union([
-  ...evidenceInputSchema.options,
-  evidenceFileReferenceSchema,
-]);
+const advertisedAs = <Schema extends z.ZodType>(
+  schema: Schema,
+  declaration: z.ZodType,
+): Schema => {
+  const base = schema._zod.constr as unknown as {
+    init: (instance: Schema, definition: Schema["_zod"]["def"]) => void;
+  };
+  const Borrowed = z.core.$constructor<Schema>(
+    `BorrowedEvidence${schema._zod.def.type}`,
+    (instance, definition) => {
+      base.init(instance, definition);
+      instance._zod.processJSONSchema = (context, json, params) =>
+        declaration._zod.processJSONSchema!(context, json, params);
+    },
+  );
+  return new Borrowed(schema._zod.def);
+};
+
+export const borrowEvidenceInput = () =>
+  declareBorrowedEvidenceInput(
+    advertisedAs(z.unknown().nonoptional(), evidenceInputSchema),
+    evidenceInputSchema,
+  );
+
+export const borrowEvidenceArray = () => {
+  const declaration = z.array(evidenceInputSchema);
+  return declareBorrowedEvidenceInput(
+    advertisedAs(z.custom<unknown[]>(Array.isArray), declaration),
+    declaration,
+  );
+};
+
+export const evidenceSourceInputSchema = declareEvidenceReferenceAlternative(
+  z.union([...evidenceInputSchema.options, evidenceFileReferenceSchema]),
+);
 export type EvidenceSourceInput = z.output<typeof evidenceSourceInputSchema>;

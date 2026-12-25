@@ -1,15 +1,28 @@
-import { access, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { cliCommand } from "../../../src/cli/commandRegistry.js";
+import {
+  access,
+  mkdir,
+  readdir,
+  readlink,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
+
+// distinct-adapter: CLI exercises process interrupts and export cleanup. MCP retains script bytes and accepts retained captures or summaries.
 
 import pino from "pino";
 import { expect, it, vi } from "vitest";
 
 import { registerWebScriptCommands } from "../../../src/cli/webScriptCommands.js";
 import * as webScriptExport from "../../../src/application/WebScriptExportService.js";
-import { CLI_COMMANDS } from "../../../src/cliCommandNames.js";
+import { cliCommandFor } from "../../../src/contracts/cliCommandNames.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { err, ok } from "../../../src/domain/result.js";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   scriptCaptureEvidenceFixture,
@@ -18,18 +31,9 @@ import {
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const registeredExportCommand = () => {
-  const commands = new Map<string, { run(input: unknown): Promise<unknown> }>();
-  const cli = {
-    command: (
-      name: string,
-      definition: { run(input: unknown): Promise<unknown> },
-    ) => {
-      commands.set(name, definition);
-      return cli;
-    },
-  } as unknown as Parameters<typeof registerWebScriptCommands>[0];
+  const cli = createCommandCli();
   registerWebScriptCommands(cli, pino({ enabled: false }));
-  return commands.get(CLI_COMMANDS.exportWebScripts)!;
+  return cliCommand(cli, cliCommandFor("export_web_scripts"))!.definition;
 };
 
 it("forwards an interrupt into the export workflow and reports cancellation", async () => {
@@ -46,7 +50,10 @@ it("forwards an interrupt into the export workflow and reports cancellation", as
     });
   const previousExitCode = process.exitCode;
   try {
-    const output = await command.run({
+    const { value: output } = await command.run({
+      structuredOutput: false,
+      stdoutIsTerminal: false,
+      options: {},
       args: {
         capturePath: "/unused/capture.json",
         outputDirectory: "/unused/out",
@@ -77,7 +84,10 @@ it.each(["cleanup failure", "cancellation during cleanup"] as const)(
       });
     const previousExitCode = process.exitCode;
     try {
-      const output = await command.run({
+      const { value: output } = await command.run({
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+        options: {},
         args: {
           capturePath: "/unused/capture.json",
           outputDirectory: "/unused/out",
@@ -107,7 +117,10 @@ it("closes export resources when the operation throws", async () => {
     .spyOn(ArtifactResourceScope.prototype, "close")
     .mockResolvedValue();
   try {
-    const output = await command.run({
+    const { value: output } = await command.run({
+      structuredOutput: false,
+      stdoutIsTerminal: false,
+      options: {},
       args: {
         capturePath: "/unused/capture.json",
         outputDirectory: "/unused/out",
@@ -130,15 +143,12 @@ cliTest.skipIf(process.platform === "win32")(
     const root = await createTestTempDirectory("rea-script-selection-cli-");
     const capturePath = join(root, "capture.pipe");
     const outputDirectory = join(root, "export");
-    const created = await processes.run("mkfifo", [capturePath], {
-      timeoutMs: 5_000,
-    });
+    const created = await processes.run("mkfifo", [capturePath]);
     expect(created.exitCode).toBe(0);
 
     const response = await cli.run({
       arguments: ["export-web-scripts", capturePath, outputDirectory, "--json"],
       environment: { REA_LOG_LEVEL: "silent" },
-      timeoutMs: 5_000,
     });
     expect(response.exitCode).toBe(1);
     expect(response.signal).toBeNull();
@@ -149,7 +159,7 @@ cliTest.skipIf(process.platform === "win32")(
         operation: "export_web_scripts",
         issues: [
           {
-            path: ["capture_path"],
+            path: ["capturePath"],
             reason: "invalid_value",
             message: expect.stringContaining("regular file"),
           },
@@ -164,7 +174,7 @@ cliTest.skipIf(process.platform === "win32")(
 );
 
 cliTest(
-  "refuses an existing output directory or link as invalid output_directory input",
+  "preserves an existing output directory and its link through CLI and stdio MCP refusals",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-script-export-existing-");
     const capturePath = join(root, "capture.json");
@@ -179,6 +189,26 @@ cliTest(
       process.platform === "win32" ? "junction" : "dir",
     );
 
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const originalTarget = await readlink(link);
+    const refusal = (parameter: string) => ({
+      code: "invalid_request",
+      category: "invalid_input",
+      remediation: {
+        action: expect.stringContaining("Choose a different destination path"),
+      },
+      details: {
+        operation: "export_web_scripts",
+        issues: [
+          {
+            path: [parameter],
+            reason: "invalid_value",
+            message: "Output root already exists",
+          },
+        ],
+      },
+    });
     for (const outputDirectory of [retained, link]) {
       const response = await cli.run({
         arguments: [
@@ -190,25 +220,18 @@ cliTest(
         environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(response.exitCode).toBe(1);
-      expect(response.json).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "export_web_scripts",
-        },
-        details: {
-          operation: "export_web_scripts",
-          issues: [
-            {
-              path: ["output_directory"],
-              reason: "invalid_value",
-              message: "Output root already exists",
-            },
-          ],
-        },
+      expect(response.json).toMatchObject(refusal("outputDirectory"));
+      expect(await readlink(link)).toBe(originalTarget);
+      const mcp = await call("export_web_scripts", {
+        capture_path: capturePath,
+        output_directory: outputDirectory,
       });
+      expect(parseMcpToolError(mcp).error).toMatchObject(
+        refusal("output_directory"),
+      );
+      expect(await readlink(link)).toBe(originalTarget);
+      expect(await readdir(retained)).toEqual(["marker.txt"]);
+      expect(await readFile(join(retained, "marker.txt"), "utf8")).toBe("keep");
     }
-    expect(await readdir(retained)).toEqual(["marker.txt"]);
   },
 );

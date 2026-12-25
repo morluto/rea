@@ -1,3 +1,4 @@
+import type { NativeObservationOperation } from "./nativeOperations.js";
 import { invalidNativeOutput } from "./nativeProviderOutput.js";
 import { z } from "zod";
 import { procedureIdentitySchema } from "./procedureInfo.js";
@@ -6,7 +7,6 @@ import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import { nativeCallGraphSchema } from "./nativeCallGraph.js";
 
-/** Exact containing-procedure outcome; valid absence is distinct from unreadable output. */
 export const containingProcedureResolutionSchema = z.discriminatedUnion(
   "found",
   [
@@ -27,7 +27,19 @@ export type ContainingProcedureResolution = z.infer<
   typeof containingProcedureResolutionSchema
 >;
 
-/** Validate provider procedure facts before a workflow interprets absence. */
+export const traceContainingProcedureSchema = z.union([
+  containingProcedureResolutionSchema,
+  z.strictObject({
+    query_address: z.string(),
+    status: z.literal("unavailable"),
+    provider_id: z.string(),
+    reason: z.string(),
+  }),
+]);
+export type TraceContainingProcedure = z.infer<
+  typeof traceContainingProcedureSchema
+>;
+
 export const parseContainingProcedureResolution = (
   value: JsonValue,
 ): Result<ContainingProcedureResolution, AnalysisOutputError> => {
@@ -43,23 +55,12 @@ export const parseContainingProcedureResolution = (
       );
 };
 
-export const NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS = [
-  "procedure_address",
-  "procedure_callees",
-  "procedure_callers",
-  "resolve_containing_procedure",
-] as const;
-export const NATIVE_OBSERVATION_OPERATIONS = [
-  ...NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS,
-  "get_call_graph",
-] as const;
-export type NativeObservationOperation =
-  (typeof NATIVE_OBSERVATION_OPERATIONS)[number];
 export const nativeAddressListSchema = z.array(z.string());
 export const nativeObservationSourceSchemas = {
   procedure_address: z.string(),
   procedure_callees: nativeAddressListSchema,
   procedure_callers: nativeAddressListSchema,
+  xrefs: nativeAddressListSchema,
   resolve_containing_procedure: containingProcedureResolutionSchema,
   get_call_graph: nativeCallGraphSchema,
 };
@@ -70,13 +71,6 @@ export type NativeObservation = {
   };
 }[NativeObservationOperation];
 
-/** One operation family shared by view projection and response-budget recovery. */
-export const isNativeObservationOperation = (
-  operation: string,
-): operation is NativeObservationOperation =>
-  NATIVE_OBSERVATION_OPERATIONS.some((supported) => supported === operation);
-
-/** Parse the provider callee/caller address array. */
 export const parseRelatedAddresses = (
   value: JsonValue,
   relation: "callees" | "callers",

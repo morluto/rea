@@ -8,10 +8,10 @@ import {
   MCP_CONNECTION_LOST,
   MCP_TRANSPORT_ERROR,
   MCP_CONNECTION_START_FAILED,
-  MCP_HTTP_LISTEN_FAILED,
+  mcpHttpListenFailed,
   MCP_SHUTDOWN_FAILED,
-  SERVER_START_FAILED,
 } from "../../../src/main/messages.js";
+import { SERVER_START_FAILED } from "../../../src/server/serverStartFailure.js";
 import type { McpServeOptions } from "../../../src/main/types.js";
 import {
   StreamableHttpHostAllowlistError,
@@ -23,15 +23,31 @@ type RuntimeDependencies = NonNullable<Parameters<typeof run>[0]>;
 const nextTurn = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
-const wrappedListenerDisconnect = (code: "EPIPE" | "ECONNRESET") => {
+const wrappedListenerDisconnect = (
+  code: "EPIPE" | "ECONNRESET" | "ENOTCONN",
+) => {
   const error = new StreamableHttpListenError(
     Object.assign(new Error("SECRET listener stack"), { code }),
     "serving",
   );
-  // Consumers must use the owner's parsed facts, not re-read its native cause.
   Object.defineProperty(error, "cause", { value: new Error("opaque cause") });
   return error;
 };
+
+const notConnectedCases = [
+  {
+    name: "a disconnected stdio socket",
+    cause: Object.assign(new Error("SECRET not connected"), {
+      code: "ENOTCONN",
+    }),
+    message: MCP_CONNECTION_LOST,
+  },
+  {
+    name: "a wrapped HTTP socket that is no longer connected",
+    cause: wrappedListenerDisconnect("ENOTCONN"),
+    message: MCP_CONNECTION_LOST,
+  },
+];
 
 const dependencies = ({
   serve,
@@ -60,6 +76,33 @@ const dependencies = ({
 });
 
 describe("MCP runtime errors", () => {
+  it.each([
+    [undefined, "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    ["http", "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    [undefined, "REA_IDA_MCP_CONFIG", "relative.json"],
+    ["http", "REA_IDA_MCP_CONFIG", "relative.json"],
+  ] as const)(
+    "starts with a warning over %s transport when only %s is invalid",
+    async (transport, setting, value) => {
+      const output: string[] = [];
+      const shutdown: Array<() => void> = [];
+      const status = await run({
+        ...dependencies({
+          output,
+          shutdown,
+          exitCodes: [],
+          serve: () => ({ close: () => Promise.resolve() }),
+        }),
+        ...(transport === undefined ? {} : { transport }),
+        env: { [setting]: value },
+      });
+      shutdown[0]?.();
+      await nextTurn();
+      expect(status).toBe(0);
+      expect(output.join("")).toContain(setting);
+    },
+  );
+
   it("imports the compiled runtime when argv[1] is a missing synthetic path", () => {
     const runtimeUrl = pathToFileURL(resolve("dist/main.js")).href;
     const script = [
@@ -85,6 +128,17 @@ describe("MCP runtime errors", () => {
       cause: Object.assign(new Error("SECRET broken pipe"), { code: "EPIPE" }),
       message: MCP_CONNECTION_LOST,
     },
+    {
+      name: "a broken pipe whose reported code changes on a second read",
+      get cause() {
+        const codes = ["EPIPE", "EIO"];
+        return Object.defineProperty(new Error("SECRET broken pipe"), "code", {
+          get: () => codes.shift(),
+        });
+      },
+      message: MCP_CONNECTION_LOST,
+    },
+    ...notConnectedCases,
     {
       name: "a wrapped HTTP broken pipe",
       cause: wrappedListenerDisconnect("EPIPE"),
@@ -251,7 +305,9 @@ describe("MCP runtime HTTP transport errors", () => {
         }),
       ),
     ).toBe(1);
-    expect(output).toEqual([`${refused.remediationAction}\n`]);
+    expect(output).toEqual([
+      `${mcpHttpListenFailed(refused.remediationAction)}\n`,
+    ]);
     expect(output[0]).toContain("Set MCP_ALLOWED_HOSTS");
     expect(output[0]).not.toContain("Choose another --port");
   });
@@ -273,6 +329,38 @@ describe("MCP runtime HTTP transport errors", () => {
         }),
       ),
     ).toBe(1);
-    expect(output).toEqual([`${MCP_HTTP_LISTEN_FAILED}\n`]);
+    expect(output).toHaveLength(1);
+    expect(output[0]).toMatch(
+      /^REA could not listen for MCP HTTP connections\./u,
+    );
+    expect(output[0]).not.toContain("SECRET");
   });
+
+  it.each([
+    ["ENOTFOUND", /host name resolution/u],
+    ["EADDRNOTAVAIL", /address assigned to this machine/u],
+    ["EACCES", /permitted to bind/u],
+    ["EADDRINUSE", /another --port or MCP_PORT/u],
+  ])(
+    "reports %s listener recovery from its parsed failure",
+    async (code, recovery) => {
+      const output: string[] = [];
+      const cause = Object.assign(new Error(`SECRET ${code}`), { code });
+      expect(
+        await run(
+          dependencies({
+            serve: () => Promise.reject(new StreamableHttpListenError(cause)),
+            output,
+            shutdown: [],
+            exitCodes: [],
+          }),
+        ),
+      ).toBe(1);
+      expect(output).toHaveLength(1);
+      expect(output[0]).toMatch(recovery);
+      expect(output[0]).not.toContain("SECRET");
+      if (code !== "EADDRINUSE")
+        expect(output[0]).not.toContain("Choose another --port");
+    },
+  );
 });

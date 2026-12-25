@@ -1,8 +1,14 @@
 import { z } from "zod";
-import { relationshipCoverageLimitations } from "./relationshipCoverage.js";
+import {
+  combineRelationshipDiscovery,
+  relationshipCoverageLimitations,
+  type RelationshipDiscoveryStatus,
+} from "./relationshipCoverage.js";
 import {
   callPathInputSchema,
   callPathResultSchema,
+  CALL_PATH_REPRESENTATION_BUDGET_BYTES,
+  DEFAULT_CALL_PATH_MAX_PATHS,
   type CallPathResult,
   type OutputCallPath,
 } from "./callPathSchemas.js";
@@ -17,8 +23,10 @@ import {
 } from "./functionDossierEvidence.js";
 import { isCallerOnlyIncompleteCoverage } from "./functionCallCoverage.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { appendAll } from "./appendAll.js";
+import { CitedPathParts, snapshotLinks } from "./callPathCitations.js";
+import { sameTargetCoordinates } from "./targetIdentity.js";
 
-/** Minimal directed caller-to-callee adjacency for call-path search. */
 class CallGraph {
   private readonly successors = new Map<string, Set<string>>();
   private readonly predecessors = new Map<string, Set<string>>();
@@ -48,7 +56,6 @@ class CallGraph {
   }
 }
 
-/** Shortest remaining distance for every node that can reach the goal. */
 const distancesToGoal = (
   graph: CallGraph,
   goal: string,
@@ -69,16 +76,47 @@ const distancesToGoal = (
   return depth;
 };
 
+const SHORTEST_PATH_COUNT_CAP = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
+
+const countShortestPaths = (
+  graph: CallGraph,
+  start: string,
+  goal: string,
+  goalDistances: ReadonlyMap<string, number>,
+): { readonly total: number; readonly capped: boolean } => {
+  if (!goalDistances.has(start)) return { total: 0, capped: false };
+  const byDistance = [...goalDistances.entries()].sort(
+    (left, right) => left[1] - right[1],
+  );
+  const counts = new Map<string, bigint>();
+  for (const [node, distance] of byDistance) {
+    if (node === goal) {
+      counts.set(node, 1n);
+      continue;
+    }
+    let total = 0n;
+    for (const neighbor of graph.outNeighbors(node))
+      if (goalDistances.get(neighbor) === distance - 1)
+        total += counts.get(neighbor) ?? 0n;
+    counts.set(
+      node,
+      total > SHORTEST_PATH_COUNT_CAP ? SHORTEST_PATH_COUNT_CAP : total,
+    );
+  }
+  const total = counts.get(start) ?? 0n;
+  const capped = total >= SHORTEST_PATH_COUNT_CAP;
+  return {
+    total: capped ? Number.MAX_SAFE_INTEGER : Number(total),
+    capped,
+  };
+};
+
 interface SearchState {
   readonly graph: CallGraph;
   readonly snapshots: ReadonlyMap<string, FunctionSnapshot>;
-  /**
-   * Forward-search extent, counted where the search does its work: functions
-   * discovered (including unexpanded terminals), direct-callee edges examined
-   * while expanding non-goal functions, and the greatest discovery depth.
-   */
   readonly explored: CallPathResult["explored"];
   readonly exhaustive: boolean;
+  readonly discovery: RelationshipDiscoveryStatus;
   readonly limitations: readonly string[];
 }
 
@@ -86,7 +124,6 @@ const callPathEnvelopeSchema = callPathInputSchema.extend({
   functions: z.array(z.unknown()).min(1),
 });
 
-/** Reconstruct direct-callee paths from explicit analyze_function Evidence. */
 export const buildCallPath = (input: unknown): CallPathResult => {
   const selected = callPathEnvelopeSchema.safeParse(input);
   if (!selected.success)
@@ -106,38 +143,67 @@ export const buildCallPath = (input: unknown): CallPathResult => {
   });
   const goalDistances = distancesToGoal(graph, parsed.goal.address);
   const shortestDepth = goalDistances.get(parsed.start.address) ?? null;
-  const paths =
+  const shortestPathCount = countShortestPaths(
+    graph,
+    parsed.start.address,
+    parsed.goal.address,
+    goalDistances,
+  );
+  const enumeration =
     shortestDepth === null
-      ? []
+      ? { paths: [] as OutputCallPath[], limitedByBytes: false }
       : enumeratePaths({
           graph,
           start: parsed.start.address,
           goal: parsed.goal.address,
           goalDistances,
-        }).paths.map((path) => citePath(path, snapshots));
-  const shortestHops = paths[0]?.hops;
-  const found = shortestHops !== undefined;
+          snapshots,
+          byteBudget: CALL_PATH_REPRESENTATION_BUDGET_BYTES,
+          maxPaths: parsed.max_paths ?? DEFAULT_CALL_PATH_MAX_PATHS,
+        });
+  const paths = enumeration.paths;
   const exhaustive = search.exhaustive;
-  const limitations = search.limitations;
+  const limitations = enumeration.limitedByBytes
+    ? [
+        ...search.limitations,
+        `The inline shortest-path list reached its ${String(CALL_PATH_REPRESENTATION_BUDGET_BYTES)}-byte serialized representation budget; a canonical prefix is returned.`,
+      ]
+    : search.limitations;
   const resultContext = {
     start: parsed.start.address,
     goal: parsed.goal.address,
     explored: search.explored,
+    total_shortest_paths: shortestPathCount.total,
+    total_shortest_paths_capped: shortestPathCount.capped,
+    paths_truncated:
+      paths.length < shortestPathCount.total || shortestPathCount.capped,
+    paths_limited_by_bytes: enumeration.limitedByBytes,
     evidence_links: uniqueEvidence(snapshots.values()),
     limitations: [...new Set(limitations)].sort(compareUnicodeCodePoints),
   };
-  const searchScope = { exhaustive };
+  const found = shortestDepth !== null;
+  const searchScope = {
+    exhaustive,
+    graph: "supplied_evidence" as const,
+    discovery: search.discovery,
+    observed_status: found
+      ? ("found" as const)
+      : exhaustive
+        ? ("not_found" as const)
+        : ("unknown" as const),
+  };
   if (found)
     return callPathResultSchema.parse({
       ...resultContext,
       status: "found",
-      shortest_hops: shortestHops,
+      shortest_hops: shortestDepth,
       search_scope: searchScope,
       paths,
     });
   return callPathResultSchema.parse({
     ...resultContext,
-    status: exhaustive ? "not_found" : "unknown",
+    status:
+      exhaustive && search.discovery === "complete" ? "not_found" : "unknown",
     shortest_hops: null,
     search_scope: searchScope,
     paths: [],
@@ -202,11 +268,7 @@ const assertCompatible = (
   if (firstEntry.done) return;
   const first = firstEntry.value;
   for (const snapshot of snapshots.values()) {
-    if (
-      snapshot.subject.digest.sha256 !== first.subject.digest.sha256 ||
-      snapshot.subject.format !== first.subject.format ||
-      snapshot.subject.architecture !== first.subject.architecture
-    )
+    if (!sameTargetCoordinates(snapshot.target, first.target))
       throw invalidCallPathSelection(
         ["functions"],
         "Call-path Evidence mixes artifact subjects",
@@ -259,6 +321,7 @@ const inspectSearch = ({
   const queue = [start];
   const limitations: string[] = [];
   let incompleteExpandedCoverage = false;
+  let discovery: RelationshipDiscoveryStatus = "complete";
   let expandedEdges = 0;
   let depthReached = 0;
   for (let index = 0; index < queue.length; index += 1) {
@@ -271,17 +334,24 @@ const inspectSearch = ({
       const coverage = snapshot.evidence.relationship_coverage;
       for (const limitation of snapshot.limitations)
         limitations.push(limitation);
-      limitations.push(...snapshot.unresolvedCallCaveats);
+      appendAll(limitations, snapshot.unresolvedCallCaveats);
       if (coverage !== null) {
         for (const limitation of relationshipCoverageLimitations(coverage))
           limitations.push(limitation);
         for (const diagnostic of coverage.diagnostics ?? [])
           limitations.push(diagnostic);
       }
-      // The requested goal is a terminal for this search. Its outgoing edges
-      // cannot add a path to the goal, so its dossier limits are contextual
-      // but do not make the searched start-to-goal closure incomplete.
       if (node === goal) continue;
+      const discoveryFact = coverage?.discovery?.callees;
+      if (
+        discoveryFact !== undefined &&
+        discoveryFact.status !== "complete" &&
+        discoveryFact.reason !== undefined
+      )
+        limitations.push(
+          `Call discovery for ${node} is ${discoveryFact.status}: ${discoveryFact.reason}`,
+        );
+      discovery = combineRelationshipDiscovery(discovery, coverage, "callees");
       if (snapshot.unresolvedCallCaveats.length > 0)
         incompleteExpandedCoverage = true;
       const callees = snapshot.dossier.facet_availability?.callees;
@@ -289,12 +359,6 @@ const inspectSearch = ({
         limitations.push(callees.reason);
         incompleteExpandedCoverage = true;
       }
-      // Explicit, Evidence-bound relationship coverage owns completeness;
-      // generic provider/dossier limitations remain contextual. Legacy Evidence
-      // without that metadata retains its conservative limitation-based rule.
-      // The search only expands callee edges, so coverage that is unknown
-      // solely because callers are unobservable does not make the searched
-      // callee closure incomplete; the caller caveat stays in limitations.
       if (
         coverage === null
           ? snapshot.limitations.length > 0
@@ -306,6 +370,7 @@ const inspectSearch = ({
       continue;
     }
     if (snapshot === undefined) {
+      discovery = combineRelationshipDiscovery(discovery, null, "callees");
       limitations.push(
         `No analyze_function Evidence covers reachable function ${node}`,
       );
@@ -313,8 +378,6 @@ const inspectSearch = ({
       continue;
     }
     const neighbors = graph.outNeighbors(node).sort(compareUnicodeCodePoints);
-    // Count only edges this expansion examines; a terminal goal's outgoing
-    // relationships never reach this point and so never count as explored.
     expandedEdges += neighbors.length;
     for (const neighbor of neighbors)
       if (!reached.has(neighbor)) {
@@ -331,15 +394,15 @@ const inspectSearch = ({
       depth_reached: depthReached,
     },
     exhaustive: !incompleteExpandedCoverage,
+    discovery,
     limitations,
   };
 };
 
-interface EnumerationInput {
-  readonly graph: CallGraph;
-  readonly start: string;
-  readonly goal: string;
+interface EnumerationInput extends SearchInput {
   readonly goalDistances: ReadonlyMap<string, number>;
+  readonly byteBudget: number;
+  readonly maxPaths: number;
 }
 
 const enumeratePaths = ({
@@ -347,10 +410,17 @@ const enumeratePaths = ({
   start,
   goal,
   goalDistances,
+  snapshots,
+  byteBudget,
+  maxPaths,
 }: EnumerationInput): {
-  readonly paths: string[][];
+  readonly paths: OutputCallPath[];
+  readonly limitedByBytes: boolean;
 } => {
-  const output: string[][] = [];
+  const output: OutputCallPath[] = [];
+  let retainedBytes = 2;
+  let limitedByBytes = false;
+  const parts = new CitedPathParts(snapshots);
   const path = [start];
   const neighbors = new Map<string, readonly string[]>();
   const frame = (node: string): EnumerationFrame => {
@@ -374,9 +444,20 @@ const enumeratePaths = ({
     const current = pending.at(-1);
     if (current === undefined) break;
     if (path.at(-1) === goal) {
-      output.push([...path]);
+      const citedBytes = parts.measure(path);
+      const separatorBytes = output.length === 0 ? 0 : 1;
+      if (
+        output.length > 0 &&
+        citedBytes + separatorBytes > byteBudget - retainedBytes
+      ) {
+        limitedByBytes = true;
+        break;
+      }
+      output.push(parts.assemble(path));
+      retainedBytes += citedBytes + separatorBytes;
       pending.pop();
       path.pop();
+      if (output.length >= maxPaths) break;
       continue;
     }
     const neighbor = current.neighbors[current.nextIndex];
@@ -389,58 +470,13 @@ const enumeratePaths = ({
     path.push(neighbor);
     pending.push(frame(neighbor));
   }
-  return { paths: output };
+  return { paths: output, limitedByBytes };
 };
 
 interface EnumerationFrame {
   readonly neighbors: readonly string[];
   nextIndex: number;
 }
-
-const citePath = (
-  addresses: readonly string[],
-  snapshots: ReadonlyMap<string, FunctionSnapshot>,
-): OutputCallPath => {
-  const edges = addresses.slice(0, -1).map((source, index) => {
-    const target = addresses[index + 1];
-    if (target === undefined)
-      throw new TypeError("Call path has an invalid edge");
-    return {
-      source,
-      target,
-      evidence_links: snapshotLinks(snapshots.get(source)),
-    };
-  });
-  const nodes = addresses.map((address, index) => {
-    const snapshot = snapshots.get(address);
-    const supporting =
-      snapshot ??
-      (index > 0 ? snapshots.get(addresses[index - 1] ?? "") : undefined);
-    return {
-      address,
-      name: snapshot?.dossier.procedure.name ?? null,
-      evidence_links: snapshotLinks(supporting),
-    };
-  });
-  return {
-    hops: edges.length,
-    nodes,
-    edges,
-    evidence_links: [
-      ...new Set(
-        edges
-          .flatMap(({ evidence_links: links }) => links)
-          .concat(nodes.flatMap(({ evidence_links: links }) => links)),
-      ),
-    ],
-  };
-};
-
-const snapshotLinks = (snapshot: FunctionSnapshot | undefined): string[] => {
-  if (snapshot === undefined)
-    throw new TypeError("Every call-path claim requires supporting Evidence");
-  return [snapshot.evidence.evidence_id];
-};
 
 const uniqueEvidence = (snapshots: Iterable<FunctionSnapshot>): string[] =>
   [

@@ -1,25 +1,21 @@
-import { constants as fsConstants } from "node:fs";
-import { access, realpath, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, sep } from "node:path";
+import { realpath, stat } from "node:fs/promises";
 
-import {
-  absoluteCallerPath,
-  appendCallerPath,
-} from "../../filesystem/callerPath.js";
+import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
 } from "../../domain/analysisErrorCore.js";
-import { snapshotEnvironment } from "../snapshotEnvironment.js";
+import { lookupExecutable } from "../ExecutableLookup.js";
+import { mergeEnvironmentOverrides } from "../snapshotEnvironment.js";
 import { processCaptureCancelled } from "./ProcessCaptureError.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 
-/** Resolve caller-selected executable and observation paths for this execution. */
 export const resolveProcessScenarioRuntimePaths = async (
   scenario: ProcessScenario,
   environment: Readonly<Record<string, string | undefined>> = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): Promise<ProcessScenario> => {
   const selectedWorkingDirectory = absoluteCallerPath(
     scenario.working_directory,
@@ -58,8 +54,8 @@ export const resolveProcessScenarioRuntimePaths = async (
   const executable = await resolveExecutable(
     scenario.executable,
     workingDirectory,
-    snapshotEnvironment(scenario.environment, platform).PATH ??
-      snapshotEnvironment(environment, platform).PATH,
+    mergeEnvironmentOverrides(environment, scenario.environment, platform),
+    platform,
   );
   const observationPaths = scenario.filesystem_observation_paths.map((path) =>
     absoluteCallerPath(path, { cwd: workingDirectory }),
@@ -72,58 +68,45 @@ export const resolveProcessScenarioRuntimePaths = async (
   };
 };
 
-/**
- * Resolve a selected executable through the caller's effective PATH. A denied
- * lookup of an explicitly selected path is a host access failure; PATH search
- * continues past denied directories, and an existing file without execute
- * permission remains an invalid selection.
- */
-export const resolveExecutable = async (
+const resolveExecutable = async (
   command: string,
   workingDirectory: string,
-  searchPath: string | undefined,
+  searchEnvironment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
 ): Promise<string> => {
-  // Match Node's Unix default search path when PATH is absent. An empty
-  // PATH is different: its empty component selects the working directory.
-  const directories = (searchPath ?? "/usr/bin:/bin")
-    .split(delimiter)
-    .map((directory) =>
-      directory === ""
-        ? workingDirectory
-        : absoluteCallerPath(directory, { cwd: workingDirectory }),
+  const lookup = await lookupExecutable(
+    command,
+    () => workingDirectory,
+    searchEnvironment,
+    { platform },
+  );
+  if (lookup.status === "found") return lookup.path;
+  if (lookup.status === "denied")
+    throw new AnalysisAccessDeniedError(
+      "capture_process_scenario",
+      lookup.path,
+      lookup.code,
+      { cause: lookup.cause },
     );
-  const explicit =
-    isAbsolute(command) ||
-    command.includes("/") ||
-    (sep === "\\" && command.includes("\\"));
-  const candidates = explicit
-    ? [absoluteCallerPath(command, { cwd: workingDirectory })]
-    : directories.map((directory) => appendCallerPath(directory, command));
-  const failures: string[] = [];
-  for (const candidate of candidates) {
-    let metadata;
-    try {
-      metadata = await stat(candidate);
-    } catch (cause: unknown) {
-      const denial = explicit ? hostAccessDenial(candidate, cause) : undefined;
-      if (denial !== undefined) throw denial;
-      failures.push(`${candidate}${osFailure(cause)}`);
-      continue;
-    }
-    if (!metadata.isFile()) {
-      failures.push(`${candidate} (not a regular file)`);
-      continue;
-    }
-    try {
-      await access(candidate, fsConstants.X_OK);
-      return candidate;
-    } catch (cause: unknown) {
-      failures.push(`${candidate}${osFailure(cause)}`);
-    }
-  }
+  if (lookup.status === "no-working-directory")
+    throw invalidScenarioPath(
+      "working_directory",
+      `working directory could not be read: ${workingDirectory}`,
+      lookup.cause,
+    );
+  if (lookup.status === "interrupted")
+    throw invalidScenarioPath(
+      "executable",
+      `executable lookup was interrupted: ${command}`,
+    );
+  if (lookup.status === "invalid-search-extension")
+    throw invalidScenarioPath(
+      "executable",
+      `executable lookup could not use PATHEXT entry ${JSON.stringify(lookup.extension)}`,
+    );
   throw invalidScenarioPath(
     "executable",
-    `executable could not be resolved: ${command}; checked ${failures.join("; ")}`,
+    `executable could not be resolved: ${command}; checked ${lookup.checked.join("; ")}`,
   );
 };
 
@@ -138,12 +121,11 @@ const invalidScenarioPath = (
     [{ path: [field], reason: "invalid_value", message }],
   );
 
-/** Host permissions denied resolving a selected path; not malformed input. */
 const hostAccessDenial = (
   selected: string,
   cause: unknown,
 ): AnalysisAccessDeniedError | undefined => {
-  const code = osErrorCode(cause);
+  const code = reportedSystemCode(cause);
   return code === "EACCES" || code === "EPERM"
     ? new AnalysisAccessDeniedError(
         "capture_process_scenario",
@@ -156,20 +138,11 @@ const hostAccessDenial = (
     : undefined;
 };
 
-const osErrorCode = (cause: unknown): string | undefined =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  typeof cause.code === "string"
-    ? cause.code
-    : undefined;
-
 const osFailure = (cause: unknown): string => {
-  const code = osErrorCode(cause);
+  const code = reportedSystemCode(cause);
   return code === undefined ? "" : ` (${code})`;
 };
 
-/** Reject cancellation before a process capture operation begins. */
 export const assertNotCancelled = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted === true) throw processCaptureCancelled(signal.reason);
 };

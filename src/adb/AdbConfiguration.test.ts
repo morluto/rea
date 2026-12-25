@@ -20,12 +20,14 @@ describe("resolveAdbBinary", () => {
   it.skipIf(process.platform === "win32")(
     "falls back to POSIX PATH resolution without the environment key",
     async () => {
-      expect(await resolveAdbBinary({})).toEqual({
+      expect(await resolveAdbBinary({}, "linux")).toEqual({
         binary: "adb",
         pathSource: "path",
         environment: {},
       });
-      expect(await resolveAdbBinary({ [ADB_BINARY_ENV]: "  " })).toEqual({
+      expect(
+        await resolveAdbBinary({ [ADB_BINARY_ENV]: "  " }, "linux"),
+      ).toEqual({
         binary: "adb",
         pathSource: "path",
         environment: { [ADB_BINARY_ENV]: "  " },
@@ -41,7 +43,10 @@ describe("resolveAdbBinary", () => {
 
   it("rejects a relative environment path explicitly", async () => {
     await expect(
-      resolveAdbBinary({ [ADB_BINARY_ENV]: "tools/adb" }),
+      resolveAdbBinary({ [ADB_BINARY_ENV]: "tools/adb" }, "linux"),
+    ).rejects.toThrow(/must be an absolute path/u);
+    await expect(
+      resolveAdbBinary({ [ADB_BINARY_ENV]: "\\tools\\adb.exe" }, "win32"),
     ).rejects.toThrow(/must be an absolute path/u);
   });
 });
@@ -61,6 +66,25 @@ describe("parseAdbVersionOutput", () => {
       version: "34.0.5-debian",
       installedPath: "/usr/lib/android-sdk/platform-tools/adb",
     });
+  });
+
+  it("reads Debian package build versions with an epoch or tilde", () => {
+    const banner = (build: string) =>
+      [
+        "Android Debug Bridge version 1.0.39",
+        `Version ${build}`,
+        "Installed as /usr/lib/android-sdk/platform-tools/adb",
+        "",
+      ].join("\n");
+    for (const build of [
+      "1:8.1.0+r23-5",
+      "1:8.1.0+r23-5~18.04",
+      "1:8.1.0+r23-5ubuntu2",
+    ])
+      expect(parseAdbVersionOutput(banner(build))).toEqual({
+        version: build,
+        installedPath: "/usr/lib/android-sdk/platform-tools/adb",
+      });
   });
 
   it("reports null identity fields when the named lines are absent", () => {

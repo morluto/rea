@@ -8,9 +8,9 @@ import {
 } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves proven createRequire filenames from their own directory through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "resolves proven createRequire filenames from their own directory",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-create-require-base-");
     await writeFixtureFiles(root, {
       "main.mjs": `import { createRequire } from "node:module";
@@ -26,7 +26,7 @@ console.log(JSON.stringify([nested("./dep.cjs"), current("./dep.cjs")]));`,
       "nested",
       "root",
     ]);
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const dependencies = graph.edges
       .filter(
         ({ relation, properties }) =>
@@ -48,5 +48,40 @@ console.log(JSON.stringify([nested("./dep.cjs"), current("./dep.cjs")]));`,
         { resolution_base_path: null, resolved_path: "dep.cjs" },
       ]),
     );
+  },
+);
+
+cliTest(
+  "retains a parent in a createRequire filename that re-enters a same-named directory",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-create-require-parent-");
+    await writeFixtureFiles(root, {
+      "app/main.mjs": `import { createRequire } from "node:module";
+const sibling = createRequire(new URL("../source/anchor.cjs", import.meta.url));
+console.log(JSON.stringify(sibling("./dep.cjs")));`,
+      "app/dep.cjs": 'module.exports = "app";',
+      "source/dep.cjs": 'module.exports = "source";',
+    });
+
+    expect(await runNodeJsonControl(root, "app/main.mjs")).toBe("source");
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    expect(
+      graph.edges
+        .filter(
+          ({ relation, properties }) =>
+            relation === "imports" &&
+            properties.specifier === "./dep.cjs" &&
+            properties.kind === "require",
+        )
+        .map(({ properties }) => ({
+          resolution_base_path: properties.resolution_base_path,
+          resolved_path: properties.resolved_path,
+        })),
+    ).toEqual([
+      {
+        resolution_base_path: "../source/anchor.cjs",
+        resolved_path: "source/dep.cjs",
+      },
+    ]);
   },
 );

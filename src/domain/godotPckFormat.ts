@@ -1,12 +1,19 @@
-/** Whether bytes start with a standalone Godot PCK header. */
-export const hasGodotPckHeader = (bytes: Uint8Array): boolean =>
-  bytes.length >= 4 &&
-  bytes[0] === 0x47 &&
-  bytes[1] === 0x44 &&
-  bytes[2] === 0x50 &&
-  bytes[3] === 0x43;
+import { BinaryReader, bufferView, readUint32At } from "./binaryContainer.js";
 
-/** Common declared fields; support and pack extent admission belong to callers. */
+const GODOT_PCK_MAGIC = Uint8Array.of(0x47, 0x44, 0x50, 0x43);
+
+export const hasGodotPckHeader = (bytes: Uint8Array): boolean =>
+  bytes.length >= 4 && readUint32At(bytes, 0, false) === 0x47445043;
+
+export const endsInsideGodotPckMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  bytes.length < GODOT_PCK_MAGIC.length &&
+  bytes.every((byte, index) => byte === GODOT_PCK_MAGIC[index]);
+
 export interface GodotPckHeaderFacts {
   readonly formatVersion: number;
   readonly engineMajor: number;
@@ -14,20 +21,81 @@ export interface GodotPckHeaderFacts {
   readonly enginePatch: number;
 }
 
-/** Decode declared fields after the caller admits a complete 20-byte header. */
+const pckReader = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(bufferView(bytes), true, "godot-pck");
+
 export const readGodotPckHeaderFacts = (
   bytes: Uint8Array,
 ): GodotPckHeaderFacts => {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const reader = pckReader(bytes);
   return {
-    formatVersion: view.getUint32(4, true),
-    engineMajor: view.getUint32(8, true),
-    engineMinor: view.getUint32(12, true),
-    enginePatch: view.getUint32(16, true),
+    formatVersion: reader.u32(4),
+    engineMajor: reader.u32(8),
+    engineMinor: reader.u32(12),
+    enginePatch: reader.u32(16),
   };
 };
 
-/** A terminal marker declares an extent; the located header still needs confirmation. */
+export const GODOT_PCK_FIXED_HEADER_BYTES = 40;
+
+export const godotPckHeaderEnd = (start: number, version: number): number =>
+  start + (version === 1 ? 84 : version === 2 ? 96 : 104);
+
+export type GodotPckHeaderObservation =
+  | {
+      readonly state: "complete";
+      readonly facts: GodotPckHeaderFacts;
+    }
+  | {
+      readonly state: "truncated";
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
+  | {
+      readonly state: "unsupported-version";
+      readonly formatVersion: number;
+    };
+
+const GODOT_PCK_VERSION_FIELD_END = 8;
+const GODOT_PCK_MIN_HEADER_BYTES = godotPckHeaderEnd(0, 1);
+export const GODOT_PCK_HEADER_PREFIX_BYTES = godotPckHeaderEnd(0, 4);
+
+export const observeGodotPckHeader = (
+  bytes: Uint8Array,
+): GodotPckHeaderObservation | undefined => {
+  if (!hasGodotPckHeader(bytes))
+    return endsInsideGodotPckMagic(bytes, bytes.length)
+      ? {
+          state: "truncated",
+          availableBytes: bytes.length,
+          requiredBytes: GODOT_PCK_MIN_HEADER_BYTES,
+        }
+      : undefined;
+  const formatVersion =
+    bytes.length >= GODOT_PCK_VERSION_FIELD_END
+      ? pckReader(bytes).u32(4)
+      : undefined;
+  if (formatVersion !== undefined && ![1, 2, 3, 4].includes(formatVersion))
+    return { state: "unsupported-version", formatVersion };
+  const requiredBytes =
+    formatVersion === undefined
+      ? GODOT_PCK_MIN_HEADER_BYTES
+      : godotPckHeaderEnd(0, formatVersion);
+  if (bytes.length < requiredBytes)
+    return {
+      state: "truncated",
+      availableBytes: bytes.length,
+      requiredBytes,
+    };
+  return { state: "complete", facts: readGodotPckHeaderFacts(bytes) };
+};
+
+export const godotPckDataStartsAfterHeader = (
+  packStart: number,
+  formatVersion: number,
+  offset: number,
+): boolean => offset >= godotPckHeaderEnd(packStart, formatVersion);
+
 export type GodotPckTrailerFacts =
   | { readonly state: "absent" }
   | {
@@ -37,18 +105,12 @@ export type GodotPckTrailerFacts =
       readonly end: number;
     };
 
-/** Decode an admitted complete 12-byte trailer and its host-sized source extent. */
 export const readGodotPckTrailerFacts = (
   trailer: Uint8Array,
   fileSize: number,
 ): GodotPckTrailerFacts => {
   if (!hasGodotPckHeader(trailer.subarray(8, 12))) return { state: "absent" };
-  const view = new DataView(
-    trailer.buffer,
-    trailer.byteOffset,
-    trailer.byteLength,
-  );
-  const packBytes = view.getBigUint64(0, true);
+  const packBytes = pckReader(trailer).word(0, 64);
   const end = fileSize - 12;
   return {
     state: "declared",

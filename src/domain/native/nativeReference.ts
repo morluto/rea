@@ -27,13 +27,11 @@ export const referenceKindSchema = z.discriminatedUnion("available", [
   unavailableNativeFactSchema,
   availableReferenceKindSchema,
 ]);
-/** Reported call sites without resolved targets; unreported dispatch stays unknown. */
 export const unresolvedCallSchema = z.strictObject({
   address: z.string(),
   reason: z.string(),
 });
 
-/** Observed endpoints with complete or partial reference classification evidence. */
 export const referenceEdgeSchema = z
   .object({
     source_address: z.string(),

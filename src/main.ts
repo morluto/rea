@@ -1,23 +1,25 @@
 #!/usr/bin/env node
 
 import { snapshotEnvironment } from "./process/snapshotEnvironment.js";
-import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
-import { pathToFileURL } from "node:url";
-import { realpathSync } from "node:fs";
+import { HOST_PLATFORM } from "./platform/HostPlatform.js";
+import {
+  CURRENT_ENTRYPOINT_PATH,
+  isDirectEntrypoint,
+} from "./process/CurrentEntrypointPath.js";
 
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { createDrainingStdioServe } from "./main/DrainingStdioTransport.js";
 
 import { parseConfig } from "./config/parseConfig.js";
+import type { McpHttpCommand } from "./cliBuiltinArguments.js";
 import { projectAnalysisError } from "./domain/analysisErrorProjection.js";
 import type { RuntimeDependencies } from "./main/types.js";
 import { runDeferred } from "./main/deferredRuntime.js";
 import { RECORDED_MCP_CATALOG_SHA256 } from "./recordedMcpCatalog.js";
-import { SERVER_START_FAILED } from "./main/messages.js";
+import { SERVER_START_FAILED } from "./server/serverStartFailure.js";
 
 import {
   createExitStatus,
   latchSignalShutdown,
-  registerProcessShutdown,
   registerSignalShutdown,
   type ExitStatus,
   type SignalLatch,
@@ -27,18 +29,27 @@ import {
   type McpHttpEndpoint,
 } from "./config/mcpHttpEndpoint.js";
 
-const runtimeDependencies = (): RuntimeDependencies => ({
+const runtimeDependencies = (
+  exit: ExitStatus = createExitStatus((code) => {
+    process.exitCode = code;
+  }),
+): RuntimeDependencies => ({
   env: process.env,
   stdin: process.stdin,
-  serve: serveStdio,
+  serve: createDrainingStdioServe(
+    (remaining) => {
+      exit.signal(1);
+      process.stderr.write(
+        `MCP stdio drain timed out with ${remaining} unanswered request(s).\n`,
+      );
+    },
+    () => exit.signal(1),
+  ),
   writeStderr: (text) => process.stderr.write(text),
-  setExitCode: (code) => {
-    process.exitCode = code;
-  },
-  registerShutdown: registerProcessShutdown,
+  setExitCode: exit.set,
+  registerShutdown: (handler) => registerSignalShutdown(() => handler()),
 });
 
-/** Replace stdio with the streamable HTTP listener; signals alone end it, never stdin. */
 const httpRuntimeDependencies = (
   endpoint: McpHttpEndpoint,
   latch: SignalLatch,
@@ -50,7 +61,6 @@ const httpRuntimeDependencies = (
     transport: "http",
     setExitCode: exit.set,
     serve: async (factory, options) => {
-      // Loaded here so the default stdio entry never loads the HTTP listener.
       const { serveStreamableHttp } =
         await import("./server/http/serveStreamableHttp.js");
       const { RequestTrackingMcpServer } =
@@ -73,8 +83,6 @@ const httpRuntimeDependencies = (
         exit.signal(exitStatus);
         request();
       });
-      // A signal that arrived during startup is honoured now that the lifecycle owner exists;
-      // its status outlives the entry's own `0`, which startup returns right after this.
       const pending = latch.release();
       if (pending !== undefined) {
         exit.signal(pending);
@@ -85,30 +93,30 @@ const httpRuntimeDependencies = (
   };
 };
 
-/** Start discovery without constructing unused analysis validators. */
 export const run = async (
   dependencies: RuntimeDependencies = runtimeDependencies(),
 ): Promise<number> => {
-  const environment = snapshotEnvironment(dependencies.env);
+  const environment = snapshotEnvironment(
+    dependencies.env,
+    HOST_PLATFORM.platform,
+  );
   const config = parseConfig(environment);
   if (!config.ok) {
     dependencies.writeStderr(`${projectAnalysisError(config.error).message}\n`);
     return 1;
   }
-  const fullOutputCatalog =
-    environment.REA_MCP_OUTPUT_SCHEMA_PROFILE === undefined ||
-    environment.REA_MCP_OUTPUT_SCHEMA_PROFILE === "full";
-  // The recorded catalog holds the complete inventory and its full-catalog
-  // identity, so only an unscoped registration can be served from it. A
-  // scoped one composes the canonical scope itself instead of advertising
-  // tools whose identity the runtime cannot verify.
-  const scopedToolFamilies = environment.REA_MCP_TOOL_FAMILIES !== undefined;
+  for (const [provider, failure] of [
+    ["Ghidra", config.value.ghidraConfigurationFailure],
+    ["IDA", config.value.idaConfigurationFailure],
+  ] as const)
+    if (failure !== undefined)
+      dependencies.writeStderr(
+        `${provider} is unavailable until its settings are corrected; other REA tools still work. ${projectAnalysisError(failure).message}\n`,
+      );
   if (
     RECORDED_MCP_CATALOG_SHA256 !== undefined &&
     dependencies.transport !== "http" &&
     config.value.hopperTargetPath === undefined &&
-    fullOutputCatalog &&
-    !scopedToolFamilies &&
     dependencies.createServer === undefined &&
     dependencies.loadOptionalProviders === undefined
   ) {
@@ -120,26 +128,45 @@ export const run = async (
   );
 };
 
-/** Run the executable boundary without exposing an unexpected startup cause. */
+const runWithUserConfiguration = async (
+  dependencies: RuntimeDependencies,
+): Promise<number> => {
+  const { loadUserConfiguration } =
+    await import("./application/UserConfigurationStore.js");
+  const configuration = await loadUserConfiguration(
+    snapshotEnvironment(dependencies.env, HOST_PLATFORM.platform),
+  );
+  if (!configuration.ok) {
+    dependencies.writeStderr(`${configuration.error.message}\n`);
+    return 1;
+  }
+  return run({ ...dependencies, env: configuration.value.environment });
+};
+
 export const runEntrypoint = async (
-  start: () => Promise<number> = () => run(),
+  start?: () => Promise<number>,
   writeStderr: (text: string) => void = (text) => process.stderr.write(text),
-  setExitCode: (code: number) => void = (code) => {
-    process.exitCode = code;
-  },
+  setExitCode?: (code: number) => void,
 ): Promise<void> => {
+  const exit = createExitStatus(
+    setExitCode ??
+      ((code) => {
+        process.exitCode = code;
+      }),
+  );
+  const runStart =
+    start ?? (() => runWithUserConfiguration(runtimeDependencies(exit)));
   try {
-    setExitCode(await start());
+    exit.set(await runStart());
   } catch (cause: unknown) {
     // Intentionally redact the startup cause from caller-visible output;
     // unexpected failures must not leak internal details.
     void cause;
     writeStderr(`${SERVER_START_FAILED}\n`);
-    setExitCode(1);
+    exit.set(1);
   }
 };
 
-/** Process streams the dispatcher entries write to. */
 export interface EntrypointIo {
   readonly writeStdout: (text: string) => void;
   readonly writeStderr: (text: string) => void;
@@ -154,14 +181,13 @@ const processIo: EntrypointIo = {
   },
 };
 
-/** Run `rea mcp --http`: parse its flags, resolve MCP_HOST/MCP_PORT, then serve over HTTP. */
 export const runMcpHttpEntrypoint = async (
-  arguments_: readonly string[],
+  command: McpHttpCommand,
   io: EntrypointIo = processIo,
 ): Promise<void> => {
-  const { parseMcpHttpArguments, renderMcpHttpHelp } =
+  const { validateMcpHttpCommand, renderMcpHttpHelp } =
     await import("./main/mcpHttpArguments.js");
-  const parsed = parseMcpHttpArguments(arguments_);
+  const parsed = validateMcpHttpCommand(command);
   if (!parsed.ok) {
     if (parsed.help) {
       io.writeStdout(`${renderMcpHttpHelp()}\n`);
@@ -172,42 +198,34 @@ export const runMcpHttpEntrypoint = async (
     io.setExitCode(1);
     return;
   }
-  const endpoint = parseMcpHttpEndpoint(snapshotEnvironment(process.env), {
-    ...(parsed.host === undefined ? {} : { host: parsed.host }),
-    ...(parsed.port === undefined ? {} : { port: parsed.port }),
-    ...(parsed.allowedHosts === undefined
-      ? {}
-      : { allowedHosts: [...parsed.allowedHosts] }),
-  });
+  const endpoint = parseMcpHttpEndpoint(
+    snapshotEnvironment(process.env, HOST_PLATFORM.platform),
+    {
+      ...(parsed.host === undefined ? {} : { host: parsed.host }),
+      ...(parsed.port === undefined ? {} : { port: parsed.port }),
+      ...(parsed.allowedHosts === undefined
+        ? {}
+        : { allowedHosts: [...parsed.allowedHosts] }),
+    },
+  );
   if (!endpoint.ok) {
     io.writeStderr(`${projectAnalysisError(endpoint.error).message}\n`);
     io.setExitCode(1);
     return;
   }
-  // Latched before any asynchronous startup so a signal cannot end the process without cleanup.
   const latch = latchSignalShutdown();
   const exit = createExitStatus(io.setExitCode);
   try {
     await runEntrypoint(
-      () => run(httpRuntimeDependencies(endpoint.value, latch, exit)),
+      () =>
+        runWithUserConfiguration(
+          httpRuntimeDependencies(endpoint.value, latch, exit),
+        ),
       io.writeStderr,
       exit.set,
     );
   } finally {
     latch.release();
-  }
-};
-
-/** Return false when the runtime's argv path is synthetic or no longer exists. */
-const isDirectEntrypoint = (
-  entryPath: string | undefined,
-  moduleUrl: string,
-): boolean => {
-  if (entryPath === undefined) return false;
-  try {
-    return pathToFileURL(realpathSync(entryPath)).href === moduleUrl;
-  } catch {
-    return false;
   }
 };
 

@@ -5,8 +5,14 @@ import { TEMPLATE_RULES } from "./analysisView/environmentManifestRules.js";
 import { prefixedDigestSchema } from "./digests.js";
 import { retainedEvidenceReferenceSchema } from "./evidenceReference.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
+import { portableBundleNameSchema } from "./portableBundleName.js";
 
-/** Capture Evidence retained in this session, or one capture Evidence file on this host. */
+export type EnvironmentBundlePublication = {
+  readonly kind: "environment-bundle-publication";
+  readonly directory: string;
+  readonly files: readonly { readonly path: string; readonly bytes: number }[];
+};
+
 const environmentCaptureSourceSchema = z.discriminatedUnion("kind", [
   retainedEvidenceReferenceSchema.describe(
     "Capture Evidence this session retained, such as a capture_browser_scenario or inspect_web_network_capture result.",
@@ -26,9 +32,7 @@ export const exportEnvironmentBundleInputSchema = z.strictObject({
   output_directory: absoluteLocalPathStringSchema.describe(
     "Absolute, absent output directory for the bundle folder; parent must exist.",
   ),
-  name: z
-    .string()
-    .min(1)
+  name: portableBundleNameSchema
     .optional()
     .describe(
       "Env folder and env id (kebab-case). Default: the manifest's name; required when the capture's origin is a loopback or IP address.",
@@ -53,7 +57,6 @@ export type ExportEnvironmentBundleInput = z.infer<
   typeof exportEnvironmentBundleInputSchema
 >;
 
-/** What a built or planned bundle serves and holds; environment-build prints the same report. */
 export const environmentBuildReportSchema = z.strictObject({
   status: z.enum(["built", "planned"]),
   directory: z.string().nullable(),

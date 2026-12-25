@@ -2,9 +2,10 @@
 
 REA reads ESP32-family firmware images through `inspect-artifact` /
 `inspect_artifact` and `extract-artifact` / `extract_artifact`. OTA downloads,
-app partitions and second-stage bootloaders are all ESP images. Reading is
-static: no esptool, device or flash access is needed, and no code is run or
-disassembled.
+app partitions and second-stage bootloaders are all ESP images. It reads an
+ESP8266 image when the caller names the chip; see
+[ESP8266 images](#esp8266-images). Reading is static: no esptool, device or
+flash access is needed, and no code is run or disassembled.
 
 ```sh
 rea inspect-artifact ./firmware.bin --json
@@ -18,12 +19,11 @@ summary's `root_format_metadata` holds the image facts. Use its
 `extract_artifact` writes one file per segment and per signature block.
 
 For agent sessions, advertise the `session,artifact,application` tool families
-and consider setting both `REA_MCP_INPUT_SCHEMA_PROFILE` and
-`REA_MCP_OUTPUT_SCHEMA_PROFILE` to `compact`. The output profile bounds each
-advertised output schema to 4,096 bytes by relaxing nested client validation;
-REA still validates complete results against the canonical contracts. Pair
+and keep the default `compact` input profile and `off` output profile, which
+omits output schemas; REA still validates complete results against the
+canonical contracts. Pair
 this with retained summaries and selected inventory views to limit the context
-needed for one question. See [MCP contracts](mcp-contracts.md) for the profiles
+needed for one question. See [MCP contracts](reference/mcp-contracts.md) for the profiles
 and their client compatibility tradeoffs.
 
 The layout facts follow ESP-IDF v6.1 (`esp_app_format.h`, `esp_app_desc.h`,
@@ -33,8 +33,8 @@ headers and `docs/en/security/secure-boot-v2.rst`) and esptool v5.6.0
 
 ## Recognition
 
-The container format is `esp-image`. A file is an ESP image when its bytes
-show all of these; the file name does not matter:
+The container format is `esp-image`. For a complete 24-byte ESP32-family
+header, REA checks the following fields regardless of the file name:
 
 - magic `0xE9` at offset 0 and 1 to 16 segments. A count of 0 is valid but
   loads nothing, and accepting it would admit x86 programs that begin
@@ -44,20 +44,28 @@ show all of these; the file name does not matter:
 - when the file holds the first segment header, a segment length that is a
   multiple of 4.
 
-Later segments, the checksum and the digest are integrity facts. A truncated
-download is still an ESP image, with its integrity reported as unavailable.
+A file of 16 to 23 bytes can identify a truncated ESP32-family header when
+the magic, segment count and flash fields match, the chip ID is known
+and the bytes do not match an ESP8266 first segment. A shorter prefix
+cannot establish that distinction. With 23 qualifying bytes, the reader
+reports a truncated header at offset 0 with 23 bytes available and 24
+required. Obtain the complete image before retrying.
 
-| Input                                               | Outcome                                                          |
-| --------------------------------------------------- | ---------------------------------------------------------------- |
-| ESP8266 image (v1 or v3): same magic, 8-byte header | Refused: "ESP8266 firmware images are not supported…"            |
-| Flash-encrypted image (ciphertext)                  | Not recognized: the bytes carry no magic. Unknown, not malformed |
-| ESP8266 v2 image (magic `0xEA`)                     | Not recognized                                                   |
+Once the header is complete, a cut inside a segment still yields an
+inventory with unknown coverage and unavailable integrity checks.
+
+| Input                                               | Outcome                                                           |
+| --------------------------------------------------- | ----------------------------------------------------------------- |
+| ESP8266 image (v1 or v3): same magic, 8-byte header | Refused: "REA reads an ESP8266 image only when the caller names…" |
+| Flash-encrypted image (ciphertext)                  | Not recognized: the bytes carry no magic. Unknown, not malformed  |
+| ESP8266 v2 image (magic `0xEA`)                     | Not recognized                                                    |
 
 An ESP8266 image has its first segment header at offset 8, and that segment
 loads into ESP8266 DRAM, IRAM (Arduino's eboot links at `0x4010F000`) or the
 IROM flash window, where v3 and Arduino app images begin. In an ESP32-family
 header the same bytes hold `wp_pin` and the drive settings, which esptool and
-ESP-IDF write as `0xEE` and zeros. Inside another container, an ESP8266 image
+ESP-IDF write as `0xEE` and zeros. The refusal names the explicit format that
+reads the file as an ESP8266 image. Inside another container, an ESP8266 image
 is classified as a plain file.
 
 Recognition cannot exclude every file that starts with an x86 near jump
@@ -103,6 +111,17 @@ and unclassified segments.
 every byte through the checksum. Both are facts, not admission rules: a
 mismatch is reported with a limitation and the segments stay readable.
 
+Check `appended_sha256.status` before relying on `computed`. For example,
+an ESP32-family image with one four-byte segment has its checksum at offset 47.
+If the header declares an appended digest and the capture ends after
+48 bytes, REA can compute the digest over those bytes. The checksum can be
+`valid` while the digest is `unavailable`, with `stored: null`, `image_end: null`
+and `unknown` coverage. A capture with just six more digest bytes gives the
+same result. All 32 stored bytes are needed for comparison.
+
+If the header instead declares no digest, the image can be complete at
+48 bytes. The digest status is `not-appended` and `image_end` is 48.
+
 **Descriptors.** Both descriptors begin segment 0: ESP-IDF's bootloader reads
 the app descriptor there, and esptool places the bootloader descriptor there.
 Strings stop at the first NUL and are omitted, with a limitation, when they
@@ -118,13 +137,37 @@ names, kept as stored and not interpreted; releases that reserve it leave it
 is kept, a field it cuts off is `null`, and `observed_length` gives the
 descriptor bytes the file holds. The segment's truncation is reported as usual.
 
+## Checking a build ELF
+
+If you have the ELF from the build, inspect that file separately. On MCP,
+call `inspect_artifact` with the ELF's absolute `path`. This keeps the app
+open. On the CLI, run `rea inspect-artifact ./build/app.elf --json`.
+
+Compare the ELF result's `subject.identity.sha256` with the app descriptor's
+`app_elf_sha256`. This field covers the entire ELF. The appended SHA-256
+covers the image through its checksum. A missing, partial or all-zero
+digest leaves the build unknown. If the digests differ, ask for the
+original build ELF before using its symbols.
+
+A match confirms only the declaration. A repacked image can keep it even
+when segment bytes change. Check each segment's load address and bytes
+against the ELF before applying names.
+
 ## Segments
 
-Each header-declared segment is one entry named `segment-<index>.bin`, for
+Each complete segment header yields an entry named `segment-<index>.bin`, for
 example `segment-00.bin`, so two builds pair segments by position. Its
 `source_location` is the segment data in the image file. `format_metadata`
 (`esp-image-segment`) records `index`, `load_addr`, `data_len`,
 `header_offset` and `classification`.
+
+For ESP32-family and ESP8266 images the inventory reports one pair
+of segments whose declared address ranges overlap. It chooses the lowest
+first segment index, then the lowest matching second index.
+It skips empty ranges and segments classified as `not-loaded`, including
+ESP32 padding at address zero. A shared address can refer to two file
+positions even when their bytes are equal. Check all segments for the
+range you need. Both files remain available for extraction.
 
 `classification` follows ESP-IDF's bootloader (`should_map` and
 `should_load` in `esp_image_format.c`) on a cold boot:
@@ -153,8 +196,19 @@ supports and esptool builds for) to 64 KiB, segments from `0x42200000` to
 `0x43000000` are `unknown`. Ranges follow ESP-IDF's `should_map`, not esptool's
 wider placement ranges.
 
-A segment cut short by the end of the file is the bytes the file holds, with
-an entry limitation that gives the declared length.
+For a short capture, compare the root's `header.segment_count` with the
+number of segment entries. Then compare each entry's
+`format_metadata.data_len` with `source_location.length`. The first gives
+the length in the segment header. The second counts captured bytes and
+can agree with `declared_size` even when the segment is incomplete.
+
+For example, an ESP32 header can declare two segments in a 36-byte
+capture. The first segment header at offset 24 declares 16 bytes, but
+only four bytes remain at offset 32. Inspection lists just
+`segment-00.bin` with `declared_size: 4` and `data_len: 16`. Extraction
+succeeds and writes four bytes. A capture ending at offset 28 lacks even
+the first complete segment header, so it lists no segments. Both
+inventories report unknown coverage.
 
 Artifact comparison uses each segment's `load_addr` and `data_len` as its
 declaration, so a segment that moves with unchanged bytes is `changed` in
@@ -201,13 +255,23 @@ erased flash. Every other byte is in `undescribed_trailing`.
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Segment data or a segment header beyond the end of the file            | Truncation limitation; checksum and SHA-256 `unavailable`; coverage `unknown`                              |
 | File ends before the checksum or the appended digest                   | That status is `unavailable`, with a limitation; coverage `unknown`, since a signature sector could follow |
+| Nonzero padding before the checksum                                    | First nonzero file offset in a limitation, coverage `unknown`. Padding is outside the segment checksum.    |
 | Checksum or SHA-256 mismatch                                           | `invalid`, with a limitation; coverage is unchanged                                                        |
-| Erased flash after the image that runs past the three slots            | Described; no limitation                                                                                   |
+| Erased flash through at least the end of the third slot                | Described; no limitation                                                                                   |
 | Erased flash that ends before the three slots are complete             | Limitation; coverage `unknown`, since a signed image cut there would have lost its sector                  |
 | A signature sector the file cuts short                                 | Limitation; coverage `unknown`                                                                             |
 | Any other bytes after the image                                        | Ranges in `undescribed_trailing`, a limitation, and coverage `unknown`                                     |
 | Segment length that is not a multiple of 4                             | Limitation: ESP-IDF rejects such an image                                                                  |
 | Segment of 16 MiB or more, except on chips with 32-bit cache addresses | Limitation: ESP-IDF rejects such an image                                                                  |
+
+An empty `undescribed_trailing` list can accompany `unknown` coverage.
+For example, take an 80-byte ESP32-family image with `image_end: 80`.
+The image alone has `complete` coverage. Adding erased bytes through a
+file length of 4096 or 7743 bytes leaves the list empty but changes
+coverage to `unknown`. The three 1216-byte slots start at offset 4096.
+A capture of exactly 7744 bytes (4096 + 3 × 1216) filled with `0xFF`
+after the image covers all three and restores `complete` coverage.
+The remaining sector padding is unnecessary for this check.
 
 ESP32-S3, ESP32-P4, ESP32-C5, ESP32-C61, ESP32-H4 and ESP32-S31 map flash
 through 32-bit cache addresses (`SOC_SPI_MEM_SUPPORT_CACHE_32BIT_ADDR_MAP`), so
@@ -240,9 +304,73 @@ and a partition table sits where that origin puts `0x8000` (file offset
 `table_file_offset`, a limitation says to reopen the file with
 `format: "esp-flash-image"` and that `flash_offset`, and `inspect_artifact`
 lists the same `open_binary` call as a next probe. `flash_dump` is null for
-every other image. Evidence that REA recorded before it reported the field
-omits it; REA still reads and compares such Evidence, and the omission says
-nothing about where the file was read from.
+every other image. An Evidence bundle or record from an earlier Evidence
+format revision is refused; recreate the observation.
+
+## ESP8266 images
+
+An ESP8266 image shares the `0xE9` magic, and its 8-byte header does not name
+the chip. esptool reads such a file as an ESP8266 image for `--chip esp8266`.
+Without `--chip`, esptool v5.6.0 `image-info` falls back to ESP8266 when byte
+23 is not 0 or 1 or byte 12 is not a known chip ID (`_parse_image_info_header`
+in `cmds.py`), a guess REA does not make.
+Name the chip with the explicit format `esp8266-image`:
+
+```sh
+rea inspect-artifact ./0x00000.bin --target-format esp8266-image --json
+rea extract-artifact ./0x00000.bin --target-format esp8266-image --json
+```
+
+For MCP, pass `format: "esp8266-image"` to `open_binary`, then call
+`inspect_artifact` or `extract_artifact`. Evidence records the format as its
+subject's `format`.
+
+REA then reads the file as esptool v5.6.0's `ESP8266ROMFirmwareImage` does,
+the layout esptool calls version 1: the 8-byte header, the header-declared
+segments and the checksum. Root `format_metadata` has
+`kind: "esp8266-image"`:
+
+| Field                  | Label    | Meaning                                                                                         |
+| ---------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `header`               | observed | `segment_count`, `spi_mode`, `spi_speed`, `spi_size` and `entry_addr`, named as for ESP32 below |
+| `checksum`             | derived  | As for ESP32-family images: the XOR of the segment data seeded with `0xEF`                      |
+| `image_end`            | derived  | End of the checksum block; `null` when the file ends before it                                  |
+| `undescribed_trailing` | derived  | Byte ranges after the image that are not erased flash                                           |
+
+The header bytes have the same offsets as in an ESP32-family image, but
+ESP8266 codes `spi_size` differently (esptool `ESP8266ROM.FLASH_SIZES`):
+`0` is 512 KB, `1` 256 KB, `2` 1 MB, `3` 2 MB, `4` 4 MB, `5` 2 MB-c1,
+`6` 4 MB-c1, `8` 8 MB and `9` 16 MB. `spi_mode` and `spi_speed` use the
+ESP32-family codes. The version 1 layout has no extended header, appended
+SHA-256, descriptor or signature sector, so the metadata has no fields for
+them. REA does not identify or verify an ESP8266 digest, such as the one
+esptool appends to a version 3 image.
+
+Segments are entries named as for ESP32-family images, with
+`esp-image-segment` metadata, and compare the same way. Their
+`classification` is always `unknown`: ESP-IDF's `should_map` and
+`should_load` describe ESP32-family bootloaders, and REA models neither the
+ESP8266 ROM bootloader nor a second-stage loader. esptool describes version 1
+segments as loaded directly by the ROM bootloader, and it writes IROM code to
+a separate file, which is raw bytes, not an image.
+
+| Situation                                                                                      | Outcome                                                  |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Truncation, nonzero checksum padding, checksum mismatch, erased or other bytes after the image | As for ESP32-family images; there is no signature sector |
+| A segment esptool warns about: above `0x40200000`, below `0x3FFE0000` or over 64 KiB           | Limitation that quotes esptool's rule                    |
+| Segment length that is not a multiple of 4                                                     | Limitation: esptool does not write such a segment        |
+| Complete header with magic `0xEA` (esptool's version 2)                                        | Refused: unsupported                                     |
+| Fewer than 8 bytes starting with `0xE9`                                                        | Refused: truncated header                                |
+| Empty input, another magic or more than 16 segments in a complete header                       | Refused: malformed                                       |
+
+REA keeps the caller's choice. An ESP32-family image opened as `esp8266-image`
+is read in this layout, as esptool `--chip esp8266` reads it, and its extended
+header becomes the first segment header; the segment warnings then show the
+mismatch. An image from esptool `elf2image --version 3` for ESP8266 has the
+same 8-byte header with its flash segments first, and esptool v5.6.0 appends
+a SHA-256 to it. REA reports those bytes as undescribed trailing bytes, from
+the first byte that is not `0xFF`, because version 1 has no digest. A whole flash dump opened this way is
+read as the image at offset 0, followed by undescribed bytes.
 
 ## Limits
 
@@ -265,8 +393,12 @@ Synthetic fixtures with computed checksums, digests and CRCs cover
 recognition, ESP8266 layouts, the ESP32, ESP32-C3, ESP32-C6 and ESP32-P4
 memory maps, truncation at each structure, integrity mismatches, erased and
 undescribed trailing bytes, signature slots including damaged and unknown
-layouts, and the refusals. CLI and stdio MCP tests exercise the same artifact
-provider and advertised schemas.
+layouts, and the refusals. For ESP8266 images read with the named chip, they
+cover each structure's truncation, a checksum mismatch, trailing bytes,
+esptool's segment warnings, an ESP32-family image opened as ESP8266 and each
+header refusal. CLI and stdio MCP tests exercise the same artifact provider
+and advertised schemas, including the refusal without the chip and the read
+with it.
 
 The optional real lane builds ELF files from source, converts them with
 esptool and compares REA's facts with `esptool image-info`:
@@ -301,7 +433,13 @@ images. It then checks:
   flash segments are undescribed;
 - a flipped checksum, a flipped digest byte, a truncated segment (where
   `image-info` stops with "End of file reading segment"), and both ESP8266
-  refusals.
+  refusals;
+- the ESP8266 v1 and v3 images read as `esp8266-image` against
+  `image-info --chip esp8266`: entry point, flash mode, size and frequency
+  through ESP8266's codes, each segment's length, address and header offset,
+  and the checksum; that the v3 image's 32 trailing bytes are the SHA-256 of
+  the bytes before them; a flipped v1 checksum; and v1 extraction against
+  esptool's segment offsets.
 
 `REA_XTENSA_ESP32_GCC` adds an ESP32 (Xtensa) app built with Espressif's
 `xtensa-esp32-elf-gcc`. Without it the report marks that image as skipped.
@@ -314,11 +452,11 @@ keeps it when that cleanup cannot be confirmed.
 The lane ran on macOS arm64 with Node 24.22.1, Homebrew Clang and LLD 21.1.8,
 and `xtensa-esp32-elf-gcc` 14.2.0 (crosstool-NG esp-14.2.0_20251107), once
 with esptool and espsecure v5.6.0 and once with 4.12.0. All checks passed for
-all 13 images in both runs. With v5.6.0 the complete run, including the builds
-and every esptool call, took 21.7 s elapsed, 16.9 s user CPU and 6.1 s system
-CPU under `/usr/bin/time -l` with warm caches. The largest single process
-peaked at a 253 MiB resident set; the combined peak of all processes was not
-measured.
+all 13 images in both runs, including the ESP8266 reads. With v5.6.0 the
+complete run, including every esptool call, took 31.4 s elapsed, 23.7 s user
+CPU and 8.7 s system CPU under `/usr/bin/time -l` with the REA build cached.
+The largest single process peaked at a 261 MiB resident set; the combined peak
+of all processes was not measured.
 
 The lane does not establish:
 

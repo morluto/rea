@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseBinaryTarget } from "../../../dist/application/BinaryTargetResolver.js";
-import { ArtifactResourceScope } from "../../../dist/artifacts/ArtifactResourceScope.js";
+import { withVerifierArtifactScope } from "../../lib/verifier-artifact-scope.mjs";
 import { inspectAppleDispatchMetadata } from "../../../dist/native/AppleDispatchMetadata.js";
 import {
   artifactCliEvidence,
@@ -15,9 +14,13 @@ import {
   withArtifactMcp,
 } from "../../lib/artifact-e2e.mjs";
 import { nativeDispatchMetadataResultSchema } from "../../../dist/domain/native/objcSwiftMetadata.js";
-import { analysisErrorProjectionSchema } from "../../../dist/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../dist/domain/analysisErrorProjectionSchema.js";
 import { cliOperationFailurePayload } from "../../../dist/cliLogging.js";
 import { requireMcpToolError } from "../../lib/mcp-verifier-results.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../lib/verifier-fixture.mjs";
 
 if (process.platform !== "darwin")
   throw new Error(
@@ -29,7 +32,6 @@ const source = (name) =>
     new URL(`../../../tests/conformance/native/${name}`, import.meta.url),
   );
 
-/** Both link modes: legacy LC_DYLD_INFO binds and the default chained fixups. */
 const LINK_MODES = [
   {
     mode: "dyld-info",
@@ -38,7 +40,6 @@ const LINK_MODES = [
     swift: true,
   },
   { mode: "chained", flags: [], fixups: "chained fixups:", swift: true },
-  // arm64e uses authenticated chained pointers (DYLD_CHAINED_PTR_ARM64E_*).
   ...(process.arch === "arm64"
     ? [
         {
@@ -57,8 +58,7 @@ const fixupCoverage = (metadata) =>
 const inspect = async (path) => {
   const target = await parseBinaryTarget(path);
   if (!target.ok) throw target.error;
-  const resources = new ArtifactResourceScope();
-  try {
+  return withVerifierArtifactScope(async (resources) => {
     return {
       target: target.value,
       metadata: (
@@ -67,10 +67,7 @@ const inspect = async (path) => {
         )
       ).result,
     };
-  } finally {
-    // Retry any descriptor whose close failed, surfacing unresolved cleanup.
-    await resources.close();
-  }
+  });
 };
 
 const checkObjc = (metadata, mode) => {
@@ -138,7 +135,6 @@ const checkObjc = (metadata, mode) => {
           (method) => method.selector === "optionalFixtureValue",
         ),
     ) ||
-    // The superclass lives in libobjc, so it comes from a bind fixup.
     fixture?.super_class !== "NSObject" ||
     fixture.decode.status !== "decoded" ||
     !fixture.properties.some(
@@ -230,7 +226,6 @@ const checkSwift = (metadata, mode) => {
     );
 };
 
-/** Declarations from dispatch.swift that survive stripping unchanged. */
 const EXPECTED_SWIFT_DECLS = [
   ["struct", "ReaWitnessFixture", false],
   ["class", "ReaVtableFixture", false],
@@ -245,7 +240,6 @@ const EXPECTED_SWIFT_DECLS = [
   ["struct", "ReaNestedB.Implementation", false],
 ];
 
-/** Stable declaration facts compared across the symbols and stripped builds. */
 const swiftDeclarations = (metadata) =>
   metadata.swift_decls.map((item) => ({
     kind: item.kind,
@@ -280,7 +274,6 @@ const checkSwiftDeclarations = (metadata, mode) => {
   return declarations;
 };
 
-/** Descriptor and accessor addresses must be the compiler's Mn/Ma symbols. */
 const checkSwiftSymbolAddresses = async (path, declarations) => {
   const { stdout } = await exec("/usr/bin/nm", ["--defined-only", path]);
   const symbols = (suffix) =>
@@ -300,9 +293,10 @@ const checkSwiftSymbolAddresses = async (path, declarations) => {
   }
 };
 
-const root = await mkdtemp(join(tmpdir(), "rea-dispatch-"));
+const fixture = await VerifierFixture.open({ prefix: "rea-dispatch-" });
+const root = fixture.path;
 let report;
-try {
+await withVerifierFixture(fixture, async () => {
   const results = [];
   const commands = 4097;
   const commandTable = Buffer.alloc(32 + commands * 16);
@@ -394,12 +388,15 @@ try {
     } catch (cause) {
       assert.equal(cause.code, 1);
       cliFailure = analysisErrorProjectionSchema.parse(
-        cliOperationFailurePayload(JSON.parse(cause.stdout)),
+        cliOperationFailurePayload(JSON.parse(cause.snapshot.stdout.text)),
       );
     }
     assert.equal(cliFailure.code, "unsupported_target");
     assert.equal(cliFailure.category, "unsupported_target");
-    assert.deepEqual(cliFailure.details, {
+    const { failure_kind: kind, format, ...located } = cliFailure.details;
+    assert.equal(kind, "malformed");
+    assert.equal(typeof format, "string");
+    assert.deepEqual(located, {
       operation: "inspect_native_dispatch_metadata",
       path: target.value.path,
       reason,
@@ -518,7 +515,5 @@ try {
     }
   }
   report = { ok: true, target_executed: false, fixtures: results };
-} finally {
-  await rm(root, { recursive: true, force: true });
-}
+});
 process.stdout.write(`${JSON.stringify(report)}\n`);

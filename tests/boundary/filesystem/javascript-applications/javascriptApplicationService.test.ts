@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { writeJavaScriptSourceSelectionFixture } from "../../../fixtures/javascriptSourceSelection.js";
 
-import { ArtifactReaderFailure } from "../../../../src/artifacts/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.js";
 import { scanCanonicalArtifactInventory } from "../../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -17,7 +17,7 @@ import {
   readJavaScriptArtifactFiles,
 } from "../../../support/javascriptApplicationScope.js";
 import { createJavaScriptArtifactReader } from "../../../../src/artifacts/javascript/JavaScriptArtifactReader.js";
-import { createJavaScriptSourceAnalysis } from "../../../../src/artifacts/javascript/JavaScriptSourceAnalysis.js";
+import { createJavaScriptSourceAnalysis } from "../../../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import { analyzeAndAdoptJavaScriptArtifactFiles } from "../../../../src/application/javascript/JavaScriptArtifactAnalysis.js";
 import { createJavaScriptSemanticGraphProjection } from "../../../../src/application/javascript/JavaScriptSemanticGraphBuilder.js";
 import { immutableArtifactGraph } from "../../../fixtures/javascriptArtifactGraph.js";
@@ -293,6 +293,90 @@ describe("Selected JavaScript source failure diagnostics", () => {
     ]);
   });
 
+  const ELECTRON_MAIN = `const { BrowserWindow, ipcMain } = require("electron");
+new BrowserWindow({ webPreferences: { contextIsolation: true } });
+ipcMain.handle("read", async () => []);
+`;
+  const COMMONJS_LIBRARY = JSON.stringify({ name: "library" });
+  const MODULE_LIBRARY = JSON.stringify({ type: "module" });
+
+  it.each([
+    {
+      name: "beside the source",
+      files: { "package.json": COMMONJS_LIBRARY },
+      read: "package.json",
+      authority: undefined,
+    },
+    {
+      name: "in a parent directory",
+      files: { "../package.json": COMMONJS_LIBRARY },
+      read: "../package.json",
+      authority: undefined,
+    },
+    {
+      name: "nearest to the source",
+      files: {
+        "package.json": COMMONJS_LIBRARY,
+        "../package.json": MODULE_LIBRARY,
+      },
+      read: "package.json",
+      authority: undefined,
+    },
+    {
+      name: "that cannot be parsed",
+      files: { "package.json": "{", "../package.json": COMMONJS_LIBRARY },
+      read: "package.json",
+      authority: "candidate",
+    },
+    {
+      name: "that is missing",
+      files: {},
+      read: undefined,
+      authority: "candidate",
+    },
+  ])(
+    "reads the module type of a selected source from a package.json $name",
+    async ({ files, read, authority }) => {
+      const root = await createTestTempDirectory("rea-js-selected-type-");
+      await mkdir(join(root, "app"));
+      await writeFile(join(root, "app", "main.js"), ELECTRON_MAIN);
+      for (const [path, text] of Object.entries(files))
+        await writeFile(join(root, "app", path), text);
+      const result = await analyzeJavaScriptApplication({
+        input_path: root,
+        source_paths: ["app/main.js"],
+      });
+      if (!result.ok) throw result.error;
+      const analysis = javascriptApplicationAnalysisResultSchema.parse(
+        result.value.normalized_result,
+      );
+      const windows = analysis.graph.nodes
+        .filter(({ kind }) => kind === "browser-window")
+        .flatMap(({ observations }) => observations);
+      expect(windows).toHaveLength(1);
+      expect(windows[0]?.properties.loader_authority).toBe(authority);
+      expect(
+        analysis.limitations.filter((limitation) =>
+          limitation.includes("read only to tell"),
+        ),
+      ).toEqual(
+        read === undefined
+          ? []
+          : [
+              expect.stringMatching(
+                new RegExp(`^${join("app", read)} is`, "u"),
+              ),
+            ],
+      );
+      expect(analysis.source_selection?.unselected_files).toBe(
+        Object.keys(files).length,
+      );
+      expect(analysis.graph.nodes.some(({ kind }) => kind === "package")).toBe(
+        false,
+      );
+    },
+  );
+
   it("verifies unselected bytes against the inventoried identity without decoding them", async () => {
     const root = await createTestTempDirectory("rea-js-unselected-integrity-");
     await writeJavaScriptSourceSelectionFixture(root);
@@ -315,8 +399,9 @@ describe("Selected JavaScript source failure diagnostics", () => {
         "Unselected content changes must still fail integrity verification",
       );
     expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "artifact_operation_failed",
-      details: { reason: "integrity" },
+      code: "artifact_changed",
+      retry_class: "same_call",
+      details: { reason: "integrity", failure_kind: "changed" },
     });
   });
 
@@ -372,6 +457,21 @@ describe("Selected JavaScript source failure diagnostics", () => {
   });
 });
 
+const analyzeWithTerminalProgressFailure = (
+  inputPath: string,
+  cause: unknown,
+) =>
+  analyzeJavaScriptApplication(
+    { input_path: inputPath, format: "directory" },
+    {
+      progress: {
+        report: async (event) => {
+          if (event.terminal) throw cause;
+        },
+      },
+    },
+  );
+
 describe("JavaScript application failure diagnostics", () => {
   it("identifies the rejected result field in caller-visible diagnostics", async () => {
     const inputPath = await createTestTempDirectory("rea-js-schema-failure-");
@@ -383,16 +483,7 @@ describe("JavaScript application failure diagnostics", () => {
         message: "Semantic node references an absent application node",
       },
     ]);
-    const result = await analyzeJavaScriptApplication(
-      { input_path: inputPath, format: "directory" },
-      {
-        progress: {
-          report: async (event) => {
-            if (event.terminal) throw cause;
-          },
-        },
-      },
-    );
+    const result = await analyzeWithTerminalProgressFailure(inputPath, cause);
 
     if (result.ok) throw new Error("Expected analysis failure");
     expect(result.error.cause).toBe(cause);
@@ -400,8 +491,9 @@ describe("JavaScript application failure diagnostics", () => {
       code: "unreadable_output",
       details: {
         operation: "analyze_javascript_application",
-        reason:
-          "Result schema rejected 1 issue at /semantic_graph/nodes/42/application_node_ids/0 (custom)",
+        reason: expect.stringMatching(
+          /schema.*1 issue.*\/semantic_graph\/nodes\/42\/application_node_ids\/0.*custom/i,
+        ),
       },
     });
   });
@@ -410,18 +502,8 @@ describe("JavaScript application failure diagnostics", () => {
     const inputPath = await createTestTempDirectory("rea-js-failure-");
     await writeFile(join(inputPath, "main.js"), "export const value = 1;\n");
     const cause = new RangeError("Invalid string length");
-    // Retain the original failure locally, but never serialize its object graph.
     cause.cause = cause;
-    const result = await analyzeJavaScriptApplication(
-      { input_path: inputPath, format: "directory" },
-      {
-        progress: {
-          report: async (event) => {
-            if (event.terminal) throw cause;
-          },
-        },
-      },
-    );
+    const result = await analyzeWithTerminalProgressFailure(inputPath, cause);
     if (result.ok) throw new Error("Expected analysis failure");
     expect(result.error.cause).toBe(cause);
     expect(projectAnalysisError(result.error)).toMatchObject({
@@ -461,16 +543,7 @@ describe("JavaScript application failure diagnostics", () => {
     async (cause) => {
       const inputPath = await createTestTempDirectory("rea-js-non-error-");
       await writeFile(join(inputPath, "main.js"), "export const value = 1;\n");
-      const result = await analyzeJavaScriptApplication(
-        { input_path: inputPath, format: "directory" },
-        {
-          progress: {
-            report: async (event) => {
-              if (event.terminal) throw cause;
-            },
-          },
-        },
-      );
+      const result = await analyzeWithTerminalProgressFailure(inputPath, cause);
       if (result.ok) throw new Error("Expected analysis failure");
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "execution_failure",
@@ -493,16 +566,7 @@ describe("JavaScript application failure diagnostics", () => {
       const inputPath = await createTestTempDirectory("rea-js-oversized-");
       await writeFile(join(inputPath, "main.js"), "export const value = 1;\n");
       const message = cause instanceof Error ? cause.message : cause;
-      const result = await analyzeJavaScriptApplication(
-        { input_path: inputPath, format: "directory" },
-        {
-          progress: {
-            report: async (event) => {
-              if (event.terminal) throw cause;
-            },
-          },
-        },
-      );
+      const result = await analyzeWithTerminalProgressFailure(inputPath, cause);
       if (result.ok) throw new Error("Expected analysis failure");
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "execution_failure",
@@ -553,5 +617,57 @@ describe("JavaScript application cleanup diagnostics", () => {
       cleanup,
       partialObservation,
     });
+  });
+});
+
+describe("JavaScript application symbolic coverage", () => {
+  it("analyzes sources spreading recursive call results while preserving coverage limits and independent endpoints", async () => {
+    const root = await createTestTempDirectory("rea-js-recursive-spread-");
+    await writeFile(
+      join(root, "self.js"),
+      'function f(o) { const stay = f(o); return { ...stay, c: stay.sc.startsWith("k") }; }\nfetch("/kept-self");\n',
+    );
+    await writeFile(
+      join(root, "mutual.js"),
+      'function a(o) { const stay = b(o); return { ...stay, c: stay.sc.startsWith("k") }; }\nfunction b(o) { const stay = a(o); return { ...stay, c: stay.sc.startsWith("k") }; }\nfetch("/kept-mutual");\n',
+    );
+    const result = await analyzeJavaScriptApplication({
+      input_path: root,
+      format: "directory",
+      source_paths: ["self.js", "mutual.js"],
+    });
+    if (!result.ok) throw result.error;
+    const normalized = javascriptApplicationAnalysisResultSchema.parse(
+      result.value.normalized_result,
+    );
+    expect(normalized.statistics).toMatchObject({
+      parsed_javascript_files: 2,
+      parse_failures: 0,
+    });
+    const endpoints = normalized.graph.nodes
+      .filter(({ kind }) => kind === "endpoint")
+      .flatMap(({ observations }) =>
+        observations.map(({ properties }) => properties.value),
+      )
+      .sort();
+    expect(endpoints).toEqual(["/kept-mutual", "/kept-self"]);
+
+    const assetObservations = normalized.graph.nodes
+      .filter(({ kind }) => kind === "javascript-asset")
+      .flatMap(({ observations }) => observations);
+    for (const path of ["self.js", "mutual.js"]) {
+      const observation = assetObservations.find(
+        ({ properties }) => properties.path === path,
+      );
+      expect(observation?.properties).toMatchObject({
+        parse_status: "partial",
+        analysis_coverage: {
+          examination: {
+            status: "limited",
+            electron_call_paths_limited: true,
+          },
+        },
+      });
+    }
   });
 });

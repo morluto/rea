@@ -1,7 +1,5 @@
-/** Hand-authored AMD64 minidump bytes, independent of the production decoder. */
 export interface WindowsMinidumpFixture {
   readonly bytes: Buffer;
-  /** RVA of each stream body keyed by stream type. */
   readonly streams: ReadonlyMap<number, { offset: number; bytes: number }>;
   readonly directoryRva: number;
   readonly stackRva: number;
@@ -22,7 +20,7 @@ export const windowsMinidumpFixture = (
     end = offset + body.length;
     return offset;
   };
-  place(Buffer.alloc(32)); // header, written last
+  place(Buffer.alloc(32));
   const streamTypes = [7, 3, 4, 5, 6, 9, 15, 0];
   const directoryRva = place(Buffer.alloc(streamTypes.length * 12));
 
@@ -30,9 +28,9 @@ export const windowsMinidumpFixture = (
   context.writeUInt32LE(0x10001f, 0x30);
   context.writeUInt16LE(0x33, 0x38);
   context.writeUInt32LE(0x246, 0x44);
-  context.writeBigUInt64LE(0xffffffffffffffffn, 0x78); // rax
-  context.writeBigUInt64LE(0x7ffe0000n, 0x98); // rsp
-  context.writeBigUInt64LE(0x7ff612341234n, 0xf8); // rip
+  context.writeBigUInt64LE(0xffffffffffffffffn, 0x78);
+  context.writeBigUInt64LE(0x7ffe0000n, 0x98);
+  context.writeBigUInt64LE(0x7ff612341234n, 0xf8);
   const contextRva = place(context);
   const stack = Buffer.from("recorded-stack-bytes");
   const stackRva = place(stack);
@@ -63,7 +61,6 @@ export const windowsMinidumpFixture = (
   threads.writeUInt32LE(context.length, 4 + 40);
   threads.writeUInt32LE(contextRva, 4 + 44);
 
-  // 8-byte padded module list, as some writers produce.
   const modules = Buffer.alloc(8 + 108);
   modules.writeUInt32LE(1, 0);
   modules.writeBigUInt64LE(0x7ff612340000n, 8);
@@ -119,7 +116,6 @@ export const windowsMinidumpFixture = (
   memory64.writeBigUInt64LE(BigInt(page.length), 24);
 
   const bytes = Buffer.concat(parts);
-  // Bodies were copied by reference into parts; rewrite the patched Memory64 body.
   memory64.copy(bytes, streams.get(9)!.offset);
   bytes.writeUInt32LE(0x504d444d, 0);
   bytes.writeUInt32LE(0xa793, 4);

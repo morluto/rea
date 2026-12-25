@@ -3,9 +3,51 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const sharedMcp = lazyLocalToolsMcp();
+
+cliTest(
+  "rejects a regular-file Electron application root through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-electron-file-root-");
+    const app = join(root, "main.js");
+    await writeFile(app, "module.exports = {};");
+    const input = {
+      executable_path: process.execPath,
+      application_path: app,
+      application_root: app,
+    };
+    const request = join(root, "request.json");
+    await writeFile(request, JSON.stringify(input));
+    const result = await cli.run({
+      arguments: ["capture-electron-scenario", request, "--format", "json"],
+      environment: { REA_LOG_LEVEL: "silent" },
+    });
+    const error = {
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["application_root"],
+            reason: "invalid_value",
+            message: expect.stringContaining("not a directory"),
+          },
+        ],
+      },
+    };
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject(error);
+    const { call } = await sharedMcp();
+    const reply = await call("capture_electron_scenario", input);
+    expect(reply.isError).toBe(true);
+    const content = reply.content.find((item) => item.type === "text");
+    if (content?.type !== "text") throw new Error("Missing error response");
+    expect(JSON.parse(content.text)).toMatchObject({ error });
+  },
+);
 
 cliTest(
   "reports every unresolved Electron path through CLI and MCP without launching",
@@ -36,7 +78,7 @@ cliTest(
     });
     expect(response.stdout).toContain("ENOENT");
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const [field, path] of Object.entries(missing)) {
       const result = await call("capture_electron_scenario", {
         executable_path: process.execPath,
@@ -118,7 +160,7 @@ cliTest.skipIf(isWindows)(
       },
     });
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const result = await call("capture_electron_scenario", request);
     expect(result.isError).toBe(true);
     expect(errorBody(result)).toMatchObject({
@@ -136,6 +178,7 @@ cliTest.skipIf(isWindows)(
 
 cliTest.skipIf(isWindows)(
   "returns a typed failure when an executable exits before Electron starts and keeps the MCP server and its Evidence",
+  { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-early-exit-");
     const application = await createElectronApplication(root);
@@ -161,7 +204,7 @@ cliTest.skipIf(isWindows)(
     });
     expect(response.stdout).toContain("Process failed to launch");
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const analysis = await call("analyze_javascript_application", {
       input_path: application,
     });
@@ -189,7 +232,6 @@ cliTest.skipIf(isWindows)(
     expect(session.isError, JSON.stringify(session)).not.toBe(true);
     expect(await retained()).toEqual(before);
   },
-  180_000,
 );
 
 cliTest(
@@ -215,11 +257,11 @@ cliTest(
       code: "invalid_request",
       details: {
         issues: [
-          {
+          expect.objectContaining({
             path: ["executable_path"],
             reason: "invalid_format",
-            message: expect.stringContaining("absolute local filesystem path"),
-          },
+            expected: "regex",
+          }),
         ],
       },
     });

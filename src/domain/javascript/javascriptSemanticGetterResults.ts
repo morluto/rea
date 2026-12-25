@@ -2,13 +2,12 @@ import * as t from "@babel/types";
 import {
   semanticObjectPropertyReferences,
   semanticArrayPropertyReferences,
-  type JavaScriptSemanticObjectReference as Reference,
 } from "./javascriptSemanticObjectReferences.js";
+import type { JavaScriptSemanticObjectReference as Reference } from "./javascriptSemanticObjectReference.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 import { SemanticGetterQuery } from "./javascriptSemanticGetterQueries.js";
 import { GetterResultWalker } from "./javascriptSemanticGetterResultWalker.js";
 
-/** Project an effect operand through the same local aliases and `this` owner as getter results. */
 export const semanticGetterReceiverReferences = (
   getter: t.ObjectMethod | t.ClassMethod,
   operand: t.Node,
@@ -34,8 +33,6 @@ export const semanticGetterReceiverReferences = (
           objectReferences: (_receiver, path) => [{ node: getter, path }],
           classReferences: (_lookup, path) => [{ node: getter, path }],
           privateReceiver: () => {
-            // Keep private-field initializer identity from the existing
-            // getter owner; private slots are not public property paths.
             privateReceiver = true;
             return true;
           },
@@ -43,7 +40,7 @@ export const semanticGetterReceiverReferences = (
           containerReferences: (node, path) =>
             t.isObjectExpression(node)
               ? semanticObjectPropertyReferences(node, path, state)
-              : semanticArrayPropertyReferences(node, path),
+              : semanticArrayPropertyReferences(node, path, state),
         },
         [{ node: operand }],
       ).run(),

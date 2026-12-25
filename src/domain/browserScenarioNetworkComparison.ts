@@ -5,7 +5,6 @@ import { digestCanonicalValue } from "./canonicalDigest.js";
 import { normalizeScenarioValue } from "./browserScenarioNormalization.js";
 import { indexBrowserScenarioTransactions } from "./browserScenarioTransactions.js";
 
-/** A comparison node lost the fingerprint its producer should have stored. */
 export class ScenarioNetworkFingerprintError extends Error {
   readonly _tag = "ScenarioNetworkFingerprintError";
   readonly code = "missing_fingerprint" as const;
@@ -16,7 +15,6 @@ export class ScenarioNetworkFingerprintError extends Error {
   }
 }
 
-/** Numeric links are temporary local indices, never durable transaction identity. */
 export const scenarioNetworkTransactionSchema = z.strictObject({
   events: z.array(z.unknown()),
   predecessor: z.int().min(-2),
@@ -26,7 +24,6 @@ export type ScenarioNetworkTransaction = z.infer<
   typeof scenarioNetworkTransactionSchema
 >;
 
-/** Project each transaction once, retaining ancestry as references rather than nested copies. */
 export const scenarioNetworkTransactions = (
   capture: RetainedBrowserScenarioCapture,
 ): ScenarioNetworkTransaction[] => {
@@ -147,7 +144,15 @@ export const scenarioNetworkTransactions = (
   }));
 };
 
-/** Missing or cyclic ancestry cannot support an unchanged claim. */
+export const SCENARIO_NETWORK_COVERAGE_GUIDANCE = {
+  duplicateRequest:
+    "Multiple requests share a transaction ID; network transaction identity remains unknown.",
+  cycle:
+    "Redirect ancestry contains a cycle; network transaction identity remains unknown.",
+  missingPredecessor:
+    "Redirect predecessor evidence is missing; network transaction identity remains unknown.",
+} as const;
+
 export const scenarioNetworkCoverageReason = (
   capture: RetainedBrowserScenarioCapture,
   nodes = scenarioNetworkTransactions(capture),
@@ -156,28 +161,26 @@ export const scenarioNetworkCoverageReason = (
     capture.events.items,
   );
   if ([...requestCounts.values()].some((count) => count > 1))
-    return "Multiple requests share a transaction ID; network transaction identity remains unknown.";
+    return SCENARIO_NETWORK_COVERAGE_GUIDANCE.duplicateRequest;
   const finished = new Set<number>();
   for (let start = 0; start < nodes.length; start += 1) {
     const path = new Set<number>();
     let index = start;
     while (index >= 0 && !finished.has(index)) {
-      if (path.has(index))
-        return "Redirect ancestry contains a cycle; network transaction identity remains unknown.";
+      if (path.has(index)) return SCENARIO_NETWORK_COVERAGE_GUIDANCE.cycle;
       path.add(index);
       const node = nodes[index];
       if (node === undefined)
-        return "Redirect predecessor evidence is missing; network transaction identity remains unknown.";
+        return SCENARIO_NETWORK_COVERAGE_GUIDANCE.missingPredecessor;
       index = node.predecessor;
     }
     if (index === -2)
-      return "Redirect predecessor evidence is missing; network transaction identity remains unknown.";
+      return SCENARIO_NETWORK_COVERAGE_GUIDANCE.missingPredecessor;
     for (const item of path) finished.add(item);
   }
   return undefined;
 };
 
-/** Request times differ on every run, so comparisons leave them out. */
 const withoutRequestTiming = (event: object): object => {
   const {
     observed_at: _observed,
@@ -192,7 +195,6 @@ const withoutRequestTiming = (event: object): object => {
   return rest;
 };
 
-/** Hash normalized own evidence and its complete parent fingerprint in linear graph space. */
 export const fingerprintScenarioNetworkTransactions = (
   nodes: readonly ScenarioNetworkTransaction[],
   rules: readonly BrowserScenarioNormalizationRule[] = [],
@@ -219,7 +221,6 @@ export const fingerprintScenarioNetworkTransactions = (
     ) {
       const position = positions.get(index);
       if (position !== undefined) {
-        // These captures are incomparable; retain an explicit cycle observation.
         for (const member of path.slice(position))
           fingerprints.set(
             member,

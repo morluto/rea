@@ -1,13 +1,13 @@
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { WebArtifactCleanup } from "../../../src/browser/WebArtifactCleanup.js";
 import { LocalWebScriptArtifacts } from "../../../src/browser/assets/LocalWebScriptArtifacts.js";
-import type { ExecutionOptions } from "../../../src/application/AnalysisProvider.js";
+import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { NativeModuleResolver } from "../../../src/browser/modules/NativeModuleResolver.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { WebModuleTraceService } from "../../../src/application/WebModuleTraceService.js";
@@ -21,6 +21,8 @@ import {
   completedModuleResolverLauncher,
   webModuleResolverFixture,
 } from "../../fixtures/webModuleTrace.js";
+import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("publishes valid SDK schemas and records the named module trace without a binary target", async () => {
   const artifacts = webModuleArtifactsFixture();
@@ -35,35 +37,29 @@ it("publishes valid SDK schemas and records the named module trace without a bin
     { kind: "session", session },
     { webModuleTrace: service },
   );
-  const client = new Client({ name: "module-contract", version: "1" });
+  const client = await linkFixtureClient(server, {
+    name: "module-contract",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_module_imports",
   );
-  if (advertised?.outputSchema === undefined)
+  if (advertised === undefined)
     throw new Error("module trace must advertise both schemas");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = advertised.outputSchema;
   const args = { manifest_path: "/analysis/manifest.json", script_index: 0 };
   expect(ajv.validate(inputSchema, args)).toBe(true);
-  const response = await client.callTool({
-    name: "trace_web_module_imports",
-    arguments: args,
-  });
+  const response = await client.callTool(
+    { name: "trace_web_module_imports", arguments: args },
+    { toolDefinition: withCanonicalOutputSchema(advertised) },
+  );
   expect(response.isError).not.toBe(true);
-  expect(
-    ajv.validate(outputSchema, response.structuredContent),
-    JSON.stringify(ajv.errors),
-  ).toBe(true);
   const parsed = toolContract("trace_web_module_imports").outputSchema.parse(
     response.structuredContent,
   );
@@ -142,12 +138,14 @@ it.each(["opaque", "resolved-typed"] as const)(
     const unowned =
       kind === "opaque"
         ? new Error("unattributed resolver close rejection")
-        : new ProviderCleanupError(
-            "fixture-resolver",
-            [],
-            { reason: "resolver rejected an already-resolved cleanup error" },
-            { operation: "trace_web_module_imports" },
-          ).resolveCleanup();
+        : releaseOwnedCleanup(
+            new ProviderCleanupError(
+              "fixture-resolver",
+              [],
+              { reason: "resolver rejected an already-resolved cleanup error" },
+              { operation: "trace_web_module_imports" },
+            ),
+          );
     const service = new WebModuleTraceService(
       {
         load: async () => ok(webModuleArtifactsFixture()),
@@ -326,7 +324,6 @@ it.each([
   },
 );
 
-/** Session shutdown retains provider shutdown, which retains this workflow's failure. */
 const moduleTraceShutdownFailure = (shutdown: unknown): AnalysisError => {
   if (!(shutdown instanceof AggregateError))
     throw new Error("expected session shutdown failure");
@@ -343,7 +340,6 @@ const moduleTraceShutdownFailure = (shutdown: unknown): AnalysisError => {
   return failure;
 };
 
-/** Own the MCP session and each independently releasable finalization resource. */
 const createModuleFinalizationHarness = async (
   failingOwners: readonly ("artifacts" | "resolver")[],
 ) => {
@@ -406,7 +402,10 @@ const createModuleFinalizationHarness = async (
     { kind: "session", session },
     { webModuleTrace: service },
   );
-  const client = new Client({ name: "module-finalization", version: "1" });
+  const client = await linkFixtureClient(server, {
+    name: "module-finalization",
+    version: "1",
+  });
   onTestFinished(async () => {
     allowClose = true;
     allowArtifactClose = true;
@@ -414,10 +413,6 @@ const createModuleFinalizationHarness = async (
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return {
     artifacts,
     reason,

@@ -1,11 +1,14 @@
+import { isRecord, ownField } from "../kernel/isRecord.js";
+import type { JavaScriptMemberMutationAllowance } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 import type { JavaScriptPackageType } from "../domain/javascript/javascriptSourceParser.js";
 import { logicalPathEscapesRoot } from "../domain/artifactIdentity.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import {
   createReferenceSourcePathLookup,
+  rebaseReferenceSourceTarget,
   decodeReferenceSourceModuleUrlPath,
   isPortableAbsoluteReferenceTarget,
   type ReferenceSourcePathLookup,
@@ -24,6 +27,9 @@ import type {
   ReferenceSourceRead,
 } from "../reference/ReferenceSourceReaderTypes.js";
 import { typescriptEmittedSourceCandidates } from "./TypeScriptEmittedSourceCandidates.js";
+import { appendAll } from "../domain/appendAll.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 export interface ParsedReferenceSourceEntries {
   readonly entries: HistoricalSourceGraphInput["entries"];
@@ -32,8 +38,7 @@ export interface ParsedReferenceSourceEntries {
   readonly limitations: string[];
 }
 
-/** Preserve the observed reader failure and add entry-specific recovery guidance. */
-export const projectReferenceSourceEntryFailure = (
+const projectReferenceSourceEntryFailure = (
   entry: Extract<ReferenceSourceEntry, { status: "failed" }>,
 ): string => `${entry.message} ${entryRecoveryGuidance(entry)}`;
 
@@ -52,9 +57,6 @@ const entryRecoveryGuidance = (
     return "This entry's type could not be determined. Check the parent directory and try again.";
   return "This file could not be read. Check its permissions, then try again.";
 };
-
-const hashBytes = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const failedEntry = (
   entry: Extract<ReferenceSourceEntry, { status: "failed" }>,
@@ -105,7 +107,6 @@ const failedEntry = (
   };
 };
 
-/** A package directory's legacy `main` entry point, as its manifest declares it. */
 type PackageMain =
   | { readonly state: "declared"; readonly main: string }
   | { readonly state: "none" }
@@ -120,7 +121,6 @@ const UNKNOWN_PACKAGE: PackageMetadata = {
   type: "unknown",
 };
 
-/** Parse each manifest once; both entry selection and loader scope consume its facts. */
 const readPackageMetadata = (
   read: ReferenceSourceRead,
   exclusions: HistoricalSourceGraphInput["exclusions"],
@@ -150,22 +150,14 @@ const readPackageMetadata = (
     }
     try {
       const manifest: unknown = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(entry.bytes),
+        decodeStrictUtf8(entry.bytes, "strip-signature"),
       );
-      if (
-        typeof manifest !== "object" ||
-        manifest === null ||
-        Array.isArray(manifest)
-      ) {
+      if (!isRecord(manifest)) {
         packages.set(directory, UNKNOWN_PACKAGE);
         continue;
       }
-      const type: unknown = Object.hasOwn(manifest, "type")
-        ? Reflect.get(manifest, "type")
-        : undefined;
-      const main: unknown = Object.hasOwn(manifest, "main")
-        ? Reflect.get(manifest, "main")
-        : undefined;
+      const type = ownField(manifest, "type");
+      const main = ownField(manifest, "main");
       packages.set(directory, {
         type: type === "module" || type === "commonjs" ? type : "unspecified",
         main:
@@ -177,7 +169,6 @@ const readPackageMetadata = (
       packages.set(directory, UNKNOWN_PACKAGE);
     }
   }
-  // An incomplete directory cannot establish that its manifest is absent.
   const uncertainDirectories = [
     ...(read.rootFailure === undefined ? [] : ["."]),
     ...read.entries
@@ -199,11 +190,6 @@ const readPackageMetadata = (
   };
 };
 
-/**
- * Extension slots in probe order. Within a slot, files precede directory
- * indexes. The CommonJS loader tries `X.json` after `X.js` and before any
- * directory index; ESM and TypeScript require an explicit `.json`.
- */
 const RESOLUTION_SUFFIXES: readonly (readonly string[])[] = [
   [""],
   [".ts"],
@@ -238,12 +224,12 @@ const nodeRequireIndexCandidates = (directory: string): string[] =>
     posix.join(directory, `index${suffix}`),
   );
 
-/** Inventory facts an internal specifier resolves against. */
 interface SpecifierContext {
   readonly lookupPath: ReferenceSourcePathLookup;
   readonly packages: ReadonlyMap<string, PackageMetadata>;
   readonly packageManifestPathLookup: ReferenceSourcePathLookup;
   readonly unobservedPath: (path: string) => boolean;
+  readonly memberMutationAllowance?: JavaScriptMemberMutationAllowance;
 }
 
 /** Earlier unobserved candidates must not be treated as absent. */
@@ -264,7 +250,6 @@ const selectObservedCandidate = (
   return ok(selected);
 };
 
-/** The closest directory observation owns whether an absent child was examined. */
 const unobservedReferencePath = (
   read: ReferenceSourceRead,
   exclusions: HistoricalSourceGraphInput["exclusions"],
@@ -307,7 +292,6 @@ const unobservedReferencePath = (
       const directory = directoryLookup.resolve(parent);
       if (directory !== undefined)
         return directories.get(directory) === "failed";
-      // A canonical collision cannot establish which directory was examined.
       if (directoryLookup.has(parent)) return true;
     }
     return read.rootFailure !== undefined;
@@ -335,7 +319,6 @@ const packageMainForDirectory = (
     : undefined;
 };
 
-/** Apply a package main, retaining an existing index as the fallback target. */
 const selectPackageMain = (
   directory: string,
   indexFallback: string | undefined,
@@ -351,14 +334,9 @@ const selectPackageMain = (
       : { to: indexFallback, resolution: "internal" };
   if (manifest.state === "unknown")
     return { to: packageDirectory, resolution: "unresolved" };
-  // Node resolves `main` with path.resolve: an absolute main leaves the
-  // package, and a trailing separator does not make the entry a directory.
   if (posix.isAbsolute(manifest.main))
     return { to: posix.normalize(manifest.main), resolution: "unresolved" };
-  // Joining "." strips the trailing separator run with path semantics; a
-  // lookbehind regex kept separators behind line terminators (main "lib\n/").
   const target = posix.join(posix.join(packageDirectory, manifest.main), ".");
-  // Node would load a declared entry outside the imported root.
   if (logicalPathEscapesRoot(target))
     return { to: target, resolution: "unresolved" };
   const slots = resolutionSuffixes(mode);
@@ -387,12 +365,10 @@ const selectPackageMain = (
     : { to: selected, resolution: "internal" };
 };
 
-/** Parse URL syntax before inventory lookup; require filenames remain literal. */
 const importLookupPath = (
   fromPath: string,
   specifier: string,
 ): Result<{ readonly path: string; readonly directory: boolean }, string> => {
-  // A private origin is only a logical pathname base, never a filesystem access.
   let source: URL;
   try {
     source = new URL(
@@ -447,14 +423,10 @@ const resolveInternalSpecifier = (
   const normalized = normalizedPath.replace(/(?<=.)\/+$/u, "") || ".";
   if (logicalPathEscapesRoot(normalized))
     return { to: normalized, resolution: "unresolved" };
-  // Preserve directory intent before normalization removes terminal dot segments.
   const directoryReference =
     imported?.ok === true
       ? imported.value.directory
-      : specifier.endsWith("/") ||
-        [".", ".."].includes(posix.basename(specifier));
-  // A directory resolves only to an index with an extension; neither Node nor
-  // TypeScript selects an extensionless `index` file.
+      : isDirectoryPathForm(specifier);
   const slots = resolutionSuffixes(mode);
   const candidates =
     mode === "runtime-require"
@@ -470,8 +442,6 @@ const resolveInternalSpecifier = (
             .filter((suffix) => suffix !== "")
             .map((suffix) => posix.join(normalized, `index${suffix}`)),
         ]);
-  // Retain present runtime files first; substitute only a missing counterpart.
-  // Counterparts cover explicit filenames, not directory/index resolution.
   if (!directoryReference)
     candidates.push(
       ...typescriptEmittedSourceCandidates(fromPath, normalized).map(
@@ -480,8 +450,6 @@ const resolveInternalSpecifier = (
     );
   const selection = selectObservedCandidate(candidates, context);
   if (!selection.ok) {
-    // Node consults a known package main before probing directory indexes.
-    // Incomplete index coverage cannot invalidate that observed declaration.
     if (
       mode === "runtime-require" &&
       packageMainForDirectory(normalized, context)?.main.state === "declared"
@@ -502,11 +470,6 @@ const resolveInternalSpecifier = (
     return packageMainForDirectory(normalized, context) !== undefined
       ? selectPackageMain(normalized, undefined, context, mode)
       : { to: normalized, resolution: "unresolved" };
-  // posix.normalize preserves the specifier's trailing slash while
-  // dirname(match) never carries one; derive the directory identity with path
-  // semantics (joining "." collapses trailing slashes, including ones a regex
-  // would keep behind a line terminator) so a trailing-slash reference still
-  // reaches package-main selection the same way the plain spelling does.
   const directory = posix.join(normalized, ".");
   const resolvedThroughIndex =
     posix.basename(match).startsWith("index.") &&
@@ -518,7 +481,6 @@ const resolveInternalSpecifier = (
 
 type ReadFile = Extract<ReferenceSourceEntry, { status: "read"; kind: "file" }>;
 
-/** The nearest inventoried manifest owns package type, even when it omits type. */
 const packageTypeForFile = (
   path: string,
   context: SpecifierContext,
@@ -552,11 +514,12 @@ const appendFile = (
           entry.bytes,
           language,
           packageTypeForFile(entry.path, context),
+          context.memberMutationAllowance,
         );
   output.entries.push({
     path: entry.path,
     kind: "file",
-    sha256: hashBytes(entry.bytes),
+    sha256: sha256Hex(entry.bytes),
     size: entry.size,
     language,
     classifications: classifyReferenceSourcePath(entry.path),
@@ -564,7 +527,7 @@ const appendFile = (
     limitations: [...(parsed?.limitations ?? [])],
   });
   if (parsed === undefined) return;
-  output.limitations.push(...parsed.limitations);
+  appendAll(output.limitations, parsed.limitations);
   for (const relationship of parsed.relationships) {
     const { resolutionStrategy, resolutionBasePath, ...graphRelationship } =
       relationship;
@@ -598,7 +561,7 @@ const appendFile = (
       resolution: resolved.resolution,
     });
   }
-  output.parseFailures.push(...parsed.parse_failures);
+  appendAll(output.parseFailures, parsed.parse_failures);
 };
 
 const appendReadEntry = (
@@ -624,13 +587,11 @@ const appendReadEntry = (
   output.entries.push({
     path: entry.path,
     kind: "symlink",
-    // The reader resolves inventory identities from its root; the persisted
-    // graph represents relative symlink targets from the link's directory.
     target:
       entry.targetState === "internal" ||
       (entry.targetState === "missing" &&
         !isPortableAbsoluteReferenceTarget(entry.target))
-        ? posix.relative(posix.dirname(entry.path), entry.target) || "."
+        ? rebaseReferenceSourceTarget(entry.path, entry.target)
         : entry.target,
     target_state: entry.targetState,
     classifications,
@@ -638,11 +599,11 @@ const appendReadEntry = (
   });
 };
 
-/** Convert bounded reader observations into graph entries and parsed edges. */
 export const parseReferenceSourceEntries = (
   read: ReferenceSourceRead,
   exclusions: HistoricalSourceGraphInput["exclusions"],
   signal?: AbortSignal,
+  memberMutationAllowance?: JavaScriptMemberMutationAllowance,
 ): ParsedReferenceSourceEntries => {
   const output: ParsedReferenceSourceEntries = {
     entries: [],
@@ -669,6 +630,9 @@ export const parseReferenceSourceEntries = (
     unobservedPath,
     packages: packageInventory.packages,
     packageManifestPathLookup: packageInventory.pathLookup,
+    ...(memberMutationAllowance === undefined
+      ? {}
+      : { memberMutationAllowance }),
   };
   for (const entry of read.entries) {
     if (signal?.aborted === true) break;

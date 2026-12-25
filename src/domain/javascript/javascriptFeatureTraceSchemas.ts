@@ -1,15 +1,15 @@
 import { z } from "zod";
+import { coverageStatusSchema } from "../coverage.js";
 
 import { evidenceSchema, providerSchema } from "../evidence.js";
 import { javascriptApplicationGraphSchema } from "./javascriptApplicationGraph.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
+import { nonEmptyTextSchema } from "../textSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const nodeIdSchema = prefixedDigestSchema("jag_node");
 const edgeIdSchema = prefixedDigestSchema("jag_edge");
-const boundedTextSchema = z.string().min(1);
 
-/** Matching mode for a literal seed: string seeds default to containment. */
 export const featureSeedMatchMode = (seed: {
   readonly kind: string;
   readonly match: "exact" | "contains" | null;
@@ -19,7 +19,7 @@ export const featureSeedMatchMode = (seed: {
 const apiSeedSchema = z.union([
   z.strictObject({
     kind: z.literal("api"),
-    value: boundedTextSchema,
+    value: nonEmptyTextSchema,
     match: z.enum(["exact", "contains"]).nullable().default(null),
     case_sensitive: z.boolean().default(false),
   }),
@@ -34,7 +34,7 @@ const apiSeedSchema = z.union([
 const apiPathSeedSchema = z.union([
   z.strictObject({
     kind: z.literal("api"),
-    value: boundedTextSchema,
+    value: nonEmptyTextSchema,
     match: z.enum(["exact", "contains"]).nullable().default(null),
     case_sensitive: z.boolean().default(false),
     entry_path: z.array(z.string()).min(1),
@@ -48,11 +48,6 @@ const apiPathSeedSchema = z.union([
   }),
 ]);
 
-/**
- * Literal starting point for one application feature trace. An empty value,
- * such as the channel in `ipcMain.handle("")`, must be an explicit exact
- * literal seed: empty containment would select every node.
- */
 export const applicationFeatureSeedSchema = z.union([
   z.strictObject({
     kind: z.enum([
@@ -63,7 +58,7 @@ export const applicationFeatureSeedSchema = z.union([
       "module",
       "native-export",
     ]),
-    value: boundedTextSchema,
+    value: nonEmptyTextSchema,
     match: z.enum(["exact", "contains"]).nullable().default(null),
     case_sensitive: z.boolean().default(false),
   }),
@@ -77,7 +72,6 @@ export const applicationFeatureSeedSchema = z.union([
   apiPathSeedSchema,
 ]);
 
-/** Check unique native identities before projecting an application trace. */
 const validateApplicationTraceIdentities = (
   input: {
     readonly native_observations: readonly { readonly evidence_id: string }[];
@@ -93,19 +87,19 @@ const validateApplicationTraceIdentities = (
     });
 };
 
-/** Validate native trace identities without capturing their complete Evidence. */
 export const applicationTraceIdentitiesSchema = z
   .object({
     native_observations: z.array(z.object({ evidence_id: evidenceIdSchema })),
   })
   .superRefine(validateApplicationTraceIdentities);
 
-/** Evidence-backed application graph and feature seed. */
 export const traceApplicationFeatureInputSchema = z
   .strictObject({
     application: evidenceSchema,
     native_observations: z.array(evidenceSchema).default([]),
-    seed: applicationFeatureSeedSchema,
+    seed: applicationFeatureSeedSchema.describe(
+      'Typed literal starting point. kind is one of node-id, route, string, channel, module, native-export, or api; value is the literal text. match defaults to contains for string seeds and exact otherwise; an empty value requires match exact. api seeds may add entry_path. Example: {"kind":"module","value":"search.js","match":"exact"}.',
+    ),
     semantic_page: z
       .strictObject({
         offset: z.int().nonnegative().default(0),
@@ -142,7 +136,7 @@ const nativeHandoffSchema = z.strictObject({
   artifact_sha256: digestSchema,
   artifact_path: z.string().min(1).nullable(),
   export_node_ids: z.array(nodeIdSchema),
-  requested_exports: z.array(boundedTextSchema),
+  requested_exports: z.array(z.string()),
   status: z.enum(["evidence-linked", "requires-provider-analysis"]),
   providers: z.array(providerSchema),
   evidence_ids: z.array(evidenceIdSchema),
@@ -157,7 +151,6 @@ const nativeHandoffSchema = z.strictObject({
   ),
 });
 
-/** Evidence-preserving complete reachable subgraph and native-analysis handoffs. */
 export const applicationFeatureTraceResultSchema = z.strictObject({
   trace_id: prefixedDigestSchema("jatr"),
   source_evidence_id: evidenceIdSchema,
@@ -168,12 +161,7 @@ export const applicationFeatureTraceResultSchema = z.strictObject({
   semantic_discovery: z
     .strictObject({
       source_graph_id: prefixedDigestSchema("jsrg"),
-      source_coverage: z.enum([
-        "complete",
-        "partial",
-        "unknown",
-        "unavailable",
-      ]),
+      source_coverage: z.enum([...coverageStatusSchema.options, "unavailable"]),
       total: z.int().nonnegative(),
       offset: z.int().nonnegative(),
       limit: z.int().positive(),
@@ -210,15 +198,13 @@ export const applicationFeatureTraceResultSchema = z.strictObject({
   coverage: z.strictObject({
     status: z.enum(["complete-within-source", "partial", "no-match"]),
     source_graph_status: z.enum([
-      "complete",
-      "partial",
-      "unknown",
+      ...coverageStatusSchema.options,
       "unavailable",
     ]),
     total_seed_matches: z.int().min(0),
   }),
   evidence_links: z.array(evidenceIdSchema).min(1),
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
 });
 
 export type TraceApplicationFeatureInput = z.infer<

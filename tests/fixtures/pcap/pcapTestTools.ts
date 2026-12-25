@@ -13,7 +13,6 @@ export const CAPINFOS_OUTPUT = [
   "Latest packet time:   1791728020.981978",
 ].join("\n");
 
-/** Synthetic complete UDP A response; bytes own identity, tree owns display. */
 export const dnsResponseLayers = (query: string, address: string) => {
   const name = Buffer.concat([
     ...query
@@ -93,6 +92,7 @@ export const TSHARK_DNS_JSON = JSON.stringify([
 export interface PcapStubToolsOptions {
   readonly failCapinfos?: boolean;
   readonly malformedDnsJson?: boolean;
+  readonly failDnsPass?: boolean;
   readonly dnsJson?: string;
   readonly tsharkJson?: string;
   readonly capinfosText?: string;
@@ -106,7 +106,19 @@ export interface PcapStubToolsOptions {
   readonly literalTsharkVersion?: boolean;
 }
 
-/** Write caller-selected POSIX tool stubs for pcap provider and adapter tests. */
+export const pcapStubEnvironment = (
+  root: string,
+  tools: { readonly tshark: string; readonly capinfos: string },
+) => ({
+  HOME: root,
+  USERPROFILE: root,
+  XDG_CONFIG_HOME: root,
+  XDG_CACHE_HOME: root,
+  REA_LOG_LEVEL: "silent",
+  REA_TSHARK_COMMAND: tools.tshark,
+  REA_CAPINFOS_COMMAND: tools.capinfos,
+});
+
 export const writeStubTools = async (
   root: string,
   options: PcapStubToolsOptions = {},
@@ -143,6 +155,7 @@ case " $* " in
     case " $* " in *" --no-duplicate-keys "*) ;; *) exit 2 ;; esac
     case " $* " in *" -J frame dns mdns llmnr "*) ;; *) exit 2 ;; esac
     case " $* " in *" -Y dns || mdns || llmnr "*) ;; *) exit 2 ;; esac
+    ${options.failDnsPass ? `printf 'dns pass failed' >&2; exit 5` : ""}
     printf '%s' '${(options.malformedDnsJson ? "{" : (options.dnsJson ?? TSHARK_DNS_JSON)).replace(/'/gu, "'\\''")}'
     exit 0
     ;;

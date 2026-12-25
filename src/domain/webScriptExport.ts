@@ -2,18 +2,40 @@ import { z } from "zod";
 
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import { browserScenarioCompletenessSchema } from "./browserScenarioCaptureValues.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
-import { localPathStringSchema } from "./localPath.js";
+import { absoluteLocalPathStringSchema } from "./localPath.js";
+import { evidenceInputSchema } from "./evidenceReference.js";
 
-/** Export already captured scripts into one absent, caller-selected directory. */
-export const exportWebScriptsInputSchema = z.strictObject({
-  capture_path: localPathStringSchema.describe(
-    "Absolute filesystem path to saved inspect_web_page or capture_browser_scenario JSON, normalized result or complete Evidence",
-  ),
-  output_directory: localPathStringSchema.describe(
-    "Absolute absent filesystem directory for verified scripts and manifest; parent directory must exist",
-  ),
-});
+export const WEB_SCRIPT_CAPTURE_PRODUCERS = [
+  "inspect_web_page",
+  "capture_browser_scenario",
+] as const;
+
+export const exportWebScriptsInputSchema = z
+  .strictObject({
+    capture_path: absoluteLocalPathStringSchema
+      .describe(
+        "Absolute filesystem path to saved inspect_web_page or capture_browser_scenario JSON, normalized result or complete Evidence. Supply this or capture.",
+      )
+      .optional(),
+    capture: evidenceInputSchema
+      .describe(
+        "Complete inspect_web_page or capture_browser_scenario Evidence, or a retained-evidence reference to it or to its inspect_analysis_view summary. Supply this or capture_path.",
+      )
+      .optional(),
+    output_directory: absoluteLocalPathStringSchema.describe(
+      "Absolute absent filesystem directory for verified scripts and manifest; parent directory must exist",
+    ),
+  })
+  .refine(
+    (input) =>
+      (input.capture_path === undefined) !== (input.capture === undefined),
+    {
+      message: "Supply exactly one of capture_path or capture",
+      path: ["capture"],
+    },
+  );
 export type ExportWebScriptsInput = z.output<
   typeof exportWebScriptsInputSchema
 >;
@@ -36,7 +58,6 @@ const sourceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Exact retained-source identity and publication outcome. */
 export const exportedWebScriptSchema = z.strictObject({
   source: sourceSchema,
   url: z.string(),
@@ -53,8 +74,6 @@ export const exportedWebScriptSchema = z.strictObject({
       representation: z.enum([
         "debugger-source-utf8",
         "playwright-response-body-bytes",
-        // Accept already-saved exports from before the response representation
-        // was narrowed to the Playwright API result.
         "browser-decoded-response-bytes",
       ]),
     }),
@@ -67,10 +86,9 @@ export const exportedWebScriptSchema = z.strictObject({
 });
 export type ExportedWebScript = z.output<typeof exportedWebScriptSchema>;
 
-/** Persisted manifest, also returned inline without duplicating script bytes. */
 export const webScriptExportManifestSchema = z.strictObject({
-  capture_path: z.string().min(1),
-  capture_sha256: digestSchema,
+  capture_path: z.string().min(1).nullable(),
+  capture_sha256: digestSchema.nullable(),
   capture_kind: z.enum(["page-inspection", "browser-scenario"]),
   source_evidence_id: prefixedDigestSchema("ev").nullable(),
   capture_completeness: z.union([
@@ -88,27 +106,20 @@ export const webScriptExportManifestSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Verified publication including the digest of the persisted manifest. */
 export const webScriptExportResultSchema = webScriptExportManifestSchema.extend(
   {
-    manifest: z.strictObject({
-      path: z.string().min(1),
-      sha256: digestSchema,
-      bytes: z.int().min(0),
-    }),
+    manifest: artifactReportSourceSchema(z.int().min(0)),
   },
 );
 export type WebScriptExportResult = z.output<
   typeof webScriptExportResultSchema
 >;
 
-/** Completed publication retained when cleanup fails after durable commit. */
 export interface WebScriptExportPartialObservation {
   readonly kind: "web-script-export";
   readonly result: WebScriptExportResult;
 }
 
-/** Adapter input to the provider-neutral path planner and publisher. */
 export interface CapturedWebScript {
   readonly source: ExportedWebScript["source"];
   readonly url: string;

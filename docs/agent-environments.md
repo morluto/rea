@@ -3,9 +3,6 @@
 For a first environment, start with the
 [quickstart](agent-environments-quickstart.md): record an app or use a saved
 session, build and run the environment, and add tasks and reward checks.
-The [implementation index](specs/agent-environments/README.md) links
-the contributing PRs and their verification records. This page is the detailed
-command and behavior reference.
 
 Use `rea environment-build` to turn one recorded capture into an agent
 environment bundle in one offline step: a folder `agent-env run` builds and
@@ -24,18 +21,16 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --format json > capture.json
-rea inspect-analysis-view view.json --format json > manifest.json
-rea environment-serve manifest.json --evidence capture.json --port 8765
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > /absolute/capture.json
 ```
 
-The first command inspects the capture; the second projects the
-[environment manifest](web-network-captures.md#environment-manifest) view from
-it, where `view.json` wraps the capture Evidence as the inline source:
+The first command saves complete capture Evidence. Save the following
+request as `/absolute/view.json` before projecting the
+[environment manifest](guides/web/web-network-captures.md#environment-manifest).
 
 ```json
 {
-  "source": { "kind": "inline", "evidence": { "evidence_id": "ev_…" } },
+  "source": { "kind": "evidence-file", "path": "/absolute/capture.json" },
   "view": {
     "kind": "environment-manifest",
     "template_rules": ["after-uid-literal", "opaque-token", "sibling-variance"]
@@ -43,13 +38,15 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 }
 ```
 
-The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both served files
-are complete REA Evidence JSON as the commands write it with `--format json`;
-the `evidence` member of `view.json` is the whole of `capture.json`.
-A `view.json` can also name the capture file as
-`{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
-retained Evidence instead of charging the whole capture as inline input.
+Project the manifest and start the server:
+
+```sh
+rea inspect-analysis-view /absolute/view.json --format json > /absolute/manifest.json
+rea environment-serve /absolute/manifest.json --evidence /absolute/capture.json --port 8765
+```
+
+The server derives its state from the capture. See
+[Serve from the state](#serve-from-the-state).
 
 ## Build a bundle in one step
 
@@ -107,7 +104,10 @@ refusal names its stage: `environment-build` for the build's own checks,
 `inspect_web_network_capture` and `inspect_analysis_view` for inspection and
 projection, `environment-export` for the bundle. SIGINT cancels the build
 (`cancelled`); before the bundle stage nothing is written, and a cancellation
-during the write names the bundle it wrote. Stage progress is logged to stderr
+after publication preserves the bundle receipt. Before publication, a failed
+write attempts to remove partial output and reports cleanup failures. See
+[bundle publication and recovery](getting-started/cli.md#export-an-environment-bundle).
+Stage progress is logged to stderr
 at info level; the report is the only output on stdout:
 
 ```json
@@ -163,7 +163,7 @@ at info level; the report is the only output on stdout:
 
 `coverage` is the state's read views and write plans summarized, and `null`
 when the state is unavailable and the bundle serves replay. The
-[environment coverage](web-network-captures.md#environment-coverage) view
+[environment coverage](guides/web/web-network-captures.md#environment-coverage) view
 reports the same summary for any capture without building, so an agent can
 check it after each recording. The view summarizes the state as derived; it
 does not apply the serve-time admission checks, so for an environment whose
@@ -202,16 +202,25 @@ scanned by event (`event 4 response /token` names
 `normalized_result.events.items[4]`): every retained request and response
 content event, including a response whose request began before the browser was
 attached and a transaction no record represents, and each transaction URL's
-query once. Bodies larger than 4 MiB of UTF-8 text are not
-scanned; `credential-scan-incomplete` counts them and lists up to 20 record or
-event pointers, including base64 bodies whose decoded scan was cut. An empty name
+query once. The scan reads at most 524288 values in all: a body's values are
+bounded from its text before it is parsed, and a header list or query string
+is charged by its length before it is read, so a body larger than 4 MiB of
+UTF-8 text, or any body, header list or query string that would take the scan
+past its budget, is not scanned. A retained HAR base64 body must match its
+declared source text and representation before replay or state extraction;
+HAR's admitted ASCII whitespace differences do not change source identity. A
+mismatched or missing retained source is not promoted and is counted as
+unscanned, while its original Evidence is retained.
+`credential-scan-incomplete` counts these unavailable sources and the bodies,
+header lists and query strings the scan did not read, and lists up to 20 record
+or event pointers, including base64 bodies whose decoded scan was cut. An empty name
 warning does not establish that these bodies were checked. A browser scenario's
 saved values (`save` and `save_response`) named like credentials but not marked
 `secret: true` are recorded unredacted; `credential-named-saved-values` lists up
 to 20 of them by parameter pointer. Names do not establish sensitivity,
-so the build never refuses on them. Capture
+so the build never refuses on them.
 
-Evidence also records the capture file's absolute path (`subject.local_path`,
+Capture Evidence also records the capture file's absolute path (`subject.local_path`,
 `parameters.capture_path`, `locations`, `artifact.path`), and the bundle
 carries it: build from a neutral folder when that path should not ship.
 
@@ -221,7 +230,7 @@ same report. Its `source` is capture Evidence the session retained
 `capture_browser_scenario` or `inspect_web_network_capture` result, or a
 capture Evidence file (`{"kind": "evidence-file", "path"}`); inspect a HAR with
 `inspect_web_network_capture` first. Retained Evidence is written into the
-bundle as `--format json` writes it, so the bundle is the one
+bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
@@ -235,7 +244,7 @@ name `export_environment_bundle`; the others name their stage as
 ## From a browser scenario
 
 The capture can also come from REA itself: a
-[browser scenario](browser-scenario-contract.md) records a scripted session
+[browser scenario](guides/web/browser-scenario-contract.md) records a scripted session
 in a browser REA launches, and its Evidence is a manifest parent like a HAR
 inspection. Select the `network` event family and response bodies. A replayed
 reply carries up to 256 KiB of a recorded body, but the scenario keeps at most
@@ -301,7 +310,7 @@ kept when the declared secret has at least 12 characters:
 ```
 
 ```sh
-APP_PASSWORD=… rea capture-browser-scenario scenario.json --format json > capture.json
+APP_PASSWORD=… rea capture-browser-scenario scenario.json --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json   # view.json wraps capture.json as before
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -321,7 +330,7 @@ declared secret replaced by its redaction marker (a body that redaction had to
 empty replays no body).
 
 To record writes, sign in through the UI and then send the application's API
-calls with [request steps](browser-scenario-contract.md#request-steps): each
+calls with [request steps](guides/web/browser-scenario-contract.md#request-steps): each
 sends one request to the start origin through the page's own `fetch`, with the
 session's cookies, and a header can carry the CSRF cookie or stored token the
 application's own requests send. A write is served only when the capture shows
@@ -332,9 +341,12 @@ scenario is written and cannot use a value an earlier response returned, so an
 id must be known before the run: one the caller chooses, such as a `uid` in the
 create body, or one an earlier scenario created. When the server assigns ids,
 read the list after each create (the create's response or the list shows the
-new entity), and record updates and deletes in a second scenario that reads
-the first one's objects by id before editing them, or make them through the
-UI. The environment coverage view names each
+new entity). A second scenario can record updates and deletes using those
+known ids, but produces a separate environment: recordings are not combined.
+That scenario must include its own before/after reads and every action the
+environment should support; it does not inherit the first scenario's create
+evidence. To capture create and subsequent edits together, make them through
+the UI in one scenario. The environment coverage view names each
 write it withholds and what to record next. A scenario with write requests
 changes the application's data: record against an instance whose data may
 change.
@@ -391,7 +403,8 @@ a catalog may therefore be refused even when its compact JSON is smaller.
 This was calibrated with 1500 query fields and eight concurrent SDK discovery
 requests (183,798-byte card, 507.27 MiB sampled process-family RSS). Over-capacity
 catalogs return `resource_constraint`, retain complete input Evidence, and require
-a smaller capture or manifest. Fields and tools are never silently omitted.
+a smaller capture or manifest. `details.refusal` names the reservation as a
+fixed allowance. Fields and tools are never silently omitted.
 Served from the state, each description is longer and the card declares the
 data plane, so a catalog replay admits can exceed the reservation; the state
 is then unavailable and the server serves replay instead (see
@@ -481,7 +494,7 @@ captured text without changing the tool names or schema fields clients use.
 
 Replay answers each call from one recording, so the answers reflect whichever
 moment of the capture recorded them. The
-[environment state](web-network-captures.md#environment-state) view extracts
+[environment state](guides/web/web-network-captures.md#environment-state) view extracts
 instead the data the capture's reads observed before the first related write:
 entity types with an identity field, entities with their recorded values,
 documents for reads that are not entities, and a render plan per read tool,
@@ -503,14 +516,14 @@ see [Serve from the state](#serve-from-the-state).
 
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the
 environment, then to `127.0.0.1` and an ephemeral port, exactly as
-[`rea mcp --http`](cli.md#serve-mcp-over-streamable-http) resolves them. The
+[`rea mcp --http`](getting-started/cli.md#serve-mcp-over-streamable-http) resolves them. The
 bound MCP URL is written to stderr as one JSON log line
 (`"msg":"MCP transport listening"` with `url`); `REA_LOG_LEVEL` overrides that
 log level. `ENVIRONMENT_NAME` renames the served environment; otherwise the
 manifest's `name` is used, and a set but blank value is refused as
 `configuration_invalid` before binding rather than silently falling back. The
 listener serves one MCP client at a time with the same session, `Host` header
-and shutdown contract as [transports](mcp-contracts.md#transports) describes.
+and shutdown contract as [transports](reference/mcp-contracts.md#transports) describes.
 It runs until SIGINT or SIGTERM, then closes the listener, prints one
 `{"status":"stopped", …}` document whose `state` member says whether it served
 from the state, and exits `130` or `143`.
@@ -585,7 +598,7 @@ names the method and path template, then what the tool returns, one level deep:
 `returns a JSON object with fields …`, `returns a JSON array of objects with
 fields …` or `returns a JSON object whose <member> lists objects with fields …`,
 where a list is an array of objects found by the
-[environment state](web-network-captures.md#environment-state)'s list rule (the
+[environment state](guides/web/web-network-captures.md#environment-state)'s list rule (the
 root array, or the one array of objects an envelope carries). Field and member
 names are written as JSON strings, so a captured name cannot read as more of
 the description; a member name too long to show whole is a quoted prefix marked
@@ -641,7 +654,7 @@ rea environment-serve manifest.json --evidence capture.json
 ```
 
 Before it binds, the server derives the
-[environment state](web-network-captures.md#environment-state) the capture
+[environment state](guides/web/web-network-captures.md#environment-state) the capture
 observed: it runs the `environment-state` view on the capture in-process with
 the manifest's `template_rules` in the same order, exactly as
 `inspect-analysis-view` projects it from the same capture, so the state
@@ -685,8 +698,9 @@ does not infer repeated-parameter semantics. A repeated-query write is refused
 before it can change state for the same reason.
 
 List counters retain their recorded number or digit-string representation.
-Changing a digit-string counter preserves its observed zero-padding width;
-query-total inference remains limited to canonical decimal counts. Path matching
+A digit string with leading zeros keeps its recorded width. Otherwise a count
+can shrink from `"10"` to `"9"`. Query-total inference remains limited to
+canonical decimal counts. Path matching
 uses the same segment parser as extraction, preserving empty internal segments.
 
 An item or list view that always spells a clock field otherwise than the
@@ -716,7 +730,8 @@ naming the entity, collection or document path, or `{"source": "recording",
 "reason": …}` with the view's reason, `no-view`, `unrecorded-request`, `page-exceeded` (a call naming a page of a whole list that the collection has outgrown), `projection` (a call to an item or list tool with replayed reads asking for a selection of fields the checked lines do not show, or leaving out a projection parameter every checked line names) or `variant` (a call matching another `projected_query_keys` key: a parameter, or a value of one, only lines showing the entities in another representation named, or leaving out a parameter every other line named). A `projection` or `variant` answer is a recording, so it does not show served writes. A
 state answer carries the base record's status, content type and `replay`
 provenance with `truncated: false`; one whose JSON would exceed 256 KiB is
-refused as a `resource_constraint` tool error rather than cut. Extraction does
+refused as a `resource_constraint` tool error rather than cut, and
+`details.refusal` names that size as a fixed allowance. Extraction does
 not state-back a document whose rendered JSON exceeds 256 KiB; that read stays
 recorded (`rendered-oversize`) and replays the captured body. Query `POST`s,
 and `POST` tools the capture shows only reading (a lookup answering as a `GET`
@@ -727,13 +742,13 @@ tools.
 state views report `method-replay` and coverage counts them as recorded reads.
 
 A line establishes whole-collection membership only from the beginning:
-`offset`, `start`, `_start` and `page` must be zero when present. Positive or
+`offset`, `skip`, `start`, `_start` and `page` must be zero when present. Positive or
 malformed positions do not by themselves establish whole membership. A separate
 query model may describe supported paging; an empty later page cannot start
 returning earlier entities merely because it was empty in the capture.
 
 `POST`, `PUT`, `PATCH` and `DELETE` tools are served only when the state's
-[write plan](web-network-captures.md#environment-state) for them is served:
+[write plan](guides/web/web-network-captures.md#environment-state) for them is served:
 the capture's later reads confirmed the effect the plan models. Other write
 tools are not served, so no call claims a change it does not make; each one's
 plan states why in its `reason`. A served write changes the live state, which
@@ -747,6 +762,10 @@ every MCP session and `data/get` then see:
 | `delete`                  | Removes the entity the path names.                                                                                                                                                                                                                                                                                                                                                                  |
 | bulk `update` or `delete` | A `DELETE`, `PUT` or `PATCH` at a collection, or a `POST` to it plus `delete`, `remove` or `destroy`, applies its effect to every entity the body names, as recorded: an array of ids or of objects carrying the id field, at the root or as the body's one array member (`{"IDs": […], "Read": true}`).                                                                                            |
 | `document`                | Merges the body into the plan's document object, or replaces it for `PUT`.                                                                                                                                                                                                                                                                                                                          |
+
+When a document write echoes the request body without returning the full
+updated document, the call must include each recorded member with its
+recorded value. Otherwise the reply would describe a different change.
 
 An update's unsent changes follow the plan's rules. A `held-clock` is a clock
 the client sends back as it read it and the application stamps anew (Ghost's
@@ -763,7 +782,11 @@ there (Miniflux's `PUT /v1/entries/{id}/bookmark` stars and unstars).
 
 Its answer has the status and content type of the plan's recorded response,
 with the written entity or its identity rendered in, no body, or the recorded
-body. A call whose body is not an object, sends a member the capture did not
+body. A bulk write cannot reuse a recorded body that uses target ids as
+object keys (for example, `{"1":"deleted","2":"deleted"}`). A later call
+may name different targets.
+
+A call whose body is not an object, sends a member the capture did not
 show stored, sends a fixed member with another value or a member of another
 JSON type, or lacks a required member is a tool error naming the accepted
 members; so is a call sending query parameters other than the exemplar's (they
@@ -938,11 +961,11 @@ The state starts as a projection of recorded reads and changes only through
 served write tools and the data plane. List and document calls answer from the
 state only for the lines their views checked, and every recorded view answers
 from recordings; item calls answer for any held entity but render only the
-envelope one recording carried. Values copied outside entity objects, derived
-values and counters other than those that count a list stay as recorded, and a
-served write changes only the one entity or document it writes: side effects
-on counters, relations and copies of entities in other collections, reordering
-after an update and referential rules on delete are not modelled. An exported
+envelope one recording carried. Values copied outside entity objects, derived values and counters other than
+list counts stay as recorded. A write updates the entities or documents covered
+by that tool. The model omits secondary effects on counters, relations and
+copies in other collections. It also omits reordering after an update and
+referential rules on delete. An exported
 bundle carries no state file: its server derives the state at startup, as the
 export does to predict what it serves.
 
@@ -978,7 +1001,7 @@ agent-env run ./grafana-example
 ```text
 grafana-example/
   README.md                                 provenance, what it serves, run command, rights note
-  envs/grafana-example/Dockerfile           pinned image: node:24.22.1-bookworm-slim + rea-agents@<this version>
+  envs/grafana-example/Dockerfile           pinned image: node:24.24.0-bookworm-slim + rea-agents@<this version>
   envs/grafana-example/env.toml             environment_name = "grafana-example"
   envs/grafana-example/manifest.json        byte-exact copy of manifest.json
   envs/grafana-example/evidence.json        byte-exact copy of capture.json
@@ -1013,7 +1036,10 @@ state, in the shape of the serve command's stopped document.
 
 Export uses the shared output-tree owner to check directory identities around
 exclusive creates, verify written bytes, and reject unowned entries before
-reporting success. It does not delete an inspectable partial folder on failure.
+reporting success. Before publication, a failed write attempts to remove the
+partial folder; when that removal is verified the destination can be retried,
+and when it cannot be verified the error reports the incomplete cleanup and
+the destination must be inspected before retrying.
 Node's portable pathname APIs leave a syscall-boundary race, so the output's
 parent directories must be trusted. On POSIX output files use mode `0600`;
 Windows inherits ACLs and REA does not establish owner-only access there. Choose
@@ -1049,8 +1075,9 @@ unknown recorded status stays unknown; it is not borrowed from another
 record). A bundle with no such tool yields a verifier that checks the count
 only and says so. `tasks/smoke.json` deploys the env on the local
 sandbox and runs that verifier against the env's MCP endpoint; the first run
-also builds the framework's own infrastructure, and the run tears everything
-down when it ends.
+also pulls the framework's published infrastructure images from `ghcr.io`,
+building one only if its pull fails, and the run tears everything down when it
+ends.
 
 The README written into the bundle records the capture artifact's SHA-256, the
 capture and manifest Evidence ids, the manifest view digest, the served tool
@@ -1066,7 +1093,7 @@ captured application and must not be published without the rights to it.
 
 ## Measure fidelity against the application
 
-An environment agrees with its own capture by construction. What matters to an agent is how it answers the calls the
+An environment can be compared with the recorded requests and responses. What matters to an agent is how it answers the calls the
 capture did not make, what it shows after a write, and how it fails. `rea environment-compare` measures that against the
 application itself:
 
@@ -1081,6 +1108,8 @@ makes no network call: whoever records the probes drives the application with it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once
 percent-decoded). A path argument is the raw segment, which the environment decodes once.
+For example, `Caf%C3%A9` and `Caf%c3%a9` match the same collection segment.
+Collection selection prefers the exact spelling when both are available.
 It answers the call as the served environment would, and compares that answer with the application's.
 
 A re-seeded application holds the same entities under other ids, so the comparison maps them. Objects in the two answers
@@ -1149,7 +1178,12 @@ global conflict involving an equal pair is not used to normalize either pair; th
 
 A step agrees when the statuses and the normalised bodies are equal. The report gives agreement overall, per probe and
 per tool, `agreement_ignoring_order` for steps that differ only in item order, and each step's differences, at most 20,
-with a JSON pointer and both values cut short:
+with a JSON pointer and both values cut short. Each step reports `differences_total` before that cap,
+`differences_omitted`, and `differences_truncated` (true when entries were omitted). Agreement and categories use the
+complete comparison. Omitted entries are not retained, so `--full-output` cannot recover them; inspect the original
+capture and probe Evidence to investigate beyond the returned pointers.
+
+The difference categories are:
 
 | Category        | Meaning                                                                                                      |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -1172,7 +1206,9 @@ chooses its own), and a request with no recorded
 answer is made, since it may have changed the application, but not compared: each probe lists them under `unobserved` with the reason, and the summary counts them. A live
 body the probe did not record compares by status only and is counted as `unobserved_bodies`, unless the answer never
 carries one (204, 205, 304, `HEAD`). A browser probe captured without `capture.network.response_body` is refused, as
-is one that makes POST, PUT or PATCH calls without `capture.network.request_body`.
+is one that makes POST, PUT or PATCH calls, or calls a served tool with a body argument (including a state-backed
+bulk DELETE), without `capture.network.request_body`. A DELETE whose served tool has no body argument does not
+require that selection.
 
 Agreement covers only the calls the probes make, after the mapping the answers allow. Clocks compared by format
 and fields normalized under explicit generation rules can still differ in content, and an equal answer after a write shows the state matched for that
@@ -1181,7 +1217,7 @@ read, not that the write had no other effect.
 ## Compatibility verification
 
 `npm run verify:agentenv:environment` is the hosted `real-agentenv` lane
-described in [testing](testing.md#exported-environment-bundles). It projects
+described in [exported bundle verification](testing-lanes.md#exported-environment-bundles). It projects
 the Grafana-shaped source-owned capture through the built CLI, packs the
 checkout, exports a bundle with `--package-tarball`, runs it with the pinned
 `agentenv-framework` release on the runner's Docker and requires the smoke task

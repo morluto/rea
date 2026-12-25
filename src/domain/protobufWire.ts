@@ -1,7 +1,7 @@
+import { coverageStatusSchema } from "./coverage.js";
 import { z } from "zod";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 
-/** Optional decoding applies only to explicitly selected capture records. */
 export const protobufOptionsSchema = z.strictObject({
   framing: z
     .enum(["auto", "raw", "grpc", "grpc-web", "grpc-web-text"])
@@ -18,7 +18,6 @@ export const protobufOptionsSchema = z.strictObject({
 const index = z.number().int().nonnegative();
 const issueSchema = z.strictObject({ offset: index, reason: z.string() });
 
-/** Indices are scoped to the capture artifact, producer ordinal and body pointer. */
 export const protobufFieldSchema = z.strictObject({
   index,
   frame_index: index,
@@ -70,7 +69,7 @@ export const protobufFrameSchema = z.strictObject({
   payload_offset: index,
   bytes: index,
   compressed: z.boolean(),
-  status: z.enum(["complete", "partial", "unknown"]),
+  status: coverageStatusSchema,
   examined_bytes: index,
   error: issueSchema.exactOptional(),
   trailers: z
@@ -78,7 +77,6 @@ export const protobufFrameSchema = z.strictObject({
     .exactOptional(),
 });
 
-/** Flat facts avoid recursive advertised schemas and preserve same-number occurrences. */
 export const protobufDecodingObjectSchema = z.strictObject({
   pointer: z.string(),
   content_type: z.string().nullable(),
@@ -87,7 +85,7 @@ export const protobufDecodingObjectSchema = z.strictObject({
   framing: z.enum(["raw", "grpc", "grpc-web", "grpc-web-text"]),
   offset_basis: z.enum(["retained-body", "base64-decoded-body"]),
   decoded_bytes: index,
-  status: z.enum(["complete", "partial", "unknown"]),
+  status: coverageStatusSchema,
   examined_bytes: index,
   frames: z.array(protobufFrameSchema),
   fields: z.array(protobufFieldSchema),
@@ -95,7 +93,7 @@ export const protobufDecodingObjectSchema = z.strictObject({
   limitations: z.array(z.string()),
   schema: z
     .strictObject({
-      decoder: z.literal("protobuf-es-2.16.0"),
+      decoder: z.enum(["protobuf-es-2.16.0", "protobuf-es-2.17.0"]),
       descriptor_set_path: z.string(),
       descriptor_set_sha256: z.string().regex(/^[0-9a-f]{64}$/),
       descriptor_set_bytes: index,
@@ -103,7 +101,6 @@ export const protobufDecodingObjectSchema = z.strictObject({
     })
     .exactOptional(),
 });
-/** Validate coordinate relationships at the owner, before any consumer projects rows. */
 export const protobufDecodingSchema = protobufDecodingObjectSchema.superRefine(
   (body, context) => {
     const issue = (path: (string | number)[], message: string) =>

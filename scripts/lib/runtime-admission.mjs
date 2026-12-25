@@ -1,0 +1,38 @@
+export const unsupportedRuntimeMessage = (range, version) => {
+  if (typeof range !== "string" || range.length === 0) return undefined;
+  if (satisfiesNodeRange(range, version)) return undefined;
+  return (
+    `REA requires ${supportedReleaseProse(range)}; this process runs Node.js ${version}. ` +
+    "Install a supported release, then retry."
+  );
+};
+
+const supportedReleaseProse = (range) =>
+  `Node.js ${range
+    .split("||")
+    .map((clause) => {
+      const floor = /^(\^|>=)\s*(\d+\.\d+\.\d+)$/.exec(clause.trim());
+      if (floor === null) return clause.trim();
+      return floor[1] === ">="
+        ? `${floor[2]}+`
+        : `${floor[2].split(".")[0]}.x (>=${floor[2]})`;
+    })
+    .join(", ")}`;
+
+const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+const FLOOR = /^(>=|\^)\s*(\d+)\.(\d+)\.(\d+)$/;
+
+export const satisfiesNodeRange = (range, version) => {
+  const found = VERSION.exec(version);
+  if (found === null) return false;
+  const [, major, minor, patch] = found;
+  return range.split("||").some((clause) => {
+    const floor = FLOOR.exec(clause.trim());
+    if (floor === null) return false;
+    const [, operator, floorMajor, floorMinor, floorPatch] = floor;
+    if (Number(major) !== Number(floorMajor))
+      return operator === ">=" && Number(major) > Number(floorMajor);
+    if (minor !== floorMinor) return Number(minor) > Number(floorMinor);
+    return Number(patch) >= Number(floorPatch);
+  });
+};

@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -22,21 +23,19 @@ const ompPath = (env: Parameters<typeof supportedClients>[2]) =>
 
 describe("OMP configuration paths", () => {
   it("uses the default agent directory and OMP's environment overrides", () => {
-    expect(ompPath({})).toEqual({
+    expect(ompPath({})).toMatchObject({
       name: "omp",
       displayName: "OMP",
       configPath: "/home/a/.omp/agent/mcp.json",
       markerPath: "/home/a/.omp/agent",
       format: "omp",
     });
-    // OMP joins PI_CONFIG_DIR to the home directory.
     expect(ompPath({ PI_CONFIG_DIR: ".pi" })?.configPath).toBe(
       "/home/a/.pi/agent/mcp.json",
     );
     expect(ompPath({ PI_CODING_AGENT_DIR: "/custom/agent" })?.configPath).toBe(
       "/custom/agent/mcp.json",
     );
-    // Match OMP by resolving the override against the caller working directory.
     expect(ompPath({ PI_CODING_AGENT_DIR: "agent" })?.configPath).toBe(
       resolve("agent", "mcp.json"),
     );
@@ -50,7 +49,6 @@ describe("OMP configuration paths", () => {
     expect(ompPath({ PI_PROFILE: "legacy" })?.configPath).toBe(
       "/home/a/.omp/profiles/legacy/agent/mcp.json",
     );
-    // An explicitly empty OMP_PROFILE selects the default over PI_PROFILE.
     expect(ompPath({ OMP_PROFILE: "", PI_PROFILE: "legacy" })?.configPath).toBe(
       "/home/a/.omp/agent/mcp.json",
     );
@@ -123,11 +121,12 @@ describe("OMP disabledServers denylist", () => {
     );
     const status = async () =>
       (
-        await readClientRegistrationStatuses(home, entry, { environment: {} })
+        await readClientRegistrationStatuses(home, entry, {
+          platform: HOST_PLATFORM.platform,
+          environment: {},
+        })
       ).find(({ client: name }) => name === "omp");
     expect(await status()).toMatchObject({ state: "stale" });
-    // The enabledServers allowlist forces an `enabled: false` entry on, but
-    // the disabledServers denylist still wins over it.
     const disabledEntry = { ...registration, enabled: false };
     await writeFile(
       client.configPath,
@@ -151,7 +150,6 @@ describe("OMP disabledServers denylist", () => {
       }),
     );
     expect(await status()).toMatchObject({ state: "stale" });
-    // OMP infers stdio for a command entry without an explicit type.
     await writeFile(
       client.configPath,
       JSON.stringify({ mcpServers: { rea: registration } }),

@@ -6,7 +6,6 @@ import {
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   fixedAllowanceOptions,
-  fixedAllowanceRemediation,
   type FixedAllowanceKind,
 } from "./fixedAllowanceRemediation.js";
 
@@ -22,10 +21,31 @@ const forbidden = {
   ],
   bytes: [/Wait for an active analysis/u, /\bretry\b/iu, /fixed count/u],
   report: [/get_evidence_bundle/u, /complete CLI JSON output/u],
+  output: [
+    /does not leave a completed report/u,
+    /complete CLI JSON does not raise/u,
+  ],
   input: [/evidence reply/u, /file-size allowance for the evidence/u],
   capture: [/available host memory\. Retry/u, /live output may change/u],
   live: [/available host memory\. Retry/u, /unchanged request/u],
   work: [/worker CPU limits and observed signal/u],
+} as const;
+
+const required = {
+  parser:
+    /worker memory limits.*host memory do not raise.*complete input.*unchanged request.*fails/iu,
+  count: /fixed count.*waiting.*does not raise.*unchanged request.*fails/iu,
+  bytes:
+    /fixed byte allowance.*waiting.*does not raise.*unchanged request.*fails/iu,
+  report:
+    /does not leave a completed report or Evidence record.*CLI JSON does not raise.*unchanged request.*fails/iu,
+  output:
+    /output representation allowance.*may leave a completed report or Evidence record.*CLI JSON can stream.*unchanged request.*fails/iu,
+  input: /complete artifact.*evidence-reply.*does not admit.*do not truncate/iu,
+  capture:
+    /fixed capture allowance.*host memory do not raise.*unchanged request.*fails/iu,
+  live: /fixed capture allowance.*host memory do not raise.*live output may change/iu,
+  work: /fixed work allowance.*CPU time do not raise.*complete artifact.*unchanged request.*fails/iu,
 } as const;
 
 describe("resource constraint recovery shape", () => {
@@ -69,8 +89,6 @@ describe("resource constraint recovery shape", () => {
       "memory",
       "allowance_exceeded",
       null,
-      // The public options type cannot express both fields. This is the
-      // runtime object the constructor still has to normalize.
       conflict as never,
     );
     expect(error.recovery).toEqual({
@@ -89,6 +107,7 @@ describe("fixed allowance recovery", () => {
     ["count", "capacity"],
     ["bytes", "capacity"],
     ["report", "transport"],
+    ["output", "memory"],
     ["input", "file-size"],
     ["capture", "memory"],
     ["live", "memory"],
@@ -106,20 +125,10 @@ describe("fixed allowance recovery", () => {
       );
       const projected = projectAnalysisError(error);
       expect(projected.retryable).toBe(false);
-      expect(projected.remediation.action).toBe(
-        fixedAllowanceRemediation(allowance, kind),
-      );
       expect(projected.remediation.action).toContain(allowance);
+      expect(projected.remediation.action).toMatch(required[kind]);
       for (const pattern of forbidden[kind])
         expect(projected.remediation.action).not.toMatch(pattern);
-      if (kind === "live")
-        expect(projected.remediation.action).toContain(
-          "live output may change between requests",
-        );
-      if (kind === "capture")
-        expect(projected.remediation.action).toContain(
-          "Repeating the unchanged request fails the same way.",
-        );
     },
   );
 });

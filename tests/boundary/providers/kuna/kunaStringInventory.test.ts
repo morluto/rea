@@ -40,7 +40,6 @@ const document = () => ({
 const wire = (value: unknown) =>
   JSON.stringify(value).replace(/"@(\d+)"/gu, "$1");
 
-/** Stream `text` through a reader in `chunkBytes` pieces, as Kuna's stdout arrives. */
 const read = async (text: string, chunkBytes = 64 * 1024) => {
   const bytes = Buffer.from(text);
   const chunks: Buffer[] = [];
@@ -85,7 +84,19 @@ it("skips members it does not interpret without retaining them", async () => {
       strings: [{ ...row, score: 1, origin: { tool: [1] } }],
     }).replace('"functions":[]', '"functions":[],"__proto__":{"text":1}'),
   );
-  expect(result).toMatchObject({ ok: true, value: { items: [{}] } });
+  if (!result.ok) throw result.error;
+  expect(result.value.items).toEqual([
+    {
+      address: "0x20000000000001",
+      value: "a\nΔelta",
+      string: {
+        encoding: "utf8",
+        encoding_status: "observed",
+        termination: "present_or_not_required",
+        byte_length: 9,
+      },
+    },
+  ]);
 });
 
 it.each([
@@ -109,7 +120,6 @@ it.each([
     "referencing functions",
     { strings: [{ ...row, functions: [{ name: "main" }] }] },
   ],
-  ["duplicate identity", { count: 2, strings: [row, row] }],
   [
     "nonadjacent duplicate identity",
     {
@@ -155,7 +165,6 @@ it("indexes canonical u64 addresses and keeps each encoding at the same address"
     wire({ ...document(), count: rows.length, strings: rows }),
     3,
   );
-  expect(result.ok).toBe(true);
   if (!result.ok) throw result.error;
   expect(result.value.items.map(({ address }) => address)).toEqual([
     "0x0",
@@ -192,7 +201,6 @@ it("indexes canonical u64 addresses and keeps each encoding at the same address"
 
 it("looks up an empty validated inventory", async () => {
   const { result } = await read(wire({ ...document(), count: 0, strings: [] }));
-  expect(result.ok).toBe(true);
   if (!result.ok) throw result.error;
   expect(kunaStringsAtAddress(result.value, "0x0")).toEqual([]);
 });
@@ -233,7 +241,6 @@ it("signals the first contradiction while Kuna is still writing", async () => {
 
 it("refuses retention beyond live heap headroom and stops the scan", async () => {
   const heap = v8.getHeapStatistics();
-  // The first retained row samples headroom.
   vi.mocked(v8.getHeapStatistics).mockReturnValueOnce({
     ...heap,
     total_available_size: 1024,
@@ -261,7 +268,6 @@ it("refuses a kept string while it is assembled, before Kuna finishes it", async
     ...heap,
     total_available_size: 1024,
   });
-  // One sampling interval of text, still inside one unterminated string.
   reader.write(Buffer.from("x".repeat(64 * 1024)));
   await new Promise((resolve) => setImmediate(resolve));
   expect(reader.rejection).toMatchObject({
@@ -295,7 +301,6 @@ it("drops ignored strings unassembled, without sampling headroom", async () => {
     wire({ ...document(), padding: "x".repeat(4 * 1024 * 1024) }),
   );
   expect(result.ok).toBe(true);
-  // Only the one retained row's admission is sampled.
   expect(vi.mocked(v8.getHeapStatistics).mock.calls.length - sampled).toBe(1);
 });
 
@@ -324,7 +329,38 @@ it.each([
   { encoding: "utf8", text: "hello\u0000", length: 6, byte_length: 7 },
   { encoding: "utf8", text: "hello\ud800", length: 6, byte_length: 9 },
   { encoding: "utf16", text: "Δelta", length: 5, byte_length: 12 },
+  { encoding: "utf8", text: "\udc00\ud800", length: 2, byte_length: 7 },
+  { encoding: "utf8", text: "😀", length: 1, byte_length: 5 },
 ])("rejects conflicting encoded string facts: %j", async (facts) => {
   const value = { ...document(), strings: [{ ...row, ...facts }] };
   expect((await read(wire(value))).result.ok).toBe(false);
+});
+
+it("preserves encoding_contradicts_text precedence and row_field fallback diagnostics", async () => {
+  const nulShort = {
+    ...document(),
+    strings: [{ ...row, text: "\u0000", length: 1, byte_length: 2 }],
+  };
+  expect((await read(wire(nulShort))).result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      diagnostics: { code: "encoding_contradicts_text" },
+    },
+  });
+  const badHex = {
+    ...document(),
+    strings: [{ ...row, address_hex: "0x01" }],
+  };
+  expect((await read(wire(badHex))).result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      diagnostics: {
+        code: "row_field",
+        member: "string",
+        field: "address_hex",
+      },
+    },
+  });
 });

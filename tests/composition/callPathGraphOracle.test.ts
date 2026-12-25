@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { createAnalysisExecution } from "../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../src/ports/AnalysisProvider.js";
 import { traceCallPath } from "../../src/application/CallPathTracing.js";
 import { ok } from "../../src/domain/result.js";
 
@@ -18,7 +18,6 @@ const traceSchema = z.object({
 });
 const addresses = ["0x1", "0x2", "0x3"];
 
-/** Enumerate simple paths independently of the production breadth-first traversal. */
 const pathsFrom = (
   graph: ReadonlyMap<string, readonly string[]>,
   path: string[],
@@ -60,13 +59,20 @@ it("matches a simple-path oracle for every three-node directed graph in both dir
           async (_, args) => {
             const address = String(args.procedure);
             expanded.push(address);
-            // Deliberately duplicated and reversed producer order.
             const related = [...(graph.get(address) ?? [])].reverse();
             return ok(
               createAnalysisExecution(
                 [...related, ...related],
                 { id: "oracle", name: "Oracle", version: null },
-                { relationshipCoverage: { status: "complete" } },
+                {
+                  relationshipCoverage: {
+                    status: "complete",
+                    discovery: {
+                      callers: { status: "complete" },
+                      callees: { status: "complete" },
+                    },
+                  },
+                },
               ),
             );
           },

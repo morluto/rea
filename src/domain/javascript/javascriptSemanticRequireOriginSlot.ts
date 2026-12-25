@@ -2,10 +2,9 @@ import type * as t from "@babel/types";
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 
-/** An unshadowed literal require and the member path selected from its result. */
 export interface JavaScriptRequireOrigin {
   readonly origin: JavaScriptModuleOrigin;
-  readonly call: t.CallExpression;
+  readonly call: t.CallExpression | t.OptionalCallExpression;
 }
 
 export type JavaScriptRequireLoaderFact =
@@ -20,24 +19,36 @@ type RequireOriginReader = (
   state: JavaScriptSemanticAnalysisState,
 ) => JavaScriptRequireOrigin | undefined;
 
+type ConvertedBuiltinReader = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+) => JavaScriptModuleOrigin | undefined;
+
 type RequireLoaderReader = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
   factoryBindingIds: ReadonlySet<string>,
 ) => JavaScriptRequireLoaderFact;
 
-/**
- * Require-origin queries are owned by javascriptSemanticRequireOrigin.ts, which
- * also depends on evaluation. Lower layers read them through this slot so the
- * import edge stays one way. The owner assigns both readers when it loads.
- */
 export const semanticRequireOriginReaders: {
-  origin: RequireOriginReader | undefined;
+  candidate: RequireOriginReader | undefined;
+  converted: ConvertedBuiltinReader | undefined;
   loader: RequireLoaderReader | undefined;
-} = { origin: undefined, loader: undefined };
+} = {
+  candidate: undefined,
+  converted: undefined,
+  loader: undefined,
+};
 
-export const readSemanticRequireOrigin: RequireOriginReader = (node, state) =>
-  semanticRequireOriginReaders.origin?.(node, state);
+export const readSemanticRequireOriginCandidate: RequireOriginReader = (
+  node,
+  state,
+) => semanticRequireOriginReaders.candidate?.(node, state);
+
+export const readSemanticConvertedBuiltinExport: ConvertedBuiltinReader = (
+  node,
+  state,
+) => semanticRequireOriginReaders.converted?.(node, state);
 
 export const readSemanticRequireLoader: RequireLoaderReader = (
   node,

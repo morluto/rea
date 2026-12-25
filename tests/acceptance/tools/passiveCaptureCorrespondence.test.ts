@@ -13,11 +13,12 @@ import {
 } from "../../../src/domain/webCaptureDiffSchemas.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import {
+  unselectBodyShapes,
   passiveNetworkCapture,
   withPassiveDroppedEvents,
 } from "../../fixtures/passiveNetworkCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, runFileCli } from "../../support/cli/cliFixture.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
 
 type Capture = {
   inspection: CompareWebCapturesInput["before"]["inspection"];
@@ -38,17 +39,8 @@ const add = (
   dimension: Case["dimension"],
   status: Case["status"],
 ) => cases.push({ name, before, after, dimension, status });
-const unselectedCapture = (paths: readonly string[] = []) => {
-  const capture = passiveNetworkCapture(paths);
-  capture.completeness.excluded.push({
-    section: "json_body_shapes",
-    reason: "not_approved",
-    count: null,
-  });
-  for (const request of capture.network.requests)
-    request.body_shapes.status = "not_approved";
-  return capture;
-};
+const unselectedCapture = (paths: readonly string[] = []) =>
+  unselectBodyShapes(passiveNetworkCapture(paths));
 const full = unselectedCapture(["/a", "/a"]);
 full.network.requests[1]!.status = 503;
 for (const retained of [0, 1]) {
@@ -171,8 +163,6 @@ for (const index of [0, 1, 2]) {
     "unknown",
   );
 }
-// Same retained positions/directions/opcodes can describe entirely different
-// original frames when both captures dropped a frame.
 const leftSocket = structuredClone(socket);
 leftSocket.network.websocket_connections[0]!.events.shift();
 const rightSocket = structuredClone(socket);
@@ -479,9 +469,6 @@ const expectComparison = (document: unknown, scenario: Case) => {
   });
 };
 
-// The single MCP connection below exercises every semantic permutation. CLI
-// subprocesses cover the distinct adapter outcomes without repeating startup
-// for each reversed input or dropped-frame position.
 const cliCaseNames = new Set([
   "heterogeneous HTTP omission 0",
   "partial inventory retains a request absent from complete peer",
@@ -516,9 +503,10 @@ cliTest.for(cases.filter(({ name }) => cliCaseNames.has(name)))(
       arguments: ["compare-web-captures", ...paths, "--json"],
       environment: { REA_LOG_LEVEL: "silent" },
     };
-    const response = await (scenario.name === "heterogeneous HTTP omission 0"
-      ? cli.run(invocation)
-      : runFileCli(cli, invocation));
+    const response = await cli.run({
+      ...invocation,
+      freshProcess: scenario.name === "heterogeneous HTTP omission 0",
+    });
     expect(response.exitCode, response.stderr).toBe(0);
     expectComparison(response.json, scenario);
   },

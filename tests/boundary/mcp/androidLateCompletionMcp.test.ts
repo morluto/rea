@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -13,6 +12,7 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("retains completed Android Evidence through the MCP cancellation delivery path", async () => {
   const fixture = await createJadxProtocolFixture();
@@ -53,9 +53,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
       },
     },
   );
-  const client = new Client({ name: "android-late-completion", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "android-late-completion",
+    version: "1",
+  });
   onTestFinished(async () => {
     controller.abort();
     vi.restoreAllMocks();
@@ -63,8 +64,6 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
     await server.close();
     await session.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const request = {
     name: "inspect_android_package",
     arguments: { path: fixture.apk },
@@ -87,9 +86,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   cancelOnCompletion = true;
   await expect(
     client.callTool(request, { signal: controller.signal }),
-  ).rejects.toThrow();
-  // The SDK suppresses a cancelled reply; observe the server's canonical
-  // recording/delivery boundary rather than treating client rejection as proof.
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   const { error } = parseMcpToolError(await delivered.promise);
   expect(error.code).toBe("cancelled");
   const reference = z

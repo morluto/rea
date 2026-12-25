@@ -6,7 +6,6 @@ const LEGACY_CATEGORIES = [
   ["_TtE", "extensions"],
 ] as const;
 
-/** Supported procedure categories derived from Swift symbol encodings. */
 export type SwiftTypeCategory = (typeof LEGACY_CATEGORIES)[number][1] | "other";
 
 const NOMINAL_CATEGORIES: ReadonlyMap<string, SwiftTypeCategory> = new Map([
@@ -16,10 +15,6 @@ const NOMINAL_CATEGORIES: ReadonlyMap<string, SwiftTypeCategory> = new Map([
   ["P", "protocols"],
 ]);
 
-/**
- * Recognize Swift manglings and decode literal module/nominal contexts.
- * Substitutions, generic contexts, and other encodings remain unknown.
- */
 export const classifySwiftSymbol = (
   name: string,
 ):
@@ -46,46 +41,28 @@ export const classifySwiftSymbol = (
   for (;;) {
     const end = identifierEnd(mangling, offset);
     if (end === undefined) {
-      // A protocol member retains its enclosing category, but only the exact
-      // descriptor terminal identifies the protocol itself.
       protocolIdentity =
         category === "protocols" && mangling.slice(offset) === "Mp";
-      // A zero-prefixed identifier uses word substitutions or Punycode. We
-      // cannot tell whether it continues a nested type or names a member, so
-      // retaining the outer category would be a guess.
-      if (
-        mangling.charAt(offset) === "0" ||
-        // A substituted module can introduce a constrained extension after
-        // the nominal type. This parser does not decode that context, so it
-        // cannot retain the preceding nominal category as the member's owner.
-        mangling.startsWith("AA", offset)
-      )
+      if (mangling.charAt(offset) === "0" || mangling.startsWith("AA", offset))
         category = null;
       break;
     }
-    const kind = mangling.charAt(end);
+    const kindOffset = filePrivateDiscriminatorEnd(mangling, end) ?? end;
+    const kind = mangling.charAt(kindOffset);
     const nominal = NOMINAL_CATEGORIES.get(kind);
     if (nominal === undefined) {
-      // Current swiftc emits protocol descriptors as `…<Nominal>Mp` without
-      // the nominal `P` marker (e.g. `_$s4main7ScoringMp`). Decode that exact
-      // suffix; unknown substitution encodings stay unclassified, never guessed.
-      if (mangling.slice(end) === "Mp") {
+      if (mangling.slice(kindOffset) === "Mp") {
         category = "protocols";
         protocolIdentity = true;
       } else if (kind === "E" && category !== null) category = "extensions";
       break;
     }
     category = nominal;
-    offset = end + 1;
+    offset = kindOffset + 1;
   }
   return { category, protocolIdentity };
 };
 
-/**
- * Prefixes accepted by Swift's demangler as manglings. This is deliberately
- * narrower than visible Swift runtime class names (`_Tt…`): those names are
- * useful metadata symbols but are not themselves demangler manglings.
- */
 const SWIFT_MANGLING_PREFIXES = [
   "_T0",
   "$S",
@@ -97,7 +74,6 @@ const SWIFT_MANGLING_PREFIXES = [
   "_$e",
 ] as const;
 
-/** Recognize names the Swift demangler accepts as mangled symbols. */
 export const isSwiftMangledSymbolName = (name: string): boolean =>
   SWIFT_MANGLING_PREFIXES.some((prefix) => name.startsWith(prefix));
 
@@ -114,12 +90,14 @@ export const isSwiftSymbolName = (name: string): boolean =>
 const identifierEnd = (
   mangling: string,
   offset: number,
+  initial?: "_",
 ): number | undefined => {
   const lengthToken = /^[1-9][0-9]*/u.exec(mangling.slice(offset))?.[0];
   if (lengthToken === undefined) return undefined;
   const start = offset + lengthToken.length;
+  if (initial !== undefined && mangling.charAt(start) !== initial)
+    return undefined;
   const end = start + Number(lengthToken);
-  // Swift identifiers with substitutions/punycode need a fuller decoder.
   if (
     !Number.isSafeInteger(end) ||
     end > mangling.length ||
@@ -127,4 +105,13 @@ const identifierEnd = (
   )
     return undefined;
   return end;
+};
+
+const filePrivateDiscriminatorEnd = (
+  mangling: string,
+  offset: number,
+): number | undefined => {
+  const end = identifierEnd(mangling, offset, "_");
+  if (end === undefined || !mangling.startsWith("LL", end)) return undefined;
+  return end + 2;
 };

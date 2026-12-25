@@ -1,6 +1,19 @@
 import { z } from "zod";
 import { prefixedDigestSchema } from "../digests.js";
 
+export const completeDelivery = () => ({
+  detail: z.literal("complete").optional().default("complete"),
+  view: z.never().exactOptional(),
+});
+
+export const summaryDelivery = <View extends z.ZodType>(view: View) => ({
+  detail: z.literal("summary"),
+  view: view.exactOptional(),
+});
+
+export const indexedValueRowSchema = <Value extends z.ZodType>(value: Value) =>
+  z.strictObject({ source_index: z.int().nonnegative(), value });
+
 export const summaryViewSchema = z.strictObject({ kind: z.literal("summary") });
 export const facetViewSchema = z.strictObject({
   kind: z.literal("facet"),
@@ -36,14 +49,6 @@ const sectionOrSymbolItemViewSchema = z.strictObject({
   collection: z.enum(["sections", "symbols"]),
   selector: z.union([indexSelectorSchema, nameSelectorSchema]),
 });
-/**
- * The collection-specific selector alternatives are expressed in the owning
- * contract so the advertised JSON Schema preserves them: modules accept
- * path/node_id, sections and symbols accept index/name. Refinement-only
- * constraints do not survive JSON Schema conversion, so the advertised
- * schema previously accepted combinations that runtime input validation
- * rejects.
- */
 export const itemViewSchema = z.discriminatedUnion("collection", [
   moduleItemViewSchema,
   sectionOrSymbolItemViewSchema,
@@ -55,7 +60,6 @@ export const pageViewSchema = z.strictObject({
   limit: z.int().positive(),
 });
 
-/** Bounded native function facets of already authenticated analyze_function Evidence. */
 export const nativeViewSchema = z.strictObject({
   kind: z.literal("native"),
   facet: z.enum([
@@ -91,30 +95,14 @@ export type ItemAnalysisView = z.output<typeof itemViewSchema>;
 export type PageAnalysisView = z.output<typeof pageViewSchema>;
 export type NativeFacetAnalysisView = z.output<typeof nativeViewSchema>;
 
-/** Views that group a capture's records into tools. */
-export type GroupingViewKind =
-  | "api-surface"
-  | "environment-manifest"
-  | "environment-state"
-  | "environment-coverage";
-
-/**
- * View request already admitted by analysisViewRequestSchema.
- * Projectors use this supertype so they do not import the request union.
- */
 export type AdmittedView = { readonly kind: string };
 
-/**
- * Restore the owning schema output after admission.
- * analysisViewRequestSchema already checked the fields for these kinds.
- */
 export const ownedView = <View extends { readonly kind: string }>(
   view: AdmittedView,
   ...kinds: readonly View["kind"][]
 ): View | undefined =>
   (kinds as readonly string[]).includes(view.kind) ? (view as View) : undefined;
 
-/** Narrow an admitted view after the projector has rejected other kinds. */
 export function assertOwnedView<View extends { readonly kind: string }>(
   view: AdmittedView,
   ...kinds: readonly View["kind"][]

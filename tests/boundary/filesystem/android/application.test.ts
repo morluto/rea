@@ -11,14 +11,18 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { minimalElfImage } from "../../../fixtures/nativeHeaders.js";
 import {
   createNonApplicationZipInventory,
   inventoryApplicationPackage,
   requireSuccessfulProjection,
+  writeApplicationZip,
 } from "../../../support/applicationSessionFixture.js";
 
-import { projectAndroidApplicationEvidence } from "../../../../src/application/android/AndroidApplicationService.js";
+import { projectAndroidApplicationEvidence } from "../../../../src/application/InventoryProjectionEvidence.js";
 import { androidApplicationProjectionResultSchema } from "../../../../src/domain/android/androidApplication.js";
+import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
+import { parseEvidence } from "../../../../src/domain/evidence.js";
 
 describe("Android application projection", () => {
   it("projects deterministic APK components and explicit bridge hypotheses", async () => {
@@ -35,10 +39,7 @@ describe("Android application projection", () => {
         Uint8Array.from([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0]),
       ),
     );
-    const elf = () =>
-      new Uint8ArrayReader(
-        Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]),
-      );
+    const elf = () => new Uint8ArrayReader(Uint8Array.from(minimalElfImage()));
     await writer.add("lib/arm64-v8a/libreactnativejni.so", elf());
     await writer.add("lib/arm64-v8a/libflutter.so", elf());
     await writer.add("lib/arm64-v8a/libunity.so", elf());
@@ -100,11 +101,69 @@ describe("Android application projection", () => {
     ).toBe(true);
     expect(left.limitations).toEqual(
       expect.arrayContaining([
-        "A bridge basis is inferred from the native path and is repeated for every managed component.",
+        expect.stringMatching(
+          /bridge basis.*inferred.*native path.*every managed component/iu,
+        ),
         "ZIP inventory cannot see the APK Signing Block, so an empty signing array does not mean the APK is unsigned.",
       ]),
     );
     expect(JSON.stringify(left)).not.toContain("opaque signing");
+  });
+
+  it("reports the APK's native library directory without inferring a binary ABI", async () => {
+    const root = await createTestTempDirectory("rea-android-abi-");
+    const path = join(root, "Fixture.apk");
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    const elf = () => new Uint8ArrayReader(Uint8Array.from(minimalElfImage()));
+    await writer.add("AndroidManifest.xml", new TextReader("fixture manifest"));
+    await writer.add("lib/arm64-v8a/", undefined, { directory: true });
+    await writer.add("lib/arm64-v8a/libsample.so", elf());
+    await writer.add(
+      "lib/Fixture-ABI/libunverified.so",
+      new TextReader("fixture"),
+    );
+    await writer.add("assets/lib/arm64-v8a/libnested.so", elf());
+    await writer.add("assets/libextra.so", elf());
+    await writer.add("./lib/arm64-v8a/libprefixed.so", elf());
+    await writer.add("lib/Fixture-e\u0301/libdecomposed.so", elf());
+    await writeFile(path, await writer.close());
+
+    const inventory = await inventoryApplicationPackage(path);
+    const projection = androidApplicationProjectionResultSchema.parse(
+      requireSuccessfulProjection(
+        projectAndroidApplicationEvidence({ inventory_evidence: [inventory] }),
+      ).normalized_result,
+    );
+    expect(projection.components.native_libraries).toHaveLength(6);
+    expect(projection.components.native_libraries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: "lib/arm64-v8a/libsample.so",
+          abi_directory: "arm64-v8a",
+        }),
+        expect.objectContaining({
+          path: "lib/Fixture-ABI/libunverified.so",
+          abi_directory: "Fixture-ABI",
+          format: "file",
+        }),
+        expect.objectContaining({
+          path: "assets/lib/arm64-v8a/libnested.so",
+          abi_directory: null,
+        }),
+        expect.objectContaining({
+          path: "assets/libextra.so",
+          abi_directory: null,
+        }),
+        expect.objectContaining({
+          path: "lib/arm64-v8a/libprefixed.so",
+          abi_directory: null,
+        }),
+        expect.objectContaining({
+          path: "lib/Fixture-\u00e9/libdecomposed.so",
+          abi_directory: "Fixture-e\u0301",
+        }),
+      ]),
+    );
   });
 
   it("rejects non-APK inventory Evidence", async () => {
@@ -127,17 +186,14 @@ describe("Android application projection", () => {
   });
 
   it("keeps uppercase path-derived bytecode families distinct from byte validity", async () => {
-    const root = await createTestTempDirectory("rea-android-suffixes-");
-    const path = join(root, "Suffixes.apk");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    for (const entry of [
-      "classes.DEX",
-      "extra.dex",
-      "Main.CLASS",
-      "Other.class",
-    ])
-      await writer.add(entry, new TextReader("unrecognized bytes"));
-    await writeFile(path, await writer.close());
+    const path = await writeApplicationZip(
+      "rea-android-suffixes-",
+      "Suffixes.apk",
+      ["classes.DEX", "extra.dex", "Main.CLASS", "Other.class"].map((path) => ({
+        path,
+        content: "unrecognized bytes",
+      })),
+    );
 
     const inventory = await inventoryApplicationPackage(path);
     const result = projectAndroidApplicationEvidence({
@@ -167,6 +223,23 @@ describe("Android application projection", () => {
       "Runtime families are inferred from inventory formats and paths; filename suffixes do not establish valid DEX or JVM class bytes.",
     );
   });
+});
+
+it("preserves the selected inventory subject through application projection", async () => {
+  const path = await writeApplicationZip(
+    "rea-android-subject-",
+    "Fixture.apk",
+    [{ path: "AndroidManifest.xml", content: "manifest" }],
+  );
+  const inventory = await inventoryApplicationPackage(path);
+  const selected = parseEvidence({
+    ...inventory,
+    subject: { ...inventory.subject, name: "Selected application" },
+  });
+  const result = projectAndroidApplicationEvidence({
+    inventory_evidence: [selected],
+  });
+  expect(requireSuccessfulProjection(result).subject).toEqual(selected.subject);
 });
 
 it("projects APK v1 metadata candidates at any META-INF depth", async () => {
@@ -224,12 +297,11 @@ describe("APK family without a root manifest", () => {
   const missingManifest =
     "No root AndroidManifest.xml occurrence was observed. The APK family comes from the .apk suffix of a ZIP archive, so these bytes may not be an APK.";
   const projectApk = async (entries: Record<string, string>) => {
-    const root = await createTestTempDirectory("rea-android-manifest-");
-    const path = join(root, "Plain.apk");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    for (const [entry, text] of Object.entries(entries))
-      await writer.add(entry, new TextReader(text));
-    await writeFile(path, await writer.close());
+    const path = await writeApplicationZip(
+      "rea-android-manifest-",
+      "Plain.apk",
+      Object.entries(entries).map(([path, content]) => ({ path, content })),
+    );
     const inventory = await inventoryApplicationPackage(path);
     return androidApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(
@@ -284,22 +356,15 @@ it("retains encrypted native library paths as unknown component evidence", async
 
 describe("case-distinct APK resource names", () => {
   it("inventories and projects an APK whose resource names differ only in case", async () => {
-    const root = await createTestTempDirectory("rea-android-case-");
-    const path = join(root, "Shrunk.apk");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add(
-      "AndroidManifest.xml",
-      new Uint8ArrayReader(Uint8Array.from([3, 0, 8, 0])),
-    );
-    await writer.add(
-      "classes.dex",
-      new Uint8ArrayReader(
-        Uint8Array.from([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0]),
-      ),
-    );
-    await writer.add("res/2F.xml", new TextReader("upper"));
-    await writer.add("res/2f.xml", new TextReader("lower"));
-    await writeFile(path, await writer.close());
+    const path = await writeApplicationZip("rea-android-case-", "Shrunk.apk", [
+      { path: "AndroidManifest.xml", content: Uint8Array.from([3, 0, 8, 0]) },
+      {
+        path: "classes.dex",
+        content: Uint8Array.from([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0]),
+      },
+      { path: "res/2F.xml", content: "upper" },
+      { path: "res/2f.xml", content: "lower" },
+    ]);
 
     const inventory = await inventoryApplicationPackage(path);
     expect(inventory.normalized_result).toMatchObject({
@@ -321,27 +386,34 @@ describe("case-distinct APK resource names", () => {
     );
     expect(projection.components.manifests).toHaveLength(1);
     expect(projection.components.dex).toHaveLength(1);
-    expect(JSON.stringify(inventory)).toContain("res/2F.xml");
-    expect(JSON.stringify(inventory)).toContain("res/2f.xml");
-    expect(JSON.stringify(inventory)).toContain(
-      "English (en-US) Unicode case folding",
+    const graph = artifactInventoryResultSchema.parse(
+      inventory.normalized_result,
     );
+    for (const logicalPath of ["res/2F.xml", "res/2f.xml"]) {
+      expect(graph.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: logicalPath,
+          limitations: expect.arrayContaining([
+            expect.stringContaining("English (en-US) Unicode case folding"),
+          ]),
+        }),
+      );
+    }
   });
 });
 
 describe("Android bridge candidate coverage", () => {
   it("returns every component and bridge candidate from the inventory", async () => {
-    const root = await createTestTempDirectory("rea-android-complete-");
-    const path = join(root, "Fixture.apk");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
     const dex = Uint8Array.from([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0]);
-    for (let index = 0; index < 1_001; index += 1)
-      await writer.add(
-        `classes${String(index).padStart(4, "0")}.dex`,
-        new Uint8ArrayReader(dex),
-      );
-    await writer.add("lib/arm64-v8a/libnative.so", new TextReader("native"));
-    await writeFile(path, await writer.close());
+    const entries = Array.from({ length: 1_001 }, (_, index) => ({
+      path: `classes${String(index).padStart(4, "0")}.dex`,
+      content: dex,
+    }));
+    const path = await writeApplicationZip(
+      "rea-android-complete-",
+      "Fixture.apk",
+      [...entries, { path: "lib/arm64-v8a/libnative.so", content: "native" }],
+    );
 
     const inventory = await inventoryApplicationPackage(path);
     const result = projectAndroidApplicationEvidence({

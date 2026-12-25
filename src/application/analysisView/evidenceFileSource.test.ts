@@ -1,3 +1,4 @@
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -8,7 +9,7 @@ import {
   analysisViewNativeEvidence,
 } from "../../../tests/fixtures/analysisView.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { JsonInputPhysicalReadFailure } from "../JsonInputFile.js";
 import { failFileReadAfterAbort } from "../../../tests/support/failFileReadAfterAbort.js";
@@ -18,9 +19,51 @@ import { readEvidence } from "../../domain/evidenceValidation.js";
 import { isImmutableJsonSnapshot } from "../../domain/immutableJson.js";
 import { ok } from "../../domain/result.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
-import { readEvidenceFileSource } from "./evidenceFileSource.js";
+import {
+  readEvidenceFileSource,
+  shareEvidenceFileSource,
+} from "./evidenceFileSource.js";
+import type { Evidence } from "../../domain/evidence.js";
 
 describe("evidence-file source reads", () => {
+  it("uses one authenticated bundle for a pair of selections and reads again for a new request", async () => {
+    const root = await createTestTempDirectory("rea-shared-evidence-file-");
+    const path = join(root, "bundle.json");
+    const left = analysisViewNativeEvidence();
+    const right = analysisViewCaptureEvidence();
+    await writeFile(path, JSON.stringify(createEvidenceBundle([left, right])));
+    const readShared = shareEvidenceFileSource(path);
+    const selectedLeft = await readShared(path, {}, left.evidence_id, {
+      operation: "compare_artifacts",
+      path: ["left"],
+    });
+    if (!selectedLeft.ok) throw selectedLeft.error;
+    expect(selectedLeft.value.evidence_id).toBe(left.evidence_id);
+
+    await writeFile(path, JSON.stringify(createEvidenceBundle([left])));
+    const selectedRight = await readShared(path, {}, right.evidence_id, {
+      operation: "compare_artifacts",
+      path: ["right"],
+      resolveSelected: (record, lookup) => {
+        expect(lookup(left.evidence_id)).toBe(selectedLeft.value);
+        return ok(record);
+      },
+    });
+    if (!selectedRight.ok) throw selectedRight.error;
+    expect(selectedRight.value.evidence_id).toBe(right.evidence_id);
+
+    const independentlySelected = await shareEvidenceFileSource(path)(
+      path,
+      {},
+      right.evidence_id,
+      { operation: "compare_artifacts", path: ["right"] },
+    );
+    expect(independentlySelected).toMatchObject({
+      ok: false,
+      error: { issues: [{ path: ["right", "evidence_id"] }] },
+    });
+  });
+
   it("owns immutable authentication proofs for selected records and related bundle parents", async () => {
     const root = await createTestTempDirectory("rea-evidence-file-proof-");
     const single = join(root, "single.json");
@@ -64,7 +107,6 @@ describe("evidence-file source reads", () => {
     if (!fromBundle.ok) throw fromBundle.error;
     expect(parentChecked).toBe(true);
 
-    // A later read must authenticate new bytes rather than reuse a path-based proof.
     await writeFile(
       single,
       JSON.stringify({ ...source, normalized_result: { changed: true } }),
@@ -72,6 +114,32 @@ describe("evidence-file source reads", () => {
     expect(await readEvidenceFileSource(single)).toMatchObject({
       ok: false,
       error: { _tag: "EvidenceFileError", reason: "wrong-kind" },
+    });
+
+    await writeFile(single, JSON.stringify(source));
+    const abortController = new AbortController();
+    const abortReason = new Error("aborted during async resolveSelected");
+    const cancelledAsync = await readEvidenceFileSource(
+      single,
+      { signal: abortController.signal },
+      undefined,
+      {
+        operation: "compare_artifacts",
+        path: ["left"],
+        resolveSelected: async (record) => {
+          abortController.abort(abortReason);
+          await Promise.resolve();
+          return ok(record);
+        },
+      },
+    );
+    expect(cancelledAsync).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        operation: "compare_artifacts",
+        cause: abortReason,
+      },
     });
   });
 
@@ -130,7 +198,6 @@ describe("evidence-file source reads", () => {
     if (!selected.ok) throw selected.error;
     expect(selected.value.evidence_id).toBe(capture.evidence_id);
 
-    // Ambiguity and a missing selection are input errors that name the records held.
     const ambiguous = await readEvidenceFileSource(several);
     expect(ambiguous).toMatchObject({
       ok: false,
@@ -152,7 +219,19 @@ describe("evidence-file source reads", () => {
       },
     });
 
-    // Bundle authentication uses the same integrity classification as bundle import.
+    const empty = join(root, "empty.json");
+    await writeFile(empty, JSON.stringify(createEvidenceBundle([])));
+    for (const named of [undefined, absent])
+      expect(await readEvidenceFileSource(empty, {}, named)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisInputError",
+          userMessage: expect.stringContaining("holds no records"),
+          remediationAction:
+            "Select an Evidence file or bundle that holds a record.",
+        },
+      });
+
     const invalid = join(root, "invalid.json");
     await writeFile(invalid, JSON.stringify({ records: [{ hello: 1 }] }));
     expect(await readEvidenceFileSource(invalid)).toMatchObject({
@@ -166,87 +245,33 @@ describe("evidence-file source reads", () => {
 });
 
 describe("evidence-file read failure provenance", () => {
-  it("keeps a physical null read cause after the analysis-view request aborts", async () => {
-    const root = await createTestTempDirectory("rea-view-late-io-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const controller = new AbortController();
-    await failFileReadAfterAbort(
-      path,
-      controller,
-      new Error("later abort"),
-      null,
-    );
-    try {
-      const result = await readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "EvidenceFileError", reason: "io", path },
-      });
-      if (result.ok) throw new Error("Expected physical JSON read failure");
-      expect(result.error.cause).toBeNull();
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("preserves identical physical and abort causes for analysis-view reads", async () => {
-    const root = await createTestTempDirectory("rea-view-identical-abort-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const controller = new AbortController();
-    const physical = Object.assign(new Error("descriptor EIO"), {
-      code: "EIO",
-    });
-    await failFileReadAfterAbort(path, controller, physical, physical);
-    try {
-      const result = await readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "EvidenceFileError", reason: "io" },
-      });
-      if (result.ok) throw new Error("Expected physical JSON read failure");
-      expect(result.error.cause).toBe(physical);
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("preserves the caller cancellation reason during an analysis-view read", async () => {
-    const root = await createTestTempDirectory("rea-view-read-cancel-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const reader = await holdFirstFileRead(path);
-    const controller = new AbortController();
-    const reason = new Error("stop analysis-view read");
-    try {
-      const pending = readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      await reader.firstRead;
-      controller.abort(reason);
-      reader.release();
-      const result = await pending;
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisCancelledError",
-          operation: "inspect_analysis_view",
-        },
-      });
-      if (result.ok || !(result.error instanceof AnalysisCancelledError))
-        throw new Error("Expected cancelled analysis-view read");
-      expect(result.error.cause).toBe(reason);
-    } finally {
-      controller.abort(reason);
-      reader.release();
-      vi.restoreAllMocks();
-    }
-  });
+  const abortReason = new Error("later abort");
+  it.each([
+    ["a null cause", null],
+    ["the abort reason itself", abortReason],
+  ])(
+    "keeps a physical read failure with %s after an abort",
+    async (_, cause) => {
+      const root = await createTestTempDirectory("rea-view-late-io-");
+      const path = join(root, "capture.json");
+      await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
+      const controller = new AbortController();
+      await failFileReadAfterAbort(path, controller, abortReason, cause);
+      try {
+        const result = await readEvidenceFileSource(path, {
+          signal: controller.signal,
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: { _tag: "EvidenceFileError", reason: "io", path },
+        });
+        if (result.ok) throw new Error("Expected physical JSON read failure");
+        expect(result.error.cause).toBe(cause);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    },
+  );
 
   it("does not treat a caller reason with physical-read shape as a physical read", async () => {
     const root = await createTestTempDirectory("rea-view-opaque-cancel-");
@@ -261,13 +286,17 @@ describe("evidence-file read failure provenance", () => {
       const pending = readEvidenceFileSource(path, {
         signal: controller.signal,
       });
-      await reader.firstRead;
+      await reader.reached(pending, "first file read");
       controller.abort(reason);
       reader.release();
       const result = await pending;
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "AnalysisCancelledError", cause: reason },
+        error: {
+          _tag: "AnalysisCancelledError",
+          operation: "inspect_analysis_view",
+          cause: reason,
+        },
       });
       if (result.ok || !(result.error instanceof AnalysisCancelledError))
         throw new Error(
@@ -308,7 +337,7 @@ it("keeps bundle-selection errors useful when operation labels exceed the reply 
   const operation = '\u0000"'.repeat(50_000);
   const records = [1, 2].map((ordinal) =>
     createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation,
@@ -326,7 +355,60 @@ it("keeps bundle-selection errors useful when operation labels exceed the reply 
   if (read.ok) throw new Error("Expected a record-selection error");
   const encoded = JSON.stringify(read);
   expect(Buffer.byteLength(encoded, "utf8")).toBeLessThan(8192);
-  for (const record of records) expect(encoded).toContain(record.evidence_id);
-  expect(encoded).toContain("operation omitted");
+  for (const record of records)
+    expect(read.error.userMessage).toContain(
+      `${record.evidence_id} (operation omitted)`,
+    );
   expect(encoded).not.toContain(operation);
+});
+
+describe("malformed Evidence file diagnostics (#8453)", () => {
+  const manyIssues = (count: number): Evidence => {
+    const source = structuredClone(analysisViewCaptureEvidence());
+    return {
+      ...source,
+      limitations: Array.from({ length: count }, (_value, index) => index),
+    } as unknown as Evidence;
+  };
+
+  it("keeps the typed file error and path with bounded diagnostics", async () => {
+    const root = await createTestTempDirectory("rea-evidence-many-issues-");
+    const path = join(root, "many.json");
+    await writeFile(path, JSON.stringify(manyIssues(125_000)));
+    const result = await readEvidenceFileSource(path);
+    if (result.ok) throw new Error("expected a rejected file");
+    expect(result.error).toMatchObject({
+      _tag: "EvidenceFileError",
+      reason: "wrong-kind",
+      path,
+    });
+    const issues = (result.error as { contentIssues?: readonly unknown[] })
+      .contentIssues;
+    expect(issues).toBeDefined();
+    expect(issues?.length ?? 0).toBeLessThan(1_000);
+    expect(Buffer.byteLength(JSON.stringify(issues), "utf8")).toBeLessThan(
+      1 << 20,
+    );
+    expect(issues).toContainEqual(
+      expect.objectContaining({
+        path: [],
+        message: expect.stringContaining("validator issues were omitted"),
+      }),
+    );
+  });
+
+  it("projects every issue when they fit the budget", async () => {
+    const root = await createTestTempDirectory("rea-evidence-few-issues-");
+    const path = join(root, "few.json");
+    await writeFile(path, JSON.stringify(manyIssues(3)));
+    const result = await readEvidenceFileSource(path);
+    if (result.ok) throw new Error("expected a rejected file");
+    const issues = (
+      result.error as { contentIssues?: readonly { message?: string }[] }
+    ).contentIssues;
+    expect(issues).toHaveLength(3);
+    expect(issues?.some(({ message }) => message?.includes("omitted"))).toBe(
+      false,
+    );
+  });
 });

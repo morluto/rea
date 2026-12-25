@@ -1,13 +1,16 @@
+import { addAbortListener } from "node:events";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
-  AnalysisCancelledError,
   AnalysisTimeoutError,
+  cancelledBy,
+  carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 
 export const PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS = 5_000;
 
 const OPERATION = "capture_browser_scenario" as const;
 
-// Chrome shutdown can take several seconds; expiry bounds the response, not ownership.
 export const PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS = 30_000;
 
 export const withPlaywrightExecutionBoundary = <Value>(
@@ -19,13 +22,11 @@ export const withPlaywrightExecutionBoundary = <Value>(
 ): Promise<Value> => {
   if (timeoutMs !== undefined && timeoutMs <= 0)
     return Promise.reject(timeoutError());
-  if (signal?.aborted === true)
-    return Promise.reject(
-      new AnalysisCancelledError(OPERATION, { cause: signal.reason }),
-    );
+  if (isAborted(signal)) return Promise.reject(cancelledBy(OPERATION, signal));
 
   return new Promise<Value>((resolve, reject) => {
     let settled = false;
+    let listener: ReturnType<typeof addAbortListener> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline =
       timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
@@ -36,15 +37,22 @@ export const withPlaywrightExecutionBoundary = <Value>(
         fail(timeoutError());
         return;
       }
-      timer = setTimeout(scheduleTimeout, Math.min(remaining, 2_147_483_647));
+      timer = setTimeout(
+        scheduleTimeout,
+        Math.min(remaining, MAX_NODE_TIMER_DELAY_MS),
+      );
       timer.unref();
     };
     const cleanup = (): void => {
       if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const succeed = (value: Value): void => {
       if (settled) return;
+      if (deadline !== undefined && performance.now() >= deadline) {
+        fail(timeoutError());
+        return;
+      }
       settled = true;
       cleanup();
       resolve(value);
@@ -56,12 +64,13 @@ export const withPlaywrightExecutionBoundary = <Value>(
       reject(error);
     };
     const onAbort = (): void => {
-      fail(new AnalysisCancelledError(OPERATION, { cause: signal?.reason }));
+      fail(cancelledBy(OPERATION, carriedReason(signal?.reason)));
     };
     scheduleTimeout();
     if (settled) return;
-    signal?.addEventListener("abort", onAbort, { once: true });
-    if (signal?.aborted === true) {
+    listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
+    if (isAborted(signal)) {
       onAbort();
       return;
     }

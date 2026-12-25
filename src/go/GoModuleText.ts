@@ -1,6 +1,6 @@
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { GoModule, GoModuleMetadata } from "../domain/go/goBinary.js";
 
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const escapes = new Map([
   ["a", 7],
   ["b", 8],
@@ -13,6 +13,15 @@ const escapes = new Map([
   ['"', 34],
 ]);
 
+const quotedFieldEnd = (input: string): number => {
+  for (let index = 1; index < input.length; index += 1) {
+    const character = input[index];
+    if (character === "\\") index += 1;
+    else if (character === '"' || character === "\n") return index;
+  }
+  return input.length;
+};
+
 const quoted = (input: string): { value: string; end: number } | null => {
   if (input.startsWith("`")) {
     const end = input.indexOf("`", 1);
@@ -21,26 +30,26 @@ const quoted = (input: string): { value: string; end: number } | null => {
       : { value: input.slice(1, end).replace(/\r/g, ""), end: end + 1 };
   }
   if (!input.startsWith('"')) return null;
-  const output = Buffer.alloc(input.length * 3);
+  const output = Buffer.alloc(quotedFieldEnd(input) * 3);
   let length = 0;
   for (let index = 1; index < input.length;) {
     const character = input[index];
     if (character === '"') {
-      try {
-        return {
-          value: utf8.decode(output.subarray(0, length)),
-          end: index + 1,
-        };
-      } catch {
-        return null;
-      }
+      const value = decodeUtf8PreservingBomOrNull(output.subarray(0, length));
+      return value === null ? null : { value, end: index + 1 };
     }
     if (character === "\n") return null;
     if (character !== "\\") {
-      const point = input.codePointAt(index);
-      if (point === undefined) return null;
-      length += output.write(String.fromCodePoint(point), length, "utf8");
-      index += point > 0xffff ? 2 : 1;
+      const start = index;
+      do {
+        index += 1;
+      } while (
+        index < input.length &&
+        input[index] !== '"' &&
+        input[index] !== "\n" &&
+        input[index] !== "\\"
+      );
+      length += output.write(input.slice(start, index), length, "utf8");
       continue;
     }
     const escaped = input[index + 1];
@@ -101,7 +110,9 @@ const setting = (input: string): { key: string; value: string } | null => {
   return /[ \t\r\n"`]/.test(rawValue) ? null : { key, value: rawValue };
 };
 
-const moduleLine = (fields: string[]): GoModule | null => {
+const moduleLine = (
+  fields: string[],
+): NonNullable<GoModule["replacement"]> | null => {
   const [path, version] = fields;
   if (
     (fields.length !== 2 && fields.length !== 3) ||
@@ -109,7 +120,7 @@ const moduleLine = (fields: string[]): GoModule | null => {
     version === undefined
   )
     return null;
-  return { path, version, sum: fields[2] ?? null, replacement: null };
+  return { path, version, sum: fields[2] ?? null };
 };
 
 interface ModuleSourceLine {
@@ -122,13 +133,8 @@ function* moduleSourceLines(source: Buffer): Generator<ModuleSourceLine> {
   while (start < source.length) {
     const newline = source.indexOf(10, start);
     const end = newline < 0 ? source.length : newline;
-    let line: string | Buffer;
     const bytes = source.subarray(start, end);
-    try {
-      line = utf8.decode(bytes);
-    } catch {
-      line = bytes;
-    }
+    const line = decodeUtf8PreservingBomOrNull(bytes) ?? bytes;
     yield { line, terminated: newline >= 0 };
     if (newline < 0) return;
     start = newline + 1;
@@ -139,7 +145,6 @@ const modulePrefixes = ["mod\t", "dep\t", "=>\t"].map((prefix) =>
   Buffer.from(prefix),
 );
 
-/** Decode an unframed Go module body while retaining non-UTF-8 line bytes exactly. */
 export const parseGoModuleBytes = (source: Buffer): GoModuleMetadata => {
   let path: string | null = null;
   let main: GoModule | null = null;
@@ -172,20 +177,17 @@ export const parseGoModuleBytes = (source: Buffer): GoModuleMetadata => {
       const value = moduleLine(line.slice(4).split("\t"));
       last = null;
       if (value !== null && (!line.startsWith("mod\t") || main === null)) {
-        if (line.startsWith("mod\t")) main = value;
-        else dependencies.push(value);
-        last = value;
+        const module = Object.assign(value, { replacement: null });
+        if (line.startsWith("mod\t")) main = module;
+        else dependencies.push(module);
+        last = module;
         continue;
       }
     } else if (line.startsWith("=>\t")) {
       const fields = line.slice(3).split("\t");
       const value = moduleLine(fields);
       if (fields.length === 3 && value !== null && last !== null) {
-        last.replacement = {
-          path: value.path,
-          version: value.version,
-          sum: value.sum,
-        };
+        last.replacement = value;
         last = null;
         continue;
       }

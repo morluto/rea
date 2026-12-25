@@ -6,8 +6,8 @@ import {
 import type {
   ExecutionOptions,
   ProviderIdentity,
-} from "../application/AnalysisProvider.js";
-import type { ElectronObservationPort } from "../application/javascript/ElectronObservationPort.js";
+} from "../ports/AnalysisProvider.js";
+import type { ElectronObservationPort } from "../ports/javascript/ElectronObservationPort.js";
 import {
   electronPageInspectionSchema,
   electronTargetListSchema,
@@ -15,45 +15,52 @@ import {
   type ElectronTargetList,
   type InspectElectronPageInput,
   type ListElectronTargetsInput,
+  type ElectronPagePartialObservation,
 } from "../domain/javascript/electronObservation.js";
 import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
-  discoverCdpEndpoint,
   hasCdpTargetWebSocket,
   type CdpEndpointDiscovery,
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
   closeCdpTargetSession,
+  openCdpEndpoint,
   openCdpTargetSession,
+  type CdpOpenedEndpoint,
   type CdpTargetSession,
 } from "./CdpTargetSession.js";
 import { inspectCdpElectronPage } from "./CdpElectronInspection.js";
 import {
   authorizedElectronFile,
+  ElectronFileScope,
   mapElectronFileAuthorizationFailure,
   retryElectronFileCleanup,
 } from "./ElectronFileScope.js";
 
 import { CDP_ELECTRON_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  providerCleanupErrorFromFailures,
+} from "../domain/analysisErrorCleanup.js";
+import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   CdpTargetSessionOwner,
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
-/** Passive Electron provider for local file pages exposed by loopback CDP. */
+import { errorMessage } from "../kernel/errorMessage.js";
 export class CdpElectronProvider implements ElectronObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
+  readonly #files = new ElectronFileScope();
   readonly #asarHeaderAdmission: AsarHeaderAdmission;
 
-  /** The admission comes from the composition root's environment; default otherwise. */
   constructor(
     asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
   ) {
@@ -83,7 +90,7 @@ export class CdpElectronProvider implements ElectronObservationPort {
       await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
     const outcomes = await Promise.allSettled([
       this.#owner.close(),
-      retryElectronFileCleanup(),
+      retryElectronFileCleanup(this.#files),
     ]);
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" ? [outcome.reason as unknown] : [],
@@ -101,15 +108,12 @@ export class CdpElectronProvider implements ElectronObservationPort {
       const typed = mapped.filter(
         (failure): failure is AnalysisError => failure instanceof AnalysisError,
       );
-      throw new ProviderCleanupError(
+      throw providerCleanupErrorFromFailures(
         CDP_ELECTRON_PROVIDER_IDENTITY.id,
-        typed.flatMap((failure) => failure.cleanupResources),
-        { reason: "Electron transport and file cleanup remain incomplete" },
-        {
-          operation: "inspect_electron_page",
-          cause: new AggregateError(mapped),
-        },
-      ).bindCleanupDependencies(typed);
+        typed,
+        "Electron transport and file cleanup remain incomplete",
+        { operation: "inspect_electron_page", causes: mapped },
+      );
     }
   }
 
@@ -138,11 +142,15 @@ export class CdpElectronProvider implements ElectronObservationPort {
     let unconnectable = 0;
     let examined = 0;
     try {
-      discovery = await discoverCdpEndpoint(
+      const endpoint = await openCdpEndpoint(
         input.cdp_endpoint,
         "list_electron_targets",
-        options.signal,
+        { signal: options.signal, owner: this.#owner },
       );
+      discovery = endpoint.discovery;
+      // Listing needs only discovery, so a browser socket closes here.
+      if (endpoint.connection !== undefined)
+        await this.#owner.finish(endpoint.connection);
       throwIfElectronOperationCancelled(
         options.signal,
         "list_electron_targets",
@@ -162,6 +170,7 @@ export class CdpElectronProvider implements ElectronObservationPort {
           options.signal,
           "list_electron_targets",
           this.#asarHeaderAdmission,
+          this.#files,
         );
         if (path === undefined) {
           examined += 1;
@@ -214,48 +223,45 @@ export class CdpElectronProvider implements ElectronObservationPort {
         }),
       );
     } catch (cause: unknown) {
+      const completedPrefix = {
+        browser_version: discovery?.version ?? null,
+        examined_targets: examined,
+        discovered_targets: discovery?.targets.length ?? null,
+        allowed_targets: allowed,
+        excluded: {
+          unsupported_url: unsupportedUrl,
+          non_page: nonPage,
+        },
+        unconnectable_targets: unconnectable,
+        coverage:
+          "partial: target authorization stopped; remaining targets are unknown",
+      };
       const fileFailure = mapElectronFileAuthorizationFailure(
         cause,
         CDP_ELECTRON_PROVIDER_IDENTITY.id,
         "list_electron_targets",
         {
-          completed_prefix: {
-            browser_version: discovery?.version ?? null,
-            examined_targets: examined,
-            discovered_targets: discovery?.targets.length ?? null,
-            allowed_targets: allowed,
-            excluded: {
-              unsupported_url: unsupportedUrl,
-              non_page: nonPage,
-            },
-            unconnectable_targets: unconnectable,
-            coverage:
-              "partial: target authorization stopped; remaining targets are unknown",
-          },
+          completed_prefix: completedPrefix,
         },
       );
       if (fileFailure !== undefined) return err(fileFailure);
+      const failure = providerError(cause, "list_electron_targets");
+      if (options.signal?.aborted !== true) return err(failure);
+      const cancellation = cancelledBy(
+        "list_electron_targets",
+        options.signal,
+        {
+          diagnostics: { completed_prefix: completedPrefix },
+        },
+      );
       return err(
-        options.signal?.aborted === true
-          ? new AnalysisCancelledError("list_electron_targets", {
-              cause: options.signal.reason,
-              diagnostics: {
-                completed_prefix: {
-                  browser_version: discovery?.version ?? null,
-                  examined_targets: examined,
-                  discovered_targets: discovery?.targets.length ?? null,
-                  allowed_targets: allowed,
-                  excluded: {
-                    unsupported_url: unsupportedUrl,
-                    non_page: nonPage,
-                  },
-                  unconnectable_targets: unconnectable,
-                  coverage:
-                    "partial: target authorization stopped; remaining targets are unknown",
-                },
-              },
-            })
-          : providerError(cause, "list_electron_targets"),
+        failure.cleanupIncomplete
+          ? analysisErrorWithCleanupDependencies(
+              cancellation,
+              failure,
+              "list_electron_targets",
+            )
+          : cancellation,
       );
     }
   }
@@ -274,135 +280,105 @@ export class CdpElectronProvider implements ElectronObservationPort {
     input: InspectElectronPageInput,
     options: ExecutionOptions,
   ): Promise<Result<ElectronPageInspection, AnalysisError>> {
+    let endpoint: CdpOpenedEndpoint | undefined;
     let targetSession: CdpTargetSession | undefined;
-    let cleanupFailure: AnalysisError | undefined;
-    let result: Result<ElectronPageInspection, AnalysisError>;
-    try {
-      const discovery = await discoverCdpEndpoint(
-        input.cdp_endpoint,
-        "inspect_electron_page",
-        options.signal,
-      );
-      const target = await authorizeTarget(
-        discovery,
-        input.target_id,
-        this.#asarHeaderAdmission,
-        options.signal,
-      );
-      targetSession = await openCdpTargetSession(
-        discovery,
-        target,
-        "inspect_electron_page",
-        options.signal,
-        {
-          commandTimeoutMs: selectedCdpCommandTimeoutMs(
-            input.command_timeout_ms,
-          ),
-        },
-        this.#owner,
-      );
-      result = ok(
-        electronPageInspectionSchema.parse(
-          await inspectCdpElectronPage({
-            connection: targetSession.connection,
-            sessionId: targetSession.sessionId,
-            discovery,
-            target,
-            input,
-            asarHeaderAdmission: this.#asarHeaderAdmission,
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-            ...(options.progress === undefined
-              ? {}
-              : { progress: options.progress }),
-          }),
-        ),
-      );
-    } catch (cause: unknown) {
-      result = err(providerError(cause, "inspect_electron_page"));
-    } finally {
-      if (targetSession !== undefined)
+    const operation = "inspect_electron_page";
+    let cleanupIncomplete = false;
+    const result = await runOwned<ElectronPageInspection>(
+      async () => {
         try {
-          await closeCdpTargetSession(
-            targetSession,
-            ["Debugger", "Runtime", "Page"],
+          const commandTimeoutMs = selectedCdpCommandTimeoutMs(
+            input.command_timeout_ms,
+          );
+          endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+            signal: options.signal,
+            owner: this.#owner,
+            commandTimeoutMs,
+          });
+          const { discovery } = endpoint;
+          const target = await authorizeTarget(
+            discovery,
+            input.target_id,
+            this.#asarHeaderAdmission,
+            this.#files,
             options.signal,
-            this.#owner,
+          );
+          targetSession = await openCdpTargetSession(
+            endpoint,
+            target,
+            operation,
+            {
+              signal: options.signal,
+              commandTimeoutMs,
+              owner: this.#owner,
+            },
+          );
+          return ok(
+            electronPageInspectionSchema.parse(
+              await inspectCdpElectronPage({
+                connection: targetSession.connection,
+                sessionId: targetSession.sessionId,
+                discovery,
+                target,
+                input,
+                asarHeaderAdmission: this.#asarHeaderAdmission,
+                files: this.#files,
+                ...(options.signal === undefined
+                  ? {}
+                  : { signal: options.signal }),
+                ...(options.progress === undefined
+                  ? {}
+                  : { progress: options.progress }),
+              }),
+            ),
           );
         } catch (cause: unknown) {
-          cleanupFailure =
-            cause instanceof AnalysisError
-              ? cause
-              : new ProviderCleanupError(
-                  CDP_ELECTRON_PROVIDER_IDENTITY.id,
-                  [input.target_id],
-                  {
-                    reason:
-                      cause instanceof Error ? cause.message : String(cause),
-                  },
-                  { operation: "inspect_electron_page", cause },
-                );
+          return err(providerError(cause, operation));
         }
-    }
-    const finalCancellation =
-      result.ok && options.signal?.aborted === true
-        ? new AnalysisCancelledError("inspect_electron_page", {
-            cause: options.signal.reason,
-            partialObservation: {
-              kind: "electron-page-observation",
-              inspection: result.value,
-              cleanup:
-                cleanupFailure === undefined
-                  ? "transport-closed"
-                  : "incomplete",
-            },
-          })
-        : undefined;
-    if (cleanupFailure !== undefined) {
-      if (finalCancellation !== undefined)
-        return err(
-          bindCdpTransportCleanup(
-            cleanupFailure,
-            analysisErrorWithCleanupFailure(
-              finalCancellation,
-              cleanupFailure,
-              "inspect_electron_page",
-            ),
-          ),
-        );
-      if (!result.ok)
-        return err(
-          bindCdpTransportCleanup(
-            cleanupFailure,
-            analysisErrorWithCleanupFailure(
-              result.error,
-              cleanupFailure,
-              "inspect_electron_page",
-            ),
-          ),
-        );
-      return err(
-        bindCdpTransportCleanup(
-          cleanupFailure,
-          new ProviderCleanupError(
-            CDP_ELECTRON_PROVIDER_IDENTITY.id,
-            cleanupFailure.cleanupResources,
-            { cleanup_error: cleanupFailure.message },
-            {
-              operation: "inspect_electron_page",
-              cause: cleanupFailure,
-              partialObservation: {
-                kind: "electron-page-observation",
-                inspection: result.value,
-                cleanup: "incomplete",
+      },
+      {
+        operation,
+        providerId: CDP_ELECTRON_PROVIDER_IDENTITY.id,
+        signal: options.signal,
+        partial: (inspection) =>
+          ({
+            kind: "electron-page-observation",
+            inspection,
+            cleanup: cleanupIncomplete ? "incomplete" : "transport-closed",
+          }) satisfies ElectronPagePartialObservation,
+        close: async () => {
+          // An unattached browser socket still belongs to this operation.
+          const unattached =
+            endpoint?.connection !== targetSession?.connection
+              ? endpoint?.connection
+              : undefined;
+          if (targetSession === undefined && unattached === undefined) return;
+          try {
+            if (targetSession !== undefined)
+              await closeCdpTargetSession(
+                targetSession,
+                options.signal,
+                this.#owner,
+              );
+            if (unattached !== undefined) await this.#owner.finish(unattached);
+          } catch (cause: unknown) {
+            cleanupIncomplete = true;
+            const cleanupFailure =
+              cause instanceof AnalysisError ? cause : undefined;
+            const failure = new ProviderCleanupError(
+              CDP_ELECTRON_PROVIDER_IDENTITY.id,
+              cleanupFailure?.cleanupResources ?? [input.target_id],
+              {
+                cleanup_error: cleanupFailure?.message ?? errorMessage(cause),
               },
-            },
-          ),
-        ),
-      );
-    }
-    if (!result.ok) return result;
-    if (finalCancellation !== undefined) return err(finalCancellation);
-    return result;
+              { operation, cause },
+            );
+            throw bindCdpTransportCleanup(cause, failure);
+          }
+        },
+      },
+    );
+    return finalizedResult(result);
   }
 
   async #withAdmission<Value>(
@@ -435,28 +411,31 @@ const authorizeTarget = async (
   discovery: CdpEndpointDiscovery,
   targetId: string,
   asarHeaderAdmission: AsarHeaderAdmission,
+  files: ElectronFileScope,
   signal?: AbortSignal,
 ): Promise<CdpEndpointTarget> => {
-  throwIfElectronOperationCancelled(signal, "inspect_electron_page");
+  const operation = "inspect_electron_page";
+  throwIfElectronOperationCancelled(signal, operation);
   const target = selectCdpDiscoveryTarget(
     discovery.targets,
     targetId,
-    "inspect_electron_page",
+    operation,
     discovery.ambiguousTargetIds,
   );
   if (target === undefined)
-    throw new BrowserObservationError("inspect_web_page", "target_not_found");
+    throw new BrowserObservationError(operation, "target_not_found");
   if (target.type !== "page")
-    throw new BrowserObservationError("inspect_web_page", "target_not_allowed");
+    throw new BrowserObservationError(operation, "target_not_allowed");
   const path = await authorizedElectronFile(
     target.url,
     signal,
-    "inspect_electron_page",
+    operation,
     asarHeaderAdmission,
+    files,
   );
-  throwIfElectronOperationCancelled(signal, "inspect_electron_page");
+  throwIfElectronOperationCancelled(signal, operation);
   if (path === undefined)
-    throw new BrowserObservationError("inspect_web_page", "target_not_allowed");
+    throw new BrowserObservationError(operation, "target_not_allowed");
   return target;
 };
 
@@ -464,8 +443,7 @@ const throwIfElectronOperationCancelled = (
   signal: AbortSignal | undefined,
   operation: "list_electron_targets" | "inspect_electron_page",
 ): void => {
-  if (signal?.aborted === true)
-    throw new AnalysisCancelledError(operation, { cause: signal.reason });
+  if (signal?.aborted === true) throw cancelledBy(operation, signal);
 };
 
 const providerError = (

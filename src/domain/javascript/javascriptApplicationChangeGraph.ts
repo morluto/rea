@@ -9,7 +9,9 @@ import type {
   ApplicationNode,
 } from "./javascriptApplicationGraphSchemas.js";
 import type { ApplicationGraphEvidence } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
+import { joinCoverageStatus } from "../coverage.js";
+import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 
@@ -21,12 +23,10 @@ interface ChangeGraphInput {
   readonly items: readonly ApplicationVersionComparisonItem[];
 }
 
-/** Complete cross-version graph projection. */
 export interface ApplicationChangeGraphProjection {
   readonly graph: JavaScriptApplicationGraph;
 }
 
-/** Merge compared nodes and add inferred right-to-left changed_from edges. */
 export const buildJavaScriptApplicationChangeGraph = (
   input: ChangeGraphInput,
 ): ApplicationChangeGraphProjection => {
@@ -36,7 +36,7 @@ export const buildJavaScriptApplicationChangeGraph = (
     compareUnicodeCodePoints(left.node_id, right.node_id),
   );
   const retained = new Set(mergedNodes.map(({ node_id }) => node_id));
-  const preferredRoots = uniqueSorted([
+  const rootNodeIds = uniqueSorted([
     ...input.right.root_node_ids,
     ...input.left.root_node_ids,
   ]).filter((nodeId) => retained.has(nodeId));
@@ -57,7 +57,6 @@ export const buildJavaScriptApplicationChangeGraph = (
     changedFromEdge(item, input, retained, leftById, rightById),
   );
   const candidateEdges = uniqueEdges([...sourceEdges, ...comparisonEdges]);
-  const rootNodeIds = preferredRoots.filter((nodeId) => retained.has(nodeId));
   const fallbackRoot = mergedNodes[0]?.node_id;
   const steps = createImmutableJavaScriptApplicationGraphSteps({
     schema: "JavaScriptApplicationGraph",
@@ -108,7 +107,6 @@ const changedFromEdge = (
   if (
     item.match.status !== "matched" ||
     item.status === "unchanged" ||
-    // Pairing and uncertainty remain in the item; neither establishes a change.
     (item.status === "unknown" &&
       !item.dimensions.some(
         (dimension) => dimension !== "location" && dimension !== "coverage",
@@ -151,9 +149,6 @@ const comparisonEvidence = (
 ): ApplicationGraphEvidence => {
   const source =
     right?.observations[0]?.evidence ?? left?.observations[0]?.evidence;
-  const complete =
-    input.left.coverage.status === "complete" &&
-    input.right.coverage.status === "complete";
   return {
     authority: "cross-version-comparison",
     state: "inferred",
@@ -174,23 +169,7 @@ const comparisonEvidence = (
       operation: "compare_application_versions",
       executable_sha256: null,
     },
-    coverage: complete
-      ? {
-          status: "complete",
-          truncated: false,
-          omitted_count: 0,
-          limits: sourceCoverageLimits(input),
-        }
-      : {
-          status: "partial",
-          truncated:
-            input.left.coverage.truncated || input.right.coverage.truncated,
-          omitted_count: combineOmittedCounts(
-            input.left.coverage.omitted_count,
-            input.right.coverage.omitted_count,
-          ),
-          limits: sourceCoverageLimits(input),
-        },
+    coverage: changeGraphCoverage(input),
     limitations: [
       "Cross-version pairing is inferred from the stated match basis; changed_from does not prove runtime reachability.",
       ...item.limitations,
@@ -202,16 +181,16 @@ const comparisonEvidence = (
 const changeGraphCoverage = (
   input: ChangeGraphInput,
 ): JavaScriptApplicationGraph["coverage"] => {
-  if (
-    input.left.coverage.status === "complete" &&
-    input.right.coverage.status === "complete"
-  )
-    return {
-      status: "complete",
-      truncated: false,
-      omitted_count: 0,
-      limits: sourceCoverageLimits(input),
-    };
+  const joined = joinCoverageStatus([
+    applicationCoverageKnowledge(input.left.coverage.status),
+    applicationCoverageKnowledge(input.right.coverage.status),
+  ]);
+  if (joined !== "partial") {
+    const limits = sourceCoverageLimits(input);
+    return joined === "complete"
+      ? { status: joined, truncated: false, omitted_count: 0, limits }
+      : { status: joined, truncated: false, omitted_count: null, limits };
+  }
   return {
     status: "partial",
     truncated: input.left.coverage.truncated || input.right.coverage.truncated,
@@ -236,6 +215,4 @@ const combineOmittedCounts = (left: number | null, right: number | null) =>
   left === null || right === null ? null : left + right;
 
 const uniqueEdges = (edges: readonly ApplicationEdge[]): ApplicationEdge[] =>
-  [...new Map(edges.map((edge) => [edge.edge_id, edge])).values()].sort(
-    (left, right) => compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
+  uniqueSortedBy(edges, ({ edge_id }) => edge_id);

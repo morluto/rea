@@ -1,21 +1,18 @@
-/** Parsed documentation facts; callers never reinterpret Markdown boundaries. */
 export interface GuideSection {
   readonly guide: string;
   readonly heading: string;
   readonly content: string;
+  readonly ownContent: string;
   readonly ordinal: number;
+  readonly parent: GuideSection | undefined;
 }
 
-// The shipped bundle has tens of headings. These ceilings bound object count
-// and UTF-16 text retained by a complete index before allocating section text.
 const MAX_SECTIONS = 4096;
-// ATX has at most six enclosing levels over the admitted 4 MiB bundle.
 const MAX_EXPANDED_CHARACTERS = 6 * 4_194_304;
 
 const blank = (value: string | undefined): boolean =>
   value === " " || value === "\t";
 
-/** ATX closing hashes and ASCII whitespace, scanned once from each end. */
 const headingTitle = (raw: string): string => {
   let start = 0;
   let end = raw.length;
@@ -34,6 +31,8 @@ interface Heading {
   readonly level: number;
   readonly title: string;
   readonly start: number;
+  readonly ordinal: number;
+  readonly parent: number | undefined;
   end: number;
 }
 
@@ -43,7 +42,6 @@ const atxHeading = (
   const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/u.exec(line);
   if (match?.[1] === undefined) return undefined;
   const raw = match[2] ?? "";
-  // Closing hashes need whitespace; literal C# and escaped hashes survive.
   const title = headingTitle(raw);
   return { level: match[1].length, title };
 };
@@ -82,7 +80,13 @@ const readHeadings = (
           const parent = enclosing.pop();
           if (parent !== undefined) parent.end = start;
         }
-        const heading = { ...parsed, start, end: content.length };
+        const heading = {
+          ...parsed,
+          start,
+          end: content.length,
+          ordinal: headings.length,
+          parent: enclosing.at(-1)?.ordinal,
+        };
         headings.push(heading);
         enclosing.push(heading);
       }
@@ -92,7 +96,6 @@ const readHeadings = (
   return headings;
 };
 
-/** Bound the whole bundle before materializing an expanded section index. */
 export const parseGuidanceSections = (
   files: ReadonlyMap<string, string>,
 ): readonly GuideSection[] | undefined => {
@@ -111,13 +114,20 @@ export const parseGuidanceSections = (
     documents.push({ guide, content, headings });
   }
   const sections: GuideSection[] = [];
-  for (const { guide, content, headings } of documents)
-    for (const [ordinal, heading] of headings.entries())
+  for (const { guide, content, headings } of documents) {
+    const guideStart = sections.length;
+    for (const { end, ordinal, parent, start, title } of headings) {
+      const ownEnd = headings[ordinal + 1]?.start ?? end;
       sections.push({
         guide,
         ordinal,
-        heading: heading.title,
-        content: content.slice(heading.start, heading.end).trim(),
+        heading: title,
+        content: content.slice(start, end).trim(),
+        ownContent: content.slice(start, ownEnd).trim(),
+        parent:
+          parent === undefined ? undefined : sections[guideStart + parent],
       });
+    }
+  }
   return sections;
 };

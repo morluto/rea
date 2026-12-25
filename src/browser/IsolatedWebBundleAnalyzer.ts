@@ -1,3 +1,4 @@
+import type { JavaScriptMemberMutationAllowance } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import {
   DEFAULT_WEB_BUNDLE_HEAP_MB,
@@ -9,16 +10,21 @@ import {
 } from "../domain/webBundleAnalysis.js";
 import { buildCapturedWebBundleAnalysis } from "../domain/webBundleAnalyzerResult.js";
 import { isIncludedScript } from "../domain/webBundleAnalyzerState.js";
-import type { WebBundleScriptAnalysis } from "../domain/webBundleScriptAnalysis.js";
+import {
+  unavailableWebScriptRecovery,
+  type WebBundleScriptAnalysis,
+} from "../domain/webBundleScriptAnalysis.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisCancelledError,
   AnalysisTimeoutError,
   AnalysisResourceConstraintError,
   AnalysisOutputError,
+  cancelledBy,
+  OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
@@ -32,10 +38,6 @@ export type WebBundleAnalysisWorkerPort = Pick<
   "analyze" | "close"
 >;
 
-/**
- * One host's web-analyzer permit and failed-cleanup set. Independent
- * admissions do not share a reservation.
- */
 export class WebBundleAnalysisAdmission {
   readonly workers = new WebBundleWorkerCleanup();
   #active: IsolatedWebBundleAnalyzer | undefined;
@@ -66,7 +68,6 @@ export class WebBundleAnalysisAdmission {
   }
 }
 
-/** Own one bundle's sequential analysis and finalization through provider close. */
 export class IsolatedWebBundleAnalyzer {
   readonly #admission: WebBundleAnalysisAdmission;
   #closed = false;
@@ -87,10 +88,11 @@ export class IsolatedWebBundleAnalyzer {
         new WebBundleAnalysisWorker(heapMb, undefined, admission.workers));
   }
 
-  /** Reserve capacity before capture, so concurrent captures cannot retain source inventories. */
   async reserve(): Promise<Result<void, AnalysisError>> {
     if (this.#closed)
-      return err(new AnalysisCancelledError("analyze_web_bundle"));
+      return err(
+        cancelledBy("analyze_web_bundle", OwnerCancellation.ownerClosed),
+      );
     if (this.#admission.active() !== undefined)
       return err(
         new AnalysisResourceConstraintError(
@@ -98,9 +100,9 @@ export class IsolatedWebBundleAnalyzer {
           "capacity",
           "Another web-bundle capture or analysis owns this admission's source and result reservation",
           { concurrent_web_bundle_analyses: 1 },
+          { measuredExhaustion: true },
         ),
       );
-    // Claim the slot before awaiting cleanup so another host cannot pass the check.
     this.#admission.hold(this);
     try {
       for (const owner of this.#admission.pending())
@@ -122,7 +124,9 @@ export class IsolatedWebBundleAnalyzer {
     }
     if (this.#closed) {
       this.#admission.release(this);
-      return err(new AnalysisCancelledError("analyze_web_bundle"));
+      return err(
+        cancelledBy("analyze_web_bundle", OwnerCancellation.ownerClosed),
+      );
     }
     return ok(undefined);
   }
@@ -136,11 +140,12 @@ export class IsolatedWebBundleAnalyzer {
     sourceMaps: WebBundleAnalysis["observations"]["source_maps"],
     input: AnalyzeWebBundleInput,
     signal?: AbortSignal,
+    memberMutationAllowance?: JavaScriptMemberMutationAllowance,
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
     if (this.#closed)
       return Promise.resolve(
         err(
-          new AnalysisCancelledError("analyze_web_bundle", {
+          cancelledBy("analyze_web_bundle", OwnerCancellation.ownerClosed, {
             partialObservation: inspection,
           }),
         ),
@@ -153,6 +158,7 @@ export class IsolatedWebBundleAnalyzer {
             "capacity",
             "This web analyzer already owns an active analysis",
             { concurrent_web_bundle_analyses: 1 },
+            { measuredExhaustion: true },
           ),
         ),
       );
@@ -162,6 +168,7 @@ export class IsolatedWebBundleAnalyzer {
       sourceMaps,
       input,
       signal,
+      memberMutationAllowance,
     ).finally(() => {
       this.#running = undefined;
       this.#controller = undefined;
@@ -175,6 +182,7 @@ export class IsolatedWebBundleAnalyzer {
     sourceMaps: WebBundleAnalysis["observations"]["source_maps"],
     input: AnalyzeWebBundleInput,
     signal?: AbortSignal,
+    memberMutationAllowance?: JavaScriptMemberMutationAllowance,
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
     const scripts = inspection.scripts.items.filter(isIncludedScript);
     const results: WebBundleScriptAnalysis[] = [];
@@ -205,7 +213,7 @@ export class IsolatedWebBundleAnalyzer {
         });
     };
     try {
-      await WebBundleAnalysisWorker.retryPending();
+      await this.#admission.workers.retry();
       this.#worker = this.createWorker(
         input.max_heap_mb ?? DEFAULT_WEB_BUNDLE_HEAP_MB,
       );
@@ -215,6 +223,8 @@ export class IsolatedWebBundleAnalyzer {
           script,
           input.analysis_timeout_ms ?? DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS,
           deadline.signal,
+          input.semantic_precision,
+          memberMutationAllowance,
         );
         if (analyzed.ok) results.push(analyzed.value);
         else {
@@ -231,11 +241,7 @@ export class IsolatedWebBundleAnalyzer {
                   : error instanceof AnalysisResourceConstraintError
                     ? "resource_constraint"
                     : "worker_failure",
-              detail:
-                error instanceof AnalysisResourceConstraintError &&
-                error.reportedLimits !== null
-                  ? `${error.userMessage ?? error.reason} Reported limits: ${JSON.stringify(error.reportedLimits)}`
-                  : (error.userMessage ?? error.message),
+              ...unavailableWebScriptRecovery(error),
             },
           );
           if (error.cleanupIncomplete) {
@@ -293,30 +299,26 @@ export class IsolatedWebBundleAnalyzer {
       failure =
         failure === undefined
           ? cleanup
-          : analysisErrorWithCleanupFailure(
+          : analysisErrorWithCleanupDependencies(
               failure,
               cleanup,
               "analyze_web_bundle",
-            ).bindCleanupDependencies([failure, cleanup]);
+            );
     } finally {
       deadline.dispose();
     }
-    if (
-      !hasPrimaryFailure &&
-      caller.aborted &&
-      deadline.interruption !== "timeout"
-    ) {
-      const cancelled = new AnalysisCancelledError("analyze_web_bundle", {
-        cause: caller.reason,
+    if (caller.aborted && deadline.interruption !== "timeout") {
+      const cancelled = cancelledBy("analyze_web_bundle", caller, {
         partialObservation: partial ?? inspection,
       });
-      failure =
-        failure?.cleanupIncomplete === true
-          ? analysisErrorWithCleanupFailure(
+      failure = hasPrimaryFailure
+        ? analysisErrorWithCancellation(failure, cancelled)
+        : failure?.cleanupIncomplete === true
+          ? analysisErrorWithCleanupDependencies(
               cancelled,
               failure,
               "analyze_web_bundle",
-            ).bindCleanupDependencies([cancelled, failure])
+            )
           : cancelled;
     } else if (!hasPrimaryFailure && deadline.interruption === "timeout") {
       const totalTimeoutMs =
@@ -332,11 +334,11 @@ export class IsolatedWebBundleAnalyzer {
       );
       failure =
         failure?.cleanupIncomplete === true
-          ? analysisErrorWithCleanupFailure(
+          ? analysisErrorWithCleanupDependencies(
               timeout,
               failure,
               "analyze_web_bundle",
-            ).bindCleanupDependencies([timeout, failure])
+            )
           : timeout;
     }
     if (failure !== undefined) {

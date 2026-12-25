@@ -2,11 +2,11 @@ import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import type {
   AnalysisExecution,
   AnalysisOperationPort,
-} from "./AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
-  AnalysisCancelledError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { parseDocuments } from "../domain/native/nativeDocument.js";
@@ -15,7 +15,6 @@ import { err, ok, type Result } from "../domain/result.js";
 const executionOptions = (signal: AbortSignal | undefined) =>
   signal === undefined ? undefined : { signal };
 
-/** Resolve an explicit or provider-selected document without guessing among candidates. */
 export const resolveAnalysisDocument = async (
   analysis: AnalysisOperationPort,
   document: string | undefined,
@@ -23,9 +22,7 @@ export const resolveAnalysisDocument = async (
 ): Promise<Result<string, AnalysisError>> => {
   if (document !== undefined) return ok(document);
   if (signal?.aborted === true)
-    return err(
-      new AnalysisCancelledError("current_document", { cause: signal.reason }),
-    );
+    return err(cancelledBy("current_document", signal));
   const current = await analysis.execute(
     "current_document",
     {},
@@ -33,12 +30,7 @@ export const resolveAnalysisDocument = async (
   );
   if (!current.ok) {
     if (!permitsCapabilityFallback(current.error)) return current;
-    if (signal?.aborted)
-      return err(
-        new AnalysisCancelledError("current_document", {
-          cause: signal.reason,
-        }),
-      );
+    if (signal?.aborted) return err(cancelledBy("current_document", signal));
     const listed = await analysis.execute(
       "list_documents",
       {},
@@ -92,7 +84,6 @@ export const resolveAnalysisDocument = async (
       );
 };
 
-/** Preserve the completed provider observation after validating document identity. */
 const completeSelection = (
   document: string,
   operation: "current_document" | "list_documents",
@@ -101,8 +92,7 @@ const completeSelection = (
 ): Result<string, AnalysisError> => {
   if (signal?.aborted)
     return err(
-      new AnalysisCancelledError(operation, {
-        cause: signal.reason,
+      cancelledBy(operation, signal, {
         partialObservation: createAnalysisExecutionEvidence(
           operation,
           {},

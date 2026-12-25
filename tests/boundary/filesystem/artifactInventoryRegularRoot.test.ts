@@ -19,6 +19,10 @@ import {
 } from "../../fixtures/artifactInventory.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createEvidence } from "../../../src/domain/evidence.js";
+import { artifactInventorySubject } from "../../../src/domain/artifactInventoryEvidence.js";
+import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
+import { ARTIFACT_GRAPH_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { DEFAULT_ASAR_MAX_HEADER_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
@@ -62,9 +66,80 @@ it.skipIf(process.platform === "win32")(
     if (outcome.state !== "completed")
       throw new Error("Artifact inventory waited for a FIFO writer");
     expect(outcome.result).toMatchObject({
-      reason: "format",
+      reason: "path",
       message: `Artifact root is not a regular file: ${fifoPath}`,
     });
+  },
+);
+
+it("shares the examined-entry allowance across directory and embedded archive traversal", async () => {
+  const root = await createTestTempDirectory("rea-inventory-shared-budget-");
+  const archive = asarHeaderBytes(
+    '{"files":{"main.js":{"size":0,"offset":"0"}}}',
+  );
+  await writeFile(join(root, "app.asar"), archive);
+  await writeFile(join(root, "sibling.txt"), "ordinary input");
+  const options = {
+    acquisitionLimits: { maximumEntries: 2, maximumBytes: 2_048 },
+  };
+
+  await expect(
+    inventoryArtifact(root, {
+      acquisitionLimits: { ...options.acquisitionLimits, maximumEntries: NaN },
+    }),
+  ).rejects.toMatchObject({ _tag: "InternalInvariantError" });
+  const bounded = await inventoryArtifact(root, options);
+  expect(bounded.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(bounded.occurrences).toHaveLength(3);
+  expect(bounded.limitations).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("acquisition allowance exhausted"),
+    ]),
+  );
+
+  await rm(join(root, "sibling.txt"));
+  const exact = await inventoryArtifact(root, options);
+  expect(exact.coverage).toEqual({
+    scope: "container-entries",
+    status: "complete",
+  });
+  expect(
+    exact.occurrences.map(({ logical_path }) => logical_path).sort(),
+  ).toEqual([".", "app.asar", "app.asar/main.js"]);
+});
+
+it.skipIf(process.platform === "win32")(
+  "charges an omitted directory entry to the inventory allowance shared with embedded members",
+  async () => {
+    const root = await createTestTempDirectory("rea-inventory-omitted-budget-");
+    await writeFile(
+      join(root, "app.asar"),
+      asarHeaderBytes('{"files":{"main.js":{"size":0,"offset":"0"}}}'),
+    );
+    await promisify(execFile)("mkfifo", [join(root, "pipe")]);
+
+    const bounded = await inventoryArtifact(root, {
+      acquisitionLimits: { maximumEntries: 2, maximumBytes: 2_048 },
+    });
+    expect(bounded.coverage).toEqual({
+      scope: "container-entries",
+      status: "unknown",
+    });
+    const sawMember = bounded.occurrences.some(
+      ({ logical_path }) => logical_path === "app.asar/main.js",
+    );
+    const sawPipe = bounded.limitations.some((message) =>
+      message.includes('omitted fifo at "pipe"'),
+    );
+    expect(Number(sawMember) + Number(sawPipe)).toBe(1);
+    expect(bounded.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("acquisition allowance exhausted"),
+      ]),
+    );
   },
 );
 
@@ -82,14 +157,13 @@ it("rejects a root path replaced between its initial stat and open", async () =>
     classifyAndHashRoot(path, false, expectedMetadata),
   ).rejects.toMatchObject({
     reason: "integrity",
-    message: `Root artifact changed before inventory: ${path}`,
+    integrityCheck: "container-identity",
   });
 });
 
 it("keeps unavailable container traversal distinct from observed root bytes", async () => {
   const root = await createTestTempDirectory("rea-artifact-root-scope-");
   const path = join(root, "fixture.pkg");
-  // The recognized XAR prefix selects PKG inventory; no child decoder is installed.
   await writeFile(path, Buffer.from("xar!fixture"));
   const inventory = await inventoryArtifact(path);
   expect(inventory.manifest).toMatchObject({
@@ -102,6 +176,10 @@ it("keeps unavailable container traversal distinct from observed root bytes", as
   expect(inventory.coverage).toEqual({
     scope: "container-entries",
     status: "unknown",
+  });
+  expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+    kind: "macos-pkg",
+    refusals: [expect.objectContaining({ code: "truncated-header" })],
   });
 });
 
@@ -135,7 +213,39 @@ it("retains root identity without asserting absent children for an unclassified 
   ]);
   expect(inventory.coverage).toEqual({ scope: "root", status: "complete" });
   expect(inventory.limitations).toEqual([
-    "Inventory covers root bytes only; child container entries were not examined.",
+    expect.stringMatching(/root bytes only.*child.*not examined/iu),
+  ]);
+});
+
+it("routes a plain Cargo.toml by name because no recognizer claims its bytes", async () => {
+  const root = await createTestTempDirectory("rea-cargo-manifest-root-");
+  const path = join(root, "Cargo.toml");
+  await writeFile(path, '[package]\nname = "fixture"\nversion = "0.1.0"\n');
+  const inventory = await inventoryArtifact(path);
+  expect(inventory.manifest.root_format).toBe("file");
+
+  const inspection = createArtifactInspection(
+    createEvidence(
+      artifactInventorySubject(path, inventory),
+      ARTIFACT_GRAPH_PROVIDER,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: inventory,
+        rawResult: null,
+        limitations: inventory.limitations,
+        locations: [],
+      },
+      { immutable: true },
+    ),
+    undefined,
+    { path },
+  );
+  expect(inspection.next_probes).toEqual([
+    expect.objectContaining({
+      operation: "inspect_cargo_manifest",
+      authority: "artifact-bytes",
+    }),
   ]);
 });
 

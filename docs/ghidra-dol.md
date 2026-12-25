@@ -1,7 +1,7 @@
 # GameCube DOL analysis through Ghidra
 
 This lane imports 32-bit big-endian PowerPC GameCube/Wii DOL images through
-Ghidra. It does not execute the image. DOL is a headerless format with no magic
+Ghidra. It does not execute the image. DOL has a section and entry-point header but no magic
 number, so REA never detects it: the caller must select it explicitly.
 
 Only the cached MEM1 window `0x80000000..0x81800000` is admitted. Wii MEM2
@@ -29,7 +29,7 @@ MCP, with the existing `open_binary` tool:
 }
 ```
 
-The architecture comes from the DOL header (`powerpc`). Do not pass
+Selecting the DOL format supplies the architecture (`powerpc`). Do not pass
 `architecture` with `gamecube-dol`; it is rejected. `entry_point` is optional,
 and if given it must equal the header entry.
 
@@ -37,9 +37,15 @@ Omitting `format` never imports a file as a DOL. Detection does not run for DOL.
 
 ## What the import does
 
-REA reads the 256-byte DOL header at admission. It checks every section's file
-range and load address. It records BSS/data overlaps and computes the exact
-uninitialized BSS gaps once. Malformed headers are refused before Ghidra starts.
+REA reads the 256-byte DOL header at admission. It checks every used section's
+file range and load address and requires at least one used text section. Text
+section file offsets, load addresses and sizes must be 4-byte aligned. The
+entry point must be 4-byte aligned and lie inside a used text section. Used
+sections cannot overlap each other in the file or at their load addresses, and
+their file offsets cannot point into the 256-byte header. A BSS range may
+overlap data sections but cannot overlap text. It records BSS/data overlaps and
+computes the exact uninitialized BSS gaps once. Malformed headers are refused
+before Ghidra starts.
 
 Ghidra then runs in two steps:
 

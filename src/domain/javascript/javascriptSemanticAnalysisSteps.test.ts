@@ -36,7 +36,7 @@ it("bounds repeated capture checks while preserving unindexed and escaped unknow
   const first = sites[0];
   if (first === undefined || !t.isIdentifier(first.arguments[0]))
     throw new Error("Expected capture");
-  expect(index.referenceMayHaveChangedAt(first, first.arguments[0])).toBe(true);
+  expect(index.mayObserve(first, first.arguments[0])).toBe(true);
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
   const binding = index.bindingForReferenceAt(first.arguments[0]);
   if (binding === undefined) throw new Error("Expected local binding");
@@ -51,13 +51,12 @@ it("bounds repeated capture checks while preserving unindexed and escaped unknow
   const changed = sites.map((site) => {
     const reference = site.arguments[0];
     if (!t.isIdentifier(reference)) throw new Error("Expected local reference");
-    return index.referenceMayHaveChangedAt(site, reference, ["webPreferences"]);
+    return index.mayObserve(site, reference, ["webPreferences"]);
   });
   expect(changed).toEqual([
     false,
     ...Array.from({ length: count - 1 }, () => true),
   ]);
-  // Allow implementation headroom while rejecting a full N-by-N effect report.
   expect(reads).toBeLessThanOrEqual(count * 4);
 });
 
@@ -258,7 +257,7 @@ if (globalThis.register) {
 const conditionalAlias = conditional;
 conditionalAlias.handle("conditional-alias:ping", () => "local");
 `;
-  const parsed = parseJavaScriptSource(text, "aliases.js");
+  const parsed = parseJavaScriptSource(text, "aliases.cjs");
   if (parsed === null) throw new Error("Expected parsed source");
 
   const index = completeSemanticSteps(
@@ -267,6 +266,21 @@ conditionalAlias.handle("conditional-alias:ping", () => "local");
   const electron = completeSemanticSteps(
     indexJavaScriptElectronIdentitySteps(parsed.program, index.bindings),
   );
+  const unknown = parseJavaScriptSource(text, "aliases.js");
+  if (unknown === null) throw new Error("Expected unknown-host source");
+  const unknownIndex = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(unknown.program),
+  );
+  const candidates = completeSemanticSteps(
+    indexJavaScriptElectronIdentitySteps(
+      unknown.program,
+      unknownIndex.bindings,
+    ),
+  );
+  expect(candidates.bindings.size).toBe(0);
+  expect(candidates.candidateBindings.get(text.indexOf("Win({"))).toEqual([
+    "BrowserWindow",
+  ]);
   expect([...electron.bindings]).toEqual([
     [text.indexOf("Win({"), ["BrowserWindow"]],
     [text.indexOf("bridge.exposeInMainWorld"), ["contextBridge"]],
@@ -279,6 +293,18 @@ conditionalAlias.handle("conditional-alias:ping", () => "local");
     [text.indexOf('require("electron")["ipcMain.handle"]'), []],
   ]);
 });
+
+const electronBindings = (
+  parsed: NonNullable<ReturnType<typeof parseJavaScriptSource>>,
+) => {
+  const index = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+  );
+  const electron = completeSemanticSteps(
+    indexJavaScriptElectronIdentitySteps(parsed.program, index.bindings),
+  );
+  return [...electron.bindings];
+};
 
 it("reuses the lexical references during stepped child-argument analysis", () => {
   const parsed = parseJavaScriptSource(
@@ -300,4 +326,111 @@ it("reuses the lexical references during stepped child-argument analysis", () =>
   } finally {
     collector.mockRestore();
   }
+});
+
+it("classifies Electron calls through internal TypeScript import aliases", () => {
+  const source =
+    'import electron = require("electron"); import ipc = electron.ipcMain; ipc.handle("ping", () => "pong");';
+  const parsed = parseJavaScriptSource(source, "aliases.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  expect([...electronBindings(parsed)]).toContainEqual([
+    source.indexOf('ipc.handle("ping"'),
+    ["ipcMain"],
+  ]);
+});
+
+it("shares exported namespace bindings while preserving block-local names", () => {
+  const source = `import electron = require("electron");
+namespace A { export const ipc = electron.ipcMain; const privateName = 1; }
+namespace A { ipc.handle("ping", () => "pong"); void privateName; }`;
+  const parsed = parseJavaScriptSource(source, "merged-namespaces.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect([...electronBindings(parsed)]).toContainEqual([
+    source.indexOf('ipc.handle("ping"'),
+    ["ipcMain"],
+  ]);
+  expect(
+    ir.references.find(({ name }) => name === "privateName")?.resolution,
+  ).toBe("unbound");
+});
+
+it("shares export-import aliases across reopened namespace blocks", () => {
+  const source = `namespace N { export import electron = require("electron"); }
+namespace N { electron.ipcMain.handle("ping", () => "pong"); }`;
+  const parsed = parseJavaScriptSource(source, "export-import.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  expect([...electronBindings(parsed)]).toContainEqual([
+    source.indexOf('electron.ipcMain.handle("ping"'),
+    [],
+  ]);
+});
+
+it("keeps dotted namespace owners distinct and joins equivalent declarations", () => {
+  const source = `import electron = require("electron");
+namespace A.B { export const ipc = electron.ipcMain; }
+namespace B { ipc.handle("unrelated", () => "pong"); }
+namespace A.B { ipc.handle("dotted", () => "pong"); }
+namespace A { export namespace B { ipc.handle("nested", () => "pong"); } }`;
+  const parsed = parseJavaScriptSource(source, "dotted-namespaces.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  const calls = [...electronBindings(parsed)];
+  expect(calls).not.toContainEqual([
+    source.indexOf('ipc.handle("unrelated"'),
+    ["ipcMain"],
+  ]);
+  for (const channel of ["dotted", "nested"])
+    expect(calls).toContainEqual([
+      source.indexOf(`ipc.handle("${channel}"`),
+      ["ipcMain"],
+    ]);
+});
+
+it("resolves outer exported names from dotted namespace bodies", () => {
+  const source = `import electron = require("electron");
+namespace A { export const ipc = electron.ipcMain; const privateIpc = electron.ipcMain; }
+namespace A.B { ipc.handle("outer", () => "pong"); privateIpc.handle("hidden", () => "pong"); }
+namespace A.A { export const renderer = electron.ipcRenderer; }
+namespace A.A { renderer.send("repeated"); }`;
+  const parsed = parseJavaScriptSource(source, "outer-namespace.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  const calls = [...electronBindings(parsed)];
+  expect(calls).toContainEqual([
+    source.indexOf('ipc.handle("outer"'),
+    ["ipcMain"],
+  ]);
+  expect(calls).not.toContainEqual([
+    source.indexOf('privateIpc.handle("hidden"'),
+    ["ipcMain"],
+  ]);
+  expect(calls).toContainEqual([
+    source.indexOf('renderer.send("repeated"'),
+    ["ipcRenderer"],
+  ]);
+});
+
+it("resolves nested namespace references through enclosing private bindings first", () => {
+  const source = `import electron = require("electron");
+namespace A { export const ipc = electron.ipcMain; }
+namespace A { const ipc = electron.ipcRenderer; export namespace B { ipc.send("ping", () => undefined); } }`;
+  const parsed = parseJavaScriptSource(source, "nested-private.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  const calls = [...electronBindings(parsed)];
+  expect(calls).toContainEqual([
+    source.indexOf('ipc.send("ping"'),
+    ["ipcRenderer"],
+  ]);
+});
+
+it("keeps enclosing namespace privates ahead of program names", () => {
+  const source = `import electron = require("electron");
+const ipc = electron.ipcRenderer;
+namespace A { const ipc = electron.ipcMain; export namespace B { ipc.handle("ping", () => "pong"); } }`;
+  const parsed = parseJavaScriptSource(source, "nested-program.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  const calls = [...electronBindings(parsed)];
+  expect(calls).toContainEqual([
+    source.indexOf('ipc.handle("ping"'),
+    ["ipcMain"],
+  ]);
 });

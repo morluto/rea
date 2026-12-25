@@ -2,7 +2,6 @@ import type { JavaScriptJsonModuleObservation } from "./JavaScriptArtifactAnalys
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 
-/** Parse one approved JSON module without evaluating JavaScript or resolving imports. */
 export const analyzeJavaScriptJsonModule = (
   file: JavaScriptArtifactFile,
   documents: JavaScriptJsonDocuments,

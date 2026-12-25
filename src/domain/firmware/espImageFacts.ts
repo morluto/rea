@@ -1,8 +1,10 @@
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type {
+  Esp8266ImageMetadata,
   EspImageMetadata,
   EspImageSegmentMetadata,
   EspImageSignatureBlockMetadata,
-} from "../artifactFormatMetadata.js";
+} from "../formatMetadata/firmwareMetadata.js";
 import {
   ESP_CHIP_TABLE_SOURCE,
   classifyEspSegment,
@@ -18,6 +20,7 @@ import {
   ESP_SIGNATURE_BLOCK_BYTES,
   decodeEspDescriptor,
   decodeEspSignatureBlock,
+  espImageHeaderChipId,
   espSignatureSlot,
   firstUnerased,
   hex,
@@ -26,10 +29,10 @@ import {
   u32,
   type EspSignedContentDigests,
 } from "./espImageStructures.js";
+import { byteToHex } from "../../kernel/byteToHex.js";
 
 const SIGNATURE_SLOTS = 3;
 
-/** One header-declared segment; `availableLength` is what the file holds. */
 export interface EspImageSegment {
   readonly dataOffset: number;
   readonly availableLength: number;
@@ -41,11 +44,12 @@ export interface EspImageSignatureBlock {
   readonly metadata: EspImageSignatureBlockMetadata;
 }
 
-export interface EspImage {
-  readonly metadata: EspImageMetadata;
+export interface EspImage<
+  Metadata extends EspImageMetadata | Esp8266ImageMetadata = EspImageMetadata,
+> {
+  readonly metadata: Metadata;
   readonly segments: readonly EspImageSegment[];
   readonly signatureBlocks: readonly EspImageSignatureBlock[];
-  /** Unknown when truncation or undescribed bytes may hide content. */
   readonly coverage: "complete" | "unknown";
   readonly limitations: readonly string[];
 }
@@ -57,47 +61,33 @@ export interface ObservedSegmentHeader {
   readonly length: number;
 }
 
-/**
- * What one in-order pass over an image observed. `observedEnd` is the end of
- * the last chunk read: the file size, or the end of the chunk that holds the
- * first non-erased byte after the signature sector, where reading stops.
- */
 export interface EspImageObservations {
   readonly fileSize: number;
   readonly observedEnd: number;
   readonly header: Uint8Array;
   readonly segments: readonly ObservedSegmentHeader[];
-  /** Up to the first 256 data bytes of segment 0. */
   readonly descriptorBytes: Uint8Array;
-  /** XOR of the observed segment data bytes, seeded with 0xEF. */
   readonly checksum: number;
+  readonly firstNonzeroPadding: number | undefined;
   readonly checksumOffset: number | undefined;
   readonly storedChecksum: number | undefined;
-  /** SHA-256 of every byte through the checksum. */
   readonly imageSha256: string | undefined;
   readonly storedDigest: Uint8Array;
   readonly imageEnd: number | undefined;
   readonly sectorOffset: number | undefined;
-  /** First byte between the image and its sector that is not 0xFF. */
   readonly gapFirstUnerased: number | undefined;
-  /** The 4 KiB from the sector boundary, as far as the file holds them. */
   readonly sector: Uint8Array;
-  /** First byte after that sector that is not 0xFF. */
   readonly restFirstUnerased: number | undefined;
   readonly signedContent: EspSignedContentDigests;
 }
 
 type ByteRange = EspImageMetadata["undescribed_trailing"][number];
 
-const hexByte = (value: number): string =>
-  `0x${value.toString(16).padStart(2, "0")}`;
+const hexByte = (value: number): string => `0x${byteToHex(value)}`;
 
-/**
- * How each ESP image fact REA could not establish is reported. Decoding,
- * inventory and tests use these, so wording has one owner.
- */
 export const ESP_IMAGE_LIMITATIONS = {
-  /** What an ESP image inventory reads, and what it leaves unverified. */
+  addressOverlap: (first: number, second: number, start: number): string =>
+    `ESP image segments ${String(first)} and ${String(second)} declare overlapping addresses starting at ${offsetText(start)}. Check both file ranges before attributing bytes to that address.`,
   inventoryScope:
     "ESP image inventory reads the header-declared segments, checksum, appended SHA-256, descriptor and Secure Boot v2 signature blocks. Segment classification follows ESP-IDF v6.1 should_map and should_load for a cold boot and does not check RAM ranges; signatures are not cryptographically verified, and code is not disassembled.",
   undescribedTrailing: (
@@ -158,12 +148,36 @@ export const ESP_IMAGE_LIMITATIONS = {
     sectorEnd: number,
   ): string =>
     `Secure Boot v2 signature sector at offset ${offsetText(sector)} is truncated: the file ends at ${offsetText(fileSize)}, before ${offsetText(sectorEnd)}.`,
+  esp8266InventoryScope:
+    "ESP8266 image inventory reads the 8-byte header, the header-declared segments and the checksum, as esptool v5.6.0 reads an ESP8266 image with magic 0xE9. The caller named the chip; the header does not record it. Segments are not classified: ESP-IDF's should_map and should_load describe ESP32-family bootloaders, and REA models neither the ESP8266 ROM bootloader nor a second-stage loader. Code is not disassembled.",
+  esp8266SegmentLengthUnaligned: (index: number, length: number): string =>
+    `ESP8266 image segment ${String(index)} length ${offsetText(length)} is not a multiple of 4; esptool does not write such a segment.`,
+  esp8266SuspiciousSegment: (
+    index: number,
+    address: number,
+    length: number,
+  ): string =>
+    `esptool v5.6.0 warns that ESP8266 image segment ${String(index)} is suspicious: it loads ${String(length)} bytes at ${offsetText(address)}, and esptool expects at most 65536 bytes at an address from 0x3ffe0000 through 0x40200000. A file that is not an ESP8266 image also gives such segments.`,
+  esp8266UndescribedTrailing: (bytes: number, firstOffset: number): string =>
+    `${String(bytes)} bytes after the ESP8266 image, from offset ${offsetText(firstOffset)}, are not described by its header or erased flash. They may be other flash contents, or the SHA-256 that esptool appends to a version 3 image.`,
 } as const;
 
-/** Derive chip, classification, integrity, descriptor and coverage facts. */
+const imageCoverage = (
+  observed: EspImageObservations,
+  limitations: string[],
+): CoverageAccumulator => {
+  const coverage = new CoverageAccumulator().recordComplete();
+  if (observed.firstNonzeroPadding !== undefined) {
+    const detail = `The first nonzero byte in the padding before the ESP image checksum is at file offset ${offsetText(observed.firstNonzeroPadding)}.`;
+    limitations.push(detail);
+    coverage.recordUnknown(detail);
+  }
+  return coverage;
+};
+
 export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const limitations: string[] = [];
-  const chipId = u16(observed.header, 12);
+  const chipId = espImageHeaderChipId(observed.header);
   const chip = espChipForId(chipId);
   const first = observed.segments[0];
   const descriptor =
@@ -178,6 +192,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
     segmentFacts(observed, segment, chip),
   );
   limitations.push(...segmentLimitations(chipId, chip, segments));
+  reportAddressOverlap(segments, limitations);
   const truncated = truncation(observed, segments, limitations);
   const checksum = checksumFacts(observed, truncated, limitations);
   const appendedSha256 = digestFacts(observed, limitations);
@@ -194,6 +209,18 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
         trailing.undescribed.length,
         firstUndescribed.offset,
       ),
+    );
+  const coverageAccumulator = imageCoverage(observed, limitations);
+  if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
+  if (!imageComplete(observed))
+    coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
+  if (trailing.undescribed.length > 0)
+    coverageAccumulator.recordUnknown(
+      "ESP image has undescribed trailing bytes",
+    );
+  if (trailing.truncated)
+    coverageAccumulator.recordUnknown(
+      "ESP image trailing signature blocks are truncated",
     );
   return {
     metadata: {
@@ -214,38 +241,104 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
         trailing.blocks.length > 0 ? (observed.sectorOffset ?? null) : null,
       undescribed_trailing: trailing.undescribed,
       descriptor,
-      // The image's bytes alone cannot place it in a dump; the reader can.
       flash_dump: null,
     },
     segments,
     signatureBlocks: trailing.blocks,
-    // Signature blocks follow the image end, so a file cut before it may
-    // hide them even when every declared segment is present.
-    coverage:
-      truncated ||
-      !imageComplete(observed) ||
-      trailing.undescribed.length > 0 ||
-      trailing.truncated
-        ? "unknown"
-        : "complete",
+    coverage: coverageAccumulator.finalizeCompleteOrUnknown(),
     limitations,
   };
 };
 
-/** Whether the file holds the checksum and any appended digest. */
+const ESP8266_USUAL_LOW = 0x3ffe_0000;
+const ESP8266_USUAL_HIGH = 0x4020_0000;
+const ESP8266_USUAL_LENGTH = 0x1_0000;
+
+export const deriveEsp8266Image = (
+  observed: EspImageObservations,
+): EspImage<Esp8266ImageMetadata> => {
+  const limitations: string[] = [];
+  const segments = observed.segments.map((segment) =>
+    segmentFacts(observed, segment, undefined),
+  );
+  reportAddressOverlap(segments, limitations);
+  for (const { metadata } of segments) {
+    if (metadata.data_len % 4 !== 0)
+      limitations.push(
+        ESP_IMAGE_LIMITATIONS.esp8266SegmentLengthUnaligned(
+          metadata.index,
+          metadata.data_len,
+        ),
+      );
+    if (
+      metadata.load_addr > ESP8266_USUAL_HIGH ||
+      metadata.load_addr < ESP8266_USUAL_LOW ||
+      metadata.data_len > ESP8266_USUAL_LENGTH
+    )
+      limitations.push(
+        ESP_IMAGE_LIMITATIONS.esp8266SuspiciousSegment(
+          metadata.index,
+          metadata.load_addr,
+          metadata.data_len,
+        ),
+      );
+  }
+  const truncated = truncation(observed, segments, limitations);
+  const checksum = checksumFacts(observed, truncated, limitations);
+  const first = observed.restFirstUnerased;
+  const undescribed =
+    observed.imageEnd === undefined || first === undefined
+      ? []
+      : [{ offset: first, length: observed.fileSize - first }];
+  if (first !== undefined && undescribed.length > 0)
+    limitations.push(
+      ESP_IMAGE_LIMITATIONS.esp8266UndescribedTrailing(
+        observed.fileSize - first,
+        first,
+      ),
+    );
+  const coverageAccumulator = imageCoverage(observed, limitations);
+  if (truncated)
+    coverageAccumulator.recordUnknown("ESP8266 image is truncated");
+  if (!imageComplete(observed))
+    coverageAccumulator.recordUnknown("ESP8266 image metadata is incomplete");
+  if (undescribed.length > 0)
+    coverageAccumulator.recordUnknown(
+      "ESP8266 image has undescribed trailing bytes",
+    );
+  return {
+    metadata: {
+      kind: "esp8266-image",
+      header: commonHeaderFacts(observed.header),
+      checksum,
+      image_end: observed.imageEnd ?? null,
+      undescribed_trailing: undescribed,
+    },
+    segments,
+    signatureBlocks: [],
+    coverage: coverageAccumulator.finalizeCompleteOrUnknown(),
+    limitations,
+  };
+};
+
 const imageComplete = (observed: EspImageObservations): boolean =>
   observed.imageEnd !== undefined;
 
-/** `esp_image_header_t` fields, observed as written. */
-const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
+const commonHeaderFacts = (
+  header: Uint8Array,
+): Esp8266ImageMetadata["header"] => ({
   segment_count: header[1] ?? 0,
   spi_mode: header[2] ?? 0,
   spi_speed: (header[3] ?? 0) & 0x0f,
   spi_size: (header[3] ?? 0) >> 4,
   entry_addr: u32(header, 4),
+});
+
+const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
+  ...commonHeaderFacts(header),
   wp_pin: header[8] ?? 0,
   spi_pin_drv: hex(header.subarray(9, 12)),
-  chip_id: u16(header, 12),
+  chip_id: espImageHeaderChipId(header),
   min_chip_rev: header[14] ?? 0,
   min_chip_rev_full: u16(header, 15),
   max_chip_rev_full: u16(header, 17),
@@ -276,7 +369,26 @@ const segmentFacts = (
   };
 };
 
-/** Classification gaps and segment lengths ESP-IDF rejects. */
+const reportAddressOverlap = (
+  segments: readonly EspImageSegment[],
+  limitations: string[],
+): void => {
+  for (const { metadata: a } of segments) {
+    if (a.classification === "not-loaded") continue;
+    for (const { metadata: b } of segments) {
+      if (b.index <= a.index || b.classification === "not-loaded") continue;
+      const start = Math.max(a.load_addr, b.load_addr);
+      const end = Math.min(a.load_addr + a.data_len, b.load_addr + b.data_len);
+      if (start < end) {
+        limitations.push(
+          ESP_IMAGE_LIMITATIONS.addressOverlap(a.index, b.index, start),
+        );
+        return;
+      }
+    }
+  }
+};
+
 const segmentLimitations = (
   chipId: number,
   chip: EspChip | undefined,
@@ -325,7 +437,6 @@ const segmentLimitations = (
   return limitations;
 };
 
-/** Report the first missing structure; later structures cannot be located. */
 const truncation = (
   observed: EspImageObservations,
   segments: readonly EspImageSegment[],
@@ -355,7 +466,6 @@ const truncation = (
   return false;
 };
 
-/** XOR of every segment data byte, seeded with 0xEF. */
 const checksumFacts = (
   observed: EspImageObservations,
   truncated: boolean,
@@ -381,7 +491,6 @@ const checksumFacts = (
   };
 };
 
-/** SHA-256 of every byte through the checksum, appended after it. */
 const digestFacts = (
   observed: EspImageObservations,
   limitations: string[],
@@ -416,15 +525,6 @@ const digestFacts = (
   };
 };
 
-/**
- * Describe every byte after the image: erased flash (0xFF) and, at the next
- * 4 KiB boundary, a signature sector holding at least one valid block. Each
- * of the three slots is examined independently, as ESP-IDF's bootloader
- * does. In unstructured regions (the padding, the sector without a block or
- * its slack, the bytes after it) the first non-erased byte starts a range to
- * the region's end; a slot that is neither a block nor erased is reported
- * whole. Ranges are merged when adjacent.
- */
 const trailingFacts = (
   observed: EspImageObservations,
   limitations: string[],
@@ -471,8 +571,6 @@ const trailingFacts = (
         observed.signedContent,
       );
       blocks.push({ offset, metadata });
-      // A definite contradiction, like a checksum mismatch; the signature
-      // itself stays unverified.
       if (metadata.image_digest_matches === false)
         limitations.push(
           ESP_IMAGE_LIMITATIONS.signatureDigestMismatch(index, offset),
@@ -485,12 +583,10 @@ const trailingFacts = (
   const sectorEnd = sector + ESP_FLASH_SECTOR_BYTES;
   const slotsEnd = sector + SIGNATURE_SLOTS * ESP_SIGNATURE_BLOCK_BYTES;
   if (blocks.length === 0) {
-    // Without a block, the sector is ordinary trailing bytes.
     add(firstUnerased(held, sector), sector + held.length);
     add(observed.restFirstUnerased, fileSize);
     if (undescribed.length > 0 || fileSize >= slotsEnd)
       return { blocks, undescribed, truncated: false };
-    // Erased padding cut short may be a signed image that lost its sector.
     limitations.push(ESP_IMAGE_LIMITATIONS.signatureSlotsCut(fileSize, sector));
     return { blocks, undescribed, truncated: true };
   }

@@ -6,7 +6,7 @@ import { parseWindowsMinidump } from "./WindowsMinidumpParser.js";
 import { windowsMinidumpFixture } from "./WindowsMinidump.fixture.js";
 
 const PATH = "/fixtures/recorded.dmp";
-const parse = (bytes: Buffer, signal?: AbortSignal) =>
+const parse = (bytes: Buffer, signal?: AbortSignal, maxEntries?: number) =>
   parseWindowsMinidump(
     bytes,
     {
@@ -14,11 +14,13 @@ const parse = (bytes: Buffer, signal?: AbortSignal) =>
       bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     },
-    inspectWindowsMinidumpInputSchema.parse({ path: PATH }),
+    inspectWindowsMinidumpInputSchema.parse({
+      path: PATH,
+      max_entries: maxEntries,
+    }),
     signal,
   );
 
-/** A dump with one list stream of `type` whose body is `body`, plus `tail`. */
 const singleStreamDump = (
   type: number,
   body: Buffer,
@@ -49,17 +51,16 @@ describe("minidump review regressions", () => {
     for (let index = 0; index < count; index++)
       bytes.writeUInt32LE(tailRva, 32 + 12 + 4 + index * 108 + 20);
     await expect(parse(bytes)).rejects.toMatchObject({
-      reason: "limit",
+      kind: "limit",
       message: expect.stringMatching(/decoding budget/),
     });
   });
 
   it("rejects a thread stack that partially overlaps listed memory", async () => {
     const { bytes, streams, stackRva } = windowsMinidumpFixture();
-    // Thread 0 stack RVA shifted by two bytes, still inside the file.
     bytes.writeUInt32LE(stackRva + 2, streams.get(3)!.offset + 4 + 36);
     await expect(parse(bytes)).rejects.toMatchObject({
-      reason: "format",
+      kind: "malformed",
       message: expect.stringMatching(/Overlapping .*stack/),
     });
   });
@@ -73,8 +74,16 @@ describe("minidump review regressions", () => {
     const { bytes, streams } = windowsMinidumpFixture();
     bytes.writeUInt32LE(16, streams.get(6)!.offset + 32);
     await expect(parse(bytes)).rejects.toMatchObject({
-      reason: "format",
+      kind: "malformed",
       message: expect.stringMatching(/at most 15/),
+    });
+  });
+
+  it("counts decoded context register rows against the inventory budget", async () => {
+    const { bytes } = windowsMinidumpFixture();
+    await expect(parse(bytes, undefined, 16)).rejects.toMatchObject({
+      kind: "limit",
+      failure: { limit: { name: "max_entries" } },
     });
   });
 
@@ -84,9 +93,8 @@ describe("minidump review regressions", () => {
     body.writeUInt32LE(count, 0);
     const { bytes } = singleStreamDump(5, body);
     const controller = new AbortController();
-    // Abort on the second event-loop turn: after the pre-list yield but while
-    // the descriptor loop must still be running.
-    setImmediate(() => setImmediate(() => controller.abort()));
-    await expect(parse(bytes, controller.signal)).rejects.toBeDefined();
+    const reason = new Error("cancelled while parsing the inventory");
+    setImmediate(() => setImmediate(() => controller.abort(reason)));
+    await expect(parse(bytes, controller.signal)).rejects.toBe(reason);
   });
 });

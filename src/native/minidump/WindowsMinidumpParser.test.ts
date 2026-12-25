@@ -22,9 +22,13 @@ const parse = (bytes: Buffer, maxEntries = 4096, signal?: AbortSignal) =>
     }),
     signal,
   );
-const rejection = (bytes: Buffer, pattern: RegExp) =>
+const rejection = (
+  bytes: Buffer,
+  pattern: RegExp,
+  kind: "malformed" | "truncated" | "unrecognized" = "malformed",
+) =>
   expect(parse(bytes)).rejects.toMatchObject({
-    reason: "format",
+    kind,
     message: expect.stringMatching(pattern),
   });
 
@@ -100,9 +104,24 @@ describe("offline Windows minidump parsing", () => {
     expect(result.threads[0]!.context.location.bytes).toBe(1232);
   });
 
+  it("keeps the recorded range when the context has no AMD64 marker", async () => {
+    const { bytes, streams } = windowsMinidumpFixture();
+    const contextRva = bytes.readUInt32LE(streams.get(3)!.offset + 4 + 44);
+    bytes.writeUInt32LE(0, contextRva + 0x30);
+
+    const result = await parse(bytes);
+
+    expect(result.system?.architecture).toBe("amd64");
+    const context = {
+      location: { offset: contextRva, bytes: 1232 },
+      registers: null,
+    };
+    expect(result.threads[0]!.context).toEqual(context);
+    expect(result.exception!.context).toEqual(context);
+  });
+
   it("keeps absent streams explicit instead of claiming absence at the crash", async () => {
     const { bytes, directoryRva } = windowsMinidumpFixture();
-    // Retype ExceptionStream and SystemInfoStream entries as unused.
     bytes.writeUInt32LE(0, directoryRva + 4 * 12);
     bytes.writeUInt32LE(0, directoryRva);
     const result = await parse(bytes);
@@ -113,18 +132,22 @@ describe("offline Windows minidump parsing", () => {
   });
 
   it("rejects a non-minidump signature and a truncated file", async () => {
-    await rejection(Buffer.alloc(64), /signature/);
+    await rejection(Buffer.alloc(64), /signature/, "unrecognized");
     await expect(parse(Buffer.from("MDMP"))).rejects.toMatchObject({
-      reason: "format",
+      kind: "truncated",
     });
     const { bytes } = windowsMinidumpFixture();
-    await rejection(bytes.subarray(0, bytes.length - 4), /truncated/);
+    await rejection(
+      bytes.subarray(0, bytes.length - 4),
+      /truncated/,
+      "truncated",
+    );
   });
 
   it("rejects a stream RVA beyond the file", async () => {
     const { bytes, directoryRva } = windowsMinidumpFixture();
     bytes.writeUInt32LE(bytes.length, directoryRva + 12 + 8);
-    await rejection(bytes, /truncated/);
+    await rejection(bytes, /truncated/, "truncated");
   });
 
   it("rejects overlapping stream ranges", async () => {
@@ -153,7 +176,7 @@ describe("offline Windows minidump parsing", () => {
 
   it("enforces the entry budget and cancellation", async () => {
     const { bytes } = windowsMinidumpFixture();
-    await expect(parse(bytes, 4)).rejects.toMatchObject({ reason: "limit" });
+    await expect(parse(bytes, 4)).rejects.toMatchObject({ kind: "limit" });
     await expect(parse(bytes, 4096, AbortSignal.abort())).rejects.toBeDefined();
   });
 });

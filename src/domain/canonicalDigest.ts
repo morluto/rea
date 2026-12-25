@@ -1,62 +1,113 @@
-import { createHash } from "node:crypto";
+import { createHash, hash, type Hash } from "node:crypto";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/**
- * Streaming SHA-256 over canonical JSON. Hashing owner (avoids assembling
- * aggregate strings); `comparisonSemantics.canonicalJson` (canonicalize lib)
- * is the string-comparison owner. JSON object keys follow RFC 8785's UTF-16
- * code-unit order in both; entity-list ordering is a separate concern.
- */
+export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
+  new JsonKeyEncoder(":");
+
+let sharedKeyEncoder: JsonKeyEncoder | undefined;
+
+const canonicalKeyEncoder = (): JsonKeyEncoder =>
+  (sharedKeyEncoder ??= createCanonicalKeyEncoder());
+
 export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
+  keys: JsonKeyEncoder = canonicalKeyEncoder(),
 ): string => {
-  const hash = createHash("sha256");
-  // Batch small emitted parts to cut hash.update crossings. A large part is
-  // hashed as is: appending it to the buffer would hold a second copy of it
-  // while the concatenation flattens. Flush cuts only at part boundaries, so
-  // the hashed byte stream is unchanged.
+  if (value === null || typeof value !== "object") {
+    const encoded = canonicalScalarText(value);
+    if (encoded === undefined)
+      throw new TypeError(`${context} could not canonicalize data`);
+    return sha256Hex(encoded);
+  }
+  let streamingHash: Hash | undefined;
   let buffered = "";
   const flush = (): void => {
     if (buffered.length === 0) return;
-    hash.update(buffered);
+    (streamingHash ??= createHash("sha256")).update(buffered);
     buffered = "";
   };
   const emit = (part: string): void => {
     if (part.length >= 8192) {
       flush();
-      hash.update(part);
+      (streamingHash ??= createHash("sha256")).update(part);
       return;
     }
     buffered += part;
     if (buffered.length >= 8192) flush();
   };
-  const encoded = emitCanonical(value, emit, new Set());
+  const encoded = emitCanonical(value, emit, new Set(), keys);
   if (!encoded) throw new TypeError(`${context} could not canonicalize data`);
+  if (streamingHash === undefined) return hash("sha256", buffered, "hex");
   flush();
-  return hash.digest("hex");
+  return streamingHash.digest("hex");
 };
+
+export const prefixedCanonicalId = (prefix: string, facts: unknown): string =>
+  `${prefix}_${digestCanonicalValue(facts)}`;
+
+export const serializeCanonicalValue = (value: unknown): string | undefined => {
+  let text = "";
+  const encoded = emitCanonical(
+    value,
+    (part) => {
+      text += part;
+    },
+    new Set(),
+    canonicalKeyEncoder(),
+  );
+  return encoded ? text : undefined;
+};
+
+export const canonicalJsonSerializer =
+  <Value = unknown>(failureMessage: string) =>
+  (value: Value): string => {
+    const text = serializeCanonicalValue(value);
+    if (text === undefined) throw new TypeError(failureMessage);
+    return text;
+  };
 
 type Emit = (part: string) => void;
 
-/** Canonical-JSON refusal. The code is the stable identity. */
 export class CanonicalDigestError extends Error {
   readonly _tag = "CanonicalDigestError";
 
   constructor(readonly code: "nan" | "infinity" | "circular") {
-    super(code);
+    super(
+      {
+        nan: "NaN is not allowed",
+        infinity: "Infinity is not allowed",
+        circular: "Circular reference detected",
+      }[code],
+    );
     this.name = "CanonicalDigestError";
   }
+}
+
+export function canonicalScalarText(
+  value: string | number | boolean | null,
+): string;
+export function canonicalScalarText(value: unknown): string | undefined;
+export function canonicalScalarText(value: unknown): string | undefined {
+  if (value === null) return "null";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return JSON.stringify(value);
 }
 
 const emitCanonical = (
   value: unknown,
   emit: Emit,
   ancestors: Set<object>,
+  rowKeys?: JsonKeyEncoder,
 ): boolean => {
-  if (typeof value === "number" && !Number.isFinite(value))
-    throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
   if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
+    const encoded = canonicalScalarText(value);
     if (encoded === undefined) return false;
     emit(encoded);
     return true;
@@ -66,39 +117,57 @@ const emitCanonical = (
   try {
     if ("toJSON" in value && typeof value.toJSON === "function") {
       const normalized: unknown = value.toJSON();
-      return emitCanonical(normalized, emit, ancestors);
+      return emitCanonical(normalized, emit, ancestors, rowKeys);
     }
     if (Array.isArray(value)) {
       emit("[");
       const length = value.length;
+      let keys = rowKeys === sharedKeyEncoder ? undefined : rowKeys;
       for (let index = 0; index < length; index += 1) {
         if (index > 0) emit(",");
-        // Preserve canonicalize's sparse-array and unsupported-value behavior.
         if (!(index in value)) continue;
         const item: unknown = value[index];
+        if (
+          keys === undefined &&
+          length > 1 &&
+          item !== null &&
+          typeof item === "object"
+        )
+          keys = createCanonicalKeyEncoder();
         emitCanonical(
           item === undefined || typeof item === "symbol" ? null : item,
           emit,
           ancestors,
+          keys,
         );
       }
       emit("]");
     } else {
       emit("{");
       let first = true;
-      // Match canonicalize/RFC 8785, including supplementary-plane keys.
-      for (const key of Object.keys(value).sort()) {
-        if (
-          Reflect.get(value, key) === undefined ||
-          typeof Reflect.get(value, key) === "symbol"
-        )
+      const record = value as Readonly<Record<string, unknown>>;
+      const keys = Object.keys(record);
+      const keysIncludeSeparator = rowKeys?.suffix === ":";
+      if (keys.length === 2) {
+        if (keys[0]! > keys[1]!) {
+          const firstKey = keys[0]!;
+          keys[0] = keys[1]!;
+          keys[1] = firstKey;
+        }
+      }
+      const ordered =
+        keys.length > 2 ? (rowKeys?.order(keys) ?? keys.sort()) : keys;
+      for (let index = 0; index < ordered.length; index += 1) {
+        const key = ordered[index]!;
+        if (record[key] === undefined || typeof record[key] === "symbol")
           continue;
-        const item: unknown = Reflect.get(value, key);
+        const item: unknown = record[key];
         if (!first) emit(",");
         first = false;
-        emit(JSON.stringify(key));
-        emit(":");
-        if (!emitCanonical(item, emit, ancestors)) emit("undefined");
+        const encoded = rowKeys?.encode(key);
+        emit(encoded ?? JSON.stringify(key));
+        if (encoded === undefined || !keysIncludeSeparator) emit(":");
+        if (!emitCanonical(item, emit, ancestors, rowKeys)) emit("undefined");
       }
       emit("}");
     }

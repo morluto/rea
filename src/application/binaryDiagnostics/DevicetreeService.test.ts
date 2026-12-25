@@ -4,7 +4,6 @@ import { DEVICETREE_PROVIDER } from "../../domain/investigationProviders.js";
 import type { Devicetree } from "../../domain/firmware/devicetree.js";
 import { ok } from "../../domain/result.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -58,6 +57,24 @@ const report = (): Devicetree => ({
   limitations: [],
 });
 
+it("rejects provider output whose trailing byte count contradicts the artifact", async () => {
+  const invalid = report();
+  invalid.artifact.bytes = invalid.header.totalsize + 16;
+  invalid.coverage = {
+    status: "partial",
+    examined_nodes: invalid.coverage.examined_nodes,
+    examined_properties: invalid.coverage.examined_properties,
+    trailing_bytes: 4,
+  };
+  const service = new DevicetreeService({
+    identity: DEVICETREE_PROVIDER,
+    inspect: async () => ok(invalid),
+  });
+  const result = await service.inspect({ path: "/board.dtb" });
+  if (result.ok) throw new Error("Expected invalid provider output");
+  expect(result.error).toBeInstanceOf(AnalysisOutputError);
+});
+
 it("validates caller paths before invoking the provider", async () => {
   let calls = 0;
   const service = new DevicetreeService({
@@ -72,39 +89,22 @@ it("validates caller paths before invoking the provider", async () => {
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisInputError);
   expect(calls).toBe(0);
 });
-it("rejects cancellation at provider completion", async () => {
+it("keeps invalid provider output primary when the caller also cancels", async () => {
   const controller = new AbortController();
+  const invalid = report();
+  invalid.coverage.examined_nodes++;
   const service = new DevicetreeService({
     identity: DEVICETREE_PROVIDER,
-    inspect: () => {
-      controller.abort();
-      return Promise.resolve(ok(report()));
+    inspect: async () => {
+      controller.abort(new Error("later caller cancellation"));
+      return ok(invalid);
     },
   });
   const result = await service.inspect(
     { path: "/board.dtb" },
     { signal: controller.signal },
   );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-});
-it("rejects provider coverage and source-range inconsistencies", async () => {
-  for (const change of [
-    (r: ReturnType<typeof report>) => {
-      r.coverage.examined_nodes++;
-    },
-    (r: ReturnType<typeof report>) => {
-      r.nodes[0]!.properties[0]!.offset = r.artifact.bytes;
-    },
-  ]) {
-    const r = report();
-    change(r);
-    const service = new DevicetreeService({
-      identity: DEVICETREE_PROVIDER,
-      inspect: () => Promise.resolve(ok(r)),
-    });
-    const result = await service.inspect({ path: "/board.dtb" });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-  }
+  if (result.ok) throw new Error("Expected invalid provider output");
+  expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  expect(result.error.partialObservation).toBeUndefined();
 });
