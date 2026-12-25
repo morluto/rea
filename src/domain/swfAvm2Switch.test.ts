@@ -1432,13 +1432,30 @@ it.each([
   },
 );
 
-it.each([[0xc2, 1], jump(0), [0xd1, 0x48]])(
+it.each([
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+  [jump(0), "break;"],
+  [[0xd1, 0x48], "return arg1;"],
+] as const)(
   "closes both final cases before their shared successor %#",
-  (...last) => {
-    const result = infer(continued(innerBreak(last)));
-    if (result.status !== "inferred") throw new Error(result.status);
-    expect(result.source.match(/switch \(arg1\)/gu)).toHaveLength(2);
-    expect(result.source).toContain("    }\n}\nreturn arg1;");
+  (last, statement) => {
+    expect(infer(continued(innerBreak([...last])))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    break;",
+        "  case 0:",
+        "    switch (arg1) {",
+        "      default:",
+        "        break;",
+        "      case 0:",
+        "        " + statement,
+        "    }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
   },
 );
 
