@@ -18,6 +18,7 @@ import {
   unwindInfo,
   type PeUnwindFixtureOptions,
 } from "./PeUnwindRanges.fixture.js";
+import { parsePeUnwindRangesFromHandle } from "./PeUnwindRangesParser.js";
 import { PeUnwindRangesProvider } from "./PeUnwindRangesProvider.js";
 import { createPeUnwindRangesService } from "../../composition/binaryDiagnostics/peUnwindRanges.js";
 
@@ -523,3 +524,39 @@ describe("x64 PE exception directory refusals and absence", () => {
     },
   );
 });
+
+it.each([
+  ["exception directory", 0x2400, 11],
+  ["unwind header", 0x1400, 3],
+] as const)(
+  "rejects a short %s read on a valid AMD64 image",
+  async (_, at, returned) => {
+    const bytes = peUnwindImage({
+      entries: [primary],
+      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0, 0) }],
+    });
+    const path = "/artifacts/app.exe";
+    const sha256 = "ab".repeat(32);
+    const input = inspectPeUnwindRangesInputSchema.parse({ path });
+    const parse = (short: boolean) =>
+      parsePeUnwindRangesFromHandle(
+        {
+          size: bytes.length,
+          sha256,
+          prefix: bytes.subarray(0, 0x400),
+          readRange: async (offset, length) =>
+            bytes.subarray(
+              offset,
+              offset + (short && offset === at ? returned : length),
+            ),
+        },
+        { path, sha256, bytes: bytes.length },
+        input,
+      );
+    expect((await parse(false)).entries).toHaveLength(1);
+    await expect(parse(true)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);

@@ -23,6 +23,8 @@
 
 - Page matching secondary names when one procedure exceeds the MCP response limit. The suggested retry reads the original search without running it again. [#8814](https://github.com/morluto/rea/issues/8814)
 
+- Reject short PE exception directory and unwind reads before classifying function ranges or reporting complete coverage.
+
 - Let MCP clients reuse cached analysis profiles, provider choices and limitations on repeated calls. The full Evidence stays available in the session. [#15315](https://github.com/morluto/rea/issues/15315). Thanks @kllin8154-arch.
 
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
