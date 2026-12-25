@@ -39,17 +39,7 @@ import { parseLoaderArgs, parseStringArray } from "./parsers.js";
 import { processStartConfigurationSchema } from "./processStart.js";
 import { parseJebMcpEndpoint } from "./jebMcpEndpoint.js";
 
-const ghidraEnvironmentShape = {
-  GHIDRA_INSTALL_DIR: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "GHIDRA_INSTALL_DIR must be absolute")
-    .optional(),
-  JAVA_HOME: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "JAVA_HOME must be absolute")
-    .optional(),
+export const ghidraSelectionEnvironmentShape = {
   REA_GHIDRA_NATIVEAOT_JAR: z
     .string()
     .min(1)
@@ -74,6 +64,20 @@ const ghidraEnvironmentShape = {
     .min(1)
     .refine(isAbsolute, "REA_GHIDRA_SEED_FILE must be absolute")
     .optional(),
+};
+
+const ghidraEnvironmentShape = {
+  GHIDRA_INSTALL_DIR: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "GHIDRA_INSTALL_DIR must be absolute")
+    .optional(),
+  JAVA_HOME: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "JAVA_HOME must be absolute")
+    .optional(),
+  ...ghidraSelectionEnvironmentShape,
 };
 
 const idaEnvironmentShape = {
@@ -182,10 +186,10 @@ export type Environment = Omit<
   readonly referenceSecretPatterns: readonly string[];
 };
 
-export const parseEnvironmentValues = (
+export const validateEnvironmentEntries = (
   environment: Readonly<Record<string, string | undefined>>,
   unresolvedSettings: ReadonlySet<string> = new Set(),
-): Result<Environment, ConfigurationError> => {
+): Result<null, ConfigurationError> => {
   const keys = new Set([...Object.keys(environment), ...unresolvedSettings]);
   const invalidEntries = [...keys]
     .filter(
@@ -206,6 +210,15 @@ export const parseEnvironmentValues = (
         settings: invalidEntries,
       }),
     );
+  return ok(null);
+};
+
+export const parseEnvironmentValues = (
+  environment: Readonly<Record<string, string | undefined>>,
+  unresolvedSettings: ReadonlySet<string> = new Set(),
+): Result<Environment, ConfigurationError> => {
+  const entries = validateEnvironmentEntries(environment, unresolvedSettings);
+  if (!entries.ok) return entries;
   const literals = Object.fromEntries(
     Object.entries(environment).filter(([key]) => !unresolvedSettings.has(key)),
   );

@@ -15,6 +15,7 @@ import {
   type SetupConfirmationDecision,
   type SetupConfirmationContext,
   type SetupClientState,
+  type SetupDoctorSummary,
   type SetupProgressEvent,
   type SetupResult,
 } from "../application/SetupTypes.js";
@@ -29,6 +30,8 @@ import {
   type SetupNextStep,
 } from "../application/SetupNextStep.js";
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
+import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 
 const promptStreams = {
   input: process.stdin,
@@ -170,7 +173,7 @@ export const renderInteractiveSetupResult = (
   }
   if (result.status === "ready") {
     const { nextStep } = result;
-    renderReadyCapabilities(result, nextStep);
+    renderReadyCapabilities(result, nextStep, environment);
     if (nextStep !== undefined)
       outro(readyNextStep(nextStep, environment), promptStreams);
     return;
@@ -336,26 +339,67 @@ const cliInvocation = (environment: Readonly<NodeJS.ProcessEnv>): string => {
 const renderReadyCapabilities = (
   result: SetupResult,
   nextStep: SetupNextStep | undefined,
+  environment: Readonly<NodeJS.ProcessEnv>,
 ): void => {
-  writeLine("◆  What you can do now");
   const readyClients = readySetupClients(result.clients, result.doctor);
-  writeLine(
-    readyClients.length > 0
-      ? `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`
-      : "│  No AI agent is connected to REA yet.",
-  );
+  for (const line of describeReadyCapabilities(
+    result,
+    readyClients,
+    cliInvocation(environment),
+    nextStep,
+  ))
+    writeLine(line);
+};
+
+export const describeReadyCapabilities = (
+  result: SetupResult,
+  readyClients: readonly string[],
+  cli: string,
+  nextStep: SetupNextStep | undefined = undefined,
+): readonly string[] => {
   const providers = readyProviders(result);
-  if (providers.length > 0)
-    writeLine(`│  Deep analysis: ${humanList(providers)}`);
-  if (nextStep?.exampleRequest !== undefined) {
-    writeLine("│");
-    writeLine("│  Ask your agent something like:");
-    writeLine(`│  "${nextStep.exampleRequest}"`);
-  }
-  if (nextStep?.addAnalysisTool !== undefined) {
-    writeLine("│");
-    writeLine(`│  ${nextStep.addAnalysisTool}`);
-  }
+  const binaryReady = terminalBinaryLaneReady(result.doctor);
+  const jebConfigured = result.doctor.providerInspections?.some(
+    ({ id, configured }) => id === "jeb" && configured,
+  );
+  const jebClient = result.doctor.scope.clients[0];
+  return [
+    "◆  What you can do now",
+    ...(readyClients.length > 0
+      ? [
+          `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`,
+        ]
+      : ["│  No AI agent is connected to REA yet."]),
+    ...(providers.length > 0
+      ? [`│  Deep analysis: ${humanList(providers)}`]
+      : []),
+    ...(result.doctor.identity?.skill.state === "aligned"
+      ? ["│  Guided reverse-engineering workflows: installed"]
+      : []),
+    `│  CLI: ${cli} ${binaryReady ? "analyze /path/to/app" : "capabilities"}`,
+    ...(jebConfigured
+      ? [
+          jebClient === undefined
+            ? `│  JEB diagnostics: ${cli} ${cliCommandFor("inspect_jeb_client")} (using this terminal's JEB settings)`
+            : `│  JEB diagnostics: in ${jebClient}, include jeb in the current tool-family selection and restart after any scope change. Then call MCP inspect_jeb_client using that client's saved JEB settings.`,
+        ]
+      : []),
+    ...(readyClients[0] === undefined
+      ? []
+      : [
+          `│  Try in ${readyClients[0]}: "Explain how a feature works in /path/to/app and show the evidence."`,
+        ]),
+    ...(nextStep?.exampleRequest !== undefined
+      ? [
+          "│",
+          "│  Ask your agent something like:",
+          `│  "${nextStep.exampleRequest}"`,
+        ]
+      : []),
+    ...(nextStep?.addAnalysisTool !== undefined
+      ? ["│", `│  ${nextStep.addAnalysisTool}`]
+      : []),
+  ];
 };
 
 const readyNextStep = (
@@ -368,6 +412,10 @@ const readyNextStep = (
 
 const readyProviders = (result: SetupResult): readonly string[] =>
   result.doctor.availableProviders.map(displayProviderId);
+
+const terminalBinaryLaneReady = (doctor: SetupDoctorSummary): boolean =>
+  doctor.scope.clients.length !== 1 &&
+  doctor.availableProviders.some((id) => NATIVE_ANALYSIS_PROVIDER_IDS.has(id));
 
 const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   ida: "IDA",

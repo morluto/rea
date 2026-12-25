@@ -28,6 +28,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { parseEnvironmentValues } from "../config/environment.js";
 
 export const DEFAULT_IDA_REQUEST_TIMEOUT_MS = 300_000;
 const MIN_IDA_REQUEST_TIMEOUT_MS = 1;
@@ -168,6 +169,8 @@ export const readIdaConfiguration = (
   },
 ): Promise<Result<IdaConfiguration, ConfigurationError>> =>
   options.resourceScope.run(async () => {
+    const selected = parseEnvironmentValues({ REA_IDA_MCP_CONFIG: path });
+    if (!selected.ok) return selected;
     let closeLease: AnalysisCleanupLease | undefined;
     try {
       const text = await withOwnedRegularFile<
