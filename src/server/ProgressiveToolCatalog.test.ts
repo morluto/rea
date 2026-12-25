@@ -505,3 +505,41 @@ it("truncates a discovery description on a whole Unicode character boundary", as
   expect(description).toBe(prefix);
   expect(description).not.toMatch(/[\uD800-\uDFFF]/u);
 });
+
+it.each(["INSPECT-ARTIFACT", "inspect_artifact"])(
+  "ranks the exact name first for %s without loading a preview",
+  async (query) => {
+    const f = await connect({
+      extraTools: [
+        {
+          name: "a_related",
+          description: "See inspect-artifact or inspect_artifact for details.",
+        },
+        {
+          name: "batch_inspect_artifact",
+          description: "Inventory several files.",
+        },
+        { name: "inspect_artifact", description: "Inventory a local file." },
+      ],
+    });
+    const preview = await f.discover({
+      query,
+      limit: 1,
+      load: false,
+    });
+    const page = DISCOVER_TOOLS.outputSchema.parse(preview.structuredContent);
+    expect(page.tools.map(({ name }) => name)).toEqual(["inspect_artifact"]);
+    expect(page.total_matches).toBe(3);
+    const next = DISCOVER_TOOLS.outputSchema.parse(
+      (await f.discover({ query, offset: 1, limit: 2, load: false }))
+        .structuredContent,
+    );
+    expect(next.tools.map((tool) => tool.name)).toEqual([
+      "batch_inspect_artifact",
+      "a_related",
+    ]);
+    expect(f.changed).not.toHaveBeenCalled();
+    const exact = await f.discover({ names: ["inspect-artifact"] });
+    expect(exact.isError).toBe(true);
+  },
+);

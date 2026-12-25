@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   describePreviewFailure,
   renderPreview,
@@ -24,7 +24,10 @@ const playback = async () => {
   const steps: string[] = [];
   const page = {
     goto: async (url: string) => steps.push(url),
-    evaluate: async (_: unknown, data: string) => {
+    evaluate: async (
+      _: (data: string) => Promise<{ trace: string[]; truncated: boolean }>,
+      data: string,
+    ) => {
       expect(Buffer.from(data, "base64").equals(bytes)).toBe(true);
       return { trace: ["loaded"], truncated: false };
     },
@@ -84,6 +87,39 @@ const playback = async () => {
     run,
   };
 };
+
+it("prefers WebGL for translucent images and keeps playback offline", async () => {
+  const { page, run } = await playback();
+  const api = {
+    load: vi.fn(async () => {
+      events.dispatchEvent(new Event("loadeddata"));
+    }),
+    metadata: {},
+    resume: vi.fn(),
+  };
+  const events = new EventTarget();
+  const player = Object.assign(events, { style: {}, ruffle: () => api });
+  vi.stubGlobal("RufflePlayer", {
+    newest: () => ({ createPlayer: () => player }),
+  });
+  vi.stubGlobal("document", { body: { appendChild: vi.fn() } });
+  page.evaluate = (play, data) => play(data);
+  try {
+    await run();
+    expect(api.load).toHaveBeenCalledWith(
+      expect.objectContaining({
+        preferredRenderer: "webgl",
+        allowScriptAccess: false,
+        allowNetworking: "none",
+        openUrlMode: "deny",
+        socketProxy: [],
+      }),
+    );
+    expect(api.resume).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("writes the captured frame and trace with matching digests after shutdown", async () => {
   const { run, steps, output, bytes, png } = await playback();
