@@ -1,4 +1,4 @@
-import { cliFailureOutcome, cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliFailureOutcome, cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import {
@@ -89,7 +89,7 @@ export const registerArtifactComparisonCommand = (
         operation,
         signal,
       );
-      return publishCliEvidenceOutcome(cliOutcomeFromProjection(result), {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(result), {
         operation,
         signal,
         detail,

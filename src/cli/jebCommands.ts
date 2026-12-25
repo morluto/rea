@@ -12,7 +12,7 @@ import {
   bindProviderInspection,
 } from "./contractCommandRunners.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
-import { cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 
 export const registerJebCommands = (
   cli: CliInstance,
@@ -53,7 +53,7 @@ export const registerJebCommands = (
         "jeb",
         operation,
         signal,
-      ).then(cliOutcomeFromProjection);
+      ).then(cliOutcomeFromResult);
     },
   );
   registerContractCommand(

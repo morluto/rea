@@ -36,7 +36,10 @@ export class CliInputFailure {
   ) {}
 }
 
-export type CliCommandFailure = AnalysisError | CliInputFailure | JsonValue;
+export type CliCommandFailure =
+  | AnalysisError
+  | CliInputFailure
+  | AnalysisErrorProjection;
 
 type CliFailure =
   | {
@@ -124,14 +127,6 @@ export const cliAnalysisFailure = (
     canonicalFailure(projection),
   );
 
-export const cliOutcomeFromProjection = <Value>(
-  result: Result<Value, AnalysisErrorProjection>,
-  errorLabel?: string,
-): CliOutcome<Value | JsonValue> =>
-  result.ok
-    ? new CliOutcome(result.value)
-    : cliAnalysisFailure(result.error, errorLabel);
-
 export const cliOutcomeFromResult = <Value>(
   result: Result<Value, CliCommandFailure>,
   errorLabel?: string,
@@ -157,6 +152,12 @@ export const cliFailureOutcome = (
       canonicalFailure(withInputFields(projection, fields)),
     );
   }
+  return cliAnalysisFailure(failure, errorLabel);
+};
+
+export const cliFailureFromDocument = (
+  failure: JsonValue,
+): CliOutcome<JsonValue> => {
   const projection = cliOperationFailurePayload(failure);
   return new CliOutcome(
     failure,

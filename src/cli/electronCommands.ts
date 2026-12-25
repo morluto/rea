@@ -1,4 +1,4 @@
-import { cliOutcomeFromProjection, cliFailureOutcome } from "../cliLogging.js";
+import { cliOutcomeFromResult, cliFailureOutcome } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 
 import type { CliInstance } from "./types.js";
@@ -127,7 +127,7 @@ const registerElectronActiveCommand = (
         operation,
         signal,
       );
-      return cliOutcomeFromProjection(result, "Electron analysis failed");
+      return cliOutcomeFromResult(result, "Electron analysis failed");
     },
   );
 };
@@ -164,7 +164,7 @@ export const registerJavaScriptRuntimeReconciliationCommand = (
             : reconciled;
         },
       );
-      return cliOutcomeFromProjection(result, "Application workflow failed");
+      return cliOutcomeFromResult(result, "Application workflow failed");
     },
   );
 
@@ -272,7 +272,7 @@ const observeElectron =
       provider.identity().id,
       contract.name,
       context.signal,
-    ).then(cliOutcomeFromProjection);
+    ).then(cliOutcomeFromResult);
   };
 
 const createCliElectronObservationProvider = async (
