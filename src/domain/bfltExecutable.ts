@@ -187,21 +187,26 @@ export const parseBflt = (
   const buildDate = readUint32At(bytes, 40, false);
   const limitations: string[] = [];
   let complete = true;
+  let unknownHeaderSemantics = false;
 
-  if (!KNOWN_REVISIONS.has(revision))
+  if (!KNOWN_REVISIONS.has(revision)) {
     limitations.push(
       `Revision ${String(revision)} is not a known bFLT revision (2 or 4); header fields are reported using the revision 4 layout.`,
     );
+    unknownHeaderSemantics = true;
+  }
   const oldFormat = revision === OLD_FLAT_VERSION;
   if (oldFormat)
     limitations.push(
       "Revision 2 loaders ignore the stored flags, so the body is read as stored. Old-format relocation entries pack a segment type beside an offset whose bit order and base segment depend on the target CPU; entries are listed as stored and not range-checked.",
     );
   const unknownFlags = (flags & ~KNOWN_FLAGS) >>> 0;
-  if (unknownFlags !== 0)
+  if (unknownFlags !== 0) {
     limitations.push(
       `Flag bits ${hex(unknownFlags)} are not defined by flat.h; they are reported in unknown_flags.`,
     );
+    unknownHeaderSemantics = true;
+  }
 
   const compression = oldFormat
     ? "none"
@@ -376,6 +381,7 @@ export const parseBflt = (
     reportUnmapped(tableRead ? relocEnd : dataEnd, image.length, source);
   }
   reportUnmapped(storedEnd, bytes.length, "file");
+  if (unknownHeaderSemantics) complete = false;
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(

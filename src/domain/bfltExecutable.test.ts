@@ -220,7 +220,7 @@ it("reports a header cut short after its magic as truncated", () => {
   });
 });
 
-it("surfaces unknown revisions, unknown flags and out-of-range offsets", () => {
+it("surfaces unknown revisions, unknown flags and out-of-range offsets with unknown coverage", () => {
   const image = parsed(
     bfltFile({
       revision: 7,
@@ -229,11 +229,37 @@ it("surfaces unknown revisions, unknown flags and out-of-range offsets", () => {
       relocations: [0x9999],
     }),
   );
+  expect(image.complete).toBe(false);
   expect(image.metadata.unknown_flags).toBe(0x8000);
   expect(image.metadata.out_of_range_relocation_count).toBe(1);
   expect(image.limitations.join("\n")).toMatch(
     /Revision 7[\s\S]*0x8000[\s\S]*entry point 0x1000[\s\S]*1 of 1 relocation/u,
   );
+});
+
+it("marks coverage unknown while preserving unmapped trailing-byte limitations on unknown revision or flags", () => {
+  for (const options of [
+    { revision: 5, flags: 0x01, trailingBytes: Buffer.from("tail") },
+    { revision: 4, flags: 0x4000, trailingBytes: Buffer.from("tail") },
+  ]) {
+    const body = bfltFile({
+      text: TEXT,
+      data: DATA,
+      ...options,
+    });
+    const image = parsed(body);
+    expect(image.complete).toBe(false);
+    expect(
+      image.limitations.some((note) => note.includes("unmapped byte(s)")),
+    ).toBe(true);
+  }
+  const cleanUnknownFlag = parsed(
+    bfltFile({ text: TEXT, data: DATA, flags: 0x4000 }),
+  );
+  expect(cleanUnknownFlag.complete).toBe(false);
+  expect(cleanUnknownFlag.limitations).toEqual([
+    "Flag bits 0x4000 are not defined by flat.h; they are reported in unknown_flags.",
+  ]);
 });
 
 it("measures revision 4 relocations from the byte after the header through the end of bss", () => {
