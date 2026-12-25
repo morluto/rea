@@ -1,7 +1,7 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
@@ -14,6 +14,10 @@ import {
   analysisViewBindJavaScriptGraphs,
 } from "../../fixtures/analysisView.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   analysisViewResultSchema,
   type AnalysisViewResult,
@@ -390,6 +394,158 @@ it("uses exact evidence locations without normalizing display properties or drop
     next_offset: null,
   });
 });
+
+it.each(["cold", "warm"] as const)(
+  "stops a cancelled MCP JavaScript fact-group scan with a %s index",
+  async (indexState) => {
+    const base = analysisViewJavaScriptAnalysis();
+    const template = base.graph.nodes[0]!;
+    const observation = template.observations[0]!;
+    const path = "wide.js";
+    const observationCount = 2_049;
+    const sha256 = "9".repeat(64);
+    const node = createJavaScriptApplicationNode({
+      kind: "javascript-asset",
+      identity: {
+        strategy: "content-digest",
+        stability: "global-exact",
+        sha256,
+      },
+      observations: Array.from({ length: observationCount }, (_, index) => ({
+        label: `Observation ${String(index)}`,
+        properties: {
+          groupTag: index % 2 === 0 ? "even" : "odd",
+          index,
+        },
+        evidence: {
+          ...observation.evidence,
+          artifact: { available: true, artifact_id: `art_${sha256}`, sha256 },
+          location: { available: true, value: { kind: "artifact-path", path } },
+        },
+      })),
+    });
+    const graph = createJavaScriptApplicationGraph({
+      schema: "JavaScriptApplicationGraph",
+      root_node_ids: [template.node_id],
+      nodes: [template, node],
+      edges: [],
+      coverage: base.graph.coverage,
+      limitations: [],
+    });
+    const parent = analysisViewJavaScriptEvidence(
+      analysisViewBindJavaScriptGraphs(base, graph),
+    );
+    const session = createTestBinarySession(() => {
+      throw new Error("Reading retained fact groups must not start a provider");
+    });
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const server = createServer(
+      { kind: "session", session },
+      { environment: {} },
+    );
+    const client = await linkFixtureClient(server, {
+      name: "fact-group-cancellation",
+      version: "1",
+    });
+    const controller = new AbortController();
+    onTestFinished(async () => {
+      controller.abort();
+      await client.close();
+      await server.close();
+      await session.close();
+    });
+    const source = {
+      kind: "retained-evidence",
+      evidence_id: parent.evidence_id,
+    };
+    const where = { paths: [path] };
+    const name = "inspect_analysis_view";
+    if (indexState === "warm") {
+      const warm = await client.callTool({
+        name,
+        arguments: {
+          source,
+          view: {
+            kind: "javascript-facts",
+            where,
+            property_keys: [],
+            limit: 1,
+          },
+        },
+      });
+      expect(warm.isError).not.toBe(true);
+    }
+    const retainedBefore = session.investigationStatistics().evidence_records;
+    expect(retainedBefore).toBeGreaterThan(0);
+    const view = {
+      kind: "javascript-fact-groups",
+      where,
+      group_by: ["groupTag"],
+      limit: 1,
+    };
+    const request = { name, arguments: { source, view } };
+    const canonical = comparisonSemantics.canonicalJson;
+    const reason = new Error("stop grouping retained observations");
+    let grouped = 0;
+    let cancellation: NodeJS.Immediate | undefined;
+    const observe = vi
+      .spyOn(comparisonSemantics, "canonicalJson")
+      .mockImplementation((value, context) => {
+        if (context === "JavaScript fact group" && ++grouped === 1)
+          cancellation = setImmediate(() => controller.abort(reason));
+        return canonical(value, context);
+      });
+    onTestFinished(() => {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+      observe.mockRestore();
+    });
+
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await server.drainRequests()).toBe(true);
+    expect(grouped).toBeGreaterThan(0);
+    expect(grouped).toBeLessThan(observationCount);
+    expect(session.investigationStatistics().evidence_records).toBe(
+      retainedBefore,
+    );
+    observe.mockRestore();
+    await expect(client.ping()).resolves.toEqual({});
+
+    const first = await client.callTool(request);
+    const second = await client.callTool({
+      name,
+      arguments: { source, view: { ...view, offset: 1 } },
+    });
+    expect(
+      parseEvidence(first.structuredContent).normalized_result,
+    ).toMatchObject({
+      rows: [
+        {
+          properties: { groupTag: "even" },
+          observation_count: 1_025,
+          node_count: 1,
+        },
+      ],
+      coverage: { total: 2, next_offset: 1 },
+    });
+    expect(
+      parseEvidence(second.structuredContent).normalized_result,
+    ).toMatchObject({
+      rows: [
+        {
+          properties: { groupTag: "odd" },
+          observation_count: 1_024,
+          node_count: 1,
+        },
+      ],
+      coverage: { total: 2, next_offset: null },
+    });
+  },
+);
 
 it.each(["ordinary", "oversized-singleton"] as const)(
   "bounds javascript-facts and javascript-fact-groups MCP pages across %s rows",

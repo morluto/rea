@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -530,6 +531,17 @@ const NON_ZIP_FORMATS = {
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, the declared icon/title banner, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "anvil-region": container("anvil-region", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Anvil region inventory reads the chunk location and timestamp tables and lists each chunk's stored payload with its declared compression type. Payloads are not decompressed, NBT is not decoded, and external .mcc files are not opened.",
+    createReader: (path, options) =>
+      new AnvilRegionArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,

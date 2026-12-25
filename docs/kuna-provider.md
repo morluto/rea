@@ -119,6 +119,31 @@ Kuna's inventory gives some entries aliases, such as ELF versioned-symbol names 
 
 Typed procedure references, basic blocks, raw-memory tools, annotations and type recovery are not available from this provider. Use another provider for those operations.
 
+## Use your own function map
+
+Kuna finds function boundaries itself. On a stripped or hand-written image it can split one function in two, or miss an entry and merge two functions into one body. If you already know the boundaries, for example from `.pdata`, a symbol file or an earlier analysis, pass them when you open the target:
+
+```bash
+rea list-procedures /absolute/path/app.exe --provider kuna \
+  --function-bounds /absolute/path/map.txt
+```
+
+In MCP, set `open_binary.function_bounds_path` to the map's absolute path. The map has one range per line:
+
+```text
+# START-END (END is exclusive) or START+SIZE, then an optional =NAME
+0x140001000-0x140001030=parse_header
+0x140001040+18
+```
+
+- Each range is exactly one function. Kuna refuses the whole map if a line does not parse or two ranges overlap.
+- Kuna still looks for functions outside the map. `--function-bounds-only` (`function_bounds_only: true`) leaves those out, so the inventory is the map, and other addresses are refused.
+- `list_procedures` and `search_procedures` record the map in `raw_result.function_bounds`: its SHA-256, how many ranges it lists, how many functions Kuna found outside it and how many starts it dropped inside it.
+- REA records the map's SHA-256 when the target opens and gives Kuna a private copy that matches it. If you edit the map, open the target again; a different map gets its own project export.
+- `xrefs` and strings do not use the map. Kuna's reference scan walks the code from its own function starts, and each `xrefs` answer says so.
+
+A map needs Kuna 1.1021 or later, which is newer than the release REA verifies. Other providers refuse a target opened with a map.
+
 ## How answers are produced
 
 The first text or assembly request in a session looks for this target's export in the cache. `list_documents` reads the selected path without initializing analysis. Inventory, function lookup, string queries, call relationships and xrefs do not start a C export. A data-name lookup starts it only when the address is absent from the function inventory. The export is keyed by the target's SHA-256, the Kuna executable's SHA-256, its version, `--jobs`, and any selected `KUNA_SPECS` or `SLEIGHHOME` path together with the content digest committed in the analysis profile. No selected specification keeps the key used when those variables are unset.

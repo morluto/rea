@@ -103,18 +103,18 @@ export const cliAnalysisFailure = (
     canonicalFailure(projection),
   );
 
-export const cliOutcomeFromProjection = (
-  result: Result<unknown, AnalysisErrorProjection>,
+export const cliOutcomeFromProjection = <Value>(
+  result: Result<Value, AnalysisErrorProjection>,
   errorLabel?: string,
-): CliOutcome =>
+): CliOutcome<Value | JsonValue> =>
   result.ok
     ? new CliOutcome(result.value)
     : cliAnalysisFailure(result.error, errorLabel);
 
-export const cliOutcomeFromResult = (
-  result: Result<unknown, CliCommandFailure>,
+export const cliOutcomeFromResult = <Value>(
+  result: Result<Value, CliCommandFailure>,
   errorLabel?: string,
-): CliOutcome =>
+): CliOutcome<Value | JsonValue> =>
   result.ok
     ? new CliOutcome(result.value)
     : cliFailureOutcome(result.error, errorLabel);

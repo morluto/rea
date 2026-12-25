@@ -51,10 +51,7 @@ import {
   type JsonLineBridgeFailure,
 } from "../process/JsonLineBridgeReader.js";
 import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
-import {
-  BridgeStartupCoordinator,
-  type StartupCloseHandoff,
-} from "../providers/BridgeStartupCoordinator.js";
+import { BridgeStartupCoordinator } from "../providers/BridgeStartupCoordinator.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
   type BridgeRuntimeRoots,
@@ -257,7 +254,6 @@ export class GhidraClient {
         "Ghidra startup promise rejected during bookkeeping",
       );
     },
-    activeClose: () => this.#closePromise,
     afterClose: () => ({ kind: "retry" }),
     onCloseRejected: (cause) =>
       GhidraSessionError.create(
@@ -270,9 +266,6 @@ export class GhidraClient {
   #elapsedStartup:
     | { readonly timeoutMs: number; readonly failure: GhidraSessionError }
     | undefined;
-  #closePromise: Promise<void> | undefined;
-  #closeForced = false;
-  #closeEscalation: AbortController | undefined;
   readonly #failure = bindGhidraSessionFailure(
     (scope) => this.#diagnostics(scope),
     (value, incomplete) => this.#redactAuthentication(value, incomplete),
@@ -813,7 +806,7 @@ export class GhidraClient {
         if (
           path === undefined ||
           this.#closing ||
-          this.#closePromise !== undefined
+          this.#startup.activeClose !== undefined
         )
           return err(
             this.#failure(
@@ -945,7 +938,7 @@ export class GhidraClient {
       this.#socket !== undefined &&
       !this.#socket.destroyed &&
       !this.#closing &&
-      this.#closePromise === undefined
+      this.#startup.activeClose === undefined
     );
   }
 
@@ -1044,34 +1037,21 @@ export class GhidraClient {
   }
 
   #requestClose(forceStop: boolean): Promise<void> {
-    const starting = this.#startup.abortForClose();
-    const previous = this.#closePromise;
-    if (previous !== undefined && (!forceStop || this.#closeForced))
-      return previous;
-    if (previous !== undefined) {
-      const escalation = this.#failure(
-        "process",
-        "Ghidra close escalated to a forced stop",
-      );
-      this.#closeEscalation?.abort(escalation);
-      this.#failAll(escalation);
-    }
-    this.#closeForced = forceStop;
-    const escalation = forceStop ? undefined : new AbortController();
-    if (escalation !== undefined) this.#closeEscalation = escalation;
-    const attempt: Promise<void> = (previous ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(() => this.#close(starting, forceStop, escalation?.signal))
-      .finally(() => {
-        if (this.#closeEscalation === escalation)
-          this.#closeEscalation = undefined;
-        if (this.#closePromise === attempt) {
-          this.#closePromise = undefined;
-          this.#closeForced = false;
-        }
-      });
-    this.#closePromise = attempt;
-    return attempt;
+    if (forceStop)
+      return this.#startup.close(() => this.#cleanup(true), "force");
+    const escalation = new AbortController();
+    return this.#startup.close(() => this.#cleanup(false, escalation.signal), {
+      escalate: () => {
+        const failure = this.#failure(
+          "process",
+          "Ghidra close escalated to a forced stop",
+        );
+        escalation.abort(failure);
+        this.#failAll(failure);
+      },
+      releaseStartup: () =>
+        this.#socket === undefined || this.#socket.destroyed,
+    });
   }
 
   get cancellationResets(): number {
@@ -1699,20 +1679,6 @@ export class GhidraClient {
         parsed.error,
       ),
     );
-  }
-
-  async #close(
-    starting: StartupCloseHandoff,
-    forceStop: boolean,
-    escalation?: AbortSignal,
-  ): Promise<void> {
-    try {
-      await starting.settle();
-      await this.#cleanup(forceStop, escalation);
-    } finally {
-      if (forceStop || this.#socket === undefined || this.#socket.destroyed)
-        starting.release();
-    }
   }
 
   async #cleanup(forceStop = false, escalation?: AbortSignal): Promise<void> {
