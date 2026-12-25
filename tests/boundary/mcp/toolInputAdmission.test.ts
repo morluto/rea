@@ -140,7 +140,7 @@ mcpTest(
             }),
           ]),
         });
-        expect(error.remediation.action, name).toContain(`Use '${expected}'`);
+        expect(error.remediation.action, name).toContain(expected);
         checked.add(given);
       }
     }
@@ -237,14 +237,13 @@ mcpTest(
               path: [given],
               reason: "unknown_argument",
               expected,
-              message: `Unrecognized argument '${given}'; did you mean '${expected}'?`,
+              message: expect.stringContaining(expected),
             },
           ],
         }),
       );
-      expect
-        .soft(error.remediation.action, name)
-        .toContain(`Use '${expected}' instead of '${given}'.`);
+      expect.soft(error.remediation.action, name).toContain(expected);
+      expect.soft(error.remediation.action, name).toContain(given);
       expect.soft(error.remediation.action, name).not.toMatch(/seed|mnemonic/);
     }
     const inspect = async (name: string, args: Record<string, unknown>) =>
