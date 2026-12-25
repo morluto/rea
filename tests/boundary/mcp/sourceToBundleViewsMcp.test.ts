@@ -2,7 +2,10 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import * as sourceToBundleReference from "../../../src/application/javascript/SourceToBundleReference.js";
+import * as sourceToBundleComparison from "../../../src/domain/javascript/sourceToBundleComparison.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -132,6 +135,72 @@ it.each(["compact"] as const)(
     });
   },
 );
+
+it("does not start comparison when cancelled after reading the saved reference", async () => {
+  const { path, session, client, inputs, call } =
+    await comparisonFixture("compact");
+  const controller = new AbortController();
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const resolveReference =
+    sourceToBundleReference.resolveSourceToBundleReference;
+  const resolved = vi
+    .spyOn(sourceToBundleReference, "resolveSourceToBundleReference")
+    .mockImplementationOnce(async (...args) => {
+      const result = await resolveReference(...args);
+      if (result.ok)
+        queuedCancellation = setImmediate(() =>
+          controller.abort(new Error("cancelled after loading the reference")),
+        );
+      return result;
+    });
+  const compared = vi.spyOn(sourceToBundleComparison, "compareSourceToBundle");
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    resolved.mockRestore();
+    compared.mockRestore();
+    partial.mockRestore();
+  });
+  const args = { ...inputs, reference: { kind: "file", path } };
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: args },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(resolved).toHaveBeenCalledTimes(1);
+  expect(compared).not.toHaveBeenCalled();
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("cancelled after loading the reference"),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  expect(
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  ).toBeDefined();
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", args);
+  expect(compared).toHaveBeenCalledTimes(1);
+  expect(
+    sourceToBundleComparisonResultSchema.parse(retry.normalized_result),
+  ).toMatchObject({ summary: { split: 1, unknown: 2 } });
+});
 
 const comparisonFixture = async (profile: "compact") => {
   const root = await createTestTempDirectory("rea-source-view-");

@@ -14,6 +14,7 @@ import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { ResolvedSourceToBundleReference } from "./SourceToBundleReference.js";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { cancelledBy, isAborted } from "../../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import { compareJavaScriptApplicationVersions } from "../../domain/javascript/javascriptApplicationVersionComparison.js";
 import {
@@ -33,6 +34,7 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import { compareSourceToBundle } from "../../domain/javascript/sourceToBundleComparison.js";
 import type { SourceToBundleComparisonResult } from "../../domain/javascript/sourceToBundleComparisonSchemas.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
@@ -236,8 +238,10 @@ export const executeSourceToBundleComparison = async (
     AnalysisError
   >
 > => {
+  const operation = "compare_source_to_bundle";
+  const { signal } = options;
   const selected = resolveEvidenceRequest(
-    "compare_source_to_bundle",
+    operation,
     rawInput,
     compareSourceToBundleRequestSchema,
     lookup,
@@ -248,16 +252,17 @@ export const executeSourceToBundleComparison = async (
     await import("./SourceToBundleReference.js");
   const reference = await resolveSourceToBundleReference(
     selected.value.input.reference,
-    options.signal,
+    signal,
     resources,
     options.requestedReferencePath,
   );
-  return reference.ok
-    ? compareSourceToBundleEvidence({
-        ...reference.value,
-        application: selected.value.input.application,
-      })
-    : reference;
+  if (!reference.ok) return reference;
+  if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
+  return compareSourceToBundleEvidence({
+    ...reference.value,
+    application: selected.value.input.application,
+  });
 };
 
 const compareSourceToBundleEvidence = (
