@@ -485,8 +485,6 @@ const probeVectorTableAt = (
   if (resetCode >= 0x40000000) return null;
 
   const resetRegion = (resetCode >>> 24) & 0xff;
-  // Reserved slots are zero in most images, but the Raspberry Pi Pico SDK
-  // fills them with its default handler; anything else rejects the table.
   for (const reservedIdx of [8, 9, 10]) {
     const word = readUint32At(bytes, offset + reservedIdx * 4, true);
     if (
@@ -567,16 +565,10 @@ export interface EspImageHeaderMatch {
   readonly entry_point: string;
 }
 
-/**
- * ESP-IDF image headers at the start of the file or where a ROM loads the
- * second-stage bootloader from a flash dump. The chip table maps the
- * declared `chip_id` to its ISA; an unlisted chip leaves the ISA unknown.
- */
 const ESP_IMAGE_PROBE_OFFSETS = [
   ...new Set([0, ...ESP_ROM_BOOTLOADER_OFFSETS]),
 ];
 
-/** End of the furthest header the ESP detector reads. */
 export const ESP_IMAGE_PROBE_END =
   Math.max(...ESP_IMAGE_PROBE_OFFSETS) + ESP_IMAGE_HEADER_BYTES;
 

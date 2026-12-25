@@ -163,7 +163,6 @@ describe("tRPC procedure recognition", () => {
   });
 
   it("requires corroboration for request methods shared with Apollo, RxJS and stores", () => {
-    // The source carries a tRPC marker, so only the call shape can decide.
     expect(
       rpcEndpoints(`
         class TRPCClientError extends Error {}
@@ -290,6 +289,43 @@ describe("tRPC binding identity and bundled syntax", () => {
     expect(rpcEndpoints(`root.${path}.useQuery();`)).toEqual([
       expectedProcedure(path, "useQuery"),
     ]);
+  });
+
+  it("preserves identifier-only bracket hooks without a tRPC marker", () => {
+    expect(
+      rpcEndpoints(
+        'import { api } from "./api"; api.posts["byId"].useQuery(); api.posts.bySlug["useQuery"]();',
+      ),
+    ).toEqual([
+      expectedProcedure("posts.byId", "useQuery"),
+      expectedProcedure("posts.bySlug", "useQuery"),
+    ]);
+  });
+
+  it("recognizes hyphenated procedure names through bracket access", () => {
+    expect(
+      rpcEndpoints(`
+        const client = createTRPCClient({
+          links: [httpBatchLink({ url: "/api/trpc" })],
+        });
+        client["get-user"].query({ id: 1 });
+        client.posts["get-author"].useQuery();
+        store["get-user"].query({ id: 1 });
+      `),
+    ).toEqual([
+      {
+        kind: "network",
+        value: "/api/trpc",
+        mechanism: "trpc:link:httpBatchLink",
+      },
+      expectedProcedure("get-user", "query"),
+      expectedProcedure("posts.get-author", "useQuery"),
+    ]);
+    expect(
+      rpcEndpoints(
+        'store["get-user"].query({ id: 1 }); store["get-user"].useQuery();',
+      ),
+    ).toEqual([]);
   });
 });
 

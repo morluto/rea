@@ -23,9 +23,6 @@ const value: AnalysisPartialObservation = {
 };
 const reason = { caller: "stop" };
 
-// Scenarios shared by every adopter live in runOwned.lifecycle.test.ts; these
-// cases cover producer-supplied errors, reader leases and recovered completions.
-
 const options = (controller: AbortController, close: () => Promise<void>) => ({
   providerId: "fixture",
   operation: "fixture_operation",

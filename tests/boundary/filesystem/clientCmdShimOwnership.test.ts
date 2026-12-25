@@ -181,7 +181,6 @@ describe("npm CMD registration ownership", () => {
           "",
         ].join("\r\n"),
       );
-      // Comment names this package, but the launch statement does not.
       expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
         "unknown",
       );

@@ -9,9 +9,9 @@ import {
   currentClientRegistrationCommand,
   inspectClientRegistrationCommand,
 } from "../../../src/application/ClientRegistrationIdentity.js";
+import * as fileProbe from "../../../src/filesystem/regularFileProbe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// The bin shim aube (mise's npm backend) wrote for rea-agents 6.7.0.
 const aubeShim = (target: string): string => `#!/bin/sh
 # aube-bin-shim v2 target=${target}
 link="$0"
@@ -36,11 +36,6 @@ fi
 const storeTarget = (version: string): string =>
   `../.mise/rea-agents@${version}/node_modules/rea-agents/scripts/rea.mjs`;
 
-/**
- * Lay out a mise install the way mise does: each version in its own directory
- * under `installs/rea`, and `latest` a symlink to the newest. Returns the
- * entrypoint and shim as REA sees them when launched through `latest`.
- */
 const installWithMise = async (
   installs: string,
   version: string,
@@ -94,8 +89,12 @@ const bindAubeShimNode = async (
   );
 };
 
-// Earlier saved wrappers have fixed bytes so the compatibility check uses
-// what is already in client files rather than regenerating today's command.
+const legacyHelpersAvailable = ["dirname", "readlink"].every(
+  (name) =>
+    fileProbe.isExecutableFileSync(`/usr/bin/${name}`) ||
+    fileProbe.isExecutableFileSync(`/bin/${name}`),
+);
+
 const oldAubeRegistration = (
   shim: string,
   runtime: string,
@@ -177,8 +176,6 @@ it.skipIf(process.platform === "win32")(
     expect(await claudeCodeState(home, before.entrypoint)).toBe("aligned");
     expect(launchFromClient(command)).toBe("6.7.0");
 
-    // mise installs the new version beside the old, repoints `latest`, and
-    // prunes the old directory.
     const after = await installWithMise(installs, "6.8.0");
     await rm(join(installs, "6.7.0"), { recursive: true });
     expect(after.shim).toBe(before.shim);
@@ -219,7 +216,7 @@ it.skipIf(process.platform === "win32")(
     const readProject = async () =>
       (
         await readClientRegistrationStatuses(home, entrypoint, {
-          platform: "linux",
+          platform: process.platform,
           environment: {},
           selectedClientIds: ["opencode"],
         })
@@ -343,8 +340,6 @@ it
       entrypoint,
       "mcp",
     ]);
-    // A parsed shim that starts another runtime runs REA's script, but never
-    // this installation; an unparsed marker proves nothing.
     expect(
       inspectClientRegistrationCommand([shim, "mcp"], entrypoint),
     ).toMatchObject(
@@ -398,7 +393,7 @@ it.skipIf(process.platform === "win32")(
     const legacy = oldAubeRegistration(shim, process.execPath);
     await rm(join(dirname(shim), "node"));
     await bindAubeShimNode(shim, "6.7.0", process.execPath);
-    expect(launchFromClient(legacy)).toBe("6.7.0");
+    if (legacyHelpersAvailable) expect(launchFromClient(legacy)).toBe("6.7.0");
     await registerWithClaudeCode(home, legacy);
     expect(await claudeCodeState(home, entrypoint)).toBe("stale");
     const command = registerCommand(entrypoint);
@@ -578,8 +573,11 @@ it.skipIf(process.platform === "win32").each([
     if (beforeBinding === "host-bound" && afterBinding === "unbound") {
       const legacy = oldAubeRegistration(shim, fallback, "saved");
       await registerWithClaudeCode(home, legacy);
-      expect(launchFromClient(legacy)).toBe(process.execPath);
-      expect(await claudeCodeState(home, entrypoint)).toBe("aligned");
+      if (legacyHelpersAvailable)
+        expect(launchFromClient(legacy)).toBe(process.execPath);
+      expect(await claudeCodeState(home, entrypoint)).toBe(
+        legacyHelpersAvailable ? "aligned" : "stale",
+      );
 
       await symlink(process.execPath, sibling);
       await rm(fallback);
@@ -588,8 +586,6 @@ it.skipIf(process.platform === "win32").each([
       await rm(sibling);
     }
 
-    // A previously saved alias through the sibling still identifies REA,
-    // but doctor should recommend a refresh before that sibling is removed.
     await symlink(process.execPath, sibling);
     const dependentCommand = command.map((word) =>
       word === fallback ? join(dependentBin, "node") : word,
@@ -620,8 +616,6 @@ it.skipIf(process.platform === "win32")(
     await rm(shim);
     await symlink("../helper/../.bin/rea", shim);
     const direct = [shim, "mcp"];
-    // The Node script argument resolves lexically to the installed script.
-    // The shell's earlier -x test resolves its own Node path natively.
     expect(
       inspectClientRegistrationCommand(direct, entrypoint).installation,
     ).not.toBe("current");
@@ -629,5 +623,41 @@ it.skipIf(process.platform === "win32")(
     await symlink(process.execPath, join(nativeBin, "node"));
     expect(classifyClientRegistrationCommand(direct, entrypoint)).toBe("owned");
     expect(launchFromClient(registerCommand(entrypoint))).toBe("6.7.0");
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "repairs saved Aube commands when the host switches to NixOS helpers",
+  async () => {
+    const { home, entrypoint } = await createMiseFixture("rea-aube-nixos-");
+    const original = fileProbe.isExecutableFileSync;
+    let nixos = false;
+    const helpers = vi
+      .spyOn(fileProbe, "isExecutableFileSync")
+      .mockImplementation((path) => {
+        if (/^\/(?:usr\/)?bin\/(?:dirname|readlink)$/u.test(path))
+          return !nixos;
+        if (
+          /^\/run\/current-system\/sw\/bin\/(?:dirname|readlink)$/u.test(path)
+        )
+          return nixos;
+        return original(path);
+      });
+    try {
+      const saved = registerCommand(entrypoint);
+      await registerWithClaudeCode(home, saved);
+      expect(await claudeCodeState(home, entrypoint)).toBe("aligned");
+      nixos = true;
+      expect(await claudeCodeState(home, entrypoint)).toBe("stale");
+      const replacement = registerCommand(entrypoint);
+      expect(replacement[2]).toContain("/run/current-system/sw/bin/dirname");
+      expect(replacement[2]).toContain("/run/current-system/sw/bin/readlink");
+      await registerWithClaudeCode(home, replacement);
+      expect(await claudeCodeState(home, entrypoint)).toBe("aligned");
+      nixos = false;
+      expect(await claudeCodeState(home, entrypoint)).toBe("stale");
+    } finally {
+      helpers.mockRestore();
+    }
   },
 );

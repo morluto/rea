@@ -1,13 +1,8 @@
-/**
- * Entry file of the shared provider toolkit. Production code outside
- * src/resources imports the toolkit only from here; verify:module-boundaries
- * counts any other import as an import past the entry file. Export a name
- * here when a new outside use needs it.
- */
 export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
+  asarHeaderSlack,
   createAsarHeaderSignatureProbe,
   readAsarHeader,
   resolveAsarHeaderAdmission,
@@ -57,6 +52,7 @@ export {
   artifactFormatFailure,
   malformedArtifact,
   malformedArtifactFor,
+  truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
   readFailureError,
@@ -66,7 +62,10 @@ export {
   sameArtifactEntry,
   sameArtifactSourceIdentity,
 } from "./ArtifactReader.js";
-export { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+export {
+  artifactReaderLimitFailure,
+  zipPackageConstraint,
+} from "./ArtifactReaderLimits.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -124,6 +123,7 @@ export {
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,
@@ -161,6 +161,11 @@ export {
   withMachoTargetSource,
 } from "./MachoTargetSource.js";
 export type { MachoTargetSource } from "./MachoTargetSource.js";
+export {
+  assertPathIdentity,
+  readDirectoryIdentity,
+  type DirectoryIdentity,
+} from "./SafeOutputTreeIdentity.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -186,6 +191,7 @@ export {
   readBoundedZipMember,
   zipMemberSize,
 } from "./boundedZipMember.js";
+export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
 export { Zip64TailReader } from "./Zip64TailReader.js";
 export {
   ZIP_READER_OPTIONS,
@@ -193,9 +199,11 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipMemberCoverage,
+  zipReaderListingCoverage,
+  zipListingRecord,
   throwZipPackageFailure,
   ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

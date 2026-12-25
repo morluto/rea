@@ -165,8 +165,6 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
     ),
   ).toEqual({ status: "already_current" });
   providerTimeoutMs = 1_000_000;
-  // A later inspection revalidates the budget: the configured 450000 ms no
-  // longer covers it, so setup would raise toolTimeoutMs.
   expect(
     await inspectClientConfiguration(
       client,
@@ -1127,12 +1125,9 @@ it("treats a variable-expanding client's recorded expression as unresolved", () 
     HOST_PLATFORM.platform,
   );
   if (!qwen.ok) throw qwen.error;
-  // Qwen expands the expression from its own environment, so REA records the
-  // name as unresolved rather than treating the literal text as the value.
   expect(qwen.value.unresolvedSettings).toEqual(new Set(["PATH"]));
   expect(qwen.value.values.PATH).toBe("${PATH}:/opt/jdk/bin");
 
-  // A client that does not expand expressions keeps the same text as a value.
   const cursor = clientRegistrationEnvironmentDetails(
     parsed,
     {

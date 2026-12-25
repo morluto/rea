@@ -27,6 +27,7 @@ const inventory = () => ({
     examined_methods: 9,
   },
   unknowns: [] as string[],
+  jna_registrations: [],
   manifest_splits: {
     status: "observed",
     required_split_types: [] as string[],
@@ -111,7 +112,6 @@ it.each([
   (source: ReturnType<typeof inventory>) => {
     source.methods.push({ ...row, source_index: 1, dex_entry: "other.dex" });
   },
-  // A bridge that predates split facts cannot say whether splits hold code.
   (source: ReturnType<typeof inventory>) => {
     delete (source as Partial<typeof source>).manifest_splits;
   },

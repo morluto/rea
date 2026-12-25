@@ -51,7 +51,6 @@ it.each(["loadFile", "loadURL"])(
   },
 );
 
-// The renderer URL is also reported as the call's network endpoint.
 it.each([
   ["http", "80"],
   ["https", "443"],
@@ -498,8 +497,45 @@ it("retains Worker URL references through their separate URL-aware producer", ()
   expect(analysis.role_paths).toEqual([]);
 });
 
-// Node reads `options.eval` as a truthiness test: any falsy value loads the
-// URL filename, and any truthy value rejects it with ERR_INVALID_ARG_VALUE.
+it.each([
+  ['import { URL } from "node:url";', "URL", true],
+  ['import { URL as NodeURL } from "url";', "NodeURL", true],
+  ['import url from "node:url";', "url.URL", true],
+  ['import * as url from "node:url";', "url.URL", true],
+  ['import url from "node:url"; url.URL = class {};', "url.URL", false],
+  ['import { URL } from "./url.js";', "URL", false],
+  ["const URL = class {};", "URL", false],
+] as const)(
+  "resolves a Node Worker URL built by the Node url.URL constructor: %s",
+  (setup, constructor, resolves) => {
+    const analysis = analyzeCommonJsStaticFixture(`
+      ${setup} import { Worker } from "node:worker_threads";
+      new Worker(new ${constructor}("./worker.js", import.meta.url));
+      new Worker(new ${constructor}("./other.js", "file:///app/"));
+    `);
+
+    expect(analysis.parse_error_count).toBe(0);
+    expect(
+      analysis.references
+        .filter(({ kind }) => kind === "worker")
+        .map(({ specifier }) => specifier),
+    ).toEqual([resolves ? "./worker.js" : null, null]);
+  },
+);
+
+it("keeps a browser Worker URL from the url module unresolved", () => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    import { URL } from "node:url";
+    new Worker(new URL("./worker.js", import.meta.url));
+  `);
+
+  expect(
+    analysis.references
+      .filter(({ kind }) => kind === "worker")
+      .map(({ specifier }) => specifier),
+  ).toEqual([null]);
+});
+
 it.each([
   ["no options", "", true],
   ["an explicit false", ", { eval: false }", true],

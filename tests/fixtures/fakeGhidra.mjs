@@ -1,4 +1,4 @@
-import { rename, rm, writeFile } from "node:fs/promises";
+import { open, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import {
@@ -23,6 +23,7 @@ const {
   transport,
   mode = "success",
   handshakeReports = {},
+  preparedEndpoint = false,
   existingProject = false,
 } = configuration ?? {};
 
@@ -40,7 +41,6 @@ if (
 
 const OOME_LINE =
   "ERROR Abort due to Headless analyzer error: Java heap space (HeadlessAnalyzer) java.lang.OutOfMemoryError: Java heap space\n";
-// Exceeds the 8 MiB diagnostic retention budget in many small chunks.
 const floodStdout = async () => {
   const line = "INFO  fixture analyzer progress line\n";
   const block = line.repeat(Math.ceil((64 * 1024) / line.length));
@@ -51,7 +51,6 @@ const floodStdout = async () => {
   }
 };
 
-// The retention boundary ends exactly at the class-name prefix of a different identifier.
 const cutIdentifierAtBudget = async () => {
   const marker = "java.lang.OutOfMemoryError";
   let remaining = 8 * 1024 * 1024 - marker.length;
@@ -85,7 +84,7 @@ if (mode === "flood_silent") {
   setInterval(() => undefined, 1_000);
 } else if (mode === "silent") setInterval(() => undefined, 1_000);
 else {
-  await rm(endpointPath, { force: true });
+  if (!preparedEndpoint) await rm(endpointPath, { force: true });
   const sockets = new Set();
   let rejectedConnections = 0;
   const server = createServer((socket) => {
@@ -133,8 +132,26 @@ else {
         host: "127.0.0.1",
         port: address.port,
       })}\n`;
-      if (process.platform === "win32") {
-        // Match the bridge: publish in place, with a final newline for readiness.
+      if (preparedEndpoint) {
+        const file = await open(endpointPath, "r+");
+        try {
+          if (mode === "gated_endpoint") {
+            await new Promise((resolve) => {
+              const publish = (message) => {
+                if (message !== "publish-endpoint") return;
+                process.off("message", publish);
+                resolve();
+              };
+              process.on("message", publish);
+              process.send({ event: "endpoint-open" });
+            });
+          }
+          await file.writeFile(contents);
+        } finally {
+          await file.close();
+        }
+        process.send({ event: "fixture-ready" });
+      } else if (process.platform === "win32") {
         await writeFile(endpointPath, contents, { flag: "wx" });
       } else {
         const pending = `${endpointPath}.pending`;
@@ -168,7 +185,6 @@ const onSocketData = (socket, server, chunk, state) => {
   }
 };
 
-/** Tool-request failures that follow process output, as the Ghidra JVM prints them. */
 const handleOutputFailure = (socket, state) => {
   const oome = () =>
     writeThen(process.stderr, OOME_LINE, () => process.exit(1));
@@ -202,8 +218,6 @@ const handleRequest = (socket, server, request, state) => {
       );
       return;
     }
-    // A prototype or type edit changes the Program like a rename does. The
-    // hang mode never answers one and never applies it.
     if (
       request.method === "annotate_native_function" ||
       request.method === "define_native_data_types"
@@ -223,7 +237,6 @@ const handleRequest = (socket, server, request, state) => {
       void handleCheckpoint(socket, request, state);
       return;
     }
-    // A tool that never answers, so a caller is still active during close.
     if (
       (state.mode === "checkpoint_hold_close_hang_tool" ||
         state.mode === "checkpoint_hang_tool") &&
@@ -324,7 +337,6 @@ const handleRequest = (socket, server, request, state) => {
     handleCancel(socket, request, state);
     return;
   }
-  // A decompile that answers only once a cancel names it.
   if (
     state.mode.startsWith("interruptible_tools") &&
     request.method === "procedure_pseudo_code"
@@ -339,7 +351,6 @@ const handleRequest = (socket, server, request, state) => {
     const params = request.params;
     const insensitiveLiteral =
       params.mode === "literal" && params.case_sensitive === false;
-    // Fixed producer expectations deliberately do not reuse the host derivation.
     const candidates = new Map([
       ["source", "source"],
       ["ſOURCE", "source"],
@@ -364,7 +375,6 @@ const handleRequest = (socket, server, request, state) => {
       return;
     }
   }
-  // The bridge's per-procedure deadline: only this request fails.
   if (
     state.mode === "decompile_timed_out" &&
     request.method === "procedure_pseudo_code"
@@ -503,7 +513,6 @@ const handleRequest = (socket, server, request, state) => {
   }
 };
 
-/** A cancel has no reply of its own; the request it names answers. */
 function handleCancel(socket, request, state) {
   if (
     state.heldRequest === undefined ||
@@ -523,7 +532,6 @@ function handleCancel(socket, request, state) {
         },
   )}\n`;
   state.heldRequest = undefined;
-  // The second copy is a late reply for a request that already settled.
   socket.write(reply + reply);
 }
 

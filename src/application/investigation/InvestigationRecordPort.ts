@@ -1,6 +1,7 @@
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import type { UnknownRegistryError } from "../../domain/unknownRegistryError.js";
 import type {
   RecordUnknownInput,
@@ -10,25 +11,20 @@ import type {
 } from "../../domain/residualUnknown.js";
 import type { Result } from "../../domain/result.js";
 
-/** Read-only investigation Evidence access without target execution or lifecycle authority. */
 export interface EvidenceReader {
   hasEvidence(evidenceId: string): boolean;
   evidenceById(evidenceId: string): Evidence | undefined;
-  /** Borrow an immutable authenticated record for read-only application workflows. */
   evidenceForAnalysis(evidenceId: string): Evidence | undefined;
-  /** Borrow an immutable bundle snapshot for read-only workflows and serialization. */
   immutableEvidenceBundle(): EvidenceBundle;
   exportEvidenceBundle(): EvidenceBundle;
 }
 
-/** Idempotent investigation Evidence writes without target execution. */
 export interface EvidenceWriter {
   recordEvidence(
     evidence: Evidence,
   ): Result<"added" | "duplicate", AnalysisError>;
 }
 
-/** Atomic derived Evidence and linked Unknown writes. */
 export interface EvidenceUnknownWriter {
   recordEvidenceWithUnknown(
     evidence: Evidence,
@@ -51,7 +47,6 @@ export interface UnknownQuery {
   readonly limit?: number;
 }
 
-/** Optimistic Unknown revisions and consistency verification. */
 export interface UnknownRegistryPort {
   recordUnknown(
     input: RecordUnknownInput,
@@ -63,6 +58,14 @@ export interface UnknownRegistryPort {
     filters?: Pick<UnknownQuery, "status" | "severity" | "domain">,
   ): ResidualUnknown[];
   listUnknownsPage(query?: UnknownQuery): UnknownPage;
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>>;
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
   verifyUnknownResolution(unknownId: string): Result<
     {
       readonly valid: boolean;
@@ -73,14 +76,12 @@ export interface UnknownRegistryPort {
   >;
 }
 
-/** Counts from the committed merge, before adapter response projection. */
 export interface EvidenceImportReceipt {
   readonly recordsAdded: number;
   readonly unknownsAdded: number;
   readonly totalRecords: number;
 }
 
-/** Committed map counts and conservative retained representation accounting. */
 export interface InvestigationStatistics {
   readonly evidenceRecords: number;
   readonly unknownRevisions: number;
@@ -89,13 +90,16 @@ export interface InvestigationStatistics {
   readonly maximumRepresentationBytes: number;
 }
 
-/** Investigation record surface; binary execution and snapshots remain separate. */
 export interface InvestigationRecordPort
   extends
     EvidenceReader,
     EvidenceWriter,
     EvidenceUnknownWriter,
     UnknownRegistryPort {
+  snapshotEvidenceBundle(
+    operation: string,
+    signal?: AbortSignal,
+  ): Promise<Result<EvidenceBundle, AnalysisCancelledError>>;
   importEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportReceipt, AnalysisError>;

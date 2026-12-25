@@ -122,8 +122,6 @@ describe("parseAdbDevicesOutput", () => {
   });
 });
 
-// Android renames a wireless-debugging mDNS instance to `adb-<serial>-<id> (2)` while an earlier
-// instance is still advertised, and adb uses that name, space included, as the transport serial.
 it("reads a renamed mDNS instance with spaces as one serial beside other transports", () => {
   const lines = [
     "192.0.2.42:5555        device product:kara model:AFTKA device:kara transport_id:17",
@@ -394,12 +392,16 @@ describe("ADB device states", () => {
       "List of devices attached",
       "emulator-5556          offline transport_id:2",
       "HT84L0240512           unauthorized usb:1-2 transport_id:3",
+      "serial-rescue          rescue transport_id:4",
+      "serial-detached        detached transport_id:5",
       "",
     ].join("\n");
     const { devices } = parseAdbDevicesOutput(output);
     expect(devices.map((device) => [device.serial, device.state])).toEqual([
       ["emulator-5556", "offline"],
       ["HT84L0240512", "unauthorized"],
+      ["serial-rescue", "rescue"],
+      ["serial-detached", "detached"],
     ]);
   });
 
@@ -717,10 +719,6 @@ it("uses only the final transport field and distinguishes a missing field", () =
   });
 });
 
-// AOSP `transport.cpp append_transport()` substitutes this placeholder when the transport has no
-// serial to report, which `client/usb_linux.cpp` keeps for a device that cannot report one during
-// early bringup (http://b/20883914). It contains spaces, and the long listing pads it with `%-22s`,
-// so the serial column is not one `\S+` token — and it names no device, so it is not an identity.
 it("parses the placeholder adb prints for a transport with no serial", () => {
   const output = [
     "List of devices attached",
@@ -751,7 +749,6 @@ it("parses the placeholder adb prints for a transport with no serial", () => {
       kind: "physical",
     },
   ]);
-  // The transport ID is what still identifies each of them.
   expect(devices[0]?.transport_identity).toMatchObject({
     status: "reported",
     decimal: "2",
@@ -763,8 +760,6 @@ it("parses the placeholder adb prints for a transport with no serial", () => {
 });
 
 it("keeps the other attached devices when one transport has no serial", () => {
-  // `AdbDeviceOperations` rejects any unparsed line outright, so a placeholder the pattern missed
-  // removed every healthy device from the result as well.
   const output = [
     "List of devices attached",
     "emulator-5554\tdevice",

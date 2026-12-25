@@ -25,14 +25,13 @@ import {
   projectJavaScriptSemanticFileSteps,
   fitJavaScriptSemanticFileProjection,
 } from "../application/javascript/JavaScriptSemanticGraphBuilder.js";
-import { completeJavaScriptAnalysisSteps } from "../application/javascript/JavaScriptAnalysisControl.js";
+import { runAnalysisSteps } from "../application/javascript/JavaScriptAnalysisScheduler.js";
 import {
   serveJavaScriptAnalysisWorker,
   type JavaScriptSourceWorkerAnalyzer,
 } from "../javascript/analysis/JavaScriptAnalysisWorkerServer.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** The resolution mode `indexJavaScriptBindingsWithReceiversSteps` indexes under. */
 const STATIC_PHASE_RESOLUTION_MODE = "import";
 
 const analyze: JavaScriptSourceWorkerAnalyzer = async (
@@ -61,8 +60,6 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
     precision,
     memberMutationAllowance,
   );
-  // Structure-only keeps the full static facts and skips semantic analysis;
-  // no semantic result budget is consumed.
   if (static_ === null || purpose === "structure-only") return null;
   const { resultBudgetBytes, callPaths, lexicalIndex } = static_;
   if (resultBudgetBytes === 0)
@@ -78,15 +75,13 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
     file.path,
     "static-import",
   );
-  const ir = await completeJavaScriptAnalysisSteps(
+  const ir = await runAnalysisSteps(
     analyzeParsedJavaScriptSemanticsSteps(
       parsed,
       resolutionMode,
       capacity.nodes,
       precision,
       memberMutationAllowance,
-      // The static phase indexes under "import"; any other mode changes the
-      // definitions themselves, so the semantic phase collects its own.
       resolutionMode === STATIC_PHASE_RESOLUTION_MODE
         ? lexicalIndex
         : undefined,
@@ -110,10 +105,9 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
       { measuredExhaustion: true },
     );
   await callbacks.phase("projection");
-  const projection: JavaScriptSemanticFileProjection =
-    await completeJavaScriptAnalysisSteps(
-      projectJavaScriptSemanticFileSteps(file, ir, capacity, callPaths),
-    );
+  const projection: JavaScriptSemanticFileProjection = await runAnalysisSteps(
+    projectJavaScriptSemanticFileSteps(file, ir, capacity, callPaths),
+  );
   const fit = callbacks.projectionFit?.();
   if (fit !== undefined) {
     const transfer = measureJavaScriptAnalysisTransfer(module, projection);
@@ -133,8 +127,6 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
       const sourceNodes = projection.nodesTruncated;
       const sourceUnknowns =
         (projection.omittedUnknownOccurrences?.length ?? 0) > 0;
-      // Inventory admits each full logical path once, and file-local graph IDs
-      // include that path. No earlier source identities participate in this fit.
       const fitted = fitJavaScriptSemanticFileProjection(
         projection,
         fit.capacity,
@@ -154,13 +146,6 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
   return { module, projection };
 };
 
-/**
- * Checkpoint static facts, reusing the ones preload discovery retained for
- * this exact request. Null ends the job: discovery returns only declarations,
- * and a failed parse has no semantic phase. The caller stops after this
- * checkpoint for structure-only, so that pass reuses the same facts and
- * still does not start semantic analysis.
- */
 const staticCheckpoint = async (
   source: string,
   parsed: NonNullable<ReturnType<typeof parseJavaScriptSource>>,
@@ -171,7 +156,6 @@ const staticCheckpoint = async (
 ): Promise<{
   readonly resultBudgetBytes: number;
   readonly callPaths: JavaScriptStaticAnalysis["electron"]["call_paths"];
-  /** The index this job's static phase built; absent for reused facts. */
   readonly lexicalIndex?: JavaScriptReceiverIndex;
 } | null> => {
   const reused =
@@ -185,9 +169,7 @@ const staticCheckpoint = async (
   let facts: JavaScriptStaticAnalysis;
   let lexicalIndex: JavaScriptReceiverIndex;
   try {
-    // One lexical index per parsed file: the static phase reads it here and
-    // the semantic phase continues from it instead of rebuilding it.
-    lexicalIndex = await completeJavaScriptAnalysisSteps(
+    lexicalIndex = await runAnalysisSteps(
       indexJavaScriptBindingsWithReceiversSteps(
         parsed.program,
         undefined,
@@ -195,7 +177,7 @@ const staticCheckpoint = async (
         memberMutationAllowance,
       ),
     );
-    facts = await completeJavaScriptAnalysisSteps(
+    facts = await runAnalysisSteps(
       analyzeParsedJavaScriptStaticSourceSteps(
         source,
         parsed,
@@ -205,11 +187,6 @@ const staticCheckpoint = async (
       ),
     );
   } catch (cause: unknown) {
-    // The semantic phase indexes the same mutations under the same
-    // allowance, so it is not started; the syntax facts cross first.
-    // Structure-only has no later semantic phase, so the same refusal must
-    // still cross the syntax facts. Discovery leaves that report to the
-    // normal pass, which recomputes this source.
     if (
       purpose !== "preload-discovery" &&
       isJavaScriptMemberMutationRefusal(cause)
@@ -220,9 +197,6 @@ const staticCheckpoint = async (
     throw cause;
   }
   if (purpose === "preload-discovery") {
-    // Only declarations cross this preliminary pass. The normal pass owns
-    // full static/semantic facts and their result reservations; the worker
-    // keeps the complete checkpoint so that pass need not recompute it.
     callbacks.retainStatic(facts);
     const empty = failedJavaScriptStaticAnalysis();
     await callbacks.checkpoint({

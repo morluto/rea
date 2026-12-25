@@ -68,6 +68,39 @@ const revisionBundle = () => {
 };
 
 cliTest(
+  "explains whole-bundle export and rejects JSON Lines before overwriting",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-export-report-");
+    const source = join(root, "bundle.json");
+    const output = join(root, "export.json");
+    await writeFile(source, JSON.stringify(revisionBundle()));
+    await writeFile(output, "previous export");
+    const result = await cli.run({
+      arguments: [
+        "evidence-export",
+        source,
+        output,
+        "--overwrite",
+        "--format=jsonl",
+      ],
+      cwd: root,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(await readFile(output, "utf8")).toBe("previous export");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      type: "error",
+      result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+    });
+
+    const help = await cli.run({ arguments: ["evidence-export", "--help"] });
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toMatch(/whole bundle/iu);
+    expect(help.stdout).toMatch(/cannot split.*convert.*older readers/isu);
+    expect(help.stdout).not.toMatch(/--format\s+<[^>]*\bjsonl\b/iu);
+  },
+);
+
+cliTest(
   "rejects empty Evidence path arguments before filesystem selection",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-empty-evidence-path-");
@@ -301,13 +334,26 @@ cliTest(
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "evidence_integrity_mismatch",
-      message: expect.stringMatching(
-        /sections are not canonical: records.*export_evidence_bundle.*rerun the original analysis/u,
-      ),
-    });
-    expect(JSON.stringify(result.json)).not.toMatch(/re-export the bundle/iu);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected shared MCP session");
+    const imported = await call("import_evidence_bundle", { path });
+    expect(imported.isError).toBe(true);
+    for (const error of [result.json, parseMcpToolError(imported).error]) {
+      expect(error).toMatchObject({
+        code: "evidence_integrity_mismatch",
+        retry_class: "never",
+        message: expect.stringContaining("sections are not canonical: records"),
+        remediation: {
+          action: expect.stringMatching(
+            /original.*export_evidence_bundle.*rerun the original analysis/u,
+          ),
+        },
+      });
+      expect(error).not.toMatchObject({
+        message: expect.stringContaining("export_evidence_bundle"),
+      });
+      expect(JSON.stringify(error)).not.toMatch(/re-export the bundle/iu);
+    }
     expect(await readFile(path, "utf8")).toBe(encoded);
     await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
@@ -361,6 +407,10 @@ cliTest(
         {
           code: "invalid_request",
           category: "invalid_input",
+          message: expect.stringContaining(record.evidence_id),
+          remediation: {
+            action: expect.stringMatching(/original.*export_evidence_bundle/u),
+          },
           details: {
             path,
             operation: "read",
@@ -389,6 +439,9 @@ cliTest(
           message: expect.stringContaining(
             `${firstUnknown.unknown_id} revision history has a gap`,
           ),
+          remediation: {
+            action: expect.stringContaining("rerun the original analysis"),
+          },
         },
       ],
     ] as const) {
@@ -440,6 +493,88 @@ cliTest(
     expect(Object.hasOwn(normalizedResult as object, "__proto__")).toBe(true);
     expect((normalizedResult as Record<string, unknown>)["__proto__"]).toEqual({
       answer: 7,
+    });
+  },
+);
+
+cliTest(
+  "distinguishes unfamiliar targets and selections from changed records in both readers",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-bundle-selection-");
+    const path = join(root, "bundle.json");
+    const record = createEvidence(
+      {
+        path: "/fixture/flash.bin",
+        sha256: "a".repeat(64),
+        format: "esp-flash-image",
+        selection: {
+          kind: "esp-flash",
+          flash_offset: 0,
+          partition_table_offset: 0x8000,
+        },
+      },
+      { id: "fixture", name: "Fixture", version: "1" },
+      { operation: "observe", parameters: {}, result: { observed: true } },
+    );
+    const bundle = createEvidenceBundle([record]);
+    const subject = {
+      ...record.subject,
+      identity: {
+        ...record.subject.identity,
+        selection: { kind: "future-flash-selection" },
+      },
+    };
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected shared MCP session");
+    for (const [change, field, recovery, misleading] of [
+      [
+        {
+          artifacts: bundle.artifacts.map((artifact) => ({
+            ...artifact,
+            format: "future-format",
+          })),
+        },
+        'artifacts.0.format: Unexpected format "future-format"',
+        "reader that supports",
+        "Recreate observations",
+      ],
+      [
+        { records: [{ ...record, subject }] },
+        "records.0.subject",
+        "reader that supports",
+        "Recreate observations",
+      ],
+      [
+        { records: [{ ...record, normalized_result: "altered" }] },
+        "records.0.evidence_id",
+        "unmodified copy",
+        "reader that supports",
+      ],
+    ] as const) {
+      const input = JSON.stringify({ ...bundle, ...change });
+      await writeFile(path, input);
+      const imported = await cli.run({
+        arguments: ["evidence-import", path, "--json"],
+      });
+      expect(imported.exitCode).toBe(1);
+      const response = await call("import_evidence_bundle", { path });
+      for (const error of [imported.json, parseMcpToolError(response).error]) {
+        expect(error).toMatchObject({
+          code: "evidence_integrity_mismatch",
+          retry_class: "never",
+          message: expect.stringContaining(field),
+          remediation: { action: expect.stringContaining(recovery) },
+        });
+        expect(error).not.toMatchObject({
+          message: expect.stringContaining(misleading),
+        });
+      }
+      expect(await readFile(path, "utf8")).toBe(input);
+    }
+    await writeFile(path, JSON.stringify(bundle));
+    const accepted = await call("import_evidence_bundle", { path });
+    expect(accepted.structuredContent).toMatchObject({
+      result: { imported: 1 },
     });
   },
 );

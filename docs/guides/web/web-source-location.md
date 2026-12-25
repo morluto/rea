@@ -3,8 +3,9 @@
 `trace_web_source_location` maps one selected position in a script retained by
 `export_web_scripts` through one explicitly paired local source map. The shared
 CLI/MCP workflow verifies actual manifest, script and map byte identities and
-returns the original position and embedded source inline. It acquires no browser,
-fetches no URL and executes no application code.
+reports the matching segments. A mapped segment can supply an original
+position even when the map omits the source text. The trace acquires no
+browser, fetches no URL and executes no application code.
 
 ```bash
 rea trace-web-source-location \
@@ -14,8 +15,10 @@ rea trace-web-source-location \
 ```
 
 The six positional arguments select the manifest, zero-based script index,
-absolute map path, absolute map URL context, one-based generated line and
-zero-based UTF-16 column. The MCP arguments are:
+local map path, absolute map URL context, one-based generated line and
+zero-based UTF-16 column. The CLI resolves relative manifest and map paths
+against the current working directory. In MCP, supply absolute local paths
+for both `manifest_path` and `source_map.path`:
 
 ```json
 {
@@ -39,14 +42,63 @@ and the pinned codec do. Absolute virtual or file contexts can be selected as we
 does not prove deployment authenticity or execution. Use
 [import tracing](website-module-trace.md) to inspect outgoing native module edges.
 
+Check `matches[].reported_source_root` even when `reported_source` looks
+like an absolute URL. For a map at `https://example.test/maps/app.js.map`
+with `sourceRoot: "../src"`, a source named `https://static.test/util.ts`
+has `resolved_url: "https://example.test/src/https://static.test/util.ts"`.
+With an empty root the same source resolves to `https://static.test/util.ts`.
+Use the reported name to find the original map entry and the resolved URL
+to compare source identities.
+
+To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
+locally, find the matching script's map in
+`normalized_result.observations.source_maps.items`. Pass its
+`effective_url` as the fourth positional argument to
+`trace-web-source-location`. After a redirect, `declared_url` can give
+a different source identity even with the same map bytes.
+
+For example, suppose `/src/app.js.map` redirects to
+`/maps/v1/app.js.map?revision=2` on the same origin. With no `sourceRoot`,
+`../src/original.js` resolves to `/maps/src/original.js`. Passing the
+original request URL instead gives `/src/original.js`. Both traces can
+succeed, so compare `matches[].resolved_url` with the browser result's
+`original_sources[].source`.
+
 ## Meaning of the evidence
 
-Lookup follows the greatest generated position less than or equal to the
-selected point, across lines, and returns **every** segment at that position.
+REA checks the requested position against the retained script before looking
+up a mapping. The end of a line is selectable. For example, a line containing
+`//😀` followed by CRLF ends at column 4. The emoji takes two UTF-16 code
+units and the line break adds no columns. Column 5 returns `invalid_request`
+even if the map has an earlier segment. For a missing line or column, read
+`details.issues[].path` and `maximum` to correct the selection.
+
+For a valid point, lookup follows the greatest generated position less than
+or equal to the selected point, across lines, and returns **every** segment
+at that position.
 It includes generated-only mappings. This follows
 [ECMA-426 GetOriginalPositions](https://tc39.es/ecma426/#sec-getoriginalpositions),
 with one-based lines in REA's public contract. A point result does not establish
 coverage of a source range, execution or UI causality.
+
+A successful lookup can return no original position. For example, with
+`mappings: "CAAA,C"` and one source, inspect the complete `normalized_result`
+on generated line 1:
+
+- At column 0, `lookup.matched_generated_position` is null and `matches` is
+  empty. The first segment starts at column 1.
+- Column 1 maps to the original source.
+- Columns 2 and 3 both select the segment at column 2. Its state is
+  `generated-only`, so neither point inherits the original position from
+  column 1.
+
+When selecting a point from an indexed map, both fields in a section's
+`offset` are zero-based. The column offset applies only to the section's
+first generated line. For example, a single section with
+`offset: { "line": 1, "column": 2 }` and `mappings: "AAAA;AACA"` in its
+embedded map starts at CLI line 2, column 2. Selecting line 2, column 1
+returns no matches. On line 3 the next segment already starts at column 0,
+as shown by `lookup.matched_generated_position`.
 
 Adjacent indexed sections may contribute mappings at the same generated
 position. Those candidates are retained together, with their own section,
@@ -58,6 +110,25 @@ source index and flattened index. Duplicate URLs remain distinct, including
 entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
+
+When `original_position.offset` is null, check `content_position` in the
+same object. For example, a map with three sources,
+`sourcesContent: [null, "", "x"]` and `mappings: "AAAA,ACAA,ACAE"`
+returns three matches at generated line 1, column 0:
+
+- The first source has no embedded text, so its position is
+  `content-unavailable` and the offset is null.
+- The empty string has a valid position at line 1, column 0.
+  Its offset is `0` and its position is `verified-in-embedded-text`.
+- The last mapping points to column 2 of the one-character source.
+  Its position is `outside-embedded-text` and its offset is null.
+
+An `ignored: true` match still includes its mapping and any embedded source.
+Check the section-local `source_index` against that map's `ignoreList`.
+For example, with `sources: ["same.ts", "same.ts"]` and `ignoreList: [1]`,
+only the second entry is marked ignored. If the map also declares
+`x_google_ignoreList: [0]`, REA uses that list only when `ignoreList` is
+absent. An explicit `ignoreList: []` leaves both entries unmarked.
 
 Embedded content hashes identify the UTF-8 encoding of the decoded
 `sourcesContent` string, including its line endings. They do not identify an
@@ -113,7 +184,7 @@ source and name declarations, `sourcesContent` entries and indexed sections all
 consume this budget. Generated rows and mapping segments also each have a
 262144 limit; indexed maps default to 64 nested section levels. Select per-call
 `source_map_limits` to change these admissions. Exceeding a budget returns an explicit
-failure, without partial results. The existing 32 MiB manifest and 16 MiB selected
+failure without partial mappings. The existing 32 MiB manifest and 16 MiB selected
 script boundaries also apply. No global toolchain or browser configuration changes
 are made.
 
@@ -122,8 +193,11 @@ are made.
 Summary delivery is useful for large point answers. Complete output can answer
 a small-map task with fewer calls.
 
-Complete delivery remains the default and includes raw map text and embedded source
-content. Select `detail: "summary"` in MCP, or `--detail summary` with
+Automatic delivery and recovery follow the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Complete delivery includes raw map text and embedded source content.
+
+Select `detail: "summary"` in MCP, or `--detail summary` with
 `--evidence_output /analysis/source-point.json` in CLI, to retain the same complete
 Evidence and return body-free point metadata. Summary includes source/map/manifest
 identity, requested and matched generated positions, original source positions,
@@ -140,7 +214,11 @@ Summary returns the first metadata page (up to 64 matches and 1 MiB), with expli
 alternative remains in the parent, including duplicate reported names, distinct
 indexed-section/source indexes and generated-only segments. Page exhaustion describes
 the retained lookup alternatives; execution and deployment authenticity remain unknown.
-For another page, call `inspect_analysis_view` with the same retained parent:
+For each subsequent page, pass `coverage.next_offset` as `view.offset` to
+`inspect_analysis_view` with the same retained parent. Stop when it is `null`.
+The byte allowance can shorten a page, so advancing by the requested limit
+can skip matches. For example, if the first page reports `next_offset: 1`,
+continue with:
 
 ```json
 {
@@ -151,7 +229,7 @@ For another page, call `inspect_analysis_view` with the same retained parent:
   "view": {
     "kind": "source-location",
     "collection": "matches",
-    "offset": 64,
+    "offset": 1,
     "limit": 64
   }
 }
@@ -163,7 +241,14 @@ For a snippet around the mapped point, use its `original_position.offset` when
 known. The result preserves content digest/size and total code units, returns only
 the selected text, and reports text-page coverage. Unretained or generated-only
 content returns `item: null` and unavailable coverage. An offset splitting a
-surrogate pair is rejected; a page never splits a complete Unicode character.
+surrogate pair is rejected. A page can end early to keep a pair together.
+
+For example, reading `a😀b` at `offset: 0` with `limit: 2` returns only
+`a`. Continue at `coverage.next_offset` (1), keeping the same match and
+limit. The next page returns `😀` and advances to 3. Adding the requested
+limit to the first offset would land at 2, inside the pair, and fail with
+`invalid_request`. If a page starts at the emoji and `limit: 1` fails,
+raise the limit to 2 and retry at the same offset.
 
 Both collections accept `max_bytes` (default 1048576), independently of their
 row/code-unit limit and MCP response limits. A byte refusal names the allowance
@@ -171,9 +256,27 @@ and retained parent: select a smaller page or increase `max_bytes`, then retry
 without decoding again. A large individual identity may require a larger view
 allowance or complete export. Complete map text and diagnostics remain in the parent.
 An optional `view` can accompany `detail: "summary"` on the initial trace, returning
-that selected page immediately. `view` with complete delivery is rejected before
-artifact acquisition. Summary also refuses before acquisition when session retention
-or the CLI Evidence output is unavailable.
+that selected page immediately. If the initial CLI page exceeds `max_bytes`,
+use `details.reported_limits.evidence_reference` as the source for the next
+`inspect-analysis-view` call. It points to the saved bundle. If the bundle could
+not be written, use `details.partial_observation` as the Evidence in an inline
+source instead. `view` with complete delivery is rejected before artifact
+acquisition. Summary also refuses before acquisition when MCP session
+retention is unavailable. Omitting the CLI `--evidence_output` option prevents
+acquisition. Supplying an occupied path can instead fail at publication,
+leaving the existing file untouched. Do not use that file as the parent.
+
+For example, if a 1024-byte initial matches page failed with
+`resource_constraint`, save the JSON error as `error.json`. When either
+source above is present, retry the view with a larger allowance.
+
+```sh
+jq -e '{source: (.details.reported_limits.evidence_reference //
+                 {kind:"inline", evidence:.details.partial_observation}),
+        view: {kind:"source-location", collection:"matches", max_bytes:65536}}' \
+  error.json > retry.json &&
+  rea inspect-analysis-view retry.json --json
+```
 
 These views read retained facts even after the original map is removed. CLI can read
 the saved parent with `inspect-analysis-view` and an `evidence-file` source pointing
@@ -219,6 +322,16 @@ and heap requests by the existing 128..16384 MiB worker envelope. These bounds
 remain independent; a larger map can require a larger encoded request budget
 and codec heap, and the outer MCP client still owns its receive buffer/deadline.
 
+A trace of line 1 can exceed the row limit even with only one mapping.
+For example, `mappings: "AAAA"` fits `--source-map-decoded-rows 1`, but
+`mappings: "AAAA;"` adds an empty second row. The CLI exits with code 1
+and reports `code: "partial"`. The file identities in
+`details.partial_observation` identify the inputs to the incomplete
+analysis. Check `details.limit.parameter` for
+`source_map_limits.decoded_rows` and `details.limit.cli_flag` for the
+option to change. Retrying this map with `--source-map-decoded-rows 2`
+admits both rows without changing the requested position.
+
 For example, a valid 10 MiB selected local map can be retried with:
 
 ```json
@@ -228,7 +341,8 @@ For example, a valid 10 MiB selected local map can be retried with:
 ```
 
 Keep the original manifest/map/point selection in that retry. The CLI spelling
-is `--source-map-bytes 8388608`; the other local flags are
+is `--source-map-bytes 16777216` for the same 16 MiB allowance.
+The other local flags are
 `--source-map-output-bytes`, `--source-map-decoded-rows`,
 `--source-map-decoded-segments`, `--source-map-decoded-records`,
 `--source-map-section-depth` and `--source-map-codec-heap-mib`.

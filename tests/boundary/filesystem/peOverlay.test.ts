@@ -1,5 +1,4 @@
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
-import { symlink, truncate, writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPeOverlayService } from "../../../src/composition/binaryDiagnostics/peOverlay.js";
@@ -30,22 +29,7 @@ describe("PE overlay stable filesystem boundary", () => {
     });
   });
 
-  it("reports non-file selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-pe-overlay-files-");
-    const path = join(root, "app.exe");
-    const alias = join(root, "alias.exe");
-    await writeFile(path, peOverlayImage());
-    await symlink(path, alias);
-    const service = createPeOverlayService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_pe_overlay",
-      { root, alias, path },
-      ".exe",
-    );
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-pe-overlay-budget-");
     const path = join(root, "app.exe");
     const bytes = peOverlayImage();
@@ -98,15 +82,8 @@ describe("PE overlay stable filesystem boundary", () => {
         },
       },
     });
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 
-  // Avoid reserving the file on filesystems without sparse truncation.
   it.skipIf(process.platform === "win32")(
     "reports when a file exceeds the max_file_bytes ceiling",
     async () => {

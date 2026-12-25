@@ -16,14 +16,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
-/**
- * Real x86-64 decoding, functions and ReferenceManager state for calls through
- * a writable slot, a register and a direct target. Only the slot call's
- * recorded target is injected, as Ghidra's analysis records one for an
- * initialized slot. The production bridge must keep that candidate while
- * observed coverage stays complete and discovery names the unknown targets; the direct call is
- * the complete control. The source-owned bytes are never executed.
- */
 public class ReaComputedCallCoverageProbe extends GhidraScript {
     private static final String COMPUTED_LIMITATION = "computed call site(s) (";
 
@@ -39,11 +31,11 @@ public class ReaComputedCallCoverageProbe extends GhidraScript {
         require(currentProgram.getLanguageID().getIdAsString().equals("x86:LE:64:default"),
             "x86-64 fixture language");
         Address base = currentProgram.getMemory().getMinAddress();
-        Address selected = base;               // mov eax, 1; ret
-        Address alternate = base.add(0x08);    // mov eax, 2; ret
-        Address slotCaller = base.add(0x10);   // call qword ptr [rip + 0x2a] (slot at +0x40); ret
-        Address registerCaller = base.add(0x18); // call rax; ret
-        Address directCaller = base.add(0x20); // call selected; ret
+        Address selected = base;
+        Address alternate = base.add(0x08);
+        Address slotCaller = base.add(0x10);
+        Address registerCaller = base.add(0x18);
+        Address directCaller = base.add(0x20);
         for (Address entry : new Address[] { selected, alternate, slotCaller, registerCaller, directCaller }) {
             if (getInstructionAt(entry) == null) disassemble(entry);
             require(getInstructionAt(entry) != null, "Decoded entry " + entry);

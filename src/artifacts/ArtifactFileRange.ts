@@ -10,11 +10,6 @@ import {
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
-/**
- * Validate a physical extent before callers apply independent capacity
- * limits. A structure `format` declares past `end` is a truncated target;
- * a range REA computed that is not a byte range at all is a REA defect.
- */
 export const assertArtifactFileRange = (
   format: string,
   position: number,
@@ -38,52 +33,65 @@ export const assertArtifactFileRange = (
     });
 };
 
-/** Positional exact reads preserve short-read, cancellation and I/O semantics. */
+type ArtifactReadActivity = AbortSignal | (() => void);
+
+const assertExactLength = (bytes: Buffer, length: number): void => {
+  if (bytes.length !== length)
+    throw new ArtifactReaderFailure(
+      "integrity",
+      "Artifact source ended before its admitted extent",
+      { integrityCheck: "read-coverage" },
+    );
+};
+
 export const readArtifactFileBytes = async (
   format: string,
   handle: Pick<FileHandle, "read">,
   position: number,
   length: number,
   end: number,
-  signal?: AbortSignal,
+  activity?: ArtifactReadActivity,
+  destination?: Buffer,
 ): Promise<Buffer> => {
   assertArtifactFileRange(format, position, length, end);
-  const buffer = Buffer.alloc(length);
-  let consumed = 0;
-  while (consumed < length) {
-    assertArtifactReadActive(signal);
-    const { bytesRead } = await handle.read(
-      buffer,
-      consumed,
-      length - consumed,
-      position + consumed,
+  if (destination !== undefined && destination.length !== length)
+    throw invariantViolation(
+      `Artifact read destination has ${String(destination.length)} bytes for a ${String(length)}-byte range`,
     );
-    assertArtifactReadActive(signal);
-    // The range was checked against the measured end, so a short read means
-    // the file changed underneath the read.
-    if (bytesRead === 0)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        "Artifact source ended before its admitted extent",
-        { integrityCheck: "read-coverage" },
-      );
-    consumed += bytesRead;
-  }
-  return buffer;
+  const assertActive =
+    typeof activity === "function"
+      ? activity
+      : () => assertArtifactReadActive(activity);
+  const bytes = await readFileHandleRange(
+    handle,
+    position,
+    length,
+    assertActive,
+    destination,
+  );
+  assertActive();
+  assertExactLength(bytes, length);
+  return destination ?? bytes;
 };
 
-/** Bind preparation reads to the carrier's measured extent. */
 export const createExactArtifactRead =
   (
     format: string,
     handle: Pick<FileHandle, "read">,
     end: number,
-    signal?: AbortSignal,
+    activity?: ArtifactReadActivity,
   ) =>
-  (offset: number, length: number): Promise<Buffer> =>
-    readArtifactFileBytes(format, handle, offset, length, end, signal);
+  (offset: number, length: number, destination?: Buffer): Promise<Buffer> =>
+    readArtifactFileBytes(
+      format,
+      handle,
+      offset,
+      length,
+      end,
+      activity,
+      destination,
+    );
 
-/** Clip layout reads to the admitted extent, retaining exact-read integrity checks within it. */
 export const createBoundedArtifactRead =
   (
     format: string,
@@ -103,7 +111,6 @@ export const createBoundedArtifactRead =
           signal,
         );
 
-/** Admit positional reads over a file with an optional already-read prefix. */
 export const artifactFileByteSource = (
   handle: Pick<FileHandle, "read">,
   size: number,
@@ -126,7 +133,6 @@ export const artifactFileByteSource = (
     ),
 });
 
-/** Read a declared range without losing short-read or cancellation evidence. */
 export const readExactArtifactSource = async (
   format: string,
   source: ByteSource,
@@ -139,11 +145,6 @@ export const readExactArtifactSource = async (
   assertArtifactFileRange(format, offset, length, Math.min(end, source.size));
   const bytes = await readByteSourceSlice(source, offset, length);
   assertArtifactReadActive(signal);
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "Artifact source ended before its admitted extent",
-      { integrityCheck: "read-coverage" },
-    );
+  assertExactLength(bytes, length);
   return bytes;
 };

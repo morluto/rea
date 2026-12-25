@@ -5,21 +5,48 @@ import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
 } from "../localPath.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
-/** ASCII sentinel that introduces an Electron fuse wire in an Electron binary. */
 export const ELECTRON_FUSE_SENTINEL = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
 
-/** Wire bytes from the Electron fuse wire: disabled, enabled, and removed. */
+export const ELECTRON_FUSE_BUDGETS = {
+  max_file_bytes: {
+    minimum: 1,
+    maximum: 4 * 1024 * 1024 * 1024,
+    default_value: 1024 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_sentinels_per_slice: {
+    minimum: 1,
+    maximum: 4096,
+    default_value: 32,
+    unit: "count",
+  },
+  max_fuses: {
+    minimum: 1,
+    maximum: 262_144,
+    default_value: 65_536,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+export type ElectronFuseBudget = keyof typeof ELECTRON_FUSE_BUDGETS;
+
+export const electronFuseBudgetLimit =
+  parameterBudgetLimitFor<ElectronFuseBudget>(ELECTRON_FUSE_BUDGETS);
+
+export const ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES = 4;
+
 export const ELECTRON_FUSE_STATE_BYTES = {
   disabled: 0x30,
   enabled: 0x31,
   removed: 0x72,
 } as const;
 
-/**
- * FuseV1 index order. An index past this table, or any index on another wire
- * version, keeps a null name and its raw byte.
- */
 export const ELECTRON_FUSE_V1_NAMES = [
   "RunAsNode",
   "EnableCookieEncryption",
@@ -67,7 +94,6 @@ const MISSING_SENTINEL_LIMITATION =
 const byteSchema = z.int().min(0).max(255);
 const fuseStateSchema = z.enum(["enabled", "disabled", "removed", "unknown"]);
 
-/** One fuse byte, with a version-1 name when the pinned table covers its index. */
 export const electronFuseSchema = z.strictObject({
   index: z.int().nonnegative(),
   name: z.string().min(1).nullable(),
@@ -99,7 +125,6 @@ const implicationLocation = {
   sentinel_offset: z.int().nonnegative(),
 };
 
-/** Derived runtime meaning of one observed fuse byte. The fuse bytes stay observed. */
 export const electronFuseImplicationSchema = z.discriminatedUnion("subject", [
   z.strictObject({
     ...implicationLocation,
@@ -131,7 +156,6 @@ export const electronFuseImplicationSchema = z.discriminatedUnion("subject", [
   }),
 ]);
 
-/** Inline fuse observation for one selected app bundle or Electron executable. */
 export const electronFuseReportSchema = z
   .strictObject({
     artifact: z
@@ -165,6 +189,19 @@ export const inspectElectronFusesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a macOS .app bundle, Electron Framework binary, Windows PE executable, or Linux ELF executable",
   ),
+  max_file_bytes: parameterBudgetSchema(
+    ELECTRON_FUSE_BUDGETS.max_file_bytes,
+  ).describe(
+    "Maximum regular-file bytes admitted for reading (default 1 GiB, up to 4 GiB).",
+  ),
+  max_sentinels_per_slice: parameterBudgetSchema(
+    ELECTRON_FUSE_BUDGETS.max_sentinels_per_slice,
+  ).describe(
+    "Maximum Electron fuse sentinels kept per slice (default 32, up to 4096).",
+  ),
+  max_fuses: parameterBudgetSchema(ELECTRON_FUSE_BUDGETS.max_fuses).describe(
+    "Maximum decoded fuse entries kept across all slices (default 65536, up to 262144).",
+  ),
 });
 
 export type ElectronFuseState = z.infer<typeof fuseStateSchema>;
@@ -174,11 +211,13 @@ export type ElectronFuseImplication = z.infer<
   typeof electronFuseImplicationSchema
 >;
 export type ElectronFuseReport = z.infer<typeof electronFuseReportSchema>;
-export type InspectElectronFusesInput = z.infer<
+export type InspectElectronFusesInput = z.output<
+  typeof inspectElectronFusesInputSchema
+>;
+export type InspectElectronFusesRequest = z.input<
   typeof inspectElectronFusesInputSchema
 >;
 
-/** Decode one fuse wire byte. Any other value stays unknown and keeps the raw byte. */
 export const electronFuseState = (byte: number): ElectronFuseState => {
   if (byte === ELECTRON_FUSE_STATE_BYTES.disabled) return "disabled";
   if (byte === ELECTRON_FUSE_STATE_BYTES.enabled) return "enabled";
@@ -186,18 +225,12 @@ export const electronFuseState = (byte: number): ElectronFuseState => {
   return "unknown";
 };
 
-/** Pinned version-1 name, or null when this wire version or index has no table entry. */
 export const electronFuseName = (
   wireVersion: number,
   index: number,
 ): string | null =>
   wireVersion === 1 ? (ELECTRON_FUSE_V1_NAMES[index] ?? null) : null;
 
-/**
- * Attach derivations and reading limitations without choosing among multiple
- * sentinels. Embedded ASAR integrity is compiled only for Mach-O and PE, so an
- * ELF byte stays observed and its enforcement outcome stays unknown.
- */
 export const describeElectronFuseFindings = (
   slices: readonly ElectronFuseSlice[],
   container: ElectronFuseReport["artifact"]["format"],
@@ -228,7 +261,6 @@ export const describeElectronFuseFindings = (
   return { runtime_implications, limitations };
 };
 
-/** Electron compiles this validation for macOS (Mach-O) and Windows (PE) only. */
 const embeddedAsarIntegrityApplies = (
   container: ElectronFuseReport["artifact"]["format"],
 ): boolean =>
@@ -245,7 +277,7 @@ const describeSentinel = (
 ): void => {
   if (!sentinel.complete)
     limitations.push(
-      `Electron fuse wire at file offset ${sentinel.sentinel_offset} is truncated; fuse bytes past the slice stay unknown.`,
+      `Electron fuse sentinel or wire at file offset ${sentinel.sentinel_offset} is truncated; fuse bytes past the slice stay unknown.`,
     );
   if (sentinel.wire_version === null) return;
   if (sentinel.wire_version !== 1) {
@@ -326,8 +358,19 @@ const validateReportBounds = (
         message: "Slice range extends outside the selected artifact.",
       });
     for (const [sentinelIndex, sentinel] of slice.sentinels.entries())
-      validateSentinel(slice, sentinel, sliceIndex, sentinelIndex, context);
+      validateSentinel(
+        slice,
+        sentinel,
+        size,
+        sliceIndex,
+        sentinelIndex,
+        context,
+      );
   }
+  const sentinelOffsets = report.slices.map(
+    (slice) =>
+      new Set(slice.sentinels.map((sentinel) => sentinel.sentinel_offset)),
+  );
   const expected = new Set(
     describeElectronFuseFindings(
       report.slices,
@@ -342,10 +385,9 @@ const validateReportBounds = (
         message:
           "Runtime implication is not supported by the reported fuse bytes and applicability.",
       });
-    const slice = report.slices[implication.slice_index];
     if (
-      slice?.sentinels.some(
-        (sentinel) => sentinel.sentinel_offset === implication.sentinel_offset,
+      sentinelOffsets[implication.slice_index]?.has(
+        implication.sentinel_offset,
       ) !== true
     )
       context.addIssue({
@@ -368,17 +410,27 @@ const implicationKey = (fact: ElectronFuseImplication): string =>
 const validateSentinel = (
   slice: ElectronFuseSlice,
   sentinel: ElectronFuseSentinel,
+  fileSize: number,
   sliceIndex: number,
   sentinelIndex: number,
   context: z.RefinementCtx,
 ): void => {
+  const sliceEnd = slice.file_offset + slice.size;
   const sentinelEnd = sentinel.sentinel_offset + ELECTRON_FUSE_SENTINEL.length;
   const wireEnd =
     sentinelEnd +
     (sentinel.wire_version === null ? 0 : 1) +
     (sentinel.declared_length === null ? 0 : 1) +
     sentinel.fuses.length;
-  if (wireEnd > slice.file_offset + slice.size)
+  const truncatedSentinel =
+    sliceEnd === fileSize &&
+    sliceEnd - sentinel.sentinel_offset >=
+      ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES &&
+    !sentinel.complete &&
+    sentinel.wire_version === null &&
+    sentinel.declared_length === null &&
+    sentinel.fuses.length === 0;
+  if (wireEnd > sliceEnd && !truncatedSentinel)
     context.addIssue({
       code: "custom",
       path: ["slices", sliceIndex, "sentinels", sentinelIndex],
@@ -386,7 +438,7 @@ const validateSentinel = (
     });
   if (
     sentinel.sentinel_offset < slice.file_offset ||
-    sentinelEnd > slice.file_offset + slice.size
+    (sentinelEnd > sliceEnd && !truncatedSentinel)
   )
     context.addIssue({
       code: "custom",

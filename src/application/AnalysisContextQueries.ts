@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type {
   AnalysisExecution,
   AnalysisOperation,
@@ -49,7 +50,6 @@ type AddressContext = {
   readonly bookmarks: Facet;
 };
 
-/** Facets inspected after an explicit or provider-resolved document is known. */
 export const ADDRESS_CONTEXT_FACET_OPERATIONS = [
   "address_name",
   "resolve_containing_procedure",
@@ -71,7 +71,6 @@ const executionOptions = (
 ): { readonly signal?: AbortSignal } =>
   signal === undefined ? {} : { signal };
 
-/** Compose the provider's volatile selection state into one coherent query. */
 export const getNavigationContext = async (
   analysis: AnalysisOperationPort,
   input: { readonly document?: string | undefined },
@@ -124,7 +123,6 @@ export const getNavigationContext = async (
   });
 };
 
-/** Preserve other facets and smaller partials if unretained Evidence cannot fit. */
 export function* omitContextEvidenceForDelivery(
   context: AddressContext,
   limit: {
@@ -174,7 +172,6 @@ export function* omitContextEvidenceForDelivery(
   }
 }
 
-/** Inspect bounded provider-neutral facets at one explicit reproducible address. */
 export const inspectAddressContext = async (
   analysis: AnalysisOperationPort,
   input: { readonly address: string; readonly document?: string | undefined },
@@ -193,14 +190,14 @@ export const inspectAddressContext = async (
     return err(cancelledBy("inspect_address_context", signal));
   let signalCancellation: AnalysisCancelledError | undefined;
   const cancelled = () => {
-    // Registered only on the caller's signal, so this runs after it aborted.
     signalCancellation = cancelledBy(
       "inspect_address_context",
       carriedReason(signal?.reason),
     );
     completed.push(err(signalCancellation));
   };
-  signal?.addEventListener("abort", cancelled, { once: true });
+  const subscription =
+    signal === undefined ? undefined : addAbortListener(signal, cancelled);
   let results: Result<AnalysisExecution, AnalysisError>[];
   try {
     results = await Promise.all(
@@ -215,7 +212,7 @@ export const inspectAddressContext = async (
       }),
     );
   } finally {
-    signal?.removeEventListener("abort", cancelled);
+    subscription?.[Symbol.dispose]();
   }
   const fatal = contextFailure(completed, signalCancellation);
   if (fatal !== undefined) return err(fatal);
@@ -334,7 +331,6 @@ const isRequestLevelFailure = (error: AnalysisError): boolean =>
     !(error instanceof AnalysisResourceConstraintError) &&
     !(error instanceof EvidenceIntegrityError));
 
-/** Wait for all facets and retain every unresolved cleanup owner. */
 const contextFailure = (
   results: readonly Result<AnalysisExecution, AnalysisError>[],
   signalCancellation?: AnalysisCancelledError,
@@ -342,9 +338,6 @@ const contextFailure = (
   const failures = [
     ...new Set(results.flatMap((result) => (result.ok ? [] : [result.error]))),
   ];
-  // A provider's cancellation for this exact signal carries its own diagnostic
-  // and cleanup facts. Attribute that returned error to the abort event rather
-  // than replacing it with our generic observation of the same signal.
   const marker =
     signalCancellation === undefined
       ? -1

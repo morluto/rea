@@ -1,4 +1,3 @@
-/** Visit distinct secondary names in provider order without allocating for small lists. */
 export const reduceProcedureAliases = <Value, Context>(
   primaryName: string,
   aliases: readonly string[],

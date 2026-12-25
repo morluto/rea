@@ -142,7 +142,6 @@ describe("conditional primitive unions", () => {
 });
 
 describe("logical primitive unions", () => {
-  // Each left-hand set can select the unresolved right-hand operand at runtime.
   const operators = [
     {
       operator: "||",
@@ -307,8 +306,6 @@ describe("semantic primitive allocation and binding reuse", () => {
   it.each(["quoted", "template"])(
     "applies the normalized byte boundary to %s literals",
     (syntax) => {
-      // Six estimated JSON bytes per UTF-16 code unit plus two quotes:
-      // 174762 code units fit; one more exceeds the 1 MiB bound.
       for (const length of [174_762, 174_763]) {
         const text = "x".repeat(length);
         const expression =

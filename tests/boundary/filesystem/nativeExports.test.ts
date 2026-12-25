@@ -61,8 +61,6 @@ describe("native export stable filesystem boundary", () => {
     const root = await createTestTempDirectory("rea-native-export-aliases-");
     const service = createNativeExportsService();
     try {
-      // A malformed forwarder suppresses all rows, but its names still occupy
-      // the intermediate inventory and must be bounded before EAT traversal.
       for (const target of [0x3000, 0x1080, 0]) {
         const path = join(root, `aliases-${String(target)}.dll`);
         const bytes = peRepeatedExportNamesImage(target);
@@ -77,9 +75,6 @@ describe("native export stable filesystem boundary", () => {
             coverage: { status: "complete", examined_entries: 1, exports: 0 },
           });
         } else {
-          // 4100 aliases of one 4096-byte name exceed the 16 MiB retained-text
-          // byte budget while staying far below the 262144-entry ceiling, so
-          // recovery must name the byte allowance, not the entry count.
           if (result.ok) throw new Error("Expected retained-text refusal");
           expect(result.error).toMatchObject({
             _tag: "AnalysisResourceConstraintError",
@@ -92,7 +87,6 @@ describe("native export stable filesystem boundary", () => {
               unit: "bytes",
             },
           });
-          // The text check stops at the first excess, so its need is unknown.
           expect(
             "limit" in result.error ? result.error.limit : undefined,
           ).not.toHaveProperty("required_value");
@@ -287,8 +281,6 @@ describe("native export text capacity", () => {
         const bytes = elfExportImage({
           symbols: [],
           versionDefinitions: Array<string>(count).fill("v".repeat(60_000)),
-          // Definitions replace requirements at the same indices; released
-          // names must not remain charged against the live map's allowance.
           ...(count === 279
             ? {
                 versionRequirements: Array.from(
@@ -510,6 +502,31 @@ describe("native export encoding and failures", () => {
     await service.close();
   });
 
+  it("keeps the measured file size separate from the read budget", async () => {
+    const root = await createTestTempDirectory("rea-export-identity-ceiling-");
+    const path = join(root, "large.dll");
+    const bytes = 512 * 1024 * 1024 + 3;
+    await writeFile(path, "");
+    await truncate(path, bytes);
+    const service = createNativeExportsService();
+    try {
+      const result = await service.inspect({ path, max_file_bytes: 64 });
+      if (result.ok) throw new Error("Expected a whole-file refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          resource: "file-size",
+          reported_limits: { max_file_bytes: 64, observed_file_bytes: bytes },
+          refusal: { kind: "fixed_ceiling", limit: 512 * 1024 * 1024 },
+        },
+      });
+      expect(result.error.limit).toBeUndefined();
+    } finally {
+      await service.close();
+    }
+  });
+
   it("returns typed input, unsupported, budget and cancellation failures", async () => {
     const root = await createTestTempDirectory("rea-native-export-failures-");
     const path = join(root, "fixture.dll");
@@ -544,7 +561,6 @@ describe("native export encoding and failures", () => {
         operation: "inspect_native_exports",
         issues: [{ path: ["path"], reason }],
       });
-    // Malformed bytes are a target refusal, not a request-field error.
     expect(await failure({ path: malformed })).toMatchObject({
       _tag: "AnalysisTargetFailureError",
       operation: "inspect_native_exports",

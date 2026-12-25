@@ -33,7 +33,6 @@ const onefile = async (
       layout: "2.1",
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
-      trailer: Buffer.from("signature"),
       members: [
         ...(marker
           ? [
@@ -74,18 +73,21 @@ const onefile = async (
           typeCode: "z",
           payload: pyzArchive({
             magic,
-            modules: [
-              { name: "app", typeCode: 0, body: Buffer.from("app-body") },
-              {
-                name: Buffer.concat([
-                  Buffer.from("node_"),
-                  Buffer.from("edb3bf", "hex"),
-                ]),
-                typeCode: 3,
-                body: Buffer.alloc(0),
-              },
-            ],
-            ...(pyzToc === undefined ? {} : { toc: pyzToc }),
+            ...(pyzToc === undefined
+              ? {
+                  modules: [
+                    { name: "app", typeCode: 0, body: Buffer.from("app-body") },
+                    {
+                      name: Buffer.concat([
+                        Buffer.from("node_"),
+                        Buffer.from("edb3bf", "hex"),
+                      ]),
+                      typeCode: 3,
+                      body: Buffer.alloc(0),
+                    },
+                  ],
+                }
+              : { modules: [], toc: pyzToc }),
           }),
           compress: compressPyz,
         },
@@ -165,7 +167,6 @@ cliTest(
       parseEvidence(JSON.parse(result.stdout)).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    // The archive has no package reader; its ELF carrier keeps its readers.
     expectCarrierProbes(inspection.next_probes, "elf");
     const inventory = inspection.substeps[0]?.evidence.normalized_result;
     expect(inventory?.manifest.root_format).toBe("pyinstaller");
@@ -246,7 +247,6 @@ cliTest(
       scope: "container-entries",
       status: "complete",
     });
-    // The reconstructed header belongs to the file it describes.
     expect(
       extracted.artifacts.find(
         ({ relative_path }) => relative_path === "PYZ.pyz/app.pyc",

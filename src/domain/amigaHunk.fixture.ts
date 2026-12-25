@@ -26,9 +26,7 @@ interface AmigaHunkRelocSpec {
 interface AmigaHunkSpec {
   readonly type: "code" | "data" | "bss";
   readonly bytes?: Buffer;
-  /** BSS block size in longwords. Code and data use `bytes`. */
   readonly longwords?: number;
-  /** Header size when it should differ from the stored block. */
   readonly declaredLongwords?: number;
   readonly memory?: "any" | "chip" | "fast" | "extended";
   readonly extendedFlags?: number;
@@ -39,9 +37,7 @@ interface AmigaHunkSpec {
     readonly offset: number;
   }[];
   readonly debug?: Buffer;
-  /** Extra bits OR-ed into the code, data or BSS type word. */
   readonly typeFlags?: number;
-  /** Raw block type inserted after the body and before `HUNK_END`. */
   readonly unknownBeforeEnd?: number;
   readonly omitEnd?: boolean;
 }
@@ -127,7 +123,6 @@ const emitReloc = (
   reloc: AmigaHunkRelocSpec,
   objectFile: boolean,
 ): void => {
-  // Load-file 0x3F7 is the V37 16-bit short reloc. Object-file 0x3F7 is 32-bit.
   const short =
     reloc.kind === "reloc32short" || (reloc.kind === "drel32" && !objectFile);
   buf.u32(
@@ -196,7 +191,6 @@ const emitBody = (buf: Buf, hunk: AmigaHunkSpec, objectFile: boolean): void => {
   if (hunk.omitEnd !== true) buf.u32(HUNK_END);
 };
 
-/** One synthetic `HUNK_HEADER` load file. */
 export const amigaLoadFile = (options: AmigaLoadFileOptions = {}): Buffer => {
   const buf = new Buf();
   const hunks = options.hunks ?? [];
@@ -218,7 +212,6 @@ export const amigaLoadFile = (options: AmigaLoadFileOptions = {}): Buffer => {
   return buf.build();
 };
 
-/** One synthetic object file of `HUNK_UNIT` blocks. */
 export const amigaObjectFile = (
   units: readonly AmigaObjectUnitSpec[],
 ): Buffer => {

@@ -27,7 +27,6 @@ const centralRecord = (
   return record;
 };
 
-/** A ZIP whose central directory is the supplied records and whose preamble is not an entry. */
 const archiveWith = (
   records: readonly Buffer[],
   options?: { readonly preamble?: Buffer; readonly directoryOffset?: number },

@@ -46,7 +46,6 @@ const matchesSelectedDatabase = (
   subject.path === input.path &&
   subject.sha256 === report.artifact.sha256 &&
   subject.format === "file" &&
-  // Fresh executions must report known settings; only historical parsing permits omission.
   report.worker_timeout_ms ===
     (input.worker_timeout_ms ?? DEFAULT_SQLITE_WORKER_TIMEOUT_MS) &&
   (report.wal === null || report.wal.path === `${input.path}-wal`) &&
@@ -65,16 +64,13 @@ const matchesSelectedDatabase = (
             (name, index) => name === input.columns?.[index],
           ))));
 
-/** Shared snapshot inspection and caller-selection validation for CLI and MCP. */
 export class SqliteDatabaseService {
   constructor(readonly provider: SqliteDatabasePort) {}
 
-  /** Await provider shutdown, retaining failed cleanup owners for retry. */
   close(): Promise<void> {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Inspect an explicit database snapshot and preserve its original database/WAL identity. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

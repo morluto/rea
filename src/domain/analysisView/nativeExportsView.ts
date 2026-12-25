@@ -26,7 +26,6 @@ const fieldsByFormat = { pe: peRow.keyof(), elf: elfRow.keyof() };
 const sourceIndex = { source_index: z.int().nonnegative() };
 const page = analysisViewPageFields("native-exports");
 
-/** Exact names preserve all versions/aliases; indices are scoped to the complete parent. */
 export const nativeExportsViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -66,7 +65,6 @@ const counts = {
   issue_count: z.int().nonnegative(),
   limitation_count: z.int().nonnegative(),
 };
-/** Source coverage remains distinct from page coverage, including an empty partial page. */
 export const nativeExportsSummarySchema = z.discriminatedUnion("format", [
   pe.omit({ exports: true, issues: true, limitations: true }).extend(counts),
   elf.omit({ exports: true, issues: true, limitations: true }).extend(counts),
@@ -74,11 +72,6 @@ export const nativeExportsSummarySchema = z.discriminatedUnion("format", [
 
 type ExportRow = NativeExports["exports"][number];
 
-/**
- * Match exact names and name prefixes with the identity rules of each format.
- * ELF identities are bytes: a non-ASCII name compares its exact UTF-8 bytes,
- * and a name that is not valid UTF-8 has no text to match.
- */
 const exportNameMatcher = (
   selectedNames: readonly string[] | undefined,
   prefixes: readonly string[] | undefined,
@@ -96,7 +89,6 @@ const exportNameMatcher = (
               : [Buffer.from(name, "utf8").toString("base64")],
           ),
         );
-  // An unpaired surrogate has no exact UTF-8 bytes to compare.
   const prefixBytes = prefixes?.flatMap((prefix) =>
     hasUnpairedSurrogate(prefix) ? [] : [Buffer.from(prefix, "utf8")],
   );
@@ -116,7 +108,6 @@ const exportNameMatcher = (
   };
 };
 
-/** Read selected export facts without reopening the artifact or reinterpreting its tables. */
 export const projectNativeExportsView = createReportProjector(
   nativeExportsSchema,
   ["summary", "native-exports"],
@@ -174,7 +165,6 @@ export const projectNativeExportsView = createReportProjector(
       return invalidAnalysisView(
         `Selected export fields do not belong to ${report.format}; available fields: ${allowed.join(", ")}.`,
       );
-    // A projected decoded name still carries its exact bytes and encoding qualification.
     const columns = new Set<string>(view.fields ?? allowed);
     if (report.format === "elf" && columns.has("name")) {
       columns.add("name_bytes_base64");

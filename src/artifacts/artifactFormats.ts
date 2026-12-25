@@ -10,6 +10,7 @@ import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSpar
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
+import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
 import {
   ZIP_PACKAGE_FORMATS,
   type ZipPackageFormat,
@@ -43,8 +44,10 @@ import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
+import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
   GameBoyRomArtifactReader,
@@ -54,9 +57,11 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
+import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
 import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
@@ -99,7 +104,6 @@ import {
   type MediaAssetFormat,
 } from "./mediaAsset/MediaAssetArtifactReader.js";
 
-/** How inventory describes a format when no reader was constructed. */
 export type AbsentInventory = "platform" | "universal" | "unavailable" | "root";
 
 export interface ArtifactReaderConstruction {
@@ -110,38 +114,26 @@ export interface ArtifactReaderConstruction {
   readonly unreadableDirectories: "fail" | "omit";
   readonly admission?: ArtifactReaderAdmission | undefined;
   readonly asarHeaderAdmission?: AsarHeaderAdmission | undefined;
-  /** Caller inputs for an explicitly selected ESP flash image. */
   readonly espFlashSelection?: EspFlashSelection | undefined;
-  /** Caller-selected root spelling; only ASAR companion lookup consumes this. */
   readonly selectedPath?: string | undefined;
-  /**
-   * Caller choice for a contradiction between a reader's independent witness
-   * and the container's own bytes; universal Mach-O lipo records consume it.
-   */
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
 }
 
 export interface FormatDescriptor {
   readonly id: ArtifactFormatId;
-  /** Root occurrence kind is container, including directories and zip packages. */
   readonly occurrenceContainer: boolean;
-  /** Path-role classification treats the format as a container of its own. */
   readonly roleContainer: boolean;
   /**
    * Path role for a format whose bytes say nothing about executability, such as
    * a text log. Without it those formats fall through to `executable`.
    */
   readonly role?: "resource" | undefined;
-  /** Classification keeps the admitted source for a later reader. */
   readonly retainClassifiedSource: boolean;
-  /** Extraction can open this format without an embedded-pack probe. */
   readonly extractable: boolean;
-  /** Reader construction is refused off macOS. */
   readonly requiresDarwin: boolean;
   readonly absentInventory: AbsentInventory;
-  /** Extra limitation when a reader was constructed. */
+  readonly readerScope?: "root";
   readonly readerLimitation?: string;
-  /** Absent for formats with no entry reader, including `unknown`. */
   readonly createReader?:
     | ((path: string, options: ArtifactReaderConstruction) => ArtifactReader)
     | undefined;
@@ -202,7 +194,6 @@ function admittedAs(
     : sourceOf(options);
 }
 
-/** One capability row for every ZIP-backed package family. */
 const ZIP_FAMILY_CAPABILITIES = {
   occurrenceContainer: true,
   roleContainer: false,
@@ -241,6 +232,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.zip.member_count,
+        options.integrity,
       ),
   );
 
@@ -270,6 +262,8 @@ const plain = {
   requiresDarwin: false,
   absentInventory: "root",
 } as const satisfies Omit<FormatDescriptor, "id" | "createReader">;
+
+const headerOnly = { ...plain, readerScope: "root" } as const;
 
 function container<Id extends ArtifactFormatId>(
   id: Id,
@@ -303,7 +297,6 @@ const EXTRACTABLE_ROLE_CONTAINER = {
   absentInventory: "unavailable",
 } as const satisfies Partial<FormatCapabilities>;
 
-/** GPU asset containers: declared header facts and stored regions, nothing decoded. */
 const gpuAsset = <Id extends GpuAssetFormat>(id: Id) =>
   container(id, {
     ...EXTRACTABLE_ROLE_CONTAINER,
@@ -313,7 +306,6 @@ const gpuAsset = <Id extends GpuAssetFormat>(id: Id) =>
       new GpuAssetArtifactReader(path, id, sourceOf(options)),
   });
 
-/** Media asset containers: declared header facts and stored regions, nothing decoded. */
 const mediaAsset = <Id extends MediaAssetFormat>(id: Id) =>
   container(id, {
     ...EXTRACTABLE_ROLE_CONTAINER,
@@ -536,9 +528,20 @@ const NON_ZIP_FORMATS = {
   nds: container("nds", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
+      "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, the declared icon/title banner, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "anvil-region": container("anvil-region", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Anvil region inventory reads the chunk location and timestamp tables and lists each chunk's stored payload with its declared compression type. Payloads are not decompressed, NBT is not decoded, and external .mcc files are not opened.",
+    createReader: (path, options) =>
+      new AnvilRegionArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
@@ -664,7 +667,11 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
-      new UbiImageArtifactReader(path, sourceOf(options)),
+      new UbiImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ubi_image,
+      ),
   }),
   romfs: container("romfs", {
     roleContainer: true,
@@ -683,7 +690,7 @@ const NON_ZIP_FORMATS = {
   iso9660: container("iso9660", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "ISO 9660 inventory establishes volume descriptor facts, the directory tree (Joliet names when present) and stored file bytes. Rock Ridge and UDF structures and El Torito boot images are not decoded, and nothing is mounted or executed.",
+      "ISO 9660 inventory establishes volume descriptor facts, the directory tree (Joliet names when present) and stored file bytes. Rock Ridge alternate names are read from primary directory records only. Rock Ridge continuation areas, UDF structures and El Torito boot images are not decoded, and nothing is mounted or executed.",
     createReader: (path, options) =>
       new Iso9660ArtifactReader(
         path,
@@ -707,6 +714,7 @@ const NON_ZIP_FORMATS = {
         undefined,
         sourceOf(options),
         options.integrity,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   "mach-o": described("mach-o", plain),
@@ -725,20 +733,57 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new UefiArtifactReader(path, sourceOf(options)),
   }),
-  plist: described("plist", plain),
-  evtx: described("evtx", plain),
-  sqlite: described("sqlite", plain),
-  "windows-shortcut": described("windows-shortcut", plain),
+  plist: described("plist", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "plist", sourceOf(options)),
+  }),
+  evtx: described("evtx", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
+  }),
+  nettrace: described("nettrace", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
+  }),
+  "windows-minidump": described("windows-minidump", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-minidump", sourceOf(options)),
+  }),
+  sqlite: described("sqlite", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "sqlite", sourceOf(options)),
+  }),
+  "windows-shortcut": described("windows-shortcut", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
+  }),
   "python-pyc": described("python-pyc", plain),
-  baml: described("baml", plain),
+  "delphi-map": described("delphi-map", plain),
+  "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
+  baml: described("baml", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "baml", sourceOf(options)),
+  }),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
-  "labview-rsrc": described("labview-rsrc", plain),
-  // Compiled JavaScript is data to REA: nothing in it is decoded or executed.
+  "labview-rsrc": described("labview-rsrc", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "labview-rsrc", sourceOf(options)),
+  }),
   "hermes-bytecode": described("hermes-bytecode", {
-    ...plain,
+    ...headerOnly,
     role: "resource",
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "hermes-bytecode", sourceOf(options)),
   }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
@@ -840,7 +885,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads, button and clip actions and script blocks on movie and sprite timelines. Embedded SWF signatures are candidates that can be inspected after extraction. Inspection does not execute scripts or simulate playback.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,
@@ -861,12 +906,32 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "windows-prefetch": container("windows-prefetch", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Windows Prefetch inventory reports the recorded executable name, its name hash, the declared file size beside the observed size, the recorded run count and whether a last-run timestamp is present. The timestamp value, the volume list and the read-ahead file list are not decoded; MAM-compressed containers are identified without being decoded, and nothing is executed or read from a live endpoint.",
+    createReader: (path, options) =>
+      new WindowsPrefetchArtifactReader(path, sourceOf(options)),
+  }),
   "apple-img4": container("apple-img4", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Image4 inventory reports IM4P, IM4M and IMG4 structure. Payload bytes are ranged as stored. Keybags are reported and not decrypted. Signatures and certificates are not checked. Compressed payloads are not expanded.",
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
+  }),
+  "apple-pef": container("apple-pef", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "PEF inventory reports Joy!peff container headers, section headers and CFM loader import/export tables and serves stored section bytes. Pattern-initialized data (pidata) is not expanded, relocations are not applied, and code is not executed.",
+    createReader: (path, options) =>
+      new ApplePefArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "mql-program": container("mql-program", {
     ...EXTRACTABLE_ROLE_CONTAINER,
@@ -905,7 +970,6 @@ const NON_ZIP_FORMATS = {
   }),
   "systemd-journal": described("systemd-journal", {
     ...plain,
-    // A journal is data, not a program: nothing in it is executed.
     role: "resource",
     retainClassifiedSource: true,
     readerLimitation:
@@ -917,8 +981,7 @@ const NON_ZIP_FORMATS = {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
-    readerLimitation:
-      "auditd log inventory reports record and event totals, per-type counts and a bounded window of events joined on their full audit event identity (node, timestamp and serial), with duplicate, out-of-order and malformed records counted. Per-record identity is retained for a bounded window of recent events; events and records past it are counted in the totals but their duplicate and interleaving status is not established. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted; the log is not treated as complete or authentic.",
+    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic.`,
     createReader: (path, options) =>
       new AuditdLogArtifactReader(path, sourceOf(options)),
   }),
@@ -927,7 +990,7 @@ const NON_ZIP_FORMATS = {
     role: "resource",
     retainClassifiedSource: true,
     readerLimitation:
-      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, impersonation metadata and audit policy are not interpreted. Source completeness and authenticity are unknown.",
+      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
     createReader: (path, options) =>
       new KubernetesAuditLogArtifactReader(
         path,
@@ -947,10 +1010,6 @@ const ZIP_FORMATS = Object.fromEntries(
   readonly [Id in ZipPackageFormat]: ReturnType<typeof zipDescriptor>;
 };
 
-/**
- * One descriptor per domain format id. `unknown` has no reader. ZIP package
- * families share {@link ZIP_FAMILY_CAPABILITIES}.
- */
 const ARTIFACT_FORMAT_REGISTRY = {
   ...NON_ZIP_FORMATS,
   ...ZIP_FORMATS,
@@ -962,7 +1021,6 @@ export const ARTIFACT_FORMATS: {
 
 const listedFormatIds: readonly ArtifactFormatId[] = ARTIFACT_FORMAT_IDS;
 
-/** Descriptor for a recognized format id, when the value is one. */
 export const artifactFormatDescriptor = (
   format: string,
 ): FormatDescriptor | undefined =>

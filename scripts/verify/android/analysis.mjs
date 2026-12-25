@@ -13,7 +13,10 @@ import { verifyAndroidCliCancellation } from "./cli-cancellation.mjs";
 import { verifyAndroidMetadata } from "./metadata.mjs";
 import { verifyAndroidClassSearch } from "./class-search.mjs";
 import { verifyAndroidFailureRecovery } from "./failure-recovery.mjs";
-import { verifyAndroidBridgeCatalog } from "./bridge-catalog.mjs";
+import {
+  verifyAndroidBridgeCatalog,
+  verifyAndroidBridgeEarlyEof,
+} from "./bridge-catalog.mjs";
 import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfiguration.js";
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
@@ -72,13 +75,15 @@ await verifyAndroidMetadata({
   environment,
   bridge,
 });
-await verifyAndroidBridgeCatalog({
+const bridgeLaunch = {
   java,
   jar: resolve(jar),
   bridge,
   repository,
   jvmArguments,
-});
+};
+await verifyAndroidBridgeCatalog(bridgeLaunch);
+await verifyAndroidBridgeEarlyEof(bridgeLaunch);
 const tasks = [
   {
     name: "inspect_android_package",
@@ -166,8 +171,6 @@ await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
       evidence.normalized_result,
       cliResults.get(task.name).normalized_result,
     );
-    // Raw observations retain different workspace paths and load durations.
-    // Validate each evidence ID independently; compare portable results/intent.
     assert.deepEqual(evidence.parameters, cliResults.get(task.name).parameters);
     assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
     assert.deepEqual(
@@ -239,8 +242,6 @@ assert.equal(packageResult.min_sdk, "26");
 assert.equal(packageResult.target_sdk, "33");
 assert.equal(packageResult.manifest.status, "complete");
 assert.ok(packageResult.manifest.text.includes(fixture.package));
-// Binary manifest contains nested class names with '$'; JADX's ordinary
-// class-aware XML renderer substitutes Java display aliases with dots.
 const nestedActivity =
   "io.appium.android.apis.app.FragmentLayout$DetailsActivity";
 assert.ok(packageResult.manifest.text.includes(nestedActivity));

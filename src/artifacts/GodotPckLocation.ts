@@ -1,6 +1,7 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { ByteSource } from "../domain/byteSource.js";
 import {
+  endsInsideGodotPckMagic,
   hasGodotPckHeader,
   readGodotPckTrailerFacts,
   type GodotPckTrailerFacts,
@@ -14,7 +15,6 @@ export interface GodotPckLocation {
   readonly embedded: boolean;
 }
 
-/** Located pack facts borrowed with the descriptor that produced them. */
 export interface GodotPckAdmission {
   readonly kind: "godot-pck";
   readonly source: StableRegularFileDescriptor;
@@ -26,7 +26,6 @@ type DeclaredGodotPckTrailer = Extract<
   { readonly state: "declared" }
 >;
 
-/** A malformed declaration remains distinct from an examined missing marker. */
 export type EmbeddedGodotPckObservation =
   | { readonly state: "absent" }
   | {
@@ -40,10 +39,6 @@ export type EmbeddedGodotPckObservation =
       readonly header: Buffer;
     };
 
-/**
- * Observe an admitted source of at least 12 bytes. Caller-owned exact reads retain
- * admission, cancellation, budgets and range evidence; read failures propagate.
- */
 export const observeEmbeddedGodotPck = async (
   size: number,
   headerBytes: 4 | 20,
@@ -61,18 +56,21 @@ export const observeEmbeddedGodotPck = async (
   return { state: "located", declaration, start, header };
 };
 
-/** Recognize a standalone header or the exact engine trailer; never scan payloads. */
 export const locateGodotPck = async (
   source: ByteSource,
   signal?: AbortSignal,
 ): Promise<GodotPckLocation | undefined> => {
   assertArtifactReadActive(signal);
   const { size } = source;
-  if (!Number.isSafeInteger(size) || size < 4) return undefined;
+  if (!Number.isSafeInteger(size) || size === 0) return undefined;
   const read = (offset: number, length: number, end: number) =>
     readExactArtifactSource("godot-pck", source, offset, length, end, signal);
-  const magic = await read(0, 4, size);
+  const magic = await read(0, Math.min(4, size), size);
   if (hasGodotPckHeader(magic)) return { start: 0, end: size, embedded: false };
+  if (size < 4)
+    return endsInsideGodotPckMagic(magic, size)
+      ? { start: 0, end: size, embedded: false }
+      : undefined;
   if (size < 12) return undefined;
   const observation = await observeEmbeddedGodotPck(size, 4, read);
   if (observation.state !== "located") return undefined;

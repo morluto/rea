@@ -417,7 +417,6 @@ cliTest(
     expect(JSON.parse(await readFile(defaults, "utf8"))).toEqual({
       mcp: { allowed: ["rea"] },
     });
-    // The consumer treats an empty consolidated allowlist as unrestricted.
     await writeFile(defaults, JSON.stringify({ mcp: { allowed: [] } }));
     const empty = await run();
     expect(empty.exitCode).toBe(0);
@@ -443,9 +442,6 @@ cliTest(
         cwd: home,
         environment,
       });
-    // Keep another server in both policies. Without normalized matching the
-    // intersection would then exclude REA rather than become an unrestricted
-    // empty allowlist, so each ordering independently detects that regression.
     for (const [systemSpelling, defaultSpelling] of [
       ["REA", "rea"],
       ["rea", "REA"],
@@ -488,9 +484,6 @@ cliTest(
         environment,
       });
     await writeFile(defaults, JSON.stringify({ mcp: {} }));
-    // An exclusion is a membership test over the same names the intersection
-    // compares, so a differently spelled and padded entry blocks setup rather
-    // than slipping past the raw comparison.
     await writeFile(system, JSON.stringify({ mcp: { excluded: [" REA "] } }));
     const blocked = await run();
     expect(blocked.exitCode).toBe(1);
@@ -500,8 +493,6 @@ cliTest(
       appliedActions: [],
       remediation: expect.stringContaining("mcp.excluded"),
     });
-    // Padding is presentation, not identity: a padded allowlist entry permits
-    // the same server its exact spelling permits.
     await writeFile(system, JSON.stringify({ mcp: { allowed: [" REA "] } }));
     const allowed = await run();
     expect(allowed.exitCode).toBe(0);
@@ -525,7 +516,6 @@ cliTest(
     const run = (args: readonly string[]) =>
       cli.run({ arguments: args, cwd: home, environment });
     const command = ["setup", "--client", "gemini_cli", "--yes", "--json"];
-    // A user registration overrides a default definition, including its entire env object.
     await writeFile(
       defaults,
       JSON.stringify({
@@ -805,7 +795,6 @@ cliTest(
       status: "needs_human",
       remediation: expect.stringContaining("mcp.allowed"),
     });
-    // Restricted mode takes precedence over an explicit trust opt-in.
     environment.GEMINI_RESTRICTED_MODE = "true";
     expect((await run(command)).json).toMatchObject({
       status: "ready",
@@ -851,14 +840,12 @@ cliTest(
     await expect(
       access(join(home, ".gemini/settings.json")),
     ).rejects.toMatchObject({ code: "ENOENT" });
-    // Obtain this setup invocation's actual command while workspace settings are untrusted.
     environment.GEMINI_CLI_TRUST_WORKSPACE = "false";
     expect((await run(command)).exitCode).toBe(0);
     const user = JSON.parse(
       await readFile(join(home, ".gemini/settings.json"), "utf8"),
     );
     environment.GEMINI_CLI_TRUST_WORKSPACE = "true";
-    // System's entire entry wins over the workspace entry.
     await writeFile(system, JSON.stringify({ mcpServers: user.mcpServers }));
     expect((await run(command)).exitCode).toBe(0);
     expect(

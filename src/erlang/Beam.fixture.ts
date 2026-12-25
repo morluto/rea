@@ -21,7 +21,6 @@ const encodeAtoms = (names: readonly string[], utf8 = true): Buffer =>
 const encodeRows = (rows: readonly (readonly number[])[]): Buffer =>
   concat(uint32BE(rows.length), ...rows.flatMap((row) => row.map(uint32BE)));
 
-/** Inert structural container with exact chunk payloads, not executable code. */
 export const erlangBeamChunksFixture = (
   chunks: readonly (readonly [name: string, payload: Buffer])[],
 ): Buffer => {
@@ -32,7 +31,6 @@ export const erlangBeamChunksFixture = (
   return concat(Buffer.from("FOR1", "latin1"), uint32BE(form.length), form);
 };
 
-/** Legacy atom/export container, with an optional exact AtU8 alternate payload. */
 export const erlangBeamLegacyAtomsFixture = (utf8Payload?: Buffer): Buffer => {
   return erlangBeamChunksFixture([
     ["Atom", encodeAtoms(["demo", "ÿ"], false)],
@@ -41,7 +39,6 @@ export const erlangBeamLegacyAtomsFixture = (utf8Payload?: Buffer): Buffer => {
   ]);
 };
 
-/** Hand-authored BEAM IFF with AtU8, Code, ExpT, ImpT and FunT chunks. */
 export const erlangBeamFixture = (module = "beam_fixture"): Buffer => {
   const atomNames = [
     module,
@@ -74,7 +71,6 @@ export const erlangBeamFixture = (module = "beam_fixture"): Buffer => {
   ]);
 };
 
-/** BEAM form that declares table counts and does not store row bodies. */
 export const erlangBeamDeclaredRowsFixture = (
   counts: readonly (readonly [string, number])[],
 ): Buffer =>
@@ -82,7 +78,6 @@ export const erlangBeamDeclaredRowsFixture = (
     counts.map(([name, count]) => [name, uint32BE(count)]),
   );
 
-/** BEAM table frames with all declared fixed-width row bytes present. */
 export const erlangBeamRowsFixture = (
   counts: readonly (readonly ["ExpT" | "ImpT" | "FunT", number])[],
 ): Buffer =>
@@ -94,14 +89,6 @@ export const erlangBeamRowsFixture = (
     }),
   );
 
-/**
- * Compiler-produced BEAM: `erlc +deterministic` from Erlang/OTP 29 (compiler
- * 10.0.2), which writes the OTP 28+ compact AtU8 layout. Source:
- *
- *     -module(rea_beam_fixture).
- *     -export([hello/1]).
- *     hello(Name) -> lists:reverse(Name).
- */
 export const erlangBeamOtp29Fixture = (): Buffer =>
   Buffer.from(
     [

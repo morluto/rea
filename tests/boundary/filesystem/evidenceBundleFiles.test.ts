@@ -117,8 +117,6 @@ it("admits the live process-payload validation working set before writing an own
     "The caller's previous checkpoint remains intact.\n",
   );
   await writeFile(path, original);
-  // This minimal authored process fixture proves the format boundary. It does
-  // not claim a real process/provider capture or an actual heap exhaustion.
   const capture = createEvidence(
     unknownTarget("not-observed"),
     PROCESS_PROVIDER,
@@ -132,8 +130,6 @@ it("admits the live process-payload validation working set before writing an own
     },
     { immutable: true },
   );
-  // Construct the owner before mocking current headroom; its initial retention
-  // policy must not be confused with this later payload-validation allowance.
   const ledger = new EvidenceLedger();
   expect(ledger.record(capture).ok).toBe(true);
   const owned = ledger.immutableBundle();
@@ -204,7 +200,7 @@ it("preserves tagged refusal JSON without interpreting Evidence-shaped fields", 
     evidence_id: "caller-selected diagnostic",
     normalized_result: { partial: true },
   };
-  const delivered = await publishCliAnalysisEvidence(
+  const { value: delivered } = await publishCliAnalysisEvidence(
     { ok: false, error: refusal },
     {
       operation: "inspect_artifact",
@@ -244,7 +240,7 @@ it("merges CLI identities for repeated inspection sources", async () => {
     "./selected",
   );
   const path = join(root, "cli.json");
-  const delivered = await publishCliAnalysisEvidence(
+  const { value: delivered } = await publishCliAnalysisEvidence(
     { ok: true, value: complete },
     {
       operation: "inspect_artifact",
@@ -272,7 +268,7 @@ it("retains a malformed artifact parent and refuses its publication", async () =
     { id: "fixture", name: "Fixture", version: "1" },
     { operation: "inspect_artifact", parameters: {}, result: {} },
   );
-  const cli = await publishCliAnalysisEvidence(
+  const { value: cli } = await publishCliAnalysisEvidence(
     { ok: true, value: evidence },
     {
       operation: "inspect_artifact",
@@ -281,8 +277,6 @@ it("retains a malformed artifact parent and refuses its publication", async () =
       evidenceOutput: join(root, "cli.json"),
     },
   );
-  // The one-shot CLI explains that malformed embedded sources could not be
-  // collected before exit.
   expect(cli).toMatchObject({
     details: {
       partial_observation: evidence,
@@ -314,7 +308,7 @@ it.each([undefined, "../selected-link/./artifact"])(
         : withEvidenceCallerInputPath(original, callerInputPath, {
             operations_path: "./query 雪.graphql",
           });
-    const output = await publishCliAnalysisEvidence(
+    const { value: output } = await publishCliAnalysisEvidence(
       { ok: true, value: parent },
       {
         operation: parent.operation,
@@ -675,7 +669,6 @@ it.each([1, 2])(
   },
 );
 
-/** Publish a parent's complete bundle and deliver the parent itself. */
 const publishParent = (parent: Evidence, path: string, signal: AbortSignal) =>
   publishEvidenceDelivery({
     bundle: createImmutableEvidenceBundle([parent]),
@@ -871,7 +864,6 @@ describe("evidence bundle process-capture payloads", () => {
     const absent = join(directory, "new.json");
     const existing = join(directory, "existing.json");
     await writeFile(existing, "original");
-    // Authenticate the enclosing Evidence while breaking the typed payload's commitment.
     const capture = EMPTY_PROCESS_CAPTURE_EXAMPLE;
     const record = createEvidence(
       unknownTarget("not-observed"),
@@ -903,9 +895,9 @@ describe("evidence bundle process-capture payloads", () => {
     const rejected = await writeBundle(value, existing, true);
     if (rejected.ok) throw new Error("Expected invalid capture rejection");
     expect(rejected.error).toEqual(invalidCapture);
-    expect(projectAnalysisError(rejected.error).message).toContain(
-      "Rerun the capture",
-    );
+    expect(projectAnalysisError(rejected.error)).toMatchObject({
+      remediation: { action: expect.stringContaining("Rerun the capture") },
+    });
     expect(await readdir(directory)).toEqual(["existing.json"]);
     expect(await readFile(existing, "utf8")).toBe("original");
 

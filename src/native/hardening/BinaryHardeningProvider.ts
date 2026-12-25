@@ -23,7 +23,7 @@ import {
 import { err, ok } from "../../domain/result.js";
 import { BINARY_HARDENING_PROVIDER } from "../../domain/investigationProviders.js";
 import {
-  hasElfMagic,
+  claimsElfImage,
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import { readElfHardeningFromHandle } from "./ElfHardening.js";
@@ -34,7 +34,6 @@ import { readPeHardeningFromHandle } from "./PeHardening.js";
 const OPERATION = "inspect_binary_hardening";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** Portable ELF, PE, and Mach-O hardening reader over one stable regular file. */
 export class BinaryHardeningProvider implements BinaryHardeningPort {
   readonly identity = BINARY_HARDENING_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -78,7 +77,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
               sha256: handle.sha256,
               bytes: handle.size,
             };
-            if (hasElfMagic(handle.prefix))
+            if (claimsElfImage(handle.prefix, handle.size))
               return {
                 artifact,
                 format: "elf" as const,

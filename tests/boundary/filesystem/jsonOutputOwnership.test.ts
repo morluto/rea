@@ -55,8 +55,6 @@ vi.mock(
   },
 );
 
-// FAT and exFAT on macOS report a placeholder file ID for an empty file and
-// assign its cluster-derived ID when the first write allocates storage.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const filesystem = await importOriginal<typeof import("node:fs/promises")>();
   const { basename, dirname } = await import("node:path");
@@ -130,7 +128,6 @@ it("closes the descriptor and retains staged content when its final identity is 
     await expect(fs.access(destination)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    // A closed descriptor cannot re-establish identity, so retry stays incomplete.
     await expect(resources.close()).rejects.toMatchObject({
       cleanup: { reason: "identity_changed", resources: [stage] },
     });
@@ -143,7 +140,6 @@ it("closes the descriptor and retains staged content when its final identity is 
     allocation.statFailure = false;
     allocation.staged = [];
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -247,7 +243,6 @@ it.each([false, true])(
     } finally {
       allocation.deferred = false;
       await resources.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -281,7 +276,6 @@ it("removes cancelled staging after the first write assigned its file ID", async
   } finally {
     allocation.deferred = false;
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -324,7 +318,6 @@ it("reports committed output when post-publication staging cleanup remains owned
     expect(released.details).not.toHaveProperty("cleanup");
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -353,8 +346,6 @@ it("preserves cancellation when staging cleanup also fails", async () => {
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cleanupIncomplete).toBe(true);
-    // The caller's exact abort reason stays the cause; the retained staging
-    // directory is reported as cleanup state, not as the cancellation cause.
     expect(result.error.cause).toBe(controller.signal.reason);
     expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cleanupPrimary).toMatchObject({
@@ -382,7 +373,6 @@ it("preserves cancellation when staging cleanup also fails", async () => {
     if (unexpected !== undefined) await fs.rm(unexpected, { force: true });
     await resources.close();
     expect(requireStages(root)).toEqual([]);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -430,7 +420,6 @@ it("restores an unpublished write failure once its retained stage is released", 
     expect(released.details).not.toHaveProperty("resources");
   } finally {
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -462,7 +451,6 @@ it("clears an admission retry failure only after every retained owner releases",
     await expect(fs.access(destination)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    // A retry that still fails keeps the same exact owner unresolved.
     await expect(resources.retryCleanup()).rejects.toMatchObject({
       cleanup: { reason: "unexpected_entries", resources: [directory] },
     });
@@ -477,7 +465,6 @@ it("clears an admission retry failure only after every retained owner releases",
   } finally {
     await fs.rm(unexpected, { force: true });
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -507,7 +494,6 @@ it("refuses to publish a staged path replaced after its descriptor opened", asyn
     }
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -591,7 +577,6 @@ it("retains a failed file close owner and retries before removing its stage", as
     });
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -612,7 +597,6 @@ it("refuses to remove unexpected files from an owned staging directory", async (
   } finally {
     await fs.rm(unexpected, { force: true });
     await owner.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -643,7 +627,6 @@ it("keeps unexpected staging names on the publication error", async () => {
   } finally {
     close.mockRestore();
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -676,7 +659,6 @@ it("retains cleanup when its staging directory was renamed", async () => {
     await expect(resources.close()).resolves.toBeUndefined();
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -707,6 +689,5 @@ it("retains cleanup when owned staged content was renamed", async () => {
     await expect(resources.close()).resolves.toBeUndefined();
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });

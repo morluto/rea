@@ -66,7 +66,6 @@ describe("FirmwareMmioService", () => {
         architecture: "riscv32",
         base_address: "0x08000000",
       });
-    // Control: the schema-valid report with matching counts is accepted.
     expect((await inspectWith({})).ok).toBe(true);
     const res = await inspectWith({ loads: 1 });
     expect(res.ok).toBe(false);

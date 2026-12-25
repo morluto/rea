@@ -2,19 +2,17 @@ import * as buildEnvironment from "../../desktop/BuildComputerEnvironment.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { renderSmokeTask } from "../../domain/desktop/appExport.js";
 import { MEASURE_BUILD_TASK_CONTRACT } from "../../contracts/desktopBuildMeasureContract.js";
-import {
-  guestFileAnswerCeiling,
-  guestFileAnswerWorkingBytes,
-} from "../../desktop/AgentEnvComputer.js";
 import { OwnedStagedOutput } from "../../filesystem/OwnedStagedOutput.js";
 import { DesktopBuildOwnedWork } from "./DesktopBuildOwnedWork.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { mkdir, readFile, truncate, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 import * as hostFiles from "../../desktop/HostFileRead.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
+import { RegularFileCapacityError } from "../../filesystem/readStableFileBytes.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
 import {
   SolveCancelledError,
   SolveCleanupError,
@@ -40,7 +38,6 @@ const measureBuildTask = (
   reader: HostFileReader = hostFiles.readHostFile,
 ) => measureTaskWithReader(req, solver, signal, reader, progress, resources);
 
-/** A bundle holding stand-in steps and verifiers for these tasks, and a README. */
 const bundleWith = async (...tasks: string[]) => {
   const bundle = await createTestTempDirectory("measured-");
   for (const task of tasks) {
@@ -69,7 +66,6 @@ const passed: SolveReport = {
   error: null,
 };
 
-/** A solver that passes every solve, counting its calls. */
 const counting = () => {
   const calls: string[] = [];
   const solver: Solver = async (request) => {
@@ -89,24 +85,34 @@ const request = (bundle: string, task: string) => ({
 });
 
 describe("measureBuildTask's record of a bundle", () => {
-  it("reports a host capacity refusal rather than claiming the task is missing", async () => {
+  it("keeps a verifier size beyond the safe integer range exact", async () => {
     const bundle = await bundleWith("large");
-    await truncate(
-      join(bundle, "tasks", "large.json"),
-      guestFileAnswerWorkingBytes(guestFileAnswerCeiling()) + 1,
-    );
+    const verifier = join(bundle, "artifacts", "large-check", "verify.py");
+    const size = 9_007_199_254_740_993n;
+    const reader: HostFileReader = async (path, maximum, signal, preserve) => {
+      if (path === verifier)
+        throw new RegularFileCapacityError(path, maximum, size);
+      return hostFiles.readHostFile(path, maximum, signal, preserve);
+    };
     const { calls, solver } = counting();
-    const result = await measureBuildTask(
+    const result = await measureTaskWithReader(
       request(bundle, "large"),
       solver,
       new AbortController().signal,
+      reader,
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected capacity refusal");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      resource: "capacity",
+    if (result.ok) throw new Error("Expected verifier capacity refusal");
+    const failure = projectAnalysisError(result.error);
+    expect(analysisErrorProjectionSchema.parse(failure)).toMatchObject({
+      details: {
+        reported_limits: { path: verifier },
+        refusal: { representation: "file", required_value: "9007199254740993" },
+      },
     });
+    expect(failure.remediation.action).toContain("9007199254740993 file bytes");
+    expect(
+      projectAnalysisError(result.error, "invocation").remediation.action,
+    ).toContain("Start the next REA invocation");
     expect(calls).toEqual([]);
   });
 
@@ -144,7 +150,6 @@ describe("measureBuildTask's record of a bundle", () => {
     ) as { tasks: Record<string, { usd: unknown }> };
     expect(recorded.tasks["add-eggs"]?.usd).toBeNull();
 
-    // The saved record with an unknown cost is read back, not refused.
     const second = await measureBuildTask(
       request(bundle, "add-bread"),
       counting().solver,

@@ -46,6 +46,11 @@ type StaticStorage = JavaScriptStaticAnalysis["storage"][number];
 type StaticRolePath = JavaScriptStaticAnalysis["role_paths"][number];
 type StaticSourceMap = JavaScriptStaticAnalysis["source_map_urls"][number];
 
+const isScriptUrlReference = (
+  kind: StaticReference["kind"],
+): kind is "worker" | "service-worker" | "worklet" =>
+  kind === "worker" || kind === "service-worker" || kind === "worklet";
+
 interface FindingInput<Value> {
   readonly file: JavaScriptArtifactFile;
   readonly asset: ApplicationNode;
@@ -83,7 +88,6 @@ interface ResolvedReference {
   readonly resolution?: ArtifactPathResolution;
 }
 
-/** Project imports, workers, roles, endpoints, storage, and source-map links. */
 export function* addJavaScriptStaticFindingsSteps(
   context: JavaScriptArtifactGraphContext,
 ): Generator<void, readonly string[]> {
@@ -164,8 +168,6 @@ export function* addJavaScriptStaticFindingsSteps(
         addApplicationRootCandidate(possible, root);
     }
   }
-  // An unknown loader may cross an inventoried archive boundary in either
-  // direction. Retain possible owners in every container it could reach.
   for (const file of context.fileSet.files) {
     yield;
     context.applicationPossibleRootsByContainer.set(
@@ -193,15 +195,10 @@ export function* addJavaScriptStaticFindingsSteps(
   );
 }
 
-/** A setter changes process-wide runtime state, not package ownership. */
 const changedApplicationRoots = (
   context: JavaScriptArtifactGraphContext,
 ): ReadonlySet<string> | null => {
   const roots = new Set<string>();
-  // An unchecked load can execute a setter even when the imported source has
-  // no retained AST. Package ownership alone does not prove its runtime path
-  // unchanged. Only launch owners that can reach the gap are affected; an
-  // unrelated unselected source is not evidence of a running setter.
   for (const sources of context.applicationModuleGapSources.values()) {
     for (const source of sources) {
       const owners = context.applicationRootsBySource.get(source);
@@ -213,19 +210,12 @@ const changedApplicationRoots = (
   for (const { file, javascript } of context.analysis.files) {
     if (!javascript?.electron.app_path_changes?.length) continue;
     const owners = context.applicationRootsBySource.get(file.path);
-    // A setter whose launching application is unknown cannot establish an
-    // unchanged root for any package-based fallback.
     if (owners === undefined) return null;
-    // Owner sets stop at two distinct roots once uniqueness is disproven.
-    // They cannot enumerate every application affected by a shared setter.
     if (owners.size >= 2) return null;
     for (const root of owners) roots.add(root);
     const possibleOwners = context.applicationPossibleRootsByContainer.get(
       applicationContainerIdentity(context.fileSet, file),
     );
-    // An unchecked loader can execute this setter in another application's
-    // process even when only one entrypoint has a proven import of this source.
-    // Possible-owner sets have the same two-root saturation as proven owners.
     if (possibleOwners !== undefined) {
       if (possibleOwners.size >= 2) return null;
       for (const root of possibleOwners) roots.add(root);
@@ -234,9 +224,6 @@ const changedApplicationRoots = (
   return roots;
 };
 
-/** Carry every entrypoint owner through already-resolved imports before roles.
- * Sets and change-driven traversal retain competition and terminate on cycles.
- */
 function* propagateApplicationOwners(
   context: JavaScriptArtifactGraphContext,
   imports: ReadonlyMap<string, ReadonlySet<string>>,
@@ -323,10 +310,9 @@ const addReference = (
     targets.add(resolved.path);
     omissions.imports.set(input.file.path, targets);
   }
-  if (input.value.kind === "worker" || input.value.kind === "service-worker") {
+  if (isScriptUrlReference(input.value.kind)) {
     const worker = context.accumulator.addNode({
-      kind: input.value.kind === "worker" ? "worker" : "service-worker",
-      // One spelling can name different files as a URL and as a filename.
+      kind: input.value.kind,
       identity: artifactLocalIdentity(
         input.file.sha256,
         input.value.path_base === undefined
@@ -349,7 +335,10 @@ const addReference = (
           },
           evidence: staticInferenceEvidence({
             ...findingEvidenceSource(input),
-            operation: "discover-worker",
+            operation:
+              input.value.kind === "worklet"
+                ? "discover-worklet"
+                : "discover-worker",
             ...loaderEvidence,
           }),
         },
@@ -378,9 +367,6 @@ const addReference = (
       });
     return;
   }
-  // A reference that resolves to its own source, such as a bundled module
-  // requiring its own key, cannot become an edge: the application graph
-  // forbids self-referential edges and one would fail the whole analysis.
   if (resolved?.node?.node_id === source.node_id) {
     omissions.selfReferences += 1;
     return;
@@ -627,7 +613,6 @@ const addDiscoveredRole = (
       : input.value.role === "renderer" &&
           input.value.resolution_context === "filesystem-expression"
         ? {
-            // Raw loadFile literals belong to the application, not its caller.
             runtimePathKind: "application-file" as const,
             applicationRootPath:
               changedRoots === null || (root !== null && changedRoots.has(root))
@@ -677,7 +662,6 @@ const addDiscoveredRole = (
   });
 };
 
-/** Retain the requested path without asserting that an unknown loader creates an Electron role. */
 const addCandidateRole = (
   context: JavaScriptArtifactGraphContext,
   input: FindingInput<StaticRolePath>,
@@ -727,7 +711,6 @@ const addCandidateRole = (
   });
 };
 
-/** A source-directory anchor is a static inference about authored code. */
 const withSourceDirectoryAnchor = (
   resolution: ArtifactPathResolution,
   anchored: boolean,
@@ -822,8 +805,7 @@ const resolveReference = (
 ): ResolvedReference | null => {
   const specifier = reference.specifier;
   if (specifier === null) return null;
-  const isWorker =
-    reference.kind === "worker" || reference.kind === "service-worker";
+  const isScriptUrl = isScriptUrlReference(reference.kind);
   const resolutionSourcePath =
     reference.kind === "require" && reference.resolution_base_path !== undefined
       ? posix.normalize(
@@ -834,16 +816,12 @@ const resolveReference = (
     ? specifier.slice(VITE_OUTPUT_DEPENDENCY_PREFIX.length)
     : undefined;
   const chunk =
-    isWorker || viteDependency !== undefined
+    isScriptUrl || viteDependency !== undefined
       ? null
       : resolveBundlerChunkReference(context, sourcePath, reference);
   if (chunk !== null) return chunk;
-  // Only a recovered factory loader names a bundle module key. A real CommonJS
-  // `require("electron")` inside a factory body records `commonjs-loader`, so its
-  // specifier is an external package name even though the finding sits inside a
-  // module range and carries that range's runtime.
   const module =
-    isWorker ||
+    isScriptUrl ||
     reference.module_runtime === undefined ||
     reference.loader === "commonjs-loader"
       ? undefined
@@ -861,13 +839,11 @@ const resolveReference = (
           limitations: [],
         };
   }
-  // Worker scripts are URLs relative to the script, not module specifiers. A
-  // source-directory Node Worker filename runs as a Node entrypoint.
-  const anchored = isWorker && reference.path_base === "source-directory";
+  const anchored = isScriptUrl && reference.path_base === "source-directory";
   const resolution =
     viteDependency !== undefined
       ? resolveViteOutputDependency(context, sourcePath, viteDependency)
-      : isWorker
+      : isScriptUrl
         ? withSourceDirectoryAnchor(
             resolveArtifactPathByContext({
               declaredPath: specifier,
@@ -911,8 +887,6 @@ const resolveReference = (
           context.filesByPath.get(targetPath) ??
           context.unanalyzedFiles?.get(targetPath)
         )?.kind;
-  // Resolving bytes does not prove that the loader's module imports were read.
-  // Only an exact JSON loader target can be inert without JavaScript analysis.
   const targetIsJson =
     targetPath !== undefined && isJsonModuleTarget(targetPath, targetKind);
   const targetImportsUnexamined =
@@ -925,7 +899,7 @@ const resolveReference = (
   const node =
     path !== null
       ? context.fileNodes.get(path)
-      : file === undefined || isWorker
+      : file === undefined || isScriptUrl
         ? null
         : unresolvedReferenceNode(
             context,
@@ -947,11 +921,6 @@ const resolveReference = (
   };
 };
 
-/**
- * Vite's preload helper prefixes the configured base to a path under the
- * build output directory, which is an ancestor of the importing chunk. Only
- * one ancestor holding the file establishes that directory.
- */
 const resolveViteOutputDependency = (
   context: JavaScriptArtifactGraphContext,
   sourcePath: string,
@@ -968,8 +937,6 @@ const resolveViteOutputDependency = (
       unanalyzedFiles: context.unanalyzedFiles,
     }),
   );
-  // An ancestor whose candidate exists but was not analyzed, or whose absence
-  // is unknown, may still be the build output directory. Keep it.
   const candidates = resolutions.filter(
     ({ resolution_status: status }) =>
       status === "resolved" || status === "unavailable",
@@ -1010,7 +977,6 @@ const resolveViteOutputDependency = (
   };
 };
 
-/** The source's directory and each ancestor up to the selected root. */
 const ancestorDirectories = (sourcePath: string): string[] => {
   const directories: string[] = [];
   for (let directory = posix.dirname(sourcePath); ;) {

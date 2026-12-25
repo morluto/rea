@@ -49,8 +49,12 @@ import {
   parseFailureAnalysisError,
 } from "../domain/parseFailureAnalysisError.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { GgufPaddingCheck } from "./GgufPadding.js";
 import { GgufHeader } from "./GgufHeader.js";
-import { readSafetensorsHeader } from "./SafetensorsHeader.js";
+import {
+  readSafetensorsHeader,
+  readSafetensorsIndex,
+} from "./SafetensorsHeader.js";
 import {
   classifyModelPrefix,
   MODEL_FORMAT,
@@ -69,7 +73,6 @@ import { hostDescriptorPressure } from "../process/hostDescriptorPressure.js";
 
 const OPERATION = "inspect_model_artifact";
 
-/** A per-call pickle budget stopped the walk; its recovery is the named parameter. */
 const pickleBudgetConstraint = (cause: unknown) => {
   if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
   const { name, maximum } = cause.failure.limit;
@@ -81,7 +84,6 @@ const pickleBudgetConstraint = (cause: unknown) => {
     limit: modelPickleBudgetLimit(name, maximum),
   });
 };
-/** One admitted descriptor and bounded report at a time; retained cleanup blocks new work. */
 export class ModelArtifactProvider implements ModelArtifactPort {
   readonly identity = MODEL_ARTIFACT_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -143,7 +145,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         input.path,
         primary,
       );
-      // The shared ZIP reader owns malformed-archive facts for PyTorch ZIP checkpoints.
       const zipTargetError =
         origin === "owned-or-classified"
           ? artifactReaderTargetFailure(OPERATION, input.path, primary)
@@ -187,20 +188,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           primary.code,
           { cause: primary },
         );
-      else if (
-        origin === "owned-or-classified" &&
-        primary instanceof ArtifactReaderFailure &&
-        primary.reason === "limit"
-      )
-        error = new AnalysisResourceConstraintError(
-          OPERATION,
-          "memory",
-          primary.message,
-          {},
-          { cause: primary },
-        );
       else if (selectedFile !== undefined) error = selectedFile;
-      // Descriptor pressure is occupied host capacity, not a provider fault.
       else
         error =
           hostDescriptorPressure(OPERATION, primary, { path: input.path }) ??
@@ -221,7 +209,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       }
       const completed = artifactFileCompletion(cause);
       if (completed !== undefined) {
-        // The descriptor owner retains observations even when its final close fails.
         const report = modelArtifactSchema.safeParse(completed.value);
         if (report.success)
           error.retainPartialObservation(
@@ -264,19 +251,26 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         "Model file exceeds exact host offset precision",
       );
     const size = Number(initial.size);
-    // Fill the whole peek: one positional read may return fewer bytes.
     const peek = await readFileHandleRange(file, 0, Math.min(9, size));
     const container = classifyModelPrefix(peek, size);
-    const { header_length, tensors_complete, ...parsedWithHashes } =
+    const {
+      header_length,
+      tensors_complete,
+      unindexed_bytes,
+      ...parsedWithHashes
+    } =
       container === "pickle" || container === "zip"
-        ? await this.#readPickle(
-            source,
-            container,
-            input,
-            size,
-            signal,
-            retainProgress,
-          )
+        ? {
+            ...(await this.#readPickle(
+              source,
+              container,
+              input,
+              size,
+              signal,
+              retainProgress,
+            )),
+            unindexed_bytes: 0,
+          }
         : {
             ...(await this.#readHeader(
               file,
@@ -286,7 +280,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
               signal,
               retainProgress,
             )),
-            // Header formats declare every tensor in their directory.
             tensors_complete: true,
           };
     const { header_sha256, sha256, bytes_read, ...parsed } = parsedWithHashes;
@@ -346,8 +339,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       groups.set(row.type, group);
     }
     const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
-    // Byte totals become JSON numbers, so they must stay exact; parameter
-    // counts stay decimal strings and may exceed the safe range exactly.
     if (bytes !== null && bytes > maxSafe)
       throw modelCapacityFailure(
         "exact-offset",
@@ -359,6 +350,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           "exact-offset",
           "Model tensor totals exceed exact host offset precision",
         );
+    const index = parsed.format === "safetensors-index";
     const report = {
       artifact: {
         path: input.path,
@@ -371,8 +363,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       ...parsed,
       totals: {
         confidence: "derived" as const,
-        parameter_count: parameters.toString(),
-        tensor_bytes: bytes === null ? null : Number(bytes),
+        parameter_count: index ? null : parameters.toString(),
+        tensor_bytes: index || bytes === null ? null : Number(bytes),
         by_type: [...groups.values()].map((group) => ({
           ...group,
           bytes: group.bytes === null ? null : Number(group.bytes),
@@ -385,35 +377,41 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         array_values: parsed.metadata.every((row) => row.preview_complete)
           ? ("complete" as const)
           : ("partial" as const),
-        // A tensor rebuild call that could not be read leaves its tensor out of both.
         storage_sizes:
+          !index &&
           tensors_complete &&
           parsed.tensors.every((row) => row.storage_validation === "consistent")
             ? ("complete" as const)
             : ("partial" as const),
         tensor_ranges:
+          !index &&
           tensors_complete &&
+          unindexed_bytes === 0 &&
           parsed.tensors.every((row) => row.byte_length !== null)
             ? ("complete" as const)
             : ("partial" as const),
       },
-      limitations: [
-        "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
-        parsed.format === "pytorch-zip"
-          ? "Header SHA-256 commits only to the uncompressed data.pkl record; file size is a separate observation. Different weights may share these declarations."
-          : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
-        ...(input.hash === "header"
-          ? ["Full-file SHA-256 is unknown because tensor data was not read."]
-          : [
-              "Full-file SHA-256 required streaming the entire file, including tensor data, without interpreting it.",
-            ]),
-        ...(parsed.metadata.some((row) => !row.preview_complete)
-          ? [
-              "Metadata arrays retain at most eight elements per array; remaining values are omitted, with exact declared counts and source byte ranges.",
-            ]
-          : []),
-        ...parsed.limitations,
-      ],
+      limitations: index
+        ? parsed.limitations
+        : [
+            "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
+            parsed.format === "pytorch-zip"
+              ? "Header SHA-256 commits only to the uncompressed data.pkl record; file size is a separate observation. Different weights may share these declarations."
+              : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
+            ...(input.hash === "header"
+              ? [
+                  "Full-file SHA-256 is unknown because tensor data was not read.",
+                ]
+              : [
+                  "Full-file SHA-256 required streaming the entire file, including tensor data, without interpreting it.",
+                ]),
+            ...(parsed.metadata.some((row) => !row.preview_complete)
+              ? [
+                  "Metadata arrays retain at most eight elements per array; remaining values are omitted, with exact declared counts and source byte ranges.",
+                ]
+              : []),
+            ...parsed.limitations,
+          ],
     };
     if (jsonValueByteLength(report, MODEL_REPORT_BYTES) > MODEL_REPORT_BYTES)
       throw modelCapacityFailure("report-bytes", "Model report exceeds 32 MiB");
@@ -428,7 +426,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     signal: AbortSignal | undefined,
     retainProgress: (progress: ModelArtifactPartial) => void,
   ) {
-    // Completed facts stay retainable if full-file hashing then fails or is cancelled.
     const retain = (facts: PickleArtifact) => {
       retainProgress({
         kind: "model-artifact-partial",
@@ -478,14 +475,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
 
   async #readHeader(
     file: FileHandle,
-    container: "gguf" | "safetensors",
+    container: "gguf" | "safetensors" | "safetensors-index",
     input: ModelArtifactInput,
     size: number,
     signal: AbortSignal | undefined,
     retainProgress: (progress: ModelArtifactPartial) => void,
   ) {
     const reader = new ModelHeaderReader(file, size, signal);
-    const first = await reader.take(4);
     const format = container;
     const partial: ModelArtifactPartial = {
       kind: "model-artifact-partial",
@@ -517,7 +513,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       ],
     };
     retainProgress(partial);
-    const parsed =
+    const { padding_ranges, ...parsed } =
       format === "gguf"
         ? await new GgufHeader(reader).read({
             metadata: partial.metadata,
@@ -538,11 +534,24 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             },
             onLimitation: (message) => partial.limitations.push(message),
           })
-        : await readSafetensorsHeader(reader, first);
+        : {
+            ...(format === "safetensors-index"
+              ? await readSafetensorsIndex(reader, {
+                  metadata: partial.metadata,
+                  onMappingsStart: (limitations) => {
+                    partial.coverage.metadata = "partial";
+                    partial.limitations.push(...limitations);
+                  },
+                })
+              : await readSafetensorsHeader(reader)),
+            unindexed_bytes: 0,
+            padding_ranges: [],
+          };
     partial.version = parsed.version;
     partial.byte_order = parsed.byte_order;
     partial.alignment = parsed.alignment;
     partial.metadata = parsed.metadata;
+    if ("shard_index" in parsed) partial.shard_index = parsed.shard_index;
     partial.declared_metadata_count = parsed.metadata.length;
     partial.declared_tensor_count = parsed.tensors.length;
     partial.tensor_declarations = [];
@@ -555,12 +564,22 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       metadata: "complete",
       tensors: "complete",
     };
-    const header_length = reader.position;
+    const padding = new GgufPaddingCheck(padding_ranges);
+    const hashes = await reader
+      .finish(input.hash === "full", padding)
+      .finally(() => {
+        partial.limitations.push(...padding.limitations);
+      });
     return {
       ...parsed,
       format,
-      header_length,
-      ...(await reader.finish(input.hash === "full")),
+      header_length: reader.position,
+      ...hashes,
+      unindexed_bytes:
+        parsed.unindexed_bytes === null
+          ? null
+          : parsed.unindexed_bytes + padding.nonzeroBytes,
+      limitations: [...parsed.limitations, ...padding.limitations],
     };
   }
 }

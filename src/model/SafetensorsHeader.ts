@@ -10,7 +10,7 @@ import type {
   LocatedModelTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
-import { unrecognizedInput } from "../domain/parseFailure.js";
+import { unrecognizedInput, unsupportedInput } from "../domain/parseFailure.js";
 import {
   MODEL_FORMAT,
   MODEL_HEADER_BYTES,
@@ -33,7 +33,6 @@ type HeaderValue =
   | HeaderValue[]
   | { [key: string]: HeaderValue };
 
-/** The format's restricted JSON header, with duplicate keys and exact integer checks at its owner. */
 class HeaderJson {
   #position = 0;
   #nodes = 0;
@@ -65,8 +64,6 @@ class HeaderJson {
           const value: unknown = parseJsonStringLiteral(raw);
           if (typeof value !== "string")
             return rejectModel("Invalid JSON string");
-          // `text` was decoded via strict UTF-8, so only `\u` escapes can
-          // introduce unpaired UTF-16 surrogates.
           if (raw.includes("\\u") && hasUnpairedSurrogate(value))
             rejectModel("Safetensors JSON contains an unpaired surrogate");
           return value;
@@ -136,7 +133,8 @@ class HeaderJson {
     return key;
   }
   *read(): Generator<void, HeaderValue> {
-    if (this.text[0] !== "{")
+    this.#space();
+    if (this.text[this.#position] !== "{")
       rejectModel("Safetensors header must begin with a JSON object");
     type Frame =
       | {
@@ -147,7 +145,6 @@ class HeaderJson {
       | { readonly kind: "array"; readonly value: HeaderValue[] };
     const stack: Frame[] = [];
     let root: HeaderValue | undefined;
-    // Iterative descent avoids allocating a JS Generator frame per JSON value.
     parseValue: while (true) {
       if (++this.#nodes % 4096 === 0) yield;
       this.#space();
@@ -191,7 +188,6 @@ class HeaderJson {
       } else {
         value = this.#number();
       }
-      // Attach the completed value to its parent container and advance.
       while (stack.length > 0) {
         const frame = stack[stack.length - 1]!;
         if (frame.kind === "object") frame.value[frame.key] = value;
@@ -251,9 +247,138 @@ const exactOffset = (value: bigint): number => {
   return Number(value);
 };
 
+const SAFETENSORS_LENGTH_PREFIX_BYTES = 8;
+
+const notModelHeader = () =>
+  unrecognizedInput(
+    MODEL_FORMAT,
+    "File does not contain a GGUF or safetensors header",
+  );
+
+const readHeaderObject = async (
+  text: string,
+  budget: ModelReportBudget,
+  reader: ModelHeaderReader,
+) => {
+  const steps = new HeaderJson(text, budget).read();
+  let step = steps.next();
+  while (!step.done) {
+    await setImmediate();
+    assertArtifactReadActive(reader.signal);
+    step = steps.next();
+  }
+  return objectOf(step.value);
+};
+
+const declaredCountOf = (value: HeaderValue | undefined): string | null => {
+  if (typeof value === "bigint") return value.toString();
+  return typeof value === "string" &&
+    /^(?:0|[1-9][0-9]{0,19})$/u.test(value) &&
+    BigInt(value) <= 0xffffffffffffffffn
+    ? value
+    : null;
+};
+
+type SafetensorsIndexProgress = {
+  readonly metadata: ModelMetadata[];
+  onMappingsStart(limitations: readonly string[]): void;
+};
+
+export const readSafetensorsIndex = async (
+  reader: ModelHeaderReader,
+  progress: SafetensorsIndexProgress,
+) => {
+  const budget = new ModelReportBudget();
+  reader.guarantee(reader.size);
+  budget.charge(2 * reader.size);
+  const bytes = await reader.take(reader.size);
+  let text: string;
+  try {
+    text = decodeStrictUtf8(bytes, "preserve");
+  } catch (cause) {
+    if (cause instanceof TypeError)
+      rejectModel("Safetensors index is not valid UTF-8");
+    throw cause;
+  }
+  const root = await readHeaderObject(text, budget, reader);
+  if (!Object.hasOwn(root, "weight_map"))
+    throw unrecognizedInput(MODEL_FORMAT, "JSON has no safetensors weight_map");
+  const weights = objectOf(root.weight_map);
+  const { total_size: size, total_parameters: parameters } =
+    root.metadata === undefined ? {} : objectOf(root.metadata);
+  if (size !== undefined && typeof size !== "bigint")
+    return rejectModel(
+      "metadata.total_size must be an unsigned 64-bit integer",
+    );
+  const declaredParameters = declaredCountOf(parameters);
+  const limitations = [
+    "Only the selected index was read. Shard names, total size and total parameters are declarations. Counts group exact reference strings. No shard files, tensor ranges or weights were verified.",
+    ...(parameters !== undefined && declaredParameters === null
+      ? [
+          "metadata.total_parameters is not an unsigned 64-bit integer, so its value was omitted.",
+        ]
+      : []),
+  ];
+  progress.onMappingsStart(limitations);
+  const { metadata } = progress;
+  const counts = new Map<string, number>();
+  const add = (key: string, value: string | number, pointer: string | null) => {
+    budget.charge(256 + 2 * key.length + 2 * (pointer?.length ?? 0));
+    metadata.push({
+      index: metadata.length,
+      key,
+      value,
+      type: pointer === null ? "SHARD_TENSOR_COUNT" : "SHARD_REFERENCE",
+      element_type: null,
+      element_count: null,
+      preview_complete: true,
+      source_offset: 0,
+      source_length: reader.size,
+      json_pointer: pointer,
+    });
+  };
+  for (const name of Object.keys(weights)) {
+    const shard = weights[name];
+    if (!name.trim() || typeof shard !== "string" || !shard.trim())
+      return rejectModel(
+        "weight_map requires nonempty tensor names and shard strings",
+      );
+    if (!shard.endsWith(".safetensors"))
+      throw unsupportedInput(
+        MODEL_FORMAT,
+        "Only safetensors shard references are supported",
+      );
+    counts.set(shard, (counts.get(shard) ?? 0) + 1);
+    add(
+      `weight_map.${name}`,
+      shard,
+      `/weight_map/${escapeJsonPointerToken(name)}`,
+    );
+  }
+  const tensor_count = metadata.length;
+  if (tensor_count === 0)
+    rejectModel("weight_map must contain a tensor mapping");
+  for (const [shard, count] of counts)
+    add(`shard_counts.${shard}`, count, null);
+  return {
+    version: null,
+    byte_order: null,
+    alignment: null,
+    tensor_data_offset: null,
+    metadata,
+    tensors: [] as LocatedModelTensor[],
+    shard_index: {
+      tensor_count,
+      shard_count: counts.size,
+      declared_total_size: size?.toString() ?? null,
+      declared_total_parameters: declaredParameters,
+    },
+    limitations,
+  };
+};
+
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
-  first: Buffer,
 ): Promise<{
   version: null;
   byte_order: "little";
@@ -264,23 +389,15 @@ export const readSafetensorsHeader = async (
   limitations: string[];
 }> => {
   const budget = new ModelReportBudget();
-  const second = await reader.take(4);
+  if (reader.size <= SAFETENSORS_LENGTH_PREFIX_BYTES) throw notModelHeader();
+  const prefix = await reader.take(SAFETENSORS_LENGTH_PREFIX_BYTES);
   reader.excludeSafetensorsLengthPrefix();
-  // first and second are exact four-byte takes of the little-endian u64 prefix.
-  const length =
-    new BinaryReader(first, true, "safetensors").word(0, 32) +
-    (new BinaryReader(second, true, "safetensors").word(0, 32) << 32n);
+  const length = new BinaryReader(prefix, true, "safetensors").word(0, 64);
   const brace = length === 0n ? undefined : (await reader.take(1))[0];
-  // Neither GGUF magic nor a safetensors JSON header: another format's bytes, not a damaged model.
-  if (brace !== 0x7b)
-    throw unrecognizedInput(
-      MODEL_FORMAT,
-      "File does not contain a GGUF or safetensors header",
-    );
-  reader.requireFileExtent(8, length);
+  if (brace !== 0x7b) throw notModelHeader();
+  reader.requireFileExtent(8, length, { offset: 0, field: "header" });
   const size = Number(length);
   reader.guarantee(size - 1);
-  // Native UTF-8 decode and the bounded JSON parser both retain header text.
   budget.charge(2 * size);
   let text: string;
   try {
@@ -290,14 +407,7 @@ export const readSafetensorsHeader = async (
       rejectModel("Safetensors header is not valid UTF-8");
     throw cause;
   }
-  const steps = new HeaderJson(text, budget).read();
-  let step = steps.next();
-  while (!step.done) {
-    await setImmediate();
-    assertArtifactReadActive(reader.signal);
-    step = steps.next();
-  }
-  const root = objectOf(step.value);
+  const root = await readHeaderObject(text, budget, reader);
   const source = { source_offset: 8, source_length: size };
   const metadata: ModelMetadata[] = [];
   if (Object.hasOwn(root, "__metadata__") && root.__metadata__ !== null) {
@@ -345,7 +455,10 @@ export const readSafetensorsHeader = async (
     const rawEnd = offsets[1] ?? 0n;
     if (rawStart < 0n || rawEnd < rawStart)
       rejectModel(`Safetensors tensor ${name} has an invalid data range`);
-    reader.requireFileExtent(tensor_data_offset, rawEnd);
+    reader.requireFileExtent(tensor_data_offset, rawEnd, {
+      offset: tensor_data_offset,
+      field: `tensors.${name}.data_offsets`,
+    });
     const start = exactOffset(rawStart);
     const end = exactOffset(rawEnd);
     let parameters = 1n;

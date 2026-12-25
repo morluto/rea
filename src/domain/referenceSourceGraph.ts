@@ -41,7 +41,6 @@ const entryBaseShape = {
   path: relativePathSchema,
   classifications: z.array(classificationSchema).min(1),
   limitations: z.array(nonEmptyTextSchema),
-  // Host presentation is retained evidence, separate from relocatable semantics.
   local_diagnostics: z.array(nonEmptyTextSchema).exactOptional(),
 };
 
@@ -197,12 +196,10 @@ const graphShape = {
   limitations: z.array(nonEmptyTextSchema),
 };
 
-/** A graph whose fields and invariants hold, before its commitment is checked. */
 export const historicalSourceGraphStructureSchema = z
   .strictObject(graphShape)
   .superRefine(checkGraphInvariants);
 
-/** Whether a structurally valid graph's root commitment matches its entries. */
 export const historicalSourceGraphCommitmentHolds = (
   graph: z.infer<typeof historicalSourceGraphStructureSchema>,
 ): boolean =>
@@ -242,7 +239,6 @@ export type HistoricalSourceManifest = z.infer<
   typeof historicalSourceManifestBaseSchema
 >;
 
-/** Whether source facts prevent an inventory from being claimed complete. */
 export const historicalSourceInventoryHasPartialFacts = (
   input: Pick<
     HistoricalSourceGraphInput,
@@ -271,12 +267,10 @@ export const historicalSourceInventoryHasPartialFacts = (
       resolution === "unknown",
   );
 
-/** Stable identity used to sort and deduplicate source parse failures. */
 export const historicalSourceParseFailureKey = (
   failure: HistoricalSourceGraphInput["parse_failures"][number],
 ): string => `${failure.path}\u0000${failure.parser}\u0000${failure.reason}`;
 
-/** Stable identity used to sort and deduplicate source relationships. */
 export const historicalSourceRelationshipKey = (
   relationship: HistoricalSourceGraphInput["relationships"][number],
 ): string =>
@@ -288,7 +282,6 @@ const checkSortedUnique = (
   context: z.RefinementCtx,
 ): void => addSortedUniqueIssue(values, [field], field, context);
 
-/** Derive the canonical language and manifest indexes from inventoried files. */
 export const historicalSourceIndexes = (
   entries: readonly z.infer<typeof sourceEntrySchema>[],
 ): Pick<HistoricalSourceGraphInput, "languages" | "manifests"> => {
@@ -361,8 +354,6 @@ const checkSymlinks = (
       posix.join(posix.dirname(entry.path), entry.target),
     );
     const escapesRoot = resolved.startsWith("../") || resolved === "..";
-    // The root is implicit; every other internal target needs an exact or
-    // uniquely Unicode-equivalent recorded inventory identity.
     const inventoried =
       resolved === "." || lookupPath.resolve(resolved) !== undefined;
     const exactExcluded = excludedPaths.resolve(resolved);
@@ -519,7 +510,6 @@ const computeRootSha256 = (
     "Reference source graph",
   );
 
-/** Build and internally commit a normalized historical source graph. */
 export const createHistoricalSourceGraph = (
   input: unknown,
 ): HistoricalSourceGraph => {
@@ -530,7 +520,6 @@ export const createHistoricalSourceGraph = (
   });
 };
 
-/** Commit semantic graph facts while retaining host-local diagnostic metadata separately. */
 const computeHistoricalSourceGraphSha256 = (
   graph: HistoricalSourceGraph,
 ): string =>
@@ -544,7 +533,6 @@ const computeHistoricalSourceGraphSha256 = (
     "Reference source graph",
   );
 
-/** Build a deterministic, relocation-independent manifest for a source graph. */
 export const createHistoricalSourceManifest = (
   input: unknown,
 ): HistoricalSourceManifest => {

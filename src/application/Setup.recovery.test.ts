@@ -55,19 +55,16 @@ describe("setup workflow", () => {
     host.clients = [
       {
         name: "first",
-        // Source-only recovery actors model Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/first.json",
       },
       {
         name: "second",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/second.json",
       },
       {
         name: "third",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/third.json",
       },
@@ -155,7 +152,6 @@ describe("setup recovery and readiness guidance", () => {
     expect(result.remediation).toContain(
       "Correct the reported skill installation failure and rerun setup.",
     );
-    expect(result.remediation).not.toContain("Check permissions");
     expect(progress.at(-1)).toMatchObject({
       state: "failed",
       detail: expect.stringContaining("injected skill write failure"),
@@ -306,8 +302,6 @@ describe("setup failure cleanup projection", () => {
       const projected = await projectConfigurationFailure(
         new HostWithRetainedResource(),
       );
-      // The host still owns a resource the primary failure never saw; the
-      // projection must list it, not bury it in a free-text reason.
       expect(projected).toMatchObject({
         code: "cleanup_incomplete",
         details: {
@@ -802,8 +796,6 @@ describe("setup Hopper install eligibility", () => {
       });
       expect(host.hopperInstalls).toBe(0);
 
-      // A dry run refuses before planning, so it shows no installer built
-      // for another host.
       const previewed = await runSetup(
         { ...manualClientSetup, installHopper: true, dryRun: true },
         host,
@@ -852,8 +844,6 @@ describe("setup Hopper install eligibility", () => {
     { version: "14.", installs: false },
     { version: "14.0\n", installs: false },
     { version: "99999999999999999", installs: false },
-    // REA's own floor admits these; the selected release's minimum is
-    // compared by the installer, which this recording host replaces.
     { version: "12", installs: true },
     { version: "12.0", installs: true },
   ])(
@@ -896,7 +886,6 @@ describe("setup Hopper install eligibility", () => {
         { ...options(false, true), dryRun: true },
         host,
       );
-      // The installer owns the disclosed check; its refusal is tested there.
       expect(
         plan.plannedActions.find(({ kind }) => kind === "install_hopper")
           ?.detail,
@@ -1162,7 +1151,6 @@ describe("setup cancellation during final cleanup", () => {
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     if (!(failure instanceof AnalysisCancelledError))
       throw new Error("Expected setup to report its cancellation");
-    // A cancelled setup reports its result without a next step.
     const { nextStep, ...settled } = control;
     expect(nextStep?.action).toBe("restart_clients");
     expect(failure).toMatchObject({

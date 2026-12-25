@@ -9,7 +9,6 @@ import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
 const OPERATION = "inspect_apk_signature";
 type Release = () => void;
 
-/** One whole-file scan at a time, shared by every provider in this process. */
 class ApkSignatureAdmission {
   #active = false;
   readonly #waiting: (() => boolean)[] = [];
@@ -36,7 +35,6 @@ class ApkSignatureAdmission {
     return new Promise((resolve, reject) => {
       const grant = () => {
         listener?.[Symbol.dispose]();
-        // A preceding abort listener may release the active scan synchronously.
         if (signal?.aborted) {
           reject(cancelledBy(OPERATION, signal));
           return false;

@@ -1,3 +1,5 @@
+import { artifactComparisonViewRequestSchema } from "./artifactComparisonView.js";
+import { bundleComparisonViewRequestSchema } from "./bundleComparisonView.js";
 import { webSourceLocationViewRequestSchema } from "./webSourceLocationView.js";
 import { nativeProcedureReferencesViewRequestSchema } from "./nativeProcedureReferencesView.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
@@ -53,6 +55,7 @@ import {
 } from "../evidenceReference.js";
 import { z } from "zod";
 import { browserScenarioViewRequestSchema } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioViewRequestSchema } from "./nativeUiScenarioView.js";
 import { nativeLoadImageViewRequestSchema } from "./nativeLoadImageView.js";
 import { desktopViewRequestSchema } from "./desktopApplicationView.js";
 import { javascriptModuleReferencesRequestSchema } from "./javascriptModuleReferences.js";
@@ -99,7 +102,6 @@ export const recordedArrayViewSchema = z.strictObject({
   limit: z.int().positive().default(64),
 });
 
-/** Caller-selected projection of already completed analysis Evidence. */
 export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   nativeInventoryAliasViewRequestSchema,
   nativeInstructionReferencesRequestSchema,
@@ -107,6 +109,8 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   nativeContextViewRequestSchema,
   recordedArrayViewSchema,
   evidenceJsonViewRequestSchema,
+  artifactComparisonViewRequestSchema,
+  bundleComparisonViewRequestSchema,
   byteEntropyViewRequestSchema,
   fileStringsViewRequestSchema,
   devicetreeViewRequestSchema,
@@ -168,6 +172,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   environmentCoverageViewRequestSchema,
   captureViewRequestSchema,
   browserScenarioViewRequestSchema,
+  nativeUiScenarioViewRequestSchema,
   protobufViewRequestSchema,
   qlogViewRequestSchema,
   pcapViewRequestSchema,
@@ -178,14 +183,10 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   gpuCodeObjectsViewRequestSchema,
 ]);
 
-// The application owns admission and authenticated Evidence parsing. SDK and
-// CLI envelope parsing must borrow this unknown value rather than clone it
-// before admission. Advertise the owning Evidence contract in both dialects.
 const inlineEvidenceInputSchema = z.unknown().nonoptional();
 inlineEvidenceInputSchema._zod.processJSONSchema =
   evidenceSchema._zod.processJSONSchema;
 
-/** Unauthenticated inline input, an exact same-session retained reference, or one local Evidence file. */
 export const analysisViewSourceSchema = declareEvidenceReferenceAlternative(
   z.discriminatedUnion("kind", [
     retainedEvidenceReferenceSchema,
@@ -197,7 +198,6 @@ export const analysisViewSourceSchema = declareEvidenceReferenceAlternative(
   ]),
 );
 
-/** Public inspect_analysis_view input. */
 export const inspectAnalysisViewInputSchema = z
   .strictObject({
     source: analysisViewSourceSchema,

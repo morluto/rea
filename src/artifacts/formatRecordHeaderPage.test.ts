@@ -89,7 +89,6 @@ it("stops a page cancelled after descriptor admission and releases its reader", 
   const { path, sha256 } = await journal();
   const controller = new AbortController();
   const read = ArtifactFileSource.prototype.read;
-  // Abort after opening the descriptor and before digest/decoder streaming.
   const spy = vi
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementation(async function (this: ArtifactFileSource, signal) {
@@ -110,7 +109,6 @@ it("stops a page cancelled after descriptor admission and releases its reader", 
         resources,
       }),
     ).rejects.toMatchObject({ reason: "cancelled" });
-    // The reader's cleanup completed, so nothing is retained for retry.
     expect(resources.hasPending).toBe(false);
   } finally {
     spy.mockRestore();
@@ -194,14 +192,12 @@ it("keeps a completed page when its reader fails to close", async () => {
     ).rejects.toMatchObject({
       cleanup: { reason: "descriptor close failed", resources: [path] },
     });
-    // The finished page reached the caller's observation before the failure.
     expect(observed).toEqual([
       [
         expect.objectContaining({ offset: HEADER_BYTES + 38 * 32 }),
         expect.objectContaining({ offset: HEADER_BYTES + 39 * 32 }),
       ],
     ]);
-    // The reader stays retained for a cleanup retry.
     expect(resources.hasPending).toBe(true);
   } finally {
     close.mockRestore();
@@ -228,7 +224,6 @@ it("retries a reader an earlier page failed to close before reading again", asyn
       cleanup: { resources: [path] },
     });
     expect(resources.hasPending).toBe(true);
-    // The next page first retries the retained reader through the scope.
     await expect(readFormatRecordHeaderPage(request)).resolves.toHaveLength(8);
     expect(resources.hasPending).toBe(false);
     expect(close).toHaveBeenCalledTimes(3);

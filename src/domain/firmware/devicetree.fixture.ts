@@ -1,10 +1,12 @@
-/** Small synthetic DTB writer shared by parser and public workflow tests. */
 export interface FixtureNode {
   name: string;
   properties?: Record<string, Buffer>;
-  /** Written after `properties`, in order, so a name may repeat. */
   repeatedProperties?: readonly (readonly [string, Buffer])[];
   children?: FixtureNode[];
+}
+export interface FixtureMemoryReservation {
+  address: bigint;
+  size: bigint;
 }
 export const cells = (...values: number[]): Buffer => {
   const b = Buffer.alloc(values.length * 4);
@@ -43,6 +45,9 @@ export const devicetreeFixture = (
   },
   version = 17,
   lastCompatibleVersion = 16,
+  memoryReservations: readonly FixtureMemoryReservation[] = [
+    { address: 0x8000_0000n, size: 0x1000n },
+  ],
 ): Buffer => {
   const names = new Map<string, number>(),
     strings: Buffer[] = [],
@@ -73,25 +78,28 @@ export const devicetreeFixture = (
   structure.push(cells(9));
   const body = Buffer.concat(structure),
     namesBlock = Buffer.concat(strings);
+  const headerSize = 40;
+  const reservations = Buffer.alloc((memoryReservations.length + 1) * 16);
+  memoryReservations.forEach(({ address, size }, index) => {
+    reservations.writeBigUInt64BE(address, index * 16);
+    reservations.writeBigUInt64BE(size, index * 16 + 8);
+  });
+  const structureStart = headerSize + reservations.length;
   const header = cells(
     0xd00dfeed,
-    72 + body.length + namesBlock.length,
-    72,
-    72 + body.length,
-    40,
+    structureStart + body.length + namesBlock.length,
+    structureStart,
+    structureStart + body.length,
+    headerSize,
     version,
     lastCompatibleVersion,
     0,
     namesBlock.length,
-    body.length,
+    version >= 17 ? body.length : 0,
   );
-  const reservations = Buffer.alloc(32);
-  reservations.writeBigUInt64BE(0x80000000n, 0);
-  reservations.writeBigUInt64BE(0x1000n, 8);
   return Buffer.concat([header, reservations, body, namesBlock]);
 };
 
-/** Minimal valid FDT whose empty strings range starts at the reservation map. */
 export const emptyStringsAtReservationBoundaryFixture = (
   version: 16 | 17,
 ): Buffer => {

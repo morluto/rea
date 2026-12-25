@@ -182,7 +182,6 @@ it("pages endpoints and concatenated pages match original records exactly, prese
   expect(concatenated).toEqual(
     original.map((row, source_index) => ({ source_index, ...row })),
   );
-  // Preserves duplicate "/api/users" at different locations
   expect(concatenated[0]!.value).toBe("/api/users");
   expect(concatenated[1]!.value).toBe("/api/users");
   const first = concatenated[0]!;
@@ -283,8 +282,6 @@ it("matches a merged endpoint by any retained script key", () => {
     { source_index: 1, value: "/api/orders" },
   ]);
 
-  // The merged row also matches its first script; the unmerged row matches
-  // by its location script key.
   const byFirstScript = query(parent, {
     kind: "web-bundle",
     collection: "endpoints",
@@ -339,7 +336,6 @@ it("preserves partial producer coverage even when view pagination is exhausted",
 
   if (page.kind !== "web-bundle") throw new Error("Expected web-bundle view");
   expect(page.coverage.exhausted).toBe(true);
-  // Must remain "partial" and never be upgraded to "complete"
   expect(page.completeness.status).toBe("partial");
   expect(page.completeness.parse_failures).toBe(1);
 });

@@ -43,7 +43,6 @@ const drainCooperativeSteps = async <T>(
   }
 };
 
-/** Disassemble ARM Thumb/A32 and Xtensa literal-pool loads over the whole file. */
 export const inspectLiteralPools = async (
   input: InspectFirmwareMmioInput & {
     readonly architecture: FirmwareLiteralPoolArchitecture;
@@ -57,7 +56,11 @@ export const inspectLiteralPools = async (
     input.svd_xml === undefined
       ? ok(EMPTY_SVD_PERIPHERAL_PROFILE)
       : await drainCooperativeSteps(
-          parseSvdPeripheralSpansSteps(input.svd_xml, input.max_svd_xml_nodes),
+          parseSvdPeripheralSpansSteps(
+            input.svd_xml,
+            input.max_svd_xml_nodes,
+            input.max_svd_expanded_chars,
+          ),
           options?.signal,
         );
   if (!svdResult.ok) {

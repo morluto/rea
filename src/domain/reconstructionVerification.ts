@@ -23,6 +23,7 @@ import {
 } from "./canonicalOrdering.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { isNormalizedViewDimension } from "./functionComparisonSchemas.js";
 import type { Evidence } from "./evidence.js";
 import { hasComparisonEvidenceIdentity } from "./comparisonEvidenceIdentity.js";
 import { readEvidenceBundle } from "./evidenceBundle.js";
@@ -103,7 +104,6 @@ type ArtifactReplay = Pick<
   "status" | "left_manifest_id" | "right_manifest_id"
 >;
 
-/** Verify only explicitly declared claims; no global equivalence is inferred. */
 export const verifyReconstruction = (
   specificationInput: unknown,
   bundleInput: unknown,
@@ -144,7 +144,6 @@ export const verifyReconstruction = (
       screenshots,
     );
     if (claim.kind === "visual") {
-      // An inferred capture pair can resolve to the same selector as an explicit pair.
       const selector = reconstructionClaimSelector(claim, [
         result.left_evidence_ids[0]!,
         result.right_evidence_ids[0]!,
@@ -207,7 +206,7 @@ const evaluateClaim = (
       ? assessScreenshotComparison(claim, comparison, screenshots)
       : {
           sides: comparisonSourceEvidenceSides(comparison),
-          observation: comparisonObservation(claim, comparison),
+          observation: comparisonObservation(claim, comparison, claimIndex),
           visualBlockers: [],
         };
   const allSourceIds = uniqueSorted([...sides.left, ...sides.right]);
@@ -414,8 +413,6 @@ const assessScreenshotComparison = (
         `Source ${evidenceId}: Screenshot coverage is incomplete (${uniqueSorted([status, ...conditions]).join(", ")}).`,
       );
   }
-  // The comparison fixes both artifact digests and the threshold. Coverage
-  // stays specific to the selected captures, while the pixel replay is reusable.
   let replayBlocker = replayBlockers.get(comparison.evidence_id);
   if (
     replayBlocker === undefined &&
@@ -481,7 +478,6 @@ const assessScreenshotComparison = (
           expectedImage !== undefined &&
           recordedImage.sha256 !== expectedImage.sha256
         ) {
-          // PNG encodings can differ across zlib versions; compare their pixels.
           const imageReplay = comparePngScreenshots({
             before: expectedImage,
             after: recordedImage,
@@ -705,6 +701,7 @@ interface ComparisonObservation {
 const comparisonObservation = (
   claim: Exclude<Claim, { kind: "visual" }>,
   evidence: Evidence,
+  claimIndex: number,
 ): ComparisonObservation => {
   if (claim.kind === "behavioral") {
     const parsed = readComparisonResult(evidence, "compare_process_captures");
@@ -739,9 +736,6 @@ const comparisonObservation = (
         limitations: result.dimensions.flatMap(
           ({ limitations }) => limitations,
         ),
-        // Historical overall changes can be caused only by incomplete call
-        // sets. Ignore that aggregate change when independently checking the
-        // source call-coverage limitations.
         hasIndependentFunctionChange:
           result.function_match.status === "mismatched" ||
           (result.function_match.status === "matched" &&
@@ -751,6 +745,17 @@ const comparisonObservation = (
                 dimension.status === "changed",
             )),
       };
+    if (isNormalizedViewDimension(claim.dimension)) {
+      const view = result.normalized_views?.views.find(
+        (item) => item.dimension === claim.dimension,
+      );
+      if (view === undefined)
+        throw claimDimensionInputError(
+          claimIndex,
+          "Function comparison normalized view was not requested; rerun compare_functions with include_normalized_views",
+        );
+      return { status: view.status, limitations: view.limitations };
+    }
     const dimension = result.dimensions.find(
       (item) => item.dimension === claim.dimension,
     );
@@ -770,6 +775,15 @@ const claimComparisonInputError = (claimIndex: number, message: string) =>
   new AnalysisInputError("verify_reconstruction", { userMessage: message }, [
     {
       path: ["claims", claimIndex, "comparison_evidence_id"],
+      reason: "invalid_value",
+      message,
+    },
+  ]);
+
+const claimDimensionInputError = (claimIndex: number, message: string) =>
+  new AnalysisInputError("verify_reconstruction", { userMessage: message }, [
+    {
+      path: ["claims", claimIndex, "dimension"],
       reason: "invalid_value",
       message,
     },
@@ -806,8 +820,6 @@ const authorityLimitations = (
     limitations.push(
       `Source Evidence lacks qualifying ${requiredAuthority} authority.`,
     );
-  // A function lives in one file's bytes; an artifact may also be a
-  // directory named by its complete tree digest.
   if (
     (claim.kind === "structural-function" &&
       sources.some((source) => evidenceFileTarget(source) === undefined)) ||

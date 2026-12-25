@@ -1,6 +1,9 @@
 import { processComparisonInputSchema } from "../../contracts/processComparisonContracts.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { validationIssueOptions } from "../../domain/evidenceValidation.js";
@@ -15,6 +18,7 @@ import {
 import { PROCESS_PROVIDER } from "../../domain/process/processEvidenceProvider.js";
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
   parseProcessCaptureEvidence,
   wrongWorkflowIssueFacts,
@@ -30,38 +34,41 @@ interface ProcessComparisonExecution extends EvidenceWorkflowExecution {
   readonly unknown: RecordUnknownInput | undefined;
 }
 
-/** Shared exact-source selection and process-capture interpretation for CLI/MCP. */
-export const compareProcessEvidence = (
+export const acquireProcessComparisonEvidence = async (
   input: unknown,
-  lookup?: EvidenceLookup,
-  options: {
-    readonly signal?: AbortSignal;
-  } = {},
-): Result<ProcessComparisonExecution, AnalysisError> => {
+  lookup: EvidenceLookup,
+  signal: AbortSignal,
+): Promise<
+  Result<() => Result<ProcessComparisonExecution, AnalysisError>, AnalysisError>
+> => {
+  const operation = "compare_process_captures";
   const selected = resolveEvidenceRequest(
-    "compare_process_captures",
+    operation,
     input,
     processComparisonInputSchema,
     lookup,
-    options,
+    { signal },
   );
   if (!selected.ok) return selected;
   const request = selected.value.input;
   const left = readProcessComparisonSource("left", request.left);
   if (!left.ok) return left;
+  await dispatchQueuedInterrupts();
+  if (signal.aborted) return err(cancelledBy(operation, signal));
   const right = readProcessComparisonSource("right", request.right);
   if (!right.ok) return right;
-  return compareParsedProcessEvidence(left.value, right.value, {
-    ...(request.max_capture_age_ms === undefined
-      ? {}
-      : { maxCaptureAgeMs: request.max_capture_age_ms }),
-    ...(request.trace_spec === undefined
-      ? {}
-      : { traceSpecification: request.trace_spec }),
-  });
+  return ok(() =>
+    compareParsedProcessEvidence(left.value, right.value, {
+      ...(request.max_capture_age_ms === undefined
+        ? {}
+        : { maxCaptureAgeMs: request.max_capture_age_ms }),
+      ...(request.trace_spec === undefined
+        ? {}
+        : { traceSpecification: request.trace_spec }),
+    }),
+  );
 };
 
-/** Compare authenticated facts without reinterpreting or copying source carriers. */
 export const compareParsedProcessEvidence = (
   left: ParsedProcessCaptureEvidence,
   right: ParsedProcessCaptureEvidence,
@@ -91,7 +98,6 @@ export const compareParsedProcessEvidence = (
   }
 };
 
-/** Authenticate each selected capture before a caller admits its next source. */
 export const readProcessComparisonSource = (
   side: "left" | "right",
   value: unknown,
@@ -145,7 +151,6 @@ export const readProcessComparisonSource = (
   }
 };
 
-/** Report the same provider admission failure at both public adapters. */
 export const unsupportedProcessCaptureProvider = (
   side: "left" | "right",
   failure: Extract<
@@ -176,8 +181,6 @@ const comparisonUnknownInput = (
   const contradictory =
     comparison.status === "changed" &&
     parsed.left_evidence_id !== parsed.right_evidence_id;
-  // Unknown identity uses the question, not its supporting records. Bind the
-  // question to this comparison so distinct capture pairs and policies coexist.
   return {
     question: `${contradictory ? "Process captures disagree" : `Process comparison is ${comparison.status}`} across: ${differingScopes} (comparison ${parsed.comparison_evidence_id})`,
     severity: "high",

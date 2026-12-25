@@ -24,15 +24,9 @@ import {
   keepIncompleteObservation,
 } from "./ProviderOperationExecution.js";
 
-/** Shared public workflows keep instrumentation and listener inspection independently selectable. */
 export class WebRuntimeService {
   constructor(readonly provider: WebRuntimePort) {}
 
-  /**
-   * Observe externally triggered execution; selection authorizes the
-   * declared instrumentation. Each adapter admits the input with the
-   * contract schema, which resolves the endpoint transport once.
-   */
   async observe(
     input: ObserveWebExecutionInput,
     options?: ExecutionOptions,
@@ -60,7 +54,6 @@ export class WebRuntimeService {
     return this.evidence(operation, input, verified.data, options);
   }
 
-  /** Inspect one selected node's listener declarations without dispatching an event. */
   async inspect(
     input: InspectWebEventListenersInput,
     options?: ExecutionOptions,
@@ -89,7 +82,6 @@ export class WebRuntimeService {
     return this.evidence(operation, input, verified.data, options);
   }
 
-  /** Promote a schema-valid partial, or keep a JSON snapshot of an incomplete one. */
   private retainRuntimePartial(
     error: AnalysisError,
     operation: string,
@@ -153,8 +145,6 @@ export class WebRuntimeService {
         {
           predicateType: `rea.${operation.replaceAll("_", "-")}`,
           operation,
-          // A browser socket's identifier gates access, so Evidence keeps
-          // the redacted endpoint.
           parameters: { ...input, cdp_endpoint: input.cdp_endpoint.recorded },
           result,
           confidence: "observed",

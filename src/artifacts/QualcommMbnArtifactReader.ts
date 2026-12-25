@@ -10,7 +10,7 @@ import {
   type QualcommMbnLegacyInspection,
   type QualcommMbnRanges,
 } from "../domain/qualcommMbnImage.js";
-import { malformedArtifact } from "../resources/index.js";
+import { malformedArtifact, truncatedArtifact } from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -20,11 +20,6 @@ import { readQualcommMbnInspection } from "./QualcommMbnLocation.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * Inventory a Qualcomm MBN image's header, code (or ELF hash table),
- * signature, certificate chain and metadata regions as stored byte ranges.
- * Signatures are located, never verified.
- */
 export class QualcommMbnArtifactReader extends PositionalArtifactReader<QualcommMbnMetadata> {
   override readonly format = "qualcomm-mbn" as const;
   protected override readonly malformedEntryLabel = "Qualcomm MBN region";
@@ -44,13 +39,23 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
         readFileHandleRange(handle, offset, length, assertActive),
       fileSize,
     );
+    if (inspection.kind === "truncated")
+      throw truncatedArtifact(
+        "qualcomm-mbn",
+        `Qualcomm MBN header needs ${String(inspection.requiredBytes)} bytes. The file holds ${String(inspection.availableBytes)}`,
+        {
+          offset: 0,
+          field: "header",
+          availableBytes: inspection.availableBytes,
+          requiredBytes: inspection.requiredBytes,
+        },
+      );
     if (inspection.kind === "unrecognized")
       throw malformedArtifact(
         "qualcomm-mbn",
         `Qualcomm MBN header: ${inspection.detail}`,
         { offset: 0, field: "header" },
       );
-    // Classification admits an ELF image only for its hash segment.
     if (inspection.kind === "elf" && inspection.hashSegment === null)
       throw malformedArtifact(
         "qualcomm-mbn",

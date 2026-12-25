@@ -6,7 +6,6 @@ export const u32 = (value: number, little: boolean): number[] => {
   return [...bytes];
 };
 
-/** Encode one ELF vendor subsection holding a single scoped attribute list. */
 export const vendorAttributeSection =
   (defaultVendor: string) =>
   (

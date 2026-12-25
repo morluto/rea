@@ -31,7 +31,6 @@ export const createSupportedUbuntu = () =>
     hopperSetupSupported: true,
   }) as const;
 
-/** Recording setup host for service-level planning and recovery tests. */
 export class FakeSetupHost implements SetupHost {
   readonly homeDirectory = "/fixture/home";
   skillDestinations(clientIds: readonly string[]) {
@@ -252,7 +251,6 @@ export class FakeSetupHost implements SetupHost {
   };
 }
 
-/** Build setup options for approved or planning-only service tests. */
 export const options = (
   approved: boolean,
   installHopper = false,

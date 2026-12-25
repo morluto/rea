@@ -27,7 +27,6 @@ export interface McubootImageFixture {
   readonly pad1?: number;
   readonly protectedTlvs?: readonly McubootTlvItem[];
   readonly unprotectedTlvs?: readonly McubootTlvItem[];
-  /** Include a valid or corrupted SHA-256 TLV (0x10) in unprotected TLVs by default. */
   readonly includeSha256?: boolean;
   readonly corruptSha256?: boolean;
   readonly omitUnprotectedTlv?: boolean;
@@ -51,7 +50,6 @@ const encodeTlvBlock = (
   return Buffer.concat([info, body]);
 };
 
-/** Build a synthetic MCUboot v1/v2 image matching `imgtool` binary layout. */
 export const buildMcubootImage = (
   fixture: McubootImageFixture = {},
 ): Buffer => {

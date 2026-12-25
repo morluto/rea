@@ -1,7 +1,6 @@
 import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
 import { err, ok, type Result } from "../result.js";
 
-/** Check the declared file size before creating a log scanner. */
 export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
   Number.isSafeInteger(size) && size >= 0 && size <= maxBytes
     ? undefined
@@ -11,11 +10,9 @@ export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
         boundary: "file-size",
       });
 
-/** Refuse a completed audit log with no records of its declared format. */
 export const malformedAuditLog = (message: string) =>
   err<RegionDecodeFailure>({ kind: "malformed", message });
 
-/** Frame LF-delimited records without decoding or retaining an oversized line. */
 export abstract class AuditLogLines {
   readonly #segments: Buffer[] = [];
   // not-an-allowance: the observed line length includes bytes discarded after overflow.
@@ -35,7 +32,6 @@ export abstract class AuditLogLines {
     return this.#trailingBytes;
   }
 
-  /** Consume the line synchronously; it can borrow bytes from the current chunk. */
   protected abstract acceptLine(line: Buffer, offset: number): void;
   protected abstract skipOversizedLine(length: number): void;
 
@@ -72,7 +68,6 @@ export abstract class AuditLogLines {
     const length = this.#pendingBytes + (lastSegment?.length ?? 0);
     this.#pendingBytes = 0;
     const offset = this.#nextLineOffset;
-    // Count even discarded bytes. Only the unterminated final line lacks an LF.
     this.#nextLineOffset += length + (lastSegment === undefined ? 0 : 1);
     if (length > this.maxLineBytes) {
       this.#segments.length = 0;

@@ -10,11 +10,7 @@ import {
   bindArtifactFileCleanup,
   writeTextFile,
 } from "../../resources/index.js";
-import { RegularFileCapacityError } from "../../filesystem/readStableFileBytes.js";
-import {
-  guestFileAnswerCeiling,
-  guestFileAnswerWorkingBytes,
-} from "../../desktop/AgentEnvComputer.js";
+import { bundleTaskReader } from "./DesktopBundleTaskReader.js";
 import { join, resolve } from "node:path";
 
 import { z } from "zod";
@@ -22,7 +18,6 @@ import { z } from "zod";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
-  AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
 } from "../../domain/analysisErrorCore.js";
@@ -60,13 +55,10 @@ import {
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 const MEASURE = "measure_build_task";
-/** The file at the bundle's root that records each measured task. */
 const DIFFICULTY_FILE = "difficulty.json";
 const README_FILE = "README.md";
-/** The most bytes REA reads of a task's steps, verifier, README or difficulty file. */
 const FILE_BYTES = 4 * 1024 * 1024;
 
-/** What the agent asks the measure for. */
 export interface MeasureRequest {
   readonly bundle: string;
   readonly task: string;
@@ -75,13 +67,11 @@ export interface MeasureRequest {
   readonly budget_usd: number;
 }
 
-/** One solve of the task in a fresh computer. */
 export type Solver = (
   request: Pick<MeasureRequest, "bundle" | "task" | "model" | "agent">,
   signal: AbortSignal,
 ) => Promise<SolveReport>;
 
-/** What the measure reports: the record it wrote and where. */
 export type MeasuredTask = Omit<DifficultyRecord, "solves" | "versions"> & {
   readonly bundle: string;
   readonly task: string;
@@ -96,7 +86,6 @@ const refused = (userMessage: string, remediationAction: string) =>
     conformsToInputContract: true,
   });
 
-/** Refuse malformed lookup identity before reading files or resolving a solver. */
 const admitTaskName = (name: string): Result<string, AnalysisError> => {
   const parsed = parsePortableBundleName(name);
   if (parsed.ok) return parsed;
@@ -114,7 +103,6 @@ const admitTaskName = (name: string): Result<string, AnalysisError> => {
   );
 };
 
-/** The records a difficulty file holds, each read only as far as the README names it. */
 const recordsSchema = z.looseObject({
   tasks: z.record(
     z.string(),
@@ -128,7 +116,6 @@ const recordsSchema = z.looseObject({
   ),
 });
 
-/** The task's steps and verifier as the export wrote them, digested, or why the bundle has none. */
 const taskDigest = async (
   bundle: string,
   task: string,
@@ -137,41 +124,21 @@ const taskDigest = async (
 ): Promise<Result<string, AnalysisError>> => {
   const paths = [`tasks/${task}.json`, `artifacts/${task}-check/verify.py`];
   const hash = createHash("sha256");
-  const maximum = guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
+  const read = bundleTaskReader(readHostFile, signal, MEASURE);
   for (const path of paths) {
-    try {
-      const file = await readHostFile(
-        join(bundle, path),
-        maximum,
-        signal,
-        true,
+    const file = await read(join(bundle, path));
+    if (!Buffer.isBuffer(file))
+      return err(
+        refused(
+          `The bundle at ${bundle} holds no readable ${path}.`,
+          "Name a task the bundle's export wrote, with its steps and verifier.",
+        ),
       );
-      if (!Buffer.isBuffer(file))
-        return err(
-          refused(
-            `The bundle at ${bundle} holds no readable ${path}.`,
-            "Name a task the bundle's export wrote, with its steps and verifier.",
-          ),
-        );
-      hash.update(file);
-    } catch (cause: unknown) {
-      if (cause instanceof RegularFileCapacityError)
-        return err(
-          new AnalysisResourceConstraintError(
-            MEASURE,
-            "capacity",
-            "Task file exceeds the host read budget",
-            { max_bytes: maximum, path: cause.path },
-            { cause },
-          ),
-        );
-      throw cause;
-    }
+    hash.update(file);
   }
   return ok(hash.digest("hex"));
 };
 
-/** One finished report as the record keeps it. */
 const solveRecord = (
   report: Extract<SolveReport, { outcome: string }>,
 ): SolveRecord => ({
@@ -187,7 +154,6 @@ const solveRecord = (
   error: report.error,
 });
 
-/** The bundle's difficulty records and README as they stand. */
 interface BundleRecords {
   readonly tasks: Readonly<
     Record<string, z.infer<typeof recordsSchema>["tasks"][string]>
@@ -195,7 +161,6 @@ interface BundleRecords {
   readonly readme: string;
 }
 
-/** The bundle's records, a missing file read as none; a file REA cannot read or parse is refused, so it is never replaced. */
 const readRecords = async (
   bundle: string,
   readHostFile: HostFileReader,
@@ -235,10 +200,8 @@ const readRecords = async (
   });
 };
 
-/** The record writes under way, by bundle, so a measure merges with the one before it rather than racing it. */
 const recording = new Map<string, Promise<unknown>>();
 
-/** Run `write` after every earlier write to the same bundle by this REA. */
 const afterEarlierWrites = async <Value>(
   bundle: string,
   write: () => Promise<Value>,
@@ -255,7 +218,6 @@ const afterEarlierWrites = async <Value>(
   }
 };
 
-/** Record the task's measure in the bundle's difficulty file, beside other tasks', and in its README. */
 const recordMeasure = (
   bundle: string,
   task: string,
@@ -286,12 +248,6 @@ const recordMeasure = (
     return ok(path);
   });
 
-/**
- * Measure a bundle's task: solve it in fresh computers, 3 times, then 2 more
- * unless they passed none or all, stopping before a solve the budget cannot
- * cover, and record the band, cost, turns and failures per check in the
- * bundle's difficulty file and README.
- */
 export const measureBuildTask = async (
   request: MeasureRequest,
   solver: Solver,
@@ -319,7 +275,6 @@ export const measureBuildTask = async (
   try {
     const digest = await taskDigest(request.bundle, task, readHostFile, signal);
     if (!digest.ok) return digest;
-    // Refuse records REA could not keep before any solve is paid for.
     const records = await readRecords(request.bundle, readHostFile, signal);
     if (!records.ok) return records;
     for (;;) {
@@ -431,7 +386,6 @@ export const measureBuildTask = async (
   }
 };
 
-/** Measure a task with each solve run by REA's helper in the build host's agentenv, with the build settings' defaults. */
 export const measureInFreshComputers = async (
   request: MeasureRequest,
   host: {

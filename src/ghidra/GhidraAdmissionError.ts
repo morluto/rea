@@ -13,6 +13,7 @@ const GHIDRA_ADMISSION_CODES = [
   "existing_project_xtensa_call0",
   "existing_project_elf_image_base",
   "existing_project_analysis",
+  "existing_project_debug_companion",
   "gamecube_dol_combined",
   "psp_combined",
   "psp_raw_binary",
@@ -65,7 +66,6 @@ const GHIDRA_ADMISSION_CODES = [
 
 export type GhidraAdmissionCode = (typeof GHIDRA_ADMISSION_CODES)[number];
 
-/** Ghidra launch, extension, or profile admission failure. `code` is the stable identity. */
 export class GhidraAdmissionError extends AdmissionError<GhidraAdmissionCode> {
   readonly _tag = "GhidraAdmissionError";
   override name = this._tag;

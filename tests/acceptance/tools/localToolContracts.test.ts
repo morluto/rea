@@ -231,6 +231,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
     { capture_path: nul, output_directory: "/tmp/exported-scripts" },
   ],
   ["inspect_pe_resources", { path: nul }],
+  ["inspect_windows_minidump", { path: nul }],
   ["inspect_pe_certificates", { path: nul }],
   ["inspect_pe_imports", { path: nul }],
   ["inspect_windows_shortcut", { path: nul }],
@@ -255,6 +256,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_python_pyc", { path: nul }],
   ["inspect_deb_package", { path: nul }],
   ["inspect_nuget_nupkg", { path: nul }],
+  ["inspect_python_wheel", { path: nul }],
   ["inspect_vsix_package", { path: nul }],
   ["inspect_baml", { path: nul }],
   ["inspect_uniffi_library", { path: nul }],
@@ -401,8 +403,6 @@ it("rejects OS-invalid local inputs through the real advertised MCP contracts", 
   );
 });
 
-// The MCP server's working directory is not the caller's, so a relative local
-// path would resolve against the wrong directory.
 it.each([
   [
     "extract_firmware",

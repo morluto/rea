@@ -48,7 +48,6 @@ it.skipIf(process.platform === "win32")(
       GHIDRA_INSTALL_DIR: undefined,
       REA_PATH_TEST_MARKER: marker,
     };
-    // A real exec search establishes what the empty components select.
     for (const path of paths.slice(0, 4))
       await execute("ghidra", [], {
         cwd: root,

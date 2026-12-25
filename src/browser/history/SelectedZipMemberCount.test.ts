@@ -12,8 +12,6 @@ import {
 import { decodeHarCapture } from "./HarCapture.js";
 import { HistoricalCaptureDecoder } from "./HistoricalCaptureDecoder.js";
 
-// The decoder's owned launcher needs the Windows job-object addon. This
-// fixture runs the same reply command and leaves admission in the decoder.
 vi.mock("../../process/ProviderProcess.js", async (original) => {
   const { spawn } = await import("node:child_process");
   const actual =

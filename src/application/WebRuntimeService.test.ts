@@ -23,7 +23,6 @@ import { parseEvidence } from "../domain/evidence.js";
 import { observeWebExecutionInputSchema } from "../domain/webExecution.js";
 import { inspectWebEventListenersInputSchema } from "../domain/webEventListeners.js";
 
-// Each adapter admits input through the contract schema before the service.
 const observeInput = (input: unknown) =>
   observeWebExecutionInputSchema.parse(input);
 const inspectInput = (input: unknown) =>

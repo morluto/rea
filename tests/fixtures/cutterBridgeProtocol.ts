@@ -24,7 +24,6 @@ export const windowsDescriptorReaderFixture = () => ({
   },
 });
 
-/** Authenticate real v2 frames before dispatching controlled bridge replies. */
 export const authenticatedServer = (
   token: string,
   sessionId: string,

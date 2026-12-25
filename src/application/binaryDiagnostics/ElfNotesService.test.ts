@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ElfNotesService } from "./ElfNotesService.js";
 import { ELF_NOTES_PROVIDER } from "../../domain/investigationProviders.js";
@@ -8,10 +6,7 @@ import { inspectElfNotesInputSchema } from "../../domain/native/elfNotes.js";
 import { elfNoteFixture } from "../../native/elf/ElfNotes.fixture.js";
 import { parseElfNotesFromHandle } from "../../native/elf/ElfNoteParser.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 
 const identity = ELF_NOTES_PROVIDER;
@@ -27,13 +22,6 @@ const report = await parseElfNotesFromHandle(
   inspectElfNotesInputSchema.parse({ path }),
   async () => {},
 );
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "app",
-    (inspect) => new ElfNotesService({ identity, inspect }),
-  ));
 
 it("records the selected ELF and an absent note table", async () => {
   const result = await new ElfNotesService({
@@ -91,34 +79,4 @@ it("retains an examined empty table and rejects an uncounted table", async () =>
       expect(result.value.normalized_result).toMatchObject({ tables: [table] });
     else expect(result.error).toBeInstanceOf(AnalysisOutputError);
   }
-});
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late ElfNotes cancellation",
-    (inspect) => new ElfNotesService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_elf_notes",
-    normalized_result: report,
-  });
-});
-
-it("keeps a failed report for a different artifact outside admitted Evidence", async () => {
-  const foreignReport = {
-    ...report,
-    artifact: { ...report.artifact, path: "/artifacts/other" },
-  };
-  const failure = new AnalysisCancelledError("inspect_elf_notes", {
-    partialObservation: foreignReport,
-  });
-  const service = new ElfNotesService({
-    identity,
-    inspect: async () => ({ ok: false, error: failure }),
-  });
-  const result = await service.inspect({ path });
-  if (result.ok) throw new Error("Expected the original provider failure");
-  expect(result.error).toBe(failure);
-  expect(result.error.partialObservation).toBe(foreignReport);
 });

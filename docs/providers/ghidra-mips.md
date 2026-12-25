@@ -29,23 +29,28 @@ endian-matched 32-bit language and requires complete inspection of ABI declarati
 This lane requires an inspected absence of the ABI flags record. The
 profile still identifies o32 as declared, but Evidence does not attest to
 floating-point argument or return storage. This does not admit declared-o32 MIPS-I.
+Release 1 relocatable objects have the separate GNU soft-float admission
+described below.
 
 A second admission covers recordless legacy firmware images
 ([#1620](https://github.com/morluto/rea/issues/1620)): ELF32 `ET_EXEC` headers
 declaring `EF_MIPS_ARCH_1` (MIPS-I, a zero ISA field), `EF_MIPS_ARCH_32` or
 `EF_MIPS_ARCH_32R2` with an unspecified ABI
 field, `EF_MIPS_ABI2` clear, and an _inspected_ absence of any ABI flags
-record (a target whose record was merely not observed stays refused). For
-these images o32 is an analysis assumption derived from the ELF32/ET_EXEC
+record (a target whose record was merely not observed stays refused).
+This lane refuses undefined ELF header `e_flags` bits and accepts the defined
+`NOREORDER`, `PIC`, `CPIC`, `XGOT`, `UCODE`, and `OPTIONS_FIRST` bits.
+For these images o32 is an analysis assumption derived from the ELF32/ET_EXEC
 structure, recorded as `mips_abi_basis` in the profile and stated as a
 limitation in Evidence, never a declared fact; floating-point ABI semantics
 stay unverified. Ghidra's own header auto-selection picks a 64-bit language
 for exactly these files, so the lane pins `-processor MIPS:<LE|BE>:32:default`
 through a `provider-pinned` profile selection and checks the
-bridge-reported `language_id` after import. A caller-selected
-`REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the
-pin; combining the pinned profile with an environment override is a typed
-refusal. An inspection that could not examine
+bridge-reported `language_id` after import. On a fresh open, an explicit
+`REA_GHIDRA_LANGUAGE_ID` selects a configured profile, with
+`REA_GHIDRA_COMPILER_SPEC_ID` when supplied. If the target already has a pinned
+profile, reopen it to resolve a new profile after changing the environment
+override. An inspection that could not examine
 every ABI declaration source does not establish the recordless admission
 (target opening refuses a carved ELF whose section table extends past the
 captured bytes, except for the recordless legacy `ET_EXEC` carve described
@@ -121,8 +126,18 @@ executables, shared libraries and relocatable objects with the
 soft-float (3), or FPXX (5) declaration.
 [GNU binutils also uses this encoding for Releases 3 and 5](https://sourceware.org/legacy-ml/binutils/2014-05/msg00199.html).
 Without the ABI flags record, the exact ISA revision remains unverified. The
-real Ghidra fixtures cover Release 2. Only `NOREORDER`, `PIC` and `CPIC` may
-accompany the ISA and ABI fields.
+real Ghidra fixtures for this encoding cover Release 2.
+
+ELF32 relocatables (`ET_REL`) with explicit o32 and the
+`EF_MIPS_ARCH_32` encoding for MIPS32 Release 1 also qualify when complete
+inspection establishes that the ABI flags record is absent and the GNU
+[FP ABI attribute declares soft-float](https://sourceware.org/binutils/docs/as/MIPS-FP-ABI-Variants.html)
+(value 3). The ELF header supplies the ISA encoding, and the attribute supplies
+the calling convention. This Release 1 admission covers soft-float relocatables
+in either byte order, with the usual [relocation and address limits](#relocatable-objects).
+
+For both encodings, only `NOREORDER`, `PIC` and `CPIC` may accompany the ISA
+and ABI fields.
 REA verifies the byte-order-matched MIPS32 language and the `default` compiler
 specification at import. A matching `REA_GHIDRA_LANGUAGE_ID` setting with no
 compiler override uses the same verified compiler. The existing o32 soft-float
@@ -280,10 +295,10 @@ the object's REL relocations there. Undefined symbols are placed in Ghidra's
 analysis coordinates, not the addresses a kernel or linker would choose, and
 session Evidence says so. `inspect_native_load_image` reports each relocation
 with Ghidra's status; HI16 entries report `PARTIAL` because Ghidra applies them
-together with their paired LO16. Relocatable targets commit
-`mips_support_lane: elf32-rel-o32-arch32r2-standard`, separate from the
-executable lane, whose identity executable targets keep. Kernel modules are
-usually soft-float and therefore also use the soft-float storage policy.
+together with their paired LO16. The profile commits the relocatable lane in
+`mips_support_lane`: `elf32-rel-o32-arch32r2-standard` for the Release 2
+encoding and `elf32-rel-o32-arch32-standard` for the Release 1 encoding.
+An explicit soft-float declaration selects the soft-float storage policy.
 
 ## Use
 
@@ -299,6 +314,28 @@ MCP uses the existing tools, including `open_binary` with an absolute path and
 Inspect instructions, caller relationships and data alongside pseudocode. In
 particular, delay-slot semantics are supplied by Ghidra, not reconstructed by
 REA's ELF parser.
+
+### Repeatable results
+
+By default Ghidra analyzes on several threads. For MIPS programs the functions
+and references it finds then depend on which thread finishes first, so the same
+file can list different functions each time it is opened. REA therefore runs
+Ghidra's analysis of a newly imported MIPS program on one thread, with Ghidra's
+`cpu.core.override` property. This replaces a value set in Ghidra's
+`support/launch.properties` for that import. The profile records
+`analysis_threads: 1`, and the session fails to open if Ghidra reports another
+count. PSP programs get the same limit.
+
+To turn this limit off, ask for more than one thread and restart the server.
+Ghidra then uses its own thread count, including any `cpu.core.override` or
+`cpu.core.limit` in `launch.properties`:
+
+```bash
+export REA_GHIDRA_ANALYZER_OPTIONS='{"MIPS Constant Reference Analyzer":{"Max Threads":2}}'
+```
+
+An existing Ghidra project and a restored checkpoint keep the analysis they
+already hold.
 
 ## Verification
 

@@ -11,18 +11,12 @@ import {
   u32,
 } from "./espImageStructures.js";
 
-/** Bytes that recognition needs at a candidate bootloader offset. */
 export const ESP_BOOTLOADER_PROBE_BYTES = 32;
 
-/** Where the dump holds bytes for each ROM bootloader offset. */
 export interface EspBootloaderProbe {
-  /** Flash address the ROM loads from. */
   readonly flashAddress: number;
-  /** The same address in the file, given the dump's flash offset. */
   readonly fileOffset: number;
-  /** Up to `ESP_BOOTLOADER_PROBE_BYTES` from that file offset. */
   readonly prefix: Uint8Array;
-  /** Bytes from that file offset to the end of the file. */
   readonly available: number;
 }
 
@@ -35,24 +29,12 @@ export interface EspBootloaderLocation {
 export interface EspBootloaderSearch {
   readonly location: EspBootloaderLocation | undefined;
   readonly limitations: readonly string[];
-  /**
-   * The first image of a known chip at another chip's ROM offset, which says
-   * the dump does not start where its origin says and may be the bootloader
-   * of a later origin.
-   */
   readonly misplacedImage:
     | { readonly chip: EspChip; readonly fileOffset: number }
     | undefined;
-  /** An ESP8266 image sits at a ROM offset. */
   readonly esp8266: boolean;
 }
 
-/**
- * The bootloader is the ESP image at the flash address its chip's ROM loads
- * from (`ESP_ROM_BOOTLOADER_OFFSET_FLASH`). Without one, an image of a known
- * chip at another chip's ROM offset says the dump may not start where its
- * flash offset says, and an ESP8266 image says it is an ESP8266 dump.
- */
 export const locateEspBootloader = (
   probes: readonly EspBootloaderProbe[],
 ): EspBootloaderSearch => {
@@ -92,11 +74,6 @@ export const locateEspBootloader = (
   };
 };
 
-/**
- * The file offset just past the last segment of the image at `fileOffset`,
- * found by following its segment headers, or the file size when they run
- * past the end. No partition table lies before it.
- */
 export const espImageSegmentsEnd = async (
   read: (position: number, length: number) => Promise<Uint8Array>,
   fileOffset: number,
@@ -114,7 +91,6 @@ export const espImageSegmentsEnd = async (
   return cursor;
 };
 
-/** The file offsets that hold each ROM bootloader offset, given the dump's origin. */
 export const espBootloaderProbeOffsets = (
   flashOffset: number,
   fileSize: number,

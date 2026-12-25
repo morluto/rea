@@ -77,7 +77,6 @@ cliTest(
         arguments: arguments_,
         environment: { REA_LOG_LEVEL: "loud" },
       };
-      // Compare the launcher itself with the file's shared process.
       const fresh = await cli.run({ ...invocation, freshProcess: true });
       const shared = await cli.run(invocation);
       for (const result of [fresh, shared]) {

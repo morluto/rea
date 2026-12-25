@@ -39,11 +39,6 @@ import {
 
 type Inventory = ReturnType<typeof readManagedMetadataInventory>;
 
-/**
- * Report a PE whose CLI metadata is absent or cannot be admitted. `cli`
- * holds the CLI header when the header itself was admitted; otherwise
- * the header is absent (`not-managed`) or unreadable (`malformed`).
- */
 const emptyInspection = (
   target: BinaryTarget,
   bytes: Buffer,
@@ -127,13 +122,11 @@ const readBoundaryInventory = (
   return { layout, inventory };
 };
 
-/** Inspect managed/native boundary declarations from PE metadata without execution. */
 export const inspectManagedNativeBoundariesBytes = (
   bytes: Buffer,
   target: BinaryTarget,
   maxRepresentationBytes?: number,
 ): ManagedNativeBoundaryInspection => {
-  // An unmappable PE layout is invalid input for every managed operation.
   const pe = readManagedPeLayout(bytes);
   if (pe.cli === null)
     return emptyInspection(

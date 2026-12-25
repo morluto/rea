@@ -31,11 +31,6 @@ type IndexedOperatorLiteral = {
   readonly order: number;
 };
 
-/**
- * Literals are remembered by their own source range and value.
- * An initializer that merely contains another occurrence, including a
- * nested function body, does not reuse the declaration's literal.
- */
 const operatorLiteralIndex = (
   context: SemanticFlowProjectionContext,
 ): {
@@ -118,7 +113,6 @@ const operatorLiteralIndex = (
   };
 };
 
-/** Project immediate operator dependencies without treating them as aliases. */
 export function* projectSemanticExpressionInfluence(
   context: SemanticFlowProjectionContext & {
     readonly argumentNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
@@ -288,9 +282,6 @@ export function* projectSemanticExpressionInfluence(
       });
     }
   }
-  // Some operands are calls, members or other constructs whose value owner is
-  // not yet modeled here. Do not claim complete influence for any query that
-  // may cross one of these unmodeled operator inputs.
   if (unsupportedOverflow)
     addSemanticGraphUnknown(context.state, {
       node_id: null,

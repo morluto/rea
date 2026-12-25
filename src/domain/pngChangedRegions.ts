@@ -1,24 +1,12 @@
-import { crc32, deflateSync } from "node:zlib";
+import { encodePng } from "./pngEncoder.js";
 
 import type { WebScreenshotChangedRegions } from "./webScreenshot.js";
 
-/**
- * Bytes per grid cell: changed-pixel count and four bounds, 32 bits each,
- * plus the one-byte visited mark and four-byte stack slot of the region walk.
- */
 export const CHANGED_REGION_CELL_BYTES = 25;
 
-/** Bytes of raw RGB scanlines for a diff image, before compression. */
 export const diffImageRawBytes = (width: number, height: number): number =>
   height * (1 + width * 3);
 
-/**
- * Groups changed pixels into regions. The image is split into square cells;
- * cells that hold a changed pixel and touch, including diagonally, form one
- * region. Each region's box is the exact bounds of its changed pixels, so
- * nearby glyphs of one changed line of text become one box while separate
- * page elements stay apart.
- */
 export class ChangedRegionGrid {
   private readonly columns: number;
   private readonly rows: number;
@@ -43,7 +31,6 @@ export class ChangedRegionGrid {
     this.bottom = new Uint32Array(cells);
   }
 
-  /** Byte size of the grid for an image, for working-memory admission. */
   static bytesFor(width: number, height: number, cellPixels: number): bigint {
     return (
       BigInt(Math.ceil(width / cellPixels)) *
@@ -62,7 +49,6 @@ export class ChangedRegionGrid {
       this.top[cell] = y;
       this.bottom[cell] = y;
     } else {
-      // Pixels arrive in row-major order, so top never decreases.
       if (x < this.left[cell]!) this.left[cell] = x;
       if (x > this.right[cell]!) this.right[cell] = x;
       this.bottom[cell] = y;
@@ -70,10 +56,6 @@ export class ChangedRegionGrid {
     this.counts[cell]! += 1;
   }
 
-  /**
-   * Regions sorted by box area, largest first, keeping at most `limit`. Only
-   * the kept regions are stored; the rest are counted.
-   */
   regions(limit: number): WebScreenshotChangedRegions {
     const { columns, rows, counts } = this;
     const seen = new Uint8Array(counts.length);
@@ -133,11 +115,9 @@ export class ChangedRegionGrid {
 
 type Region = WebScreenshotChangedRegions["items"][number];
 
-/** Negative when `a` ranks before `b`: larger box, then higher, then further left. */
 const regionOrder = (a: Region, b: Region): number =>
   b.width * b.height - a.width * a.height || a.y - b.y || a.x - b.x;
 
-/** The best `limit` regions seen, with the worst kept one at the root. */
 class RegionHeap {
   private readonly items: Region[] = [];
 
@@ -178,10 +158,6 @@ class RegionHeap {
   }
 }
 
-/**
- * Writes a diff image: changed pixels in opaque red, unchanged pixels as a
- * light grey copy of the later frame's luminance.
- */
 export class DiffImageWriter {
   private readonly raw: Buffer;
 
@@ -189,7 +165,6 @@ export class DiffImageWriter {
     private readonly width: number,
     private readonly height: number,
   ) {
-    // Filter type 0 (None) leads every scanline and stays zero.
     this.raw = Buffer.alloc(diffImageRawBytes(width, height));
   }
 
@@ -211,25 +186,6 @@ export class DiffImageWriter {
   }
 
   encode(): Buffer {
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(this.width, 0);
-    header.writeUInt32BE(this.height, 4);
-    header[8] = 8;
-    header[9] = 2;
-    return Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      chunk("IHDR", header),
-      chunk("IDAT", deflateSync(this.raw)),
-      chunk("IEND", Buffer.alloc(0)),
-    ]);
+    return encodePng(this.width, this.height, 2, this.raw);
   }
 }
-
-const chunk = (type: string, data: Buffer): Buffer => {
-  const head = Buffer.alloc(8);
-  head.writeUInt32BE(data.byteLength, 0);
-  head.write(type, 4, "latin1");
-  const tail = Buffer.alloc(4);
-  tail.writeUInt32BE(crc32(data, crc32(head.subarray(4))), 0);
-  return Buffer.concat([head, data, tail]);
-};

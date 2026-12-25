@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 
 import {
   createUf2Decoder,
+  UF2_MEMBERSHIP_WARNING,
+  uf2SequenceWarning,
   hasUf2Block,
   UF2_MAX_FILE_BYTES,
   type Uf2Image,
@@ -194,7 +196,6 @@ it("counts identical rewrites and refuses a conflicting rewrite of one address",
 });
 
 it("keeps families apart even when they target the same addresses", () => {
-  // A Pico SDK universal image: an RP2350 absolute block, then RP2040 and RP2350 images.
   const absolute = rp2350WorkaroundBlock(false);
   const decoded = image(
     uf2File([
@@ -305,6 +306,18 @@ it.each([false, true])(
     const missing = image(ordered([marker, ordinary(0)]));
     expect(missing.metadata.missing_block_count).toBe(1);
     expect(missing.complete).toBe(false);
+    expect(missing.limitations).not.toContain(UF2_MEMBERSHIP_WARNING);
+
+    const differentCount = image(
+      ordered([
+        marker,
+        ...uf2Image(RP2XXX_ABSOLUTE_FAMILY, 0x1000_0000, patternBytes(768)),
+      ]),
+    );
+    expect(differentCount.complete).toBe(true);
+    expect(differentCount.limitations).toEqual([
+      expect.stringContaining("RP2350-E10"),
+    ]);
   },
 );
 
@@ -323,7 +336,6 @@ it("still reports a missing firmware block after an RP2350-E10 prefix", () => {
 });
 
 it("names the LibreTiny families that the cited registry lists", () => {
-  // LibreTiny also builds LN882H (0xa38090a8), which that registry omits.
   const families = new Map<number, string | null>([
     [0x9fff_d543, "RTL8710A"],
     [0x22e0_d6fc, "RTL8710B"],
@@ -365,7 +377,6 @@ it("reports numbered blocks that are absent and leaves coverage unknown", () => 
 });
 
 it("keeps equal-sized esptool copies complete and an identical resend complete", () => {
-  // esptool numbers each merged file from 0, so equal-sized files reuse numbers.
   const decoded = image(
     uf2File([
       ...uf2Image(0xc47e_5767, 0x0, patternBytes(512, 3)),
@@ -383,15 +394,94 @@ it("keeps equal-sized esptool copies complete and an identical resend complete",
   });
   expect(decoded.complete).toBe(true);
   expect(decoded.regions[1]?.familyName).toBe("ESP32S3");
-  // A block sent twice to its own address is one block, not a second copy.
+  expect(decoded.limitations).toEqual([UF2_MEMBERSHIP_WARNING]);
   const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, patternBytes(512));
   const resent = image(uf2File([blocks[0]!, blocks[1]!, blocks[1]!]));
   expect(resent.complete).toBe(true);
+  expect(resent.limitations).toEqual([]);
   expect(resent.metadata).toMatchObject({
     repeated_block_count: 1,
     duplicate_bytes: 256,
     ambiguous_numbering_group_count: 0,
   });
+});
+
+it("distinguishes separate one-block sequences from resends and excluded blocks", () => {
+  const one = standaloneBlock(0x1000, [1]);
+  const next = standaloneBlock(0x1001, [2]);
+  const combined = image(uf2File([next, one]));
+  expect(combined.metadata).toMatchObject({
+    region_count: 1,
+    family_count: 0,
+    missing_block_count: 0,
+    ambiguous_numbering_group_count: 0,
+  });
+  expect(combined.complete).toBe(true);
+  expect([...combined.regions[0]!.bytes]).toEqual([1, 2]);
+  const warning = uf2SequenceWarning(
+    null,
+    { declared: 1, address: 0x1001 },
+    1,
+    0x1000,
+  );
+  expect(combined.limitations).toEqual([warning]);
+  expect(warning).toContain("0x00001001");
+  expect(warning).toContain("0x00001000");
+
+  const other = { address: 0x1001, payload: [2], blockNo: 0, numBlocks: 1 };
+  for (const control of [
+    one,
+    uf2Block({ ...other, familyId: 0 }),
+    uf2Block({ ...other, payload: [] }),
+    uf2Block({ ...other, flags: UF2_FLAGS.notMainFlash }),
+    uf2Block({ ...other, flags: UF2_FLAGS.fileContainer }),
+    uf2Block({ ...other, blockNo: 2, numBlocks: 2 }),
+  ]) {
+    for (const pair of [
+      [one, control],
+      [control, one],
+    ]) {
+      expect(image(uf2File(pair)).limitations).not.toContainEqual(
+        expect.stringContaining("0x00001001"),
+      );
+    }
+  }
+});
+
+it("counts only nonempty flash payloads when inferring reuse of a block number", () => {
+  const base = { blockNo: 0, numBlocks: 2, address: 0x1000, payload: [1] };
+  const first = uf2Block(base);
+  const second = uf2Block({
+    ...base,
+    blockNo: 1,
+    address: 0x1001,
+    payload: [2],
+  });
+  const repeat = uf2Block({ ...base, address: 0x1002, payload: [3] });
+  for (const excluded of [
+    uf2Block({ ...base, address: 0x1002, payload: [] }),
+    uf2Block({ ...base, address: 0x1002, flags: UF2_FLAGS.fileContainer }),
+  ]) {
+    for (const blocks of [
+      [excluded, first, second],
+      [first, second, excluded],
+    ]) {
+      const captured = image(uf2File(blocks));
+      expect(captured.metadata).toMatchObject({
+        repeated_block_count: 1,
+        ambiguous_numbering_group_count: 1,
+        data_bytes: 2,
+      });
+      expect([...captured.regions[0]!.bytes]).toEqual([1, 2]);
+      expect(captured.limitations).not.toContain(UF2_MEMBERSHIP_WARNING);
+      expect(image(uf2File([...blocks, repeat])).limitations).toContain(
+        UF2_MEMBERSHIP_WARNING,
+      );
+    }
+  }
+  const partial = image(uf2File([first, repeat]));
+  expect(partial.metadata.missing_block_count).toBe(1);
+  expect(partial.limitations).toContain(UF2_MEMBERSHIP_WARNING);
 });
 
 it("leaves coverage unknown when one copy of reused numbering lost a block", () => {
@@ -410,6 +500,7 @@ it("leaves coverage unknown when one copy of reused numbering lost a block", () 
       expect.stringMatching(
         /numbering.*complete.*0xc47e5767.*ESP32S3.*3.*1 address.*2/iu,
       ),
+      UF2_MEMBERSHIP_WARNING,
     ]);
   }
 });
@@ -613,7 +704,6 @@ it("counts MD5 and extension-tag flags as declared, unverified facts", () => {
 it("accepts boundary blocks beside the invalid ones", () => {
   const decoded = image(
     uf2File([
-      // A full 476-byte payload ends exactly at the top of the address space.
       uf2Block({
         address: 0xffff_ffff - 475,
         payload: patternBytes(476),
@@ -621,7 +711,6 @@ it("accepts boundary blocks beside the invalid ones", () => {
         numBlocks: 3,
         familyId: RP2040_FAMILY,
       }),
-      // A main-flash block may carry no payload.
       uf2Block({
         address: 0x1000_0000,
         payload: [],
@@ -629,7 +718,6 @@ it("accepts boundary blocks beside the invalid ones", () => {
         numBlocks: 3,
         familyId: RP2040_FAMILY,
       }),
-      // Blocks without a familyID form their own address space.
       standaloneBlock(0xffff_ffff - 475, patternBytes(476, 1)),
       uf2Block({
         address: 0x1000_0000,
@@ -682,7 +770,6 @@ it("refuses files above the fixed ceiling and more regions than retained", () =>
     ok: false,
     error: { kind: "limit", boundary: "capacity" },
   });
-  // Runs are not capped: blocks in reverse order still merge into one region.
   const reversed = Array.from({ length: 70_000 }, (_, index) =>
     standaloneBlock((69_999 - index) * 4, [1, 2, 3, 4]),
   );
@@ -744,6 +831,7 @@ it("bounds numbering descriptions while retaining every group and payload", () =
       "family 0x00001008 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; " +
       "family 0x00001007 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; " +
       "family 0x00001006 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; and 5 more.",
+    UF2_MEMBERSHIP_WARNING,
   ]);
   expect(regionFacts(decoded)).toEqual([
     ...families.toReversed().map((familyId) => {

@@ -108,7 +108,6 @@ class DockerTimeoutTest(unittest.TestCase):
                 self.assertLess(time.monotonic() - started, 10)
 
     def test_default_bound_leaves_reas_cleanup_deadline_for_the_report(self):
-        # SolveSandboxRoot stops the helper after 120 seconds; one stuck check must fail first.
         self.assertLess(solve_cleanup.DOCKER_TIMEOUT_S, 120)
 
 

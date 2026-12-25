@@ -70,13 +70,11 @@ function entryLogicalPath(index: number): string {
   return `dtbo-${index}.dtbo`;
 }
 
-/** Read an Android DTBO partition table image without unpacking or overlaying it. */
 export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidDtboMetadata> {
   override readonly format = ANDROID_DTBO_FORMAT;
   readonly #limits: AndroidDtboReaderLimits;
   readonly #expandedBytes: number | undefined;
 
-  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -123,11 +121,9 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     if (!entriesResult.ok) throw parseFailure(entriesResult.error);
     const parsedTable = entriesResult.value;
 
-    // Shared payloads are valid, but every row is hashed and can be copied
-    // separately, so admit the whole table's declared bytes before reading
-    // any payload: 4096 rows naming one large payload multiply the work.
     admitRepeatedStoredRanges(
-      parsedTable.entries.map((row) => row.dtSize),
+      parsedTable.entries,
+      (row) => row.dtSize,
       header.totalSize,
       this.#expandedBytes,
     );
@@ -142,7 +138,6 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
 
       const isCompressed =
         row.compression !== null && row.compression !== "none";
-      // A compressed payload's inner magic is unknown, not absent.
       const hasFdtMagic = isCompressed ? null : hasDevicetreeMagic(magicBytes);
       const entryLimitations: string[] = [];
 
@@ -214,7 +209,7 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
       formatMetadata: rootMetadata,
       coverage: {
         status:
-          gaps.length === 0 && initial.size === header.totalSize
+          gaps.length === 0 && !header.hasUndecodedBytes
             ? "complete"
             : "unknown",
         limitations: [

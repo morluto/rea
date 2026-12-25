@@ -1,3 +1,4 @@
+import { appendAll } from "../appendAll.js";
 import {
   semanticCapturedSelectionsAfterPropertyRead,
   semanticProjectedSourceFactsAtRead,
@@ -23,7 +24,11 @@ import {
 } from "./javascriptSemanticModuleSourceCache.js";
 
 import { BUILTIN_RESOURCE_METHODS } from "./javascriptBuiltinResourceMethods.js";
-import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
+import {
+  COMMONJS_WRAPPER_PARAMETERS,
+  javaScriptRuntimeContext,
+  javaScriptStrictnessAt,
+} from "./javascriptSourceParser.js";
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
   resolveSemanticBindingState,
@@ -52,6 +57,7 @@ import {
 import { semanticPropertyPathKeyMatches } from "./javascriptSemanticPropertyPaths.js";
 import { staticSourceRelativeUrlPath } from "./javascriptStaticAnalysisHelpers.js";
 import {
+  clearSemanticModuleConversions,
   createSemanticModuleInterop,
   semanticModuleInteropWithAmbientWrites,
 } from "./javascriptModuleInterop.js";
@@ -61,6 +67,7 @@ import {
   ambientMemberReadMayChangeAt,
   ambientPathOrMemberMayHaveChanged,
   bindingHasUnmodeledMemberValues,
+  evalCallMayPrecede,
   opaqueCodeMayRebindBinding,
   semanticEffectMayPrecede,
   semanticMemberWriteSources,
@@ -92,12 +99,12 @@ import {
   isUnmodifiedImportMetaUrl,
 } from "./javascriptSemanticGlobalReference.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
+import { receiverMayBeHostModule } from "./javascriptCommonJsHostModule.js";
 import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 
 const possibleCommonJsDelegateWriteStates =
   new WeakSet<JavaScriptSemanticAnalysisState>();
 
-/** Admission and indexing share the same direct, projected and iteration leaves. */
 function* commonJsDelegateWriteTargets(
   node: t.Node,
 ): Generator<t.MemberExpression | t.OptionalMemberExpression> {
@@ -111,7 +118,6 @@ function* commonJsDelegateWriteTargets(
   }
 }
 
-/** Source eligibility only; the shared write owner still proves receiver identity. */
 export const observePossibleCommonJsDelegateWrite = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -133,12 +139,12 @@ export const hasPossibleCommonJsDelegateWrite = (
   state: JavaScriptSemanticAnalysisState,
 ): boolean => possibleCommonJsDelegateWriteStates.has(state);
 
-/** Member effects settle at the shared indexing boundary, invalidating derived delegates. */
 export const invalidateSemanticRequireDelegateWrites = (
   state: JavaScriptSemanticAnalysisState,
 ): void => {
   moduleRequireWrites.delete(state);
   moduleReturnedReferences.delete(state);
+  clearSemanticModuleConversions(state);
   clearSemanticModuleSourceQueries(state);
 };
 
@@ -162,7 +168,6 @@ const commonJsLoaderAt = (
 ): JavaScriptRequireLoaderFact =>
   commonJsDelegateChangedAt(node, state) ? "unknown" : "commonjs-loader";
 
-/** Associate wrapper lookups with their loader; this does not claim execution. */
 export const semanticRequireLoaderAt = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -187,7 +192,6 @@ export const semanticRequireLoaderAt = (
     : requireLoaderValueAt(loader, node, state, factoryBindingIds);
 };
 
-/** Classify Node's wrapper and exact factory bindings by their lexical owner. */
 const requireLoaderValueAt = (
   value: t.Node,
   node: t.Node,
@@ -195,8 +199,6 @@ const requireLoaderValueAt = (
   factoryBindingIds: ReadonlySet<string>,
 ): JavaScriptRequireLoaderFact => {
   const callee = unwrapJavaScriptExpression(value).node;
-  // Only the selected require function is callable as the host loader.
-  // Its resolve/main members remain association facts in the wrapper above.
   if (!t.isIdentifier(callee)) return "local";
   const loader = callee;
   const binding = resolveSemanticBindingState(state, loader, loader.name);
@@ -263,7 +265,6 @@ const requireLoaderValueAt = (
   return "unknown";
 };
 
-/** Classify a call through an exact recovered factory-loader binding. */
 export const semanticFactoryRequireLoaderAt = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -280,7 +281,6 @@ export const semanticFactoryRequireLoaderAt = (
   return undefined;
 };
 
-/** Classify an exact loader call by binding identity and expected member. */
 export const semanticFactoryLoaderMemberAt = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -318,7 +318,6 @@ const isSemanticCreateRequireBinding = (
   );
 };
 
-/** Retain the factory's actual certainty for both proof and eligibility consumers. */
 const createRequireFactoryCallAt = (
   initializer: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -343,12 +342,40 @@ type SourceRelativeCreateRequireBase =
   | { readonly kind: "source-file" }
   | { readonly kind: "source-relative-file"; readonly path: string };
 
+const FILENAME_ARGUMENT_PATH = [
+  "global",
+  "arguments",
+  String(COMMONJS_WRAPPER_PARAMETERS.indexOf("__filename")),
+];
+
+const commonJsFilenameMayHaveChangedAt = (
+  read: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  ambientBindingMayObserveWriteAt(state, read, "__filename") ||
+  evalCallMayPrecede(state, read) ||
+  (javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
+    (ambientPathMayObserveAt(state, read, FILENAME_ARGUMENT_PATH, "contents") ||
+      resolveSemanticBindingState(
+        state,
+        state.program,
+        "arguments",
+      )?.declarationKinds.has("var") === true));
+
 const sourceRelativeCreateRequireBaseAt = (
   value: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
 ): SourceRelativeCreateRequireBase | undefined => {
   if (value === undefined) return undefined;
-  if (isUnmodifiedImportMetaUrl(value, state)) return { kind: "source-file" };
+  const base = unwrapJavaScriptExpression(value).node;
+  if (
+    isUnmodifiedImportMetaUrl(base, state) ||
+    (t.isIdentifier(base, { name: "__filename" }) &&
+      javaScriptRuntimeContext(state.program) === "commonjs" &&
+      isUnmodifiedGlobalReference(base, state, "__filename") &&
+      !commonJsFilenameMayHaveChangedAt(base, state))
+  )
+    return { kind: "source-file" };
   if (!t.isNewExpression(value) || value.arguments.length !== 2)
     return undefined;
   const callee = unwrapJavaScriptExpression(value.callee).node;
@@ -369,7 +396,6 @@ const sourceRelativeCreateRequireBaseAt = (
     : { kind: "source-relative-file", path: urlPath.path };
 };
 
-/** Eligibility for observable loader slots; an unknown factory is not invocation proof. */
 export const hasSemanticCreateRequireFactoryOrigin = (
   initializer: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -393,7 +419,6 @@ const isCreateRequireOrigin = (
   );
 };
 
-/** Assignment expressions expose their RHS; short-circuit stores may keep the old value. */
 export const assignmentValueSources = (
   node: t.AssignmentExpression,
 ): readonly t.Node[] =>
@@ -403,7 +428,6 @@ export const assignmentValueSources = (
       ? [node.left, node.right]
       : [];
 
-/** Follow selected values to Node's captured loader or its creating factory. */
 const selectedRequireSourcesAt = (
   root: t.Node,
   site: t.Node,
@@ -416,10 +440,6 @@ const selectedRequireSourcesAt = (
       "loader" | "sourceRelative" | "sourceRelativePath" | "loaderAuthority"
     >
   | undefined => {
-  // A selected loader is a bundler factory binding or comes from a loader
-  // this program names. Without either, no value can select one, and a walk
-  // that exhausted its budget would report an unknown loader that cannot
-  // exist.
   if (
     factoryBindingIds.size === 0 &&
     !programMayNameCommonJsLoader(state.program)
@@ -495,9 +515,6 @@ const selectedRequireSourcesAt = (
         unknown = true;
         continue;
       }
-      // Eligibility is separate from the selected value: replacing a known
-      // loader with an opaque value keeps a gap, while a proven local function
-      // no longer claims the previous factory's base or identity.
       loaderBinding ||=
         target === "loader" &&
         binding.initializers.some(
@@ -545,8 +562,9 @@ const selectedRequireSourcesAt = (
       if (facts === undefined) {
         unknown = true;
         const retained = semanticBindingAtRead(binding, node, state).binding;
-        pending.push(
-          ...inheritLoaderSourceContext(
+        appendAll(
+          pending,
+          inheritLoaderSourceContext(
             current,
             projectedLoaderSources(
               current,
@@ -569,8 +587,9 @@ const selectedRequireSourcesAt = (
             facts.retainsOrigin &&
             binding.directOrigins.length > 0
           );
-        pending.push(
-          ...inheritLoaderSourceContext(
+        appendAll(
+          pending,
+          inheritLoaderSourceContext(
             current,
             projectedLoaderSources(current, facts.sources),
           ),
@@ -583,7 +602,7 @@ const selectedRequireSourcesAt = (
       }
       const sources = loaderObjectPropertySources(current, node, state);
       unknown ||= sources.length === 0;
-      pending.push(...inheritLoaderSourceContext(current, sources));
+      appendAll(pending, inheritLoaderSourceContext(current, sources));
     } else if (t.isSequenceExpression(node)) {
       const last = node.expressions.at(-1);
       if (last !== undefined) pending.push({ ...current, node: last });
@@ -609,7 +628,6 @@ const selectedRequireSourcesAt = (
         t.isFunction(callee)
       ) {
         if (callee.async || callee.generator) {
-          // A direct async/generator invocation returns a wrapper, not its contents.
           local = true;
           continue;
         }
@@ -623,14 +641,13 @@ const selectedRequireSourcesAt = (
           returned.unresolvedInvocation === true ||
           !t.isArrowFunctionExpression(callee) ||
           t.isBlockStatement(callee.body);
-        pending.push(
-          ...inheritLoaderSourceContext(
+        appendAll(
+          pending,
+          inheritLoaderSourceContext(
             current,
             returned.references.map((reference) => ({
               node: reference.node,
               path: reference.projection,
-              // The immediate invocation produces this value before the
-              // receiving call can apply opaque effects to it.
               readAt: node,
             })),
           ),
@@ -654,8 +671,6 @@ const selectedRequireSourcesAt = (
         );
         if (factory !== undefined && factory.loader !== "local") {
           if (genericMember) {
-            // A conditional own write retains this inherited native method.
-            // Alone it still belongs to the invocation owner's fallback.
             nativeMemberAlternative = true;
             if (factory.loader === "unknown") {
               loaderBinding = true;
@@ -694,8 +709,6 @@ const selectedRequireSourcesAt = (
     ) {
       local = true;
     } else {
-      // Every selected expression contributes a possible value. An opaque
-      // alternative cannot leave another factory as the sole proven origin.
       unknown = true;
     }
   }
@@ -729,11 +742,9 @@ export interface JavaScriptRequireCallFact {
   readonly sourceRelative: boolean;
   readonly loaderAuthority?: "candidate";
   readonly memberUnproven?: true;
-  /** A createRequire filename relative to the current source directory, when proven. */
   readonly sourceRelativePath?: string;
 }
 
-/** A child-property write does not replace the selected callable itself. */
 export const semanticSelectedMemberMayHaveChanged = (
   index: JavaScriptBindingIndex,
   site: t.Node,
@@ -755,7 +766,6 @@ export const semanticSelectedMemberMayHaveChanged = (
   );
 };
 
-/** Classify the selected loader and normalize invocation arguments once. */
 export const semanticRequireCallAt = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -811,7 +821,6 @@ export const semanticRequireCallAt = (
           return {
             operation: "load",
             loader: "unknown",
-            // A changed call/apply member has no trustworthy argument mapping.
             arguments:
               member === callee && key === "resolve"
                 ? node.arguments
@@ -853,8 +862,6 @@ export const semanticRequireCallAt = (
         ...(candidate ? { loaderAuthority: "candidate" as const } : {}),
       };
     }
-    // Bundler factory loaders can share the `require` shape, but their
-    // `.resolve` member is not Node's module resolver.
     if (loader === "commonjs-loader" || loader === "create-require") {
       const selected = selectedRequireSourcesAt(
         callee.object,
@@ -903,8 +910,6 @@ export const semanticRequireCallAt = (
   }
   const interop = semanticModuleInteropWithAmbientWrites(state);
   if (!t.isNewExpression(node)) {
-    // Invocation normalization retains the selected path identity. Keep its
-    // filename alongside that path rather than selecting the outer call again.
     const sourceRelativePaths = new Map<readonly string[], string>();
     const invocation = interop.intrinsicInvocation(node, (callee) => {
       const loader = requireLoaderValueAt(
@@ -982,7 +987,6 @@ export const semanticRequireCallAt = (
       };
 };
 
-/** The RHS call runs before its assignment replaces Node's wrapper loader. */
 const isWrapperRequireInitializerCall = (
   binding: NonNullable<ReturnType<typeof resolveSemanticBindingState>>,
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
@@ -1025,7 +1029,6 @@ const moduleReturnedReferences =
     >
   >();
 
-/** Reuse one result-reference owner for loader values and module receivers. */
 const returnedLoaderReferences = (
   state: JavaScriptSemanticAnalysisState,
   mode: "direct-call" | "awaited-call",
@@ -1053,15 +1056,9 @@ type ModuleObjectSource = {
     | undefined;
 };
 
-/** A source position, with null and absent positions sharing one key. */
 const positionKey = (position: number | null | undefined): string =>
   position === null || position === undefined ? "-" : String(position);
 
-/**
- * Both loader queries retain the same read and shallow-copy selection owner.
- * Absent captures differ from an empty capture list. This hot key is built
- * without JSON serialization.
- */
 const loaderSourceContextKey = (source: ModuleObjectSource): string => {
   let key = `${source.eligibility === true ? "e" : "-"}|${positionKey(source.readAt?.start)}|${positionKey(source.readAt?.end)}|`;
   const captures = source.capturedSelections;
@@ -1086,8 +1083,6 @@ const inheritLoaderSourceContext = (
     ),
   }));
 
-// A later read site selects only the remaining path. This member selects its
-// own key when it is evaluated, so `o.k = o.k || d` reads o.k before the write.
 const loaderMemberSource = (
   current: ModuleObjectSource,
   member: t.MemberExpression | t.OptionalMemberExpression,
@@ -1119,7 +1114,6 @@ const loaderMemberSource = (
   ],
 });
 
-/** True when this member is an input of an assignment that already ran. */
 const memberFeedsEarlierAssignment = (
   member: t.Node,
   readAt: t.Node,
@@ -1136,7 +1130,6 @@ const memberFeedsEarlierAssignment = (
         cursor = next;
       }
     }
-    // An assignment inside a function runs with that function, not before it.
     if (t.isFunction(parent)) return false;
     parent = parents.get(parent);
   }
@@ -1199,7 +1192,6 @@ const isCommonJsModuleObject = (
   return result === "possible" || (includeUnknown && result === "incomplete");
 };
 
-/** A captured delegate uses the same receiver and assignment ownership facts. */
 export const isCommonJsRequireDelegate = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -1209,19 +1201,16 @@ export const isCommonJsRequireDelegate = (
   hasCommonJsModuleSource(node, state, includeUnknown, "delegate", readAt) ===
   "possible";
 
-/** Names whose presence anywhere can denote or select a CommonJS loader. */
 const COMMONJS_LOADER_NAMES: ReadonlySet<string> = new Set([
   "require",
   "module",
   "mainModule",
   "createRequire",
   "getBuiltinModule",
-  // Global code can name a loader this program's syntax does not.
   "eval",
   "Function",
 ]);
 
-/** String keys that select a loader; `"module"` is also an ordinary value. */
 const COMMONJS_LOADER_KEYS: ReadonlySet<string> = new Set([
   "require",
   "mainModule",
@@ -1236,18 +1225,6 @@ const COMMONJS_LOADER_MODULES: ReadonlySet<string> = new Set([
 
 const programLoaderCapability = new WeakMap<t.Program, boolean>();
 
-/**
- * Whether this program names anything a CommonJS module object or loader
- * delegate can come from: `require`, `module`, a `mainModule` member, the
- * `module` builtin, `process` used as a value, or global code. Every
- * identity the loader walk recognizes is rooted in one of these, so a
- * program with none cannot contain one, and a walk that only exhausted its
- * budget there would report a loader that cannot exist. The answer depends
- * on syntax alone and is computed once per program.
- *
- * `typeof process` and a static member of `process` do not make it a value
- * that can be aliased or indexed dynamically; a `mainModule` member is named.
- */
 const programMayNameCommonJsLoader = (program: t.Program): boolean => {
   const known = programLoaderCapability.get(program);
   if (known !== undefined) return known;
@@ -1285,10 +1262,6 @@ const nodeMayNameCommonJsLoader = (
   );
 };
 
-/**
- * `typeof process`, a static member of `process`, or `process` as a property
- * name: none lets the process object be aliased or indexed dynamically.
- */
 const isInertProcessMention = (
   node: t.Identifier,
   parent: t.Node | null,
@@ -1304,7 +1277,6 @@ const isInertProcessMention = (
     parent.key === node &&
     !parent.computed);
 
-/** A string that names the module an import, re-export or `import()` loads. */
 const isModuleSpecifierPosition = (
   node: t.StringLiteral,
   parent: t.Node | null,
@@ -1318,11 +1290,6 @@ const isModuleSpecifierPosition = (
     t.isImport(parent.callee) &&
     parent.arguments[0] === node);
 
-/**
- * Complete member-mutation facts fix every input of this query until the next
- * value-cache or require-delegate invalidation, so an identical query reuses
- * its answer and re-records the resource limits the first walk reached.
- */
 const hasCommonJsModuleSource = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -1348,8 +1315,6 @@ const hasCommonJsModuleSource = (
   }
   const before = new Set(state.observations.valueResourceLimits);
   const match = walkModuleSources(node, state, includeUnknown, target, readAt);
-  // The walk can clear this state's queries; retain the answer only if the
-  // same generation still owns them.
   if (semanticModuleSourceQueries<ModuleSourceMatch>(state, node) === queries)
     byOptions.set(key, {
       match,
@@ -1368,11 +1333,9 @@ const walkModuleSources = (
   readAt?: t.Node,
 ): ModuleSourceMatch => {
   type Work = ModuleObjectSource & {
-    /** Await occurs after this many requested outer property selections. */
     readonly awaitDepths: readonly number[];
   };
   const pending: Work[] = [{ node, path: [], readAt, awaitDepths: [] }];
-  // Keep depths separate and join finite key alternatives at each source read.
   const selections = new SemanticAliasSelections(() => {
     state.observations.valueResourceLimits.add("alias-selections");
   }, state.precision.alias_selections);
@@ -1387,11 +1350,6 @@ const walkModuleSources = (
   >();
   const examined = new WeakSet<object>();
   let additionalStates = 0;
-  // A strict check that exhausts the budget examines the queued sources by
-  // their own selected keys, breadth first, so a growing alias cannot starve a
-  // sibling. One may still be a retained module identity, possibly behind a
-  // binding, call, container or getter, so a second budget bounds every state
-  // created after exhaustion. Unnormalized paths can grow without a binding.
   let exhausted = false;
   let drained = 0;
   let pendingHead = 0;
@@ -1422,7 +1380,6 @@ const walkModuleSources = (
     if (selections.limited && !exhausted) {
       if (includeUnknown) return "possible";
       exhausted = true;
-      // The limiter widens every key after exhaustion. Keep the selected keys.
       path = next.path;
     }
     const pathKey = JSON.stringify(path);
@@ -1443,8 +1400,6 @@ const walkModuleSources = (
       identity = {};
       context.identities.set(pathKey, identity);
     }
-    // A revisited state adds no source. A cycle's other entries are expanded
-    // once each, so a cycle is not an unknown loader.
     if (examined.has(identity)) continue;
     examined.add(identity);
     const enqueueAt = (
@@ -1452,7 +1407,6 @@ const walkModuleSources = (
       ...sources: ModuleObjectSource[]
     ) => {
       for (const source of inheritLoaderSourceContext(next, sources)) {
-        // These leaves cannot contribute a module source.
         const value = unwrapJavaScriptExpression(source.node).node;
         if (
           t.isNumericLiteral(value) ||
@@ -1486,7 +1440,6 @@ const walkModuleSources = (
       (t.isObjectExpression(value) || t.isArrayExpression(value))
     ) {
       enqueueAt(
-        // Awaiting a fresh container does not await one of its children.
         awaitDepths.filter((depth) => depth !== path.length),
         ...loaderObjectPropertySources({ ...next, path }, value, state),
       );
@@ -1570,8 +1523,6 @@ const walkModuleSources = (
           (key) =>
             key === null || semanticPropertyPathKeyMatches(key, "require"),
         ));
-    // Native wrapper require.main is a Module, with a process-relative loader.
-    // Its selected binding writes below can replace that source with local data.
     if (
       mainModulePath &&
       binding === undefined &&
@@ -1610,8 +1561,6 @@ const walkModuleSources = (
       commonJsWrapperBindingDeclaration(value, "require", state) !==
         undefined &&
       !read.hasDefiniteInitializer;
-    // A top-level `var require` may refer to a host wrapper on an unknown
-    // runtime. Preserve a possible member-loader call without resolving it.
     if (
       includeUnknown &&
       mainModulePath &&
@@ -1662,9 +1611,6 @@ const walkModuleSources = (
       : facts?.sources;
     if (sources === undefined) {
       if (target !== "delegate") return "possible";
-      // An opaque member effect can obscure a selected native delegate, but
-      // cannot make every escaped callable a possible Node loader. Keep its
-      // receiver's retained sources as the eligibility boundary for that gap.
       sources = semanticProjectedSourceEligibilityAtRead(
         binding,
         value,
@@ -1685,29 +1631,42 @@ const walkModuleSources = (
   return "no-match";
 };
 
-const moduleAcquisitionSyntax = new WeakMap<t.Program, boolean>();
+interface ModuleAcquisitionSyntax {
+  readonly dynamicImport: boolean;
+  readonly builtinGetter: boolean;
+}
 
-/** Skip additional acquisition edges in programs that cannot contain them. */
-export const hasModuleAcquisitionSyntax = (
+const moduleAcquisitionSyntax = new WeakMap<
+  t.Program,
+  ModuleAcquisitionSyntax
+>();
+
+const moduleAcquisitionSyntaxOf = (
   state: JavaScriptSemanticAnalysisState,
-): boolean => {
+): ModuleAcquisitionSyntax => {
   const cached = moduleAcquisitionSyntax.get(state.program);
   if (cached !== undefined) return cached;
-  let found = false;
+  let dynamicImport = false;
+  let builtinGetter = false;
   traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
     enter: (node) => {
-      if (
-        t.isImportExpression(node) ||
-        semanticStaticPropertyKey(node, false) === "getBuiltinModule"
-      )
-        found = true;
+      if (t.isImportExpression(node)) dynamicImport = true;
+      else if (semanticStaticPropertyKey(node, false) === "getBuiltinModule")
+        builtinGetter = true;
     },
   });
+  const found = { dynamicImport, builtinGetter };
   moduleAcquisitionSyntax.set(state.program, found);
   return found;
 };
 
-/** Recognize one already-reached module acquisition without walking aliases. */
+export const hasModuleAcquisitionSyntax = (
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const { dynamicImport, builtinGetter } = moduleAcquisitionSyntaxOf(state);
+  return dynamicImport || builtinGetter;
+};
+
 export const semanticAcquiredModuleOrigin = (
   value: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -1719,7 +1678,10 @@ export const semanticAcquiredModuleOrigin = (
     if (!awaited) return undefined;
     specifier = stringValue(value.source);
     resolutionMode = "import";
-  } else if (t.isCallExpression(value) || t.isOptionalCallExpression(value)) {
+  } else if (
+    (t.isCallExpression(value) || t.isOptionalCallExpression(value)) &&
+    moduleAcquisitionSyntaxOf(state).builtinGetter
+  ) {
     const ambient = createAmbientPathResolver(state, true);
     const interop = semanticModuleInteropWithAmbientWrites(state);
     const invocation = interop.intrinsicInvocation(value, (callee) => {
@@ -1751,7 +1713,6 @@ export const semanticAcquiredModuleOrigin = (
     : { specifier, resolutionMode, importedPath: [] };
 };
 
-/** Select an unchecked member-loader receiver before its identity is examined. */
 export const semanticModuleRequireReceiver = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
 ): t.Node | undefined => {
@@ -1762,8 +1723,6 @@ export const semanticModuleRequireReceiver = (
       semanticStaticPropertyKey(callee.property, callee.computed) ?? "",
     )
   )
-    // Capturing a bound delegate can load outside the visible module graph.
-    // Keep that possibility without asserting bind/call/apply is unmodified.
     callee = unwrapJavaScriptExpression(callee.object).node;
   return (t.isMemberExpression(callee) ||
     t.isOptionalMemberExpression(callee)) &&
@@ -1772,7 +1731,6 @@ export const semanticModuleRequireReceiver = (
     : undefined;
 };
 
-/** Recognize an unchecked module loader without asserting its current delegate. */
 export const semanticModuleRequireCallAt = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -1792,8 +1750,6 @@ export const semanticModuleRequireCallAt = (
     )
   )
     target = unwrapJavaScriptExpression(target.object).node;
-  // The callee is selected before the current invocation can escape or mutate
-  // its receiver. Earlier captured member reads retain their own source site.
   if (isCommonJsRequireDelegate(target, state, includeUnknown, node))
     return true;
   if (t.isNewExpression(node)) return false;
@@ -1807,11 +1763,6 @@ export const semanticModuleRequireCallAt = (
   );
 };
 
-/**
- * An exhausted selector walk can still exclude the host on a closed graph of
- * local values. Follow every retained source and member-write RHS without
- * expanding selector paths. Opaque inputs and an unfinished graph stay unknown.
- */
 const hasClosedLocalReceiverSources = (
   root: t.Node,
   write: t.Node,
@@ -1819,7 +1770,6 @@ const hasClosedLocalReceiverSources = (
 ): boolean => {
   if (
     !state.memberMutationFactsComplete ||
-    // The closure follows inherited members without selecting a read time.
     semanticGlobalCodeSites(state).length > 0 ||
     semanticPrototypeOwners.some((owner) =>
       ambientPathOrMemberMayHaveChanged(state, ["global", owner]),
@@ -1908,8 +1858,6 @@ const writesModuleRequire = (
 ): readonly t.Node[] => {
   const cached = moduleRequireWrites.get(state);
   if (cached !== undefined) return cached;
-  // Interop invocation resolution may ask for require provenance while this
-  // index is being built. Publish a temporary empty result to break that cycle.
   moduleRequireWrites.set(state, []);
   const writes: t.Node[] = [];
   const interop = createSemanticModuleInterop(state);
@@ -1923,7 +1871,8 @@ const writesModuleRequire = (
     if (
       resolution === "possible" ||
       (resolution === "incomplete" &&
-        !hasClosedLocalReceiverSources(receiver, node, state))
+        !hasClosedLocalReceiverSources(receiver, node, state) &&
+        receiverMayBeHostModule(receiver, state))
     )
       writes.push(node);
   };
@@ -1967,7 +1916,6 @@ const writesModuleRequire = (
   return writes;
 };
 
-/** Methods, spreads and unknown computed keys can all supply an own delegate. */
 const objectMayProvideRequire = (node: t.Node | undefined): boolean =>
   !t.isObjectExpression(node) ||
   node.properties.some((property) => {
@@ -1976,7 +1924,6 @@ const objectMayProvideRequire = (node: t.Node | undefined): boolean =>
     return key === "require" || key === null;
   });
 
-/** Whether the original global process object can still own effects at this source site. */
 export const semanticOriginalGlobalProcessAt = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -1984,23 +1931,31 @@ export const semanticOriginalGlobalProcessAt = (
   !ambientPathMayObserveAt(state, node, ["global", "process"]) &&
   !ambientBindingMayObserveWriteAt(state, node, "process");
 
-const globalProcessReaders =
-  semanticConsumerMemo<(site: t.Node) => GlobalReferenceRead>();
+type SharedGlobalBuiltin = "process" | "console";
 
-/**
- * Whether a write or escape through the global process object at this source
- * site may still reach the original object: the global path reader does not
- * prove a replacement with a fresh object before it. Reads that need a
- * definite identity ask `semanticOriginalGlobalProcessAt` instead.
- */
-export const semanticEffectMayReachOriginalGlobalProcess = (
+const sharedGlobalBuiltin = (
+  name: string | undefined,
+): name is SharedGlobalBuiltin => name === "process" || name === "console";
+
+const globalBuiltinReaders =
+  semanticConsumerMemo<
+    Map<SharedGlobalBuiltin, (site: t.Node) => GlobalReferenceRead>
+  >();
+
+export const semanticEffectMayReachOriginalGlobalBuiltin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
+  name: SharedGlobalBuiltin,
 ): boolean => {
-  let read = globalProcessReaders.get(state);
+  let readers = globalBuiltinReaders.get(state);
+  if (readers === undefined) {
+    readers = new Map();
+    globalBuiltinReaders.set(state, readers);
+  }
+  let read = readers.get(name);
   if (read === undefined) {
-    read = createGlobalPathReader(state, ["process"]);
-    globalProcessReaders.set(state, read);
+    read = createGlobalPathReader(state, [name]);
+    readers.set(name, read);
   }
   const fact = read(node);
   return (
@@ -2009,59 +1964,41 @@ export const semanticEffectMayReachOriginalGlobalProcess = (
   );
 };
 
-/**
- * What a global process reference is used for. A `"read"` needs the original
- * object for certain; an `"effect"` (a write or an escape through the
- * reference) is attributed to it while it may still be the original.
- */
-export type SemanticGlobalProcessUse = "read" | "effect";
-
-const globalProcessAt = (
-  node: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse,
-): boolean =>
-  use === "read"
-    ? semanticOriginalGlobalProcessAt(node, state)
-    : semanticEffectMayReachOriginalGlobalProcess(node, state);
-
-/** Node's unbound process reference shares the cached process exports object. */
 export const semanticGlobalProcessOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined =>
   t.isIdentifier(node, { name: "process" }) &&
   semanticBindingLookupAt(state, node, "process").kind === "ambient" &&
-  globalProcessAt(node, state, use)
+  semanticOriginalGlobalProcessAt(node, state)
     ? { specifier: "node:process", importedPath: [], resolutionMode: "require" }
     : undefined;
 
-/** Resolve qualified global-object process references, preserving their selected path. */
-export const semanticGlobalProcessPathOrigin = (
+export const semanticGlobalBuiltinEffectOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined => {
   const chain = semanticMemberChain(node);
-  if (chain === undefined) return undefined;
-  const { root: current, members } = chain;
+  if (chain === undefined || !t.isIdentifier(chain.root)) return undefined;
+  const { root, members } = chain;
+  const ambientNamespace = ["globalThis", "global", "window", "self"].includes(
+    root.name,
+  );
+  if (!ambientNamespace && members.length > 0) return undefined;
+  const name = ambientNamespace ? members[0] : root.name;
   if (
-    !t.isIdentifier(current) ||
-    !["globalThis", "global", "window", "self"].includes(current.name) ||
-    semanticBindingLookupAt(state, current, current.name).kind !== "ambient" ||
-    members[0] !== "process" ||
-    !globalProcessAt(node, state, use)
+    !sharedGlobalBuiltin(name) ||
+    semanticBindingLookupAt(state, root, root.name).kind !== "ambient" ||
+    !semanticEffectMayReachOriginalGlobalBuiltin(node, state, name)
   )
     return undefined;
   return {
-    specifier: "node:process",
-    importedPath: members.slice(1),
+    specifier: "node:" + name,
+    importedPath: ambientNamespace ? members.slice(1) : [],
     resolutionMode: "require",
   };
 };
 
-/** Check one unknown-host wrapper candidate at its source-ordered read. */
 const isConditionalRequireAt = (
   root: t.Identifier,
   node: t.Node,
@@ -2095,7 +2032,19 @@ const isConditionalRequireAt = (
   return !ambientBindingMayObserveWriteAt(state, node, "require");
 };
 
-/** Recover an unshadowed literal require origin and its exact member path. */
+const isWrapperRequireCall = (
+  callee: t.Identifier,
+  call: t.CallExpression | t.OptionalCallExpression,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const binding = resolveSemanticBindingState(state, callee, "require");
+  return binding === undefined
+    ? javaScriptRuntimeContext(state.program) !== "module" &&
+        !semanticResolutionBlocked(state, callee, "require")
+    : isUnmodifiedCommonJsWrapperBinding(callee, "require", state) ||
+        isWrapperRequireInitializerCall(binding, call, state);
+};
+
 export const semanticRequireOriginCandidate = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -2126,16 +2075,7 @@ export const semanticRequireOriginCandidate = (
           use,
         )
       : commonJsDelegateChangedAt(current, state, use) ||
-        (binding !== undefined &&
-          !isUnmodifiedCommonJsWrapperBinding(
-            current.callee,
-            "require",
-            state,
-          ) &&
-          !isWrapperRequireInitializerCall(binding, current, state)) ||
-        (binding === undefined &&
-          (javaScriptRuntimeContext(state.program) === "module" ||
-            semanticResolutionBlocked(state, current.callee, "require"))) ||
+        !isWrapperRequireCall(current.callee, current, state) ||
         ambientBindingMayObserveWriteAt(state, current, "require")
   )
     return undefined;
@@ -2153,7 +2093,30 @@ export const semanticRequireOriginCandidate = (
       };
 };
 
-/** Only a proven host loader may establish Node builtin identity. */
+export const semanticReplaceableRequireOrigin = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptModuleOrigin | undefined => {
+  const proven = semanticRequireOriginCandidate(node, state)?.origin;
+  if (proven !== undefined) return proven;
+  const call = unwrapJavaScriptExpression(node).node;
+  if (
+    !t.isCallExpression(call) ||
+    !t.isIdentifier(call.callee, { name: "require" }) ||
+    !isWrapperRequireCall(call.callee, call, state)
+  )
+    return undefined;
+  const specifier = stringValue(call.arguments[0]);
+  return specifier === undefined
+    ? undefined
+    : {
+        specifier,
+        importedPath: [],
+        resolutionMode: "require",
+        loaderAuthority: "candidate",
+      };
+};
+
 export const semanticRequireOrigin = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -2162,31 +2125,52 @@ export const semanticRequireOrigin = (
   return result?.origin.loaderAuthority === "candidate" ? undefined : result;
 };
 
-/** Node's exported child objects retain their direct builtin-module identity. */
+const SELF_ALIAS_SLOTS: ReadonlyMap<string, string> = new Map([
+  ["events", "EventEmitter"],
+  ["stream", "Stream"],
+]);
+
 export const semanticRequireExportsIdentity = <Key>(
   specifier: string,
   path: readonly Key[],
+  {
+    visitAliasSlot,
+    contents = false,
+  }: {
+    readonly visitAliasSlot?: (specifier: string, slot: string) => void;
+    readonly contents?: boolean;
+  } = {},
 ): { readonly specifier: string; readonly path: readonly (Key | string)[] } => {
   const name = specifier.replace(/^node:/u, "");
   if (name === "fs/promises") return { specifier: name, path };
-  // The events export and its EventEmitter alias expose the same constructor.
-  if (name === "events" && path[0] === "EventEmitter" && path.length > 1)
-    return { specifier: name, path: path.slice(1) };
+  const slotThreshold = contents ? 0 : 1;
+  const selfAlias = SELF_ALIAS_SLOTS.get(name);
+  if (selfAlias !== undefined) {
+    let remaining = path;
+    while (remaining.length > slotThreshold && remaining[0] === selfAlias) {
+      visitAliasSlot?.(name, selfAlias);
+      remaining = remaining.slice(1);
+    }
+    return { specifier: name, path: remaining };
+  }
   if (["path", "path/posix", "path/win32"].includes(name)) {
     let selected = name;
     let remaining = path;
-    while (
-      remaining.length > 1 &&
-      (remaining[0] === "posix" || remaining[0] === "win32")
-    ) {
-      selected = `path/${remaining[0]}`;
+    while (remaining.length > slotThreshold) {
+      const slot = remaining[0];
+      if (typeof slot !== "string" || (slot !== "posix" && slot !== "win32"))
+        break;
+      visitAliasSlot?.(selected, slot);
+      selected = `path/${slot}`;
       remaining = remaining.slice(1);
     }
     return { specifier: selected, path: remaining };
   }
-  return name === "fs" && path[0] === "promises" && path.length > 1
-    ? { specifier: "fs/promises", path: path.slice(1) }
-    : { specifier: name, path };
+  if (name === "fs" && path[0] === "promises" && path.length > slotThreshold) {
+    visitAliasSlot?.(name, "promises");
+    return { specifier: "fs/promises", path: path.slice(1) };
+  }
+  return { specifier: name, path };
 };
 
 const MUTABLE_BUILTIN_DEFAULTS = new Set([
@@ -2203,19 +2187,10 @@ const MUTABLE_BUILTIN_DEFAULTS = new Set([
   "url",
   "buffer",
   "stream",
-  // `Stream` extends `EventEmitter`, so a member installed on that ancestor is inherited
-  // by every fs stream. Measured on Node 24.22.1, defining `start` on
-  // `EventEmitter.prototype` makes `createReadStream(p, {start:-1})` return a handle
-  // while the unmutated call throws `ERR_OUT_OF_RANGE`.
   "events",
-  // `fs.createReadStream` builds its `StringDecoder` from this module at first use, so a
-  // replaced export changes which encodings a read stream accepts. Measured on Node
-  // 24.22.1 with an admitting `Buffer.isEncoding`, replacing `StringDecoder` through the
-  // default export constructs a handle from `{encoding:"nope"}`.
   "string_decoder",
 ]);
 
-/** Mutable default/object selections share CommonJS identity; namespace slots do not. */
 export const semanticMutableBuiltinOrigin = <Key = never>(
   origin: JavaScriptModuleOrigin,
   selected: readonly Key[] = [],
@@ -2228,12 +2203,8 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
     return { specifier: origin.specifier, path };
   const specifier = origin.specifier.replace(/^node:/u, "");
   if (!MUTABLE_BUILTIN_DEFAULTS.has(specifier)) return undefined;
-  // Escaping the namespace exposes its exported objects, even though the
-  // namespace's own slots cannot be reassigned.
   if (escaped && path.length === 0) return { specifier, path };
   if (path[0] === "default") return { specifier, path: path.slice(1) };
-  // Named imports cannot replace their namespace slots, but their exported
-  // constructor objects still share identity with the CommonJS built-in.
   if (
     (selected.length > 0 || escaped) &&
     ((specifier === "fs" &&
@@ -2243,23 +2214,16 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
         path[0] === "FileWriteStream")) ||
       (specifier === "buffer" && path[0] === "Buffer") ||
       (specifier === "child_process" && path[0] === "ChildProcess") ||
-      // `Stream` is the ancestor both fs stream classes extend, so a member installed
-      // through a named `Stream` import reaches them. Measured on Node 24.22.1, the
-      // named-import form constructs a handle from `{start:-1}` exactly like the
-      // CommonJS form.
       (specifier === "stream" &&
         (path[0] === "Readable" ||
           path[0] === "Writable" ||
           path[0] === "Stream")) ||
       (specifier === "events" && path[0] === "EventEmitter") ||
-      // The default-import form is handled by the `default` arm above; this covers a
-      // named `StringDecoder` import, whose binding is the same constructor object.
       (specifier === "string_decoder" && path[0] === "StringDecoder"))
   )
     return { specifier, path };
   if (specifier === "process" && (path[0] === "env" || path[0] === "argv"))
     return { specifier, path };
-  // Named and namespace exports still expose the same mutable Agent object.
   if (
     (specifier === "http" || specifier === "https") &&
     path[0] === "globalAgent"
@@ -2270,6 +2234,5 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
     : undefined;
 };
 
-semanticRequireOriginReaders.origin = semanticRequireOrigin;
 semanticRequireOriginReaders.candidate = semanticRequireOriginCandidate;
 semanticRequireOriginReaders.loader = semanticRequireLoaderAt;

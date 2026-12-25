@@ -9,7 +9,6 @@ type LocalSocketFailure =
   | { readonly kind: "error"; readonly cause: Error }
   | { readonly kind: "cancelled"; readonly reason: unknown };
 
-/** Open one local socket and hand it to the caller only after connection. */
 export const connectLocalSocketOnce = (
   target: LocalSocketTarget,
   signal: AbortSignal,
@@ -52,3 +51,35 @@ export const connectLocalSocketOnce = (
         const listener = addAbortListener(signal, onAbort);
         if (signal.aborted) onAbort();
       });
+
+export interface LocalSocketHandlers {
+  readonly data: (chunk: Buffer) => void;
+  readonly end: () => void;
+  readonly error: () => void;
+  readonly close: () => void;
+}
+
+export interface AttachedLocalSocket {
+  readonly socket: Socket;
+  readonly detach: () => void;
+}
+
+export const attachLocalSocket = (
+  socket: Socket,
+  handlers: LocalSocketHandlers,
+): AttachedLocalSocket => {
+  const { data, end, error, close } = handlers;
+  socket.on("data", data);
+  socket.on("end", end);
+  socket.on("error", error);
+  socket.on("close", close);
+  return {
+    socket,
+    detach: () => {
+      socket.off("data", data);
+      socket.off("end", end);
+      socket.off("error", error);
+      socket.off("close", close);
+    },
+  };
+};

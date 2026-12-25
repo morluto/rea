@@ -95,7 +95,6 @@ it.each([
     await writeFile(join(bundle, "Model.plist"), archive);
     await writeFile(join(bundle, "Panel.nib"), archive);
     const provider = new ArtifactProvider({}, "darwin");
-    // The deferred client is the adapter boundary every composed provider uses.
     const client = new DeferredAnalysisClient(
       () =>
         Promise.resolve(

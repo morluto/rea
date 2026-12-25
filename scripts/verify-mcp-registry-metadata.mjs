@@ -36,6 +36,8 @@ if (registryPackage.version !== packageJson.version)
   fail("server.json package version does not match package.json version");
 if (registryPackage.runtimeHint !== "npx")
   fail("server.json package must declare the npx runtime");
+if (packageJson.bin?.[registryPackage.identifier] !== "scripts/rea.mjs")
+  fail("the npm package command must resolve to scripts/rea.mjs");
 if (registryPackage.transport?.type !== "stdio")
   fail("server.json package must declare stdio transport");
 if (

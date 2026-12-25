@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Recover protobuf descriptors from operator-selected assemblies through the same workflow as MCP. */
 export const registerProtobufDescriptorCommands = (
   cli: CliInstance,
   logger: Logger,

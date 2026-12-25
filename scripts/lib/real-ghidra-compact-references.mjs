@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Verify actual reference facts on the source-owned Windows PE fixture. */
 export async function verifyGhidraCompactReferences(call, x86, cli) {
   const base = x86 ? 0x400000n : 0x1_4000_0000n;
   const address = (offset) => `0x${(base + BigInt(offset)).toString(16)}`;

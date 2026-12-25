@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ChildProcess, execFile } from "node:child_process";
-import { access, chmod, open, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -298,7 +298,6 @@ it("resolves mixed image and publisher cleanup only after each owner releases", 
     allowImageClose = true;
     allowPublisherClose = true;
     await launcher.cleanup();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -489,35 +488,31 @@ describe("Hopper bridge launcher selection", () => {
     const directory = await createTestTempDirectory("rea-hopper-wrapper-");
     const wrapper = join(directory, "hopper-wrapper");
     const marker = join(directory, "executed");
-    try {
-      await writeFile(wrapper, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
-      await chmod(wrapper, 0o700);
-      await expect(
-        execFileAsync(
-          "python3",
-          [
-            demoHelperPath,
-            "--hopper",
-            wrapper,
-            "--expected-launcher-sha256",
-            verifiedSha256,
-            "--socket",
-            join(directory, "bridge.sock"),
-            "--",
-            wrapper,
-          ],
-          { timeout: 3_000 },
-        ),
-      ).rejects.toMatchObject({
-        code: 72,
-        stderr: expect.stringContaining(
-          '"failure_code":"unsupported_hopper_build"',
-        ),
-      });
-      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    await writeFile(wrapper, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+    await chmod(wrapper, 0o700);
+    await expect(
+      execFileAsync(
+        "python3",
+        [
+          demoHelperPath,
+          "--hopper",
+          wrapper,
+          "--expected-launcher-sha256",
+          verifiedSha256,
+          "--socket",
+          join(directory, "bridge.sock"),
+          "--",
+          wrapper,
+        ],
+        { timeout: 3_000 },
+      ),
+    ).rejects.toMatchObject({
+      code: 72,
+      stderr: expect.stringContaining(
+        '"failure_code":"unsupported_hopper_build"',
+      ),
+    });
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -720,7 +715,6 @@ it.skipIf(process.platform !== "linux")(
       expect(await supervisor.stop()).toMatchObject({
         status: "verified-cleanup",
       });
-      // The helper shut down orderly: it removed its own lock before exiting.
       await expect(access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(access(markerPath)).resolves.toBeUndefined();
     } finally {
@@ -767,8 +761,6 @@ it.skipIf(process.platform !== "linux")(
     if (!launched.ok) throw launched.error;
     const supervisor = new ProviderProcessSupervisor(launched.value);
     try {
-      // The fixture really started: its lock is on disk before we ask it to
-      // shut down, so an early fixture failure cannot fake a passing test.
       const deadline = Date.now() + 5_000;
       for (;;) {
         try {
@@ -784,11 +776,7 @@ it.skipIf(process.platform !== "linux")(
       expect(await supervisor.stop()).toMatchObject({
         status: "verified-cleanup",
       });
-      // Bounded by the configured 500 ms grace, not a hardcoded 10 s wait:
-      // the group kill must follow the ignored shutdown request promptly.
       expect(Date.now() - started).toBeLessThan(5_000);
-      // The fallback path ran: the helper was reaped by the group SIGKILL,
-      // and its lock survives because the orderly path never ran.
       expect(launched.value.process.signalCode).toBe("SIGKILL");
       await expect(access(lockPath)).resolves.toBeUndefined();
     } finally {
@@ -832,8 +820,6 @@ it.skipIf(process.platform !== "linux")(
     if (!launched.ok) throw launched.error;
     const supervisor = new ProviderProcessSupervisor(launched.value);
     try {
-      // The fixture wrote its lock, then killed itself with SIGKILL before
-      // the launcher asked for cleanup.
       const lockDeadline = Date.now() + 5_000;
       for (;;) {
         try {
@@ -856,8 +842,6 @@ it.skipIf(process.platform !== "linux")(
       expect(await supervisor.stop()).toMatchObject({
         status: "verified-cleanup",
       });
-      // No grace wait: the helper was already gone, so cleanup must not sit
-      // out the 10 s orderly shutdown window.
       expect(Date.now() - started).toBeLessThan(5_000);
       expect(launched.value.process.signalCode).toBe("SIGKILL");
     } finally {

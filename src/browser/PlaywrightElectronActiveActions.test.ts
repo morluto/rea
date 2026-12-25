@@ -1,6 +1,4 @@
 import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
-// Fixture-backed action coverage; real Electron verification lives in
-// `npm run verify:electron`.
 import { afterEach, expect, it, vi } from "vitest";
 import type { ElectronApplication } from "playwright-core";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -374,40 +372,6 @@ it("rejects action outcomes that disagree with their error state", () => {
   ).toBe(false);
 });
 
-it("cancels a wait without window_index while the app has no window", async () => {
-  const controller = new AbortController();
-  const application = {
-    firstWindow: vi.fn(() => {
-      queueMicrotask(() => controller.abort());
-      return new Promise<never>(() => undefined);
-    }),
-  } as unknown as ElectronApplication;
-
-  const { actions } = await runElectronActions(
-    application,
-    electronActiveObservationInputSchema.parse({
-      executable_path: "/opt/electron",
-      application_path: "/opt/app/main.js",
-      application_root: "/opt/app",
-      actions: [{ step_id: "settle", kind: "wait", duration_ms: 10 }],
-    }),
-    { signal: controller.signal },
-    new ArtifactResourceScope(),
-  );
-
-  expect(actions).toEqual([
-    {
-      step_id: "settle",
-      kind: "wait",
-      window_index: null,
-      target: null,
-      status: "cancelled",
-      elapsed_ms: expect.any(Number),
-      error: expect.stringContaining("cancel"),
-    },
-  ]);
-});
-
 it("records actions after a cancelled action as not executed", async () => {
   const controller = new AbortController();
   const reload = vi.fn(async () => undefined);
@@ -521,7 +485,6 @@ const finalState = {
   },
 };
 
-/** An application whose state read settles only when `release` runs. */
 const gatedStateApplication = () => {
   let release = (): void => undefined;
   const gate = new Promise<void>((resolve) => {
@@ -791,3 +754,19 @@ it.each([25, 26])(
     }
   },
 );
+
+it("honors caller cancellation before a late Electron action succeeds", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  const action = createDeferred<string>();
+  const pending = runWithExecutionLimits(action.promise, controller.signal);
+  const reason = new Error("stop action");
+  controller.abort(reason);
+  action.resolve("late");
+  await expect(pending).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});

@@ -51,7 +51,6 @@ export const androidManifestViewItemSchema = analysisTextPageItemSchema.extend({
   reported_total_bytes: packageSchema.shape.manifest.shape.reported_total_bytes,
 });
 
-/** Parent-array ordinal and declaration coverage survive every field selection. */
 export const androidComponentViewRowSchema = androidManifestComponentSchema
   .omit({ declaration_coverage: true })
   .partial()
@@ -86,7 +85,6 @@ export const androidComponentSummarySchema = z.strictObject({
   }),
 });
 
-/** Package declarations with component counts; components and manifest text page separately. */
 export const androidPackageSummarySchema = packageSchema.extend({
   manifest: packageSchema.shape.manifest.omit({ text: true }).extend({
     text_code_units: z.int().nonnegative(),
@@ -100,7 +98,6 @@ export const androidPackageSummarySchema = packageSchema.extend({
     ),
 });
 
-/** Count components that satisfy `matches`, by kind, export and coverage. */
 const countComponents = (
   rows: readonly AndroidManifestComponent[],
   matches: (row: AndroidManifestComponent) => boolean,
@@ -131,7 +128,6 @@ const countComponents = (
   return summary;
 };
 
-/** Project authenticated retained facts without reopening the APK or engine. */
 export const projectAndroidPackageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -149,7 +145,6 @@ export const projectAndroidPackageView = (
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
-  // The engine digest identifies the JAR, never the authenticated APK subject.
   const subject = evidenceSubjectTarget(parent.subject);
   if (subject === undefined)
     return invalidAnalysisViewSubject(
@@ -244,7 +239,6 @@ export const projectAndroidPackageView = (
     viewPageBytesWithDigest(value as JsonValue) > PAGE_BYTES;
   const finish = <Page extends object>(result: Page) =>
     exceedsPageBytes(result) ? tooLarge() : ok(result);
-  // Admit caller selections and provenance before building filter indexes or output rows.
   if (exceedsPageBytes({ ...context, view })) return tooLarge();
   const kinds = filterSet(view.kinds);
   const names = filterSet(view.names);

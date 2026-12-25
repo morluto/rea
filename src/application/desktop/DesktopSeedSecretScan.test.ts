@@ -14,8 +14,6 @@ const VALUE = "e-Plum7-Kite-Throwaway-42";
 const SECRETS = [{ handle: "master", value: VALUE }] as const;
 
 const hiddenZip = (name = "profile.txt", external?: number): Buffer => {
-  // 200 repeats deflate without leaving the secret in the stored bytes, and
-  // stay under the zip ratio of 100. 400 repeats expand past that ratio.
   const filler = "0123456789".repeat(200);
   return zipArchive([
     {
@@ -26,7 +24,6 @@ const hiddenZip = (name = "profile.txt", external?: number): Buffer => {
   ]);
 };
 
-/** A valid zip shifted by a stub, with directory and local offsets moved with it. */
 const prefixedZip = (zip: Buffer): Buffer => {
   const stub = Buffer.from("MZ self-extracting stub\n");
   const shifted = Buffer.concat([stub, zip]);

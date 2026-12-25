@@ -1,9 +1,3 @@
-/**
- * Plain descriptions of the external tools REA can use but does not install.
- * Setting one up is the person's decision, so a repair for a missing tool
- * starts with what it is and what setting it up installs, for the agent to
- * explain before asking.
- */
 export const EXTERNAL_TOOL_ABOUT = {
   adb: "adb is Android's command-line tool for talking to phones and emulators; setting it up installs Google's Android SDK Platform-Tools.",
   agentenv:
@@ -46,16 +40,14 @@ export const EXTERNAL_TOOL_ABOUT = {
     "Wakaru is an open-source tool that unminifies and unbundles JavaScript; setting it up installs Wakaru.",
   xprop:
     "xprop is a small X11 tool, in the x11-utils package, that reads window details; setting it up installs a system package with sudo.",
-  yara: "YARA is an open-source tool that scans files for patterns described in rules; setting it up installs YARA.",
+  yara: "YARA is an open-source tool that scans files for patterns described in rules; setting it up installs YARA-X or YARA.",
 } as const;
 
 export type ExternalToolName = keyof typeof EXTERNAL_TOOL_ABOUT;
 
-/** The sentence that keeps the install decision with the person. */
 export const ASK_BEFORE_INSTALLING =
   "Explain this to the person and ask before installing it.";
 
-/** Repair for a tool that is not set up: what it is, ask first, then the steps. */
 export const toolSetupRemediation = (
   tool: ExternalToolName,
   steps: string,

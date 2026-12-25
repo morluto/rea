@@ -1,4 +1,8 @@
-import { isMachOFormat } from "../binaryTargetTypes.js";
+import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
+import {
+  isMachOFormat,
+  type BinaryArchitecture,
+} from "../binaryTargetTypes.js";
 import { getEvidenceInputContract } from "../evidenceInputContract.js";
 import { managedNativeVerificationRequestSchema } from "./managedNativeVerificationSchemas.js";
 
@@ -36,15 +40,15 @@ export interface ManagedNativeVerificationSource {
   readonly nativeObservations: readonly ManagedNativeObservationFacts[];
 }
 
-/** Module lookup semantics proved by the native subject's format. */
-export type ManagedNativePlatform = "pe" | "elf" | "mach-o" | null;
+export const MANAGED_NATIVE_PLATFORMS = ["pe", "elf", "mach-o", null] as const;
+export type ManagedNativePlatform = (typeof MANAGED_NATIVE_PLATFORMS)[number];
 
 export interface ManagedNativeObservationFacts {
   readonly evidence: Evidence;
   readonly symbols: readonly NativeSymbol[];
   readonly supported: boolean;
   readonly platform: ManagedNativePlatform;
-  /** Coverage of an export inventory; function observations are targeted. */
+  readonly architecture: BinaryArchitecture | null;
   readonly exportCoverage?: {
     readonly exhaustive: boolean;
     readonly limitations: readonly string[];
@@ -75,12 +79,15 @@ const readNativeObservation = (
     : format === "pe" || format === "elf"
       ? format
       : null;
+  const architecture =
+    binaryMetadataArchitecture(target?.architecture ?? "") ?? null;
   if (evidence.operation === "inspect_macho") {
     const payload = readEvidenceResult(inspectMachoSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,
       platform,
+      architecture,
       supported: true,
       exportCoverage: {
         exhaustive: payload.value.exports.exhaustive,
@@ -103,6 +110,7 @@ const readNativeObservation = (
     return ok({
       evidence,
       platform,
+      architecture,
       supported: true,
       symbols: [
         {
@@ -149,9 +157,6 @@ const readNativeObservation = (
       module_path,
       source: "native-export" as const,
     };
-    // An ordinal-only PE export has no name to match a P/Invoke declaration against.
-    // An ELF name that is not UTF-8 is a Latin-1 display of other bytes, so it
-    // cannot be matched by string equality either (nativeExportsView does the same).
     const symbols: NativeSymbol[] =
       report.format === "pe"
         ? report.exports.flatMap((row) =>
@@ -167,6 +172,7 @@ const readNativeObservation = (
     return ok({
       evidence,
       platform,
+      architecture: binaryMetadataArchitecture(report.architecture) ?? null,
       supported: true,
       exportCoverage: {
         exhaustive: report.coverage.status === "complete",
@@ -187,12 +193,12 @@ const readNativeObservation = (
   return ok({
     evidence,
     platform,
+    architecture,
     supported: false,
     symbols: [],
   });
 };
 
-/** Authenticate and parse source Evidence once, retaining it for session recording. */
 export const readManagedNativeVerificationSource = (
   rawInput: unknown,
 ): Result<ManagedNativeVerificationSource, AnalysisError> => {

@@ -78,7 +78,6 @@ cliTest(
     expect(evidence.normalized_result.debuglink.filename?.trust).toBe(
       "observed-untrusted",
     );
-    // Spelled out from the selected image directory, not by the derivation.
     const directory = dirname(imagePath);
     const globalDirectory =
       process.platform === "win32"
@@ -182,13 +181,10 @@ cliTest(
     const sectionOffset = programOffset + program.length;
     const mixed = Buffer.concat([compressed, program, section]);
 
-    // Point the existing PT_NOTE at the readable program range rather than
-    // its initial alias of the compressed section, which is still section 1.
     mixed.writeBigUInt64LE(BigInt(programOffset), 64 + 8);
     mixed.writeBigUInt64LE(BigInt(program.length), 64 + 32);
     mixed.writeBigUInt64LE(BigInt(program.length), 64 + 40);
     mixed.writeBigUInt64LE(4n, 64 + 48);
-    // Add a readable section after the compressed section in directory order.
     const row = Number(mixed.readBigUInt64LE(40)) + 3 * 64;
     mixed.writeUInt32LE(1, row);
     mixed.writeUInt32LE(7, row + 4);
@@ -199,8 +195,6 @@ cliTest(
     const compressedRow = row - 2 * 64;
     const compressedOffset = withAlias.readBigUInt64LE(compressedRow + 24);
     const compressedBytes = withAlias.readBigUInt64LE(compressedRow + 32);
-    // The relocated section directory leaves this program header slot free.
-    // Its range starts inside compressed storage, so it provides no note.
     const aliasHeader = 64 + 56;
     withAlias.writeUInt16LE(2, 56);
     withAlias.fill(0, aliasHeader, aliasHeader + 56);

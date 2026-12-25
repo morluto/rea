@@ -18,7 +18,6 @@ afterEach(async () => {
   await closeCliResources();
 });
 
-/** Create the process-owned scope without starting a worker. */
 const openCliScope = (): Promise<unknown> =>
   runCliJavaScriptApplicationAnalysis({}, {});
 
@@ -36,7 +35,7 @@ it.each([false, true])(
         throw new Error("cleanup failed");
       });
     try {
-      const result = await runCliJavaScriptApplicationAnalysis(
+      const { value: result } = await runCliJavaScriptApplicationAnalysis(
         { input_path: root },
         {},
         controller.signal,
@@ -74,7 +73,7 @@ it("retains completed JavaScript Evidence when cancellation arrives during final
       controller.abort("stop after analysis");
     });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       { input_path: root },
       {},
       controller.signal,
@@ -136,7 +135,7 @@ it("retains completed Evidence and inspector remediation when an artifact and th
     if (denied) throw hookFailure;
   });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       { input_path: root },
       {},
       undefined,
@@ -200,7 +199,7 @@ it.each([false, true])(
         await retryCleanup();
       });
     try {
-      const result = await runCliJavaScriptApplicationAnalysis(
+      const { value: result } = await runCliJavaScriptApplicationAnalysis(
         { input_path: root },
         {},
         controller.signal,
@@ -253,7 +252,7 @@ it("keeps the primary analysis error when one-shot finalization fails and retain
     released = true;
   });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       {},
       {},
       undefined,
@@ -315,7 +314,7 @@ it("preserves the pre-delivery retry and final close retry before projecting the
     },
   });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       {},
       {},
       undefined,

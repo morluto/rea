@@ -23,6 +23,7 @@ import {
 } from "./webBundleScriptAnalysis.js";
 import { appendAll } from "./appendAll.js";
 import { compositeKey } from "./unicodeCodePointOrder.js";
+import { sourceMapExclusionLimitation } from "./webSourceMapCoverage.js";
 
 export const buildCapturedWebBundleAnalysis = (
   inspection: WebPageInspection,
@@ -256,7 +257,6 @@ const mergeScriptResults = (
   );
   for (const result of results) {
     if (result.status === "unavailable") {
-      // A refused script still parsed; its text inferences remain.
       if (result.partial === undefined) continue;
       accumulator.parsedScripts += 1;
       if (result.partial.parse_status === "recovered")
@@ -316,12 +316,6 @@ const mergeScriptResults = (
 
 type BundleFinding = AnalysisAccumulator["routes"][number];
 
-/**
- * Merge per-script findings across scripts by (value, mechanism). The first
- * occurrence keeps its location; later occurrences are folded into
- * occurrences/script_keys so no script is silently dropped. Findings that
- * appear in only one script keep their original shape.
- */
 const appendDeduplicatedFindings = (
   target: BundleFinding[],
   findings: readonly BundleFinding[],
@@ -374,9 +368,6 @@ const buildCaptureObservation = (
     target_url: inspection.target.url,
     target_origin: targetOrigin.success ? targetOrigin.data : null,
     scripts_observed: inspection.scripts.total,
-    // This preserves the historical meaning: source scripts submitted for
-    // analysis, including worker/deadline failures; explicitly unstarted suffixes
-    // are excluded. Successfully parsed scripts are counted separately below.
     scripts_analyzed: attemptedScripts,
     source_artifacts: sourceScripts.map(sourceArtifact),
   };
@@ -504,22 +495,43 @@ const buildUnknowns = (input: UnknownsInput): WebBundleAnalysis["unknowns"] => [
         },
       ]),
   ...captureOmissionUnknowns("source_maps", input.omittedSourceMaps),
-  ...(input.sourceMaps.status === "not_requested" ||
-  input.sourceMaps.status === "included"
-    ? []
-    : [
-        {
-          dimension: "source_maps" as const,
-          reason:
-            input.sourceMaps.limitation ??
-            "One or more requested source maps were unavailable or incomplete",
-          affected_script_keys: input.sourceMaps.items
-            .filter(({ status }) => status !== "included")
-            .map(({ script_key }) => script_key)
-            .sort(),
-        },
-      ]),
+  ...sourceMapUnknowns(input.sourceMaps),
 ];
+
+const sourceMapUnknowns = (
+  sourceMaps: WebBundleAnalysis["observations"]["source_maps"],
+): WebBundleAnalysis["unknowns"] => {
+  const excluded = (sourceMaps.excluded ?? []).filter(
+    ({ count }) => count !== 0,
+  );
+  const unretainedKeys = sourceMaps.items
+    .filter(({ status }) => status !== "included")
+    .map(({ script_key }) => script_key)
+    .sort();
+  const fetchIncomplete =
+    excluded.length === 0
+      ? sourceMaps.status === "partial" || sourceMaps.status === "unavailable"
+      : unretainedKeys.length > 0 ||
+        sourceMaps.processed < sourceMaps.requested;
+  return [
+    ...excluded.map((exclusion) => ({
+      dimension: "source_maps" as const,
+      reason: sourceMapExclusionLimitation(exclusion),
+      affected_script_keys: [],
+    })),
+    ...(fetchIncomplete
+      ? [
+          {
+            dimension: "source_maps" as const,
+            reason:
+              (excluded.length === 0 ? sourceMaps.limitation : undefined) ??
+              "One or more requested source maps were unavailable or incomplete",
+            affected_script_keys: unretainedKeys,
+          },
+        ]
+      : []),
+  ];
+};
 
 interface CaptureBudgetOmission {
   readonly count: number | null;
@@ -564,7 +576,6 @@ const groupUnavailableAnalyses = (
     | undefined;
   readonly affectedScriptKeys: string[];
 }[] => {
-  // Scripts share an unknown only when their structured recovery agrees too.
   const groups = new Map<
     string,
     {
@@ -606,11 +617,6 @@ const captureBudgetReason = (label: string, count: number | null): string =>
     ? `Capture omitted an unknown number of ${label} because its resource budget was exhausted.`
     : `Capture omitted ${String(count)} ${label} because its resource budget was exhausted.`;
 
-/**
- * Reported when findings are merged across scripts. Wording may change, but
- * the limitation itself must stay so callers know the retained location is
- * the first occurrence only.
- */
 export const CROSS_SCRIPT_DEDUP_LIMITATION =
   "Routes and endpoints are deduplicated across scripts by value and mechanism; the retained entry keeps the first occurrence's location, and occurrences and script_keys record the scripts that contained the same finding.";
 

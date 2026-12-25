@@ -31,9 +31,6 @@ import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOpera
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
 
-// Contracts are immutable module values. Build each advertised wrapper once so
-// its memoized projection serves every server in the process, not only the
-// server that registered it.
 const advertisedInputSchemas = new WeakMap<ToolContract, z.ZodType>();
 const advertisedOutputSchemas = new WeakMap<ToolContract, z.ZodType>();
 
@@ -52,15 +49,9 @@ const oncePerContract = <
   return built;
 };
 
-/** The instruction an advertised complete observation carries after its description. */
 export const COMPLETE_OBSERVATION_GUIDANCE =
   "Pass the complete returned normalized_result unchanged. Its fields are omitted from this declaration; the server still validates the complete canonical observation.";
 
-/**
- * Apply typed presentation annotations while Zod projects an advertised input.
- * Running inside this projection only keeps `--schema`, output schemas and
- * every other JSON Schema conversion of the same Zod schema canonical.
- */
 const presentAnnotatedInput = ({
   zodSchema,
   jsonSchema,
@@ -92,8 +83,6 @@ const presentAnnotatedInput = ({
     return;
   }
   if (schemaAnnotations(zodSchema)?.completeObservation !== true) return;
-  // These operands are complete producer results, not fields an agent builds,
-  // so the wire declaration omits the repeated result schema.
   if (jsonSchema.type !== "object")
     throw new TypeError(
       "A complete observation annotation requires an object schema",
@@ -105,10 +94,6 @@ const presentAnnotatedInput = ({
   Object.assign(jsonSchema, { type: "object", description });
 };
 
-/**
- * Declare `type: "object"` on a union root whose alternatives are all objects,
- * after its combinator, where Zod places root metadata.
- */
 const objectRoot = ({
   $defs,
   ...root
@@ -118,7 +103,6 @@ const objectRoot = ({
   ...($defs === undefined ? {} : { $defs }),
 });
 
-/** Attach caller guidance to a canonical schema for the SDK wire projection. */
 export const toolInputSchemaWithMetadata = <Contract extends ToolContract>(
   contract: Contract,
 ): Contract["inputSchema"] =>
@@ -146,9 +130,6 @@ export const toolInputSchemaWithMetadata = <Contract extends ToolContract>(
           ? 'Declared Evidence fields accept complete records or {"kind":"retained-evidence","evidence_id":"ev_..."}. For a complete source, use the summary\'s parent_evidence_id.'
           : undefined;
         return {
-          // Keep advertised parameters self-contained for clients that do not
-          // resolve local references. The registered canonical schema remains
-          // responsible for runtime validation.
           ...presented,
           ...(sourceGuidance === undefined
             ? {}
@@ -163,10 +144,6 @@ export const toolInputSchemaWithMetadata = <Contract extends ToolContract>(
     ),
   );
 
-/**
- * Return the input JSON Schema registered on MCP. It keeps canonical patterns;
- * `advertiseToolInput` derives what a client receives from it.
- */
 export const advertisedInputJsonSchema = <Contract extends ToolContract>(
   contract: Contract,
 ): Record<string, unknown> =>
@@ -174,13 +151,6 @@ export const advertisedInputJsonSchema = <Contract extends ToolContract>(
     target: "draft-2020-12",
   }) as Record<string, unknown>;
 
-/**
- * Every structured result MCP delivers for a contract: its declared output,
- * and for an operation whose omitted `detail` is budgeted, also the
- * `{summary, delivery}` result that replaces complete Evidence over the
- * agent result budget. The delivery layer owns that alternative, so no
- * contract declares it.
- */
 const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
   isAgentBudgetOperation(contract.name)
     ? presentObjectRoot(
@@ -191,7 +161,6 @@ const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
       )
     : contract.outputSchema;
 
-/** Share output definitions and content-bound validator identities on the wire. */
 export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
   contract: Contract,
 ): Contract["outputSchema"] =>
@@ -212,8 +181,6 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
               : projected,
           ),
         );
-        // An explicit ID owns the reference base. Relative external references
-        // also depend on that base, so leave those projections unchanged.
         if ("$id" in shared || hasRelativeSchemaReference(shared))
           return shared;
         return {
@@ -227,12 +194,6 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
     ) as Contract["outputSchema"];
   });
 
-/**
- * Return the canonical output JSON Schema registered on MCP for a target: the
- * complete projection of the contract's output, which the full output profile
- * lists. A client that validates a reply uses it whatever the selected profile
- * advertises.
- */
 export const advertisedOutputJsonSchema = <Contract extends ToolContract>(
   contract: Contract,
   target: Parameters<JsonSchemaProjection>[0]["target"] = "draft-2020-12",
@@ -241,21 +202,14 @@ export const advertisedOutputJsonSchema = <Contract extends ToolContract>(
     target,
   }) as Record<string, unknown>;
 
-/** A wire projection already proven object-rooted, or its original schema. */
 const OBJECT_ROOT_OUTPUT_STUB: Readonly<Record<string, unknown>> =
   Object.freeze({ type: "object" });
 
-/** Whether every valid instance of this output schema has an object root. */
 export const hasGuaranteedObjectOutputRoot = (schema: unknown): boolean =>
   schema instanceof z.ZodObject ||
   (schema instanceof z.core.$ZodType &&
     schemaAnnotations(schema)?.objectRoot === true);
 
-/**
- * Omit canonical JSON Schema generation on a server profile that strips
- * `outputSchema` from `tools/list`, preserving runtime `~standard.validate`
- * and object-root identity for wire codecs without running a 5 MB projection.
- */
 export const omitAdvertisedOutputJsonSchema = <Schema>(
   schema: Schema,
 ): Schema => {
@@ -273,12 +227,6 @@ export const omitAdvertisedOutputJsonSchema = <Schema>(
   } as Schema;
 };
 
-/**
- * Apply a wire-presentation transform to one schema's advertised input
- * projection. The wrapper preserves the schema's own parser and standard
- * metadata, so both Zod registrations and plain standard schemas keep their
- * canonical validation while only the advertised JSON changes.
- */
 export const transformAdvertisedInputJsonSchema = <Schema>(
   schema: Schema,
   transform: (projected: Record<string, unknown>) => Record<string, unknown>,
@@ -324,8 +272,6 @@ type SchemaPosition = "schema" | "map" | "unknown";
 const hasRelativeSchemaReference = (
   schema: Record<string, unknown>,
 ): boolean => {
-  // Local pointers can make even annotation values executable schemas. Keep
-  // their resource root and traversal role separate from ordinary instance data.
   const references = new JsonSchemaReferences(schema);
   const pending: {
     value: unknown;
@@ -371,8 +317,6 @@ const hasRelativeSchemaReference = (
         if (!value.startsWith("#") && !URL.canParse(value)) return true;
         if (key !== "$id" && value.startsWith("#")) {
           const target = references.resolve(scope, value);
-          // Unknown anchors are already examined at their schema positions.
-          // Unresolvable pointers retain the existing reference base.
           if (target.kind === "unresolved") return true;
           if (target.kind === "target")
             pending.push({ value: target.value, scope, position: "schema" });
@@ -400,8 +344,6 @@ const withAdvertisedJsonSchema = <Schema extends z.ZodType>(
   io: "input" | "output",
   advertise: (project: JsonSchemaProjection) => JsonSchemaProjection,
 ): Schema => {
-  // Zod's input projection drops root metadata when a descendant transforms.
-  // Preserve the parser and let the SDK own conversion of everything else.
   const schema = canonical.meta(z.globalRegistry.get(canonical) ?? {});
   const standard = schema["~standard"];
   const project = standard.jsonSchema?.[io];
@@ -421,9 +363,6 @@ const withAdvertisedJsonSchema = <Schema extends z.ZodType>(
   return schema;
 };
 
-// The SDK reconverts every registered schema on each `tools/list`, although a
-// registered contract cannot change. Like the SDK's own memoized output
-// projection, the advertised value is shared and treated as read-only.
 const memoizeByTarget = (
   project: JsonSchemaProjection,
 ): JsonSchemaProjection => {

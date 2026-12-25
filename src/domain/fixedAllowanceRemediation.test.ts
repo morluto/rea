@@ -89,8 +89,6 @@ describe("resource constraint recovery shape", () => {
       "memory",
       "allowance_exceeded",
       null,
-      // The public options type cannot express both fields. This is the
-      // runtime object the constructor still has to normalize.
       conflict as never,
     );
     expect(error.recovery).toEqual({

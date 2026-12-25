@@ -432,6 +432,8 @@ const parseInstructionLine = (
       /^(?:(?:lock|rep|repe|repz|repne|repnz|data16)\s+)+/iu,
       "",
     );
+  } else if (arch === "mips") {
+    body = body.replace(/^_/u, "");
   }
   const spaceIdx = body.search(/\s/u);
   const mnemonic = (
@@ -471,7 +473,6 @@ const classifyByArch = (
   }
 };
 
-/** Extract non-MMIO architectural hardware channels from disassembled instructions. */
 export const analyzeProcedureHardwareInstructions = (options: {
   readonly procedure: HardwareInstructionChannelsResult["procedure"];
   readonly architecture: HardwareInstructionArchitecture;

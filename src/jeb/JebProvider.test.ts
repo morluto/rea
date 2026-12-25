@@ -760,8 +760,6 @@ it.each([
   },
 );
 
-// The published JEB 5.47 catalog leaves codes open and describes recovery as
-// upstream advice, not permission for REA to invoke another engine operation.
 describe("JEB refusal input and response preservation", () => {
   const requests = [
     {
