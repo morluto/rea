@@ -10,6 +10,7 @@ import { elfDynamicExportsImage } from "../../../tests/fixtures/binaryDiagnostic
 import * as nativeExportContracts from "./nativeExports.js";
 import { BinaryFormatFailure } from "../binaryContainer.js";
 import {
+  DEFAULT_NATIVE_EXPORT_BUDGETS,
   parseNativeExports,
   parseNativeExportsFromHandle,
   parseNativeExportsSteps,
@@ -20,9 +21,12 @@ const parse = (bytes: Buffer) =>
   nativeExportContracts.nativeExportsSchema.parse(
     parseNativeExports(bytes, artifact),
   );
-const refusal = (bytes: Buffer): unknown => {
+const refusal = (
+  bytes: Buffer,
+  budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
+): unknown => {
   try {
-    parseNativeExports(bytes, artifact);
+    parseNativeExports(bytes, artifact, budgets);
   } catch (cause) {
     return cause;
   }
@@ -1713,3 +1717,66 @@ it.each([32, 64] as const)(
     expect(result.coverage.status).toBe("partial");
   },
 );
+
+it.each([32, 64] as const)(
+  "keeps aliases without reading zero PE%d name pointers as header strings",
+  async (bits) => {
+    const bytes = peExportImage({
+      bits,
+      inHeaders: true,
+      functions: [{ rva: 0x2000 }, { rva: 0x2400 }],
+      names: [
+        { name: "Alias", index: 0 },
+        { name: "Missing", index: 0 },
+      ],
+      nameRvaOverride: { position: 1, rva: 0 },
+    });
+    const result = parse(bytes);
+    expect(result.exports).toMatchObject([
+      { name: "Alias", ordinal: 1 },
+      { name: null, ordinal: 2 },
+    ]);
+    expect(result.issues).toMatchObject([
+      { code: "malformed_entry", location: "0x284" },
+    ]);
+    expect(result.coverage.status).toBe("partial");
+    const file = await parseNativeExportsFromHandle(
+      {
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      },
+      artifact,
+      async () => {},
+    );
+    expect(file).toEqual(result);
+  },
+);
+
+it("distinguishes a PE export text limit from an unreadable name", async () => {
+  const bytes = peExportImage({
+    bits: 64,
+    functions: [{ rva: 0x2000 }],
+    names: [{ name: "Valid", index: 0 }],
+  });
+  const budgets = { ...DEFAULT_NATIVE_EXPORT_BUDGETS, textBytes: 4 };
+  const failure = {
+    failure: { kind: "limit", limit: { name: "retained_text", maximum: 4 } },
+  };
+  expect(refusal(bytes, budgets)).toMatchObject(failure);
+  await expect(
+    parseNativeExportsFromHandle(
+      {
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      },
+      artifact,
+      async () => {},
+      budgets,
+    ),
+  ).rejects.toMatchObject(failure);
+  expect(
+    parseNativeExports(bytes, artifact, { ...budgets, textBytes: 5 }).exports,
+  ).toMatchObject([{ name: "Valid" }]);
+});

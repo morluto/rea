@@ -1662,6 +1662,8 @@
 
 - Report a Godot pack cut inside its four-byte `GDPC` magic as truncated.
 
+- Report missing PE export name pointers and keep valid names, aliases and ordinals. A zero pointer no longer turns header bytes into a DLL or export name. [#24671](https://github.com/morluto/rea/pull/24671). Thanks @XiaoBinGan.
+
 - Report PE files cut inside the declared optional header as truncated, with the available and required bytes. [#21165](https://github.com/morluto/rea/pull/21165). Thanks @XiaoBinGan.
 
 - Explain when an ESP flash partition table ends before its terminator and report the table-relative offset. [#21481](https://github.com/morluto/rea/pull/21481). Thanks @Entrpi.

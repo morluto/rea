@@ -734,23 +734,40 @@ function* parsePeExportSteps(
     "pe",
   );
   const issues: NativeExportIssue[] = [];
-  let dllName: string | null = null;
-  if (dllNameRva === 0) {
-    issues.push({
-      code: "malformed_entry",
-      location: hex(directory.address),
-      message: "Export directory DLL name RVA is zero; the DLL name is unknown",
-    });
-  } else
+  const directoryRva = directory.address;
+  function* exportName(
+    rva: number,
+    index?: number,
+  ): Generator<PeExportRead, Buffer | null, Buffer | undefined> {
+    if (rva === 0) {
+      issues.push({
+        code: "malformed_entry",
+        location: hex(
+          index === undefined ? directoryRva : namesRva + index * 4,
+        ),
+        message:
+          index === undefined
+            ? "Export directory DLL name RVA is zero; the DLL name is unknown"
+            : `Export name ${String(index)} has a zero name RVA`,
+      });
+      return null;
+    }
     try {
-      dllName = (yield* cStringBytes(dllNameRva)).toString("latin1");
+      return yield* cStringBytes(rva);
     } catch (cause) {
+      const message = failureMessage(cause);
       issues.push({
         code: "name_unreadable",
-        location: hex(dllNameRva),
-        message: `Export directory DLL name: ${failureMessage(cause)}`,
+        location: hex(rva),
+        message:
+          index === undefined
+            ? `Export directory DLL name: ${message}`
+            : message,
       });
+      return null;
     }
+  }
+  const dllName = (yield* exportName(dllNameRva))?.toString("latin1") ?? null;
   const retain = createRetention(budgets);
   const namesByFunction = new Map<number, string[]>();
   const namedFunctions = new Set<number>();
@@ -767,19 +784,12 @@ function* parsePeExportSteps(
       continue;
     }
     namedFunctions.add(functionIndex);
-    try {
-      const nameBytes = yield* cStringBytes(nameRva);
-      if (functionsReader.u32(functionIndex * 4) === 0) continue;
-      const name = nameBytes.toString("latin1");
-      retain.text(name);
-      appendToMapList(namesByFunction, functionIndex, name);
-    } catch (cause) {
-      issues.push({
-        code: "name_unreadable",
-        location: hex(nameRva),
-        message: failureMessage(cause),
-      });
-    }
+    const nameBytes = yield* exportName(nameRva, index);
+    if (nameBytes === null || functionsReader.u32(functionIndex * 4) === 0)
+      continue;
+    const name = nameBytes.toString("latin1");
+    retain.text(name);
+    appendToMapList(namesByFunction, functionIndex, name);
   }
   const forwarderEnd = directory.address + directory.size;
   const exports: PeExport[] = [];
