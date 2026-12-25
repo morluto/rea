@@ -597,8 +597,11 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       return { kind: "unloaded" };
     if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
-    return family !== undefined && !this.advertisesFamily(family)
-      ? { kind: "excluded", family }
+    const selected = this.advertisedToolFamilies;
+    return family !== undefined &&
+      selected !== undefined &&
+      !this.advertisesFamily(family)
+      ? { kind: "excluded", family, selected }
       : undefined;
   }
 

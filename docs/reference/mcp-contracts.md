@@ -2947,9 +2947,13 @@ available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
 that names the `discover_tools` call to load it. If an exact name belongs to
 an excluded family, both the direct call and `discover_tools` explain how to
-include that family. Ask the user before changing the selection. A rejected
-list of names loads nothing. Retry with only in-scope names, or search with
-`query` to find an alternative.
+include that family. Ask the user before changing the selection. For a single
+excluded family, the suggested pack covers it and the current selection.
+For example, requesting a session tool with only `javascript-runtime` selected
+suggests `web`. If no single specialist pack fits, add the missing family
+directly or choose `all` for the full catalog. A rejected list of names loads
+nothing. Retry with only in-scope names, or search with `query` to find an
+alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 

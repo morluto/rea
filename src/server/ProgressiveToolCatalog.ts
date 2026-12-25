@@ -4,6 +4,7 @@ import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
 import { err, ok } from "../domain/result.js";
 import {
   excludedFamilyRecovery,
+  type ExcludedToolFamily,
   type McpToolLookup,
 } from "./mcpToolLookupRefusal.js";
 import { excerptEnd } from "../domain/excerpt.js";
@@ -114,7 +115,7 @@ export class ProgressiveToolCatalog {
 
   private exactNames(requested: readonly string[]) {
     const names = new Set<string>();
-    const excluded = new Set<ToolFamilyId>();
+    const excluded = new Map<ToolFamilyId, ExcludedToolFamily>();
     const issues: AnalysisInputIssue[] = [];
     let unknown = false;
     for (const [index, name] of requested.entries()) {
@@ -123,19 +124,20 @@ export class ProgressiveToolCatalog {
       if (this.inventory.has(name)) continue;
 
       const reason = this.host.disabledReason(name);
-      const family = reason?.kind === "excluded" ? reason.family : undefined;
-      if (family === undefined) unknown = true;
-      else excluded.add(family);
+      if (reason?.kind === "excluded") excluded.set(reason.family, reason);
+      else unknown = true;
       issues.push({
         path: ["names", index],
         reason: "invalid_value",
         message:
-          family === undefined ? name : `${name} needs the ${family} family.`,
+          reason?.kind === "excluded"
+            ? `${name} needs the ${reason.family} family.`
+            : name,
       });
     }
     if (issues.length === 0) return ok([...names]);
 
-    const [first, ...rest] = excluded;
+    const [first, ...rest] = excluded.values();
     const guidance = [];
     if (unknown)
       guidance.push("Search with query to find exact in-scope names.");
