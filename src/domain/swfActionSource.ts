@@ -343,10 +343,17 @@ interface VariableWrite {
   update: boolean;
 }
 
-const numericStep = (source: ScriptExpressions, op: number) => {
+const numericStep = (
+  source: ScriptExpressions,
+  op: number,
+  version: number,
+) => {
   const value = source.pop();
   const operator = op === 0x50 ? "++" : "--";
-  const text = `(+(${value.text}) ${operator[0]} 1)`;
+  const text =
+    version >= 6
+      ? `(_global.Number(${value.text}) ${operator[0]} 1)`
+      : `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
   source.charge(text);
   source.stack.push(
     value.operand === "reference"
@@ -359,6 +366,7 @@ const readAction = (
   code: number,
   source: ScriptExpressions,
   bindings: ActionBindings,
+  version: number,
 ): VariableWrite | undefined => {
   const offset = source.offset;
   const action = timeline.get(code);
@@ -371,7 +379,7 @@ const readAction = (
     const text = `!(${negated})`;
     source.charge(text);
     source.stack.push({ text, negated });
-  } else if (code === 0x50 || code === 0x51) numericStep(source, code);
+  } else if (code === 0x50 || code === 0x51) numericStep(source, code, version);
   else if (code === 0x3d || code === 0x40 || code === 0x52 || code === 0x53)
     readCall(code, source, bindings);
   else if (code === 0x3a || code === 0x3b) {
@@ -382,6 +390,7 @@ const readAction = (
         : bindingName(
             variable(identifier(key, offset), bindings, offset),
             offset,
+            bindings.caseInsensitive,
           );
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
@@ -405,6 +414,7 @@ const readAction = (
     const name = bindingName(
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
+      bindings.caseInsensitive,
     );
     if (value === undefined) {
       source.emit(`var ${name};`);
@@ -445,8 +455,15 @@ const preloads = [
 
 const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
 
-const bindingName = (name: string, offset: number) => {
-  if (preloadNames.has(name) || printedNames.has(name))
+const bindingName = (
+  name: string,
+  offset: number,
+  caseInsensitive: boolean,
+) => {
+  if (
+    preloadNames.has(caseInsensitive ? name.toLowerCase() : name) ||
+    printedNames.has(name)
+  )
     throw new ScriptStop("unsupported", offset);
   return name;
 };
@@ -471,7 +488,7 @@ const functionHeader = (
   const functionName =
     binding === ""
       ? null
-      : bindingName(scriptIdentifier(binding, offset), offset);
+      : bindingName(scriptIdentifier(binding, offset), offset, caseInsensitive);
   const count = reader.u16(at);
   at += 2;
   const registers = new Map<number, string>();
@@ -504,6 +521,7 @@ const functionHeader = (
     const param = bindingName(
       scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
       offset,
+      caseInsensitive,
     );
     if (unavailable.has(bindingKey(param, caseInsensitive)))
       throw new ScriptStop("unsupported", offset);
@@ -585,6 +603,7 @@ const catchBinding = (
       name: bindingName(
         variable(scriptIdentifier(binding, offset), bindings, offset),
         offset,
+        bindings.caseInsensitive,
       ),
       bindings,
     };
@@ -753,7 +772,7 @@ export const inferAvm1 = (
           const requiredVersion = operatorVersions.get(code);
           if (requiredVersion !== undefined && version < requiredVersion)
             throw new ScriptStop("unsupported", offset);
-          const assignment = readAction(code, source, bindings);
+          const assignment = readAction(code, source, bindings, version);
           if (assignment) write = assignment;
           continue;
         }

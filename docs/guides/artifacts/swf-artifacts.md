@@ -296,6 +296,10 @@ that writes back to the same register can appear as `register2++` or `register2-
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
+For example, `other = (_global.Number(i) + 1);` converts `i` to a number
+once and leaves it unchanged. The global qualifier avoids calling a local
+parameter named `Number`. SWF 5 has no global object, so the same step
+uses numeric subtraction, as in `other = (i - (-1));`.
 
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
