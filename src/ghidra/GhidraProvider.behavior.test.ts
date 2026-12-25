@@ -16,6 +16,7 @@ import {
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   existingProjectCapabilities,
   ghidraEmptyIncomingReferencesLimitation,
+  ghidraEmptyRangeReferencesLimitation,
   ghidraEmptyDossierIncomingLimitation,
   ghidraEmptyExternalOutgoingLimitation,
   ghidraEmptyInstructionOutgoingLimitation,
@@ -4981,6 +4982,7 @@ describe("Ghidra empty reference diagnostics", () => {
   it.each([
     ghidraEmptyXrefsLimitation,
     ghidraEmptyIncomingReferencesLimitation,
+    ghidraEmptyRangeReferencesLimitation,
     ghidraEmptyDossierIncomingLimitation,
   ])("points an empty result at checks this provider offers", (limitation) => {
     const offered = new Set<string>(
@@ -5000,6 +5002,7 @@ describe("Ghidra empty reference diagnostics", () => {
 const referenceCaveats = {
   xrefs: ghidraEmptyXrefsLimitation,
   incoming: ghidraEmptyIncomingReferencesLimitation,
+  range: ghidraEmptyRangeReferencesLimitation,
   dossierIncoming: ghidraEmptyDossierIncomingLimitation,
   externalOutgoing: ghidraEmptyExternalOutgoingLimitation,
   outgoing: ghidraEmptyOutgoingReferencesLimitation,
@@ -5073,6 +5076,28 @@ describe("Ghidra reference caveats", () => {
       expect(caveatsIn(limitations)).toEqual(expected);
     },
   );
+
+  it("qualifies an empty byte range as a range", async () => {
+    const limitations = await limitationsOf(
+      referenceObservation({
+        procedure: {
+          address: "0x402000",
+          name: "table",
+          symbol: null,
+          classification: null,
+          body: { available: false, reason: "a byte range was selected" },
+        },
+        direction: "incoming",
+        references: [],
+        reference_kinds_available: true,
+        unresolved_calls: [],
+        range: { start: "0x402000", end: "0x40200f" },
+      }),
+      "procedure_references",
+      { procedure: "0x402000", direction: "incoming", size: 16 },
+    );
+    expect(caveatsIn(limitations)).toEqual(["range"]);
+  });
 
   it.each<[string, Record<string, JsonValue>, ReferenceCaveat[]]>([
     [

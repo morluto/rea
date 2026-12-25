@@ -16,7 +16,7 @@ import {
   DEFAULT_INFO_LOGGING_COMMANDS,
 } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logCliResult } from "../cliLogging.js";
+import { type CliCommandFailure, logCliResult } from "../cliLogging.js";
 import { parseEnvironmentName } from "../config/environmentName.js";
 import {
   mcpHttpHostSchema,
@@ -48,7 +48,7 @@ import type { CliInstance } from "./types.js";
 import { cliDecimalField, publishArgvInput } from "./options.js";
 
 const WORKFLOW_FAILURE = "Application workflow failed";
-type CommandResult<T> = Result<T, AnalysisError | JsonValue>;
+type CommandResult<T> = Result<T, CliCommandFailure>;
 
 const infoLogger = (
   command: string,

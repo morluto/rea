@@ -18,6 +18,7 @@ import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { exportSwfLossless, type SwfLosslessRecord } from "./swfLossless.js";
 import { exportSwfOpacity } from "./swfOpacity.js";
 import { readSwfImage, type SwfImage } from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
@@ -27,6 +28,7 @@ import {
   type SwfShapeRecord,
 } from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
+import { morphSvg } from "./swfMorphShape.js";
 import { SwfSoundStream, type SwfStreamAudio } from "./swfSoundStream.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
@@ -70,6 +72,7 @@ export interface SwfMovie {
   readonly sounds: readonly SwfSound[];
   readonly images: readonly SwfImage[];
   readonly shapes: readonly SwfShape[];
+  readonly morphs: readonly (readonly SwfShape[])[];
   readonly soundStreams: readonly SwfStreamAudio[];
   readonly streamLimitations: readonly string[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
@@ -195,8 +198,9 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 class SwfTags {
   readonly scripts: SwfScript[] = [];
   readonly sounds = new Map<number, SwfSound>();
-  readonly images: SwfImage[] = [];
+  readonly images: (SwfImage | SwfLosslessRecord)[] = [];
   readonly shapes: SwfShapeRecord[] = [];
+  readonly morphs: SwfShapeRecord[] = [];
   readonly soundStreams: SwfSoundStream[] = [];
   readonly streamLimitations = new Set<string>();
   readonly counts = new Uint32Array(1024);
@@ -276,6 +280,15 @@ class SwfTags {
         this.actionScript3 =
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
         break;
+      case 20:
+      case 36:
+        this.images.push({
+          code,
+          bytes,
+          tagOffset: HEADER_BYTES + tagOffset,
+          payloadOffset: HEADER_BYTES + payloadOffset,
+        });
+        break;
       case 21:
       case 35:
       case 90:
@@ -293,7 +306,9 @@ class SwfTags {
       case 22:
       case 32:
       case 83:
-        this.shapes.push({
+      case 46:
+      case 84:
+        (code === 46 || code === 84 ? this.morphs : this.shapes).push({
           code,
           tagOffset: HEADER_BYTES + tagOffset,
           payloadOffset: HEADER_BYTES + payloadOffset,
@@ -719,9 +734,16 @@ const readMovie = (
       stream.finish(mediaBudgets),
     ),
     images: tags.value.images.map((image) =>
-      exportSwfOpacity(image, mediaBudgets),
+      "code" in image
+        ? exportSwfLossless(image, mediaBudgets)
+        : exportSwfOpacity(image, mediaBudgets),
     ),
-    shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
+    shapes: tags.value.shapes.flatMap((tag) =>
+      exportSwfShape(tag, mediaBudgets),
+    ),
+    morphs: tags.value.morphs.map((tag) =>
+      exportSwfShape(tag, mediaBudgets, morphSvg),
+    ),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

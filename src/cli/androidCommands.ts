@@ -66,7 +66,7 @@ export const registerAndroidCommands = (
     );
   register(contract("inspect_android_jni_bindings"), {
     description:
-      "Link raw DEX native declarations to static JNI export/table candidates without executing the APK",
+      "Link raw DEX native and JNA declarations to static native-library candidates without executing the APK",
     positionals: ["path"],
     fieldGroups: {
       query: {
