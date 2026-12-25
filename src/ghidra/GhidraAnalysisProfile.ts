@@ -1,4 +1,3 @@
-import { INTEL_HEX_PROGRAM_MAX_REGIONS } from "../domain/firmware/intelHexProgram.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import type {
   AnalysisProfileResolution,
@@ -167,20 +166,10 @@ export const ghidraContainerRecovery = (
 export const ghidraIntelHexUnsupportedReason = (
   target: BinaryTarget,
   platform: NodeJS.Platform,
-): string | null => {
-  if (target.format !== "intel-hex-program") return null;
-  if (platform === "win32")
-    return "Ghidra opens Intel HEX programs on Linux and macOS. To inspect the original file, use open_binary with only its path, then inspect_artifact.";
-  if (target.intelHex.regions.length > INTEL_HEX_PROGRAM_MAX_REGIONS)
-    return (
-      "Ghidra supports up to " +
-      String(INTEL_HEX_PROGRAM_MAX_REGIONS) +
-      " initialized regions for Intel HEX programs. The file has " +
-      target.intelHex.regions.length +
-      ". To inspect every region, use open_binary with only the path, then inspect_artifact."
-    );
-  return null;
-};
+): string | null =>
+  target.format === "intel-hex-program" && platform === "win32"
+    ? "Ghidra opens Intel HEX programs on Linux and macOS. To inspect the original file, use open_binary with only its path, then inspect_artifact."
+    : null;
 
 export const resolveGhidraAnalysisProfile = async (
   target: BinaryTarget,

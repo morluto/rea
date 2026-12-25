@@ -21,6 +21,7 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import {
   ghidraContainerRecovery,
+  ghidraIntelHexUnsupportedReason,
   resolveGhidraAnalysisProfile,
   resolveGhidraIntelHexAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
@@ -52,6 +53,7 @@ const hexTarget = (
     dataAddress = 0x300,
     dataByte = 0x42,
     reverseRecords = false,
+    extraRegions = 0,
   } = {},
 ): Extract<BinaryTarget, { format: "intel-hex-program" }> => {
   const records = [
@@ -60,6 +62,9 @@ const hexTarget = (
     intelHexRecord(0, 0x200, [0x70, 0x47]),
     intelHexRecord(0, 0x204, [0x70, 0x47]),
     intelHexRecord(0, dataAddress, [dataByte]),
+    ...Array.from({ length: extraRegions }, (_, index) =>
+      intelHexRecord(0, 0x1000 + index * 8, [1, 2]),
+    ),
   ];
   if (reverseRecords) records.reverse();
   const carrier = Buffer.from(
@@ -90,6 +95,13 @@ const profile = (target: ReturnType<typeof hexTarget>) =>
   expectResultValue(
     resolveGhidraIntelHexAnalysisProfile(target, identity, installation),
   );
+
+it("sets no limit of its own on the number of regions", () => {
+  const target = hexTarget(defaultSelection, { extraRegions: 1500 });
+  expect(target.intelHex.regions).toHaveLength(1505);
+  expect(ghidraIntelHexUnsupportedReason(target, "linux")).toBeNull();
+  expect(profile(target).parameters.target_format).toBe("intel-hex-program");
+});
 
 it("commits the ordered initialized byte map at the default origin", () => {
   const target = hexTarget();

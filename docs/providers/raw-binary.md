@@ -97,8 +97,10 @@ Object ownership, immutable snapshots, and the no-mutation policy still apply.
 
 For Cortex-M code that references another initialized region, you can open a
 complete Intel HEX file as one static program with Ghidra 12.2 on Linux or macOS.
-The import supports up to 1024 initialized regions with flat addressing,
-using unextended data or type `04` bases.
+The import supports flat addressing, using unextended data or type `04` bases.
+A file split into many thousands of regions takes Ghidra longer to start: about
+45 seconds for 20,000. If startup runs out of time, raise
+`ghidra.startup_timeout_ms` with `update_analysis_settings`.
 
 Take the Cortex-M variant from the device's chip. Ask the caller which device the
 file is for, or which provider to use, when either is unknown. If you do not know

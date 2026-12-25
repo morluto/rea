@@ -1,5 +1,4 @@
 import { intelHexInventorySupportsFlatAddresses } from "./firmware/hexRecords.js";
-import { INTEL_HEX_PROGRAM_MAX_REGIONS } from "./firmware/intelHexProgram.js";
 import { readEvidencePayload } from "./evidenceValidation.js";
 import type { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { ok, type Result } from "./result.js";
@@ -558,8 +557,7 @@ const intelHexProgramProbes = (
     inventory.coverage.status !== "complete" ||
     root?.kind !== "hex-records" ||
     !intelHexInventorySupportsFlatAddresses(root) ||
-    root.region_count < 2 ||
-    root.region_count > INTEL_HEX_PROGRAM_MAX_REGIONS
+    root.region_count < 2
   )
     return [];
 

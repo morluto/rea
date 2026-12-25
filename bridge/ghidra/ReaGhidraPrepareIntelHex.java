@@ -8,9 +8,7 @@ import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.mem.MemoryBlockSourceInfo;
-import java.io.InputStream;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -20,9 +18,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 public final class ReaGhidraPrepareIntelHex extends HeadlessScript {
-    private static final int MAX_REGIONS = 1024;
     private static final long ADDRESS_LIMIT = 1L << 32;
-    private static final int MAX_PLAN_BYTES = 11 + MAX_REGIONS * 22;
     private static final Pattern DECIMAL = Pattern.compile("[0-9]{1,10}");
 
     private record Region(long start, long length, long fileOffset) {}
@@ -115,16 +111,9 @@ public final class ReaGhidraPrepareIntelHex extends HeadlessScript {
         if (!path.isAbsolute() || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Intel HEX plan must be an absolute path to a regular file");
         }
-        byte[] bytes;
-        try (InputStream input = Files.newInputStream(path)) {
-            bytes = input.readNBytes(MAX_PLAN_BYTES + 1);
-        }
-        if (bytes.length > MAX_PLAN_BYTES) {
-            throw new IllegalArgumentException("Intel HEX plan exceeds " + MAX_PLAN_BYTES + " bytes");
-        }
-        String[] lines = new String(bytes, StandardCharsets.UTF_8).split("\n", -1);
-        if (lines.length < 3 || lines.length > MAX_REGIONS + 2 || !lines[lines.length - 1].isEmpty()) {
-            throw new IllegalArgumentException("Intel HEX plan requires Reset and 1 to 1024 regions, with a final LF");
+        String[] lines = Files.readString(path).split("\n", -1);
+        if (lines.length < 3 || !lines[lines.length - 1].isEmpty()) {
+            throw new IllegalArgumentException("Intel HEX plan requires Reset and at least one region, with a final LF");
         }
         long reset = decimal(lines[0], 1);
         if (reset >= ADDRESS_LIMIT || reset % 2 != 0) {

@@ -17,8 +17,6 @@ import {
 import type { HexRecordImage } from "./hexRecords.js";
 import { thumbInstructionBytes } from "./thumbInstruction.js";
 
-export const INTEL_HEX_PROGRAM_MAX_REGIONS = 1024;
-
 export interface IntelHexSelection {
   readonly variant: ArchitectureVariant;
   readonly vectorAddress: number;
