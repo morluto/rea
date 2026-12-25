@@ -17,6 +17,34 @@ const drainKeys = Buffer.from([
   0xff,
 ]);
 
+const keyBinding = (reader: BinaryReader, binding: number, exit: number) => {
+  if (binding + 3 > exit || reader.u8(binding) !== 0x96) return;
+  const size = reader.u16(binding + 1);
+  const define = binding + 3 + size;
+  if (
+    size < 2 ||
+    define >= exit ||
+    reader.u8(define - 2) !== 4 ||
+    reader.u8(define - 1) !== 0
+  )
+    return;
+  if (size >= 4 && reader.u8(define) === 0x3c)
+    return {
+      key: reader.range(binding + 3, size - 2, "key name"),
+      body: define + 1,
+    };
+  if (
+    size === 2 &&
+    define + 5 <= exit &&
+    reader.u8(define) === 0x87 &&
+    reader.u16(define + 1) === 1 &&
+    reader.u8(define + 3) !== 0 &&
+    reader.u8(define + 4) === 0x17
+  )
+    return { key: reader.u8(define + 3), body: define + 5 };
+  return;
+};
+
 export const readAvm1Enumeration = (
   reader: BinaryReader,
   step: number,
@@ -33,21 +61,12 @@ export const readAvm1Enumeration = (
     return stop();
 
   const exit = binding + reader.i16(binding - 2);
-  if (exit > end || binding + 3 > exit || reader.u8(binding) !== 0x96)
-    return stop();
-  const size = reader.u16(binding + 1);
-  const define = binding + 3 + size;
-  if (
-    size < 4 ||
-    define + 6 > exit ||
-    reader.u8(define - 2) !== 4 ||
-    reader.u8(define - 1) !== 0 ||
-    reader.u8(define) !== 0x3c
-  )
-    return stop();
+  if (exit > end) return stop();
+  const target = keyBinding(reader, binding, exit);
+  if (!target || target.body + 5 > exit) return stop();
   const drain = exit - drainKeys.length;
   const cleanup =
-    drain >= define + 6 &&
+    drain >= target.body + 5 &&
     reader.range(drain, drainKeys.length, "key cleanup").equals(drainKeys)
       ? drain
       : undefined;
@@ -62,8 +81,7 @@ export const readAvm1Enumeration = (
     binding,
     back,
     cleanup,
-    key: reader.range(binding + 3, size - 2, "key name"),
-    body: define + 1,
+    ...target,
     exit,
   };
 };

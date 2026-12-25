@@ -552,20 +552,15 @@ const functionHeader = (
   };
 };
 
-const storeRegister = (
-  body: Buffer,
-  source: ScriptExpressions,
+const registerBinding = (
+  index: number,
   bindings: ActionBindings,
   canDeclare: boolean,
-  next: number | undefined,
+  offset: number,
 ) => {
-  const offset = source.offset;
-  if (body.length !== 1) throw new ScriptStop("malformed", offset);
-  const index = body[0]!;
   if (bindings.limit === undefined || (index === 0 && bindings.limit === 0))
     throw new ScriptStop("unsupported", offset);
   if (index > bindings.limit) throw new ScriptStop("malformed", offset);
-  const value = source.pop();
   const existing = bindings.registers.get(index);
   const name = existing ?? "register" + index;
   if (!existing) {
@@ -580,6 +575,26 @@ const storeRegister = (
     bindings.generatedNames.add(name);
   } else if (preloadNames.has(name))
     throw new ScriptStop("unsupported", offset);
+  return { existing, name };
+};
+
+const storeRegister = (
+  body: Buffer,
+  source: ScriptExpressions,
+  bindings: ActionBindings,
+  canDeclare: boolean,
+  next: number | undefined,
+) => {
+  const offset = source.offset;
+  if (body.length !== 1) throw new ScriptStop("malformed", offset);
+  const index = body[0]!;
+  const { existing, name } = registerBinding(
+    index,
+    bindings,
+    canDeclare,
+    offset,
+  );
+  const value = source.pop();
   const update =
     existing && value.update?.name === name ? value.update.operator : undefined;
   if (next === 0x4f && !bindings.parent && source.stack.length === 2) {
@@ -741,23 +756,37 @@ export const inferAvm1 = (
             throw new ScriptStop("unsupported", offset);
           const object = source.pop();
           const enumeration = readAvm1Enumeration(reader, cursor, end);
-          const name = new ScriptExpressions(budget);
-          name.offset = enumeration.binding;
-          readOperands(0x96, enumeration.key, version, name, pool, bindings);
-          if (name.stack.length !== 1)
-            throw new ScriptStop("unsupported", offset);
-          const key = bindingName(
-            variable(identifier(name.pop(), offset), bindings, offset),
-            offset,
-            bindings.caseInsensitive,
-          );
+          let target: string;
+          let keyScope = bindings;
+          if (typeof enumeration.key === "number") {
+            keyScope = { ...bindings, registers: new Map(bindings.registers) };
+            const { existing, name } = registerBinding(
+              enumeration.key,
+              keyScope,
+              true,
+              enumeration.binding,
+            );
+            target = existing ?? "var " + name;
+          } else {
+            const name = new ScriptExpressions(budget);
+            name.offset = enumeration.binding;
+            readOperands(0x96, enumeration.key, version, name, pool, bindings);
+            if (name.stack.length !== 1)
+              throw new ScriptStop("unsupported", offset);
+            const local = bindingName(
+              variable(identifier(name.pop(), offset), bindings, offset),
+              offset,
+              bindings.caseInsensitive,
+            );
+            target = "var " + local;
+          }
           const body = translate(
             enumeration.body,
             enumeration.back,
             depth + 1,
             pool,
             "branch",
-            bindings,
+            keyScope,
             enumeration.cleanup === undefined
               ? { step: cursor }
               : { step: cursor, exit: enumeration.cleanup },
@@ -771,7 +800,7 @@ export const inferAvm1 = (
             body.jump === undefined
               ? body.source
               : [body.source, "break;"].filter(Boolean).join("\n");
-          source.emit(`for (var ${key} in ${object.text}) ${braced(lines)}`);
+          source.emit(`for (${target} in ${object.text}) ${braced(lines)}`);
           cursor = enumeration.exit;
           straightLineStart = cursor;
           write = undefined;

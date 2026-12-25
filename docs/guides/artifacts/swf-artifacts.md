@@ -303,8 +303,12 @@ that writes back to the same register can appear as `register2++` or `register2-
 
 In a function, MTASC can enumerate an object with `ActionEnumerate2`.
 REA shows `for (var k in v)` when the loop saves each key in register
-zero, tests it against `null` and declares the local variable before the
-body. The back edge and any `continue` must return to the same key test.
+zero, tests it against `null` and declares a local key. If the loop
+copies the key to another register, REA can show `for (var register2 in v)`
+or reuse an existing name. The loop might run zero times, so a new key
+register alone cannot justify a read after the loop.
+
+The back edge and any `continue` must return to the same key test.
 A `break` must jump to a cleanup loop that discards the remaining keys
 through the final `null`. Nested loops keep their own key tests and
 cleanup. If the temporary register is already in use, the listing stays
