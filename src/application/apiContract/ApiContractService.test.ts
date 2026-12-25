@@ -405,7 +405,7 @@ it.each([
         details: { issues: [{ path: ["path"], reason: "invalid_format" }] },
       });
       expect(refusal.remediation.action).toContain(format);
-      expect(refusal.details.related_parameters).toEqual(["format"]);
+      expect(refusal.details?.related_parameters).toEqual(["format"]);
     } finally {
       await resources.close();
     }
