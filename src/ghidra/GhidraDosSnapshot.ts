@@ -6,6 +6,7 @@ import {
 } from "../resources/index.js";
 import {
   dosMzDeclaredImageByteLength,
+  dosMzImageExtentIssue,
   readDosMzDeclarations,
   parseDeclaredMzHeaderEvidence,
   withMzWindowsHeaderSignature,
@@ -50,7 +51,8 @@ export const attestGhidraDosSnapshot = async (
   if (!declarations.ok) return declarations;
   const extent = dosMzDeclaredImageByteLength(declarations.value);
   if (!extent.ok) return extent;
-  if (extent.value > fileBytes) return err("truncated DOS MZ load module");
+  const extentIssue = dosMzImageExtentIssue(extent.value, fileBytes);
+  if (extentIssue !== undefined) return err(extentIssue);
   const captureBytes = Math.max(headerBytes, extent.value);
   const prefix = Buffer.allocUnsafe(captureBytes);
   header.copy(prefix);

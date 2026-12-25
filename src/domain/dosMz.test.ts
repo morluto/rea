@@ -204,7 +204,7 @@ describe("DOS MZ load-module validation", () => {
   it("rejects a truncated relocation table even when the file size is known", () => {
     const bytes = dosMz();
     bytes.writeUInt16LE(1, 6);
-    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toMatchObject({
+    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toEqual({
       ok: false,
       error:
         "truncated DOS MZ relocation table: the table ends at byte 32 but only 30 bytes were read",
