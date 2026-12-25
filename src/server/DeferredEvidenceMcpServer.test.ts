@@ -1,4 +1,5 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
   Client,
   InMemoryTransport,
@@ -14,6 +15,7 @@ import { COMPACT_OUTPUT_SCHEMA_PRESENTATION } from "../contracts/mcpSchemaPresen
 import { isRecord } from "../kernel/isRecord.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import { DeferredEvidenceMcpServer } from "./DeferredEvidenceMcpServer.js";
+import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { waitFor } from "../../tests/support/testWait.js";
 import {
@@ -398,7 +400,12 @@ it("discovers without initialization, then shares one canonical runtime and pres
     expect((await a).structuredContent).toEqual({ n: 3 });
     expect((await b).structuredContent).toEqual({ n: 7 });
     expect(f.loads()).toBe(1);
-    expect(f.calls.mock.calls[0]?.[1].mcpReq._meta?.caller).toBe("retained");
+    expect(f.calls).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        mcpReq: expect.objectContaining({ _meta: { caller: "retained" } }),
+      }),
+    );
     expect(await f.client.listTools()).toEqual(before);
     expect(changed).not.toHaveBeenCalled();
     const invalid = await f.client.callTool({
@@ -524,21 +531,38 @@ it("does not execute a tool cancelled while canonical loading is pending", async
   }
 });
 
-it("validates only the independent caller when its peer cancels during shared loading", async () => {
+it("releases a cancelled validator while its peer still waits for shared loading", async () => {
   const startup = phaseGate();
-  const f = await fixture({ startup });
-  const secondRequest = phaseArrival();
+  const register = vi.spyOn(RequestTrackingMcpServer.prototype, "registerTool");
+  const { f, coldTool } = await fixture({ startup })
+    .then((f) => ({
+      f,
+      coldTool: register.mock.results[0],
+    }))
+    .finally(() => register.mockRestore());
+  const standard =
+    coldTool?.type === "return"
+      ? coldTool.value.inputSchema?.["~standard"]
+      : undefined;
+  if (standard === undefined) throw new Error("Missing cold tool validator");
+  const secondValidation = phaseArrival();
+  const settled: unknown[] = [];
+  const validate = standard.validate;
+  const observe = vi
+    .spyOn(standard, "validate")
+    .mockImplementation(async (value) => {
+      const n = isRecord(value) ? value.n : undefined;
+      if (n === 8) secondValidation.arrive();
+      try {
+        return await validate(value);
+      } finally {
+        settled.push(n);
+      }
+    });
   const cancelled = phaseArrival();
-  let toolCalls = 0;
   const previous = f.serverTransport.onmessage;
   f.serverTransport.onmessage = (message, extra) => {
     previous?.(message, extra);
-    if (
-      "method" in message &&
-      message.method === "tools/call" &&
-      ++toolCalls === 2
-    )
-      secondRequest.arrive();
     if ("method" in message && message.method === "notifications/cancelled")
       cancelled.arrive();
   };
@@ -554,12 +578,15 @@ it("validates only the independent caller when its peer cancels during shared lo
     await startup.reached(a, "shared initialization");
     const b = f.client.callTool({ name: "fixture", arguments: { n: 8 } });
     pending.push(b);
-    await secondRequest.reached(b, "independent caller admission");
+    await secondValidation.reached(b, "independent caller validation");
     controller.abort();
     await cancelled.reached(
       f.server.ensureRuntime(),
       "peer cancellation notification",
     );
+    await yieldToEventLoop();
+    expect([...settled]).toEqual([7]);
+    expect(f.validated).not.toHaveBeenCalled();
     startup.release();
     await a;
     expect((await b).structuredContent).toEqual({ n: 8 });
@@ -570,6 +597,7 @@ it("validates only the independent caller when its peer cancels during shared lo
     controller.abort();
     startup.release();
     await Promise.allSettled([...pending, f.server.ensureRuntime()]);
+    observe.mockRestore();
     if (previous === undefined) delete f.serverTransport.onmessage;
     else f.serverTransport.onmessage = previous;
   }
