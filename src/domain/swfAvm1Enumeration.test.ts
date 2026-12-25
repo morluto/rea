@@ -24,16 +24,22 @@ const trace = (name: string) => [
   0x26,
 ];
 
-const enumerate = (body: number[], assign = key, shift = 0) => {
+const enumerate = (
+  body: number[],
+  assign = key,
+  shift = 0,
+  cleanup: number[] = [],
+) => {
   const size = assign.length + body.length + 5;
   return [
     ...slot(1),
     0x55,
     ...test,
-    ...jump(size, 0x9d),
+    ...jump(size + cleanup.length, 0x9d),
     ...assign,
     ...body,
     ...jump(-(test.length + 5 + size) + shift),
+    ...cleanup,
   ];
 };
 
@@ -107,6 +113,40 @@ it("recognizes a continue only at the next key test", () => {
     ),
   });
   expect(infer(enumerate(body(1))).status).toBe("unsupported");
+});
+
+const drain = [...push(2), 0x49, 0x12, ...jump(-11, 0x9d)];
+it("breaks to a null-terminated key cleanup without consuming the following statement", () => {
+  const after = trace("k");
+  const check = [...push(5, 1), 0x12, ...jump(5, 0x9d)];
+  const body = [...check, ...jump(after.length + 5), ...after];
+  expect(infer([...enumerate(body, key, 0, drain), 7])).toMatchObject({
+    source: expect.stringContaining(
+      "for (var k in v) {\n    if (true) {\n      break;\n    }\n    trace(k);\n  }\n  stop();",
+    ),
+  });
+});
+
+it("allows a direct break at the end of an inner enumeration", () => {
+  const inner = enumerate([...trace("j"), ...jump(5)], declare("j"), 0, drain);
+  expect(infer(enumerate([...inner, ...trace("k")]))).toMatchObject({
+    source: expect.stringContaining(
+      "for (var j in v) {\n      trace(j);\n      break;\n    }\n    trace(k);",
+    ),
+  });
+});
+
+it("declines a break that misses the cleanup or leaves keys behind", () => {
+  const wrong = [...drain];
+  wrong[wrong.length - 2] = 0xf6;
+  for (const bytes of [
+    enumerate(jump(5)),
+    enumerate(jump(5), key, 0, wrong),
+    enumerate(jump(6), key, 0, drain),
+    enumerate(jump(5 + drain.length), key, 0, drain),
+    enumerate(jump(5), key, 1, drain),
+  ])
+    expect(infer(bytes).status).toBe("unsupported");
 });
 
 it("declines shifted targets, mismatched bindings and a live temporary", () => {
