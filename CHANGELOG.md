@@ -310,6 +310,8 @@
 
 - Reassemble older SWF JPEGs that share one `JPEGTables` record. Keep the original image tag when the tables are missing, repeated or invalid, including zero quantization values and impossible Huffman code lengths.
 
+- Reject reserved SWF event sound formats and name the invalid format in the error. Defined codecs without a converter still keep their original payloads. [#24701](https://github.com/morluto/rea/pull/24701). Thanks @XiaoBinGan.
+
 - [Extract SWF event sounds](docs/guides/artifacts/swf-artifacts.md#extract-event-sounds) by character ID. MP3 files keep their original frame bytes. The signed playback offset appears separately in the inventory. Extract PCM and decode Flash ADPCM as WAV files. If a byte limit prevents WAV export, the original samples remain available with the minimum allowance needed.
 
 - Skip SWF audio streams with nonzero reserved header bits and distinguish them from headers with an invalid length. Later valid streams remain available. [#24695](https://github.com/morluto/rea/pull/24695). Thanks @XiaoBinGan.
