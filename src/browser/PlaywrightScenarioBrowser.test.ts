@@ -136,20 +136,16 @@ it.skipIf(process.platform === "win32")(
   "passes the caller-selected symlink-parent executable to the launch boundary",
   async () => {
     const root = await createTestTempDirectory("rea-browser-caller-path-");
-    try {
-      await mkdir(join(root, "real/inner"), { recursive: true });
-      await symlink(join(root, "real/inner"), join(root, "link"));
-      const selected = absoluteCallerPath("link/../browser", { cwd: root });
-      const { options } = await rejectedLaunch(
-        browserScenarioSchema.parse({
-          ...launchScenario,
-          browser: { mode: "launch", executable_path: selected },
-        }),
-      );
-      expect(options?.executablePath).toBe(`${root}/link/../browser`);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await mkdir(join(root, "real/inner"), { recursive: true });
+    await symlink(join(root, "real/inner"), join(root, "link"));
+    const selected = absoluteCallerPath("link/../browser", { cwd: root });
+    const { options } = await rejectedLaunch(
+      browserScenarioSchema.parse({
+        ...launchScenario,
+        browser: { mode: "launch", executable_path: selected },
+      }),
+    );
+    expect(options?.executablePath).toBe(`${root}/link/../browser`);
   },
 );
 
@@ -158,31 +154,27 @@ it("keeps Termux execution support when launching Chromium on Android", async ()
   const prefixRoot = await createTestTempDirectory("rea-android-termux-");
   const prefixTmp = join(prefixRoot, "tmp");
   await mkdir(prefixTmp, { recursive: true });
-  try {
-    const { profile, options } = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        LANG: "selected-language",
-        PREFIX: prefixRoot,
-      },
-    });
-    expect(profile.startsWith(prefixTmp)).toBe(true);
-    expect(options?.chromiumSandbox).toBe(false);
-    expect(options?.args).toEqual([
-      "--single-process",
-      "--disable-dev-shm-usage",
-    ]);
-    expect(options?.artifactsDir).toBe(join(profile, "playwright-artifacts"));
-    expect(options?.env).toEqual({
+  const { profile, options } = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
       LANG: "selected-language",
-      TMPDIR: `${prefixRoot}/tmp`,
-      LD_PRELOAD: `${prefixRoot}/lib/libtermux-exec.so`,
-      TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
-    });
-    await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await rm(prefixRoot, { recursive: true, force: true });
-  }
+      PREFIX: prefixRoot,
+    },
+  });
+  expect(profile.startsWith(prefixTmp)).toBe(true);
+  expect(options?.chromiumSandbox).toBe(false);
+  expect(options?.args).toEqual([
+    "--single-process",
+    "--disable-dev-shm-usage",
+  ]);
+  expect(options?.artifactsDir).toBe(join(profile, "playwright-artifacts"));
+  expect(options?.env).toEqual({
+    LANG: "selected-language",
+    TMPDIR: `${prefixRoot}/tmp`,
+    LD_PRELOAD: `${prefixRoot}/lib/libtermux-exec.so`,
+    TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
+  });
+  await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("places Android profiles and Playwright artifacts under caller TMPDIR or Termux PREFIX/tmp", async () => {
@@ -190,77 +182,72 @@ it("places Android profiles and Playwright artifacts under caller TMPDIR or Term
   const prefixRoot = await createTestTempDirectory("rea-android-prefix-");
   const prefixTmp = join(prefixRoot, "tmp");
   await mkdir(prefixTmp, { recursive: true });
-  try {
-    const withTmpdir = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        TMPDIR: `  ${explicitTmp}  `,
-        PREFIX: `${prefixRoot}///`,
-      },
-    });
-    expect(withTmpdir.profile.startsWith(explicitTmp)).toBe(true);
-    expect(withTmpdir.options?.artifactsDir).toBe(
-      join(withTmpdir.profile, "playwright-artifacts"),
-    );
-    expect(withTmpdir.options?.env?.TMPDIR).toBe(explicitTmp);
-    expect(withTmpdir.options?.env?.LD_PRELOAD).toBe(
-      `${prefixRoot}/lib/libtermux-exec.so`,
-    );
-    await expect(access(withTmpdir.profile)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+  const withTmpdir = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
+      TMPDIR: `  ${explicitTmp}  `,
+      PREFIX: `${prefixRoot}///`,
+    },
+  });
+  expect(withTmpdir.profile.startsWith(explicitTmp)).toBe(true);
+  expect(withTmpdir.options?.artifactsDir).toBe(
+    join(withTmpdir.profile, "playwright-artifacts"),
+  );
+  expect(withTmpdir.options?.env?.TMPDIR).toBe(explicitTmp);
+  expect(withTmpdir.options?.env?.LD_PRELOAD).toBe(
+    `${prefixRoot}/lib/libtermux-exec.so`,
+  );
+  await expect(access(withTmpdir.profile)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const withBlankTmpdirAndPrefix = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        TMPDIR: "   ",
-        PREFIX: `${prefixRoot}///`,
-      },
-    });
-    expect(withBlankTmpdirAndPrefix.profile.startsWith(prefixTmp)).toBe(true);
-    expect(withBlankTmpdirAndPrefix.options?.artifactsDir).toBe(
-      join(withBlankTmpdirAndPrefix.profile, "playwright-artifacts"),
-    );
-    expect(withBlankTmpdirAndPrefix.options?.env?.TMPDIR).toBe(
-      `${prefixRoot}/tmp`,
-    );
-    expect(withBlankTmpdirAndPrefix.options?.env?.LD_PRELOAD).toBe(
-      `${prefixRoot}/lib/libtermux-exec.so`,
-    );
-    await expect(
-      access(withBlankTmpdirAndPrefix.profile),
-    ).rejects.toMatchObject({ code: "ENOENT" });
+  const withBlankTmpdirAndPrefix = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
+      TMPDIR: "   ",
+      PREFIX: `${prefixRoot}///`,
+    },
+  });
+  expect(withBlankTmpdirAndPrefix.profile.startsWith(prefixTmp)).toBe(true);
+  expect(withBlankTmpdirAndPrefix.options?.artifactsDir).toBe(
+    join(withBlankTmpdirAndPrefix.profile, "playwright-artifacts"),
+  );
+  expect(withBlankTmpdirAndPrefix.options?.env?.TMPDIR).toBe(
+    `${prefixRoot}/tmp`,
+  );
+  expect(withBlankTmpdirAndPrefix.options?.env?.LD_PRELOAD).toBe(
+    `${prefixRoot}/lib/libtermux-exec.so`,
+  );
+  await expect(access(withBlankTmpdirAndPrefix.profile)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const withBlankPrefixOnly = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        TMPDIR: explicitTmp,
-        PREFIX: "   ",
-      },
-    });
-    expect(withBlankPrefixOnly.profile.startsWith(explicitTmp)).toBe(true);
-    expect(withBlankPrefixOnly.options?.env?.LD_PRELOAD).toBeUndefined();
-    await expect(access(withBlankPrefixOnly.profile)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+  const withBlankPrefixOnly = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
+      TMPDIR: explicitTmp,
+      PREFIX: "   ",
+    },
+  });
+  expect(withBlankPrefixOnly.profile.startsWith(explicitTmp)).toBe(true);
+  expect(withBlankPrefixOnly.options?.env?.LD_PRELOAD).toBeUndefined();
+  await expect(access(withBlankPrefixOnly.profile)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const nonAndroid = await rejectedLaunch(launchScenario, {
-      platform: "linux",
-      environment: {
-        TMPDIR: explicitTmp,
-        PREFIX: prefixRoot,
-      },
-    });
-    expect(nonAndroid.profile.startsWith(explicitTmp)).toBe(false);
-    expect(nonAndroid.profile.startsWith(prefixTmp)).toBe(false);
-    expect(nonAndroid.options?.artifactsDir).toBe(
-      join(nonAndroid.profile, "playwright-artifacts"),
-    );
-    expect(nonAndroid.options?.args).toEqual([]);
-  } finally {
-    await rm(explicitTmp, { recursive: true, force: true });
-    await rm(prefixRoot, { recursive: true, force: true });
-  }
+  const nonAndroid = await rejectedLaunch(launchScenario, {
+    platform: "linux",
+    environment: {
+      TMPDIR: explicitTmp,
+      PREFIX: prefixRoot,
+    },
+  });
+  expect(nonAndroid.profile.startsWith(explicitTmp)).toBe(false);
+  expect(nonAndroid.profile.startsWith(prefixTmp)).toBe(false);
+  expect(nonAndroid.options?.artifactsDir).toBe(
+    join(nonAndroid.profile, "playwright-artifacts"),
+  );
+  expect(nonAndroid.options?.args).toEqual([]);
 });
 
 it("supplies and cleans up an Android artifactsDir for connectOverCDP", async () => {
@@ -315,48 +302,44 @@ it("supplies and cleans up an Android artifactsDir for connectOverCDP", async ()
       } as unknown as Browser;
     },
   );
-  try {
-    await expect(
-      openPlaywrightScenarioBrowser(
-        connectScenario,
-        { TMPDIR: explicitTmp },
-        {
-          platform: "android",
-          launcher: {
-            launchPersistentContext: vi.fn(),
-            connectOverCDP: connectOverCDPFail,
-          },
-        },
-      ),
-    ).rejects.toThrow("cdp handshake failed");
-    expect(observedFailureArtifactsDir).toBeDefined();
-    expect(observedFailureArtifactsDir!.startsWith(explicitTmp)).toBe(true);
-    await expect(access(observedFailureArtifactsDir!)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-
-    const opened = await openPlaywrightScenarioBrowser(
+  await expect(
+    openPlaywrightScenarioBrowser(
       connectScenario,
       { TMPDIR: explicitTmp },
       {
         platform: "android",
         launcher: {
           launchPersistentContext: vi.fn(),
-          connectOverCDP: connectOverCDPSuccess,
+          connectOverCDP: connectOverCDPFail,
         },
       },
-    );
-    expect(observedSuccessArtifactsDir).toBeDefined();
-    expect(observedSuccessArtifactsDir!.startsWith(explicitTmp)).toBe(true);
-    await expect(access(observedSuccessArtifactsDir!)).resolves.toBeUndefined();
-    await opened.cleanup.close();
-    expect(closeBrowser).toHaveBeenCalledTimes(1);
-    await expect(access(observedSuccessArtifactsDir!)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  } finally {
-    await rm(explicitTmp, { recursive: true, force: true });
-  }
+    ),
+  ).rejects.toThrow("cdp handshake failed");
+  expect(observedFailureArtifactsDir).toBeDefined();
+  expect(observedFailureArtifactsDir!.startsWith(explicitTmp)).toBe(true);
+  await expect(access(observedFailureArtifactsDir!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  const opened = await openPlaywrightScenarioBrowser(
+    connectScenario,
+    { TMPDIR: explicitTmp },
+    {
+      platform: "android",
+      launcher: {
+        launchPersistentContext: vi.fn(),
+        connectOverCDP: connectOverCDPSuccess,
+      },
+    },
+  );
+  expect(observedSuccessArtifactsDir).toBeDefined();
+  expect(observedSuccessArtifactsDir!.startsWith(explicitTmp)).toBe(true);
+  await expect(access(observedSuccessArtifactsDir!)).resolves.toBeUndefined();
+  await opened.cleanup.close();
+  expect(closeBrowser).toHaveBeenCalledTimes(1);
+  await expect(access(observedSuccessArtifactsDir!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("does not launch a browser for an already-cancelled opening", async () => {
@@ -1805,7 +1788,6 @@ it("retries Android artifactsDir removal after a late handshake without re-closi
       );
     } finally {
       vi.useRealTimers();
-      await rm(explicitTmp, { recursive: true, force: true });
     }
   }
 });

@@ -91,6 +91,10 @@ export const ghidraEmptyIncomingReferencesLimitation =
   "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. " +
   UNRECORDED_REFERENCE_CHECKS;
 
+export const ghidraEmptyRangeReferencesLimitation =
+  "Ghidra's ReferenceManager returned no actionable references into this byte range in this session. An empty list reflects what this analysis resolved, not proof that the range is unreferenced; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
+
 export const ghidraEmptyDossierIncomingLimitation =
   "Ghidra's ReferenceManager returned no actionable incoming references from outside this function's body in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function: synthetic entry-point references are omitted before the dossier's body filter, and sources inside the body are excluded (a self-recursive call is one), so the list can be empty even when such edges exist. In-body edges remain visible in the outgoing references and disassembly, and procedure_references(incoming) reads the same ReferenceManager stream without the in-body exclusion (it omits synthetic entry-point references as well) to separate the cases. " +
   UNRECORDED_REFERENCE_CHECKS;
@@ -263,7 +267,7 @@ export const ghidraOperationLimitations = (
       ];
     case "procedure_references":
       return [
-        "References cover the complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
+        "For a function, references cover its complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
         "Reference kinds are direct Ghidra ReferenceManager observations; unresolved computed flows without a target are absent and remain unknown.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",
       ];

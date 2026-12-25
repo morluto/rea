@@ -88,7 +88,7 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
     case 0x24:
       return source.push(signedByte());
     case 0x25:
-      return source.push(String((input.uint() << 16) >> 16));
+      return source.push(String(input.signedShort()));
     case 0x26:
       return source.push("true");
     case 0x27:

@@ -108,3 +108,40 @@ it("still records caller sources when an explicit writer exists", () => {
   expect(result).toMatchObject({ ok: true, value: "complete" });
   expect(recorded).toEqual([source.evidence_id]);
 });
+
+it("reports completed Evidence as retained only when the ledger confirms it", () => {
+  const completed = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "compare_artifacts",
+      parameters: {},
+      result: "complete",
+      evidenceLinks: [source.evidence_id],
+    },
+  );
+  const cancelled = new AnalysisCancelledError("compare_artifacts", {
+    cause: "caller",
+  });
+  const failure = new EvidenceIntegrityError("Recorder failed");
+  const result = retainAnalysisResultSources(
+    "compare_artifacts",
+    () => err(failure),
+    {
+      ...withEvidenceSources(err(cancelled), [source]),
+      completedEvidence: completed,
+    },
+    {
+      evidenceForAnalysis: (id) =>
+        id === completed.evidence_id ? completed : undefined,
+    },
+  );
+  if (result.ok) throw new Error("Expected source recording failure");
+  expect(result.error).toBe(cancelled);
+  expect(cancelled.secondaryFailures).toEqual([failure]);
+  expect(cancelled.sourcePublicationRecovery?.completed).toEqual({
+    kind: "retained-evidence",
+    evidence_id: completed.evidence_id,
+    source_closure: "not-established",
+  });
+});

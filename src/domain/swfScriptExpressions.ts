@@ -37,6 +37,7 @@ export type Avm1Operand =
   | "constant"
   | "undefined"
   | "reference"
+  | { readonly timeline: boolean; readonly discardable: boolean }
   | "call"
   | "delete"
   | number;

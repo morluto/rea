@@ -1,14 +1,9 @@
 import { z } from "zod";
 
 import {
-  findOverlappingFatSlices,
-  readFatContainerHeader,
-  readFatHeaderPrefix,
   readMachoHeaderPrefixFacts,
-  validateFatSlice,
   type FatSliceDeclaration,
 } from "./apple/machoContainer.js";
-import { machoCpuSubtypeBase } from "./apple/machoCpuIdentity.js";
 import {
   MachoLoadCommandCursor,
   machoCommandTableIssue,
@@ -232,131 +227,10 @@ export function* machoUuidReads(
   return ok({ cpuType, cpuSubtype, uuid: observed });
 }
 
-const readThinImage = (
-  bytes: Buffer,
-  offset: number,
-  end: number,
-): Result<MachOImageUuid, MachOUuidParseError> => {
-  const decoder = machoUuidReads(end - offset);
-  let step = decoder.next();
-  while (!step.done) {
-    const request = step.value;
-    step = decoder.next(
-      bytes.subarray(
-        offset + request.offset,
-        Math.min(end, offset + request.offset + request.length),
-      ),
-    );
-  }
-  return step.value;
-};
-
-const thinEntry = (identity: MachOImageUuid): MachOUuidEntry => ({
-  cpuType: identity.cpuType,
-  cpuSubtypeBase: machoCpuSubtypeBase(identity.cpuSubtype),
-  uuid: identity.uuid,
-});
-
-export const readMachoUuidEntries = (
-  bytes: Buffer,
-): Result<MachOUuidEntry[], MachOUuidParseError> => {
-  const container = readFatContainerHeader(bytes, bytes.length);
-  if (container.state === "not-fat") {
-    const image = readThinImage(bytes, 0, bytes.length);
-    return image.ok ? ok([thinEntry(image.value)]) : image;
-  }
-  if (container.state === "needs-data")
-    return err(
-      truncatedInput(
-        MACHO_FORMAT,
-        "the universal Mach-O container table is truncated",
-        { offset: 0, field: "fat_header" },
-      ),
-    );
-  if (container.state === "truncated")
-    return err(
-      truncatedInput(MACHO_FORMAT, container.reason, {
-        field: "fat_header",
-        extent: container.extent,
-      }),
-    );
-  if (container.state === "malformed") {
-    const site = { offset: 0, field: "fat_header" };
-    return err(
-      readFatHeaderPrefix(bytes).state === "incomplete"
-        ? truncatedInput(MACHO_FORMAT, container.reason, site)
-        : malformedInput(MACHO_FORMAT, container.reason, site),
-    );
-  }
-  for (const declaration of container.slices) {
-    const rangeIssue = validateFatSlice(
-      declaration,
-      bytes.length,
-      container.tableEnd,
-    );
-    if (rangeIssue !== null)
-      return err(
-        fatSliceRangeParseFailure(declaration, bytes.length, rangeIssue),
-      );
-  }
-  const overlap = findOverlappingFatSlices(container.slices);
-  if (overlap !== null)
-    return err(
-      malformedInput(
-        MACHO_FORMAT,
-        `FAT architectures ${overlap[0].index} and ${overlap[1].index} have overlapping slice ranges`,
-        { offset: overlap[1].offset, field: "fat_arch" },
-      ),
-    );
-  const entries: MachOUuidEntry[] = [];
-  for (const declaration of container.slices) {
-    const image = readThinImage(
-      bytes,
-      declaration.offset,
-      declaration.offset + declaration.size,
-    );
-    if (!image.ok)
-      return err(rebaseMachoParseFailure(image.error, declaration.offset));
-    const identityIssue = validateFatSlice(
-      declaration,
-      bytes.length,
-      container.tableEnd,
-      image.value,
-    );
-    if (identityIssue !== null)
-      return err(
-        malformedInput(MACHO_FORMAT, identityIssue, {
-          offset: declaration.offset,
-          field: "fat_arch",
-        }),
-      );
-    entries.push({
-      cpuType: declaration.cpuType,
-      cpuSubtypeBase: machoCpuSubtypeBase(declaration.cpuSubtype),
-      uuid: image.value.uuid,
-    });
-  }
-  return ok(entries);
-};
-
 const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
 
 export const usableMachOUuid = (uuid: string | null): uuid is string =>
   uuid !== null && uuid !== ZERO_UUID;
-
-export const debugCompanionMatches = (input: {
-  readonly executableUuids: readonly string[];
-  readonly companionUuids: readonly string[];
-}): Result<{ readonly uuid: string }, string> => {
-  const executable = input.executableUuids.filter(usableMachOUuid);
-  if (executable.length === 0)
-    return err("the executable declares no LC_UUID to match against");
-  const companions = new Set(input.companionUuids.filter(usableMachOUuid));
-  for (const uuid of executable) if (companions.has(uuid)) return ok({ uuid });
-  return err(
-    "the debug companion's UUID does not match the executable's LC_UUID",
-  );
-};
 
 export type MachOCompanionSliceMatch<Entry> =
   | { readonly status: "matched"; readonly uuid: string; readonly entry: Entry }

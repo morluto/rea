@@ -584,6 +584,28 @@ it.each(["symbol entry", "import name"] as const)(
   },
 );
 
+it("reads fully cached ELF and Mach-O ranges without reopening the source", async () => {
+  const cached = (prefix: Buffer) => ({
+    size: prefix.length,
+    prefix,
+    readRange: async (): Promise<Buffer> => {
+      throw new Error("unexpected read outside the prefix");
+    },
+  });
+  const elf = elfHardeningFixture({
+    interp: true,
+    rpath: "/opt/example/lib",
+    stackChk: true,
+  });
+  const macho = machoHardeningFixture({ stackChk: true });
+  expect(await readElfHardeningFromHandle(cached(elf))).toEqual(
+    readElfHardening(elf),
+  );
+  expect(await readMachoHardeningFromHandle(cached(macho))).toEqual(
+    await readMachoHardening(macho),
+  );
+});
+
 it("reuses a Mach-O window for nearby short import names", async () => {
   const names = "alpha\0beta\0__stack_chk_fail\0";
   const bytes = machoHardeningFixture({

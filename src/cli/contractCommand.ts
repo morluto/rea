@@ -4,6 +4,8 @@ import type { Logger } from "pino";
 
 import {
   type CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
   cliOutcomeFromResult,
   logCliOutcome,
 } from "../cliLogging.js";
@@ -11,7 +13,6 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
@@ -165,7 +166,7 @@ export const admitContractInputs = async (
     signal,
     route?.remainingJson,
   );
-  if (!read.ok) return err(cliOutcomeFromResult(read));
+  if (!read.ok) return read;
   const admitted = description.admit(read.value);
   if (!admitted.ok)
     return err(
@@ -399,7 +400,7 @@ export const readJsonInputs = async (
       readonly value: Readonly<Record<string, unknown>>;
       readonly checked: Readonly<Record<string, unknown>>;
     }
-  | { readonly ok: false; readonly error: JsonValue }
+  | { readonly ok: false; readonly error: CliOutcome }
 > => {
   const decoded: Record<string, unknown> = { ...values };
   const checked: Record<string, unknown> = {};
@@ -421,8 +422,8 @@ export const readJsonInputs = async (
         ok: false,
         error:
           parsed.kind !== "invalid-inline"
-            ? parsed.error
-            : projectAnalysisError(
+            ? cliOutcomeFromResult(parsed)
+            : cliFailureOutcome(
                 new AnalysisInputError(description.contract.name, undefined, [
                   {
                     path: [key],
@@ -441,9 +442,11 @@ export const readJsonInputs = async (
     if (!admitted.ok)
       return {
         ok: false,
-        error: projectCliInputFields(
-          projectAnalysisError(admitted.error),
-          description.inputBinding,
+        error: cliAnalysisFailure(
+          projectCliInputFields(
+            projectAnalysisError(admitted.error),
+            description.inputBinding,
+          ),
         ),
       };
     checked[field] = admitted.value;
