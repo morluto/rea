@@ -4785,6 +4785,7 @@
 * **pe:** verify truncated MZ headers across CLI and MCP ([#23421](https://github.com/morluto/rea/issues/23421)) ([72d3e3c](https://github.com/morluto/rea/commit/72d3e3c24d3fc53dbc9cfbd76797a642787b2747))
 * **process:** describe ownership scenarios as process tables ([#24146](https://github.com/morluto/rea/issues/24146)) ([b4fd53d](https://github.com/morluto/rea/commit/b4fd53db9505262769d103cc8134b25d53922cb4))
 * **process:** skip pwsh cases without a non-Store PowerShell 7 ([#23513](https://github.com/morluto/rea/issues/23513)) ([e18a104](https://github.com/morluto/rea/commit/e18a104529ccbfc16b27a6abb74a8aef3bb41793))
+* **process:** use the shared process row fixture ([#24152](https://github.com/morluto/rea/issues/24152)) ([d910eb8](https://github.com/morluto/rea/commit/d910eb8302f81ad4da7060c60ff85a85f451e1d9))
 * **providers:** keep mutating operation sets within contract effects ([#19394](https://github.com/morluto/rea/issues/19394)) ([fb223a3](https://github.com/morluto/rea/commit/fb223a3bfce3c8528c3a8e7e2cbb1d48dfe22958))
 * **providers:** share Cutter and YARA lifecycle setup ([#24130](https://github.com/morluto/rea/issues/24130)) ([baf29c4](https://github.com/morluto/rea/commit/baf29c41afe9364ebda9693ecb08c28995a303b5))
 * **providers:** share the DOL admission target fixture ([8ebe2a7](https://github.com/morluto/rea/commit/8ebe2a74eec81816814c69b6096ffa6d8258e11f))
