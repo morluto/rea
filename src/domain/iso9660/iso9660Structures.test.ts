@@ -7,6 +7,7 @@ import {
 } from "./iso9660Dates.js";
 import { parseIso9660VolumeDescriptors } from "./iso9660VolumeDescriptors.js";
 import {
+  admitIso9660Extent,
   extentOf,
   ISO9660_DESCRIPTOR_OFFSET,
   iso9660DirectoryRecordAt,
@@ -831,3 +832,25 @@ it.each([0, 12, 2048, 2132])(
     });
   },
 );
+
+it("measures the physical image length needed across interleave gaps", () => {
+  const sector = ISO9660_SECTOR_BYTES;
+  const extent = extentOf({
+    offset: 0,
+    extentLocation: 21,
+    extendedAttributeLength: 1,
+    dataLength: sector + 1,
+    fileUnitSize: 1,
+    interleaveGapSize: 2,
+  });
+  expect(admitIso9660Extent(extent, 27 * sector, 28 * sector)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "data_length",
+        extent: { availableBytes: 27 * sector, requiredBytes: 27 * sector + 1 },
+      },
+    },
+  });
+});

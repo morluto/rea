@@ -616,6 +616,7 @@ it("fails a directory that points back at an ancestor as a cycle", async () => {
 
 it.each([
   [-1, "extent_location", 2],
+  [0, "data_length", 10],
   [1, "data_length", 10],
 ] as const)(
   "reports truncation when the image ends %i bytes from the file start",
@@ -627,7 +628,15 @@ it.each([
       inventory(bytes.subarray(0, start + delta)),
     ).rejects.toMatchObject({
       reason: "truncated",
-      cause: { failure: { offset: record + fieldOffset, field } },
+      parseFailure: {
+        kind: "truncated",
+        offset: record + fieldOffset,
+        field,
+        extent: {
+          availableBytes: start + delta,
+          requiredBytes: start + bytes.readUInt32LE(record + 10),
+        },
+      },
     });
   },
 );
