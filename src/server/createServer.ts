@@ -6,6 +6,7 @@ import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import {
   isToolFamilyAdvertised,
   registerToolFamilies,
+  toolFamilyScope,
 } from "../contracts/toolFamilyIds.js";
 import { toolFamilyId } from "../contracts/toolFamilies.js";
 import { SCOPED_NO_TARGET_RECOVERY } from "./recoveryInstructions.js";
@@ -704,5 +705,5 @@ const selectAdvertisedToolFamilies = (
 ): ReadonlySet<string> | undefined => {
   const configured = parseMcpToolFamilies(environment.REA_MCP_TOOL_FAMILIES);
   if (!configured.ok) throw configured.error;
-  return configured.value === undefined ? undefined : new Set(configured.value);
+  return toolFamilyScope(configured.value);
 };
