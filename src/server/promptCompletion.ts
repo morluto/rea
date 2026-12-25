@@ -13,7 +13,7 @@ import {
 } from "../application/process/ProcessEvidence.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
-import { addressedValueSchema } from "../domain/native/nativeInventory.js";
+import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import { parseArtifactInventoryEvidence } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
@@ -111,7 +111,7 @@ const procedureMatches = async (
       await yieldToEventLoop();
       if (isAborted(signal)) return [];
     }
-    const parsed = addressedValueSchema.safeParse(row);
+    const parsed = listProceduresFact.schema.element.safeParse(row);
     if (!parsed.success) return [];
     const { address, value: name } = parsed.data;
     if (!addresses.has(address) && matchesPrefix(address))
