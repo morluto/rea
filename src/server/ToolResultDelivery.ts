@@ -1228,8 +1228,14 @@ const budgetedPartialObservation = (
     readonly summarizeEvidence: EvidenceSummarizer | undefined;
   },
 ): BudgetedPartialObservation | undefined => {
-  const selection = currentMcpToolRequest()?.deliverySelection;
-  if (selection === undefined || record === undefined) return undefined;
+  const request = currentMcpToolRequest();
+  const selection = request?.deliverySelection;
+  if (
+    selection === undefined ||
+    record === undefined ||
+    (retained && isAborted(request?.cancellation.signal))
+  )
+    return undefined;
   const budget = currentAgentResultBudget(agentBudgetSeed);
   const completeBytes = budgetedSummaryBytes({
     detail: selection.detail,
