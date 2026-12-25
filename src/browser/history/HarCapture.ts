@@ -138,7 +138,7 @@ export const decodeHarCapture = (
         ...(reqableOmissions !== undefined &&
         reqableOmissionEntries.has(ordinal)
           ? [
-              `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded. Producer declarations are not authenticated.`,
+              `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
