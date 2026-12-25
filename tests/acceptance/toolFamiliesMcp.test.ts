@@ -93,6 +93,13 @@ it("keeps the selected family when recommending a pack for a session tool", asyn
     REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
   });
   const before = await client.listTools();
+  const unrelated = parseMcpToolError(
+    await call("discover_tools", {
+      names: ["inspect_uefi_firmware", "inspect_firmware_regions"],
+    }),
+  ).error;
+  expect(unrelated.remediation.action).toContain("Add uefi,firmware");
+  expect(unrelated.remediation.action).not.toContain("--tool-pack");
   const name = "binary_session";
   const refused = parseMcpToolError(
     await call("discover_tools", { names: [name] }),
@@ -123,6 +130,14 @@ it("distinguishes excluded families from unknown names without loading part of a
     await call("discover_tools", { names: [managed], load: false }),
   ).error;
   expect(preview.remediation.action).toBe(single.remediation.action);
+  const web = ["inspect_web_page", "inspect_electron_page"];
+  const grouped = await refused(web);
+  expect(grouped.remediation.action).toMatch(
+    /Add browser,electron.*--tool-pack web/u,
+  );
+  expect((await refused([...web, managed])).remediation.action).not.toContain(
+    "--tool-pack",
+  );
   const unknown = await refused(["missing_tool"]);
   expect(unknown.remediation.action).toBe(
     "Search with query to find exact in-scope names.",

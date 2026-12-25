@@ -52,8 +52,8 @@ describe("derived MCP operation boundary", () => {
         _tag: "AnalysisCancelledError",
         operation: "compare",
         cause: reason,
-        partialObservation: completed.evidence,
       },
+      completedEvidence: completed.evidence,
       sourceEvidence: [source],
     });
     const ledger = new EvidenceLedger();
@@ -64,7 +64,10 @@ describe("derived MCP operation boundary", () => {
     );
     expect(retained.ok).toBe(false);
     expect(ledger.has(source.evidence_id)).toBe(true);
-    expect(retained.ok ? undefined : retained.error.cause).toBe(reason);
+    expect(retained).toMatchObject({
+      ok: false,
+      error: { cause: reason, partialObservation: completed.evidence },
+    });
   });
 });
 

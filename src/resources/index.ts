@@ -55,6 +55,7 @@ export {
   truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  assertArtifactReadLength,
   readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
@@ -123,6 +124,7 @@ export {
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,

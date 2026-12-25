@@ -242,6 +242,14 @@ The reader handles timeline commands, literal and constant pool pushes,
 variables, member access, common expressions and trace calls. It can also
 recover named functions with parameters, returns, forward conditionals,
 two-way branches and loops whose back edge reaches the start of the condition.
+If two forward branches each leave a single value at the same join,
+REA can show a conditional expression such as `return (ready ? 1 : 0);`.
+Only the selected arm runs. Both arms must stay free of statements and
+leave earlier operands intact. Nested choices follow the same rules.
+A call such as `ready ? yes() : no()` can stand on its own when both
+arms are calls or deletions. If either arm can select a timeline object,
+a computed property read must still avoid generated register names.
+
 A named function appears as an assignment where the action list defines
 it. An anonymous function stays in the expression that uses it. For
 example, a prototype assignment can appear as
@@ -297,8 +305,10 @@ In a function, MTASC can enumerate an object with `ActionEnumerate2`.
 REA shows `for (var k in v)` when the loop saves each key in register
 zero, tests it against `null` and declares the local variable before the
 body. The back edge and any `continue` must return to the same key test.
-Nested loops keep their own key tests. If the temporary register is
-already in use, the listing stays unsupported.
+A `break` must jump to a cleanup loop that discards the remaining keys
+through the final `null`. Nested loops keep their own key tests and
+cleanup. If the temporary register is already in use, the listing stays
+unsupported.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
@@ -709,7 +719,9 @@ original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
 REA follows a table that tests one register against distinct signed
-byte values in case order and ends with a jump to the default label.
+bytes or strings in case order and ends with a jump to the default
+label. Strict comparisons keep the number 10 separate from the
+string `"10"`. REA reads at most 4,096 case values per table.
 Each case must reach the next label or break to the same exit. The
 last case must skip the comparisons. For example, cases 10 and 80
 can share an exit without a dense table between them.
@@ -835,8 +847,11 @@ return. A type or register number inside an initializer cannot introduce
 a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
 before `try` and `local4 = caught3;` inside `catch` name the same register.
-The reader accepts signed bytes, booleans, `NaN` and null initializers
-with a matching conversion. A local can also start with a public property
+The reader accepts signed bytes and shorts, booleans, `NaN` and null
+initializers with a matching conversion. For example, Apache Royale can
+encode `-32768` as a five-byte `pushshort` operand. REA reads both that
+sign-extended form and the shorter encoding in expressions, closures and
+catch initializers. A local can also start with a public property
 read followed by a coercion, or an integer calculation on a known register
 and a signed byte. The calculation must use `add_i`, `subtract_i` or
 `multiply_i` followed by conversion to `int`. The listing keeps these

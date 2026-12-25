@@ -15,6 +15,7 @@ import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
+  assertArtifactReadLength,
   copyArtifactEntry,
   malformedArtifact,
   malformedArtifactFor,
@@ -170,14 +171,16 @@ class NodeFileReader extends Reader<string> {
   #readAheadBytes = ZIP_READ_AHEAD_BYTES;
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
+  readonly #sourceLabel: string;
   #initPromise: Promise<void> | undefined;
 
   constructor(
-    private readonly path: string,
+    path: string,
     readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
   ) {
     super(path);
+    this.#sourceLabel = `ZIP source ${path}`;
     this.#source = new ArtifactFileSource(path, "ZIP", admitted);
   }
 
@@ -274,12 +277,7 @@ class NodeFileReader extends Reader<string> {
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
     const bytes = await readFileHandleRange(handle, index, readBytes);
-    if (bytes.length !== readBytes)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `ZIP source ended before its admitted extent: ${this.path}`,
-        { integrityCheck: "read-coverage" },
-      );
+    assertArtifactReadLength(this.#sourceLabel, index, readBytes, bytes.length);
     const end = index + readBytes;
     const buffers =
       readBytes > 0 &&

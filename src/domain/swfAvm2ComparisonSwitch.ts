@@ -4,7 +4,7 @@ import { ScriptStop, type ScriptExpressions } from "./swfScriptExpressions.js";
 
 interface Arm {
   offset: number;
-  label: string;
+  value: string | number | undefined;
 }
 
 interface Table {
@@ -56,23 +56,25 @@ export class ComparisonSwitch {
     cursor.offset = table;
     let register: number | undefined;
     const arms: Arm[] = [];
-    const seen = new Set<number>();
+    const seen = new Set<string | number>();
     while (cursor.offset < limit) {
       cursor.skipDebug(strings, limit);
       if (cursor.offset >= limit) return;
       const op = cursor.byte();
-      let label: string;
-      if (op === 0x24) {
-        const value = (cursor.byte() << 24) >> 24;
+      let value: string | number | undefined;
+      if (op === 0x24 || op === 0x2c) {
+        value =
+          op === 0x24
+            ? (cursor.byte() << 24) >> 24
+            : cursor.index(strings, false);
         if (seen.has(value)) return;
+        if (seen.size >= 4096) throw new ScriptStop("limited", table);
         seen.add(value);
         const id = selectorRegister(cursor);
         if (id === undefined) return;
         register ??= id;
         if (id !== register || cursor.byte() !== 0x19) return;
-        label = `case ${value}:`;
-      } else if (op === 0x10 && arms.length >= 2) label = "default:";
-      else return;
+      } else if (op !== 0x10 || arms.length < 2) return;
       const offset = destination(cursor);
       const previous = arms.at(-1);
       if (
@@ -81,7 +83,7 @@ export class ComparisonSwitch {
         input.reader.bytes[offset] !== 0x09
       )
         return;
-      arms.push({ offset, label });
+      arms.push({ offset, value });
       if (op === 0x10 && cursor.offset <= limit && register !== undefined) {
         if (maxStack < 2) throw new ScriptStop("malformed", table);
         return new ComparisonSwitch(
@@ -114,7 +116,13 @@ export class ComparisonSwitch {
     if (arm?.offset !== this.source.offset)
       throw new ScriptStop("unsupported", this.source.offset);
     this.#body();
-    this.#lines.push("  " + arm.label);
+    const { value } = arm;
+    if (value === undefined) this.#lines.push("  default:");
+    else {
+      const label =
+        typeof value === "string" ? this.source.string(value).text : value;
+      this.#lines.push("  case " + label + ":");
+    }
   }
 
   jump(input: AbcCursor, target: number) {
