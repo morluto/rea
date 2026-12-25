@@ -438,7 +438,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             : this.analysisSettings.run(invoke));
         } catch (cause: unknown) {
           if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
-          result = this.delivery.toErrorToolResult(cause, true);
+          result = await this.delivery.toErrorToolResult(cause, true);
         }
         if (request !== undefined)
           request.projectedErrorEncoding = projectedErrorEncoding(result);
