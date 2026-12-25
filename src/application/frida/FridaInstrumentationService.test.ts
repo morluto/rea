@@ -95,6 +95,13 @@ const INSTRUMENT = {
   source: { sourceKind: "inline" as const, source: "send('ready');" },
   durationMs: 0,
 };
+const ATTACH = {
+  mode: "attach" as const,
+  deviceId: "local",
+  pid: 512,
+  source: INSTRUMENT.source,
+  durationMs: 0,
+};
 type Phase = "startSession" | "loadScript" | "resumeSession" | "closeSession";
 const THROUGH_LOAD = ["startSession", "loadScript", "closeSession"];
 const THROUGH_RESUME = [
@@ -128,14 +135,11 @@ const recordingService = (overrides: Partial<FridaInstrumentationPort>) => {
 
 const failedInstrument = async (
   overrides: Partial<FridaInstrumentationPort>,
-  input: object = {},
+  input: Parameters<FridaInstrumentationService["instrument"]>[0] = INSTRUMENT,
   controller = new AbortController(),
 ) => {
   const { calls, service } = recordingService(overrides);
-  const result = await service.instrument(
-    { ...INSTRUMENT, ...input } as typeof INSTRUMENT,
-    controller.signal,
-  );
+  const result = await service.instrument(input, controller.signal);
   if (result.ok) throw new Error("Expected instrumentation to fail");
   return { calls, error: result.error };
 };
@@ -398,7 +402,7 @@ it.each([
   async (path, reason) => {
     const { calls, error } = await failedInstrument(
       {},
-      { source: { sourceKind: "file", path } },
+      { ...INSTRUMENT, source: { sourceKind: "file", path } },
     );
     expect(error).toBeInstanceOf(AnalysisInputError);
     expect((error as AnalysisInputError).issues).toEqual([
@@ -424,7 +428,7 @@ it("does not resume a spawned target when cancellation arrives during script loa
         return { ok: true, value: { targetResumeObserved: true } };
       },
     },
-    {},
+    INSTRUMENT,
     controller,
   );
   expectCancelled(error, controller.signal.reason);
@@ -452,7 +456,7 @@ it("reports the spawned session when cancellation arrives during resume", async 
       status: () =>
         createStatus({ state: "running", targetResumeObserved: true }),
     },
-    { argv: ["--owned-fixture"], durationMs: 60_000 },
+    { ...INSTRUMENT, argv: ["--owned-fixture"], durationMs: 60_000 },
     controller,
   );
   expectCancelled(error, controller.signal.reason);
@@ -488,7 +492,7 @@ it.each([false, true])(
         resumeSession: () => resume.hold(),
         closeSession: async () => closeOutcome(cleanupFails),
       },
-      {},
+      INSTRUMENT,
       controller,
     );
     await resume.reached(pending, "native resume");
@@ -515,7 +519,7 @@ it("keeps a typed resume cancellation as cancellation when its signal is aborted
         };
       },
     },
-    {},
+    INSTRUMENT,
     controller,
   );
   expectCancelled(error, abortReason);
@@ -538,7 +542,7 @@ it.each([
         status: () =>
           createStatus({ mode, state, targetResumeObserved: resumed }),
       },
-      mode === "attach" ? { mode, pid: 512 } : {},
+      mode === "attach" ? ATTACH : INSTRUMENT,
       controller,
     );
     expect(error.partialObservation).toMatchObject({
@@ -565,7 +569,7 @@ it("returns typed partial Evidence when cancellation arrives during successful f
         return { ok: true, value: { targetResumeObserved: true } };
       },
     },
-    {},
+    INSTRUMENT,
     controller,
   );
   expectCancelled(error, abortReason);
@@ -599,7 +603,7 @@ it("keeps cancellation primary and records failed final cleanup without retrying
         });
       },
     },
-    {},
+    INSTRUMENT,
     controller,
   );
   expectCancelled(error, abortReason);
@@ -636,7 +640,7 @@ it("retains a spawned resume reported after detach when remote cleanup fails", a
         return closeUnavailable("remote removal failed after detach");
       },
     },
-    {},
+    INSTRUMENT,
     controller,
   );
   expectCancelled(error, abortReason);
@@ -677,7 +681,7 @@ it.each([
         },
         closeSession: async () => closeUnavailable("session cleanup failed"),
       },
-      {},
+      INSTRUMENT,
       controller,
     );
     expect(error.partialObservation).toMatchObject({
@@ -822,7 +826,7 @@ it.each([
           return closeOutcome(cleanupFails);
         },
       },
-      {},
+      INSTRUMENT,
       controller,
     );
     expectPrimaryFailure(error, { primary, abortReason, cleanupFails });
@@ -866,7 +870,7 @@ it("preserves typed load cancellation cause, safe diagnostics, and decoded sourc
         };
       },
     },
-    { source: { sourceKind: "file", path } },
+    { ...INSTRUMENT, source: { sourceKind: "file", path } },
     controller,
   );
   expectCancelled(error, abortReason);
