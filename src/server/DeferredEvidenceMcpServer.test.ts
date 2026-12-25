@@ -1,3 +1,4 @@
+import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import {
   Client,
@@ -323,52 +324,38 @@ it("honors a selected tools/list page budget instead of the default", async () =
   );
 });
 
-it("refuses excess input before loading a deferred runtime, then admits a valid call", async () => {
-  const f = await fixture({ maximumInputElements: 2 });
-  const result = await f.client.callTool({
-    name: "fixture",
-    arguments: { n: 3, other: [0] },
-  });
-  expect(result.isError).toBe(true);
-  const text = result.content.find((part) => part.type === "text")?.text;
-  expect(JSON.parse(text ?? "null")).toMatchObject({
-    error: {
+it.each([false, true])(
+  "refuses excess input before loading the runtime with recorded Evidence references set to %s",
+  async (evidenceReferenceAlternative) => {
+    const f = await fixture({
+      maximumInputElements: 3,
+      evidenceReferenceAlternative,
+    });
+    const result = await f.client.callTool({
+      name: "fixture",
+      arguments: { n: 3, other: [0, 1] },
+    });
+    const { error } = parseMcpToolError(result);
+    expect(error).toMatchObject({
       code: "resource_constraint",
-      details: { reported_limits: { max_input_elements: 2 } },
-    },
-  });
-  expect(f.loads()).toBe(0);
-  expect(f.calls).not.toHaveBeenCalled();
-  await f.client.ping();
-  const admitted = await f.client.callTool({
-    name: "fixture",
-    arguments: { n: 4 },
-  });
-  expect(admitted.isError).not.toBe(true);
-  expect(admitted.structuredContent).toEqual({ n: 4 });
-  expect(f.loads()).toBe(1);
-  expect(f.calls).toHaveBeenCalledOnce();
-});
-
-it("uses recorded Evidence-reference guidance without loading the deferred runtime", async () => {
-  const f = await fixture({
-    maximumInputElements: 2,
-    evidenceReferenceAlternative: true,
-  });
-  const result = await f.client.callTool({
-    name: "fixture",
-    arguments: { n: 3, other: [0] },
-  });
-  const text = result.content.find((part) => part.type === "text")?.text;
-  expect(JSON.parse(text ?? "null")).toMatchObject({
-    error: {
-      code: "resource_constraint",
-      remediation: { action: expect.stringContaining("retained-evidence") },
-    },
-  });
-  expect(f.loads()).toBe(0);
-  expect(f.calls).not.toHaveBeenCalled();
-});
+      details: { reported_limits: { max_input_elements: 3 } },
+    });
+    expect(error.remediation.action.includes("retained-evidence")).toBe(
+      evidenceReferenceAlternative,
+    );
+    expect(f.loads()).toBe(0);
+    expect(f.calls).not.toHaveBeenCalled();
+    await f.client.ping();
+    const admitted = await f.client.callTool({
+      name: "fixture",
+      arguments: { n: 4 },
+    });
+    expect(admitted.isError).not.toBe(true);
+    expect(admitted.structuredContent).toEqual({ n: 4 });
+    expect(f.loads()).toBe(1);
+    expect(f.calls).toHaveBeenCalledOnce();
+  },
+);
 
 it("discovers without initialization, then shares one canonical runtime and preserves request metadata", async () => {
   const startup = phaseGate();

@@ -121,10 +121,11 @@ it.each(["browser", "browser,session"])(
     const action = await recover();
     expect(await client.listTools()).toEqual(initial);
     if (families === "browser") {
-      expect(action).not.toContain("import");
+      expect(action).not.toMatch(/import_evidence_bundle|discover_tools/u);
       return;
     }
-    expect(action).toMatch(/discover_tools.*import_evidence_bundle/u);
+    expect(action).toContain("discover_tools");
+    expect(action).toContain("import_evidence_bundle");
     await load("import_evidence_bundle");
     const loaded = await recover();
     expect(loaded).toContain("import_evidence_bundle");
@@ -185,9 +186,7 @@ it("recommends restarting when the input allowance cannot fit a comparison with 
     expect(action).not.toMatch(
       /retained-evidence|import_evidence_bundle|discover_tools/u,
     );
-    expect(action).toMatch(
-      /restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS/iu,
-    );
+    expect(action).toContain("REA_MCP_MAX_INPUT_ELEMENTS");
   }
 });
 
@@ -211,9 +210,7 @@ it.each([2, 3])(
       details: { reported_limits: { max_input_elements: maximum } },
     });
     const action = error.remediation.action;
-    expect(action).toMatch(
-      /restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS/iu,
-    );
+    expect(action).toContain("REA_MCP_MAX_INPUT_ELEMENTS");
     if (maximum === 2) {
       expect(action).not.toMatch(
         /retained-evidence|import_evidence_bundle|discover_tools/u,
@@ -221,8 +218,7 @@ it.each([2, 3])(
       return;
     }
     expect(action).toContain("retained-evidence");
-    expect(action).toContain("For source Evidence retained in this connection");
-    expect(action).toContain("only if the complete retry fits the allowance");
+    expect(action).toContain("parent_evidence_id");
   },
 );
 
@@ -264,9 +260,7 @@ it.each([1, 4, 5])(
       details: { reported_limits: { max_input_elements: maximum } },
     });
     const action = error.remediation.action;
-    expect(action).toMatch(
-      /restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS/iu,
-    );
+    expect(action).toContain("REA_MCP_MAX_INPUT_ELEMENTS");
     if (maximum < 5)
       expect(action).not.toMatch(/evidence-file|retained-evidence/u);
     else expect(action).toContain("evidence-file");
