@@ -6,6 +6,9 @@ const RECORD_LOST = 2;
 const RECORD_SAMPLE = 9;
 const RECORD_LOST_SAMPLES = 13;
 const RECORD_HEADER_TRACING_DATA = 66;
+const RECORD_HEADER_BUILD_ID = 67;
+const BUILD_ID_FILENAME_OFFSET = 36;
+const LEGACY_BUILD_ID_FILENAME_ALIGNMENT = 64;
 const RECORD_AUXTRACE = 71;
 const RECORD_HEADER_FEATURE = 80;
 const RECORD_FINISHED_INIT = 82;
@@ -51,6 +54,8 @@ const frameMinimum = (type: number, offset: number | null | undefined) => {
       return 48;
     case RECORD_HEADER_TRACING_DATA:
       return 12;
+    case RECORD_HEADER_BUILD_ID:
+      return BUILD_ID_FILENAME_OFFSET + 1;
     default:
       return RECORD_HEADER_BYTES;
   }
@@ -85,11 +90,17 @@ export const readPerfRecords = (
   const frameEnd = (type: number) => {
     const size = read.u16(cursor + 6);
     const supported = supportedFrame(type);
+    const legacyBuildIdSize =
+      type === RECORD_HEADER_BUILD_ID &&
+      size >= BUILD_ID_FILENAME_OFFSET + LEGACY_BUILD_ID_FILENAME_ALIGNMENT &&
+      (size - BUILD_ID_FILENAME_OFFSET) % LEGACY_BUILD_ID_FILENAME_ALIGNMENT ===
+        0;
     const unaligned =
       supported &&
       size % 8 !== 0 &&
       type !== RECORD_HEADER_TRACING_DATA &&
-      type !== RECORD_HEADER_FEATURE;
+      type !== RECORD_HEADER_FEATURE &&
+      !legacyBuildIdSize;
     if (size < RECORD_HEADER_BYTES || unaligned) {
       report(
         "invalid-record-size",

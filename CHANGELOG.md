@@ -178,6 +178,8 @@
 
 - Refuse BER and M-Module files during packet capture inspection when Wireshark presents them as one whole-file record. [#23786](https://github.com/morluto/rea/pull/23786). Thanks @XiaoBinGan.
 
+- List events, sample counts, and recorded losses from a saved Linux `perf.data` file with `rea inspect-perf-data`, including recordings with older inline build IDs. [#8143](https://github.com/morluto/rea/issues/8143). Thanks @2SinceJuly.
+
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
 - Explain that matching process samples can miss short-lived descendants, including in saved captures without a sampling warning. CLI and MCP comparisons list each distinct limitation once. [#333](https://github.com/morluto/rea/issues/333).

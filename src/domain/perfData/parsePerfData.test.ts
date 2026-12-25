@@ -1072,6 +1072,37 @@ describe("perf data records", () => {
     },
   );
 
+  it.each([
+    { little: true, filenameBytes: 64 },
+    { little: false, filenameBytes: 64 },
+    { little: true, filenameBytes: 12 },
+    { little: false, filenameBytes: 12 },
+  ])(
+    "counts records after build IDs with $filenameBytes filename bytes, little endian $little",
+    ({ little, filenameBytes }) => {
+      const filename = Buffer.alloc(filenameBytes);
+      filename.write("/bin/demo");
+      const buildId = Buffer.concat([Buffer.alloc(28), filename]);
+      const data = Buffer.concat([
+        perfRecord(9, perfWord(11n, little), little),
+        perfRecord(67, buildId, little),
+        perfRecord(9, perfWord(22n, little), little),
+        perfRecord(13, perfWord(3n, little), little),
+      ]);
+      const inventory = parsed(recording(data, [4], little));
+      expect(inventory.record_summary).toMatchObject({
+        records: 4,
+        samples: 2,
+        samples_with_time: 2,
+        min_time: "11",
+        max_time: "22",
+        lost_samples: "3",
+        bytes_scanned: data.length,
+      });
+      expect(inventory.diagnostics).toEqual([]);
+    },
+  );
+
   it("counts samples without inferring time from an ambiguous or limited event list", () => {
     const data = perfRecord(9, Buffer.concat([perfWord(11n), perfWord(22n)]));
     for (const maxEvents of [1, 2]) {
