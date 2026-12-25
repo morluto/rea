@@ -2097,37 +2097,40 @@ it("reports an oversize zlib XAR member as a limit rather than invalid gzip", ()
   });
 });
 
-it("records an oversize refusal when a zlib PackageInfo inflates past its metadata cap despite a small declared size", async () => {
-  const overCap = Buffer.alloc(1024 * 1024 + 64, 0x20);
-  const { reader, entries } = await entriesOf(
-    buildXar({
-      files: [
-        {
-          path: "PackageInfo",
-          bytes: overCap,
-          encoding: "application/x-gzip",
-          extractedSize: 64,
-        },
-      ],
-    }),
-    "lying-declared-size.pkg",
-  );
-  try {
-    expect(reader.formatMetadata()?.packages).toEqual([]);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({
-        code: "oversize",
-        message: expect.stringContaining(
-          "raise artifact_limits.expanded_bytes to admit larger installer metadata",
-        ),
-        path: "PackageInfo",
+it.each(["PackageInfo", "artifact_limits.expanded_bytes.pkg/PackageInfo"])(
+  "names the expansion setting when %s inflates beyond its declared size and metadata allowance",
+  async (path) => {
+    const overCap = Buffer.alloc(1024 * 1024 + 64, 0x20);
+    const { reader, entries } = await entriesOf(
+      buildXar({
+        files: [
+          {
+            path,
+            bytes: overCap,
+            encoding: "application/x-gzip",
+            extractedSize: 64,
+          },
+        ],
       }),
-    ]);
-    expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
-  } finally {
-    await reader.close();
-  }
-});
+      "lying-declared-size.pkg",
+    );
+    try {
+      expect(reader.formatMetadata()?.packages).toEqual([]);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({
+          code: "oversize",
+          message: expect.stringContaining(
+            "raise artifact_limits.expanded_bytes to admit larger installer metadata",
+          ),
+          path,
+        }),
+      ]);
+      expect(entries.map((entry) => entry.path)).toContain(path);
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("refuses a TOC whose repeated directory prefix exceeds the expanded path-byte allowance", async () => {
   const dir = "d".repeat(1024 * 1024);
