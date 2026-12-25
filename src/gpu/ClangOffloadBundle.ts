@@ -19,7 +19,7 @@ import {
   CONTAINER_SCAN_CHUNK_BYTES,
   gpuCount,
   rejectGpu,
-  rejectGpuTruncatedHeader,
+  rejectTruncatedGpuRange,
   type GpuSource,
 } from "./GpuSource.js";
 import { gpuObject } from "./GpuObject.js";
@@ -56,7 +56,7 @@ export const readClangBundleDirectory = async (
   if (!header.subarray(0, CLANG_BUNDLE_MAGIC.length).equals(CLANG_BUNDLE_MAGIC))
     rejectGpu("Invalid Clang offload bundle magic");
   if (header.length < CLANG_BUNDLE_HEADER_BYTES)
-    rejectGpuTruncatedHeader("Clang offload bundle header is truncated", {
+    rejectTruncatedGpuRange("Clang offload bundle header is truncated", {
       format: HIP_BUNDLE_FORMAT,
       offset: base,
       availableBytes: header.length,
@@ -175,7 +175,7 @@ export const readCcobHeader = (
   if (!bytes.subarray(0, CCOB_MAGIC.length).equals(CCOB_MAGIC))
     rejectGpu("Invalid CCOB magic");
   if (bytes.length < 6)
-    rejectGpuTruncatedHeader("CCOB header is truncated", {
+    rejectTruncatedGpuRange("CCOB header is truncated", {
       format: HIP_BUNDLE_FORMAT,
       offset,
       availableBytes: bytes.length,
@@ -190,7 +190,7 @@ export const readCcobHeader = (
     );
   const width = version === 1 ? 20 : version === 2 ? 24 : 32;
   if (bytes.length < width)
-    rejectGpuTruncatedHeader(
+    rejectTruncatedGpuRange(
       version === 2
         ? "CCOB v2 header is truncated"
         : version === 3
@@ -218,8 +218,15 @@ export const readCcobHeader = (
     decoded = reader.word(16, 64);
     hash = reader.word(24, 64);
   }
-  if (total < width || total > remaining)
-    rejectGpu("CCOB declared extent is invalid");
+  if (total < width) rejectGpu("CCOB declared extent is invalid");
+  if (total > remaining)
+    rejectTruncatedGpuRange("CCOB payload is truncated", {
+      format: HIP_BUNDLE_FORMAT,
+      offset: offset + width,
+      field: "payload",
+      availableBytes: remaining - width,
+      requiredBytes: total - width,
+    });
   return { version, method, width, total, decoded, hash };
 };
 

@@ -563,42 +563,19 @@ witness stage; see [witnessing](desktop-build-witness.md#witness).
 
 ## Typed views
 
-The views follow the [state view](desktop-application-state.md)'s formats and
-shapes: SQLite tables (at most 64 ordinary tables, `tables_truncated` past
-that, and per table `columns`, `primary_key`, at most 500 `rows` and
-`truncated`, with blobs, unsafe integers and text that is not UTF-8 tagged as
-REA tags them), JSON, XML as `{root, truncated}` with REA's node, depth and
-whitespace rules and its `doctype` when the document declares one, key file
-groups, text as
-`{lines, line_count, truncated}` split on `\n` and `\r\n`, and zip archives
-as their entries, read with Python's `zipfile` from the file in place, with
-REA's entry, size, compression ratio and archive limits and its wording for an
-entry it does not read. The module reads the central directory itself, as REA
-does, and shows `zipfile` only the records it lists, reading each entry in
-bounded chunks no further than a byte past its declared size. The reader
-follows a Zip64 locator to the complete end-record span and skips its
-extension bytes before passing the bounded directory to `zipfile`.
-A gzip file is
-the view of the document inside it, with `"compression": "gzip"` beside its
-format, decompressed with Python's `zlib` within the same entry size and ratio
-limits, its members joined as REA joins them. A JSON file
-holding a number JavaScript cannot read exactly, such as an integer above 2^53,
-or whose retained value nests more than 500 levels deep, gets an `error` instead of a view, as in
-REA. Duplicate keys keep their last value before the depth check. Text that is not one JSON
-document, such as JSON Lines, stays text. Format detection follows REA's
-rules. Files larger than 64 MiB get an `error` instead of a view
-and are not read. The selected `file_bytes` also applies to scrubbed seed task
-views before admission, independently of how much seed data the export can
-copy. SQLite table views have a shared `sqlite_view_bytes` allowance, default
-16 MiB of compact UTF-8 JSON per table, checked before retaining each row.
-An oversized table keeps its error while other tables remain readable. Raising
-this view allowance does not raise the independent 16 MiB native SQLite
-value/record limit or REA worker reply limit; worker facts include additional
-schema and typed-cell metadata and may be refused earlier. The TypeScript
-and exported Python readers count their respective native compact JSON encodings;
-float and exponent spelling can make their exact byte thresholds differ even
-when they report equal numeric facts. The Python byte counter quotes large
-strings in bounded chunks before retention.
+The exported readers use the [state view](desktop-application-state.md)
+formats and the effective limits from `--view-policy`. Check that policy
+for file size, SQLite table and row limits, parsed values, text, and archive
+bounds.
+The selected `file_bytes` also applies before admission of scrubbed seed
+task views, independently of how many bytes the export can copy.
+
+A SQLite table can exceed `sqlite_view_bytes` while other tables remain
+readable. Increasing that setting leaves the fixed native value, record,
+and worker reply limits in effect. The TypeScript and Python readers count
+their own compact JSON encodings, so float formatting can change the exact
+byte threshold for equal numerical values.
+
 Exported SQLite readers require Python 3.11 or later for the native connection limits; the
 AgentEnv compatibility workflow uses Python 3.12.
 XML is read with Python's `expat` twice: with namespace

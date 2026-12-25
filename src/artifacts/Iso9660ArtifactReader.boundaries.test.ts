@@ -103,8 +103,14 @@ it.each(["self", "parent"])(
   },
 );
 
-it("reports the effective aggregate plaintext limit and admits an exact fit", async () => {
-  const { bytes } = image();
+it("counts readable files across directories and skips interleaved contents", async () => {
+  const { bytes } = buildIso9660Image({
+    files: [
+      { path: "top.txt", bytes: Buffer.from("top") },
+      { path: "units", bytes: Buffer.alloc(64), interleaved: true },
+      { path: "dir/inner/file.bin", bytes: Buffer.from("payload") },
+    ],
+  });
   await expect(inventory(bytes, 9)).rejects.toMatchObject({
     reason: "limit",
     readerLimit: {
@@ -115,6 +121,23 @@ it("reports the effective aggregate plaintext limit and admits an exact fit", as
     },
   });
   await expect(inventory(bytes, 10)).resolves.toBeUndefined();
+});
+
+it("reports a directory limit before suggesting an incomplete expansion total", async () => {
+  const { bytes } = image();
+  await expect(
+    inventory(bytes, 1, {
+      ...DEFAULT_ISO9660_READER_LIMITS,
+      directory_bytes: SECTOR,
+    }),
+  ).rejects.toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.iso9660.directory_bytes",
+      effective_value: SECTOR,
+      required_value: SECTOR * 2,
+    },
+  });
 });
 
 it("aliases a drive-like root directory and keeps its stored identifier", async () => {
@@ -840,6 +863,27 @@ it("reports complete coverage for a primary-only image and names the unwalked pr
   expect(joliet.occurrences.map((row) => row.logical_path)).toContain("a.txt");
   expect(joliet.limitations.join(" ")).toContain(
     `The primary directory tree (root extent at block ${String(bytes.readUInt32LE(layout.primaryDescriptor + 156 + 2))}) was not walked`,
+  );
+});
+
+it("reports unknown coverage for bytes after the declared volume space and for a declared volume larger than the image", async () => {
+  const { bytes, layout } = image();
+  const appended = await scanCanonicalArtifactInventory(
+    await fixture(Buffer.concat([bytes, Buffer.alloc(100, 0x41)])),
+  );
+  expect(appended.coverage.status).toBe("unknown");
+  expect(appended.limitations).toContain(
+    `100 byte(s) after the declared ISO 9660 volume space, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+  );
+  const declared = Buffer.from(bytes);
+  const blocks = bytes.length / SECTOR + 2;
+  bothEndian32(declared, layout.primaryDescriptor + 80, blocks);
+  const oversized = await scanCanonicalArtifactInventory(
+    await fixture(declared),
+  );
+  expect(oversized.coverage.status).toBe("unknown");
+  expect(oversized.limitations).toContain(
+    `The primary volume descriptor declares ${String(blocks)} blocks; the image holds ${String(bytes.length)} bytes.`,
   );
 });
 

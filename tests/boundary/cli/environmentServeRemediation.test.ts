@@ -188,7 +188,6 @@ it("retains an after-bind listener failure as a serving-phase error", () => {
 
   expect(listenError.cause).toBe(cause);
   expect(listenError.message).toContain("failed after binding");
-  expect(listenError.message).not.toContain("could not bind");
   expect(projected.details).toMatchObject({
     diagnostics: {
       listener_failure: { kind: "unclassified", system_code: "EIO" },

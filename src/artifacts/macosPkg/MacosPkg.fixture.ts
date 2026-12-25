@@ -392,14 +392,25 @@ const packageInfoXml = (identifier: string): string =>
 const bomStub = (): Buffer => Buffer.from("BOM");
 
 export const buildProductArchive = (
-  options: { readonly signature?: XarFixtureSignature } = {},
+  options: {
+    readonly signature?: XarFixtureSignature;
+    readonly distributionRoot?: "installer-gui-script" | "installer-script";
+  } = {},
 ): Buffer =>
   buildXar({
     ...(options.signature === undefined
       ? {}
       : { signature: options.signature }),
     files: [
-      { path: "Distribution", bytes: Buffer.from(PRODUCT_DISTRIBUTION) },
+      {
+        path: "Distribution",
+        bytes: Buffer.from(
+          PRODUCT_DISTRIBUTION.replaceAll(
+            "installer-gui-script",
+            options.distributionRoot ?? "installer-gui-script",
+          ),
+        ),
+      },
       { path: "Component.pkg", type: "directory" },
       { path: "Component.pkg/PackageInfo", bytes: Buffer.from(PACKAGE_INFO) },
       { path: "Component.pkg/Bom", bytes: bomStub() },

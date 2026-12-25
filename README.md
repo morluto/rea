@@ -62,8 +62,8 @@ or the [rea-agents npm package](https://www.npmjs.com/package/rea-agents).
 Setup works with the [supported agents](docs/getting-started/installation.md#supported-agents);
 other agents that support local MCP servers can use
 [manual registration](docs/getting-started/installation.md#mcp-registry). The
-[installation guide](docs/getting-started/installation.md) also covers updates
-and troubleshooting.
+[installation guide](docs/getting-started/installation.md) also covers NixOS,
+updates and troubleshooting. The Nix package includes Node.js.
 
 ## Showcases
 
@@ -139,6 +139,9 @@ REA covers native binaries, JavaScript and Electron apps, websites, .NET
 assemblies, Android apps, firmware, and recorded runtime and network activity.
 See [supported targets and requirements](docs/reference/supported-targets.md)
 and the [guides](https://rea.tools/guides/).
+
+Your agent can also look inside a program while it runs, for example to read its
+memory, with Frida, or with GDB or Rizin on Linux.
 
 <a id="choosing-a-deep-analysis-provider"></a>
 

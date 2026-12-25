@@ -1,7 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type {
   CallToolResult,
   ServerContext,
@@ -14,6 +13,7 @@ import { peExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js
 import { observed } from "../../fixtures/analysisExecution.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { createEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
 import { AnalysisProtocolError } from "../../../src/domain/analysisErrorCore.js";
@@ -24,7 +24,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -40,17 +40,13 @@ const connect = async (environment?: NodeJS.ProcessEnv) => {
     { kind: "session", session },
     environment === undefined ? {} : { environment },
   );
-  const client = new Client(
-    { name: "target-content-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "target-content-test",
+    version: "1",
+  });
   resources.push(() =>
     Promise.all([client.close(), server.close(), session.close()]),
   );
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return client;
 };
 
@@ -105,6 +101,49 @@ describe("MCP target-content framing", () => {
   );
 });
 
+it("keeps full catalog instructions unchanged when all families are explicit", async () => {
+  const unscoped = await connect({});
+  const all = await connect({
+    REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+  });
+  expect(unscoped.getInstructions()).not.toContain("REA_MCP_TOOL_FAMILIES");
+  expect(all.getInstructions()).toBe(unscoped.getInstructions());
+});
+
+it("maps native tasks without advertising omitted tools as callable", async () => {
+  const metadata = await connect({
+    REA_MCP_TOOL_FAMILIES: " native, artifact,session, native ",
+  });
+  const instructions = metadata.getInstructions();
+  expect(instructions).toContain(
+    "REA_MCP_TOOL_FAMILIES=native,artifact,session ",
+  );
+  expect(instructions).toContain("enhanced (function analysis, value tracing)");
+  expect(instructions).toContain("application (result pages)");
+  expect(instructions).toContain("direct (search, pseudocode)");
+  expect(instructions).toContain("#choosing-families-for-common-workflows");
+  expect(instructions).toContain("restart REA");
+  const names = (await metadata.listTools()).tools.map(({ name }) => name);
+  const analysis = await connect({
+    REA_MCP_TOOL_FAMILIES: "session,enhanced,application",
+  });
+  const enabled = (await analysis.listTools()).tools.map(({ name }) => name);
+  for (const name of [
+    "analyze_function",
+    "trace_native_values",
+    "inspect_analysis_view",
+  ]) {
+    expect(instructions).not.toContain(name);
+    expect(names).not.toContain(name);
+    expect(enabled).toContain(name);
+  }
+  expect(enabled).not.toContain("procedure_pseudo_code");
+  const direct = await connect({ REA_MCP_TOOL_FAMILIES: "direct" });
+  expect((await direct.listTools()).tools.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(["search_procedures", "procedure_pseudo_code"]),
+  );
+});
+
 it.each([
   { scope: "session", runtimeSettings: false },
   { scope: "session,application", runtimeSettings: true },
@@ -137,15 +176,11 @@ describe("MCP fixed-target scope guidance", () => {
       },
       { environment: { ...process.env, REA_MCP_TOOL_FAMILIES: scope } },
     );
-    const client = new Client(
-      { name: "fixed-target-scope", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "fixed-target-scope",
+      version: "1",
+    });
     resources.push(() => Promise.all([client.close(), server.close()]));
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return client;
   };
 
@@ -157,6 +192,8 @@ describe("MCP fixed-target scope guidance", () => {
     async ({ scope, dossier }) => {
       const client = await connectFixedTarget(scope);
       const instructions = client.getInstructions() ?? "";
+      expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
+      expect(instructions).not.toContain("open_binary");
       const names = (await client.listTools()).tools.map(({ name }) => name);
       if (dossier) {
         expect(instructions).toContain("analyze_function");
@@ -225,18 +262,11 @@ describe.each([
           return result;
         },
       );
-      const client = new Client(
-        {
-          name: "partial-provenance-client",
-          version: "1",
-        },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
+      const client = await linkFixtureClient(server, {
+        name: "partial-provenance-client",
+        version: "1",
+      });
       try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const result = await client.callTool({
           name,
           arguments: contract.examples[0]?.input ?? {},

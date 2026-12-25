@@ -10,6 +10,9 @@ and maintenance cost. Keep cosmetic polish with useful fixes; confusing or
 incorrect user instructions warrant standalone corrections. Collect other
 cosmetic-only suggestions in an issue rather than separate PRs.
 
+Finish or consolidate open work before starting more PRs. Agree on the scope
+and sequence with a maintainer before opening a large series.
+
 To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/SKILL.md)
 to trace it to the boundary that owns it, prove it with an independent
 regression, and remove what the fix supersedes.
@@ -80,6 +83,8 @@ gap. Clearly label source-only findings and proposed checks; do not claim runtim
 reproduction, measurements, or results you did not observe. A root-cause analysis or fix is not
 required to report a problem. Documentation reports should identify the relevant
 passage or missing guidance and explain the correction or confusion.
+Use one issue per underlying problem. Add related symptoms and follow-up
+evidence to the existing issue.
 
 Feature and design proposals can start with a problem and desired outcome.
 Examples, prior art, and measurements help when available; ideas without them
@@ -146,10 +151,10 @@ it or require another human sign-off. AI agents must leave human declarations to
 the human owner and must not attest to a human review on their behalf.
 
 Maintainers review the **Author readiness** declaration in the PR body. PRs
-authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev, or
-@vincentkoc are exempt from the declaration. Their human ownership, review,
-and evidence responsibilities above still apply. Existing PRs can copy the
-**Author readiness** section from the current template.
+authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev,
+@vincentkoc, or @mvanhorn are exempt from the declaration. Their human
+ownership, review, and evidence responsibilities above still apply. Existing
+PRs can copy the **Author readiness** section from the current template.
 
 When an open PR may overlap another open change or a recently landed fix, note
 the related PR, issue, or commit in the description or a comment as soon as the
@@ -163,9 +168,12 @@ the description and validation. Maintainers may also note the expected
 disposition (rebase, narrow, or close) when they land or recognize an
 overlapping fix.
 
-Maintainers may return a PR to the author or close it when the problem is
-unsupported, validation is missing, or the owner cannot explain the change.
-Contributors are responsible for completing this work before requesting review.
+Maintainers review the final diff, scope, and evidence before merging an
+external contribution. For a fork PR, submit a GitHub approval on the current
+head commit. The required PR title check also checks for that approval and
+reruns when the PR is updated or its reviews change. Review each PR in a batch
+on its own merits. Keep review pending when scope or validation needs work.
+Close fully superseded PRs and link the replacement.
 
 ## Contribution scope
 
@@ -268,6 +276,50 @@ Use the development toolchain pinned in `.nvmrc` and
 `package.json#packageManager`. With POSIX `nvm`, run `nvm install` from the
 checkout root to install and select the Node.js version in `.nvmrc`. If that
 version is already installed, `nvm use` is enough.
+
+On x86_64 and aarch64 Linux with Nix flakes enabled, run `nix develop` in
+the checkout to select both pinned versions. Check the shell without changing
+your system packages with `nix flake check -L`. To check just the shell's
+tools and compile a native module against the pinned headers, run
+
+```sh
+system=$(nix eval --impure --raw --expr builtins.currentSystem)
+nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
+```
+
+When updating Node.js, replace both Linux archive names and hashes in
+`nix/node-archives.json` using the
+release checksums for the version in `.nvmrc`. For each Linux arm64 and x64
+tarball, convert its SHA-256 digest with
+`nix hash convert --hash-algo sha256 --to sri <hex-digest>`. The portable
+tests check both filenames against the pin. The flake verifies the files
+when fetching them.
+When updating npm, refresh `scripts/ci/npm-toolchain-integrity.json` from
+the package's `dist.integrity`. Nix, web verification, and Termux use the
+same npm archive pin. Verify both architectures before advertising a new
+toolchain.
+
+Run `nix fmt -- flake.nix nix/*.nix` from the checkout root to format
+the Nix files with the version pinned by `flake.lock`. To check them
+without writing, use `nix fmt -- --check flake.nix nix/*.nix`.
+The same check runs in `nix flake check`.
+
+The `development` flake check installs the locked npm dependencies in a
+separate build directory. Once Nix has fetched the archives, npm runs
+offline. The check verifies the installation against the original manifest
+and lockfile, then runs Turbo, oxfmt, oxlint, tsrs and the Vitest test for
+the Node.js archive pins. It uses the shell tools before any package build
+can patch the native dependencies. To run just this check, use
+`nix build --no-link -L .#checks.x86_64-linux.development` or replace
+`x86_64-linux` with `aarch64-linux`.
+
+The Nix shell points `node-gyp` at the matching local headers through
+`npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
+compiles and loads a small Node-API module. The lockfile hook uses the same
+headers and the pinned npm's `node-gyp`. When updating Nixpkgs, check the
+hook's Node.js substitutions and the npm configuration key in
+`nix/package.nix`. The installed REA package keeps the headers out of its
+runtime dependencies.
 
 Check `npm --version` against the `packageManager` pin. If the npm bundled with
 your active nvm-managed Node.js differs, install the pinned npm into that

@@ -122,10 +122,6 @@ export class AppleIpsProvider implements AppleIpsPort {
                   size: joinHandle.size,
                   readRange: readJoinRange,
                 },
-                {
-                  path: joinPath,
-                  max_join_bytes: input.max_join_bytes,
-                },
                 read,
               ),
             };

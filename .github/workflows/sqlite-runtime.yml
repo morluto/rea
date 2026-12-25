@@ -2,6 +2,10 @@ name: SQLite runtime compatibility
 
 on:
   workflow_call:
+    inputs:
+      packed_runtime:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -37,6 +41,11 @@ jobs:
         with:
           name: rea-test-runtime
           path: .
+      - name: Restore the test distribution
+        if: inputs.packed_runtime
+        run: |
+          tar -xmf rea-test-dist.tar dist
+          rm rea-test-dist.tar
       - name: Verify SQLite discovery, inspection and cleanup
         shell: bash
         run: |

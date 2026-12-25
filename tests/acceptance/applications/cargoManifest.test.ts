@@ -2,11 +2,18 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { cargoManifestSchema } from "../../../src/domain/cargoManifest/cargoManifest.js";
+
+const sharedMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
 
 const fixture = new URL(
   "../../fixtures/cargo/workspace-member.toml",
@@ -20,9 +27,7 @@ cliTest(
     const path = join(root, "Cargo.toml");
     const text = await readFile(fixture, "utf8");
     await writeFile(path, text);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
 
     const response = await call("inspect_cargo_manifest", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
@@ -93,6 +98,40 @@ cliTest(
 );
 
 cliTest(
+  "reports the alternate registry of a dependency in a packaged manifest",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-packaged-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+edition = "2021"
+name = "demo"
+version = "0.1.0"
+
+[dependencies.helper]
+version = "1"
+registry-index = "https://example.test/index"
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.dependencies).toMatchObject([
+      {
+        name: "helper",
+        source: "registry",
+        registry: "https://example.test/index",
+      },
+    ]);
+    expect(report.diagnostics).toEqual([]);
+  },
+);
+
+cliTest(
   "reports optional workspace dependencies without rejecting member opt-ins",
   async () => {
     const root = await createTestTempDirectory("rea-cargo-optional-");
@@ -112,9 +151,7 @@ edition = "2021"
 serde = { workspace = true, optional = true }
 `,
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const response = await call("inspect_cargo_manifest", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
     const report = cargoManifestSchema.parse(
@@ -153,9 +190,7 @@ cliTest(
       path,
       `[package]\nname = "demo"\nedition = "2021"\n[dependencies]\nserde = { version = "1", default_features = false }\n`,
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const response = await call("inspect_cargo_manifest", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
     const report = cargoManifestSchema.parse(
@@ -193,9 +228,7 @@ cliTest(
   async () => {
     const root = await createTestTempDirectory("rea-cargo-legacy-table-");
     const path = join(root, "Cargo.toml");
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     for (const edition of ["2024", "2021"]) {
       await writeFile(
         path,

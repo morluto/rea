@@ -1,6 +1,7 @@
 import * as t from "@babel/types";
 
 import type { javascriptBootstrapAt } from "./javascriptBootstrap.js";
+import { modulesCachedBeforeInstallers } from "./javascriptBootstrapStartupLoads.js";
 import {
   semanticStaticPropertyKey,
   semanticWriteSiteTarget,
@@ -19,6 +20,7 @@ type Bootstrap = NonNullable<ReturnType<typeof javascriptBootstrapAt>>;
 
 export interface JavaScriptBootstrapIntegrity {
   readonly replacedKeys: ReadonlySet<string>;
+  readonly cachedKeys?: ReadonlySet<string>;
 }
 
 interface LoaderShape {
@@ -55,8 +57,23 @@ export const proveJavaScriptBootstrapIntegrity = (
     loader === undefined
       ? undefined
       : loaderShape(loader, bootstrap.tableBindingId, state);
-  if (shape === undefined) return undefined;
-  return referencesAreContained(call, { bootstrap, shape, loaderIds }, state);
+  if (loader === undefined || shape === undefined) return undefined;
+  const contained = referencesAreContained(
+    call,
+    { bootstrap, shape, loaderIds },
+    state,
+  );
+  if (contained === undefined || !contained.installsUnknownKeys)
+    return contained;
+  const cachedKeys = modulesCachedBeforeInstallers(
+    bootstrap,
+    { declaration: loader, cacheId: shape.cacheId },
+    loaderIds,
+    state,
+  );
+  return cachedKeys.size === 0
+    ? undefined
+    : { replacedKeys: contained.replacedKeys, cachedKeys };
 };
 
 const loaderShape = (
@@ -401,7 +418,12 @@ const referencesAreContained = (
     readonly loaderIds: ReadonlySet<string>;
   },
   state: JavaScriptSemanticAnalysisState,
-): JavaScriptBootstrapIntegrity | undefined => {
+):
+  | {
+      readonly replacedKeys: ReadonlySet<string>;
+      readonly installsUnknownKeys: boolean;
+    }
+  | undefined => {
   const tracked = new Map<string, "table" | "cache" | "loader">([
     [bootstrap.tableBindingId, "table"],
     ...(shape.cacheId === undefined ? [] : [[shape.cacheId, "cache"] as const]),
@@ -418,6 +440,7 @@ const referencesAreContained = (
     state,
   );
   let contained = true;
+  let installsUnknownKeys = false;
   traverseJavaScriptValueAst(call, state.erasedSyntaxNodes, {
     skip: () => !contained,
     enter: (node, parent, readAncestors) => {
@@ -436,13 +459,28 @@ const referencesAreContained = (
         const activation = [...ancestors]
           .reverse()
           .find((ancestor) => t.isFunction(ancestor));
-        contained =
+        if (
           (activation !== undefined && unreadDefinitions.has(activation)) ||
-          exposedSlotWrite(use, replacedKeys);
+          exposedSlotWrite(use, replacedKeys)
+        )
+          return;
+        if (installsTableSlot(use)) installsUnknownKeys = true;
+        else contained = false;
       }
     },
   });
-  return contained ? { replacedKeys } : undefined;
+  return contained ? { replacedKeys, installsUnknownKeys } : undefined;
+};
+
+const installsTableSlot = ({ parent, ancestors }: Use): boolean => {
+  const slot = ancestors.at(-2);
+  const write = ancestors.at(-3);
+  return (
+    t.isMemberExpression(parent) &&
+    semanticStaticPropertyKey(parent.property, parent.computed) === "m" &&
+    t.isAssignmentExpression(write, { operator: "=" }) &&
+    write.left === slot
+  );
 };
 
 const unreadRuntimeDefinitions = (

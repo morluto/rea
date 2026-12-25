@@ -293,10 +293,35 @@ describe("Linux Hopper host classification", () => {
     expect(unreadableRemediation).toMatch(/existing supported provider/i);
   });
 
-  it("withholds host support from a distribution with no package family", () => {
-    expect(supportsReaHost(parseLinuxDistribution("ID=nixos\n", "x64"))).toBe(
-      false,
-    );
+  it.each(["x64", "arm64"] as const)(
+    "recognizes NixOS on %s without offering a Hopper package",
+    async (architecture) => {
+      const host = new RecordingLinuxHost();
+      const distribution = parseLinuxDistribution(
+        'ID="nixos"\nVERSION_ID="26.05"\n',
+        architecture,
+      );
+      host.distributionValue = distribution;
+      const release = vi.spyOn(host, "release");
+      expect(supportsReaHost(distribution)).toBe(true);
+      expect(distribution.packageFamily).toBeUndefined();
+      expect(await installFixture(host)).toMatchObject({
+        status: "failed",
+        reason: "unsupported_host",
+        distribution,
+      });
+      expect(release).not.toHaveBeenCalled();
+      expect(host.downloads).toEqual([]);
+      expect(host.installed).toEqual([]);
+    },
+  );
+
+  it("withholds host support from unknown distributions", () => {
+    expect(
+      supportsReaHost(
+        parseLinuxDistribution("ID=unknown\nID_LIKE=nixos\n", "x64"),
+      ),
+    ).toBe(false);
     expect(supportsReaHost(undefined)).toBe(false);
   });
 });

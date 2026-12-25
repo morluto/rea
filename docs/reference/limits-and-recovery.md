@@ -491,13 +491,9 @@ same effective setting so readiness changes along with repair and reset.
 
 ## Agent result budget
 
-`delivery.agent_result_budget_bytes` is a delivery budget, not an admission
-limit. It defaults to 32,768 compact JSON bytes. Claude Code moves MCP
-results above 25,000 tokens out of context, and dense JSON (addresses,
-digests, identifiers) measured about 2.9 bytes per token there, so the
-default is about 11,000 tokens: under half the cap, with room for the
-delivery facts. Token figures in delivery facts use an estimate of 3 bytes
-per token, not a tokenizer measurement. The budget applies to tools with a
+`delivery.agent_result_budget_bytes` sizes the inline result. It defaults to
+32,768 compact JSON bytes. Delivery facts estimate token counts at three
+bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
 session summarizes only when it retains Evidence and advertises
@@ -584,10 +580,7 @@ the delivery facts describe how to recover the complete result:
   `data.next`, the cursor. `data.constraint` names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
-  read use the same check. Claude Code 2.1 shows the link
-  to the model as one line, about 70 tokens, and never reads it by itself;
-  when the model reads it, Claude Code saves a large read to a file and
-  shows a preview.
+  read use the same check.
 - On the CLI, an over-budget result can include `summary` and `delivery`.
   When the summary exceeds the budget, the output omits `summary` and keeps
   the delivery facts and any bundle receipt. Follow `delivery.next` when
@@ -828,6 +821,9 @@ reads counted before a refusal, omits it and reports the bound in
 - A per-call control without a backing setting has only the per-call route.
 - When the control is already at its maximum, or `required_value` is above it,
   the recovery asks for a narrower request instead.
+- When a per-call control without a backing setting is above the largest value
+  that fits, as with the `inspect_file_strings` window `length`, the recovery
+  reads "Pass a smaller `<parameter>`" and gives the range that fits.
 - On the CLI, the per-call step names the command's flag and command; MCP
   names the contract field and tool.
 
@@ -971,14 +967,13 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
-`inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
-`android_sparse_image`, `android_super_image`, `android_vbmeta`,
-`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
-`artifact_limits`. Their controls apply when
-recognition or inventory encounters that format. Supplying a policy does not
-assert the format is present. Unsupported keys are rejected. Each group follows
-one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
+`inspect_artifact` and `extract_artifact` accept per-format controls in
+`artifact_limits`. For the complete list of groups and keys, check the
+advertised input schema or the
+[artifact reader limit definitions](https://github.com/morluto/rea/blob/main/src/domain/artifactReaderLimits.ts).
+A group applies when recognition or inventory encounters its format.
+The reader rejects unknown keys and uses the format's defaults for omitted
+values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
@@ -1015,13 +1010,24 @@ MetaTrader EX4 and EX5 readers (every resource record is charged, including
 records that share one payload), FIT readers (every image is charged, including
 images linked to one range by `image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
-fixed 128 MiB in-memory inflation ceiling), and the zlib body of
-[Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
-readable logical occurrences. Amiga Hunk does not use
+fixed 128 MiB in-memory inflation ceiling), and the decoded bodies of
+[compressed Flash movies](../guides/artifacts/swf-artifacts.md#limits),
+including repeated readable logical occurrences. For CWS (zlib) and ZWS
+(LZMA), the required body size is the declared movie length minus the
+eight-byte SWF header. Stored FWS movies have no expansion charge. All
+three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not use
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
+
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+count the declared bytes of readable members before returning entries. ISO 9660
+counts files in every directory of the selected tree and skips interleaved
+contents it cannot read. Two entries that share a stored range both count.
+If the total exceeds the budget, `reader_limit.required_value` gives the byte
+count needed to retry the listing. Directory, path and metadata limits can
+stop the listing before the total is known.
 
 Mega Drive and Genesis ROM inventory admits a linear image of at most 8 MiB
 (`The Mega Drive ROM byte ceiling`, 8388608 bytes) and an SMD copier dump of
@@ -1064,6 +1070,15 @@ partial and names that count, the unexamined remainder, and recovery through
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
 and `inspect_android_jni_bindings`.
+
+For `artifact_limits.expanded_bytes`, Godot PCK reports the total of all
+validated plaintext member declarations, including repeated ranges. ZIP
+can stop before reading every directory entry. If it stops early,
+`details.reader_limit.lower_bound` includes the first member that would
+exceed the budget. More members may follow, so a retry at that value can
+still fail. A refusal at the final entry reports `required_value` instead.
+The two fields are mutually exclusive. A lower bound above the supported
+maximum rules out a larger budget.
 
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and

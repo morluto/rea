@@ -11,17 +11,11 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-With `detail` omitted, the CLI returns the complete report inline when it
-fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-MCP uses the same budget when the session retains Evidence and offers
-`inspect_analysis_view` for paging. Other MCP sessions return complete
-Evidence subject to the transport limit.
-
-If the complete report exceeds the budget, a summary can be returned when it
-fits and can be retained. It includes layout identity, coverage, and counts
-of indexes, images, blobs, findings and limitations. If the summary is withheld,
-the CLI prints the delivery facts and MCP returns `resource_constraint` with
-the paging call at `details.reported_limits.agent_budget.next`.
+The summary includes layout identity, coverage, and counts of indexes,
+images, blobs, findings and limitations. The
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+controls automatic delivery on the CLI and on MCP sessions with retention
+and paging.
 
 Follow `delivery.next` when present to page the retained report. If the CLI
 returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
@@ -94,8 +88,9 @@ tree digest. Verified blob digests and mismatches remain in the report.
 
 `indexes` lists the top-level `index.json` at depth 0 and nested indexes within
 `max_index_depth` (default 4, maximum 8). Each entry reports media type, digest,
-size, platform (`os`, `architecture`, `variant`, `os_version`) and annotations
-such as `org.opencontainers.image.ref.name`.
+size, platform (`os`, `architecture`, `variant`, `os_version`), annotations
+such as `org.opencontainers.image.ref.name`, and `artifact_type` when the
+descriptor declares one.
 
 `images` lists each image manifest with its `digest`, `media_type` and
 `config_digest`, and the config's `architecture`, `os`, `variant`, `created`,
@@ -104,6 +99,26 @@ leave the values `null`), `entrypoint`, `cmd`, `working_dir`, `exposed_ports`,
 `volumes`, `labels`, `stop_signal` and `rootfs_diff_ids`. Each entry also
 carries `history` (`created`, `created_by`, `empty_layer`, `comment`) and
 `layers` (media type, compressed size, digest, whether the blob is present).
+
+Signatures, SBOMs and other files attached to an image are stored as
+manifests too, so they also appear in `images`, usually with an empty config
+and no `architecture`. Such a manifest or index can declare two more fields.
+REA reports each one only when the document declares a usable value:
+
+- `artifact_type`: what the content is, such as `application/spdx+json`.
+- `subject`: the manifest or index it is attached to, with `media_type`,
+  `digest`, `size` and `present`.
+
+For example, an SBOM row with `subject.digest` equal to another row's `digest`
+describes that image. `present: false` means REA found no regular file for the
+subject at its blob path. If REA could not examine the path because it was
+under a symlinked directory, `present` is `null`. A layout may leave the subject
+out, so a plain absence adds no finding; a directory or symlink at the subject
+blob path does.
+
+Older artifacts can lack `artifactType` and name their type only in the config
+descriptor's media type. A row without these fields is therefore not proof of
+an ordinary image.
 
 Check the config descriptor's media type when `architecture` and `os`
 are both `null`. A complete inventory can include a config blob that
@@ -181,7 +196,8 @@ default, 512 MiB maximum); a config shared by many manifests counts once per
 image. The facts are charged rather than the config file, since sparse history
 entries expand into records with null fields. Index entries keep
 their digests, media types, platforms and annotations in the report across all
-indexes, accepted subjects, configs and layers keep their digests and media
+indexes. Manifests, indexes and index entries keep the artifact types they
+declare. Accepted subjects, configs and layers keep their digests and media
 types once per manifest or index that references them, and findings retain the
 digest text of rejected index entries, subjects, configs and layers and the
 unknown media types an index or manifest declares in its own `mediaType`.
