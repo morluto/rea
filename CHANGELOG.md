@@ -163,6 +163,8 @@
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
+- Report an incomplete EDK2 variable store header when its full GUID appears at the end of the image, without mistaking data in a known variable for another store.
+
 - Report partial coverage in `inspect_dwarf_units` when a file keeps DWARF 4 type units in `.debug_types`, which the reader does not decode, instead of complete. [#23892](https://github.com/morluto/rea/pull/23892). Thanks @Plastic-time.
 
 - Report data hidden in MCUboot header padding as unknown inventory coverage with its first offset, instead of complete. [#24018](https://github.com/morluto/rea/pull/24018). Thanks @Plastic-time.
