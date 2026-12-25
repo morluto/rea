@@ -20,8 +20,6 @@ import {
 import {
   UBI_MAX_PEB_BYTES,
   UBI_MAX_PEBS,
-  UBI_PEB_COUNT_LIMIT,
-  UBI_PEB_SIZE_LIMIT,
 } from "../domain/firmware/ubiImage.js";
 
 const fixture = (bytes: Buffer): Promise<string> =>
@@ -169,23 +167,31 @@ it("reads eraseblocks whose image sequence is zero alongside a nonzero one", asy
   }
 });
 
-it("stops the eraseblock search at the fixed ceiling", async () => {
+it("stops the eraseblock search at the default admission limit", async () => {
   const path = await fixture(ubiImage([{ kind: "free" }]));
   await truncate(path, UBI_MAX_PEB_BYTES * 2);
   const admitted = await openRegularFile(path, { symlinks: "reject" });
   const reader = new UbiImageArtifactReader(path, admitted);
   const reads = vi.spyOn(admitted.handle, "read");
   try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
+    const failure = await collectEntries(reader).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
       reason: "limit",
       boundary: "capacity",
-      parserLimit: { name: UBI_PEB_SIZE_LIMIT, maximum: UBI_MAX_PEB_BYTES },
-      fixedAllowance: {
-        kind: "parser",
-        name: `The ${UBI_PEB_SIZE_LIMIT} allowance`,
-        limit: UBI_MAX_PEB_BYTES,
+      readerLimit: {
+        parameter: "artifact_limits.ubi_image.eraseblock_bytes",
+        effective_value: UBI_MAX_PEB_BYTES,
         unit: "bytes",
+        minimum: 1,
+        maximum: 64 * 1024 * 1024,
+        can_increase: true,
+        update_mode: "parameter",
       },
+    });
+    expect(failure).not.toMatchObject({
+      readerLimit: { required_value: expect.anything() },
     });
     for (const [, , length, offset] of reads.mock
       .calls as readonly (readonly unknown[])[])
@@ -199,7 +205,149 @@ it("stops the eraseblock search at the fixed ceiling", async () => {
   }
 });
 
-it("reads no VID header past the eraseblock ceiling", async () => {
+it("extends the eraseblock search past 16 MiB when eraseblock_bytes is raised", async () => {
+  const raised = UBI_MAX_PEB_BYTES + 64 * 1024;
+  const path = await fixture(ubiImage([{ kind: "free" }]));
+  await truncate(path, raised + 4096);
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new UbiImageArtifactReader(path, admitted, {
+    eraseblock_bytes: raised,
+    eraseblock_count: UBI_MAX_PEBS,
+  });
+  const reads = vi.spyOn(admitted.handle, "read");
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.ubi_image.eraseblock_bytes",
+        effective_value: raised,
+        unit: "bytes",
+        can_increase: true,
+      },
+    });
+    const maxEnd = Math.max(
+      ...(reads.mock.calls as readonly (readonly unknown[])[]).map(
+        ([, , length, offset]) => Number(length) + Number(offset),
+      ),
+    );
+    expect(maxEnd).toBeGreaterThan(UBI_MAX_PEB_BYTES + 64);
+    expect(maxEnd).toBeLessThanOrEqual(raised + 64);
+  } finally {
+    reads.mockRestore();
+    await reader.close();
+    await admitted.handle.close();
+  }
+});
+
+it("recovers a valid image after raising eraseblock_bytes from a non-aligned lower limit", async () => {
+  const path = await fixture(twoVolumeUbiImage());
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const low = new UbiImageArtifactReader(path, admitted, {
+    eraseblock_bytes: 2047,
+    eraseblock_count: UBI_MAX_PEBS,
+  });
+  const reads = vi.spyOn(admitted.handle, "read");
+  try {
+    try {
+      const failure = await collectEntries(low).catch(
+        (cause: unknown) => cause,
+      );
+      expect(failure).toMatchObject({
+        reason: "limit",
+        boundary: "capacity",
+        readerLimit: {
+          parameter: "artifact_limits.ubi_image.eraseblock_bytes",
+          effective_value: 2047,
+          unit: "bytes",
+          can_increase: true,
+        },
+      });
+      expect(failure).not.toMatchObject({
+        readerLimit: { required_value: expect.anything() },
+      });
+      for (const [, , length, offset] of reads.mock
+        .calls as readonly (readonly unknown[])[])
+        expect(Number(offset) + Number(length)).toBeLessThanOrEqual(1536 + 64);
+    } finally {
+      reads.mockRestore();
+      await low.close();
+    }
+    const raised = new UbiImageArtifactReader(path, admitted, {
+      eraseblock_bytes: 2048,
+      eraseblock_count: UBI_MAX_PEBS,
+    });
+    try {
+      expect((await collectEntries(raised)).map((entry) => entry.path)).toEqual(
+        ["volumes/kernel", "volumes/rootfs"],
+      );
+    } finally {
+      await raised.close();
+    }
+  } finally {
+    await admitted.handle.close();
+  }
+});
+
+it.each([undefined, 7])(
+  "refuses ubiImageWithStaticGeometryEvidence(%s) when eraseblock_bytes stops before the wider eraseblock, instead of shortening volumes",
+  async (nestedImageSeq) => {
+    const { bytes, wide, rootfsData, kernelData } =
+      ubiImageWithStaticGeometryEvidence(nestedImageSeq);
+    const path = await fixture(bytes);
+    const low = new UbiImageArtifactReader(path, undefined, {
+      eraseblock_bytes: 65_536,
+      eraseblock_count: UBI_MAX_PEBS,
+    });
+    try {
+      const failure = await collectEntries(low).catch(
+        (cause: unknown) => cause,
+      );
+      expect(failure).toMatchObject({
+        reason: "limit",
+        boundary: "capacity",
+        readerLimit: {
+          parameter: "artifact_limits.ubi_image.eraseblock_bytes",
+          effective_value: 65_536,
+          unit: "bytes",
+          can_increase: true,
+        },
+      });
+      expect(failure).not.toMatchObject({
+        readerLimit: { required_value: expect.anything() },
+      });
+    } finally {
+      await low.close();
+    }
+    const raised = new UbiImageArtifactReader(path, undefined, {
+      eraseblock_bytes: wide.pebSize,
+      eraseblock_count: UBI_MAX_PEBS,
+    });
+    try {
+      const listed = await collectEntries(raised);
+      expect(listed.map((entry) => entry.path)).toEqual([
+        "volumes/rootfs",
+        "volumes/kernel",
+      ]);
+      expect(raised.formatMetadata()).toMatchObject({
+        peb_size: wide.pebSize,
+        peb_count: 4,
+      });
+      const rootfs = listed.find((entry) => entry.path === "volumes/rootfs")!;
+      const kernel = listed.find((entry) => entry.path === "volumes/kernel")!;
+      expect((await buffer(await raised.open(rootfs))).equals(rootfsData)).toBe(
+        true,
+      );
+      expect((await buffer(await raised.open(kernel))).equals(kernelData)).toBe(
+        true,
+      );
+    } finally {
+      await raised.close();
+    }
+  },
+);
+
+it("reads no VID header past the eraseblock admission limit", async () => {
   const vidHeaderOffset = UBI_MAX_PEB_BYTES * 4;
   const path = await fixture(
     ubiImage([{ kind: "free" }], {
@@ -215,7 +363,11 @@ it("reads no VID header past the eraseblock ceiling", async () => {
     await expect(collectEntries(reader)).rejects.toMatchObject({
       reason: "limit",
       boundary: "capacity",
-      parserLimit: { name: UBI_PEB_SIZE_LIMIT, maximum: UBI_MAX_PEB_BYTES },
+      readerLimit: {
+        parameter: "artifact_limits.ubi_image.eraseblock_bytes",
+        effective_value: UBI_MAX_PEB_BYTES,
+        unit: "bytes",
+      },
     });
     for (const [, , length, offset] of reads.mock
       .calls as readonly (readonly unknown[])[])
@@ -229,7 +381,7 @@ it("reads no VID header past the eraseblock ceiling", async () => {
   }
 });
 
-it("names the eraseblock count ceiling it stops at", async () => {
+it("names the eraseblock count admission limit and exact required count", async () => {
   const path = await fixture(ubiImage([{ kind: "free" }, { kind: "free" }]));
   await truncate(path, 2048 * (UBI_MAX_PEBS + 1));
   const reader = new UbiImageArtifactReader(path);
@@ -237,20 +389,55 @@ it("names the eraseblock count ceiling it stops at", async () => {
     await expect(collectEntries(reader)).rejects.toMatchObject({
       reason: "limit",
       boundary: "capacity",
-      parserLimit: {
-        name: UBI_PEB_COUNT_LIMIT,
-        maximum: UBI_MAX_PEBS,
-        required: UBI_MAX_PEBS + 1,
-      },
-      fixedAllowance: {
-        kind: "parser",
-        name: `The ${UBI_PEB_COUNT_LIMIT} allowance`,
-        limit: UBI_MAX_PEBS,
-        unit: "eraseblocks",
+      readerLimit: {
+        parameter: "artifact_limits.ubi_image.eraseblock_count",
+        effective_value: UBI_MAX_PEBS,
+        unit: "count",
+        minimum: 1,
+        maximum: 1_048_576,
+        required_value: UBI_MAX_PEBS + 1,
+        can_increase: true,
+        update_mode: "parameter",
       },
     });
   } finally {
     await reader.close();
+  }
+});
+
+it("recovers a valid image after raising eraseblock_count from a lower limit", async () => {
+  const image = twoVolumeUbiImage();
+  const pebCount = image.length / 2048;
+  const path = await fixture(image);
+  const low = new UbiImageArtifactReader(path, undefined, {
+    eraseblock_bytes: UBI_MAX_PEB_BYTES,
+    eraseblock_count: 2,
+  });
+  try {
+    await expect(collectEntries(low)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.ubi_image.eraseblock_count",
+        effective_value: 2,
+        required_value: pebCount,
+        can_increase: true,
+      },
+    });
+  } finally {
+    await low.close();
+  }
+  const raised = new UbiImageArtifactReader(path, undefined, {
+    eraseblock_bytes: UBI_MAX_PEB_BYTES,
+    eraseblock_count: pebCount,
+  });
+  try {
+    expect((await collectEntries(raised)).map((entry) => entry.path)).toEqual([
+      "volumes/kernel",
+      "volumes/rootfs",
+    ]);
+  } finally {
+    await raised.close();
   }
 });
 

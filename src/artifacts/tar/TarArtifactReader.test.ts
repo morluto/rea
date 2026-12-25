@@ -20,10 +20,11 @@ import {
   hasTruncatedTarHeader,
   recognizeTarPrefix,
 } from "../../domain/tarFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-  ArtifactTraversalOmission,
+import {
+  ArtifactReaderFailure,
+  type ArtifactEntry,
+  type ArtifactReaderTraversal,
+  type ArtifactTraversalOmission,
 } from "../../resources/index.js";
 import { TarArtifactReader } from "./TarArtifactReader.js";
 import { walkTar } from "./TarWalk.js";
@@ -733,25 +734,34 @@ describe("truncated tar", () => {
 });
 
 describe("gzip expansion", () => {
-  it("charges stored member reads to the plaintext-work allowance", async () => {
-    const bytes = tarFixture([
-      { name: "zeros.bin", data: Buffer.alloc(256 * 1024) },
-    ]);
-    await expect(read(bytes, { expanded: 64 * 1024 })).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: { parameter: "artifact_limits.expanded_bytes" },
-    });
-  });
-
-  it("charges decompressed bytes to the plaintext-work allowance", async () => {
-    const bytes = gzipTarFixture([
-      { name: "zeros.bin", data: Buffer.alloc(256 * 1024) },
-    ]);
-    await expect(read(bytes, { expanded: 64 * 1024 })).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: { parameter: "artifact_limits.expanded_bytes" },
-    });
-  });
+  it.each([
+    ["stored", tarFixture],
+    ["gzip", gzipTarFixture],
+  ] as const)(
+    "counts the first refused %s chunk in the lower bound",
+    async (_, archive) => {
+      const bytes = archive([
+        { name: "zeros.bin", data: Buffer.alloc(256 * 1024) },
+      ]);
+      const allowance = 64 * 1024;
+      const failure = await read(bytes, { expanded: allowance }).catch(
+        (cause: unknown) => cause,
+      );
+      expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+      if (!(failure instanceof ArtifactReaderFailure)) throw failure;
+      expect(failure).toMatchObject({
+        reason: "limit",
+        boundary: "memory",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: allowance,
+        },
+      });
+      expect(failure.readerLimit?.lower_bound).toBeGreaterThan(allowance);
+      expect(failure.readerLimit?.lower_bound).toBeLessThan(256 * 1024);
+      expect(failure.readerLimit).not.toHaveProperty("required_value");
+    },
+  );
 
   it("charges expansion as zlib produces it, so an idle reader cannot queue past the allowance", async () => {
     const path = await write(

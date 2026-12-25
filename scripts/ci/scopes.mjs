@@ -656,7 +656,9 @@ const PATH_SCOPES = {
     "src/resources/ArtifactReader.ts",
     "scripts/verify-evm-interface.mjs",
     "scripts/verify-solidity-metadata.mjs",
+    "scripts/verify-solidity-source-map.mjs",
     "scripts/fixtures/evm-interface.sol",
+    "scripts/fixtures/solidity-source-map.sol",
     "scripts/fixtures/evm-fixture-toolchain/**",
     "third_party/evmole/**",
   ],
@@ -824,6 +826,7 @@ const PATH_SCOPES = {
   ],
   agentenv: [
     ".github/workflows/real-agentenv.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-agentenv-environment.mjs",
     "src/{application,server}/environment/**",
     "src/application/{JsonInputFile,OwnedJsonInput}.ts",

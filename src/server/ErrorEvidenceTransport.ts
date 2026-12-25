@@ -19,10 +19,9 @@ import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjection
 import { transportClosedByOwner } from "./transportOwnerClose.js";
 import { ForwardingTransport } from "./ForwardingTransport.js";
 import {
-  formatUnknownMcpToolMessage,
-  formatDisabledMcpToolMessage,
-  type AdvertisedToolCatalog,
-} from "./toolCatalogSearch.js";
+  mcpToolLookupRefusal,
+  type McpToolLookup,
+} from "./mcpToolLookupRefusal.js";
 import {
   advertiseToolOutput,
   type AdvertisedToolPresentation,
@@ -159,9 +158,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     private readonly maximumInputElements: number,
     private readonly evidenceReferenceAlternatives: ReadonlySet<string>,
     private readonly toolsListPageBudget: McpToolsListPageBudget,
-    private readonly currentAdvertisedTools: (
-      requested?: string,
-    ) => AdvertisedToolCatalog,
+    private readonly toolLookup: McpToolLookup,
   ) {
     super(transport);
   }
@@ -729,32 +726,12 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     request: McpToolRequest | undefined,
   ): JSONRPCMessage {
     const recovered = this.recoverError(message, tool, request);
-    if (
-      !isJSONRPCErrorResponse(recovered) ||
-      tool === undefined ||
-      recovered.error.code !== -32602
-    )
+    if (!isJSONRPCErrorResponse(recovered) || tool === undefined)
       return recovered;
-    if (recovered.error.message === `Tool ${tool} disabled`) {
-      const message = formatDisabledMcpToolMessage(
-        tool,
-        this.currentAdvertisedTools(tool),
-      );
-      return message === undefined
-        ? recovered
-        : { ...recovered, error: { ...recovered.error, message } };
-    }
-    if (recovered.error.message !== `Tool ${tool} not found`) return recovered;
-    return {
-      ...recovered,
-      error: {
-        ...recovered.error,
-        message: formatUnknownMcpToolMessage(
-          tool,
-          this.currentAdvertisedTools(),
-        ),
-      },
-    };
+    const detail = mcpToolLookupRefusal(tool, recovered.error, this.toolLookup);
+    return detail === undefined
+      ? recovered
+      : { ...recovered, error: { ...recovered.error, message: detail } };
   }
 }
 
