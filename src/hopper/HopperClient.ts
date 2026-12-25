@@ -75,10 +75,7 @@ import {
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
 import { ProviderRunLineage } from "../process/ProviderRunLineage.js";
 import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
-import {
-  BridgeStartupCoordinator,
-  type StartupCloseHandoff,
-} from "../providers/BridgeStartupCoordinator.js";
+import { BridgeStartupCoordinator } from "../providers/BridgeStartupCoordinator.js";
 import {
   type ProviderProcessDiagnostic,
   ProviderProcessSupervisor,
@@ -227,11 +224,9 @@ export class HopperClient<
         "Hopper startup promise rejected during bookkeeping",
       );
     },
-    activeClose: () => this.#closePromise,
     afterClose: (closed) =>
       closed.ok ? { kind: "retry" } : { kind: "return", result: closed },
   });
-  #closePromise: Promise<Result<null, AnalysisError>> | undefined;
   readonly #sessionCleanup = new HopperCleanupRetry();
   readonly #launcherCleanup = new HopperCleanupRetry();
   readonly #onSocketData = (chunk: Buffer): void => {
@@ -357,7 +352,7 @@ export class HopperClient<
   operationHealth(): ProviderOperationHealth {
     if (
       this.#closing ||
-      this.#closePromise !== undefined ||
+      this.#startup.activeClose !== undefined ||
       (!this.#startup.startupSucceeded &&
         this.#startup.hasStartupAttempt &&
         this.#operationFailure === undefined)
@@ -365,7 +360,7 @@ export class HopperClient<
       return {
         state: "busy",
         stage:
-          this.#closing || this.#closePromise !== undefined
+          this.#closing || this.#startup.activeClose !== undefined
             ? "connection"
             : "launch",
         retryAction: "wait",
@@ -427,7 +422,7 @@ export class HopperClient<
       this.#socket !== undefined &&
       !this.#socket.destroyed &&
       !this.#closing &&
-      this.#closePromise === undefined
+      this.#startup.activeClose === undefined
     );
   }
 
@@ -759,21 +754,7 @@ export class HopperClient<
   close(
     options: HopperClientCloseOptions = {},
   ): Promise<Result<null, AnalysisError>> {
-    const starting = this.#startup.abortForClose();
-    this.#closePromise ??= Promise.resolve().then(() =>
-      this.#close(starting, options),
-    );
-    return this.#closePromise;
-  }
-
-  async #close(
-    starting: StartupCloseHandoff,
-    options: HopperClientCloseOptions,
-  ): Promise<Result<null, AnalysisError>> {
-    try {
-      // best-effort cleanup: a rejected startup must not mask close/cleanup;
-      // #cleanup reports the authoritative close result.
-      await starting.settle();
+    return this.#startup.close(async () => {
       await confirmExternalApplicationExit(this.#resources, this.#socket, () =>
         this.#releaseTransport(),
       );
@@ -781,10 +762,7 @@ export class HopperClient<
       const closed = await this.#cleanup(options);
       if (closed.ok) this.#startupFailureResult = undefined;
       return closed;
-    } finally {
-      starting.release();
-      this.#closePromise = undefined;
-    }
+    });
   }
 
   /**

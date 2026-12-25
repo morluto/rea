@@ -2054,3 +2054,68 @@ it.each([
     });
   },
 );
+
+it.each([
+  [0, 0, 8, "storage_count"],
+  [0, 7, 8, "storage_count"],
+  [0, 8, 32, "storage_record"],
+  [0, 31, 32, "storage_record"],
+  [32, 7, 8, "storage_count"],
+] as const)(
+  "bounds a legacy storage at relative offset %i with %i bytes available",
+  async (relative, available, required, field) => {
+    const { bytes, dataStart } = legacyCheckpointFixture();
+    const offset = dataStart + relative;
+    const error = await refusal(bytes.subarray(0, offset + available));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset,
+        field,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
+  const elements = BigInt(Number.MAX_SAFE_INTEGER) - 6n;
+  const dataPickle = pickle(
+    op.proto(2),
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "ByteStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.long1(elements),
+    op.none,
+    op.tuple,
+    op.binpersid,
+    op.stop,
+  );
+  const { bytes, dataStart } = legacyCheckpointFixture({
+    dataPickle,
+    tensors: [
+      {
+        name: "weight",
+        storage: "0",
+        storageType: "ByteStorage",
+        elements: 0,
+        shape: [0],
+        stride: [1],
+      },
+    ],
+  });
+  bytes.writeBigUInt64LE(elements, dataStart);
+  const { details } = await refusal(bytes);
+  expect(details).toMatchObject({
+    failure_kind: "truncated",
+    format: "model",
+    field: "storage_record",
+    offset: dataStart,
+  });
+  expect(details).not.toHaveProperty("available_bytes");
+  expect(details).not.toHaveProperty("required_bytes");
+});

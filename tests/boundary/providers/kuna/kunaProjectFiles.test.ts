@@ -181,14 +181,17 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
     ),
   ).toEqual({
     ok: true,
-    value: [
-      {
-        name: "_inflate",
-        address: "0x100006ef0",
-        aliases: ["inflate"],
-        size: 252,
-      },
-    ],
+    value: {
+      functions: [
+        {
+          name: "_inflate",
+          address: "0x100006ef0",
+          aliases: ["inflate"],
+          size: 252,
+        },
+      ],
+      bounds: null,
+    },
   });
   expect(parseKunaInventory("functions: 1")).toEqual({
     ok: false,
@@ -295,14 +298,17 @@ it("preserves parseKunaInventory fast-path acceptance and Zod error fallback", (
     ),
   ).toEqual({
     ok: true,
-    value: [
-      {
-        name: "zero_padded",
-        address: "0x0010",
-        aliases: ["a0", "a1"],
-        size: 0,
-      },
-    ],
+    value: {
+      functions: [
+        {
+          name: "zero_padded",
+          address: "0x0010",
+          aliases: ["a0", "a1"],
+          size: 0,
+        },
+      ],
+      bounds: null,
+    },
   });
   for (const invalid of [
     { functions: [{ name: "x", address_hex: "0xABC", aliases: [], size: 0 }] },

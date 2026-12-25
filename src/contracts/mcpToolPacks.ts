@@ -32,6 +32,15 @@ export const toolPackFamilies = (id: McpToolPackId): string => {
   return pack.families.join(",");
 };
 
-export const toolPackForFamily = (family: ToolFamilyId): McpToolPackId =>
-  MCP_TOOL_PACKS.find(({ families }) => families.some((id) => id === family))
-    ?.id ?? "all";
+export const toolPackForFamily = (
+  family: ToolFamilyId,
+  selected: ReadonlySet<string>,
+): McpToolPackId => {
+  const required = [family, ...selected];
+  const [match, other] = MCP_TOOL_PACKS.filter(
+    ({ id, families }) =>
+      id !== "all" &&
+      required.every((need) => families.some((member) => member === need)),
+  );
+  return match !== undefined && other === undefined ? match.id : "all";
+};

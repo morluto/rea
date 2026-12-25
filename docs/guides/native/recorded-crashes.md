@@ -1,7 +1,8 @@
 # Recorded crash evidence
 
 `inspect_recorded_crash` / `rea inspect-recorded-crash` inspect a caller-selected
-Linux ELF64 little-endian core independently of an active binary target.
+Linux ELF64 little-endian core independently of an active binary target. For Windows dumps, use the
+[Windows minidump workflow](#windows-minidumps).
 Run the decoder on a Linux x86-64 host. Apple `.ips` crash reports use the separate [Apple IPS](../../apple-ips.md) workflow. Two
 architecture profiles are interpreted, x86-64 and AArch64; each binds registers
 to its own `NT_PRSTATUS` layout, and any other `e_machine` is refused as
@@ -161,3 +162,42 @@ does not establish containment of every possible kernel interaction.
 The syscall trace also rejects access to the still-present
 source executable. The CI workflow defines Ubuntu 24.04 and Debian 13 (GDB 16)
 container lanes. Original inputs and host configuration remain unchanged.
+
+## Windows minidumps
+
+Run the minidump inspection on a supported Node.js host. Supply one saved
+Windows minidump file. `inspect_artifact` recognizes the signature and suggests
+`inspect_windows_minidump` as the next step.
+
+```sh
+rea inspect-windows-minidump ./crash.dmp --json
+```
+
+For MCP, call `inspect_windows_minidump` with
+`{ "path": "/artifacts/crash.dmp" }`. Compare the returned artifact SHA-256 and
+byte count with the file you selected.
+
+The report lists the header, directory entries, system information, threads,
+exception, modules and present memory ranges. Each reported file range uses
+an offset and byte count from the original dump. Contexts identified as AMD64
+by both the system information and the context flags provide integer, flags
+and segment registers with their source ranges. Other contexts retain their
+file ranges. Unknown stream types retain their
+directory entry and range.
+
+Thread IDs and module paths describe the recorded process. Module names,
+CodeView ranges and memory descriptors are observations from the dump. Current
+file identity, symbol resolution and memory absent from the dump remain
+unknown.
+
+For a large file, set `max_file_bytes` (default 256 MiB). Set `max_entries` to
+adjust the inventory budget (default 65,536). It counts directory, thread,
+module and memory descriptors plus decoded context registers. Use
+`max_name_bytes` to cap the cumulative source bytes of decoded module names
+(default and maximum 16 MiB). Malformed or truncated
+structures and exhausted budgets return a typed failure. If the stable read
+finished first, the failure retains the observed file identity.
+
+The [Microsoft minidump header](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header)
+and [location descriptors](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_location_descriptor)
+define the file layout and range units.
