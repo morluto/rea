@@ -718,6 +718,10 @@ export class ToolResultDelivery {
     error: AnalysisError,
     targetContent: boolean,
     recordEvidence?: EvidenceWriter["recordEvidence"],
+    projectRetainedEvidence?: (
+      projected: AnalysisErrorProjection,
+      evidenceId: string,
+    ) => AnalysisErrorProjection,
   ): Promise<CallToolResult> {
     if (recordEvidence === undefined)
       return this.toErrorToolResult(error, targetContent);
@@ -746,7 +750,10 @@ export class ToolResultDelivery {
         },
         targetContent,
       );
-    const budgeted = budgetedPartialObservation(projected, {
+    const retainedProjection =
+      projectRetainedEvidence?.(projected, partial.value.evidence_id) ??
+      projected;
+    const budgeted = budgetedPartialObservation(retainedProjection, {
       partial: partial.value,
       record: recordEvidence,
       agentBudgetSeed: this.agentBudgetSeed,
@@ -755,9 +762,9 @@ export class ToolResultDelivery {
     });
     return this.projectedErrorResult(
       budgeted?.projected ?? {
-        ...projected,
+        ...retainedProjection,
         details: {
-          ...projected.details,
+          ...retainedProjection.details,
           partial_observation: {
             kind: "retained-evidence",
             evidence_id: partial.value.evidence_id,
