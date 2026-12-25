@@ -111,6 +111,16 @@ const validReport = (
       (sum, thread) => sum + (thread.context.registers?.length ?? 0),
       0,
     ) + (exception?.context.registers?.length ?? 0);
+  let unknownStreams = 0;
+  for (const [index, stream] of streams.entries()) {
+    if (
+      stream.index !== index ||
+      !inside(stream.entry_location) ||
+      !inside(stream.location)
+    )
+      return false;
+    if (stream.interpretation === "unknown") unknownStreams += 1;
+  }
   return (
     artifact.bytes <= input.max_file_bytes &&
     modules.reduce((sum, module) => sum + module.name_location.bytes, 0) <=
@@ -123,17 +133,9 @@ const validReport = (
         memory.length +
         registers &&
     header.stream_count === streams.length &&
-    coverage.unknown_streams ===
-      streams.filter(({ interpretation }) => interpretation === "unknown")
-        .length &&
+    coverage.unknown_streams === unknownStreams &&
     inside(header.location) &&
     inside(header.directory_location) &&
-    streams.every(
-      (stream, index) =>
-        stream.index === index &&
-        inside(stream.entry_location) &&
-        inside(stream.location),
-    ) &&
     (system === null || inside(system.location)) &&
     threads.every(
       (thread, index) =>

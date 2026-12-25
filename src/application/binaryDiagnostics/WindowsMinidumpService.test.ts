@@ -8,8 +8,10 @@ import { windowsMinidumpFixture } from "../../native/minidump/WindowsMinidump.fi
 import { ok } from "../../domain/result.js";
 
 const PATH = "/fixtures/recorded.dmp";
-const observedReport = () => {
-  const { bytes } = windowsMinidumpFixture();
+const observedReport = (moduleName?: string) => {
+  const { bytes } = windowsMinidumpFixture(
+    moduleName === undefined ? {} : { moduleName },
+  );
   return parseWindowsMinidump(
     bytes,
     {
@@ -40,6 +42,44 @@ it("publishes observed Evidence with the recorded architecture", async () => {
   });
   expect(JSON.stringify(result.value)).toContain('"x86_64"');
 });
+
+it.each(["", "C:\\Recorded\\module-測試.dll"])(
+  "preserves the UTF-16LE name bytes in observed Evidence: %s",
+  async (moduleName) => {
+    const result = await serviceReturning(
+      await observedReport(moduleName),
+    ).inspect({
+      path: PATH,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      modules: [
+        {
+          recorded_name: moduleName,
+          recorded_name_utf16le_hex: Buffer.from(
+            moduleName,
+            "utf16le",
+          ).toString("hex"),
+        },
+      ],
+      coverage: { unknown_streams: 1 },
+    });
+  },
+);
+
+it.each(["abc", "abcg", "ABCD", "abc\n"])(
+  "rejects invalid recorded name hex before creating Evidence: %j",
+  async (invalidHex) => {
+    const report = await observedReport();
+    report.modules[0]!.recorded_name_utf16le_hex = invalidHex;
+    expect(
+      await serviceReturning(report).inspect({ path: PATH }),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError" },
+    });
+  },
+);
 
 it.each([
   "different-path",

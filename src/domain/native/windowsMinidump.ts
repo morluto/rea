@@ -222,7 +222,12 @@ export const windowsMinidumpSchema = z.strictObject({
       checksum: uint32,
       timestamp: uint32,
       recorded_name: z.string(),
-      recorded_name_utf16le_hex: z.string().regex(/^(?:[0-9a-f]{4})*$/),
+      recorded_name_utf16le_hex: z
+        .string()
+        .regex(/^[0-9a-f]*$/)
+        .refine((hex) => hex.length % 4 === 0, {
+          message: "Expected complete UTF-16LE code units encoded as hex.",
+        }),
       name_location: range,
       cv_record_location: range,
       misc_record_location: range,

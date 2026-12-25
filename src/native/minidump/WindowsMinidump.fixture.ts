@@ -9,7 +9,10 @@ export interface WindowsMinidumpFixture {
 const align = (value: number) => (value + 7) & ~7;
 
 export const windowsMinidumpFixture = (
-  options: { readonly architecture?: number } = {},
+  options: {
+    readonly architecture?: number;
+    readonly moduleName?: string;
+  } = {},
 ): WindowsMinidumpFixture => {
   const parts: Buffer[] = [];
   let end = 0;
@@ -34,7 +37,10 @@ export const windowsMinidumpFixture = (
   const contextRva = place(context);
   const stack = Buffer.from("recorded-stack-bytes");
   const stackRva = place(stack);
-  const name = Buffer.from("C:\\Recorded\\app.exe", "utf16le");
+  const name = Buffer.from(
+    options.moduleName ?? "C:\\Recorded\\app.exe",
+    "utf16le",
+  );
   const nameHeader = Buffer.alloc(4);
   nameHeader.writeUInt32LE(name.length);
   const nameRva = place(Buffer.concat([nameHeader, name]));

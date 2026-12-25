@@ -125,6 +125,7 @@ export const parseWindowsMinidump = async (
 
   const streams: WindowsMinidump["streams"] = [];
   const byType = new Map<number, WindowsMinidumpRange>();
+  let unknownStreams = 0;
   for (let index = 0; index < streamCount; index++) {
     await tick(index);
     const at = directoryRva + index * DIRECTORY_ENTRY_BYTES;
@@ -142,14 +143,16 @@ export const parseWindowsMinidump = async (
     }
     if (type !== 0 && stream.bytes > 0)
       occupied.push({ range: stream, what: `stream ${String(index)}` });
+    const interpretation =
+      type === 0 ? "unused" : typeName === null ? "unknown" : "interpreted";
+    if (interpretation === "unknown") unknownStreams += 1;
     streams.push({
       index,
       type,
       type_name: typeName,
       entry_location: { offset: at, bytes: DIRECTORY_ENTRY_BYTES },
       location: stream,
-      interpretation:
-        type === 0 ? "unused" : typeName === null ? "unknown" : "interpreted",
+      interpretation,
     });
   }
   rejectOverlaps(occupied);
@@ -355,9 +358,6 @@ export const parseWindowsMinidump = async (
   }
   signal?.throwIfAborted();
 
-  const unknown = streams.filter(
-    ({ interpretation }) => interpretation === "unknown",
-  ).length;
   const limitations = [
     "Historical thread IDs and the exception thread ID are recorded metadata; they never select, attach to or describe a current process.",
     "Recorded module names are producer metadata; current file identity, symbols and CodeView/PDB matches are not resolved or downloaded.",
@@ -371,9 +371,9 @@ export const parseWindowsMinidump = async (
     limitations.push(
       "Thread context bytes are located but registers are interpreted only for AMD64 dumps.",
     );
-  if (unknown > 0)
+  if (unknownStreams > 0)
     limitations.push(
-      `${String(unknown)} stream(s) have uninterpreted types; their bytes are located but their meaning is unknown.`,
+      `${String(unknownStreams)} stream(s) have uninterpreted types; their bytes are located but their meaning is unknown.`,
     );
   if (exception === null)
     limitations.push(
@@ -406,7 +406,7 @@ export const parseWindowsMinidump = async (
     coverage: {
       status: "complete",
       examined_entries: examined,
-      unknown_streams: unknown,
+      unknown_streams: unknownStreams,
     },
     limitations,
   };

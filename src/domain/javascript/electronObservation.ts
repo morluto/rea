@@ -3,7 +3,10 @@ import { utcDateTimeSchema } from "../offsetDateTime.js";
 
 import { webRuntimeCommandTimeoutSchema } from "../browserDeadline.js";
 import { browserCompletenessSchema } from "../browserCompleteness.js";
-import { browserObservationEndpointSchema } from "../browserObservation.js";
+import {
+  browserObservationEndpointSchema,
+  browserTargetIdSchema,
+} from "../browserObservation.js";
 import { browserVersionSchema } from "../browserObservationSchemas.js";
 import {
   cdpDomSnapshotSchema,
@@ -25,7 +28,7 @@ export type ListElectronTargetsInput = z.infer<
 
 const inspectElectronPageFacts = {
   ...approvedElectronInput,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   observation_ms: z.int().min(0).default(100),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 } as const;
