@@ -36,14 +36,15 @@ const ambiguousError = (
     readonly message?: string;
     readonly reason?: string;
     readonly recovery?: AnalysisErrorProjection["recovery"];
-    readonly refusalOperation?: string;
+    readonly refusalOperation?: string | undefined;
   } = {},
 ): AnalysisErrorProjection => {
   const selector = options.selector ?? "dup";
   const candidates = options.candidates ?? ["0x401000", "0x402000"];
   const message =
     options.message ?? `Ghidra procedure name is ambiguous: ${selector}`;
-  const refusalOperation = options.refusalOperation ?? operation;
+  const refusalOperation =
+    "refusalOperation" in options ? options.refusalOperation : operation;
   return {
     code: options.code ?? "invalid_request",
     category: options.category ?? "invalid_input",
@@ -508,6 +509,16 @@ it.each([
     ambiguousError(undefined),
   ],
   ["missing operations", ambiguousError(undefined), ambiguousError(undefined)],
+  [
+    "only the item records a refusal operation",
+    ambiguousError("procedure_address", { refusalOperation: undefined }),
+    ambiguousError("procedure_pseudo_code"),
+  ],
+  [
+    "only the lookup records a refusal operation",
+    ambiguousError("procedure_address"),
+    ambiguousError("procedure_pseudo_code", { refusalOperation: undefined }),
+  ],
   [
     "one conflicting refusal",
     ambiguousError("procedure_address", {

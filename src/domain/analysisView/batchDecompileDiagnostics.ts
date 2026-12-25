@@ -39,25 +39,6 @@ const nonEmptyDetailString = (
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
 
-const errorWithoutOperation = (
-  error: AnalysisErrorProjection,
-  operation: string,
-): Readonly<Record<string, JsonValue>> | undefined => {
-  if (error.details === undefined) return undefined;
-  const { operation: _operation, ...restDetails } = error.details;
-  let normalizedDetails: Readonly<Record<string, JsonValue>> = restDetails;
-  if (isRecord(restDetails.refusal) && "operation" in restDetails.refusal) {
-    if (restDetails.refusal.operation !== operation) return undefined;
-    const { operation: _refusalOperation, ...restRefusal } =
-      restDetails.refusal;
-    normalizedDetails = { ...restDetails, refusal: restRefusal };
-  }
-  const { details: _details, ...topLevel } = error;
-  return Object.keys(normalizedDetails).length === 0
-    ? topLevel
-    : { ...topLevel, details: normalizedDetails };
-};
-
 const matchingLookupOperation = (
   lookupError: AnalysisErrorProjection,
   decompileError: AnalysisErrorProjection,
@@ -66,14 +47,16 @@ const matchingLookupOperation = (
   const decompileOperation = nonEmptyDetailString(decompileError, "operation");
   if (lookupOperation === undefined || decompileOperation === undefined)
     return undefined;
-  const normalizedLookup = errorWithoutOperation(lookupError, lookupOperation);
-  const normalizedDecompile = errorWithoutOperation(
-    decompileError,
-    decompileOperation,
-  );
-  if (normalizedLookup === undefined || normalizedDecompile === undefined)
-    return undefined;
-  return equalJsonValues(normalizedLookup, normalizedDecompile)
+  const details: Record<string, JsonValue> = {
+    ...decompileError.details,
+    operation: lookupOperation,
+  };
+  const { refusal } = details;
+  if (isRecord(refusal) && "operation" in refusal) {
+    if (refusal.operation !== decompileOperation) return undefined;
+    details.refusal = { ...refusal, operation: lookupOperation };
+  }
+  return equalJsonValues(lookupError, { ...decompileError, details })
     ? lookupOperation
     : undefined;
 };

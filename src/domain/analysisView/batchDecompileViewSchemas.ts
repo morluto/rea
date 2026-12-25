@@ -177,7 +177,7 @@ export const matchingProcedureErrorSchema = z.strictObject({
   complete_error_in_parent: z
     .literal(true)
     .describe(
-      "Every structured field of the retained procedure lookup error matched the item error except details.operation (and a matching details.refusal.operation). Both independent error objects remain in parent_evidence_id and in items with error_detail complete.",
+      "Only details.operation may differ. If either error records details.refusal.operation, both must record it and match their own operation. Read both original errors in parent_evidence_id or request error_detail complete.",
     ),
 });
 

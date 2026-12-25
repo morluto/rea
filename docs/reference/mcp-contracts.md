@@ -1232,8 +1232,9 @@ On a failed row, `procedure.error` can reference the item error with
 `projection: "matches-item-error-except-operation"`. The two observations
 remain independent. The reference retains the lookup code, category, operation
 and any provider ID. Both errors must name their operation in `details.operation`.
-Any `details.refusal.operation` must agree with the enclosing operation. All other
-fields must match, including omitted diagnostics, recovery and array order.
+Both errors must omit `details.refusal.operation` or both must record it and agree
+with their enclosing operation. All other fields must match, including omitted
+diagnostics, recovery and array order.
 
 Page `coverage` counts only the selection. Exhausting it establishes nothing
 about functions outside the batch. Evidence `limitations` aggregate all items.
