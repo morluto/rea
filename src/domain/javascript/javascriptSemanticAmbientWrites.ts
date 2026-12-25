@@ -1,4 +1,8 @@
-import { javaScriptThisOwner } from "./javascriptSourceParser.js";
+import {
+  COMMONJS_WRAPPER_PARAMETERS,
+  javaScriptStrictnessAt,
+  javaScriptThisOwner,
+} from "./javascriptSourceParser.js";
 import * as t from "@babel/types";
 
 import {
@@ -63,6 +67,29 @@ import {
   type SemanticCapturedSelection,
 } from "./javascriptSemanticProjectedSources.js";
 import { isIntrinsicTypedArrayConstruction } from "./javascriptSemanticTypedArrays.js";
+
+export const mappedCommonJsArgumentsMayChangeParameterAt = (
+  state: JavaScriptSemanticAnalysisState,
+  read: t.Node,
+  parameter: string,
+): boolean => {
+  const index = COMMONJS_WRAPPER_PARAMETERS.indexOf(parameter);
+  return (
+    index >= 0 &&
+    javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
+    (ambientPathMayObserveAt(
+      state,
+      read,
+      ["global", "arguments", String(index)],
+      "contents",
+    ) ||
+      resolveSemanticBindingState(
+        state,
+        state.program,
+        "arguments",
+      )?.declarationKinds.has("var") === true)
+  );
+};
 
 const NATIVE_STATIC_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   [

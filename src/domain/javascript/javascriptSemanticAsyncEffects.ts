@@ -18,7 +18,10 @@ import {
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
-import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import {
+  commonJsWrapperBindingDeclaration,
+  semanticBindingAtRead,
+} from "./javascriptSemanticMutationInitializers.js";
 import {
   isIntrinsicGlobalReference,
   isUnmodifiedGlobalReference,
@@ -30,8 +33,12 @@ import {
   opaqueCodeMayChangeGlobalRead,
   opaqueCodeMayRebindBinding,
   requiredModuleSurfaceTouched,
+  semanticOpaqueGlobalMayHaveChanged,
 } from "./javascriptSemanticEffectLog.js";
-import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
+import {
+  createGlobalReferenceReader,
+  mappedCommonJsArgumentsMayChangeParameterAt,
+} from "./javascriptSemanticAmbientWrites.js";
 import { semanticGlobalCodeSites } from "./javascriptSemanticEffectRecord.js";
 import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
@@ -426,9 +433,17 @@ const schedulesWithNonFunctionCallback = (
     if (initializer === undefined || initializer.projection.length !== 0)
       return false;
     if (
-      binding.declarationKinds.has("var") &&
       state.scopesById.get(binding.scopeId)?.kind === "program" &&
-      javaScriptRuntimeContext(state.program) === "unknown"
+      javaScriptRuntimeContext(state.program) === "unknown" &&
+      (binding.declarationKinds.has("var") ||
+        (!binding.declarationKinds.has("const") &&
+          semanticOpaqueGlobalMayHaveChanged(value, state)))
+    )
+      return false;
+    if (
+      commonJsWrapperBindingDeclaration(value, value.name, state) !==
+        undefined &&
+      mappedCommonJsArgumentsMayChangeParameterAt(state, value, value.name)
     )
       return false;
     const read = semanticBindingAtRead(binding, value, state);

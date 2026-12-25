@@ -190,6 +190,39 @@ it("keeps a Node timer when its callback captures the CommonJS wrapper require",
   expect(calls('var require = "code"; const callback = require;')).toEqual([]);
 });
 
+it.each([
+  ["Object.assign", "Object.assign(arguments, { 1: () => {} });"],
+  ["Reflect.set", "Reflect.set(arguments, 1, () => {});"],
+] as const)("keeps a wrapper callback changed through %s", (_name, write) => {
+  const calls = (directive: string) =>
+    analyzeCommonJsSemanticFixture(`
+      ${directive}
+      const { setTimeout } = require("node:timers");
+      var require = "code";
+      ${write}
+      setTimeout(require, 0);
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+
+  expect(calls("")).toEqual([{ kind: "schedule", method: "setTimeout" }]);
+  expect(calls('"use strict";')).toEqual([]);
+});
+
+it.each([
+  ["indirect eval", 'const run = eval; run("callback = () => {}");'],
+  ["a Function call", 'Function("callback = () => {}")();'],
+] as const)(
+  "keeps a mutable classic-script callback after %s",
+  (_name, write) => {
+    const operations = analyzeJavaScriptSemantics(`
+    const { setTimeout } = require("node:timers");
+    let callback = "code";
+    ${write}
+    setTimeout(callback, 0);
+  `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+    expect(operations).toEqual([{ kind: "schedule", method: "setTimeout" }]);
+  },
+);
+
 it("keeps a Node timer when a classic script can change its global var", () => {
   const calls = (decl: string) =>
     analyzeJavaScriptSemantics(`

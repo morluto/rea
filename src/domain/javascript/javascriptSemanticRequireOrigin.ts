@@ -12,6 +12,7 @@ import * as t from "@babel/types";
 import {
   createGlobalPathReader,
   createAmbientPathResolver,
+  mappedCommonJsArgumentsMayChangeParameterAt,
   type GlobalReferenceRead,
 } from "./javascriptSemanticAmbientWrites.js";
 import {
@@ -24,11 +25,7 @@ import {
 } from "./javascriptSemanticModuleSourceCache.js";
 
 import { BUILTIN_RESOURCE_METHODS } from "./javascriptBuiltinResourceMethods.js";
-import {
-  COMMONJS_WRAPPER_PARAMETERS,
-  javaScriptRuntimeContext,
-  javaScriptStrictnessAt,
-} from "./javascriptSourceParser.js";
+import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
   resolveSemanticBindingState,
@@ -342,25 +339,13 @@ type SourceRelativeCreateRequireBase =
   | { readonly kind: "source-file" }
   | { readonly kind: "source-relative-file"; readonly path: string };
 
-const FILENAME_ARGUMENT_PATH = [
-  "global",
-  "arguments",
-  String(COMMONJS_WRAPPER_PARAMETERS.indexOf("__filename")),
-];
-
 const commonJsFilenameMayHaveChangedAt = (
   read: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
   ambientBindingMayObserveWriteAt(state, read, "__filename") ||
   evalCallMayPrecede(state, read) ||
-  (javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
-    (ambientPathMayObserveAt(state, read, FILENAME_ARGUMENT_PATH, "contents") ||
-      resolveSemanticBindingState(
-        state,
-        state.program,
-        "arguments",
-      )?.declarationKinds.has("var") === true));
+  mappedCommonJsArgumentsMayChangeParameterAt(state, read, "__filename");
 
 const sourceRelativeCreateRequireBaseAt = (
   value: t.Node | undefined,
