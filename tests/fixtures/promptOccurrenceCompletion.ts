@@ -127,6 +127,7 @@ const session = new BinarySession(
 const retained = session.recordEvidence(evidence);
 if (!retained.ok) throw retained.error;
 const server = createServer({ kind: "session", session }, { environment: {} });
+if (testCancellation) server.enableRequestTracking();
 const client = new Client(
   {
     name: "occurrence-completion-control",
@@ -182,6 +183,7 @@ try {
         (cause: unknown) => cause,
       );
       await client.ping();
+      assert.equal(await server.drainRequests(), true);
       assert.ok(
         cancelledAfter > 0 && cancelledAfter < expected.length,
         `cancelled scan visited ${cancelledAfter} of ${expected.length} candidates`,
