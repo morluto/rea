@@ -75,7 +75,9 @@ const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
 const tableDefault = (value: unknown): string =>
   typeof value === "string" && value !== ""
     ? value
-    : (JSON.stringify(value) ?? "");
+    : (JSON.stringify(value)
+        ?.replaceAll("|", "\\u007c")
+        .replaceAll("`", "\\u0060") ?? "");
 
 export const llmsIndexCommand = ({
   name,
