@@ -413,6 +413,8 @@ The same order matters with a counter stored on an object. In
 `items[other.pos++]`, the listing evaluates `items` first, updates
 `other.pos` once and uses the saved index for the read. The register
 that supplies the index must match the one saved by the update.
+A method call such as `text.charCodeAt(other.pos++)` uses the same order
+when the method name is static and the old value is its only argument.
 
 When a prefix update reloads the same register immediately, it can
 stay inside an argument list. For example, `sum(i, ++i, i)` can read
