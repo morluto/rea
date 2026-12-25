@@ -981,6 +981,9 @@ after a return can confirm that boundary but cannot set it.
 A condition inside a case can also guard a second switch. Its last
 label and exit must fit inside the condition. The outer case can then
 continue with statements that run whether the condition holds or not.
+When the last case ends in another condition, REA can close both
+conditions at one instruction if an earlier jump after a return points
+there too. A jump after a return alone does not establish the exit.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
