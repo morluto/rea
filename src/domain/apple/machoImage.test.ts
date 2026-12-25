@@ -44,3 +44,32 @@ it.each(MAGICS)(
     ).rejects.toMatchObject(expected(bits, headerSize, headerSize - 1));
   },
 );
+
+it("distinguishes a missing Mach-O section tail from an undersized command", async () => {
+  const headerSize = 32;
+  const segmentSize = 72;
+  const commandSize = segmentSize + 80;
+  const image = Buffer.alloc(headerSize + commandSize);
+  image.writeUInt32LE(0xfeedfacf);
+  image.writeUInt32LE(1, 16);
+  image.writeUInt32LE(commandSize, 20);
+  image.writeUInt32LE(0x19, headerSize);
+  image.writeUInt32LE(commandSize, headerSize + 4);
+  image.writeUInt32LE(1, headerSize + 64);
+  expect(readMachoImage(image).sections).toHaveLength(1);
+
+  const cut = image.subarray(0, -1);
+  await expect(
+    readMachoImageFromReader(bufferByteSource(cut)),
+  ).rejects.toMatchObject({
+    failure: { kind: "truncated", field: "Mach-O load commands" },
+  });
+
+  image.writeUInt32LE(commandSize - 8, 20);
+  image.writeUInt32LE(commandSize - 8, headerSize + 4);
+  await expect(
+    readMachoImageFromReader(bufferByteSource(image)),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed" },
+  });
+});

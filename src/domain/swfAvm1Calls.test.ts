@@ -11,6 +11,27 @@ const push = (...values: number[][]) => {
 const read = (name: string) => [...push(text(name)), 0x1c];
 const infer = (code: number[], limit = 2048) =>
   inferAvm1(Buffer.from([...code, 0]), 7, new Budget(limit));
+it("recovers the startup call after saving the entry marker", () => {
+  const code = [
+    ...push(text("MTASC_MAIN")),
+    0x87,
+    1,
+    0,
+    0,
+    0x17,
+    ...read("this"),
+    ...push(number(1)),
+    ...read("Board"),
+    ...push(text("main")),
+    0x52,
+    0x17,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: 'var register0 = "MTASC_MAIN";\n(Board)["main"](this);',
+  });
+});
+
 const receiver = read("view");
 const args = push(text("blue"), number(42), number(2));
 const none = push(number(0));

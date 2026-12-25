@@ -2,7 +2,10 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { fileStringsSchema, type FileStrings } from "../native/fileStrings.js";
 import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  createReportArrayReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
@@ -40,7 +43,34 @@ export const fileStringsPageContextSchema = fileStringsContextSchema;
 
 export const fileStringsViewItemsSchema = fileStringsSchema.shape.strings;
 
+const readFileStrings = createReportArrayReader<"strings", FileStrings>({
+  schema: fileStringsSchema,
+  header: fileStringsSchema.extend({ strings: z.unknown() }),
+  field: "strings",
+  row: fileStringsSchema.shape.strings.element,
+});
+
+export function* projectFileStringsViewSteps(
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) {
+  const report = yield* readFileStrings(parent);
+  return report.ok
+    ? projectFileStringsReport(parent, report.value, view)
+    : report;
+}
+
 export const projectFileStringsView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectFileStringsViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+const projectFileStringsReport = (
   parent: AnalysisViewParent,
   report: FileStrings,
   admitted: AdmittedView,

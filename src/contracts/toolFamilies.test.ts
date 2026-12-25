@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   MCP_TOOL_PACKS,
-  toolPackForFamily,
+  toolPackForFamilies,
   toolPackFamilies,
 } from "./mcpToolPacks.js";
 import { TOOL_FAMILY_DEFINITIONS, toolFamilyId } from "./toolFamilies.js";
@@ -51,11 +51,26 @@ describe("tool families", () => {
       expect(new Set(families).size).toBe(families.length);
     }
     for (const family of TOOL_FAMILY_IDS) {
-      expect(toolPackFamilies(toolPackForFamily(family)).split(",")).toContain(
-        family,
-      );
+      for (const selected of TOOL_FAMILY_IDS) {
+        if (selected === family) continue;
+        const pack = toolPackForFamilies([family], new Set([selected]));
+        expect(toolPackFamilies(pack).split(",")).toEqual(
+          expect.arrayContaining([selected, family]),
+        );
+      }
     }
   });
+
+  it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
+    "recovers the $id pack when one family or only the session was selected",
+    ({ id, families }) => {
+      for (const family of families) {
+        const rest = families.filter((member) => member !== family);
+        expect(toolPackForFamilies(rest, new Set([family]))).toBe(id);
+        expect(toolPackForFamilies([family], new Set(rest))).toBe(id);
+      }
+    },
+  );
 
   it("declares exactly one definition per published id", () => {
     expect(TOOL_FAMILY_DEFINITIONS.map(({ id }) => id)).toEqual([

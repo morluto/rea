@@ -4,13 +4,18 @@ import { isRecord } from "../kernel/isRecord.js";
 import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
+const cliInputReasonSchema = z.enum([
+  "invalid-json",
+  "read-failed",
+  "too-large",
+]);
+export type CliInputReason = z.infer<typeof cliInputReasonSchema>;
+
 export const analysisCliErrorEnvelopeSchema = z
   .object({
     error: z.string().min(1),
     input_path: z.string().optional(),
-    input_reason: z
-      .enum(["invalid-json", "read-failed", "too-large"])
-      .optional(),
+    input_reason: cliInputReasonSchema.optional(),
   })
   .passthrough()
   .superRefine((value, context) => {
@@ -30,17 +35,18 @@ export const analysisCliErrorEnvelopeSchema = z
     }
   });
 
-export interface CliErrorEnvelopeFields {
-  readonly error: string;
-  readonly input_path?: string;
-  readonly input_reason?: "invalid-json" | "read-failed" | "too-large";
-}
+export const cliInputFields = (path?: string, reason?: CliInputReason) => ({
+  ...(path === undefined ? {} : { input_path: path }),
+  ...(reason === undefined ? {} : { input_reason: reason }),
+});
+
+export type CliInputFields = Readonly<ReturnType<typeof cliInputFields>>;
 
 export const readCliErrorDocument = (
   value: unknown,
 ):
   | {
-      readonly envelope?: CliErrorEnvelopeFields;
+      readonly envelope?: { readonly error: string } & CliInputFields;
       readonly projection: AnalysisErrorProjection;
     }
   | undefined => {
@@ -58,11 +64,7 @@ export const readCliErrorDocument = (
     ...projection
   } = value as z.infer<typeof analysisCliErrorEnvelopeSchema>;
   return {
-    envelope: {
-      error,
-      ...(inputPath === undefined ? {} : { input_path: inputPath }),
-      ...(inputReason === undefined ? {} : { input_reason: inputReason }),
-    },
+    envelope: { error, ...cliInputFields(inputPath, inputReason) },
     projection: projection as unknown as AnalysisErrorProjection,
   };
 };

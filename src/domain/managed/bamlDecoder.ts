@@ -15,6 +15,12 @@ import {
   type BamlLimits,
   type BamlProperty,
 } from "./baml.js";
+import {
+  createBamlTextBudget,
+  type ElementFrame,
+  extensionTag,
+  shortName,
+} from "./bamlMarkup.js";
 import { readInt7 } from "./dotnetResources.js";
 import {
   WPF_BAML_KNOWN_PROPERTIES,
@@ -104,7 +110,6 @@ const knownTypeId = (fullName: string): number => {
 const KNOWN = {
   binding: knownTypeId("System.Windows.Data.Binding"),
   dynamicResource: knownTypeId("System.Windows.DynamicResourceExtension"),
-  relativeSource: knownTypeId("System.Windows.Data.RelativeSource"),
   staticResource: knownTypeId("System.Windows.StaticResourceExtension"),
   templateBinding: knownTypeId("System.Windows.TemplateBindingExtension"),
   staticExtension: knownTypeId("System.Windows.Markup.StaticExtension"),
@@ -125,8 +130,10 @@ const BINDING_CONTAINERS: ReadonlySet<string> = new Set(
   ].filter((name) => knownTypeId(name) > 0),
 );
 
-const shortName = (fullName: string): string =>
-  fullName.slice(fullName.lastIndexOf(".") + 1);
+const RESOURCE_KEY_PROPERTIES: ReadonlySet<string> = new Set([
+  "StaticResourceExtension.ResourceKey",
+  "DynamicResourceExtension.ResourceKey",
+]);
 
 class RecordCursor {
   constructor(
@@ -198,11 +205,7 @@ class RecordCursor {
 }
 
 type Frame =
-  | {
-      readonly kind: "element";
-      readonly element: BamlElement;
-      readonly statics: readonly string[] | null;
-    }
+  | ElementFrame
   | { readonly kind: "property"; readonly name: string }
   | { readonly kind: "constructor" };
 
@@ -218,6 +221,7 @@ interface DeferredSection {
   readonly keys: KeyEntry[];
   keyDepth: number;
   values: Map<number, KeyEntry> | null;
+  current: KeyEntry | null;
 }
 
 export const decodeBaml = (
@@ -294,18 +298,7 @@ export const decodeBaml = (
   let className: string | null = null;
   let undecodedCustomValues = 0;
   let unbalanced = 0;
-  let textBytes = 0;
-  const charge = (...values: readonly (string | null | undefined)[]): void => {
-    for (const value of values)
-      if (value !== null && value !== undefined)
-        textBytes += Buffer.byteLength(value, "utf8");
-    if (textBytes > limits.max_text_bytes)
-      throw decodeLimit(
-        BAML_FORMAT,
-        `The report needs more than max_text_bytes=${String(limits.max_text_bytes)} bytes of text`,
-        { name: "max_text_bytes", maximum: limits.max_text_bytes },
-      );
-  };
+  const { charge, extensionText } = createBamlTextBudget(limits.max_text_bytes);
 
   const typeName = (id: number): string => {
     if (id < 0) {
@@ -346,20 +339,8 @@ export const decodeBaml = (
   const staticMember = (id: number): string =>
     id < 0 ? `SystemResourceKey#${String(-id)}` : propertyName(id);
 
-  type ElementFrame = Extract<Frame, { kind: "element" }>;
   const frames: Frame[] = [];
   const elementFrames: ElementFrame[] = [];
-  const bindingTargets: (string | null)[] = [];
-  const bindingChildClauses = new Map<
-    number,
-    { converter?: BamlElement | string; relative_source?: BamlElement | string }
-  >();
-  const extensionChildren = new Map<
-    number,
-    { property: string; element: BamlElement }[]
-  >();
-  let keyRootDepth = 0;
-  let bindingDepth = 0;
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
@@ -386,11 +367,12 @@ export const decodeBaml = (
     });
   };
   const addContent = (text: string): void => {
-    const element = currentElement()?.element;
-    if (element === undefined) unbalanced += 1;
+    const frame = currentElement();
+    if (frame === undefined) unbalanced += 1;
     else {
       charge(text);
-      element.content.push(text);
+      frame.element.content.push(text);
+      frame.arguments.push(text);
     }
   };
   const reference = (
@@ -403,6 +385,16 @@ export const decodeBaml = (
     charge(property, key);
     references.push({ element: element.index, property, kind, key });
   };
+  const staticResource = (index: number): string => {
+    const entry = deferred.findLast(({ current }) => current !== null)?.current;
+    const key = entry?.statics[index];
+    if (key === undefined) unresolved.add(`static resource ${String(index)}`);
+    return key ?? `#staticResource${String(index)}`;
+  };
+  const addStaticResource = (property: string, key: string): void => {
+    addProperty(property, "static-resource", `{StaticResource ${key}}`);
+    reference(property, "StaticResource", key);
+  };
   const keySection = (): DeferredSection | undefined => {
     const section = deferred.at(-1);
     return section !== undefined && section.values === null
@@ -410,6 +402,26 @@ export const decodeBaml = (
       : undefined;
   };
 
+  const placement = (
+    property: string | null,
+    parent: ElementFrame | undefined,
+  ): ElementFrame["placement"] => {
+    if (
+      frames.at(-1)?.kind === "constructor" ||
+      (property !== null && RESOURCE_KEY_PROPERTIES.has(property))
+    )
+      return "argument";
+    if (property === null || parent === undefined) return undefined;
+    if (
+      parent.element.type === typeName(-KNOWN.binding) &&
+      (property === "Binding.Converter" ||
+        property === "Binding.RelativeSource")
+    )
+      return "binding";
+    if (parent.element.role !== "element" || parent.placement === "argument")
+      return "key";
+    return parent.placement;
+  };
   const openElement = (
     typeId: number,
     role: BamlElement["role"],
@@ -423,7 +435,8 @@ export const decodeBaml = (
         { offset: recordStart },
       );
     const parent = currentElement();
-    const value = deferred.at(-1)?.values?.get(recordStart);
+    const section = deferred.at(-1);
+    const value = section?.values?.get(recordStart);
     const element: BamlElement = {
       index: elements.length,
       parent: parent?.element.index ?? null,
@@ -438,20 +451,22 @@ export const decodeBaml = (
       properties: [],
       content: [],
     };
-    if (value !== undefined) value.attached = true;
-    bindingTargets.push(
-      parent !== undefined && BINDING_CONTAINERS.has(parent.element.type)
-        ? (bindingTargets[parent.element.index] ?? null)
-        : element.property,
-    );
+    if (section !== undefined && value !== undefined) {
+      value.attached = true;
+      section.current = value;
+    }
     charge(element.type, element.property);
     elements.push(element);
-    if (element.role !== "element") keyRootDepth += 1;
-    if (element.type === typeName(-KNOWN.binding)) bindingDepth += 1;
     const frame: ElementFrame = {
       kind: "element",
       element,
-      statics: value?.statics ?? parent?.statics ?? null,
+      bindingTarget:
+        parent !== undefined && BINDING_CONTAINERS.has(parent.element.type)
+          ? parent.bindingTarget
+          : element.property,
+      placement: placement(element.property, parent),
+      arguments: [],
+      propertyElements: [],
     };
     frames.push(frame);
     elementFrames.push(frame);
@@ -461,85 +476,75 @@ export const decodeBaml = (
     type === typeName(-KNOWN.dynamicResource) ||
     type === typeName(-KNOWN.staticExtension) ||
     type === typeName(-KNOWN.typeExtension);
-  const isExtensionElement = (element: BamlElement): boolean =>
-    element.property === "Binding.RelativeSource" ||
-    element.property === "Binding.Converter" ||
-    element.type === typeName(-KNOWN.relativeSource) ||
-    isConverterExtension(element.type);
-  const extensionTag = (element: BamlElement): string => {
-    const type = shortName(element.type).replace(/Extension$/u, "");
-    return type === "Type" ? "x:Type" : type === "Static" ? "x:Static" : type;
-  };
-  const visitExtension = (
-    element: BamlElement,
-    emit: (piece: string) => void,
-  ): void => {
-    const stack: (BamlElement | string)[] = [element];
-    while (stack.length > 0) {
-      const item = stack.pop()!;
-      if (typeof item === "string") {
-        emit(item);
-        continue;
-      }
-      const children = extensionChildren.get(item.index) ?? [];
-      const hasArgs =
-        item.content.length > 0 ||
-        item.properties.length > 0 ||
-        children.length > 0;
-      stack.push("}");
-      let remaining =
-        item.content.length + item.properties.length + children.length;
-      const pushSep = (): void => {
-        remaining -= 1;
-        if (remaining > 0) stack.push(", ");
-      };
-      for (let i = children.length - 1; i >= 0; i -= 1) {
-        const child = children[i]!;
-        stack.push(child.element, "=", shortName(child.property));
-        pushSep();
-      }
-      for (let i = item.properties.length - 1; i >= 0; i -= 1) {
-        const { property, value } = item.properties[i]!;
-        stack.push(value ?? "?", "=", shortName(property));
-        pushSep();
-      }
-      for (let i = item.content.length - 1; i >= 0; i -= 1) {
-        stack.push(item.content[i]!);
-        pushSep();
-      }
-      if (hasArgs) stack.push(" ");
-      stack.push(extensionTag(item), "{");
+  const resourceKey = ({ element, arguments: args }: ElementFrame) =>
+    args[0] ??
+    element.properties.find(({ property }) =>
+      RESOURCE_KEY_PROPERTIES.has(property),
+    )?.value ??
+    null;
+  const setInlineKey = (element: BamlElement | undefined, key: string) => {
+    if (element === undefined) unbalanced += 1;
+    else {
+      charge(key);
+      element.key = key;
     }
   };
-  const extensionText = (element: BamlElement): string => {
-    chargeExtension(element);
-    const parts: string[] = [];
-    visitExtension(element, (piece) => {
-      parts.push(piece);
+  const recordBinding = (frame: ElementFrame): void => {
+    const { element } = frame;
+    const clause = (name: string) =>
+      element.properties.find(({ property }) => property === `Binding.${name}`)
+        ?.value ?? undefined;
+    const extension = (name: "Converter" | "RelativeSource") => {
+      const direct = clause(name);
+      if (direct !== undefined) return direct;
+      const child = frame.propertyElements.findLast(
+        ({ property }) => property === `Binding.${name}`,
+      )?.value;
+      if (child === undefined || typeof child === "string") return child;
+      const type = child.element.type;
+      if (name === "Converter" && !isConverterExtension(type)) return type;
+      return extensionText(child);
+    };
+    const path = clause("Path") ?? element.content[0] ?? null;
+    const target = frame.bindingTarget;
+    const elementName = clause("ElementName");
+    const mode = clause("Mode");
+    charge(path, target, elementName, mode);
+    const converter = extension("Converter");
+    charge(converter);
+    const relativeSource = extension("RelativeSource");
+    charge(relativeSource);
+    bindings.push({
+      element: element.index,
+      property: target,
+      kind: "Binding",
+      path,
+      ...(elementName === undefined ? {} : { element_name: elementName }),
+      ...(mode === undefined ? {} : { mode }),
+      ...(converter === undefined ? {} : { converter }),
+      ...(relativeSource === undefined
+        ? {}
+        : { relative_source: relativeSource }),
     });
-    return parts.join("");
   };
-  const chargeExtension = (element: BamlElement): void => {
-    visitExtension(element, (piece) => {
-      textBytes += Buffer.byteLength(piece, "utf8");
-      if (textBytes > limits.max_text_bytes)
-        throw decodeLimit(
-          BAML_FORMAT,
-          `The report needs more than max_text_bytes=${String(limits.max_text_bytes)} bytes of text`,
-          { name: "max_text_bytes", maximum: limits.max_text_bytes },
-          { field: "extension" },
-        );
-    });
-  };
-  const resolveChildClause = (
-    value: BamlElement | string | undefined,
-  ): string | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value === "string") {
-      charge(value);
-      return value;
+  const attachMember = (frame: ElementFrame): void => {
+    const owner = currentElement();
+    if (frame.placement === "argument") {
+      const argument = extensionText(frame);
+      charge(argument);
+      owner?.arguments.push(argument);
+      return;
     }
-    return extensionText(value);
+    const { property } = frame.element;
+    if (
+      frame.placement === undefined ||
+      owner === undefined ||
+      property === null
+    )
+      return;
+    const value = frame.placement === "key" ? extensionText(frame) : frame;
+    if (typeof value === "string") charge(shortName(property), "=", value);
+    owner.propertyElements.push({ property, value });
   };
   const closeElement = (): void => {
     const top = frames.at(-1);
@@ -552,98 +557,41 @@ export const decodeBaml = (
     const frame = frames.pop() as ElementFrame;
     elementFrames.pop();
     const { element } = frame;
-    const parentElement = elementFrames.at(-1)?.element;
-    if (
-      parentElement !== undefined &&
-      element.property !== null &&
-      (keyRootDepth > 0 ||
-        (bindingDepth > 0 && isExtensionElement(parentElement)))
-    ) {
-      const children = extensionChildren.get(parentElement.index) ?? [];
-      children.push({ property: element.property, element });
-      extensionChildren.set(parentElement.index, children);
-    }
-    if (
-      parentElement !== undefined &&
-      parentElement.type === typeName(-KNOWN.binding) &&
-      (element.property === "Binding.RelativeSource" ||
-        element.property === "Binding.Converter")
-    ) {
-      const clauses = bindingChildClauses.get(parentElement.index) ?? {};
-      if (element.property === "Binding.RelativeSource")
-        clauses.relative_source = element;
-      else
-        clauses.converter = isConverterExtension(element.type)
-          ? element
-          : element.type;
-      bindingChildClauses.set(parentElement.index, clauses);
-    }
+    attachMember(frame);
     if (element.role === "key") {
-      const entry = keySection()?.keys.at(-1);
-      if (entry !== undefined) entry.key = extensionText(element);
+      const section = keySection();
+      const key = extensionText(frame);
+      if (section === undefined)
+        setInlineKey(
+          element.parent === null ? undefined : elements[element.parent],
+          key,
+        );
+      else {
+        const entry = section.keys.at(-1);
+        if (entry !== undefined) {
+          charge(key);
+          entry.key = key;
+        }
+      }
     } else if (element.role === "static-resource") {
       const entry = keySection()?.keys.at(-1);
-      entry?.statics.push(element.content[0] ?? extensionText(element));
+      entry?.statics.push(resourceKey(frame) ?? extensionText(frame));
     } else if (element.type === typeName(-KNOWN.binding)) {
-      const clause = (name: string): string | undefined => {
-        const value = element.properties.find(
-          ({ property }) => property === `Binding.${name}`,
-        )?.value;
-        return value === null || value === undefined ? undefined : value;
-      };
-      const childClauses = bindingChildClauses.get(element.index);
-      const path = clause("Path") ?? element.content[0] ?? null;
-      const elementName = clause("ElementName");
-      const mode = clause("Mode");
-      const converterProp = clause("Converter");
-      const converter =
-        converterProp === undefined
-          ? resolveChildClause(childClauses?.converter)
-          : (charge(converterProp), converterProp);
-      const relativeSourceProp = clause("RelativeSource");
-      const relativeSource =
-        relativeSourceProp === undefined
-          ? resolveChildClause(childClauses?.relative_source)
-          : (charge(relativeSourceProp), relativeSourceProp);
-      const target = bindingTargets[element.index] ?? null;
-      charge(path, target, elementName, mode);
-      bindings.push({
-        element: element.index,
-        property: target,
-        kind: "Binding",
-        path,
-        ...(elementName === undefined ? {} : { element_name: elementName }),
-        ...(mode === undefined ? {} : { mode }),
-        ...(converter === undefined ? {} : { converter }),
-        ...(relativeSource === undefined
-          ? {}
-          : { relative_source: relativeSource }),
-      });
+      recordBinding(frame);
     } else if (
       element.type === typeName(-KNOWN.staticResource) ||
       element.type === typeName(-KNOWN.dynamicResource)
     ) {
-      const key = element.content[0];
-      if (
-        key !== undefined &&
-        element.property !== null &&
-        element.parent !== null
-      ) {
-        charge(element.property, key);
-        references.push({
-          element: element.parent,
-          property: element.property,
-          kind:
-            element.type === typeName(-KNOWN.staticResource)
-              ? "StaticResource"
-              : "DynamicResource",
+      const key = resourceKey(frame);
+      if (key !== null && element.property !== null)
+        reference(
+          element.property,
+          element.type === typeName(-KNOWN.staticResource)
+            ? "StaticResource"
+            : "DynamicResource",
           key,
-        });
-      }
+        );
     }
-    if (element.role !== "element") keyRootDepth -= 1;
-    if (element.type === typeName(-KNOWN.binding)) bindingDepth -= 1;
-    if (keyRootDepth === 0 && bindingDepth === 0) extensionChildren.clear();
   };
 
   const customValue = (
@@ -792,7 +740,6 @@ export const decodeBaml = (
       case RECORD.ProcessingInstruction:
       case RECORD.Comment:
       case RECORD.DefTag:
-      case RECORD.StaticResourceId:
         break;
       case RECORD.DocumentEnd:
         ended = true;
@@ -894,10 +841,11 @@ export const decodeBaml = (
         const isType = type === RECORD.DefAttributeKeyType;
         if (isType) cursor.u8();
         const valuePosition = cursor.i32();
-        if (section !== undefined) {
-          const key = isType
-            ? `{x:Type ${typeName(valueId)}}`
-            : stringValue(valueId);
+        const key = isType
+          ? `{x:Type ${typeName(valueId)}}`
+          : stringValue(valueId);
+        if (section === undefined) setInlineKey(currentElement()?.element, key);
+        else {
           charge(key);
           section.keys.push({
             key,
@@ -934,7 +882,13 @@ export const decodeBaml = (
             "Deferred content extends past its document or enclosing section",
             { offset: recordStart, field: recordName },
           );
-        deferred.push({ end: sectionEnd, keys: [], keyDepth: 0, values: null });
+        deferred.push({
+          end: sectionEnd,
+          keys: [],
+          keyDepth: 0,
+          values: null,
+          current: null,
+        });
         break;
       }
       case RECORD.PropertyComplexStart:
@@ -1032,9 +986,7 @@ export const decodeBaml = (
         addProperty(
           property,
           "extension",
-          `{${shortName(extension)
-            .replace(/Extension$/u, "")
-            .replace(/^(Static|Type)$/u, "x:$1")} ${argument}}`,
+          `{${extensionTag(extension)} ${argument}}`,
           extension,
         );
         if (extensionId === KNOWN.staticResource)
@@ -1057,13 +1009,14 @@ export const decodeBaml = (
       }
       case RECORD.PropertyWithStaticResourceId: {
         const property = propertyName(cursor.i16());
-        const index = cursor.i16();
-        const key = currentElement()?.statics?.[index];
-        if (key === undefined)
-          unresolved.add(`static resource ${String(index)}`);
-        const text = key ?? `#staticResource${String(index)}`;
-        addProperty(property, "static-resource", `{StaticResource ${text}}`);
-        reference(property, "StaticResource", text);
+        addStaticResource(property, staticResource(cursor.i16()));
+        break;
+      }
+      case RECORD.StaticResourceId: {
+        const key = staticResource(cursor.i16());
+        const property = currentProperty();
+        if (property === null) addContent(`{StaticResource ${key}}`);
+        else addStaticResource(property, key);
         break;
       }
       case RECORD.PropertyStringReference: {
@@ -1190,10 +1143,12 @@ export const decodeBaml = (
     limitations.push(
       `${String(undecodedCustomValues)} binary-serialized value(s), such as path geometry or point collections, are named by serializer and not decoded.`,
     );
-  const systemKeys = elements.some(({ properties }) =>
-    properties.some(
-      ({ value }) => value?.includes("SystemResourceKey#") === true,
-    ),
+  const isSystemKey = (value: string | null) =>
+    value?.includes("SystemResourceKey#") === true;
+  const systemKeys = elements.some(
+    ({ properties, content }) =>
+      properties.some(({ value }) => isSystemKey(value)) ||
+      content.some(isSystemKey),
   );
   if (systemKeys)
     limitations.push(

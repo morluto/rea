@@ -1,4 +1,4 @@
-import { crc32, inflateRawSync } from "node:zlib";
+import { crc32, gunzipSync, inflateRawSync } from "node:zlib";
 
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
@@ -51,40 +51,116 @@ export const gzipTrailerMatches = (
   reader.u32(offset) === crc32(output) &&
   reader.u32(offset + 4) === output.length >>> 0;
 
-export const inflateFirstGzipMember = (
-  bytes: Uint8Array,
-  maxOutputLength: number,
-): Result<
-  { readonly output: Buffer; readonly end: number },
-  "too_large" | "unreadable"
-> => {
-  const reader = new BinaryReader(
+interface InflatedGzip {
+  readonly output: Buffer;
+  readonly end: number;
+}
+
+type GzipFailure = "too_large" | "truncated" | "unreadable";
+
+const gzipReader = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     true,
     "gzip",
   );
-  if (bytes[0] !== GZIP_ID1 || bytes[1] !== GZIP_ID2) return err("unreadable");
-  const body = gzipHeaderEnd(reader, 0);
-  if (typeof body !== "number") return err("unreadable");
+
+const startsGzipMember = ({ bytes }: BinaryReader, start: number): boolean =>
+  bytes[start] === GZIP_ID1 && bytes[start + 1] === GZIP_ID2;
+
+const inflateGzipMemberAt = (
+  reader: BinaryReader,
+  start: number,
+  maxOutputLength: number,
+): Result<InflatedGzip, GzipFailure> => {
+  const { bytes } = reader;
+  if (!startsGzipMember(reader, start))
+    return err(
+      bytes.length === start ||
+        (bytes.length === start + 1 && bytes[start] === GZIP_ID1)
+        ? "truncated"
+        : "unreadable",
+    );
+  const body = gzipHeaderEnd(reader, start);
+  if (body === null) return err("truncated");
+  if (body === "invalid") return err("unreadable");
   let inflated: ReturnType<typeof nodeCodecResult>;
   try {
     inflated = nodeCodecResult(
-      inflateRawSync(reader.bytes.subarray(body), {
+      inflateRawSync(bytes.subarray(body), {
         info: true,
         maxOutputLength,
       }),
     );
   } catch (cause: unknown) {
-    return err(
-      systemCodeFromError(cause) === "ERR_BUFFER_TOO_LARGE"
-        ? "too_large"
-        : "unreadable",
-    );
+    const code = systemCodeFromError(cause);
+    if (code === "ERR_BUFFER_TOO_LARGE") return err("too_large");
+    return err(code === "Z_BUF_ERROR" ? "truncated" : "unreadable");
   }
   const trailer = body + inflated.consumedBytes;
   const end = trailer + GZIP_TRAILER_BYTES;
-  return end <= bytes.length &&
-    gzipTrailerMatches(reader, trailer, inflated.buffer)
+  if (end > bytes.length) return err("truncated");
+  return gzipTrailerMatches(reader, trailer, inflated.buffer)
     ? ok({ output: inflated.buffer, end })
     : err("unreadable");
+};
+
+export const inflateFirstGzipMember = (
+  bytes: Uint8Array,
+  maxOutputLength: number,
+): Result<InflatedGzip, GzipFailure> =>
+  inflateGzipMemberAt(gzipReader(bytes), 0, maxOutputLength);
+
+const walkGzipMembers = (
+  bytes: Uint8Array,
+  maxOutputLength: number,
+): Result<InflatedGzip, GzipFailure> => {
+  const reader = gzipReader(bytes);
+  let output: Buffer = Buffer.alloc(0);
+  let length = 0;
+  let end = 0;
+  do {
+    const member = inflateGzipMemberAt(
+      reader,
+      end,
+      Math.max(1, maxOutputLength - length),
+    );
+    if (!member.ok) return member;
+    const inflated = member.value.output;
+    const total = length + inflated.length;
+    if (total > maxOutputLength) return err("too_large");
+    if (length === 0) output = inflated;
+    else {
+      if (total > output.length) {
+        const grown = Buffer.alloc(Math.min(maxOutputLength, total * 2));
+        output.copy(grown, 0, 0, length);
+        output = grown;
+      }
+      inflated.copy(output, length);
+    }
+    length = total;
+    end = member.value.end;
+  } while (startsGzipMember(reader, end));
+  return ok({ output: output.subarray(0, length), end });
+};
+
+export const inflateGzipMembers = (
+  bytes: Uint8Array,
+  maxOutputLength: number,
+): Result<InflatedGzip, GzipFailure> => {
+  try {
+    const { buffer, consumedBytes } = nodeCodecResult(
+      gunzipSync(bytes, {
+        info: true,
+        maxOutputLength: Math.max(1, maxOutputLength),
+      }),
+    );
+    return buffer.length > maxOutputLength
+      ? err("too_large")
+      : ok({ output: buffer, end: consumedBytes });
+  } catch (cause: unknown) {
+    return systemCodeFromError(cause) === "ERR_BUFFER_TOO_LARGE"
+      ? err("too_large")
+      : walkGzipMembers(bytes, maxOutputLength);
+  }
 };

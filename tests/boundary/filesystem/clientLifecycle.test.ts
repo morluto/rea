@@ -26,10 +26,8 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import type { SetupProviderEnvironment } from "../../../src/application/SetupTypes.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
-import {
-  detectClients,
-  systemSetupHost,
-} from "../../../src/application/SetupHost.js";
+import { systemSetupHost } from "../../../src/application/SetupHost.js";
+import { detectClients } from "../../fixtures/setupClientDetection.js";
 import {
   runUninstall,
   systemUninstallHost,

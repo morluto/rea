@@ -51,6 +51,12 @@ import {
 } from "../providers/classifyProviderFailure.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  kunaFunctionBoundsArguments,
+  kunaFunctionBoundsChanged,
+  kunaFunctionBoundsCopy,
+  type KunaBoundsUse,
+} from "./KunaFunctionBounds.js";
 
 interface WorkspaceRoot {
   readonly root: PrivateRuntimeRoot;
@@ -58,6 +64,7 @@ interface WorkspaceRoot {
 }
 interface Workspace extends WorkspaceRoot {
   readonly input: string;
+  readonly boundsCopy: string;
   readonly bytes: number;
   readonly prefix: Buffer;
 }
@@ -75,6 +82,7 @@ export interface KunaTargetCommandRequest {
   readonly installation: KunaInstallation;
   readonly operation: string;
   readonly arguments: (input: string) => readonly string[];
+  readonly functionBounds?: KunaBoundsUse;
   readonly outputBytes: number;
   readonly stdout?: Writable;
   readonly deadline: KunaDeadline;
@@ -193,7 +201,7 @@ export class KunaTargetCommands {
   async #run(
     request: KunaTargetCommandRequest,
   ): Promise<Result<KunaTargetCommandSnapshot, AnalysisError>> {
-    const { releaseRun, ...options } = request;
+    const { releaseRun, functionBounds, ...options } = request;
     let retained = false;
     try {
       return await this.#admit(request.operation, async () => {
@@ -207,7 +215,16 @@ export class KunaTargetCommands {
           | undefined;
         const outcome = await runKunaCommand({
           ...options,
-          arguments: request.arguments(workspace.value.input),
+          arguments: [
+            ...request.arguments(workspace.value.input),
+            ...(functionBounds === undefined
+              ? []
+              : kunaFunctionBoundsArguments(
+                  this.target.functionBounds,
+                  workspace.value.boundsCopy,
+                  functionBounds,
+                )),
+          ],
           workspace: workspace.value.root.path,
           timeoutMs: request.deadline.ms,
           launcher: this.lifetime.launcher,
@@ -397,6 +414,27 @@ export class KunaTargetCommands {
           ),
           owned,
         );
+      const boundsCopy = kunaFunctionBoundsCopy(root.path, this.target.path);
+      const { functionBounds } = this.target;
+      if (functionBounds !== undefined) {
+        let map: Awaited<ReturnType<typeof copyAndHash>>;
+        try {
+          map = await copyAndHash(functionBounds.path, boundsCopy, {
+            signal: this.lifetime.signal,
+            resources: copyResources,
+          });
+        } catch (cause: unknown) {
+          return await this.#workspaceFailure(
+            classifyProviderFailure(cause, KUNA_WORKSPACE_COPY_DIALECT),
+            owned,
+          );
+        }
+        if (map.sha256 !== functionBounds.sha256)
+          return await this.#workspaceFailure(
+            kunaFunctionBoundsChanged("kuna:workspace", functionBounds),
+            owned,
+          );
+      }
       try {
         await prepareProcessOwnershipInspection(this.lifetime.signal);
       } catch (cause: unknown) {
@@ -415,6 +453,7 @@ export class KunaTargetCommands {
       return ok({
         ...owned,
         input: await realpath(input),
+        boundsCopy,
         bytes: copied.bytes,
         prefix: copied.prefix,
       });

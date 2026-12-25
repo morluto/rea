@@ -1,3 +1,4 @@
+import { bridgeRequestActivitySnapshots } from "../providers/BridgeRequestActivity.js";
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
@@ -47,10 +48,13 @@ import {
 } from "./GhidraAnalysisSeeds.js";
 import {
   ghidraEffectiveImportLanguage,
+  ghidraDebugCompanionCommitmentSchema,
   ghidraPinnedLanguage,
   ghidraProfileDisabledAnalyzers,
   ghidraProfileLanguageOverride,
   ghidraProfilePinnedLanguage,
+  ghidraTargetDebugCompanion,
+  sameGhidraDebugCompanion,
   sameGhidraDisabledAnalyzers,
   sameGhidraLanguageOverride,
 } from "./GhidraAnalysisProfile.js";
@@ -138,6 +142,7 @@ import {
   unverifiedGhidraBuildLimitation,
 } from "./GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
+import type { GhidraBridgeBundleCache } from "./GhidraBridgeBundleCache.js";
 import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
@@ -148,6 +153,7 @@ import {
   type GhidraSessionSource,
   ghidraEmptyXrefsLimitation,
   ghidraEmptyIncomingReferencesLimitation,
+  ghidraEmptyRangeReferencesLimitation,
   ghidraEmptyDossierIncomingLimitation,
   ghidraEmptyExternalOutgoingLimitation,
   ghidraEmptyInstructionOutgoingLimitation,
@@ -207,6 +213,7 @@ export type GhidraProviderClientFactory = (
       | "operationHealthSnapshot"
       | "unsavedCloseReport"
       | "runtimeLineage"
+      | "requestActivity"
       | "readTargetSnapshot"
       | "readTargetSnapshotRanges"
       | "hashTargetSnapshot"
@@ -273,6 +280,7 @@ const emptyProcedureReferencesCaveat = (
   record: Readonly<Record<string, JsonValue>>,
 ): string | undefined => {
   if (!isEmptyArray(record.references)) return undefined;
+  if (record.range !== undefined) return ghidraEmptyRangeReferencesLimitation;
   return record.direction === "outgoing"
     ? outgoingCaveat(isExternalProcedureRecord(record))
     : ghidraEmptyIncomingReferencesLimitation;
@@ -357,6 +365,7 @@ export const createGhidraProviderClient = (input: {
   readonly context?: AnalysisClientContext;
   readonly installation: GhidraInstallationInspection;
   readonly launchPreparation?: GhidraLaunchPreparation;
+  readonly bridgeBundles?: GhidraBridgeBundleCache;
   readonly signal: AbortSignal;
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
@@ -521,6 +530,36 @@ export const createGhidraProviderClient = (input: {
       ),
     );
   const project = projectProfile.data;
+  const targetDebugCompanion = ghidraTargetDebugCompanion(target);
+  const debugCompanionProfile = ghidraDebugCompanionCommitmentSchema
+    .optional()
+    .safeParse(committedProfile.parameters.debug_companion);
+  if (
+    !debugCompanionProfile.success ||
+    (project !== undefined &&
+      (debugCompanionProfile.data !== undefined ||
+        targetDebugCompanion !== undefined)) ||
+    !sameGhidraDebugCompanion(
+      debugCompanionProfile.data,
+      targetDebugCompanion,
+    ) ||
+    (targetDebugCompanion !== undefined && companionDsymSha256 !== undefined)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        related: { parameters: ["dsym_path"] },
+        diagnostics: {
+          rejection:
+            project !== undefined
+              ? "existing_project_debug_companion"
+              : "debug_companion_profile_mismatch",
+          reason:
+            project !== undefined
+              ? "Existing-project Ghidra sessions open a saved program with -process -noanalysis and cannot stage or analyze a dsym_path companion."
+              : "Resolve dsym_path into a matching analysis profile before opening the session.",
+        },
+      }),
+    );
   const call0 = project === undefined && isGhidraXtensaCall0Target(target);
   if (
     call0 !==
@@ -816,6 +855,9 @@ export const createGhidraProviderClient = (input: {
       ...(input.launchPreparation === undefined
         ? {}
         : { launchPreparation: input.launchPreparation }),
+      ...(input.bridgeBundles === undefined
+        ? {}
+        : { bridgeBundles: input.bridgeBundles }),
       bridgeScriptPath: fileURLToPath(
         new URL(
           `../../bridge/ghidra/${GHIDRA_BRIDGE_SOURCES.bridge}`,
@@ -883,6 +925,9 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
+    ...(project === undefined && targetDebugCompanion !== undefined
+      ? { debugCompanion: targetDebugCompanion }
+      : {}),
     ...(universalSlice === undefined
       ? {}
       : { universalSlice, universalContainerImport }),
@@ -1632,6 +1677,11 @@ export const createGhidraProviderClient = (input: {
             },
           ];
     },
+    requestActivitySnapshots: () =>
+      bridgeRequestActivitySnapshots(
+        committedProfile.provider,
+        client.requestActivity?.(),
+      ),
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null

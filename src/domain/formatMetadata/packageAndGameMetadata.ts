@@ -77,6 +77,20 @@ export const wxapkgEntryMetadataSchema = z.strictObject({
   declared_offset: offset,
 });
 
+export const jimageMetadataSchema = z.strictObject({
+  kind: z.literal("jimage"),
+  major_version: uint16,
+  minor_version: uint16,
+  byte_order: z.enum(["little", "big"]),
+  flags: uint32,
+  declared_resource_count: uint32,
+  payload_entry_count: uint32,
+  tree_record_count: uint32,
+  index_bytes: offset,
+  modules: z.array(z.string()),
+});
+export type JimageMetadata = z.infer<typeof jimageMetadataSchema>;
+
 export const pyInstallerMetadataSchema = z.strictObject({
   kind: z.literal("pyinstaller"),
   layout_version: z.enum(["2.0", "2.1"]),

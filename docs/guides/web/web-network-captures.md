@@ -192,6 +192,19 @@ transfer as complete or counting the receive time as zero. With an empty
 failure string, the same timing fails validation at
 `/log/entries/0/timings/receive` for the first entry.
 
+Firefox DevTools exports leave out some values that HAR 1.2 requires. After a
+`304` response, `cache.afterRequest` has Firefox's own fields, such as
+`lastFetched` and `fetchCount`, instead of `lastAccess` and `hitCount`. Its
+`expires` can be a number of seconds written as text. A request that Firefox
+answered from its own cache can have an empty `timings` object with a `time` of
+0, a null `request.headersSize`, or no `response.headersSize` or
+`content.size`. REA accepts these omissions from Firefox 76 and later, where
+[the HAR writer](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_146_0_RELEASE/devtools/client/netmonitor/src/har/har-builder.js)
+began to write its own cache fields as text. The reported values stay as recorded, the
+changes apply only to the validation copy, and the record's `limitations` say
+which values can be unknown. Other missing or malformed fields remain validation
+failures.
+
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
 
@@ -239,6 +252,8 @@ XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
 gRPC message bytes. Missing members remain null, distinct from empty bodies.
 A zero-byte `_c.txt` or `_s.txt` member, which Fiddler writes for a session
 without that message, is also null and adds a record limitation.
+Request URLs keep one character per stored byte. A URL sent with an unescaped
+`é` is reported with `Ã©`, one character for each of its two UTF-8 bytes.
 See Telerik's [SAZ format reference](https://www.telerik.com/fiddler/fiddler-everywhere/documentation/knowledge-base/fiddler-archives).
 
 ## Protobuf and gRPC bodies

@@ -213,6 +213,16 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
 
+export const DEFAULT_JIMAGE_READER_LIMITS = {
+  index_bytes: 64 * 1024 * 1024,
+  directory_bytes: 256 * 1024 * 1024,
+};
+export const jimageReaderLimitsSchema = z.strictObject({
+  index_bytes: bytes,
+  directory_bytes: bytes,
+});
+export type JimageReaderLimits = z.output<typeof jimageReaderLimitsSchema>;
+
 export const DEFAULT_ZIP_READER_LIMITS = {
   member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
 };
@@ -275,6 +285,16 @@ export const tarReaderLimitsSchema = z.strictObject({
   metadata_bytes: bytes,
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
+
+export const DEFAULT_UBI_IMAGE_READER_LIMITS = {
+  eraseblock_bytes: 16 * 1024 * 1024,
+  eraseblock_count: 262_144,
+};
+export const ubiImageReaderLimitsSchema = z.strictObject({
+  eraseblock_bytes: bytes.max(64 * 1024 * 1024),
+  eraseblock_count: count.max(1_048_576),
+});
+export type UbiImageReaderLimits = z.output<typeof ubiImageReaderLimitsSchema>;
 
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
@@ -474,6 +494,16 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
     ),
+  jimage: z
+    .strictObject({
+      index_bytes: jimageReaderLimitsSchema.shape.index_bytes.exactOptional(),
+      directory_bytes:
+        jimageReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Java runtime image (jimage) admission; omitted fields use ${JSON.stringify(DEFAULT_JIMAGE_READER_LIMITS)}. Index bytes bound the header and tables read; directory bytes bound their retained representation.`,
+    ),
   zip: z
     .strictObject({
       member_count: zipReaderLimitsSchema.shape.member_count.exactOptional(),
@@ -536,6 +566,17 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
     ),
+  ubi_image: z
+    .strictObject({
+      eraseblock_bytes:
+        ubiImageReaderLimitsSchema.shape.eraseblock_bytes.exactOptional(),
+      eraseblock_count:
+        ubiImageReaderLimitsSchema.shape.eraseblock_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `UBI image admission; omitted fields use ${JSON.stringify(DEFAULT_UBI_IMAGE_READER_LIMITS)}. Eraseblock bytes bound the PEB-size search window and static-evidence span; eraseblock count bounds the PEBs scanned and retained for one image.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
       line_bytes:
@@ -568,11 +609,13 @@ const readerLimitGroups = {
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  jimage: jimageReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  ubi_image: ubiImageReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -596,6 +639,7 @@ export const artifactReaderLimitsSchema =
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
+    ubi_image: ubiImageReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
 
@@ -658,6 +702,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  jimage: { ...DEFAULT_JIMAGE_READER_LIMITS, ...selected?.jimage },
   zip: {
     ...DEFAULT_ZIP_READER_LIMITS,
     member_count: memberCount,
@@ -679,6 +724,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.dotnet_resources,
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  ubi_image: { ...DEFAULT_UBI_IMAGE_READER_LIMITS, ...selected?.ubi_image },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,

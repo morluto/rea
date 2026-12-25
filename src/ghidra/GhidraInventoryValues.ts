@@ -20,6 +20,11 @@ import {
   byteSearchResultSchema,
 } from "../domain/native/bytePattern.js";
 import {
+  byteSignatureFields,
+  byteSignatureResultSchema,
+  validateByteSignatureLengths,
+} from "../domain/native/byteSignature.js";
+import {
   MAX_INSTRUCTION_SEARCH_MATCHES,
   instructionQueryFields,
   instructionSearchResultSchema,
@@ -102,6 +107,13 @@ const inputSchemas = {
       cursor: z.string().min(1).optional(),
     })
     .superRefine(validateInstructionSearch),
+  derive_byte_signature: z
+    .strictObject({
+      ...byteSignatureFields,
+      document,
+      address: explicitAddress,
+    })
+    .superRefine(validateByteSignatureLengths),
   inspect_native_load_image: z.strictObject({}),
   read_bytes: z.strictObject({
     document,
@@ -156,7 +168,10 @@ export const parseGhidraInventoryInput = (
     cause: unknown,
   ): Extract<GhidraInventoryInputAdmission, { readonly ok: false }> => ({
     ok: false,
-    error: analysisInputErrorFromIssues(operation, issues, value, { cause }),
+    error: analysisInputErrorFromIssues(operation, issues, value, {
+      cause,
+      schema: inputSchemas[operation],
+    }),
   });
 
   if (operation === "set_address_name") {
@@ -338,6 +353,10 @@ const canonicalInstructionRange = z.strictObject({
   start: nativeAddressObservationSchema,
   end: nativeAddressObservationSchema,
 });
+const canonicalSignatureProcedure = byteSignatureResultSchema.shape.procedure
+  .unwrap()
+  .safeExtend({ address: nativeAddressObservationSchema })
+  .nullable();
 const instructionSearched = instructionSearchResultSchema.shape.searched;
 
 const resultSchemas = {
@@ -375,6 +394,16 @@ const resultSchemas = {
       first: nativeAddressObservationSchema.nullable(),
       last: nativeAddressObservationSchema.nullable(),
     }),
+  }),
+  derive_byte_signature: byteSignatureResultSchema.safeExtend({
+    address: nativeAddressObservationSchema,
+    procedure: canonicalSignatureProcedure,
+    competing: z.array(
+      z.strictObject({
+        address: nativeAddressObservationSchema,
+        procedure: canonicalSignatureProcedure,
+      }),
+    ),
   }),
   inspect_native_load_image: nativeLoadImageObservationSchema,
   read_bytes: nativeByteReadSchema

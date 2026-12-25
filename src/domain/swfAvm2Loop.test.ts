@@ -210,6 +210,71 @@ it.each([
   },
 );
 
+it.each([
+  [[0x47], "return;"],
+  [[0x26, 0x48], "return true;"],
+  [[0x2c, 2, 3], 'throw "hello";'],
+] as const)(
+  "keeps the remaining loop body after an unreachable jump from exit %#",
+  (exit, statement) => {
+    const body = twoArms([...exit], trace);
+    expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        "  if (arg1) {",
+        "    " + statement,
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+it("returns early or chooses the next branch before testing again", () => {
+  const update = twoArms([0xc2, 1], [0xc3, 1]);
+  const body = twoArms([0x26, 0x48], update);
+  const tree = [...loop(body, [0xd1], 0x11), 0x27, 0x48];
+  expect(infer(tree)).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    return true;",
+      "  }",
+      "  if (arg1) {",
+      "    arg1 = int(int(arg1) + 1);",
+      "    continue;",
+      "  }",
+      "  arg1 = int(int(arg1) - 1);",
+      "}",
+      "return false;",
+    ].join("\n"),
+  });
+});
+it.each([
+  [-1, "unsupported"],
+  [1, "unsupported"],
+  [5, "unsupported"],
+  [-100, "malformed"],
+  [100, "malformed"],
+] as const)(
+  "checks an unreachable jump displaced from the loop test by %i",
+  (delta, status) => {
+    const body = [
+      ...guarded([0x26, 0x48, ...branch(0x10, trace.length + delta)]),
+      ...trace,
+    ];
+    expect(infer(loop(body, [0xd1], 0x11))).toMatchObject({ status });
+  },
+);
+it("declines an unreachable operation other than an unconditional jump", () => {
+  const body = [...guarded([0x47, ...branch(0x11, trace.length)]), ...trace];
+  expect(infer(loop(body, [0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
 it("finishes a guarded return at the loop test and resumes after the loop", () => {
   const code = loop(guarded([0x27, 0x48]), [0xd1], 0x11);
   expect(infer([...code, 0x26, 0x48])).toEqual({
@@ -495,6 +560,142 @@ it.each([
       "}",
     ].join("\n"),
   });
+});
+
+const sparseExit = (delta: number, skip = branch(0x10, trace.length)) => {
+  const exit = branch(0x10, 4 + 2 * trace.length + delta);
+  const second = [
+    0xd1,
+    ...branch(0x12, exit.length + skip.length),
+    ...exit,
+    ...skip,
+    ...trace,
+  ];
+  return loop([...twoArms(trace, second), ...trace], [0xd1], 0x11);
+};
+
+it.each([
+  [0, "continue"],
+  [5, "break"],
+] as const)(
+  "keeps a loop exit at test offset %i before a shared jump as %s",
+  (delta, keyword) => {
+    expect(infer(sparseExit(delta))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        "  if (arg1) {",
+        '    trace("hello");',
+        "  } else {",
+        "    if (arg1) {",
+        "      " + keyword + ";",
+        "    } else {",
+        '      trace("hello");',
+        "    }",
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+it("keeps the last sparse comparison when it ends in a jump to the next instruction", () => {
+  const last = guarded([...trace, ...branch(0x10, 0)]);
+  const body = [...twoArms(trace, last), ...trace];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      '    trace("hello");',
+      "  } else {",
+      "    if (arg1) {",
+      '      trace("hello");',
+      "    }",
+      "  }",
+      '  trace("hello");',
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("requires the second jump to reach the same join as the preceding arm", () => {
+  for (const skip of [
+    branch(0x10, trace.length - 1),
+    branch(0x10, trace.length + 1),
+    branch(0x12, trace.length),
+  ]) {
+    expect(infer(sparseExit(0, skip))).toMatchObject({ status: "unsupported" });
+  }
+  expect(infer(sparseExit(2))).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  [[0xd1], 0x11, "arg1"],
+  [[0xd1], 0x12, "!(arg1)"],
+  [[0xd1, 0x24, 20], 0x17, "(arg1 > 20)"],
+  [[0xd1, 0x28], 0x0e, "!((arg1 > NaN))"],
+] as const)(
+  "follows a conditional jump directly to the loop exit %#",
+  (values, op, condition) => {
+    const body = [...values, ...branch(op, trace.length + 5), ...trace];
+    expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        `  if (${condition}) {`,
+        "    break;",
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+it.each([
+  [0xf0, 0x80, 1],
+  [0xf1, 1, 0xef, 1, 2, 0, 3],
+])("allows complete position records after an exit jump %#", (...debug) => {
+  for (const extra of [0, 5]) {
+    const end = trace.length + extra;
+    const body = guarded([...branch(0x10, end + debug.length), ...debug]);
+    const plain = guarded(branch(0x10, end));
+    const expected = infer(loop([...plain, ...trace], [0xd1], 0x11));
+    expect(expected.status).toBe("inferred");
+    expect(infer(loop([...body, ...trace], [0xd1], 0x11))).toEqual(expected);
+  }
+});
+
+it.each([
+  [[0xf0], "malformed"],
+  [[0xf1, 3], "malformed"],
+  [[0xf0, 2, 0x26], "unsupported"],
+] as const)(
+  "checks positions up to the end of the exit arm %#",
+  (gap, status) => {
+    const body = guarded([
+      ...branch(0x10, trace.length + gap.length + 5),
+      ...gap,
+    ]);
+    expect(infer(loop([...body, ...trace], [0xd1], 0x11)).status).toBe(status);
+  },
+);
+
+it.each([1, 4, 6])(
+  "declines a direct condition that misses the exit by targeting test + %i",
+  (distance) => {
+    const body = [0xd1, ...branch(0x11, trace.length + distance), ...trace];
+    expect(infer([...loop(body, [0xd1], 0x11), ...trace]).status).toBe(
+      "unsupported",
+    );
+  },
+);
+
+it("requires an empty stack for a conditional break", () => {
+  const body = [0x26, 0xd1, ...branch(0x11, 6), 0x29];
+  expect(infer(loop(body, [0xd1], 0x11)).status).toBe("unsupported");
 });
 
 it("keeps two breaks with a shared destination inside the loop", () => {

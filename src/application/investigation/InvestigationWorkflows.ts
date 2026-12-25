@@ -11,7 +11,9 @@ import {
 } from "../../domain/changedBehavior.js";
 import { buildCallPath } from "../../domain/callPath.js";
 import { correlateStaticAndRuntime } from "../../domain/staticRuntimeCorrelation.js";
-import { verifyReconstruction } from "../../domain/reconstructionVerification.js";
+import { verifyReconstructionSteps } from "../../domain/reconstructionVerification.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { reconstructionVerificationInputSchema } from "../../domain/reconstructionVerificationSchemas.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import {
@@ -263,13 +265,14 @@ export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   },
 );
 
-export const verifyReconstructionEvidence = (
+export const verifyReconstructionEvidence = async (
   input: unknown,
   reader: Pick<
     EvidenceReader,
     "evidenceForAnalysis" | "immutableEvidenceBundle"
   >,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
+  signal: AbortSignal,
+): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
   const parsed = reconstructionVerificationInputSchema.safeParse(input);
   if (!parsed.success)
     return err(
@@ -281,10 +284,20 @@ export const verifyReconstructionEvidence = (
       ),
     );
   try {
-    const result = verifyReconstruction(
+    const steps = verifyReconstructionSteps(
       parsed.data.specification,
       reader.immutableEvidenceBundle(),
     );
+    let step = steps.next();
+    while (!step.done) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) {
+        steps.return(undefined as never);
+        return err(cancelledBy("verify_reconstruction", signal));
+      }
+      step = steps.next();
+    }
+    const result = step.value;
     return finish(
       reader,
       [],

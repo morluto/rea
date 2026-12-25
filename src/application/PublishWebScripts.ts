@@ -54,8 +54,8 @@ export const publishWebScripts = async (
   capture: SelectedScriptCapture & { readonly sourceEvidenceId: string | null },
   captureSha256: string | null,
   options: PublishWebScriptsOptions,
-): Promise<WebScriptExportResult> =>
-  options.resources.run(async () => {
+): Promise<WebScriptExportResult> => {
+  const publish = async () => {
     const assertActive = (): void => {
       if (options.signal?.aborted) throw cancelledBy(OPERATION, options.signal);
     };
@@ -196,7 +196,9 @@ export const publishWebScripts = async (
         cause,
       );
     }
-  });
+  };
+  return options.resources.run(publish, options.signal);
+};
 
 const publishPlannedScript = async (
   tree: SafeOutputTree,

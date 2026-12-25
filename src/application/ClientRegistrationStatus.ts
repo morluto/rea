@@ -740,8 +740,13 @@ export const readClientRegistrationInspections = async (
           (commandFacts.removedInstallation === "nix"
             ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
             : undefined) ??
-          (commandFacts.removedInstallation === "npx"
-            ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, nixProfile === undefined ? `npx ${PRODUCT_IDENTITY.packageSpecifier} setup` : setupCommand)}`
+          (commandFacts.removedInstallation === "npx" ||
+          commandFacts.removedInstallation === "bunx"
+            ? `${
+                commandFacts.removedInstallation === "npx"
+                  ? "The saved launcher is in an npx cache entry that npm has removed."
+                  : "The saved REA launcher has disappeared from the Bun cache."
+              } ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, nixProfile === undefined ? `npx ${PRODUCT_IDENTITY.packageSpecifier} setup` : setupCommand)}`
             : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`

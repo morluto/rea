@@ -4,7 +4,13 @@ exit: 0
 # External completer for rea
 # Add to $env.config.completions.external.completer or use in a dispatch completer.
 let _incur_complete_rea = {|spans|
-    COMPLETE=nushell rea -- ...$spans | from json
+    let candidates = (COMPLETE=nushell rea -- ...$spans | from json)
+    let token = ($spans | last)
+    if ($candidates | is-empty) and (not ($token | str starts-with '-')) {
+        null
+    } else {
+        $candidates
+    }
 }
 <end>
 --- stderr

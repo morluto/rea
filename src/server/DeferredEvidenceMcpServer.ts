@@ -10,6 +10,7 @@ import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import {
+  advertisedArguments,
   EvidenceMcpServerCore,
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
@@ -19,6 +20,7 @@ import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js
 import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
 import { isAborted, OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { waitForAbortable } from "../process/AbortablePromise.js";
 import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
 import { serverInstructions } from "./serverInstructions.js";
 
@@ -26,7 +28,6 @@ type ToolConfig = StandardToolRegistration;
 type InputCallback = ToolCallback<StandardSchemaWithJSON>;
 interface DeferredTool {
   readonly registered: RegisteredTool;
-  readonly input: Record<string, unknown>;
   readonly output: Record<string, unknown> | undefined;
   callback?: InputCallback;
 }
@@ -110,23 +111,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     for (const tool of catalog.tools) {
       const { name, inputSchema, outputSchema, ...metadata } = tool;
       let binding: DeferredTool;
-      const input: StandardSchemaWithJSON = {
-        "~standard": {
-          version: 1,
-          vendor: "rea",
-          jsonSchema: { input: () => inputSchema, output: () => inputSchema },
-          validate: async (value) => {
-            const signal = currentMcpToolRequest()?.cancellation.signal;
-            signal?.throwIfAborted();
-            await this.ensureRuntime();
-            signal?.throwIfAborted();
-            const canonical = binding.registered.inputSchema;
-            if (canonical === undefined || canonical === input)
-              throw new Error(SERVER_START_FAILED);
-            return canonical["~standard"].validate(value);
-          },
-        },
-      };
+      const input = advertisedArguments({
+        input: () => inputSchema,
+        output: () => inputSchema,
+      });
       const advertisedOutputSchema =
         options.outputProfile === "compact"
           ? (catalog.compactOutputSchemas?.[name] ?? outputSchema)
@@ -142,13 +130,16 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
                   input: () => advertisedOutputSchema,
                   output: () => advertisedOutputSchema,
                 },
-                validate: async (value) => {
-                  await this.ensureRuntime();
-                  const canonical = binding.registered.outputSchema;
-                  if (canonical === undefined || canonical === output)
-                    throw new Error(SERVER_START_FAILED);
-                  return canonical["~standard"].validate(value);
-                },
+                validate: (value) =>
+                  this.withRuntime(
+                    currentMcpToolRequest()?.cancellation.signal,
+                    () => {
+                      const canonical = binding.registered.outputSchema;
+                      if (canonical === undefined || canonical === output)
+                        throw new Error(SERVER_START_FAILED);
+                      return canonical["~standard"].validate(value);
+                    },
+                  ),
               },
             };
       const registered = super.bindTool(
@@ -158,34 +149,35 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           inputSchema: input,
           ...(output === undefined ? {} : { outputSchema: output }),
         } as StandardToolRegistration,
-        (async (args, ctx) => {
-          await this.ensureRuntime();
-          ctx.mcpReq.signal.throwIfAborted();
-          if (binding.callback === undefined)
-            throw new Error(SERVER_START_FAILED);
-          return binding.callback(args, ctx);
+        ((args, ctx) => {
+          const signal =
+            currentMcpToolRequest()?.withCancellation(ctx.mcpReq.signal) ??
+            ctx.mcpReq.signal;
+          return this.withRuntime(signal, () => {
+            if (binding.callback === undefined)
+              throw new Error(SERVER_START_FAILED);
+            return binding.callback(args, ctx);
+          });
         }) as InputCallback,
       );
       if (!advertisesTool(name)) registered.disable();
       binding = {
         registered,
-        input: inputSchema,
         output: advertisedOutputSchema,
       };
       this.tools.set(name, binding);
     }
     const completion = {
-      complete: async (
+      complete: (
         ...args: Parameters<
           NonNullable<typeof this.promptCompletion>["complete"]
         >
-      ) => {
-        await this.ensureRuntime();
-        currentMcpRequestSignal()?.throwIfAborted();
-        if (this.promptCompletion === undefined)
-          throw new Error(SERVER_START_FAILED);
-        return this.promptCompletion.complete(...args);
-      },
+      ) =>
+        this.withRuntime(currentMcpRequestSignal(), () => {
+          if (this.promptCompletion === undefined)
+            throw new Error(SERVER_START_FAILED);
+          return this.promptCompletion.complete(...args);
+        }),
     };
     for (const prompt of catalog.prompts) {
       const { name, parameters, title, description } = prompt;
@@ -206,13 +198,12 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           ...(description === undefined ? {} : { description }),
           argsSchema,
         },
-        async (args, ctx) => {
-          await this.ensureRuntime();
-          ctx.mcpReq.signal.throwIfAborted();
-          if (binding.callback === undefined)
-            throw new Error(SERVER_START_FAILED);
-          return binding.callback(args, ctx);
-        },
+        (args, ctx) =>
+          this.withRuntime(ctx.mcpReq.signal, () => {
+            if (binding.callback === undefined)
+              throw new Error(SERVER_START_FAILED);
+            return binding.callback(args, ctx);
+          }),
       );
       binding = { registered };
       this.prompts.set(name, binding);
@@ -228,6 +219,16 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
         throw new Error(SERVER_START_FAILED);
       });
     return this.loading;
+  }
+
+  private async withRuntime<Value>(
+    signal: AbortSignal | undefined,
+    ready: () => Value | Promise<Value>,
+  ): Promise<Value> {
+    signal?.throwIfAborted();
+    await waitForAbortable(this.ensureRuntime(), signal);
+    signal?.throwIfAborted();
+    return ready();
   }
 
   ownRuntimeCleanup(close: () => Promise<void>): void {
@@ -274,18 +275,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       (config.outputSchema === undefined) !== (binding.output === undefined)
     )
       throw new Error("Unexpected MCP runtime registration");
-    const canonical = callback as InputCallback;
-    const guarded: InputCallback = async (args, ctx) => {
-      ctx.mcpReq.signal.throwIfAborted();
-      await this.ensureRuntime();
-      ctx.mcpReq.signal.throwIfAborted();
-      return canonical(args, ctx);
-    };
-    binding.callback = guarded;
+    binding.callback = callback as InputCallback;
     const { inputSchema: _input, outputSchema: _output, ...metadata } = config;
     binding.registered.update({
       ...metadata,
-      paramsSchema: recordedProjection(config.inputSchema, binding.input),
       ...(config.outputSchema === undefined || binding.output === undefined
         ? {}
         : {
@@ -294,7 +287,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
               binding.output,
             ),
           }),
-      callback: guarded,
     });
     this.tools.delete(name);
     return binding.registered;
@@ -309,12 +301,8 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     if (!this.materializing || binding === undefined)
       throw new Error("Unexpected MCP runtime prompt");
     const canonical = callback as PromptCallback<StandardSchemaWithJSON>;
-    binding.callback = async (args, ctx) => {
-      ctx.mcpReq.signal.throwIfAborted();
-      await this.ensureRuntime();
-      ctx.mcpReq.signal.throwIfAborted();
-      return canonical(args, ctx);
-    };
+    binding.callback = (args, ctx) =>
+      this.withRuntime(ctx.mcpReq.signal, () => canonical(args, ctx));
     binding.registered.update<StandardSchemaWithJSON>({
       ...config,
       callback: binding.callback,
@@ -327,11 +315,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     completion: PromptCompletionSource,
   ): PromptCompletionSource {
     return super.bindPromptCompletion({
-      complete: async (...args) => {
-        await this.ensureRuntime();
-        currentMcpRequestSignal()?.throwIfAborted();
-        return completion.complete(...args);
-      },
+      complete: (...args) =>
+        this.withRuntime(currentMcpRequestSignal(), () =>
+          completion.complete(...args),
+        ),
     });
   }
 
