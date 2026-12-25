@@ -53,6 +53,22 @@ export interface AuditdLogInventory {
   readonly limitations: readonly string[];
 }
 
+interface AuditOrderingIdentity {
+  readonly seconds: number;
+  readonly millis: number;
+  readonly serial: number;
+}
+
+const isOrderingIdentityAtLeast = (
+  candidate: AuditOrderingIdentity,
+  maximum: AuditOrderingIdentity,
+): boolean =>
+  candidate.seconds !== maximum.seconds
+    ? candidate.seconds > maximum.seconds
+    : candidate.millis !== maximum.millis
+      ? candidate.millis > maximum.millis
+      : candidate.serial >= maximum.serial;
+
 interface PendingEvent {
   readonly node: string | undefined;
   readonly millisText: string;
@@ -151,7 +167,7 @@ class AuditdLogScanner extends AuditLogLines {
   #tailOverCount = false;
   #tailIdentityOmitted = false;
   #skippedRecordCount = 0;
-  readonly #maxIdentityByNode = new Map<string, string>();
+  readonly #maxIdentityByNode = new Map<string, AuditOrderingIdentity>();
   #orderingNodeOmitted = false;
   #lastEventKey: string | null = null;
 
@@ -317,17 +333,7 @@ class AuditdLogScanner extends AuditLogLines {
     else this.#omittedTypeCount += 1;
 
     const key = occurrenceKey(node, seconds, millis, serial);
-    const identity = `${String(seconds).padStart(12, "0")}.${millisText.padStart(3, "0")}:${String(serial).padStart(12, "0")}`;
-    const nodeKey = node ?? "";
-    const maxIdentity = this.#maxIdentityByNode.get(nodeKey);
-    if (maxIdentity === undefined || identity >= maxIdentity) {
-      if (
-        maxIdentity !== undefined ||
-        this.#maxIdentityByNode.size < AUDITD_ORDERING_NODE_LIMIT
-      )
-        this.#maxIdentityByNode.set(nodeKey, identity);
-      else this.#orderingNodeOmitted = true;
-    } else this.#outOfOrderCount += 1;
+    this.#trackOrder(node, { seconds, millis, serial });
 
     const existing = this.#events.get(key);
     if (
@@ -390,6 +396,22 @@ class AuditdLogScanner extends AuditLogLines {
     if (!duplicate) this.#tallyEventType(event, type);
     event.recordCount += 1;
     event.lastLine = this.lineNumber;
+  }
+
+  #trackOrder(node: string | undefined, identity: AuditOrderingIdentity): void {
+    const nodeKey = node ?? "";
+    const maxIdentity = this.#maxIdentityByNode.get(nodeKey);
+    if (
+      maxIdentity === undefined ||
+      isOrderingIdentityAtLeast(identity, maxIdentity)
+    ) {
+      if (
+        maxIdentity !== undefined ||
+        this.#maxIdentityByNode.size < AUDITD_ORDERING_NODE_LIMIT
+      )
+        this.#maxIdentityByNode.set(nodeKey, identity);
+      else this.#orderingNodeOmitted = true;
+    } else this.#outOfOrderCount += 1;
   }
 
   #tallyEventType(event: PendingEvent, type: string): void {
