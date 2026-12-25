@@ -804,7 +804,7 @@ it("retains startup stderr when Unblob exits 1 without a report", async () => {
   };
   expect(projectAnalysisError(result.error)).toMatchObject({ details });
   expect(
-    delivery.toCallToolResult(result, toolContract("extract_firmware"))
+    (await delivery.toCallToolResult(result, toolContract("extract_firmware")))
       .structuredContent,
   ).toMatchObject({ error: { details } });
   expect(result).toMatchObject({
@@ -863,7 +863,7 @@ it.each([
       "rea doctor",
     );
     expect(
-      delivery.toCallToolResult(result, toolContract(operation))
+      (await delivery.toCallToolResult(result, toolContract(operation)))
         .structuredContent,
     ).toMatchObject({ error });
     await expectProviderLaunchCleanup(fixture.launches);

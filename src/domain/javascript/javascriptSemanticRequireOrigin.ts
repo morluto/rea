@@ -1631,25 +1631,40 @@ const walkModuleSources = (
   return "no-match";
 };
 
-const moduleAcquisitionSyntax = new WeakMap<t.Program, boolean>();
+interface ModuleAcquisitionSyntax {
+  readonly dynamicImport: boolean;
+  readonly builtinGetter: boolean;
+}
+
+const moduleAcquisitionSyntax = new WeakMap<
+  t.Program,
+  ModuleAcquisitionSyntax
+>();
+
+const moduleAcquisitionSyntaxOf = (
+  state: JavaScriptSemanticAnalysisState,
+): ModuleAcquisitionSyntax => {
+  const cached = moduleAcquisitionSyntax.get(state.program);
+  if (cached !== undefined) return cached;
+  let dynamicImport = false;
+  let builtinGetter = false;
+  traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
+    enter: (node) => {
+      if (t.isImportExpression(node)) dynamicImport = true;
+      else if (semanticStaticPropertyKey(node, false) === "getBuiltinModule")
+        builtinGetter = true;
+    },
+  });
+  const found = { dynamicImport, builtinGetter };
+  moduleAcquisitionSyntax.set(state.program, found);
+  return found;
+};
 
 export const hasModuleAcquisitionSyntax = (
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
-  const cached = moduleAcquisitionSyntax.get(state.program);
-  if (cached !== undefined) return cached;
-  let found = false;
-  traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
-    enter: (node) => {
-      if (
-        t.isImportExpression(node) ||
-        semanticStaticPropertyKey(node, false) === "getBuiltinModule"
-      )
-        found = true;
-    },
-  });
-  moduleAcquisitionSyntax.set(state.program, found);
-  return found;
+  const { dynamicImport, builtinGetter } = moduleAcquisitionSyntaxOf(state);
+  return dynamicImport || builtinGetter;
 };
 
 export const semanticAcquiredModuleOrigin = (
@@ -1663,7 +1678,10 @@ export const semanticAcquiredModuleOrigin = (
     if (!awaited) return undefined;
     specifier = stringValue(value.source);
     resolutionMode = "import";
-  } else if (t.isCallExpression(value) || t.isOptionalCallExpression(value)) {
+  } else if (
+    (t.isCallExpression(value) || t.isOptionalCallExpression(value)) &&
+    moduleAcquisitionSyntaxOf(state).builtinGetter
+  ) {
     const ambient = createAmbientPathResolver(state, true);
     const interop = semanticModuleInteropWithAmbientWrites(state);
     const invocation = interop.intrinsicInvocation(value, (callee) => {

@@ -485,6 +485,25 @@ it("selects the real Rizin lane for its gates and every file they import", async
   expect(unselected).toEqual([]);
 });
 
+it("routes offline MCP bindings to their hosted verifier lanes", async () => {
+  expect(
+    await classifyPaths(["src/server/offlineInspectionToolBindings.ts"]),
+  ).toMatchObject({
+    apk_signature: true,
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    evm: true,
+    go_binary: true,
+    recorded_crash: true,
+    sqlite: true,
+    runtime: true,
+    package: false,
+    browser: false,
+    web_runtime: false,
+    web_source_map: false,
+  });
+});
+
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
   const reused = await classify(directory, base, base, "schedule", false, true);
@@ -1835,6 +1854,10 @@ it.each([
     },
   ],
   [
+    "scripts/verify-solidity-source-map.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
@@ -2068,6 +2091,27 @@ it.each([
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
   ),
+  ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      evm: false,
+    },
+    "src/application/BrowserObservationService.ts",
+    "src/cli/browserCommands.ts",
+  ),
+  [
+    "scripts/lib/browser-verifier-mcp.mjs",
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      evm: false,
+    },
+  ],
   [
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     {
