@@ -42,6 +42,7 @@
 - Read ZIP, JAR and APK members that follow each other in larger blocks, which cuts file operations by about 60% on archives with many small members. [#14276](https://github.com/morluto/rea/issues/14276).
 
 - Stop `cluster_artifacts` before computing a result when the client cancels during inventory selection or source-link collection. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop walking large retained Evidence source graphs when a `cluster_artifacts` client cancels. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Keep Electron windows, bridges and IPC calls from Webpack bundles whose loaded modules may be patched at run time, such as Mattermost Desktop, as unproven findings. `summary.unproven` counts them, so a zero no longer hides them. [#7253](https://github.com/morluto/rea/issues/7253).
 - Stop a Chrome or Chromium that REA started on Linux even after the browser overwrites its environment. Cleanup used to report a missing run token and leave every browser process running. [#13153](https://github.com/morluto/rea/issues/13153).
