@@ -10,7 +10,7 @@ import {
 
 type Clip = NonNullable<SwfScriptMetadata["clip"]>;
 
-const fixedFilterBytes = [23, 9, 15, 27, undefined, undefined, 80];
+const fixedFilterBytes = [22, 9, 14, 26, undefined, undefined, 80];
 
 export const afterFilters = (bytes: Buffer, start: number) => {
   let at = start;
@@ -22,7 +22,7 @@ export const afterFilters = (bytes: Buffer, start: number) => {
     if (type === 4 || type === 7) {
       const colors = bytes[at];
       if (colors === undefined) return -1;
-      at += 20 + 5 * colors;
+      at += 19 + 5 * colors;
     } else if (type === 5) {
       const columns = bytes[at];
       const rows = bytes[at + 1];

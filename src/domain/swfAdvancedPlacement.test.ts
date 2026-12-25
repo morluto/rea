@@ -25,14 +25,14 @@ const movie = (bytes: number[], version = 13, code = 70) => {
 const pad = (n: number) => Array<number>(n).fill(0xa5);
 
 it.each([
-  [0, ...pad(23)],
+  [0, ...pad(22)],
   [1, ...pad(9)],
-  [2, ...pad(15)],
-  [3, ...pad(27)],
-  [4, 2, ...pad(29)],
+  [2, ...pad(14)],
+  [3, ...pad(26)],
+  [4, 2, ...pad(28)],
   [5, 3, 2, ...pad(37)],
   [6, ...pad(80)],
-  [7, 3, ...pad(34)],
+  [7, 3, ...pad(33)],
 ])(
   "skips the complete filter of type %i before reading a handler",
   (type, ...fields) => {
@@ -101,7 +101,7 @@ it("reads class, display, multiple filter and compositing fields in a sprite", (
     1,
     ...pad(9),
     2,
-    ...pad(15),
+    ...pad(14),
     14,
     1,
     1,
