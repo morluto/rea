@@ -2,7 +2,6 @@ import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
   DEFAULT_ISO9660_READER_LIMITS,
   type Iso9660ReaderLimits,
@@ -55,6 +54,7 @@ import {
   artifactReadCancelledBy,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   createExactArtifactRead,
   readArtifactFileBytes,
@@ -227,7 +227,6 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       root.extentLocation,
       fileSize,
       volume.volumeSpaceSize * ISO9660_SECTOR_BYTES,
-      this.expandedBytes,
       this.limits,
     );
     let suspSkip: number | undefined;
@@ -299,6 +298,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       }
       for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
     }
+    tree.admitExpansion(this.expandedBytes);
     return tree;
   }
 }
@@ -314,14 +314,13 @@ class IsoTree {
   readonly #limits: Iso9660ReaderLimits;
   readonly #directoryBytes: Budget;
   readonly #pathBytes: Budget;
-  readonly #declaredBytes: Budget;
+  readonly #expansion = new StoredArtifactExpansion();
 
   constructor(
     rootExtent: number,
     fileSize: number,
     volumeBytes: number,
-    expandedBytes?: number,
-    limits: Iso9660ReaderLimits = DEFAULT_ISO9660_READER_LIMITS,
+    limits: Iso9660ReaderLimits,
   ) {
     this.#visited = new Set([rootExtent]);
     this.#fileSize = fileSize;
@@ -329,9 +328,13 @@ class IsoTree {
     this.#limits = limits;
     this.#directoryBytes = new Budget(limits.directory_bytes);
     this.#pathBytes = new Budget(limits.path_bytes);
-    this.#declaredBytes = new Budget(
-      expandedBytes ??
-        artifactExpansionBudgetBytes(Math.min(fileSize, volumeBytes)),
+  }
+
+  admitExpansion(expandedBytes: number | undefined): void {
+    this.#expansion.admit(
+      Math.min(this.#fileSize, this.#volumeBytes),
+      expandedBytes,
+      "capacity",
     );
   }
 
@@ -399,16 +402,8 @@ class IsoTree {
     this.entries.push(entryFor(member, { index, path, sourcePath, renamed }));
     if (!member.directory) {
       this.fileCount += 1;
-      if (member.layout === "interleaved") return undefined;
-      const budget = this.#declaredBytes;
-      budget.charge(member.dataLength, () =>
-        artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          budget.maximum,
-          "bytes",
-          budget.used + member.dataLength,
-        ),
-      );
+      if (member.layout !== "interleaved")
+        this.#expansion.add(member.dataLength);
       return undefined;
     }
     this.directoryCount += 1;

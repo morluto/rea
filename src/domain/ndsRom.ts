@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "./nonzeroByteCounts.js";
 import { hex16Literal as hex16 } from "./hex16Literal.js";
 import { z } from "zod";
 
@@ -6,12 +7,14 @@ import { readUint16At, readUint32At } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
 import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
 import { isPortablePathSegment } from "./portablePathSegment.js";
-import { unaccountedBytes } from "./unaccountedBytes.js";
+import { unaccountedBytes, unaccountedRanges } from "./unaccountedBytes.js";
 import { offset, uint16, uint32, uint8 } from "./formatMetadata/primitives.js";
 
 export const NDS_FORMAT = "nds";
 
 export const NDS_HEADER_BYTES = 0x200;
+export const NDS_UNREADABLE_AREA_OFFSET = 0x1000;
+export const NDS_UNREADABLE_AREA_BYTES = 0x3000;
 const HEADER_CRC_OFFSET = 0x15e;
 const LOGO_OFFSET = 0xc0;
 const LOGO_CRC_OFFSET = 0x15c;
@@ -65,6 +68,11 @@ export const ndsCrc16 = (bytes: Uint8Array): number => {
   }
   return crc;
 };
+
+const DSI_BINARIES = [
+  ["ARM9i", 0x1c0],
+  ["ARM7i", 0x1d0],
+] as const;
 
 const UNIT_CODES = { 0: "nds", 2: "nds-dsi", 3: "dsi" } as const;
 
@@ -250,6 +258,15 @@ export const parseNdsHeader = (header: Uint8Array): NdsHeader => {
     limitations.push(
       `DS header CRC does not match: declared ${hex16(headerCrc.declared)}, computed ${hex16(headerCrc.computed)}; header fields may be corrupt.`,
     );
+  if (unit !== "nds")
+    for (const [name, at] of DSI_BINARIES) {
+      const romOffset = readUint32At(header, at, true);
+      const size = readUint32At(header, at + 12, true);
+      if (size > 0)
+        limitations.push(
+          `DS header declares a DSi ${name} binary at ${String(romOffset)} (${String(size)} bytes); it is not listed.`,
+        );
+    }
   const title = ascii(header, "title", 0x00, 12, limitations);
   const gameCode = ascii(header, "game_code", 0x0c, 4, limitations);
   const makerCode = ascii(header, "maker_code", 0x10, 2, limitations);
@@ -285,6 +302,7 @@ export interface NdsTables {
   readonly arm9Overlays: Uint8Array | undefined;
   readonly arm7Overlays: Uint8Array | undefined;
   readonly banner?: Uint8Array | undefined;
+  readonly unreadableArea?: Uint8Array | undefined;
 }
 
 export const ndsTableReadRange = (
@@ -757,6 +775,32 @@ export const parseNdsLayout = (
       limitations.push(
         `DS ${kind}: ${String(count - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
       );
+
+  if (tables.unreadableArea !== undefined) {
+    const unreadableArea = tables.unreadableArea;
+    const areaStart = NDS_UNREADABLE_AREA_OFFSET;
+    const areaEnd = areaStart + unreadableArea.length;
+    const covered = [
+      ...regions,
+      metadata.fnt,
+      metadata.fat,
+      metadata.arm9_overlay_table,
+      metadata.arm7_overlay_table,
+    ].map(({ offset, length }) => ({ offset, size: length }));
+    const counts = new NonzeroByteCounts();
+    for (const { offset, length } of unaccountedRanges(
+      areaStart,
+      areaEnd,
+      covered,
+    )) {
+      const start = offset - areaStart;
+      counts.observe(unreadableArea.subarray(start, start + length), offset);
+    }
+    if (counts.firstNonzero !== undefined)
+      limitations.push(
+        `${String(counts.nonzeroBytes)} nonzero byte(s) in the DS cartridge unreadable area, the first at offset ${String(counts.firstNonzero)}, were not exposed as entries.`,
+      );
+  }
 
   if (metadata.unit !== "dsi" || metadata.game_code.startsWith("D")) {
     const capacity = NDS_CAPACITY_UNIT * 2 ** metadata.device_capacity;

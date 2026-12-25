@@ -1,0 +1,61 @@
+name: Nix
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/nix.yml
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - .nvmrc
+      - .npmrc
+      - package.json
+      - package-lock.json
+      - scripts/ci/npm-toolchain-integrity.json
+      - scripts/rea.mjs
+      - src/application/InstalledReaPackage.ts
+      - src/application/ClientRegistrationIdentity.ts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Nix on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            system: x86_64-linux
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the flake and boot the NixOS guest
+        env:
+          NIX_IMAGE: nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            max-jobs = 2
+            cores = 2
+          EXPECTED_SYSTEM: ${{ matrix.system }}
+        shell: bash
+        run: |
+          git archive HEAD | docker run --rm -i -w /source -e NIX_CONFIG -e EXPECTED_SYSTEM "$NIX_IMAGE" bash -euc '
+            tar -xf -
+            test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$EXPECTED_SYSTEM"
+            nix flake check --no-write-lock-file -L
+            nix build --no-link -L --file nix/test-home-manager.nix
+            nix build --no-link -L --file nix/test-home-manager.nix vm
+            nix build --no-write-lock-file --no-link -L .#nixos-test
+          '

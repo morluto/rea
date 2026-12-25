@@ -17,7 +17,8 @@ import {
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
 import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { ProviderRequestCallerState } from "../domain/providerOperationHealth.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
+import { SerialBridgeRequests } from "../providers/SerialBridgeRequests.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { err, type Result } from "../domain/result.js";
@@ -41,14 +42,6 @@ type HopperCallerState = "waiting" | "settled" | HopperAbandonment["kind"];
 type HopperAbandonment =
   | { readonly kind: "cancelled" }
   | { readonly kind: "timed_out"; readonly timeoutMs: number };
-
-export interface HopperRequestActivity {
-  readonly requestId: number;
-  readonly operation: string;
-  readonly elapsedMs: number;
-  readonly callerState: ProviderRequestCallerState;
-  readonly queuedRequests: number;
-}
 
 type RequestSender = (
   request: {
@@ -81,9 +74,9 @@ interface QueuedRequest {
 }
 
 export class HopperRequestQueue {
-  readonly #queue: QueuedRequest[] = [];
-  #draining = false;
-  #active: QueuedRequest | undefined;
+  readonly #queue = new SerialBridgeRequests<QueuedRequest>((entry) =>
+    this.#start(entry),
+  );
 
   constructor(private readonly send: RequestSender) {}
 
@@ -129,7 +122,6 @@ export class HopperRequestQueue {
           timeoutMs === undefined ? undefined : performance.now() + timeoutMs,
         timeoutMs,
       };
-      this.#queue.push(entry);
       if (entry.signal !== undefined)
         entry.abortListener = addAbortListener(entry.signal, () =>
           this.#abandon(entry, { kind: "cancelled" }),
@@ -139,39 +131,34 @@ export class HopperRequestQueue {
           () => this.#abandon(entry, { kind: "timed_out", timeoutMs }),
           timeoutMs,
         );
-      if (this.#active !== undefined || this.#queue.length > 1)
+      this.#queue.enqueue(entry, (ahead) =>
         this.#report(
           entry,
-          `${method} queued behind ${String(this.#size() - 1)} Hopper request(s)`,
-        );
-      this.#drain();
+          `${method} queued behind ${String(ahead)} Hopper request(s)`,
+        ),
+      );
     });
   }
 
   accept(id: number, result: HopperRequestResult): boolean {
-    const entry = this.#active;
+    const entry = this.#queue.active;
     if (entry === undefined || entry.id !== id) return false;
     this.#expireIfElapsed(entry);
     entry.stage = "replied";
-    this.#releaseWire(entry);
     this.#settleCaller(
       entry,
       result.ok ? result : err(withRequestContext(result.error, entry)),
       "settled",
     );
-    this.#active = undefined;
-    this.#drain();
+    this.#queue.release(entry);
     return true;
   }
 
   acceptEvent(event: HopperBridgeEvent): boolean {
-    const entry = this.#active;
+    const entry = this.#queue.active;
     if (entry === undefined || entry.id !== event.id) return false;
     if (event.event.type === "progress" && entry.callerState === "waiting") {
-      if (event.event.terminal === true && entry.heartbeat !== undefined) {
-        clearInterval(entry.heartbeat);
-        entry.heartbeat = undefined;
-      }
+      if (event.event.terminal === true) this.#clearHeartbeat(entry);
       this.#reportUpdate(entry, {
         phase: event.event.phase,
         completed: event.event.completed,
@@ -186,23 +173,23 @@ export class HopperRequestQueue {
   }
 
   failActive(error: HopperRequestFailure): boolean {
-    const active = this.#active;
+    const active = this.#queue.active;
     if (active === undefined || active.stage !== "sent") return false;
     return this.accept(active.id, err(error));
   }
 
   failAll(error: HopperRequestFailure): void {
-    const active = this.#active;
-    this.#active = undefined;
+    const waiting = this.#queue.takeWaiting();
+    const active = this.#queue.active;
     if (active !== undefined) {
-      this.#releaseWire(active);
       this.#settleCaller(
         active,
         err(withRequestContext(error, active)),
         "settled",
       );
+      this.#queue.release(active);
     }
-    for (const entry of this.#queue.splice(0))
+    for (const entry of waiting)
       this.#settleCaller(
         entry,
         err(withRequestContext(error, entry)),
@@ -210,8 +197,8 @@ export class HopperRequestQueue {
       );
   }
 
-  activity(): HopperRequestActivity | null {
-    const active = this.#active;
+  activity(): BridgeRequestActivity | null {
+    const active = this.#queue.active;
     if (
       active === undefined ||
       active.startedAt === undefined ||
@@ -223,46 +210,29 @@ export class HopperRequestQueue {
       operation: active.method,
       elapsedMs: Math.max(0, Math.round(performance.now() - active.startedAt)),
       callerState: active.callerState,
-      queuedRequests: this.#queue.length,
+      queuedRequests: this.#queue.waiting.length,
     };
   }
 
   hasQueued(id: number): boolean {
-    return this.#queue.some((entry) => entry.id === id);
+    return this.#queue.waiting.some((entry) => entry.id === id);
   }
 
-  #size(): number {
-    return this.#queue.length + (this.#active === undefined ? 0 : 1);
-  }
-
-  #drain(): void {
-    if (this.#draining || this.#active !== undefined) return;
-    this.#draining = true;
-    try {
-      while (this.#active === undefined && this.#queue.length > 0)
-        this.#startNext();
-    } finally {
-      this.#draining = false;
-    }
-  }
-
-  #startNext(): void {
-    const entry = this.#queue.shift();
-    if (entry === undefined) return;
-    if (this.#expireIfElapsed(entry)) return;
-    if (isAborted(entry.signal)) {
-      this.#abandon(entry, { kind: "cancelled" });
+  #start(entry: QueuedRequest): void {
+    if (this.#expireIfElapsed(entry)) {
+      this.#queue.release(entry);
       return;
     }
-    this.#active = entry;
+    if (isAborted(entry.signal)) {
+      this.#abandon(entry, { kind: "cancelled" });
+      this.#queue.release(entry);
+      return;
+    }
     entry.startedAt = performance.now();
     this.#report(entry, `${entry.method} started on Hopper's serial bridge`);
     this.#expireIfElapsed(entry);
-    if (this.#active !== entry || entry.callerState !== "waiting") {
-      if (this.#active === entry) {
-        this.#active = undefined;
-        this.#releaseWire(entry);
-      }
+    if (this.#queue.active !== entry || entry.callerState !== "waiting") {
+      this.#queue.release(entry);
       return;
     }
     entry.heartbeat = setInterval(() => {
@@ -318,10 +288,7 @@ export class HopperRequestQueue {
   #abandon(entry: QueuedRequest, reason: HopperAbandonment): void {
     if (entry.callerState !== "waiting") return;
     const requestSent = entry.stage === "sent";
-    if (this.#active !== entry) {
-      const index = this.#queue.indexOf(entry);
-      if (index >= 0) this.#queue.splice(index, 1);
-    }
+    if (this.#queue.active !== entry) this.#queue.removeWaiting(entry);
     let error: HopperError;
     switch (reason.kind) {
       case "cancelled":
@@ -351,16 +318,13 @@ export class HopperRequestQueue {
     entry.callerState = callerState;
     if (entry.deadline !== undefined) clearTimeout(entry.deadline);
     entry.deadline = undefined;
-    if (this.#active === entry && entry.heartbeat !== undefined) {
-      clearInterval(entry.heartbeat);
-      entry.heartbeat = undefined;
-    }
+    this.#clearHeartbeat(entry);
     entry.abortListener?.[Symbol.dispose]();
     entry.abortListener = undefined;
     entry.resolve(result);
   }
 
-  #releaseWire(entry: QueuedRequest): void {
+  #clearHeartbeat(entry: QueuedRequest): void {
     if (entry.heartbeat !== undefined) clearInterval(entry.heartbeat);
     entry.heartbeat = undefined;
   }

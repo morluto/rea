@@ -32,10 +32,10 @@ import {
 } from "../resources/index.js";
 import { basename } from "node:path";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
-import { z } from "zod";
 
 import type {
   AnalysisClient,
+  ProviderCommandCleanup,
   AnalysisExecution,
   AnalysisOperation,
   ExecutionOptions,
@@ -88,6 +88,7 @@ import {
   createKunaResourceScope,
   inspectKunaInstallation,
   type KunaInstallation,
+  type KunaResourceScope,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
 import {
@@ -175,6 +176,7 @@ export class KunaSessionClient implements AnalysisClient {
   readonly #strings: KunaStringQueries;
   readonly #deadline: RegexMatchingDeadline;
   readonly #heapRequest: RegexWorkerHeapRequest;
+  #installationResources: KunaResourceScope | undefined;
   #installation:
     | SharedStartupAttempt<Result<KunaInstallation, AnalysisError>>
     | undefined;
@@ -330,6 +332,7 @@ export class KunaSessionClient implements AnalysisClient {
             operation,
             parsed.error.issues,
             parameters,
+            { schema: analysisSearchQuerySchema },
           ),
         );
       search = parsed.data;
@@ -426,6 +429,16 @@ export class KunaSessionClient implements AnalysisClient {
       }
       return err(classifyProviderFailure(cause, kunaSessionDialect(operation)));
     }
+  }
+
+  pendingCommandStops(): readonly ProviderCommandCleanup[] {
+    const unconfirmedStops =
+      this.#commands.unconfirmedStops +
+      (this.#installationResources?.hasUnconfirmedProbeStop ? 1 : 0) +
+      (this.#key === undefined ? 0 : this.#cache.unconfirmedStops(this.#key));
+    return unconfirmedStops === 0
+      ? []
+      : [{ providerId: KUNA_PROVIDER_ID, unconfirmedStops }];
   }
 
   async close(): Promise<Result<null, AnalysisError>> {
@@ -1641,6 +1654,7 @@ export class KunaSessionClient implements AnalysisClient {
     const kunaResources = createKunaResourceScope(
       this.#resourceScope.forCloseOwners(),
     );
+    this.#installationResources = kunaResources;
     try {
       const committedSpecs = this.#profile?.parameters["external_specs"];
       const inspected = await inspectKunaInstallation(this.#environment, {
@@ -1652,21 +1666,8 @@ export class KunaSessionClient implements AnalysisClient {
           ? {}
           : { processLauncher: this.#launcher }),
       });
-      if (!inspected.ok) {
-        const error = kunaUnavailable("health", inspected.error.reason, {
-          diagnostics: inspected.error.diagnostics,
-          ...(!kunaResources.hasPending
-            ? {}
-            : {
-                cleanup: {
-                  reason: "Kuna version-probe process cleanup is unconfirmed.",
-                  resources: kunaResources.cleanupResources ?? [],
-                },
-              }),
-        });
-        kunaResources.bindRetainedFailure(error);
-        return err(error);
-      }
+      if (!inspected.ok)
+        return err(kunaResources.readinessError("health", inspected.error));
       const committed = this.#profile?.parameters["kuna_sha256"];
       const committedCommand = this.#profile?.parameters["kuna_command"];
       const committedExecutable = this.#profile?.parameters["kuna_executable"];

@@ -26,7 +26,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { apkSignatureResultSchema } from "../domain/apkSignature/apkSignatureReport.js";
 import { ApkSignatureProvider } from "./ApkSignatureProvider.js";
-import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
+import { APK_SIGNATURE_BUDGETS } from "../domain/apkSignature/apkSignatureQuery.js";
 import { decodeV1SignerFromReader } from "./apkV1Signers.js";
 import { apkSignatureFailure } from "./apkSignatureFailures.js";
 import { apkSchemeValue } from "../../tests/fixtures/apkSignature/signingScheme.js";
@@ -365,14 +365,13 @@ describe("ApkSignatureProvider v1 signers", () => {
     ]);
   });
 
-  it("refuses more v1 signers than a signed archive carries", async () => {
+  it("refuses more v1 signers than the budget allows, and succeeds when raised", async () => {
     const names = Array.from({ length: 33 }, (_, i) => [
       { name: `META-INF/S${String(i)}.SF`, data: "x" },
       { name: `META-INF/S${String(i)}.RSA`, data: "x" },
     ]).flat();
-    const result = await provider.inspect({
-      path: await write("v1-many.apk", await zipWith(names)),
-    });
+    const path = await write("v1-many.apk", await zipWith(names));
+    const result = await provider.inspect({ path });
     if (result.ok)
       throw new Error("Accepted an archive above the v1 signer limit");
     expect(projectAnalysisError(result.error)).toMatchObject({
@@ -380,9 +379,33 @@ describe("ApkSignatureProvider v1 signers", () => {
       retryable: false,
       details: {
         reported_limits: { max_v1_signers: 32 },
-        refusal: { kind: "fixed_ceiling", allowance_kind: "count" },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_v1_signers",
+          effective_value: 32,
+          required_value: 33,
+          unit: "count",
+          minimum: 1,
+          maximum: 512,
+          default_value: 32,
+          applies_at: "next_call",
+        },
       },
     });
+    const raised = await provider.inspect({ path, max_v1_signers: 33 });
+    expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
+    const tightened = await provider.inspect({ path, max_v1_signers: 2 });
+    expect(tightened.ok).toBe(false);
+    if (!tightened.ok)
+      expect(projectAnalysisError(tightened.error)).toMatchObject({
+        details: {
+          limit: {
+            parameter: "max_v1_signers",
+            effective_value: 2,
+            required_value: 33,
+          },
+        },
+      });
   });
 });
 
@@ -437,6 +460,28 @@ const registerSignatureInputAdmissionCases = () => {
           offset: 0,
           field: "header",
           extent: { availableBytes: bytes.length, requiredBytes: 4 },
+        },
+      });
+    },
+  );
+
+  it.each([4, 21, 22, 29])(
+    "reports a ZIP local header cut at byte %i before looking for the directory",
+    async (length) => {
+      const bytes = Buffer.from(await zipOf(["entry.txt"])).subarray(0, length);
+      const result = await provider.inspect({
+        path: await write("cut-local.apk", bytes),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          failure: {
+            kind: "truncated",
+            format: "zip",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes: length, requiredBytes: 30 },
+          },
         },
       });
     },
@@ -624,24 +669,37 @@ const registerSigningStructureFailureCases = () => {
       Buffer.from(seq([])),
     ]);
     const value = apkSchemeValue(signedData);
-    const result = await provider.inspect({
-      path: await write("huge.apk", syntheticSigned([{ id: V2, value }])),
-    });
+    const path = await write("huge.apk", syntheticSigned([{ id: V2, value }]));
+    const result = await provider.inspect({ path });
     if (result.ok)
       throw new Error("Accepted a report above the projection limit");
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
       code: "resource_constraint",
       retryable: false,
       details: {
-        reported_limits: { max_output_bytes: APK_SIGNATURE_LIMITS.outputBytes },
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance_kind: "report",
-          limit: APK_SIGNATURE_LIMITS.outputBytes,
+        reported_limits: {
+          max_output_bytes:
+            APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+        },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_output_bytes",
+          effective_value: APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
           unit: "bytes",
+          minimum: 1,
+          maximum: 128 * 1024 * 1024,
+          default_value: APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+          applies_at: "next_call",
         },
       },
     });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+    const raised = await provider.inspect({
+      path,
+      max_output_bytes: 20 * 1024 * 1024,
+    });
+    expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
   });
 };
 
@@ -680,6 +738,118 @@ describe("ApkSignatureProvider output budget", () => {
     if (over.ok) return;
     expect(over.error._tag).toBe("AnalysisResourceConstraintError");
     expect(over.error.message).toContain("output budget");
+    const projected = projectAnalysisError(over.error);
+    const limit = projected.details?.limit;
+    expect(limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_output_bytes",
+      effective_value: APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+      required_value: expect.any(Number),
+      applies_at: "next_call",
+    });
+    if (
+      typeof limit !== "object" ||
+      limit === null ||
+      Array.isArray(limit) ||
+      typeof limit.required_value !== "number"
+    )
+      throw new Error("Expected required_value on exact output budget limit");
+    const raised = await provider.inspect({
+      path: join(dir, "names-noted.apk"),
+      max_output_bytes: limit.required_value,
+    });
+    expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
+  });
+
+  it("enforces and raises max_file_bytes and max_scheme_elements", async () => {
+    const smallPath = await write(
+      "small-v2.apk",
+      syntheticSigned([{ id: V2, value: bogusV2Value() }]),
+    );
+    const fileRefused = await provider.inspect({
+      path: smallPath,
+      max_file_bytes: 16,
+    });
+    expect(fileRefused.ok).toBe(false);
+    if (!fileRefused.ok) {
+      const projected = projectAnalysisError(fileRefused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { max_file_bytes: 16 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_file_bytes",
+            effective_value: 16,
+            required_value: expect.any(Number),
+            unit: "bytes",
+            minimum: 1,
+            maximum: 4 * 1024 * 1024 * 1024,
+            default_value: 512 * 1024 * 1024,
+            applies_at: "next_call",
+          },
+        },
+      });
+      const limit = projected.details?.limit;
+      if (
+        typeof limit !== "object" ||
+        limit === null ||
+        Array.isArray(limit) ||
+        typeof limit.required_value !== "number"
+      )
+        throw new Error("Expected required_value on file-size budget limit");
+      const raised = await provider.inspect({
+        path: smallPath,
+        max_file_bytes: limit.required_value,
+      });
+      expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
+    }
+
+    const twoDigests = apkSchemeValue(
+      Uint8Array.from([
+        ...seq([BOGUS_DIGEST, BOGUS_DIGEST]),
+        ...seq([BOGUS_CERT]),
+        ...seq([]),
+      ]),
+    );
+    const elemPath = await write(
+      "two-digests.apk",
+      syntheticSigned([{ id: V2, value: twoDigests }]),
+    );
+    const elemRefused = await provider.inspect({
+      path: elemPath,
+      max_scheme_elements: 1,
+    });
+    expect(elemRefused.ok).toBe(false);
+    if (!elemRefused.ok) {
+      const projected = projectAnalysisError(elemRefused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { max_digests: 1 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_scheme_elements",
+            effective_value: 1,
+            unit: "count",
+            minimum: 1,
+            maximum: 65_536,
+            default_value: 4096,
+            applies_at: "next_call",
+          },
+        },
+      });
+      expect(projected.details?.limit).not.toHaveProperty("required_value");
+    }
+    const elemRaised = await provider.inspect({
+      path: elemPath,
+      max_scheme_elements: 2,
+    });
+    expect(elemRaised.ok, elemRaised.ok ? "" : elemRaised.error.message).toBe(
+      true,
+    );
   });
 });
 

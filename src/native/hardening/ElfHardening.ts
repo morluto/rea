@@ -613,7 +613,8 @@ const isStackProtectorSymbol = (name: string): boolean =>
 const isFortifySymbol = (name: string): boolean =>
   name === "__fortify_fail" ||
   name === "__chk_fail" ||
-  (name.startsWith("__") && name.endsWith("_chk"));
+  (name.startsWith("__") &&
+    (name.endsWith("_chk") || name.endsWith("_chkieee128")));
 
 function* readSymbols(
   fileSize: number,
