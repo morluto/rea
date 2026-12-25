@@ -8,7 +8,6 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -23,6 +22,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const procedureRows = [
   {
@@ -562,18 +562,14 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
         ),
     },
   });
-  const client = new Client(
-    { name: "unretained-size-aware", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "unretained-size-aware",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const unretained = await client.callTool({
     name: "list_procedures",
     arguments: {},
@@ -664,21 +660,14 @@ it("refuses summary before provider work when no retaining session is configured
       },
     },
   });
-  const client = new Client(
-    {
-      name: "unretained-native-summary",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "unretained-native-summary",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   for (const [name, parameters] of [
     ["list_procedures", {}],
     ["inspect_native_load_image", {}],
@@ -718,20 +707,16 @@ it("projects imported inventories with an unknown artifact without inventing a p
   const recorded = session.recordEvidence(source);
   if (!recorded.ok) throw recorded.error;
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "unbound-native-views", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "unbound-native-views",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     const closed = await session.close();
     if (!closed.ok) throw closed.error;
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   for (const view of [
     { kind: "summary" },
     { kind: "native-inventory", fields: [] },

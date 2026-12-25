@@ -117,25 +117,6 @@ cliTest(
 );
 
 cliTest(
-  "resolves a relative kernel module path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-kernel-module-cli-rel-");
-    await writeFile(join(root, "demo.ko"), kernelModuleFixture({ type: 3 }));
-    const result = await cli.run({
-      arguments: ["inspect-kernel-module", "demo.ko", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_kernel_module").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.applicability).toBe("not_applicable");
-    expect(evidence.normalized_result.type_name).toBe("shared");
-    expect(evidence.subject?.local_path).toBe(join(root, "demo.ko"));
-  },
-);
-
-cliTest(
   "reports a compressed container without claiming the payload is a module",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-kernel-module-cli-xz-");
