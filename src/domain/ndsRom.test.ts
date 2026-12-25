@@ -138,6 +138,31 @@ describe("DS cartridge header", () => {
     );
   });
 
+  it("recognizes a logo-bearing header cut before the header checksum as NDS", () => {
+    const rom = ndsRomFixture();
+    for (const size of [0x15e, 0x15f]) {
+      const prefix = rom.subarray(0, size);
+      expect(hasNdsHeader(prefix)).toBe(true);
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: size,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "nds" });
+      expect(() => parseNdsHeader(prefix)).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "nds",
+            field: "header",
+            extent: { availableBytes: size, requiredBytes: 0x200 },
+          }),
+        }),
+      );
+    }
+  });
+
   it("reports a cartridge header cut before its 0x200-byte extent as truncated", () => {
     const rom = ndsRomFixture();
     for (const size of [0x160, 0x1ff])
