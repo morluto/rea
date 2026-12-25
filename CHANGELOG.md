@@ -418,6 +418,8 @@
 
 - Release a cancelled MCP analysis request while a progress notification is waiting for the transport. Provider work starts only while the request is active. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Show only the Hopper resources that still need cleanup after a retry, including in earlier errors from the same session.
+
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
 
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
