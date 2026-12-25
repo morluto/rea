@@ -283,8 +283,12 @@ complete Evidence inline even above the budget, subject to the transport limit.
 Inspection adds producer-owned typed `interface` facts while keeping exact WAT
 import/export forms. Function/tag signatures resolve type indices; table/memory
 limits, memory page size and global value type/mutability remain explicit.
-Unadmitted types (including GC reference signatures) retain null signatures and
-issues. Exact decoded names retain escapes, empty names, BOM and punctuation.
+Modules that use garbage collection are read like any other: every member of a
+`rec` group takes its own type index, and references to abstract types (`anyref`,
+`(ref extern)`, ...) are recorded in the text format's short spelling. A
+reference to a type the module defines, such as `(ref 5)`, keeps a null
+signature and an issue, because its index means nothing in another module.
+Other unadmitted types do the same. Exact decoded names retain escapes, empty names, BOM and punctuation.
 Internal WAT labels are display identifiers: a repeated label in a type or
 function/table/memory/global/tag index space is ambiguous. Named references to
 it retain null signatures or indices and an explicit issue; numeric references
@@ -326,7 +330,8 @@ inventories never establish absence. Imports group by module/name, exports by
 name, so a change of kind is visible. Output ordering is deterministic.
 
 Static type equality does not establish runtime compatibility, ABI compatibility
-or linking success. Comparison covers core modules; WebAssembly components and
+or linking success. A signature lists parameter and result types, not a function
+type's recursion group or supertypes. Comparison covers core modules; WebAssembly components and
 canonical ABI relationships belong to their separate inspection workflow.
 
 After building, run `node scripts/verify-wasm-interface-comparison.mjs` for

@@ -7,14 +7,40 @@ import {
 } from "../parameterBudget.js";
 
 const kind = z.enum(["func", "table", "memory", "global", "tag", "unknown"]);
+export const WASM_ABSTRACT_REFERENCE_TYPES = [
+  "funcref",
+  "externref",
+  "anyref",
+  "eqref",
+  "i31ref",
+  "structref",
+  "arrayref",
+  "exnref",
+  "nullref",
+  "nullfuncref",
+  "nullexternref",
+  "nullexnref",
+  "(ref func)",
+  "(ref extern)",
+  "(ref any)",
+  "(ref eq)",
+  "(ref i31)",
+  "(ref struct)",
+  "(ref array)",
+  "(ref exn)",
+  "(ref none)",
+  "(ref nofunc)",
+  "(ref noextern)",
+  "(ref noexn)",
+] as const;
+const referenceType = z.enum(WASM_ABSTRACT_REFERENCE_TYPES);
 const valueType = z.enum([
   "i32",
   "i64",
   "f32",
   "f64",
   "v128",
-  "funcref",
-  "externref",
+  ...WASM_ABSTRACT_REFERENCE_TYPES,
 ]);
 const limit = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
 const signature = z.discriminatedUnion("kind", [
@@ -30,7 +56,7 @@ const signature = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("table"),
-    element: z.enum(["funcref", "externref"]),
+    element: referenceType,
     address_type: z.enum(["i32", "i64"]),
     minimum: limit,
     maximum: limit.nullable(),
@@ -90,6 +116,7 @@ export type WasmInterfaceSignature = NonNullable<
 >;
 
 export type WasmInterfaceValueType = z.infer<typeof valueType>;
+export type WasmInterfaceReferenceType = z.infer<typeof referenceType>;
 
 export const DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES = 32 * 1024 * 1024;
 export const MAX_WASM_INTERFACE_REPRESENTATION_BYTES =
@@ -127,7 +154,8 @@ export const wasmInterfaceEntryRepresentationBytes = (
     );
   const signature = entry.signature;
   if (signature?.kind === "func" || signature?.kind === "tag")
-    bytes += (signature.params.length + signature.results.length) * 16;
+    for (const value of [...signature.params, ...signature.results])
+      bytes += Math.max(16, value.length + 3);
   else if (signature !== null)
     for (const value of Object.values(signature))
       if (typeof value === "string") bytes += value.length * 6;

@@ -4,6 +4,8 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES,
   MAX_WASM_INTERFACE_REPRESENTATION_BYTES,
+  WASM_ABSTRACT_REFERENCE_TYPES,
+  wasmInterfaceEntryRepresentationBytes,
 } from "../domain/wasm/wasmInterface.js";
 import { WasmInterfaceBudget } from "../domain/wasm/wasmInterfaceBudget.js";
 
@@ -99,6 +101,25 @@ it("does not suggest an impossible increase at the runtime representation maximu
     expect(projected.details?.limit).not.toHaveProperty("required_value");
     expect(projected.remediation.action).not.toContain(
       "Raise max_interface_bytes",
+    );
+  }
+});
+
+it("charges at least the serialized length of every reference type in a signature", () => {
+  for (const type of WASM_ABSTRACT_REFERENCE_TYPES) {
+    const params = Array.from({ length: 1000 }, () => type);
+    const entry = {
+      direction: "export" as const,
+      module: null,
+      name: "f",
+      kind: "func" as const,
+      index: 0,
+      signature: { kind: "func" as const, params, results: [] },
+      wat_form: "",
+      issue: null,
+    };
+    expect(wasmInterfaceEntryRepresentationBytes(entry)).toBeGreaterThanOrEqual(
+      JSON.stringify(entry).length,
     );
   }
 });

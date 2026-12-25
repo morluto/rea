@@ -65,13 +65,125 @@ it("retains exact memory/table/global/tag declarations and keeps unsupported ref
   expect(report.entries[4]?.issue).toBeTruthy();
 });
 
-it("does not bind recursive-type index spaces by guessing their cardinality", () => {
-  const report = parseWatModule(
-    `(module (rec (type (struct)) (type (func))) (func (type 1)) (export "f" (func 0)))`,
-  ).interface;
-  expect(report.entries).toMatchObject([
-    { name: "f", signature: null, issue: expect.any(String) },
+it("gives every recursion group member its own type index and label", () => {
+  const report = parseWatModule(`(module
+    (type (func (param i32)))
+    (rec
+      (type $node (sub (struct (field (ref null $leaf)))))
+      (type $leaf (sub final $node (struct (field (ref null $leaf)) (field i8))))
+      (type $visit (func (param f32) (result i64))))
+    (rec)
+    (type $open (sub (func (param f64))))
+    (type $closed (sub final $open (func (param f64))))
+    (type (func (result v128)))
+    (func (type 0)) (func (type $visit)) (func (type 3)) (func (type $open))
+    (func (type 5)) (func (type 6)) (func (type $leaf)) (func (type 7))
+    ${Array.from({ length: 8 }, (_, i) => `(export "f${String(i)}" (func ${String(i)}))`).join(" ")})`);
+  const signature = (params: string[], results: string[] = []) => ({
+    kind: "func",
+    params,
+    results,
+  });
+  expect(report.interface.entries.map((entry) => entry.signature)).toEqual([
+    signature(["i32"]),
+    signature(["f32"], ["i64"]),
+    signature(["f32"], ["i64"]),
+    signature(["f64"]),
+    signature(["f64"]),
+    signature([], ["v128"]),
+    null,
+    null,
   ]);
+});
+
+it.each([
+  "(rec (type (struct)) (unexpected) (type (func)))",
+  "(rec (type (struct)) unexpected (type (func)))",
+])(
+  "leaves type uses unknown when a recursion group has another member: %s",
+  (group) => {
+    const report = parseWatModule(
+      `(module ${group} (type (func)) (func (type 1)) (export "f" (func 0)))`,
+    ).interface;
+    expect(report.entries).toMatchObject([
+      { name: "f", signature: null, issue: expect.any(String) },
+    ]);
+  },
+);
+
+it("skips the name annotations print adds to definitions with empty or repeated names", () => {
+  const report = parseWatModule(String.raw`(module
+    (type $"#type0 " (@name "") (;0;) (func (param i32)))
+    (rec (type $"#type1 " (@name ")") (;1;) (func (result i64))))
+    (import "e" "global" (global $"#global0 " (@name "") (;0;) (mut anyref)))
+    (import "e" "memory" (memory $"#memory0 " (@name "") (;0;) 1))
+    (func $"#func0 " (@name "") (;0;) (type $"#type0 ") (param i32))
+    (func (@name "") (;1;) (type $"#type1 ") (result i64) unreachable)
+    (export "f" (func $"#func0 ")) (export "g" (func 1)))`);
+  expect(report.interface.entries.map((entry) => entry.signature)).toEqual([
+    { kind: "global", value_type: "anyref", mutable: true },
+    {
+      kind: "memory",
+      page_size: "65536",
+      address_type: "i32",
+      minimum: "1",
+      maximum: null,
+      shared: false,
+    },
+    { kind: "func", params: ["i32"], results: [] },
+    { kind: "func", params: [], results: ["i64"] },
+  ]);
+});
+
+it("records abstract references in one spelling and leaves a module's own types unknown", () => {
+  const imported = (type: string) =>
+    parseWatModule(`(module
+      (type $own (struct))
+      (import "e" "func" (func (param ${type}) (result ${type})))
+      (import "e" "global" (global (mut ${type})))
+      (import "e" "constant" (global ${type}))
+      (import "e" "table" (table 1 3 ${type})))`).interface.entries;
+  for (const [type, expected] of [
+    ["(ref null any)", "anyref"],
+    ["(ref null (; note ;) extern)", "externref"],
+    ["(ref  extern)", "(ref extern)"],
+    ["i31ref", "i31ref"],
+    ["(ref null noexn)", "nullexnref"],
+    ["(ref struct)", "(ref struct)"],
+  ] as const) {
+    const entries = imported(type);
+    expect(entries.map((entry) => entry.issue)).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(entries.map((entry) => entry.signature)).toEqual([
+      { kind: "func", params: [expected], results: [expected] },
+      { kind: "global", value_type: expected, mutable: true },
+      { kind: "global", value_type: expected, mutable: false },
+      {
+        kind: "table",
+        element: expected,
+        address_type: "i32",
+        minimum: "1",
+        maximum: "3",
+        shared: false,
+      },
+    ]);
+  }
+  for (const type of [
+    "(ref 0)",
+    "(ref null 0)",
+    "(ref null $own)",
+    "(ref (exact 0))",
+    "(ref unexpected)",
+  ])
+    for (const entry of imported(type))
+      expect(entry).toMatchObject({
+        signature: null,
+        issue: expect.any(String),
+      });
 });
 
 it.each(["\t", "\n", " (; outer (; nested ;) ;) "])(
@@ -275,18 +387,18 @@ it("resolves repeated typed signatures across many functions while stopping at b
   });
 });
 
-it("marks type index space unknown for commented rec forms and enforces tight interface budgets", () => {
+it("reads commented rec forms and enforces tight interface budgets", () => {
   const commentedRec = parseWatInterface([
     "( (; block comment before head ;) rec (type $a (func)))",
     "(type (func (param i32)))",
-    "(func $f (type 0))",
+    "(func $f (type 1))",
     '(export "f" (func $f))',
   ]);
   expect(commentedRec.state).toBe("complete");
   expect(commentedRec.entries[0]).toMatchObject({
     name: "f",
-    signature: null,
-    issue: expect.any(String),
+    signature: { kind: "func", params: ["i32"], results: [] },
+    issue: null,
   });
 
   const manyFunctions = Array.from(
