@@ -539,7 +539,10 @@ session offers retained views, follow `details.reported_limits.continuation`.
 The first page shows matches and counts for matches, references and unknowns.
 If the first match would exceed the page allowance, the continuation requests
 a summary with those counts. If the query itself is too large for the summary,
-the continuation pages the exact Evidence JSON instead. Use the same source with
+the continuation pages the exact Evidence JSON instead. If a match page or
+summary cannot be saved because investigation storage is full, follow
+`details.reported_limits.fallback_continuation` to page the exact JSON without
+storing another record. Use the same source with
 `kind: "native-feature-trace"` and `collection: "matches"`, `"references"`
 or `"unknowns"` for individual rows. Each collection has its own offsets.
 Use `kind: "evidence-json"` to read the exact record in parts, including a

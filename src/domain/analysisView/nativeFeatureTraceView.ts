@@ -12,9 +12,12 @@ import {
   selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
-import { isRecord } from "../../kernel/isRecord.js";
-import { createRowByteBudget } from "./analysisViewPageBudget.js";
-import { createReportProjector } from "./analysisViewParent.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import {
+  createReportProjector,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   indexedValueRowSchema,
   type SummaryAnalysisView,
@@ -60,33 +63,6 @@ export const nativeFeatureTraceViewRequestSchema = z.discriminatedUnion(
     nativeFeatureTraceRequests.unknowns,
   ],
 );
-
-export const firstNativeFeatureTraceView = (
-  trace: JsonValue,
-  parameters: JsonValue,
-):
-  | Pick<
-      z.input<typeof nativeFeatureTraceRequests.matches>,
-      "kind" | "collection"
-    >
-  | SummaryAnalysisView
-  | undefined => {
-  if (
-    !isRecord(trace) ||
-    typeof trace.query !== "string" ||
-    !Array.isArray(trace.matches)
-  )
-    return undefined;
-  const page = createRowByteBudget(
-    { source_parameters: parameters, summary: { query: trace.query } },
-    "reject",
-  );
-  if (!page.envelopeFits) return undefined;
-  const [match] = trace.matches;
-  if (match !== undefined && !page.admit({ source_index: 0, value: match }))
-    return { kind: "summary" };
-  return { kind: "native-feature-trace", collection: "matches" };
-};
 
 export const nativeFeatureTraceViewItems = {
   matches: z.strictObject({
@@ -208,3 +184,25 @@ export const projectNativeFeatureTraceView = createReportProjector(
     }
   },
 );
+
+export const firstNativeFeatureTraceView = (parent: AnalysisViewParent) => {
+  const matches = {
+    kind: "native-feature-trace",
+    collection: "matches",
+  } as const;
+  const summary: SummaryAnalysisView = { kind: "summary" };
+  for (const view of [matches, summary]) {
+    const admitted =
+      view.kind === "summary"
+        ? view
+        : nativeFeatureTraceRequests.matches.parse(view);
+    const page = projectNativeFeatureTraceView(parent, admitted);
+    if (
+      page.ok &&
+      viewPageBytesWithDigest(page.value as unknown as JsonValue) <=
+        ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return view;
+  }
+  return undefined;
+};
