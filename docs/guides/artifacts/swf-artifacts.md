@@ -251,7 +251,8 @@ This shows the assignment. It does not establish that the handler ran.
 Function, method and constructor calls retain their arguments in call order.
 For example, a discarded method result may appear as
 `(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
-before looking up the callee. The reader accepts literal arguments and stops
+before looking up the callee. The reader accepts literal arguments and
+`this`, so a startup call can appear as `(Board)["main"](this);`. It stops
 when printing a call could reorder reads or side effects.
 
 With `ActionNewMethod`, an empty name or the value `undefined` selects
@@ -303,8 +304,15 @@ A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
 
-The reader declines untracked reads, writes to preloaded values, global
-registers and name collisions. It also stops when name-based access to a
+SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
+a value after an unconditional store in the same action list. A startup
+script can save a value in `register0` without sharing that binding with a
+nested function or another script. A generated name can also be a property
+on the timeline. REA skips the listing if a member access would collide
+with the name or if a computed timeline key could refer to it.
+
+The reader declines untracked reads, writes to preloaded values and name
+collisions. It also stops when name-based access to a
 register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
@@ -424,6 +432,10 @@ preserve AVM2 signed integer arithmetic. When the same register already
 supplied the receiver or index of an assignment, a temporary can keep
 that earlier operand across the update.
 
+An initializer can look up a class before preparing a field's value inside
+an `if`. A temporary saves that receiver while the code updates a local.
+The final `initproperty` must use the same register at the end of the guard.
+
 When a call immediately follows a copied update, the listing saves its
 callee, receiver and earlier arguments before changing the register.
 In `fn(value, value--)`, both arguments use the old value. The function
@@ -488,7 +500,10 @@ to `f` happens before the conversion of `a`.
 
 For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
 `AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
-The listing keeps this operation in a branch condition or a direct return.
+The listing shows this operation in a branch condition, a return or a
+local assignment. A Boolean conversion stays visible. For example,
+`var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
+before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
 reads its value.
 
@@ -817,13 +832,14 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A `lookupswitch` can produce a `switch` when each arm returns, throws
-or jumps to the same instruction after the last arm. A jump appears as
+A `lookupswitch` can produce a `switch` when an arm returns, throws,
+falls through or jumps to a shared exit after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
 continues at that instruction once, so a fallback return or a shared
 call stays outside the switch. The last arm can end there after a
-statement without a jump if its operand stack is empty. Earlier arms
-cannot fall through to another label. An arm can contain
+statement without a jump if its operand stack is empty. Earlier arms can
+fall through to the next label after a statement when the stack is empty
+and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
@@ -833,8 +849,10 @@ In nested switches, a skipped jump can also land on the enclosing arm's
 own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
-through the inner table returns or throws. Labels must stay inside the
-enclosing arm. More than 32 nested switches returns `limited`.
+through the inner table returns or throws. An inner `break` resumes the
+enclosing arm at a shared continuation. Inner labels and that continuation
+must stay strictly inside the enclosing arm. More than 32 nested switches
+returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
@@ -854,14 +872,25 @@ A `DefineSound` tag (14) has one occurrence named by its character ID.
 Use its `occurrence_id` with the extraction command above. For example,
 `audio/42.mp3` contains the stored MP3 frames. The two-byte signed
 `seek_samples` count belongs to the SWF header for that sound and appears
-in `format_metadata`. Other formats keep their sound data in `audio/42.bin`.
+in `format_metadata`.
+
+For 8-bit PCM or little-endian 16-bit PCM, `audio/42.wav` wraps the
+original samples in a WAV header. `wave_rate_hz` gives the rate in that
+header. The normalized payload offset still points to the samples in the
+movie. The generated file has no physical `source_location`.
+
+Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
+their original sound data in `audio/42.bin`. The same fallback applies
+when generating a WAV would exceed the movie's shared media allowance.
+That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
+remaining after decompressing the movie.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
 Artifact comparison checks these fields and `seek_samples` at matching
-logical paths. A codec may ignore some of these fields. REA does not validate individual MP3
-frames or apply playback effects. Only an uncompressed FWS movie gives
-these bytes a physical `source_location`.
+logical paths. A codec may ignore some of these fields. REA does not
+validate individual MP3 frames or apply playback effects. Only stored
+media in an uncompressed FWS movie gets a physical `source_location`.
 
 ### Extract binary data
 
@@ -886,6 +915,13 @@ dense and associative arrays, sealed and dynamic objects, dates, XML,
 and string, trait and object references. A `byte-array` value is hexadecimal.
 An externalizable class needs an application-specific decoder. The reader
 omits the preview when it encounters one.
+
+[AMF3 vectors and dictionaries](https://rtmp.veriskope.com/pdf/amf3-file-format-spec.pdf#page=12)
+store their element or pair count in `value`. A vector keeps its `fixed`
+flag. An object vector also keeps the declared `type_name`. A dictionary
+keeps its `weak_keys` flag. To read dictionary pair zero, select its direct
+children with `key` 0 and 1. Each subsequent pair uses the next two
+positions. Keys can themselves be objects or references.
 
 REA only reads packet data. It never visits a target URI or interprets XML.
 A packet can contain up to 4,096 values with up to 32 levels below the

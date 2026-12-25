@@ -202,17 +202,6 @@ function* retainedEvidenceLinkSteps(
   };
 }
 
-export const retainedEvidenceLink = (
-  evidence: Evidence,
-  completeBytes: number,
-  budgetBytes: number,
-): ResourceLink | undefined => {
-  const link = retainedEvidenceLinkSteps(evidence, completeBytes, budgetBytes);
-  let step = link.next();
-  while (!step.done) step = link.next();
-  return step.value;
-};
-
 export const retainedEvidenceLinkCooperatively = (
   evidence: Evidence,
   completeBytes: number,

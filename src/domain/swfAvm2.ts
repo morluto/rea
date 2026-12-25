@@ -13,7 +13,7 @@ import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
 import { conversions, stackUpdates } from "./swfAvm2Conversions.js";
-import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
+import { Avm2Locals, storesLocal, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
@@ -324,14 +324,19 @@ export const inferAvm2 = (
         return fail("unsupported");
     };
     const writeProperty = (op: number) => {
-      const statement = access(op === 0x68 ? "initproperty" : "setproperty");
+      const id = input.uint();
+      locals.finishInitializer(op, input.offset, branches.singleGuardEnd);
+      const statement = access(
+        op === 0x68 ? "initproperty" : "setproperty",
+        id,
+      );
       locals.emitPropertyWrite(statement + ";", input, readSavedUse);
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
       branches.beforeInstruction();
-      locals.beginInstruction();
       const op = input.byte();
+      locals.beginInstruction(op);
       if (conditional?.consume(op, branches, locals)) continue;
       if (
         declaration &&
@@ -418,8 +423,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x2a:
-            if (source.stack.length >= limits.maxStack)
-              return fail("malformed");
+            if (locals.stackDepth >= limits.maxStack) return fail("malformed");
             if (body[input.offset] === 0x66) {
               locals.duplicateReceiver();
               break;
@@ -430,12 +434,19 @@ export const inferAvm2 = (
             const object = input.uint();
             const index = input.uint();
             const next = body[input.offset];
+            const consumer =
+              next !== undefined && conversions.get(next) === "Boolean"
+                ? body[input.offset + 1]
+                : next;
             if (
               !object ||
               !index ||
               object === index ||
               source.stack.length ||
-              (next !== 0x11 && next !== 0x12 && next !== 0x48)
+              (consumer !== 0x11 &&
+                consumer !== 0x12 &&
+                consumer !== 0x48 &&
+                !storesLocal(consumer))
             )
               return fail("unsupported");
             locals.checkCatchWrite(object);
@@ -654,6 +665,7 @@ export const inferAvm2 = (
             locals.assign(
               op === 0x63 ? input.uint() : op - 0xd4,
               branches.active,
+              branches.singleGuardEnd,
             );
             break;
           case 0x92:
@@ -678,7 +690,7 @@ export const inferAvm2 = (
           default:
             return fail("unsupported");
         }
-      if (source.stack.length > limits.maxStack) return fail("malformed");
+      if (locals.stackDepth > limits.maxStack) return fail("malformed");
     }
     if (limits.onFallthrough) {
       source.offset = input.offset;

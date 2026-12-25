@@ -368,9 +368,21 @@ cliTest(
       "00030000000100000000ffffffff1104ffffffff",
       "hex",
     );
+    const collection = Buffer.from(
+      "00030000000100000000ffffffff11110300010e0301ffffffff",
+      "hex",
+    );
     await writeFile(
       path,
-      movie([binary(4, valid), binary(5, packet), binary(6, newer)], "CWS"),
+      movie(
+        [
+          binary(4, valid),
+          binary(5, packet),
+          binary(6, newer),
+          binary(7, collection),
+        ],
+        "CWS",
+      ),
     );
     const response = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
@@ -401,6 +413,21 @@ cliTest(
         messages: [{ values: [{ encoding: 3, kind: "integer", value: -1 }] }],
       },
     });
+    expect(inventory.occurrences[4]?.format_metadata).toMatchObject({
+      amf: {
+        version: 3,
+        messages: [
+          {
+            values: [
+              { encoding: 3, kind: "dictionary", value: 1, weak_keys: false },
+              { parent: 0, key: 0, kind: "null" },
+              { parent: 0, key: 1, kind: "vector-uint", fixed: true, value: 1 },
+              { parent: 2, key: 0, kind: "integer", value: 4294967295 },
+            ],
+          },
+        ],
+      },
+    });
   },
 );
 
@@ -418,6 +445,7 @@ cliTest(
         ]),
       ),
       tag(12, Buffer.of(7, 0)),
+      tag(14, Buffer.of(43, 0, 0x38, 3, 0, 0, 0, 0, 128, 255)),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -449,7 +477,14 @@ cliTest(
       expect(inventory.occurrences.map((row) => row.logical_path)).toContain(
         "scripts/1.avm1",
       );
-      if (!entry) throw new Error("Missing sound");
+      const wave = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/43.wav",
+      );
+      expect(wave).toMatchObject({
+        source_location: null,
+        format_metadata: { wave_rate_hz: 22050 },
+      });
+      if (!entry || !wave) throw new Error("Missing sound");
       const opened = await call("open_binary", { path });
       expect(opened.isError).not.toBe(true);
       const inspected = await call("inspect_artifact", {});
@@ -457,9 +492,12 @@ cliTest(
       const output = join(root, signature);
       const extracted = await call("extract_artifact", {
         output_root: output,
-        occurrence_ids: [entry.occurrence_id],
+        occurrence_ids: [entry.occurrence_id, wave.occurrence_id],
       });
       expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+      const wavBytes = await readFile(join(output, wave.logical_path));
+      expect(wavBytes.toString("ascii", 0, 4)).toBe("RIFF");
+      expect([...wavBytes.subarray(44)]).toEqual([0, 128, 255, 0]);
       expect(
         (await readFile(join(output, entry.logical_path))).equals(frames),
       ).toBe(true);

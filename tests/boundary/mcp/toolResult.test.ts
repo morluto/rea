@@ -264,8 +264,8 @@ describe("incomplete partial process observations MCP projection", () => {
 });
 
 describe("tool result projection", () => {
-  it("projects private-display diagnostic fields and stderr byte count", () => {
-    const result = delivery.toCallToolResult(
+  it("projects private-display diagnostic fields and stderr byte count", async () => {
+    const result = await delivery.toCallToolResult(
       err(
         new HopperProcessError(80, {
           diagnostic: {
@@ -308,7 +308,7 @@ describe("tool result projection", () => {
 
   it.each<JsonValue>([null, false, 0, "", [], { nested: [false, null, 7] }])(
     "preserves a complete reusable Evidence record for JSON result %j",
-    (value) => {
+    async (value) => {
       const evidence = createEvidence(
         unknownTarget("not-observed"),
         { id: "fixture", name: "Fixture", version: "1" },
@@ -318,7 +318,7 @@ describe("tool result projection", () => {
         ...contract,
         outputSchema: evidenceResultOf(z.json()),
       };
-      const result = delivery.toEvidenceToolResult(
+      const result = await delivery.toEvidenceToolResult(
         evidence,
         evidenceContract,
         undefined,
@@ -342,33 +342,43 @@ describe("tool result projection", () => {
 describe("untrusted provenance on failed tool results", () => {
   const failure = () => new HopperProcessError(76);
 
-  it("marks an error from a target-content tool", () => {
+  it("marks an error from a target-content tool", async () => {
     const targetContract = toolContract("procedure_pseudo_code");
     expect(targetContract.returnsTargetContent).toBe(true);
-    const result = delivery.toCallToolResult(err(failure()), targetContract);
+    const result = await delivery.toCallToolResult(
+      err(failure()),
+      targetContract,
+    );
     expect(result.isError).toBe(true);
     expect(result._meta).toEqual(UNTRUSTED_TARGET_CONTENT);
   });
 
-  it("leaves an error from a content-free tool unmarked", () => {
+  it("leaves an error from a content-free tool unmarked", async () => {
     const recordContract = toolContract("record_unknown");
     expect(recordContract.returnsTargetContent).toBe(false);
-    const result = delivery.toCallToolResult(err(failure()), recordContract);
+    const result = await delivery.toCallToolResult(
+      err(failure()),
+      recordContract,
+    );
     expect(result.isError).toBe(true);
     expect(result._meta).toBeUndefined();
   });
 
-  it("marks a recorded partial-observation error and its retention fallback", () => {
+  it("marks a recorded partial-observation error and its retention fallback", async () => {
     const evidence = createEvidence(
       unknownTarget("not-observed"),
       { id: "fixture", name: "Partial observation fixture", version: "1" },
       { operation: "fixture", parameters: {}, result: { observed: true } },
     );
     const original = failure().retainPartialObservation(evidence);
-    const recorded = delivery.toPartialErrorToolResult(original, true, () => ({
-      ok: true,
-      value: "added",
-    }));
+    const recorded = await delivery.toPartialErrorToolResult(
+      original,
+      true,
+      () => ({
+        ok: true,
+        value: "added",
+      }),
+    );
     expect(recorded.structuredContent).toMatchObject({
       error: {
         details: {
@@ -380,8 +390,10 @@ describe("untrusted provenance on failed tool results", () => {
       },
     });
     expect(recorded._meta).toEqual(UNTRUSTED_TARGET_CONTENT);
-    const unrecorded = delivery.toPartialErrorToolResult(original, true, () =>
-      err(new EvidenceIntegrityError("fixture rejects partial")),
+    const unrecorded = await delivery.toPartialErrorToolResult(
+      original,
+      true,
+      () => err(new EvidenceIntegrityError("fixture rejects partial")),
     );
     expect(unrecorded.structuredContent).toMatchObject({
       error: {
@@ -398,7 +410,7 @@ describe("untrusted provenance on failed tool results", () => {
     expect(original.partialObservation).toBe(evidence);
   });
 
-  it("preserves cleanup details when an unretained partial exceeds the response budget", () => {
+  it("preserves cleanup details when an unretained partial exceeds the response budget", async () => {
     const evidence = createEvidence(
       unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
@@ -412,10 +424,10 @@ describe("untrusted provenance on failed tool results", () => {
       cleanup: { reason: "close failed", resources: ["session:fixture"] },
       partialObservation: evidence,
     });
-    const result = createToolResultDelivery(4096).toPartialErrorToolResult(
-      error,
-      true,
-      () => err(new EvidenceIntegrityError("fixture rejects partial")),
+    const result = await createToolResultDelivery(
+      4096,
+    ).toPartialErrorToolResult(error, true, () =>
+      err(new EvidenceIntegrityError("fixture rejects partial")),
     );
     expect(result.structuredContent).toMatchObject({
       error: {
@@ -436,11 +448,11 @@ describe("untrusted provenance on failed tool results", () => {
 });
 
 describe("response-budget recovery routes", () => {
-  const overflowed = (
+  const overflowed = async (
     tool: Parameters<typeof toolContract>[0],
     overflow?: OverflowRecovery,
   ) => {
-    const result = createToolResultDelivery(4096).toCallToolResult(
+    const result = await createToolResultDelivery(4096).toCallToolResult(
       { ok: true, value: { text: "x".repeat(8192) } },
       toolContract(tool),
       overflow === undefined ? {} : { overflow },
@@ -458,8 +470,8 @@ describe("response-budget recovery routes", () => {
     return { limits: details.reported_limits, action: remediation.action };
   };
 
-  it("names the producer's declared next operation and its identities", () => {
-    const { limits, action } = overflowed("get_evidence_bundle", {
+  it("names the producer's declared next operation and its identities", async () => {
+    const { limits, action } = await overflowed("get_evidence_bundle", {
       kind: "retained",
       next: { operation: "get_evidence_bundle", guidance: "Page it." },
       facts: {
@@ -473,16 +485,16 @@ describe("response-budget recovery routes", () => {
     expect(action).toContain("Page it.");
   });
 
-  it("names the CLI command only for a one-shot contract that reads no session", () => {
-    const stateless = overflowed("inspect_byte_entropy");
+  it("names the CLI command only for a one-shot contract that reads no session", async () => {
+    const stateless = await overflowed("inspect_byte_entropy");
     expect(stateless.limits).not.toHaveProperty("next_operation");
     expect(stateless.action).toContain("`rea inspect-byte-entropy`");
-    expect(overflowed("list_unknowns").action).not.toContain("CLI");
-    const committed = overflowed("record_unknown");
+    expect((await overflowed("list_unknowns")).action).not.toContain("CLI");
+    const committed = await overflowed("record_unknown");
     expect(committed.action).not.toContain("CLI");
     expect(committed.action).toContain("Do not repeat the completed call");
-    expect(overflowed("inspect_native_instruction").action).not.toContain(
-      "CLI",
-    );
+    expect(
+      (await overflowed("inspect_native_instruction")).action,
+    ).not.toContain("CLI");
   });
 });

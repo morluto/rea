@@ -69,3 +69,34 @@ it("preserves Istanbul's fallback for non-numeric scalar counts on either side",
   const fn = { s: { 0: 4 }, f: { 0: null }, b: { 0: [2, 0] } };
   expect(results).toEqual([statement, statement, fn, fn]);
 });
+
+it("reuses line hits only while read-only merge reporters run", async () => {
+  const { provider, valid } = await packedCoverage();
+  const reporters = [["text"]];
+  Object.assign(provider, { resolveOptions: () => ({ reporter: reporters }) });
+  const failure = new Error("report failed");
+  const retained: Array<() => number | undefined> = [];
+  provider.generateReports = async (map) => {
+    const file = map.fileCoverageFor("branch.ts");
+    const lines = file.getLineCoverage();
+    expect(lines[1]).toBe(4);
+    expect(file.getLineCoverage()).toBe(lines);
+    retained.push(() => {
+      file.resetHits();
+      return file.getLineCoverage()[1];
+    });
+    if (retained.length === 2) throw failure;
+  };
+  await provider.mergeReports([valid, valid]);
+  await expect(provider.mergeReports([valid, valid])).rejects.toBe(failure);
+  expect(retained.map((read) => read())).toEqual([0, 0]);
+
+  reporters.push(["custom"]);
+  provider.generateReports = async (map) => {
+    const file = map.fileCoverageFor("branch.ts");
+    expect(file.getLineCoverage()[1]).toBe(2);
+    file.resetHits();
+    expect(file.getLineCoverage()[1]).toBe(0);
+  };
+  await provider.mergeReports([valid]);
+});

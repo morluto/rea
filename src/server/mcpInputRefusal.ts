@@ -26,7 +26,7 @@ const projectFields = (
     validation.issues,
     validation.input,
     budget,
-    tool,
+    { operation: tool, schema: validation.schema },
   );
   if (groups === undefined) return undefined;
   const mapped: AnalysisInputIssue[] = [];
