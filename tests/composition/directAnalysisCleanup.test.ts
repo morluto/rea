@@ -459,21 +459,26 @@ it("keeps the provider cleanup pending after the artifact session closes", async
   }
 });
 
-it.each(["returns a failure", "rejects"] as const)(
+it.each([
+  "returns a failure",
+  "rejects with a typed failure",
+  "rejects unexpectedly",
+] as const)(
   "retains artifact session cleanup when execution rejects and close %s",
   async (outcome) => {
     const [path] = await createBinarySessionTargets();
     const { session } = factories();
     const primary = new Error("unexpected artifact execution rejection");
     const cleanup =
-      outcome === "rejects"
+      outcome === "rejects unexpectedly"
         ? new Error("unexpected artifact close rejection")
         : createCleanupError();
     const execute = vi.spyOn(session, "execute").mockRejectedValueOnce(primary);
     const close = vi
       .spyOn(session, "close")
       .mockImplementationOnce(async () => {
-        if (cleanup instanceof AnalysisError) return err(cleanup);
+        if (outcome === "returns a failure" && cleanup instanceof AnalysisError)
+          return err(cleanup);
         throw cleanup;
       });
     const scope = new ArtifactResourceScope();
@@ -491,9 +496,30 @@ it.each(["returns a failure", "rejects"] as const)(
             : expect.objectContaining({ cause: cleanup }),
         ],
       });
+      const typed = cleanup instanceof AnalysisError;
+      const resources = [typed ? "fixture-provider-process" : "binary-session"];
+      expect(scope.cleanupResources).toEqual(resources);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "cleanup_incomplete",
+        ...(typed
+          ? {
+              remediation: {
+                action: "Close the retained fixture process before retrying.",
+              },
+            }
+          : {}),
+        details: { resources },
+      });
       await scope.retryCleanup();
       expect(close).toHaveBeenCalledTimes(2);
       expect(scope.hasPending).toBe(false);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "artifact_operation_failed",
+      });
+      expect(projectAnalysisError(result.error).details).not.toHaveProperty(
+        "resources",
+      );
     } finally {
       execute.mockRestore();
       close.mockRestore();

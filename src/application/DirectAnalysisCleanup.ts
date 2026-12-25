@@ -60,6 +60,7 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   retained?: {
     readonly scope: RetainedResourceScope;
     readonly resource: string;
+    readonly translateFailure: (cause: unknown) => AnalysisError;
   },
 ): Promise<Value | CleanupFailure> => {
   const release =
@@ -111,13 +112,19 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
     );
   }
   if (!outcome.ok) {
-    if (!closed.ok)
-      throw new AggregateError(
-        [outcome.error, closed.error],
-        "Analysis and provider cleanup both failed",
-        { cause: outcome.error },
-      );
-    throw outcome.error;
+    if (closed.ok) throw outcome.error;
+    const cause = new AggregateError(
+      [outcome.error, closed.error],
+      "Analysis and provider cleanup both failed",
+      { cause: outcome.error },
+    );
+    if (retained === undefined) throw cause;
+    throw failedOperation(
+      retained.translateFailure(outcome.error),
+      closed.error,
+      release,
+      cause,
+    );
   }
   return closed.ok
     ? outcome.value
@@ -150,17 +157,35 @@ const failedFinalization = (
   return withInheritedCleanupOwnership(failure, error);
 };
 
+const failedOperation = (
+  primary: AnalysisError,
+  error: AnalysisError,
+  release: AnalysisCleanupRelease | undefined,
+  cause?: AggregateError,
+): AnalysisError => {
+  const failure = analysisErrorWithCloseRejection(
+    primary,
+    error,
+    "close_binary",
+    cause,
+  );
+  if (release !== undefined && !error.cleanupIncomplete) {
+    release.bind(failure);
+    withInheritedCleanupOwnership(failure, primary);
+  }
+  return failure;
+};
+
 export const managedAnalysisCleanupFailure = (
   result: Result<AnalysisExecution, AnalysisError>,
   error: AnalysisError,
   release?: AnalysisCleanupRelease,
 ): Result<AnalysisExecution, AnalysisError> => {
-  const failure = result.ok
-    ? failedFinalization(error, jsonValueSchema.parse(result.value))
-    : analysisErrorWithCloseRejection(result.error, error);
-  if (release !== undefined && !error.cleanupIncomplete) {
-    release.bind(failure);
-    if (!result.ok) withInheritedCleanupOwnership(failure, result.error);
-  }
+  if (!result.ok) return err(failedOperation(result.error, error, release));
+  const failure = failedFinalization(
+    error,
+    jsonValueSchema.parse(result.value),
+  );
+  if (!error.cleanupIncomplete) release?.bind(failure);
   return err(failure);
 };

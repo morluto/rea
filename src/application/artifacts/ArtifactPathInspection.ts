@@ -85,6 +85,8 @@ export const executeArtifactPathInspection = async (
         : {
             scope: retained,
             resource: `artifact inspection session for ${path}`,
+            translateFailure: (cause) =>
+              translateArtifactFailure("inspect_artifact", path, cause),
           },
     );
   });
