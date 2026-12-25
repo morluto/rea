@@ -186,3 +186,39 @@ it.each([
     expect(binary(op, introduced)).toMatchObject({ status: "inferred" });
   },
 );
+
+it.each([
+  ["null", [2]],
+  ["undefined", [3]],
+  ["Boolean", [5, 1]],
+  ["double", [6, 0, 0, 0, 0, 0, 0, 0, 0]],
+  ["integer", [7, 1, 0, 0, 0]],
+])("requires SWF 5 for the %s ActionPush type", (_name, value) => {
+  const bytes = Buffer.from([...push(...value), 0x26, 0]);
+  expect(inferAvm1(bytes, 4, new Budget(1024))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(inferAvm1(bytes, 5, new Budget(1024))).toMatchObject({
+    status: "inferred",
+  });
+});
+
+it("requires SWF 5 for ActionConstantPool", () => {
+  const bytes = Buffer.from([0x88, 4, 0, 1, 0, 10, 0, 0]);
+  expect(inferAvm1(bytes, 4, new Budget(1024))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(inferAvm1(bytes, 5, new Budget(1024))).toMatchObject({
+    status: "inferred",
+  });
+});
+
+it("requires SWF 4 for ActionPush", () => {
+  const bytes = Buffer.from([...push(0, 120, 0), 0x26, 0]);
+  expect(inferAvm1(bytes, 3, new Budget(1024))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(inferAvm1(bytes, 4, new Budget(1024))).toMatchObject({
+    status: "inferred",
+  });
+});

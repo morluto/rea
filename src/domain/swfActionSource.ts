@@ -193,6 +193,8 @@ const readOperands = (
 ): ActionPool => {
   const size = body.length;
   const offset = source.offset;
+  if ((code === 0x96 && version < 4) || (code === 0x88 && version < 5))
+    throw new ScriptStop("unsupported", offset);
   const data = new BinaryReader(body, true, "swf");
   let at = 0;
   const invalid = (): never => {
@@ -212,6 +214,7 @@ const readOperands = (
 
   const readValue = () => {
     const kind = data.u8(at++);
+    if (version < 5 && kind >= 2) throw new ScriptStop("unsupported", offset);
     if (kind === 0) {
       source.stack.push(string());
     } else if (kind === 2 || kind === 3) {
