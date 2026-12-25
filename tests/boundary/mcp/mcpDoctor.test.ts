@@ -1,3 +1,4 @@
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import {
@@ -185,6 +186,15 @@ const assertStatusCatalogIdentity = async (
 };
 
 const catalogProfiles = [
+  {
+    name: "all families explicitly selected",
+    cliParity: true,
+    environment: {
+      REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
+    },
+    identity: DEFAULT_CATALOG_IDENTITY,
+  },
   {
     name: "default",
     cliParity: true,

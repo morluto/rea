@@ -1,6 +1,10 @@
+import pino from "pino";
+import { registerProcessCommands } from "../../src/cli/processCommands.js";
+import { createCommandCli } from "../support/cli/commandCli.js";
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { fileSubjectTarget } from "../fixtures/evidenceSubject.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
-import { stat, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
@@ -15,9 +19,6 @@ import {
   createEvidence,
   evidenceSubjectInput,
 } from "../../src/domain/evidence.js";
-import { RetainedRegularFileCleanupFailure } from "../../src/process/RegularFileRead.js";
-import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
-import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { functionComparisonResultSchema } from "../../src/domain/functionComparisonSchemas.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
@@ -748,9 +749,19 @@ describe("process capture CLI cleanup failure projection", () => {
       error: failure,
     });
 
-    const projected = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected a capture failure");
+    expect(result.error).toBe(failure);
 
-    expect(projected).toMatchObject({
+    const cli = createCommandCli();
+    registerProcessCommands(cli, pino({ level: "silent" }), {});
+    const { stdout, exitCode } = await serveInProcessCli(cli, [
+      "capture-process",
+      scenario,
+      "--json",
+    ]);
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(stdout)).toMatchObject({
       error: "Process command failed",
       code: "cleanup_incomplete",
       details: {

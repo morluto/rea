@@ -255,7 +255,7 @@ function mergeFile(
   target,
   map,
   counts,
-  { compact, pairs, firstPair, counterIds, branchPairs },
+  { compact, pairs, firstPair, counterIds, branchPairs, expandCounts },
 ) {
   const packed = compact && Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
@@ -277,7 +277,13 @@ function mergeFile(
   const { meta, ...locations } = map;
   const { s, f, b } = hits;
   return packed
-    ? { ...locations, s: expand(s), f: expand(f), b: expand(b), meta }
+    ? {
+        ...locations,
+        s: expandCounts(s, map.statementMap),
+        f: expandCounts(f, map.fnMap),
+        b: expandCounts(b, map.branchMap),
+        meta,
+      }
     : { ...locations, s, f, b, meta };
 }
 
@@ -363,8 +369,14 @@ function counterRows(files, previous, indexed) {
   return { names, rows: names.map((name) => files[name]) };
 }
 
-function createCoverageMerger(coverage) {
+function createCoverageMerger(coverage, reportCount) {
   const alignmentByTable = new WeakMap();
+  const expandCounts = (values, locations) => {
+    const counts = expand(values);
+    if (locations && values.every((_, i) => locations[i]))
+      alignmentByTable.set(counts, { locations, size: values.length });
+    return counts;
+  };
   const counterIds = (table, current, next, size) => {
     const cached = alignmentByTable.get(table);
     if (cached && current === next && cached.locations === current)
@@ -422,6 +434,7 @@ function createCoverageMerger(coverage) {
     const options = {
       compact,
       branchPairs: [],
+      expandCounts: reportCount > 1 ? expandCounts : expand,
       pairs: ["v16:", "v17:", "v18:", "v19:", "v20:"].includes(prefix),
       firstPair: previous.merged === 1,
       counterIds,
@@ -444,7 +457,7 @@ export default {
       throw new Error("Vitest V8 coverage merging is unavailable");
     provider.mergeReports = async (reports) => {
       const coverage = provider.createCoverageMap();
-      const mergeReport = createCoverageMerger(coverage);
+      const mergeReport = createCoverageMerger(coverage, reports.length);
       for (const report of reports) mergeReport(report);
       await provider.generateReports(coverage, true);
     };

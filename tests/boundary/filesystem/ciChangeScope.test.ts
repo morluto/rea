@@ -2044,6 +2044,17 @@ it.each([
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
   ],
+  [
+    ".github/actions/prepare-provider-verification/action.yml",
+    {
+      agentenv: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      binary_layout: true,
+      apk_signature: true,
+    },
+  ],
   ...scopeCases(
     {
       code: true,
