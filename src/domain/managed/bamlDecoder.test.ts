@@ -352,6 +352,128 @@ it("does not report an element inside a key's property as a positional argument"
   expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
 });
 
+const inConstructor = (...records: Buffer[]) => [
+  baml.constructorParametersStart(),
+  ...records,
+  baml.constructorParametersEnd(),
+];
+const COMPONENT_KEY = [
+  baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+  ...inConstructor(baml.text("local:Theme"), baml.text("Accent")),
+  baml.elementEnd(),
+];
+const RESOURCE_KEY = 7;
+const RESOURCE_KEY_FORMS = [
+  {
+    form: "a nested key",
+    records: inConstructor(...COMPONENT_KEY),
+    key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+  {
+    form: "a ResourceKey property",
+    records: [baml.property(RESOURCE_KEY, "Accent")],
+    key: "Accent",
+  },
+  {
+    form: "a ResourceKey property element",
+    records: [
+      baml.complexStart(RESOURCE_KEY),
+      ...COMPONENT_KEY,
+      baml.complexEnd(),
+    ],
+    key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+];
+const RESOURCE_KINDS = ["StaticResource", "DynamicResource"] as const;
+
+it.each(
+  RESOURCE_KINDS.flatMap((kind) =>
+    RESOURCE_KEY_FORMS.map((form) => ({ kind, ...form })),
+  ),
+)("lists a $kind that has $form", ({ kind, records, key }) => {
+  const extension = knownType(`System.Windows.${kind}Extension`);
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      baml.elementStart(extension),
+      ...records,
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references).toEqual([
+    { element: 0, property: "Control.Background", kind, key },
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it.each(RESOURCE_KEY_FORMS)(
+  "resolves a static resource index to $form",
+  ({ records, key }) => {
+    const extension = knownType("System.Windows.StaticResourceExtension");
+    const property = "Control.Background";
+    const document = decode(
+      bamlDocument(
+        baml.stringInfo(0, "First"),
+        baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+        baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+        baml.deferable(
+          baml.keyString(0, 0),
+          baml.staticResourceStart(extension),
+          ...records,
+          baml.staticResourceEnd(),
+          baml.elementStart(knownType("System.Windows.Controls.Button")),
+          baml.complexStart(knownProperty(property)),
+          baml.staticResourceId(0),
+          baml.complexEnd(),
+          baml.propertyWithStaticResourceId(knownProperty(property), 0),
+          baml.staticResourceId(0),
+          baml.elementEnd(),
+        ),
+        baml.elementEnd(),
+      ),
+    );
+    const button = document.elements.at(-1)!;
+    const value = `{StaticResource ${key}}`;
+    const reported = {
+      property,
+      value_kind: "static-resource",
+      value,
+      converter: null,
+    };
+    expect(button.properties).toEqual([reported, reported]);
+    expect(button.content).toEqual([value]);
+    const reference = {
+      element: button.index,
+      property,
+      kind: "StaticResource",
+      key,
+    };
+    expect(document.resource_references).toEqual([reference, reference]);
+    expect(document.coverage.status).toBe("complete");
+  },
+);
+
+it("reports a static resource index that no key declares", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      baml.staticResourceId(3),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references).toMatchObject([
+    { property: "Control.Background", key: "#staticResource3" },
+  ]);
+  expect(document.coverage.status).toBe("partial");
+  expect(document.limitations.join(" ")).toContain("static resource 3");
+});
+
 it("counts nested key arguments against max_text_bytes", () => {
   const extension = knownType("System.Windows.Markup.StaticExtension");
   const depth = 200;

@@ -124,6 +124,11 @@ const BINDING_CONTAINERS: ReadonlySet<string> = new Set(
   ].filter((name) => knownTypeId(name) > 0),
 );
 
+const RESOURCE_KEY_PROPERTIES: ReadonlySet<string> = new Set([
+  "StaticResourceExtension.ResourceKey",
+  "DynamicResourceExtension.ResourceKey",
+]);
+
 const shortName = (fullName: string): string =>
   fullName.slice(fullName.lastIndexOf(".") + 1);
 
@@ -393,6 +398,15 @@ export const decodeBaml = (
     charge(property, key);
     references.push({ element: element.index, property, kind, key });
   };
+  const staticResource = (index: number): string => {
+    const key = currentElement()?.statics?.[index];
+    if (key === undefined) unresolved.add(`static resource ${String(index)}`);
+    return key ?? `#staticResource${String(index)}`;
+  };
+  const addStaticResource = (property: string, key: string): void => {
+    addProperty(property, "static-resource", `{StaticResource ${key}}`);
+    reference(property, "StaticResource", key);
+  };
   const keySection = (): DeferredSection | undefined => {
     const section = deferred.at(-1);
     return section !== undefined && section.values === null
@@ -456,6 +470,12 @@ export const decodeBaml = (
     const type = shortName(element.type).replace(/Extension$/u, "");
     return `{${type === "Type" ? "x:Type" : type === "Static" ? "x:Static" : type}${args.length > 0 ? ` ${args.join(", ")}` : ""}}`;
   };
+  const resourceKey = ({ element, arguments: args }: ElementFrame) =>
+    args[0] ??
+    element.properties.find(({ property }) =>
+      RESOURCE_KEY_PROPERTIES.has(property),
+    )?.value ??
+    null;
   const setInlineKey = (element: BamlElement | undefined, key: string) => {
     if (element === undefined) unbalanced += 1;
     else {
@@ -474,7 +494,10 @@ export const decodeBaml = (
     const frame = frames.pop() as ElementFrame;
     elementFrames.pop();
     const { element } = frame;
-    if (frames.at(-1)?.kind === "constructor") {
+    if (
+      frames.at(-1)?.kind === "constructor" ||
+      RESOURCE_KEY_PROPERTIES.has(currentProperty() ?? "")
+    ) {
       const argument = extensionText(frame);
       charge(argument);
       currentElement()?.arguments.push(argument);
@@ -493,7 +516,7 @@ export const decodeBaml = (
       }
     } else if (element.role === "static-resource") {
       const entry = keySection()?.keys.at(-1);
-      entry?.statics.push(element.content[0] ?? extensionText(frame));
+      entry?.statics.push(resourceKey(frame) ?? extensionText(frame));
     } else if (element.type === typeName(-KNOWN.binding)) {
       const path =
         element.properties.find(({ property }) => property === "Binding.Path")
@@ -512,9 +535,9 @@ export const decodeBaml = (
       element.type === typeName(-KNOWN.staticResource) ||
       element.type === typeName(-KNOWN.dynamicResource)
     ) {
-      const key = element.content[0];
+      const key = resourceKey(frame);
       if (
-        key !== undefined &&
+        key !== null &&
         element.property !== null &&
         element.parent !== null
       ) {
@@ -678,7 +701,6 @@ export const decodeBaml = (
       case RECORD.ProcessingInstruction:
       case RECORD.Comment:
       case RECORD.DefTag:
-      case RECORD.StaticResourceId:
         break;
       case RECORD.DocumentEnd:
         ended = true;
@@ -942,13 +964,14 @@ export const decodeBaml = (
       }
       case RECORD.PropertyWithStaticResourceId: {
         const property = propertyName(cursor.i16());
-        const index = cursor.i16();
-        const key = currentElement()?.statics?.[index];
-        if (key === undefined)
-          unresolved.add(`static resource ${String(index)}`);
-        const text = key ?? `#staticResource${String(index)}`;
-        addProperty(property, "static-resource", `{StaticResource ${text}}`);
-        reference(property, "StaticResource", text);
+        addStaticResource(property, staticResource(cursor.i16()));
+        break;
+      }
+      case RECORD.StaticResourceId: {
+        const key = staticResource(cursor.i16());
+        const property = currentProperty();
+        if (property === null) addContent(`{StaticResource ${key}}`);
+        else addStaticResource(property, key);
         break;
       }
       case RECORD.PropertyStringReference: {
