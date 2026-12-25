@@ -131,9 +131,18 @@ export const hasAnvilRegionHeader = (
   return contained ? chunkFirst || timestamped : chunkFirst && timestamped;
 };
 
+export type AnvilPaddingState = "zero" | "nonzero" | "unchecked";
+
+export interface AnvilPaddingRange {
+  readonly offset: number;
+  readonly length: number;
+}
+
 export interface AnvilRegionSource {
   readonly read: (offset: number, length: number) => Promise<Buffer>;
-  readonly hasNonzeroByte: (offset: number, length: number) => Promise<boolean>;
+  readonly scanPadding: (
+    ranges: readonly AnvilPaddingRange[],
+  ) => Promise<readonly AnvilPaddingState[]>;
 }
 
 export interface AnvilChunkRegion {
@@ -157,7 +166,8 @@ type ChunkIssue =
   | "external"
   | "external-payload"
   | "unknown-compression"
-  | "slack";
+  | "slack"
+  | "unchecked-slack";
 
 const ISSUE_TEXT: Readonly<Record<ChunkIssue, string>> = {
   "past-end": "extend past the end of the file and are not listed",
@@ -172,6 +182,8 @@ const ISSUE_TEXT: Readonly<Record<ChunkIssue, string>> = {
     "use an unrecognized compression type; bytes stored in this file are listed as is",
   slack:
     "have nonzero bytes after their payload inside their own sectors, which no member covers",
+  "unchecked-slack":
+    "have bytes after their payload that were not checked, because the artifact_limits.expanded_bytes allowance ran out",
 };
 
 type ChunkReport = (issue: ChunkIssue, location: AnvilLocation) => void;
@@ -185,6 +197,7 @@ const readChunk = async (
 ): Promise<{
   readonly region?: AnvilChunkRegion;
   readonly external?: ExternalChunk;
+  readonly padding?: AnvilPaddingRange;
 }> => {
   const { x, z } = location;
   const start = location.sectorOffset * ANVIL_SECTOR_BYTES;
@@ -210,13 +223,13 @@ const readChunk = async (
   const compression = { compression_type: compressionType, compression: name };
   if (name === "unknown") report("unknown-compression", location);
   const slack = Math.min(start + allocated, fileSize) - end;
-  if (slack > 0 && (await source.hasNonzeroByte(end, slack)))
-    report("slack", location);
+  const padding = slack > 0 ? { padding: { offset: end, length: slack } } : {};
   if ((type & EXTERNAL_FLAG) !== 0) {
     report(length === 1 ? "external" : "external-payload", location);
-    return { external: { x, z, ...compression } };
+    return { ...padding, external: { x, z, ...compression } };
   }
   return {
+    ...padding,
     region: {
       path: `chunks/${String(x)}.${String(z)}.${suffix}`,
       offset: start + ANVIL_CHUNK_HEADER_BYTES,
@@ -264,10 +277,18 @@ export const parseAnvilRegion = async (
   };
   const regions: AnvilChunkRegion[] = [];
   const externalChunks: ExternalChunk[] = [];
+  const padded: { location: AnvilLocation; range: AnvilPaddingRange }[] = [];
   for (const location of table.locations) {
     const chunk = await readChunk(location, fileSize, source, report);
     if (chunk.region !== undefined) regions.push(chunk.region);
     if (chunk.external !== undefined) externalChunks.push(chunk.external);
+    if (chunk.padding !== undefined)
+      padded.push({ location, range: chunk.padding });
+  }
+  const states = await source.scanPadding(padded.map(({ range }) => range));
+  for (const [index, { location }] of padded.entries()) {
+    if (states[index] === "nonzero") report("slack", location);
+    else if (states[index] !== "zero") report("unchecked-slack", location);
   }
 
   const limitations = [...issues].map(

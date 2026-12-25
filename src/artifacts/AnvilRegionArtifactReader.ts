@@ -3,18 +3,21 @@ import {
   parseAnvilRegion,
   type AnvilRegionLayout,
 } from "../domain/anvilRegion.js";
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { AnvilRegionMetadata } from "../domain/formatMetadata/anvilRegionMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { artifactParseFailure } from "../resources/index.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
+import {
   PositionalArtifactReader,
   budgetedPositionalEntries,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
-
-const SCAN_BYTES = 64 * 1024;
 
 export class AnvilRegionArtifactReader extends PositionalArtifactReader<AnvilRegionMetadata> {
   override readonly format = ANVIL_REGION_FORMAT;
@@ -41,15 +44,21 @@ export class AnvilRegionArtifactReader extends PositionalArtifactReader<AnvilReg
     try {
       layout = await parseAnvilRegion(initial.size, {
         read,
-        hasNonzeroByte: async (offset, length) => {
-          for (let done = 0; done < length; done += SCAN_BYTES) {
-            const bytes = await read(
-              offset + done,
-              Math.min(SCAN_BYTES, length - done),
-            );
-            if (bytes.some((byte) => byte !== 0)) return true;
-          }
-          return false;
+        scanPadding: async (ranges) => {
+          const scanned = ranges.map((range) => ({
+            ...range,
+            counts: new PaddingByteCounts(),
+          }));
+          await scanArtifactPadding({
+            ranges: scanned,
+            budget:
+              this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
+            read,
+          });
+          return scanned.map(({ counts }) => {
+            if (counts.firstNonzero !== undefined) return "nonzero";
+            return counts.firstUnchecked === undefined ? "zero" : "unchecked";
+          });
         },
       });
       this.assertOpen(signal);

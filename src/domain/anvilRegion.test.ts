@@ -112,9 +112,13 @@ const limitationsOf = async (bytes: Buffer) => {
   const result = await parseAnvilRegion(bytes.length, {
     read: (offset, length) =>
       Promise.resolve(bytes.subarray(offset, offset + length)),
-    hasNonzeroByte: (offset, length) =>
+    scanPadding: (ranges) =>
       Promise.resolve(
-        bytes.subarray(offset, offset + length).some((byte) => byte !== 0),
+        ranges.map(({ offset, length }) =>
+          bytes.subarray(offset, offset + length).some((byte) => byte !== 0)
+            ? "nonzero"
+            : "zero",
+        ),
       ),
   });
   return { result, text: result.limitations.join(" ") };

@@ -62,6 +62,8 @@ with a limitation, in these cases:
   played worlds often have some.
 - Nonzero bytes follow a payload inside the chunk's own sectors. Zero padding
   there is normal and is not reported.
+- Bytes after a payload were not checked, because the
+  `artifact_limits.expanded_bytes` allowance ran out. All chunks share it.
 - A chunk is stored in a separate `.mcc` file because it is too large for the
   region. That file is not opened.
 - A chunk has a zero length, declares more bytes than its sectors hold, or runs

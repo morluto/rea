@@ -1,7 +1,10 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
@@ -10,7 +13,9 @@ import {
   ANVIL_ZLIB,
   anvilRegionFixture,
 } from "../domain/anvilRegion.fixture.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
+import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 
 const write = (bytes: Buffer, name = "r.0.0.mca"): Promise<string> =>
   createTestTempFile("rea-anvil-", name, bytes);
@@ -82,6 +87,34 @@ describe("Anvil region file boundaries", () => {
     expect(result.coverage[0]?.limitations[0]).toContain("nonzero bytes after");
   });
 
+  it("shares one allowance across the padding of all chunks", async () => {
+    const chunks = [2, 22, 42].map((sector, x) => ({
+      x,
+      z: 0,
+      sector,
+      sectors: 20,
+    }));
+    const path = await write(anvilRegionFixture(chunks));
+    const padding = 20 * 4096 - 5 - ANVIL_ZLIB.length;
+    const coverageWith = async (allowance: number) =>
+      (
+        await readArtifactEntries(
+          new AnvilRegionArtifactReader(path, undefined, allowance),
+        )
+      ).coverage[0];
+    const partial = await coverageWith(padding);
+    expect(partial?.status).toBe("unknown");
+    expect(partial?.limitations).toEqual([
+      expect.stringMatching(
+        /^2 Anvil chunk\(s\) have bytes after their payload that were not checked.*first is chunk \(1, 0\)/u,
+      ),
+    ]);
+    expect(await coverageWith(3 * padding)).toEqual({
+      status: "complete",
+      limitations: [],
+    });
+  });
+
   it("lists a payload up to the last allocated byte", async () => {
     const payload = Buffer.alloc(4096 - 5, 7);
     const result = await read(
@@ -119,4 +152,48 @@ describe("Anvil region file boundaries", () => {
         parseBinaryTarget(await write(bytes, name)),
       ).resolves.toMatchObject({ value: { format: "anvil-region" } });
   });
+});
+
+it("inventories and extracts chunks through the registered workflows", async () => {
+  const path = await write(
+    anvilRegionFixture([
+      { x: 0, z: 0, sector: 2 },
+      { x: 4, z: 1, sector: 3, type: 3, payload: ANVIL_NBT },
+    ]),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(
+    snapshot.occurrences.map((row) => [
+      row.logical_path,
+      row.format_metadata?.kind,
+    ]),
+  ).toEqual(
+    expect.arrayContaining([
+      [".", "anvil-region"],
+      ["chunks/0.0.zlib", "anvil-chunk"],
+      ["chunks/4.1.nbt", "anvil-chunk"],
+    ]),
+  );
+
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const { output_root: root } = await extractArtifact({
+      inputPath: path,
+      inputFormat: "anvil-region",
+      outputRoot: join(dirname(path), "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    for (const [name, expected] of [
+      ["0.0.zlib", ANVIL_ZLIB],
+      ["4.1.nbt", ANVIL_NBT],
+    ] as const)
+      expect(
+        (await readFile(join(root, "chunks", name))).equals(expected),
+      ).toBe(true);
+  } finally {
+    await resourceScope.close();
+  }
 });
