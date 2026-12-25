@@ -362,9 +362,17 @@ export class ToolResultDelivery {
     result: Result<JsonValue, AnalysisError>,
     contract: ToolContract,
     forwarded: readonly Readonly<Record<string, JsonValue>>[],
+    next?: OverflowNextCall,
   ): Promise<CallToolResult> {
-    const delivered = await this.toCallToolResult(result, contract);
-    if (delivered.isError === true || forwarded.length === 0) return delivered;
+    const overflow = {
+      ...contractOverflow(contract),
+      ...(next === undefined ? {} : { next }),
+    };
+    const delivered = await this.toCallToolResult(result, contract, {
+      overflow,
+    });
+    if (!result.ok || delivered.isError === true || forwarded.length === 0)
+      return delivered;
     const content = [
       ...delivered.content,
       ...(forwarded as CallToolResult["content"]),
@@ -379,8 +387,7 @@ export class ToolResultDelivery {
       completed: true,
       constraint: "receive-buffer",
       effectiveResponseBytes: this.maximumResponseBytes,
-      nextStep:
-        "The tool's own result, without the forwarded content, is details.result; use its ids, and ask for a smaller image: a screenshot region, or format jpeg with a lower quality.",
+      nextStep: `Use details.result for the tool's completed result. ${overflowNextStep(overflow, contract)}`,
     });
     return this.toErrorToolResult(
       responseRefusal(
@@ -391,6 +398,9 @@ export class ToolResultDelivery {
           result_budget_bytes: this.resultBudgetBytes,
           response_bytes_at_least: measured.bytesAtLeast,
           constraint: measured.constraint,
+          ...(next?.operation === undefined
+            ? {}
+            : { next_operation: next.operation }),
         },
         {
           remediationAction: projected.remediationAction,
@@ -398,7 +408,7 @@ export class ToolResultDelivery {
         },
       ),
       contract.returnsTargetContent,
-      { result: result.ok ? result.value : null },
+      { result: result.value },
     );
   }
 

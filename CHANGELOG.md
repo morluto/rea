@@ -267,6 +267,8 @@
 
 - Stop counting bytes once an MCP tool list or forwarded reply exceeds its delivery budget.
 
+- Keep the active build computer ID and show how to request a smaller screenshot when the original image exceeds the MCP response budget. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Choose a smaller MCP tool set for Android, web and Electron, .NET or firmware during setup. Calls outside the selection now name the missing family and explain how to switch.
 
 - Name the missing tool families when a caller requests excluded tools through `discover_tools` and explain how to include them. A rejected request leaves the loaded tools unchanged.
