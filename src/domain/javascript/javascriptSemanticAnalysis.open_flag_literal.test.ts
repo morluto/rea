@@ -47,7 +47,48 @@ it.each([
   ["an object flag", `openSync(p, {})`],
   ["an array flag", `openSync(p, [])`],
   ["a logical-not flag", `openSync(p, !0)`],
-] as const)("emits no acquisition for %s", (_name, call) => {
+  ["a negative mode", `openSync("x", "r", -1)`],
+  ["a fractional mode", `openSync("x", "r", 1.5)`],
+  ["a NaN mode", `openSync("x", "r", NaN)`],
+  ["an Infinity mode", `openSync("x", "r", Infinity)`],
+  ["an overflowing mode", `openSync("x", "r", 1e21)`],
+  ["a boolean mode", `openSync("x", "r", true)`],
+  ["a BigInt mode", `openSync("x", "r", 0n)`],
+  ["an object mode", `openSync("x", "r", {})`],
+  ["an array mode", `openSync("x", "r", [])`],
+  ["a non-octal mode string", `openSync("x", "r", "8")`],
+  ["an empty mode string", `openSync("x", "r", "")`],
+  ["a prefixed mode string", `openSync("x", "r", "0o644")`],
+  ["a padded mode string", `openSync("x", "r", " 644 ")`],
+  ["a rejected fs/promises mode", `openPromise("x", "r", -1)`],
+  ["a rejected template flag", `openSync("x", ` + "`bad`" + `)`],
+  ["a rejected template mode", `openSync("x", "r", ` + "`8`" + `)`],
+  ["an octal mode above uint32", `openSync("x", "r", "40000000000")`],
+  ["an octal mode far above uint32", `openSync("x", "r", "777777777777")`],
+  ["a mode above uint32", `openSync("x", "r", 4294967296)`],
+  [
+    "a zero-padded octal mode above uint32",
+    `openSync("x", "r", "0000040000000000")`,
+  ],
+  ["a negated BigInt flag", `openSync("x", -1n)`],
+  ["a unary-plus BigInt flag", `openSync("x", +1n)`],
+  ["a negated BigInt mode", `openSync("x", "r", -1n)`],
+  ["a unary-plus BigInt mode", `openSync("x", "r", +1n)`],
+  ["a regex flag", `openSync("x", /r/)`],
+  ["a regex mode", `openSync("x", "r", /644/)`],
+  ["a negated NaN flag", `openSync("x", -NaN)`],
+  ["a unary-plus Infinity flag", `openSync("x", +Infinity)`],
+  ["a negated Infinity mode", `openSync("x", "r", -Infinity)`],
+  ["a negated boolean mode", `openSync("x", "r", -true)`],
+  ["a unary-plus bad string mode", `openSync("x", "r", +"bad")`],
+  ["a bitwise-not null mode", `openSync("x", "r", ~null)`],
+  ["a negated octal-looking string mode", `openSync("x", "r", -"644")`],
+  ["a unary-plus bad string flag", `openSync("x", +"bad")`],
+  ["a negated fractional mode", `openSync("x", "r", -(-1.5))`],
+  ["a double-negated fractional flag", `openSync("x", -(-1.5))`],
+  ["a double-negated NaN mode", `openSync("x", "r", -(-NaN))`],
+  ["a unary-plus bitwise-not NaN mode", `openSync("x", "r", +(~NaN))`],
+] as const)("emits no fs acquisition for %s", (_name, call) => {
   expect(acquisitionsFor(call)).toEqual([]);
 });
 
@@ -87,7 +128,35 @@ it.each([
     `openSync(...args, "r", "0600")`,
   ],
   ["a spread in the mode slot", `openSync(p, "r", ...modes)`],
-] as const)("keeps the acquisition for %s", (_name, call) => {
+  ["a zero mode", `openSync("x", "r", 0)`],
+  ["an octal numeric mode", `openSync("x", "r", 0o644)`],
+  ["the largest usable mode", `openSync("x", "r", 2147483647)`],
+  ["a negated zero mode", `openSync("x", "r", -0)`],
+  ["an octal mode string", `openSync("x", "r", "644")`],
+  ["a zero-padded mode string", `openSync("x", "r", "0644")`],
+  ["a null mode", `openSync("x", "r", null)`],
+  ["an undefined mode", `openSync("x", "r", undefined)`],
+  ["a void mode", `openSync("x", "r", void 0)`],
+  ["an omitted mode", `openSync("x", "r")`],
+  ["a computed mode", `openSync("x", "r", mode)`],
+  ["an accepted template flag", `openSync("x", ` + "`r`" + `)`],
+  ["an interpolated template flag", `openSync("x", ` + "`${flag}`" + `)`],
+  ["an accepted template mode", `openSync("x", "r", ` + "`644`" + `)`],
+  ["an interpolated template mode", `openSync("x", "r", ` + "`${mode}`" + `)`],
+  ["the process-abort mode boundary", `openSync("x", "r", 2147483648)`],
+  ["the uint32 octal boundary", `openSync("x", "r", "37777777777")`],
+  ["a zero-padded octal mode", `openSync("x", "r", "00000000000000644")`],
+  ["a shorter zero-padded octal mode", `openSync("x", "r", "00000000644")`],
+  ["a nested bitwise-not flag", `openSync("x", ~-1)`],
+  ["a doubly nested bitwise-not flag", `openSync("x", ~~NaN)`],
+  ["a coerced valid mode", `openSync("x", "r", -(~NaN))`],
+  ["a unary-plus boolean mode", `openSync("x", "r", +!0)`],
+  ["a unary-plus false mode", `openSync("x", "r", +!1)`],
+  ["a unary-plus boolean flag", `openSync("x", +!1)`],
+  ["a doubly nested bitwise-not mode", `openSync("x", "r", ~~NaN)`],
+  ["a negated boolean mode", `openSync("x", "r", -!0)`],
+  ["a bitwise-not NaN flag", `openSync("x", ~NaN)`],
+] as const)("keeps the fs acquisition for %s", (_name, call) => {
   expect(acquisitionsFor(call)).toEqual([
     { kind: "acquire", method: "openSync" },
   ]);
@@ -105,196 +174,8 @@ it("keeps a read stream whose flags option is invalid", () => {
   ]);
 });
 
-it.each([
-  ["a negative mode", `openSync("x", "r", -1)`],
-  ["a fractional mode", `openSync("x", "r", 1.5)`],
-  ["a NaN mode", `openSync("x", "r", NaN)`],
-  ["an Infinity mode", `openSync("x", "r", Infinity)`],
-  ["an overflowing mode", `openSync("x", "r", 1e21)`],
-  ["a boolean mode", `openSync("x", "r", true)`],
-  ["a BigInt mode", `openSync("x", "r", 0n)`],
-  ["an object mode", `openSync("x", "r", {})`],
-  ["an array mode", `openSync("x", "r", [])`],
-  ["a non-octal mode string", `openSync("x", "r", "8")`],
-  ["an empty mode string", `openSync("x", "r", "")`],
-  ["a prefixed mode string", `openSync("x", "r", "0o644")`],
-  ["a padded mode string", `openSync("x", "r", " 644 ")`],
-  ["a rejected fs/promises mode", `openPromise("x", "r", -1)`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a zero mode", `openSync("x", "r", 0)`, "openSync"],
-  ["an octal numeric mode", `openSync("x", "r", 0o644)`, "openSync"],
-  ["the largest usable mode", `openSync("x", "r", 2147483647)`, "openSync"],
-  ["a negated zero mode", `openSync("x", "r", -0)`, "openSync"],
-  ["an octal mode string", `openSync("x", "r", "644")`, "openSync"],
-  ["a zero-padded mode string", `openSync("x", "r", "0644")`, "openSync"],
-  ["a null mode", `openSync("x", "r", null)`, "openSync"],
-  ["an undefined mode", `openSync("x", "r", undefined)`, "openSync"],
-  ["a void mode", `openSync("x", "r", void 0)`, "openSync"],
-  ["an omitted mode", `openSync("x", "r")`, "openSync"],
-  ["a computed mode", `openSync("x", "r", mode)`, "openSync"],
-] as const)("keeps the fs acquisition for %s", (_name, call, method) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: method ?? "openSync" },
-  ]);
-});
-
-it.each([
-  ["a rejected template flag", `openSync("x", ` + "`bad`" + `)`],
-  ["a rejected template mode", `openSync("x", "r", ` + "`8`" + `)`],
-  ["an octal mode above uint32", `openSync("x", "r", "40000000000")`],
-  ["an octal mode far above uint32", `openSync("x", "r", "777777777777")`],
-  ["a mode above uint32", `openSync("x", "r", 4294967296)`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["an accepted template flag", `openSync("x", ` + "`r`" + `)`, "openSync"],
-  [
-    "an interpolated template flag",
-    `openSync("x", ` + "`${flag}`" + `)`,
-    "openSync",
-  ],
-  [
-    "an accepted template mode",
-    `openSync("x", "r", ` + "`644`" + `)`,
-    "openSync",
-  ],
-  [
-    "an interpolated template mode",
-    `openSync("x", "r", ` + "`${mode}`" + `)`,
-    "openSync",
-  ],
-  ["the uint32 mode boundary", `openSync("x", "r", 2147483647)`, "openSync"],
-  [
-    "the process-abort mode boundary",
-    `openSync("x", "r", 2147483648)`,
-    "openSync",
-  ],
-  [
-    "the uint32 octal boundary",
-    `openSync("x", "r", "37777777777")`,
-    "openSync",
-  ],
-] as const)("keeps the fs acquisition for %s", (_name, call, method) => {
-  expect(acquisitionsFor(call)).toEqual([{ kind: "acquire", method }]);
-});
-
-it.each([
-  [
-    "a zero-padded octal mode above uint32",
-    `openSync("x", "r", "0000040000000000")`,
-  ],
-  ["a negated BigInt flag", `openSync("x", -1n)`],
-  ["a unary-plus BigInt flag", `openSync("x", +1n)`],
-  ["a negated BigInt mode", `openSync("x", "r", -1n)`],
-  ["a unary-plus BigInt mode", `openSync("x", "r", +1n)`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  [
-    "a zero-padded octal mode",
-    `openSync("x", "r", "00000000000000644")`,
-    "openSync",
-  ],
-  [
-    "a shorter zero-padded octal mode",
-    `openSync("x", "r", "00000000644")`,
-    "openSync",
-  ],
-] as const)("keeps the fs acquisition for %s", (_name, call, method) => {
-  expect(acquisitionsFor(call)).toEqual([{ kind: "acquire", method }]);
-});
-
-it.each([
-  ["a regex flag", `openSync("x", /r/)`],
-  ["a regex mode", `openSync("x", "r", /644/)`],
-  ["a negated NaN flag", `openSync("x", -NaN)`],
-  ["a unary-plus Infinity flag", `openSync("x", +Infinity)`],
-  ["a negated Infinity mode", `openSync("x", "r", -Infinity)`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
 it("keeps the fs acquisition for a shadowed NaN flag", () => {
   expect(acquisitionsFor(`const NaN = 0o644; openSync("x", NaN)`)).toEqual([
-    { kind: "acquire", method: "openSync" },
-  ]);
-});
-
-it.each([
-  ["a negated boolean mode", `openSync("x", "r", -true)`],
-  ["a unary-plus bad string mode", `openSync("x", "r", +"bad")`],
-  ["a bitwise-not null mode", `openSync("x", "r", ~null)`],
-  ["a negated octal-looking string mode", `openSync("x", "r", -"644")`],
-  ["a unary-plus bad string flag", `openSync("x", +"bad")`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a negated fractional mode", `openSync("x", "r", -(-1.5))`],
-  ["a double-negated fractional flag", `openSync("x", -(-1.5))`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a nested bitwise-not flag", `openSync("x", ~-1)`],
-  ["a doubly nested bitwise-not flag", `openSync("x", ~~NaN)`],
-  ["a coerced valid mode", `openSync("x", "r", -(~NaN))`],
-] as const)("keeps the fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "openSync" },
-  ]);
-});
-
-it("leaves a bitwise-not NaN flag undecided", () => {
-  expect(acquisitionsFor(`openSync("x", ~NaN)`)).toEqual([
-    { kind: "acquire", method: "openSync" },
-  ]);
-});
-
-it.each([
-  ["a unary-plus boolean mode", `openSync("x", "r", +!0)`],
-  ["a unary-plus false mode", `openSync("x", "r", +!1)`],
-  ["a unary-plus boolean flag", `openSync("x", +!1)`],
-] as const)("keeps the fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "openSync" },
-  ]);
-});
-
-it("leaves a negated boolean mode undecided", () => {
-  // `-!0` is `-1`, which Node rejects, but the outer operator cannot be decided from
-  // a boolean marker, so the guard must not claim a throw.
-  expect(acquisitionsFor(`openSync("x", "r", -!0)`)).toEqual([
-    { kind: "acquire", method: "openSync" },
-  ]);
-});
-
-it.each([
-  ["a double-negated NaN mode", `openSync("x", "r", -(-NaN))`],
-  ["a unary-plus bitwise-not NaN mode", `openSync("x", "r", +(~NaN))`],
-  ["a negated fractional mode", `openSync("x", "r", -(-1.5))`],
-  ["a negated Infinity mode", `openSync("x", "r", -Infinity)`],
-] as const)("emits no fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a doubly nested bitwise-not mode", `openSync("x", "r", ~~NaN)`],
-  ["a unary-plus boolean mode", `openSync("x", "r", +!0)`],
-  ["a negated boolean mode", `openSync("x", "r", -!0)`],
-  ["a bitwise-not NaN flag", `openSync("x", ~NaN)`],
-] as const)("keeps the fs acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
     { kind: "acquire", method: "openSync" },
   ]);
 });
@@ -1148,6 +1029,11 @@ it.each([
   [`fs.createReadStream(p, {encoding: -Infinity})`],
   [`fs.createReadStream(p, {encoding: {}})`],
   [`fs.createReadStream(p, {encoding: []})`],
+  [`fs.createReadStream(p, {encoding: !0})`],
+  [`fs.createReadStream(p, {encoding: ~0})`],
+  [`fs.createReadStream(p, {encoding: typeof 1})`],
+  [`fs.createReadStream(p, {encoding: /x/})`],
+  [`fs.createWriteStream(p, {encoding: /x/})`],
 ] as const)(
   "emits no acquisition for a truthy non-string encoding: %s",
   (call) => {
@@ -1178,29 +1064,14 @@ it.each([
 );
 
 it.each([
-  [`fs.createReadStream(p, {encoding: !0})`],
-  [`fs.createReadStream(p, {encoding: ~0})`],
-  [`fs.createReadStream(p, {encoding: typeof 1})`],
-  [`fs.createReadStream(p, {encoding: /x/})`],
-  [`fs.createWriteStream(p, {encoding: /x/})`],
-] as const)(
-  "emits no acquisition for a truthy non-string encoding: %s",
-  (call) => {
-    expect(streamAcquisitionsFor(call)).toEqual([]);
-  },
-);
-
-it.each([
   ["an import.meta encoding", `{ encoding: import.meta }`],
   ["an import.meta start", `{ start: import.meta }`],
-] as const)("emits no stream acquisition for %s", (_name, options) => {
-  expect(streamRelationsFor(options)).not.toContain("acquires/candidate");
-});
-
-it.each([
   ["a nested unary BigInt start", `{ start: -(-1n) }`],
   ["a nested unary BigInt end", `{ end: +(+2n) }`],
   ["a BigInt encoding", `{ encoding: -1n }`],
+  ["a bitwise-not zero encoding", `{ encoding: ~0n }`],
+  ["a bitwise-not minus-one start", `{ start: ~-1n }`],
+  ["a unary-plus BigInt encoding", `{ encoding: +1n }`],
 ] as const)("emits no stream acquisition for %s", (_name, options) => {
   expect(streamRelationsFor(options)).not.toContain("acquires/candidate");
 });
@@ -1211,14 +1082,6 @@ it("keeps a zero BigInt encoding as not given", () => {
       relation.startsWith("acquires/"),
     ),
   ).toBe(true);
-});
-
-it.each([
-  ["a bitwise-not zero encoding", `{ encoding: ~0n }`],
-  ["a bitwise-not minus-one start", `{ start: ~-1n }`],
-  ["a unary-plus BigInt encoding", `{ encoding: +1n }`],
-] as const)("emits no stream acquisition for %s", (_name, options) => {
-  expect(streamRelationsFor(options)).not.toContain("acquires/candidate");
 });
 
 it("keeps a bitwise-not minus-one encoding, which evaluates to zero", () => {

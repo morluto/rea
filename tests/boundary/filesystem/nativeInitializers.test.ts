@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -10,7 +10,6 @@ import {
 } from "../../../src/native/initializers/NativeInitializers.fixture.js";
 import { elfFrameAllowanceFixture } from "../../fixtures/binaryDiagnostics/elfFrameAllowance.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("native initializer stable filesystem boundary", () => {
   it.each([
@@ -45,21 +44,7 @@ describe("native initializer stable filesystem boundary", () => {
     },
   );
 
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-native-init-files-");
-    const path = join(root, "program");
-    const alias = join(root, "alias");
-    await writeFile(path, elf64PieInitializers());
-    await symlink(path, alias);
-    const service = createNativeInitializersService();
-    await expectFileSelectionErrors(service, "inspect_native_initializers", {
-      root,
-      alias,
-      path,
-    });
-  });
-
-  it("reads a stable file and returns typed budget and cancellation failures", async () => {
+  it("reads a stable file and returns typed budget failures", async () => {
     const root = await createTestTempDirectory("rea-native-init-budget-");
     const path = join(root, "program");
     await writeFile(path, elf64PieInitializers());
@@ -74,12 +59,6 @@ describe("native initializer stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 });
 

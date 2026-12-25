@@ -1,9 +1,10 @@
-import { open, writeFile } from "node:fs/promises";
+import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createCachedPrefixReader,
+  MAX_FILE_HANDLE_READ_CHUNK_BYTES,
   readFileHandleRange,
 } from "../../../src/filesystem/readFileHandleRange.js";
 
@@ -138,4 +139,56 @@ it("validates cached windows before checking cancellation", async () => {
   await expect(read(0, 1)).rejects.toBe(cancelled);
   expect(assertActive).toHaveBeenCalledTimes(1);
   expect(spy).not.toHaveBeenCalled();
+});
+
+it("reads ranges larger than one chunk in bounded handle.read calls", async () => {
+  const total = MAX_FILE_HANDLE_READ_CHUNK_BYTES + 13;
+  const requests: {
+    offset: number;
+    length: number;
+    position: number | null;
+  }[] = [];
+  const checkpoints: number[] = [];
+  const handle = {
+    read: (async (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number | null,
+    ) => {
+      requests.push({ offset, length, position });
+      const pos = position ?? 0;
+      buffer[offset] = pos & 0xff;
+      buffer[offset + length - 1] = (pos + length - 1) & 0xff;
+      return { bytesRead: length, buffer };
+    }) as FileHandle["read"],
+  };
+  const result = await readFileHandleRange(handle, 7, total, (bytesRead) => {
+    checkpoints.push(bytesRead);
+  });
+  expect(result.length).toBe(total);
+  expect(requests).toEqual([
+    {
+      offset: 0,
+      length: MAX_FILE_HANDLE_READ_CHUNK_BYTES,
+      position: 7,
+    },
+    {
+      offset: MAX_FILE_HANDLE_READ_CHUNK_BYTES,
+      length: 13,
+      position: 7 + MAX_FILE_HANDLE_READ_CHUNK_BYTES,
+    },
+  ]);
+  expect(result[0]).toBe(7);
+  expect(result[MAX_FILE_HANDLE_READ_CHUNK_BYTES]).toBe(
+    (7 + MAX_FILE_HANDLE_READ_CHUNK_BYTES) & 0xff,
+  );
+  expect(result[total - 1]).toBe((7 + total - 1) & 0xff);
+  expect(checkpoints).toEqual([
+    0,
+    0,
+    MAX_FILE_HANDLE_READ_CHUNK_BYTES,
+    MAX_FILE_HANDLE_READ_CHUNK_BYTES,
+    total,
+  ]);
 });

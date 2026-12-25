@@ -155,7 +155,8 @@ function addHits(merged, file, ids) {
   for (let j = 0; j < ids.b.size; j++) {
     const key = counterId(ids.b, j);
     const counts = file.b[key];
-    for (let i = 0; i < counts.length; i++) merged.b[key][i] += counts[i];
+    const target = merged.b[key];
+    for (let i = 0; i < counts.length; i++) target[i] += counts[i];
   }
 }
 
@@ -224,7 +225,7 @@ function decodeLocations(raw, packed) {
   return maps;
 }
 
-function unpackBranchHits(values, branchPairs) {
+function unpackBranchHits(values, branchPairs, reuse) {
   let written = 0;
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
@@ -237,9 +238,14 @@ function unpackBranchHits(values, branchPairs) {
     const right = values[++i];
     if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right))
       throw new Error("Invalid coverage counters");
-    const pair = (branchPairs[written] ??= [0, 0]);
-    pair[0] = left;
-    pair[1] = right;
+    let pair = branchPairs[written];
+    if (pair) {
+      pair[0] = left;
+      pair[1] = right;
+    } else {
+      pair = [left, right];
+      if (reuse) branchPairs[written] = pair;
+    }
     values[written++] = pair;
   }
   values.length = written;
@@ -249,13 +255,13 @@ function mergeFile(
   target,
   map,
   counts,
-  { compact, pairs, firstPair, counterIds, branchPairs },
+  { compact, pairs, firstPair, counterIds, branchPairs, expandCounts },
 ) {
   const packed = compact && Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
-  if (packed && pairs) unpackBranchHits(hits.b, branchPairs);
+  if (packed && pairs) unpackBranchHits(hits.b, branchPairs, !!target);
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
     const ids = alignedIds(target, map, hits, {
       firstPair,
@@ -271,7 +277,13 @@ function mergeFile(
   const { meta, ...locations } = map;
   const { s, f, b } = hits;
   return packed
-    ? { ...locations, s: expand(s), f: expand(f), b: expand(b), meta }
+    ? {
+        ...locations,
+        s: expandCounts(s, map.statementMap),
+        f: expandCounts(f, map.fnMap),
+        b: expandCounts(b, map.branchMap),
+        meta,
+      }
     : { ...locations, s, f, b, meta };
 }
 
@@ -357,8 +369,14 @@ function counterRows(files, previous, indexed) {
   return { names, rows: names.map((name) => files[name]) };
 }
 
-function createCoverageMerger(coverage) {
+function createCoverageMerger(coverage, reportCount) {
   const alignmentByTable = new WeakMap();
+  const expandCounts = (values, locations) => {
+    const counts = expand(values);
+    if (locations && values.every((_, i) => locations[i]))
+      alignmentByTable.set(counts, { locations, size: values.length });
+    return counts;
+  };
   const counterIds = (table, current, next, size) => {
     const cached = alignmentByTable.get(table);
     if (cached && current === next && cached.locations === current)
@@ -416,6 +434,7 @@ function createCoverageMerger(coverage) {
     const options = {
       compact,
       branchPairs: [],
+      expandCounts: reportCount > 1 ? expandCounts : expand,
       pairs: ["v16:", "v17:", "v18:", "v19:", "v20:"].includes(prefix),
       firstPair: previous.merged === 1,
       counterIds,
@@ -438,7 +457,7 @@ export default {
       throw new Error("Vitest V8 coverage merging is unavailable");
     provider.mergeReports = async (reports) => {
       const coverage = provider.createCoverageMap();
-      const mergeReport = createCoverageMerger(coverage);
+      const mergeReport = createCoverageMerger(coverage, reports.length);
       for (const report of reports) mergeReport(report);
       await provider.generateReports(coverage, true);
     };
