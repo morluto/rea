@@ -28,6 +28,7 @@ import {
   bindingMethodMayHaveChanged,
   bindingObjectEscapedOutside,
   opaqueCodeMayChangeGlobalRead,
+  opaqueCodeMayRebindBinding,
   requiredModuleSurfaceTouched,
 } from "./javascriptSemanticEffectLog.js";
 import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
@@ -413,7 +414,12 @@ const schedulesWithNonFunctionCallback = (
       return true;
     if (!t.isIdentifier(value)) return false;
     const binding = resolveSemanticBindingState(state, value, value.name);
-    if (binding === undefined || seen.has(binding.bindingId)) return false;
+    if (
+      binding === undefined ||
+      seen.has(binding.bindingId) ||
+      opaqueCodeMayRebindBinding(binding, state, value)
+    )
+      return false;
     seen.add(binding.bindingId);
     const initializer = semanticStableInitializer(binding, state);
     if (initializer === undefined || initializer.projection.length !== 0)

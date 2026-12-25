@@ -41,6 +41,10 @@ it.each([
   ["a bound BigInt callback", `const callback = 1n; setTimeout(callback, 0)`],
   ["a bound regexp callback", `const callback = /re/; setTimeout(callback, 0)`],
   [
+    "a callback captured before direct eval changes the original",
+    `let original = "code"; const callback = original; eval("original = () => {}"); setTimeout(callback, 0)`,
+  ],
+  [
     "a callback bound to another binding",
     `const literal = "code"; const callback = literal; setTimeout(callback, 0)`,
   ],
@@ -64,6 +68,14 @@ it.each([
   [
     "a reassigned callback",
     `let callback = "code"; callback = () => {}; setTimeout(callback, 0)`,
+  ],
+  [
+    "a callback reassigned by direct eval",
+    `let callback = "code"; eval("callback = () => {}"); setTimeout(callback, 0)`,
+  ],
+  [
+    "an alias of a callback reassigned before capture by direct eval",
+    `let original = "code"; eval("original = () => {}"); const callback = original; setTimeout(callback, 0)`,
   ],
   ["a bound class", `const callback = class {}; setTimeout(callback, 0)`],
 ] as const)("keeps the node timers schedule for %s", (_name, call) => {
