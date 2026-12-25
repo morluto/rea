@@ -2545,6 +2545,7 @@
 * **ci:** shorten open-ended coverage ranges in shard reports ([#23563](https://github.com/morluto/rea/issues/23563)) ([12cbd0e](https://github.com/morluto/rea/commit/12cbd0e2b7361a39524b5a377ba9303f1a486e7d))
 * **ci:** shrink coverage shards and reuse equivalent location frames ([#23975](https://github.com/morluto/rea/issues/23975)) ([347ca0b](https://github.com/morluto/rea/commit/347ca0b88a36a06aa947b602e3d8de79a40939b4))
 * **ci:** shrink full coverage shards before upload ([#23943](https://github.com/morluto/rea/issues/23943)) ([46c2149](https://github.com/morluto/rea/commit/46c2149669d9b69acdccd53e8677e531b519f2f9))
+* **ci:** shrink indexed coverage locations in full shards ([#24191](https://github.com/morluto/rea/issues/24191)) ([9a1fa4a](https://github.com/morluto/rea/commit/9a1fa4a6fa2a33fe28696892fa72b019cb09d7a1))
 * **ci:** shrink the compression table for indexed coverage counters ([#24043](https://github.com/morluto/rea/issues/24043)) ([251cef1](https://github.com/morluto/rea/commit/251cef1a0aff2417886ace850f1564b0739f78f7))
 * **ci:** skip class parsing when a source has no extends keyword ([#22233](https://github.com/morluto/rea/issues/22233)) ([8cfed61](https://github.com/morluto/rea/commit/8cfed617f4962106d771c590cb5386784655be35))
 * **ci:** skip comment scanning when source has no comment openers ([#22104](https://github.com/morluto/rea/issues/22104)) ([2fcd42e](https://github.com/morluto/rea/commit/2fcd42eee8d824dab38afd2c0e9ac3d20b35231a))
