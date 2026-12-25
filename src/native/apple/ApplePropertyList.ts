@@ -35,9 +35,7 @@ export const projectPropertyList = (source: unknown): DecodedPropertyList => {
   };
 };
 
-export const decodeProvisioningPropertyList = (
-  bytes: Buffer,
-): DecodedPropertyList => {
+export const decodeApplePropertyList = (bytes: Buffer): DecodedPropertyList => {
   const decoded = hasBinaryPlistSignature(bytes)
     ? decodeBinaryPropertyList(
         bytes,
