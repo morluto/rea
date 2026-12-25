@@ -166,6 +166,8 @@
 
 - Identify the GraphQL document and parser step that reached a runtime limit. A stack or size error now explains how to adjust the document without pointing to an unrelated worker memory setting.
 
+- Stop OpenAPI and GraphQL decoding when a request is cancelled after the file read. Keep the verified file details available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Name the format field and its accepted alternatives when an API contract cannot be parsed as JSON. CLI failures include the flag that sets it. [#24060](https://github.com/morluto/rea/pull/24060). Thanks @arfin-parween.
 
 - Report the measured file size alongside the limit when native readers, plist, EVTX or NetTrace reject an oversized file. [#11456](https://github.com/morluto/rea/issues/11456).
