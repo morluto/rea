@@ -148,8 +148,12 @@ The private-directory check must succeed in the environment that will run REA.
   requested path, size, and digest observations are preserved separately.
 - New runtime roots and private child objects are created relative to admitted
   parent handles with `NtCreateFile`. A protected DACL and current-user owner
-  are installed at creation. Readback permits exactly the current user and SYSTEM. Child
-  files inherit this boundary; private files are also checked by handle.
+  are installed at creation. A creation that succeeds while Windows drops the
+  protection flag is repaired: the same two-trustee DACL is re-applied with
+  `PROTECTED_DACL_SECURITY_INFORMATION` and read back before the object is
+  used, and a readback that still allows inheritance is refused. Readback
+  permits exactly the current user and SYSTEM. Child files inherit this
+  boundary; private files are also checked by handle.
 - Snapshots stream through a 64 KiB buffer on a Node async worker. Cancellation
   is checked between reads, cleanup waits for settlement, and the digest
   commits to the bytes written. Descriptor and snapshot handles remain held
