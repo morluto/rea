@@ -593,6 +593,7 @@ it("charges every name of a hard link against the expansion allowance", async ()
   const refused = await inspect(bytes, undefined, 499);
   expect(refused.failure).toMatchObject({
     reason: "limit",
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: 499,
@@ -624,6 +625,7 @@ it("reports the full hard-link expansion need when the first alias is refused", 
 
   const refused = await inspect(bytes, undefined, 100);
   expect(refused.failure).toMatchObject({
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: 100,
@@ -646,6 +648,7 @@ it("stops at the expansion allowance on stored member bytes", async () => {
     6,
   );
   expect(refused.failure).toMatchObject({
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       lower_bound: 8,
@@ -669,6 +672,7 @@ it("reports a hard-link expansion total as a lower bound when another archive fo
 
   const refused = await inspect(Buffer.concat([first, second]), undefined, 100);
   expect(refused.failure).toMatchObject({
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       lower_bound: 200,
@@ -681,6 +685,7 @@ it("reports a hard-link expansion total as a lower bound when another archive fo
 
   const alone = await inspect(first, undefined, 100);
   expect(alone.failure).toMatchObject({
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       required_value: 200,

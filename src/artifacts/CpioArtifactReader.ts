@@ -207,7 +207,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         expanded.maximum,
         "bytes",
         totalKnown ? required : { lowerBound: required },
-        "memory",
+        "capacity",
       );
       limitations.push(terminalFailure.message);
     };
