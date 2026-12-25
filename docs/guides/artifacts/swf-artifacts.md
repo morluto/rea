@@ -268,12 +268,22 @@ the receiver itself as the constructor. For example, `new (view)();`
 constructs `view` directly. The string `"undefined"` names a property,
 so that call appears as `new (view)["undefined"]();`.
 
-Array and object initializers use the same argument order. For example,
+For arrays, REA prints the first value popped first. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
 `[10, 20, 30]`. Literal collections can be nested. Object keys must be
 distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
+
+MTASC pushes object properties in source order. REA keeps that order so
+recompiling the listing with MTASC preserves the order in which a
+`for…in` loop visits the keys.
+
+MTASC rejects quoted keys in an object initializer. REA prints keys
+that MTASC accepts as property names without quotes, as in
+`{ get: 1, set: 2 }`. A key with a space or a keyword such as `class`
+stays quoted. To compile that case, assign the property separately
+with brackets, as in `colors["light blue"] = 15;`.
 
 From SWF 5 onward, a local declaration can appear with or without a value.
 `ActionDefineLocal2` produces `var temp;`. A later assignment stays on its

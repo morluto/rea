@@ -12,6 +12,7 @@ import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import {
   type Avm1Operand,
   inferScript,
+  isScriptIdentifierName,
   scriptIdentifier,
   ScriptExpressions,
   ScriptStop,
@@ -286,6 +287,14 @@ const readOperands = (
   return pool;
 };
 
+const mtascPropertyKeywords =
+  /^(?:and|break|case|catch|class|continue|default|delete|do|dynamic|else|eq|extends|finally|for|function|ge|gt|if|ifFrameLoaded|implements|import|in|instanceof|interface|intrinsic|le|lt|ne|new|not|on|onClipEvent|or|private|public|return|static|switch|tellTarget|this|throw|try|typeof|var|void|while|with)$/u;
+
+const objectKey = (name: string, quoted: string) =>
+  isScriptIdentifierName(name) && !mtascPropertyKeywords.test(name)
+    ? name
+    : quoted;
+
 const literalList = (
   source: ScriptExpressions,
   objectVersion?: number,
@@ -320,9 +329,10 @@ const literalList = (
       if (name === "__proto__" || keys.has(name))
         throw new ScriptStop("unsupported", offset);
       keys.add(name);
-      args.push(key.text + ": " + arg.text);
+      args.push(objectKey(key.literal, key.text) + ": " + arg.text);
     } else args.push(arg.text);
   }
+  if (keys) args.reverse();
   return args.join(", ");
 };
 
