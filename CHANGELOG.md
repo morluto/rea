@@ -997,6 +997,8 @@
 
 - Keep npm test lifecycle hooks in the same CI lanes as their test scripts. [#21734](https://github.com/morluto/rea/pull/21734). Thanks @XiaoBinGan.
 
+- Run the Apple artifact, Go, EVM, APK signature, recorded crash, and SQLite checks when their shared offline MCP bindings change.
+
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
 - Identify stripped programs built with Zig 0.15 or later and runtime safety checks in `identify_native_toolchain`. Zig 0.15 reworded the integer cast panic text that the tool looks for, so these programs were reported as `unknown`. Thanks @mvanhorn.
