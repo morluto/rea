@@ -47,7 +47,7 @@ import { OwnedStagedOutput } from "../../src/filesystem/OwnedStagedOutput.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
 import { EvidenceFileError } from "../../src/domain/evidenceErrors.js";
 import { err, ok } from "../../src/domain/result.js";
-import { isCliOperationFailure } from "../../src/cliLogging.js";
+import { cliOperationFailurePayload } from "../../src/cliLogging.js";
 import {
   createFixtureProviderIdentity,
   observed,
@@ -681,7 +681,7 @@ describe("one-shot analysis cleanup outcomes", () => {
           },
         },
       });
-      expect(isCliOperationFailure(result)).toBe(true);
+      expect(cliOperationFailurePayload(result)).toBeDefined();
       expect(session.activeTarget()).toBeUndefined();
     },
   );
@@ -714,7 +714,7 @@ describe("one-shot analysis cleanup outcomes", () => {
     expect(
       JSON.stringify(callerError).match(/retained observation/g),
     ).toHaveLength(1);
-    expect(isCliOperationFailure(result)).toBe(true);
+    expect(cliOperationFailurePayload(result)).toBeDefined();
   });
 
   it("retains both unexpected execution failure and cleanup failure", async () => {
@@ -736,7 +736,7 @@ describe("one-shot analysis cleanup outcomes", () => {
       operation: "read_bytes",
       normalized_result: { observation: "retained result" },
     });
-    expect(isCliOperationFailure(result)).toBe(false);
+    expect(cliOperationFailurePayload(result)).toBeUndefined();
     expect(session.activeTarget()).toBeUndefined();
   });
 });
@@ -776,12 +776,14 @@ it("retains completed Evidence after managed close cancellation in inline and re
   };
   expect(projectCliAnalysisResult(analysis)).toEqual(expected);
   expect(
-    await publishCliAnalysisEvidence(analysis, {
-      operation: "inspect_managed_members",
-      signal: controller.signal,
-      detail: "summary",
-      evidenceOutput: join(dirname(path), "bundle.json"),
-    }),
+    (
+      await publishCliAnalysisEvidence(analysis, {
+        operation: "inspect_managed_members",
+        signal: controller.signal,
+        detail: "summary",
+        evidenceOutput: join(dirname(path), "bundle.json"),
+      })
+    ).value,
   ).toEqual(expected);
   expect(session.activeTarget()).toBeUndefined();
   expect((await readdir(dirname(path))).sort()).toEqual(files);
@@ -903,7 +905,7 @@ describe("managed one-shot cleanup outcomes", () => {
       "inspect_managed_artifact",
       {},
     ).then(projectCliAnalysisResult);
-    expect(isCliOperationFailure(result)).toBe(true);
+    expect(cliOperationFailurePayload(result)).toBeDefined();
     expect(result).toMatchObject({
       error: "Analysis failed",
       code: "cleanup_incomplete",

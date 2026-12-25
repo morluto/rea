@@ -233,7 +233,7 @@ it("delivers an over-budget partial observation as its summary on the CLI, with 
         detail: undefined,
         evidenceOutput,
       },
-    ) as Promise<unknown> as Promise<Failure>;
+    ).then(({ value }) => value) as Promise<unknown> as Promise<Failure>;
 
   const unretained = await withCliResultControls(async () => {
     const output = await publish(large);
@@ -304,20 +304,22 @@ it("keeps the paging call when a summarized partial's bundle commits but its cle
   syncBuiltinESMExports();
   let failure: Failure;
   try {
-    failure = (await publishCliAnalysisEvidence(
-      {
-        ok: false,
-        error: projectAnalysisError(
-          stoppedWith(large, "inspect_byte_entropy"),
-        ) as unknown as JsonValue,
-      },
-      {
-        operation: "inspect_byte_entropy",
-        signal: new AbortController().signal,
-        detail: undefined,
-        evidenceOutput: bundle,
-      },
-    )) as unknown as Failure;
+    failure = (
+      await publishCliAnalysisEvidence(
+        {
+          ok: false,
+          error: projectAnalysisError(
+            stoppedWith(large, "inspect_byte_entropy"),
+          ) as unknown as JsonValue,
+        },
+        {
+          operation: "inspect_byte_entropy",
+          signal: new AbortController().signal,
+          detail: undefined,
+          evidenceOutput: bundle,
+        },
+      )
+    ).value as unknown as Failure;
   } finally {
     fs.rmdir = rmdir;
     syncBuiltinESMExports();

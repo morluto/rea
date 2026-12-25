@@ -11,23 +11,7 @@ let
     name = "profile";
     paths = [ rea ];
   };
-  nextNode = runCommand "rea-nodejs-${nodejs.version}" { } ''
-    install -Dm755 ${nodejs}/bin/node "$out/bin/node"
-  '';
-  nextRea = runCommand "rea-agents-0.0.0-rc.1" { } ''
-    base=${rea}/lib/node_modules/rea-agents
-    root="$out/lib/node_modules/rea-agents"
-    mkdir -p "$out/bin" "$root/scripts"
-    for entry in "$base"/*; do
-      if [ "$entry" != "$base/scripts" ]; then ln -s "$entry" "$root/"; fi
-    done
-    ln -s "$base/scripts/lib" "$root/scripts/lib"
-    substitute "$base/scripts/rea.mjs" "$root/scripts/rea.mjs" \
-      --replace-fail "${nodejs}/bin" "${nextNode}/bin"
-    chmod +x "$root/scripts/rea.mjs"
-    ln -s "$root/scripts/rea.mjs" "$out/bin/rea"
-    ln -s "$root/scripts/rea.mjs" "$out/bin/rea-agents"
-  '';
+  inherit (import ./next-profile.nix { inherit runCommand rea nodejs; }) nextNode nextRea;
   homePath = buildEnv {
     name = "home-manager-path";
     paths = [ nextRea ];
@@ -46,7 +30,9 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   setup() {
     env -i HOME="$HOME" PATH=/no-ambient-tools "$cli" setup --client claude_code --json "$@"
   }
-  setup --yes > setup.json
+  mkdir -p .local/bin
+  ln -s ../../.nix-profile/bin/rea .local/bin/rea
+  cli="$HOME/.local/bin/rea" setup --yes > setup.json
   jq -e '.status == "ready"' setup.json
   jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
   cp .claude.json before.json
@@ -55,7 +41,12 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   setupEditors() {
     env -i HOME="$HOME" PATH=/no-ambient-tools "$1" setup --client codex --client cursor --skill=false --yes --json
   }
-  setupEditors "$editorCli" > editors.json
+  ln -s "$editorCli" .local/bin/rea-agents
+  ln -s rea-agents .local/bin/selected
+  setupEditors "$HOME/.local/bin/selected" > editors.json
+  unlink .local/bin/selected
+  unlink .local/bin/rea-agents
+  unlink .local/bin/rea
   jq -e '.status == "ready"' editors.json
   cp .codex/config.toml before.toml
   cp .cursor/mcp.json cursor.json

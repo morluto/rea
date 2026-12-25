@@ -287,6 +287,18 @@ system=$(nix eval --impure --raw --expr builtins.currentSystem)
 nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
 ```
 
+The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
+Linux for pull requests that change the flake, its toolchain and dependency
+pins, or the profile launcher. Each runner checks the flake and boots the
+[NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
+It also builds Home Manager activation packages with REA disabled, enabled
+and overridden. Run that check separately with `nix build --no-link -L
+--file nix/test-home-manager.nix`. The test pins Home Manager independently
+of the user-facing flake. It checks the generated profile and leaves your
+own Home Manager configuration untouched.
+
+For other changes, run the workflow manually on the branch you want to check.
+
 When updating Node.js, replace both Linux archive names and hashes in
 `nix/node-archives.json` using the
 release checksums for the version in `.nvmrc`. For each Linux arm64 and x64

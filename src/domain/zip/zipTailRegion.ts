@@ -14,8 +14,9 @@ import {
   readZipEndOfCentralDirectory,
   type ZipEndOfCentralDirectory,
 } from "../zipEndOfCentralDirectory.js";
+import type { TruncatedExtent } from "../targetFailure.js";
 
-export interface ZipTailAccount {
+interface ZipTailAccount {
   readonly unaccountedBytes: number;
   readonly unaccountedRanges: number;
   readonly firstUnaccountedOffset: number | undefined;
@@ -35,10 +36,11 @@ interface ZipTailFacts {
 type ReadRange = (offset: number, length: number) => Promise<Uint8Array>;
 type Interval = readonly [number, number];
 
-interface ZipTailBoundaries {
+export interface ZipTailBoundaries {
   readonly recordsEnd: number;
   readonly fileSize: number;
   readonly intervals: readonly Interval[];
+  readonly commentShortfall?: TruncatedExtent;
 }
 
 const DIGITAL_SIGNATURE_HEADER_BYTES = 6;
@@ -240,8 +242,13 @@ const readSelectedEnd = async (facts: ZipTailFacts, read: ReadRange) => {
   const endOffset = fileSize - appendedLength - ZIP_EOCD_BYTES - commentLength;
   const header = await readHeader(read, endOffset, ZIP_EOCD_BYTES);
   if (header === undefined) return undefined;
-  const end = readZipEndOfCentralDirectory(header, 0, commentLength);
-  if (end === undefined) return undefined;
+  const end = readZipEndOfCentralDirectory(header, 0);
+  if (
+    end === undefined ||
+    end.commentLength < commentLength ||
+    (appendedLength > 0 && end.commentLength !== commentLength)
+  )
+    return undefined;
   const countMatches = (count: number): boolean =>
     count === recordCount ||
     count === ZIP_CLASSIC_DIRECTORY_LIMITS.count ||
@@ -300,7 +307,19 @@ export const readZipTailBoundaries = async (
     intervals.push([recordsEnd, signatureEnd]);
   if (pair !== undefined) intervals.push(pair.record, pair.locator);
   intervals.push([endOffset, endOffset + ZIP_EOCD_BYTES + commentLength]);
-  return { recordsEnd, fileSize, intervals };
+  return {
+    recordsEnd,
+    fileSize,
+    intervals,
+    ...(end.commentLength > commentLength
+      ? {
+          commentShortfall: {
+            availableBytes: commentLength,
+            requiredBytes: end.commentLength,
+          },
+        }
+      : {}),
+  };
 };
 
 export const accountZipTailRegion = ({

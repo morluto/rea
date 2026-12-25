@@ -10,10 +10,10 @@ interface SwitchReaders {
   fail: (status: "malformed" | "unsupported", offset: number) => never;
 }
 
-const formatArm = (labels: string[], body: string) => {
+const formatArm = (labels: string[], body: string, fallsThrough = false) => {
   const lines = labels.map((label) => `  ${label}:`);
   if (body) lines.push("    " + body.replaceAll("\n", "\n    "));
-  lines.push("    break;");
+  if (!fallsThrough) lines.push("    break;");
   return lines.join("\n");
 };
 
@@ -62,9 +62,14 @@ export const readAvm1Switch = (
     const next: number = offsets[i + 1] ?? join;
     if (reader.u8(target) !== 0x17) return fail("unsupported", target);
     const block = branch(target + 1, next);
-    if (block.jump !== join && !(block.jump === undefined && next === join))
+    const fallsThrough = next + 1 < join && block.jump === next + 1;
+    if (
+      !fallsThrough &&
+      block.jump !== join &&
+      !(block.jump === undefined && next === join)
+    )
       return fail("unsupported", target);
-    arms.push(formatArm(targets.get(target)!, block.source));
+    arms.push(formatArm(targets.get(target)!, block.source, fallsThrough));
   }
   if (fallback.source) arms.push(formatArm(["default"], fallback.source));
   return { body: arms.join("\n"), join };

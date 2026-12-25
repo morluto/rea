@@ -6,8 +6,8 @@ import { ConfigurationError } from "../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
 import {
-  logProjected,
-  isCliOperationFailure,
+  logCliResult,
+  cliOperationFailurePayload,
   logCliCommand,
 } from "../../src/cliLogging.js";
 import { silentLogger } from "../../src/logger.js";
@@ -86,10 +86,10 @@ it("keeps independent verdicts when commands share an object", async () => {
 
 it("does not classify nested Evidence as command failure", () => {
   expect(
-    isCliOperationFailure({
+    cliOperationFailurePayload({
       result: projectAnalysisError(new ConfigurationError("source setting")),
     }),
-  ).toBe(false);
+  ).toBeUndefined();
 });
 
 describe("CLI command outcome classification", () => {
@@ -244,8 +244,11 @@ describe("CLI structured failure output", () => {
       ),
     };
 
-    const outcome = await logProjected(silentLogger, "inspect-artifact", () =>
-      Promise.resolve(output),
+    const outcome = await logCliResult(
+      silentLogger,
+      "inspect-artifact",
+      undefined,
+      async () => err(output),
     );
     expect(outcome.value).toBe(output);
     expect(process.exitCode).toBe(1);
