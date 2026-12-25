@@ -40,7 +40,7 @@ import type {
   InvestigationRecordPort,
 } from "./InvestigationRecordPort.js";
 import type { EvidenceWorkflowExecution } from "./EvidenceWorkflowExecution.js";
-import { resolveInvestigationEvidenceClosure } from "./InvestigationEvidence.js";
+import { resolveInvestigationEvidenceClosureForRequest } from "./InvestigationEvidence.js";
 import { workflowUnknownInput } from "./WorkflowUnknown.js";
 
 export interface InvestigationWorkflowExecution extends EvidenceWorkflowExecution {
@@ -78,45 +78,48 @@ const retainedEvidenceWorkflow =
     project: (
       input: ResolvedEvidenceRequestInput<z.output<Schema>>,
       reader: Reader,
-    ) => Result<InvestigationWorkflowExecution, AnalysisError>,
+      signal: AbortSignal,
+    ) => Promise<Result<InvestigationWorkflowExecution, AnalysisError>>,
   ) =>
-  (
+  async (
     input: unknown,
     reader: Reader,
-    signal?: AbortSignal,
-  ): Result<InvestigationWorkflowExecution, AnalysisError> => {
+    signal: AbortSignal,
+  ): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
     const selected = resolveEvidenceRequest(
       operation,
       input,
       schema,
       reader.evidenceForAnalysis.bind(reader),
       {
-        ...(signal === undefined ? {} : { signal }),
+        signal,
         referenceScope: "retained-closure",
         readEvidence: readImmutableEvidence,
       },
     );
     if (!selected.ok) return selected;
     try {
-      return project(selected.value.input, reader);
+      return await project(selected.value.input, reader, signal);
     } catch (cause: unknown) {
       if (cause instanceof AnalysisError) return err(cause);
       throw cause;
     }
   };
 
-const finish = (
-  reader: Reader,
+const finish = async (
+  { reader, signal }: { readonly reader: Reader; readonly signal: AbortSignal },
   sources: readonly Evidence[],
   { provider, result, ...observation }: InvestigationObservation,
   description: UnknownDescription,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  const closure = resolveInvestigationEvidenceClosure(
+): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
+  const closure = await resolveInvestigationEvidenceClosureForRequest(
     reader,
     result.evidence_links,
     sources,
+    { operation: observation.operation, signal },
   );
   if (!closure.ok) return closure;
+  if (signal.aborted) return err(cancelledBy(observation.operation, signal));
   const evidence = createEvidence(
     unknownTarget("derived-from-linked-evidence"),
     provider,
@@ -148,11 +151,11 @@ const finish = (
 export const buildCallPathEvidence = retainedEvidenceWorkflow(
   "build_call_path",
   callPathRequestSchema,
-  (input, reader) => {
+  (input, reader, signal) => {
     const result = buildCallPath(input);
     const sources = input.functions;
     return finish(
-      reader,
+      { reader, signal },
       sources,
       {
         provider: CALL_PATH_PROVIDER,
@@ -193,11 +196,11 @@ export const buildCallPathEvidence = retainedEvidenceWorkflow(
 export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
   "find_changed_behavior",
   changedBehaviorInputSchema,
-  (input, reader) => {
+  (input, reader, signal) => {
     const { result, comparisonEvidenceIds } = findChangedBehavior(input);
     const sources = input.comparisons;
     return finish(
-      reader,
+      { reader, signal },
       sources,
       {
         provider: CHANGED_BEHAVIOR_PROVIDER,
@@ -231,7 +234,7 @@ export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
 export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   "correlate_static_and_runtime",
   staticRuntimeCorrelationRequestSchema,
-  (input, reader) => {
+  (input, reader, signal) => {
     const sources = [...input.static_comparisons, ...input.runtime_comparisons];
     const supplied = indexEvidenceById(sources);
     const result = correlateStaticAndRuntime(input, {
@@ -239,7 +242,7 @@ export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
         supplied.get(id) ?? reader.evidenceForAnalysis(id),
     });
     return finish(
-      reader,
+      { reader, signal },
       sources,
       {
         provider: STATIC_RUNTIME_PROVIDER,
@@ -308,8 +311,8 @@ export const verifyReconstructionEvidence = async (
       step = steps.next();
     }
     const result = step.value;
-    return finish(
-      reader,
+    return await finish(
+      { reader, signal },
       [],
       {
         provider: RECONSTRUCTION_PROVIDER,
