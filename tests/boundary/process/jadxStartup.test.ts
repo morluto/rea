@@ -86,15 +86,23 @@ test.skipIf(!jdk)(
 test("identifies a stalled JADX initialization separately from an operation timeout", async (context) => {
   if (process.platform === "win32" && !jdk) context.skip();
   const f = await setup(process.platform === "win32" ? jdk : undefined);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const connect = Client.prototype.connect;
+  const handshake = vi
+    .spyOn(Client.prototype, "connect")
+    .mockImplementationOnce(function (this: Client, transport, options) {
+      return connect.call(this, transport, { ...options, timeout: 25 });
+    });
   try {
     const pending = f.service.execute("inspect_android_package", {
       path: f.apk,
     });
-    await f.request;
-    await vi.advanceTimersByTimeAsync(30_000);
+    await Promise.race([f.cleanup, pending]);
     f.release();
     const result = await pending;
+    expect(handshake).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ timeout: 30_000 }),
+    );
     if (result.ok) throw new Error("Expected the handshake to time out");
     expect(result.error).toMatchObject({
       _tag: "AnalysisCapabilityUnavailableError",
@@ -116,7 +124,7 @@ test("identifies a stalled JADX initialization separately from an operation time
       code: "ENOENT",
     });
   } finally {
-    vi.useRealTimers();
+    handshake.mockRestore();
     f.release();
   }
 });
