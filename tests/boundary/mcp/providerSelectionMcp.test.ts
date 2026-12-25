@@ -1752,11 +1752,15 @@ it("does not cancel an already admitted prompt lookup for a candidate refresh", 
       };
     },
   });
-  let lookup: ReturnType<typeof session.executeIfProviderReady> | undefined;
+  let lookup: ReturnType<typeof session.withReadyProviderResult> | undefined;
   try {
     await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
     await succeed(mcp, "address_name");
-    lookup = session.executeIfProviderReady("address_name", {});
+    lookup = session.withReadyProviderResult(
+      "address_name",
+      {},
+      async (execution) => execution,
+    );
     await promptLookup.reached(lookup, "prompt lookup");
     await succeed(mcp, "binary_session", { refresh_candidates: true });
     promptLookup.release();
