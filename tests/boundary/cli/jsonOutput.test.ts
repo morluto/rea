@@ -533,7 +533,7 @@ describe("logger classification handoff", () => {
     message: "Source data describes a missing target.",
     retryable: false,
     remediation: { action: "Use the value as source data." },
-  };
+  } as const;
   it.each([{ healthy: false }, sourceError, { error: sourceError }])(
     "delivers successful command data without reserving failure fields: %j",
     async (value) => {
@@ -650,7 +650,7 @@ describe("full-output token counts", () => {
       retryable: false,
       remediation: { action: "Check that the path exists." },
       details: { source: "artifact-open" },
-    };
+    } as const;
     const argv = [
       "inspect-managed-artifact",
       "missing.dll",

@@ -38,14 +38,12 @@ export const toolPackFamilies = (id: McpToolPackId): string => {
 };
 
 export const toolPackForFamilies = (
-  missing: readonly ToolFamilyId[],
-  selected: ReadonlySet<string>,
-): McpToolPackId => {
-  const required = [...missing, ...selected];
+  required: readonly string[],
+): McpToolPackId | undefined => {
   const [match, other] = MCP_TOOL_PACKS.filter(
     ({ id, families }) =>
       id !== "all" &&
       required.every((need) => families.some((member) => member === need)),
   );
-  return match !== undefined && other === undefined ? match.id : "all";
+  return other === undefined ? match?.id : undefined;
 };

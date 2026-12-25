@@ -124,11 +124,18 @@ describe("Anvil region file boundaries", () => {
     expect(result.contents.get("chunks/0.0.zlib")?.equals(payload)).toBe(true);
   });
 
-  it("accepts a last chunk without its padding", async () => {
+  it("lists an intact last payload and reports its missing allocated padding", async () => {
     const region = anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]);
     const result = await read(region.subarray(0, 8197 + ANVIL_ZLIB.length));
-    expect(result.coverage[0]?.status).toBe("complete");
-    expect(result.entries).toHaveLength(1);
+    expect(result.coverage[0]).toEqual({
+      status: "unknown",
+      limitations: [
+        expect.stringContaining(
+          "declare a sector allocation that ends past the file",
+        ),
+      ],
+    });
+    expect(result.contents.get("chunks/0.0.zlib")).toEqual(ANVIL_ZLIB);
   });
 
   it("refuses short and overlapping tables", async () => {
@@ -153,6 +160,31 @@ describe("Anvil region file boundaries", () => {
       ).resolves.toMatchObject({ value: { format: "anvil-region" } });
   });
 });
+
+it.each(["r.0.0.mca", "region.bin"])(
+  "keeps the intact payload and incomplete allocation in the registered inventory of %s",
+  async (name) => {
+    const full = anvilRegionFixture([{ x: 0, z: 0, sector: 2, sectors: 2 }]);
+    const complete = await scanCanonicalArtifactInventory(
+      await write(full, name),
+    );
+    const cut = await scanCanonicalArtifactInventory(
+      await write(full.subarray(0, 9000), name),
+    );
+    expect(complete.coverage.status).toBe("complete");
+    expect(cut.coverage.status).toBe("unknown");
+    expect(cut.limitations).toContainEqual(
+      expect.stringContaining(
+        "declare a sector allocation that ends past the file",
+      ),
+    );
+    expect(
+      cut.occurrences.find((row) => row.logical_path === "chunks/0.0.zlib"),
+    ).toMatchObject({
+      format_metadata: { kind: "anvil-chunk", sector_count: 2 },
+    });
+  },
+);
 
 it("inventories and extracts chunks through the registered workflows", async () => {
   const path = await write(

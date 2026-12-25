@@ -316,6 +316,15 @@ class NodeFileReader extends Reader<string> {
   }
 }
 
+interface ZipArtifactReaderOptions {
+  readonly maximumMetadataReadBytes?: number;
+  readonly admitted?: StableRegularFileDescriptor | undefined;
+  readonly expandedBytes?: number | undefined;
+  readonly memberCount?: number | undefined;
+  readonly integrity?: ArtifactIntegrityPolicyName | undefined;
+  readonly memberNames?: ZipMemberNames;
+}
+
 export class ZipArtifactReader implements ArtifactReader {
   readonly format: ZipPackageFormat;
   readonly #source: NodeFileReader;
@@ -333,7 +342,10 @@ export class ZipArtifactReader implements ArtifactReader {
       readonly manifest?: ZipJarManifest;
     }
   >();
+  readonly #expandedBytes: number | undefined;
   readonly #memberCount: number;
+  readonly #integrity: ArtifactIntegrityPolicyName;
+  readonly #memberNames: ZipMemberNames;
   #jarManifest: JarManifestMetadata | undefined;
 
   formatMetadata(): JarManifestMetadata | undefined {
@@ -343,16 +355,19 @@ export class ZipArtifactReader implements ArtifactReader {
   constructor(
     path: string,
     format: ZipPackageFormat,
-    maximumMetadataReadBytes?: number,
-    admitted?: StableRegularFileDescriptor,
-    private readonly expandedBytes?: number,
-    memberCount?: number,
-    private readonly integrity: ArtifactIntegrityPolicyName = "fail",
-    private readonly memberNames: ZipMemberNames = "recorded",
+    options: ZipArtifactReaderOptions = {},
   ) {
     this.format = format;
-    this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
-    this.#source = new NodeFileReader(path, maximumMetadataReadBytes, admitted);
+    this.#expandedBytes = options.expandedBytes;
+    this.#memberCount =
+      options.memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
+    this.#integrity = options.integrity ?? "fail";
+    this.#memberNames = options.memberNames ?? "recorded";
+    this.#source = new NodeFileReader(
+      path,
+      options.maximumMetadataReadBytes,
+      options.admitted,
+    );
     this.#reader = new ZipReader(
       new Zip64TailReader(this.#source),
       ZIP_READER_OPTIONS,
@@ -388,7 +403,7 @@ export class ZipArtifactReader implements ArtifactReader {
     this.#assertOpen(signal);
     let index = 0;
     let expansionBudget: Budget | undefined;
-    const paths = new ZipMemberPaths(this.memberNames);
+    const paths = new ZipMemberPaths(this.#memberNames);
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
     const enumeration = this.#directoryRecords(signal);
@@ -409,7 +424,7 @@ export class ZipArtifactReader implements ArtifactReader {
         const stored = metadata && this.#entries.get(metadata.adapterKey);
         const candidate =
           this.format === "jar" && isJarManifestName(entry.rawFilename)
-            ? (stored?.manifest ?? { entry, integrity: this.integrity })
+            ? (stored?.manifest ?? { entry, integrity: this.#integrity })
             : undefined;
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
@@ -421,7 +436,7 @@ export class ZipArtifactReader implements ArtifactReader {
           metadata.declaredSize >= 0
         ) {
           const budget = (expansionBudget ??= new Budget(
-            this.expandedBytes ??
+            this.#expandedBytes ??
               artifactExpansionBudgetBytes(this.#source.size),
           ));
           if (!budget.tryCharge(metadata.declaredSize)) {

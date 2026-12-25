@@ -1,3 +1,4 @@
+import type { AbcPools } from "./swfAbc.js";
 import { ComparisonSwitch } from "./swfAvm2ComparisonSwitch.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
 import { Avm2Switch } from "./swfAvm2Switch.js";
@@ -112,7 +113,7 @@ export class Avm2Branches {
 
   constructor(
     readonly source: ScriptExpressions,
-    readonly strings: readonly string[],
+    readonly pools: AbcPools,
     readonly allowEnd = false,
   ) {}
 
@@ -181,7 +182,7 @@ export class Avm2Branches {
     )?.enclosing;
     this.#switch = new Avm2Switch(
       this.source,
-      this.strings,
+      this.pools.strings,
       input,
       this.#arms.length,
       {
@@ -493,7 +494,7 @@ export class Avm2Branches {
       if (!this.#switch && !parent && !this.#guardJoin) {
         this.#comparison = ComparisonSwitch.read(input, target, boundary, {
           locals,
-          strings: this.strings,
+          pools: this.pools,
           maxStack,
         });
         if (this.#comparison) return;
@@ -536,7 +537,7 @@ export class Avm2Branches {
           !parent.depth &&
           !source.stack.length &&
           (parent.end === input.offset ||
-            skipsAlternateJump(input, parent, this.strings))
+            skipsAlternateJump(input, parent, this.pools.strings))
         )
           return source.emit(statement);
         if (!parent && this.#switch.jumpFromCase(input, target, statement))
@@ -620,7 +621,7 @@ export class Avm2Branches {
         )
           return;
         if (target >= loop.test && target <= loop.end) {
-          input.skipDebug(this.strings, parent.end);
+          input.skipDebug(this.pools.strings, parent.end);
           if (
             parent.end === input.offset ||
             skipsSibling(input, parent, join)

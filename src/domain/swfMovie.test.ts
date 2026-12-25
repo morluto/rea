@@ -187,6 +187,35 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   },
 ];
 
+it.each([
+  [Buffer.of(42, 0, 0x7f, 1, 0, 0, 0), "uses reserved sound format 7"],
+  [Buffer.of(42, 0, 0x30), "has an incomplete header"],
+  [Buffer.of(0, 0, 0x30, 1, 0, 0, 0), "uses reserved character ID 0"],
+  [Buffer.of(42, 0, 0x2f, 1, 0, 0, 0, 0), "has an incomplete MP3 seek offset"],
+] as const)(
+  "reports the reason an event sound was rejected (%#)",
+  (payload, reason) => {
+    expect(decode(swfMovie([swfTag(14, payload)]))).toEqual({
+      ok: false,
+      error: { kind: "malformed", message: `SWF DefineSound ${reason}.` },
+    });
+  },
+);
+
+it("preserves a defined event sound without a converter and rejects a repeated ID", () => {
+  const tag = swfTag(14, Buffer.of(42, 0, 0xbf, 1, 0, 0, 0, 0xab));
+  const result = decode(swfMovie([tag]));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.sounds[0]?.bytes).toEqual(Buffer.of(0xab));
+  expect(decode(swfMovie([tag, tag]))).toEqual({
+    ok: false,
+    error: {
+      kind: "malformed",
+      message: "SWF DefineSound repeats a character ID.",
+    },
+  });
+});
+
 const mp3StreamHead = swfTag(18, Buffer.of(0x0e, 0x2f, 0x80, 4, 0xfe, 0xff));
 const streamBlock = swfTag(19, Buffer.of(0x40, 2, 3, 0, 0xff, 0xfb));
 const spriteStream = (...tags: Buffer[]) =>
@@ -314,6 +343,38 @@ it.each([0, 1, 2, 3])("retains an MP3 block with %i prefix bytes", (length) => {
   });
   expect(result.value.streamLimitations).toHaveLength(1);
 });
+
+it.each([18, 45])(
+  "stops the previous stream at nonzero reserved bits in tag %i",
+  (code) => {
+    const header = (flags: number) =>
+      swfTag(code, Buffer.of(flags, 0x30, 1, 0));
+    const block = (value: number) => swfTag(19, Buffer.of(value, value));
+    const result = decode(
+      swfMovie([
+        header(0x0f),
+        block(1),
+        swfTag(SHOW_FRAME),
+        header(0x1f),
+        block(2),
+        swfTag(SHOW_FRAME),
+        header(0x0f),
+        block(3),
+        swfTag(SHOW_FRAME),
+      ]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.streamLimitations).toEqual([
+      "An SWF sound stream header has nonzero reserved bits and was skipped.",
+      "An SWF sound block without a readable header on its timeline was skipped.",
+    ]);
+    expect(
+      result.value.soundStreams.map((stream) =>
+        stream.joined?.bytes.subarray(44),
+      ),
+    ).toEqual([Buffer.of(1, 1), Buffer.of(3, 3)]);
+  },
+);
 
 it("does not borrow a stale header or repeat the same limitation for every block", () => {
   const result = decode(
