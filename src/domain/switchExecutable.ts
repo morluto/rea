@@ -12,6 +12,10 @@ export type SwitchSegmentName = (typeof SWITCH_SEGMENT_NAMES)[number];
 
 const NSO_FLAG_USE_ZBIC_COMPRESSION = 0x80;
 const NSO_KNOWN_FLAGS = 0x3f | NSO_FLAG_USE_ZBIC_COMPRESSION;
+const NSO_RESERVED_HEADER_RANGES = [
+  { offset: 0x08, size: 4 },
+  { offset: 0x6c, size: 28 },
+] as const;
 
 const fail = (failure: ParseFailure): Result<never, ParseFailureError> =>
   err(new ParseFailureError(failure));
@@ -27,7 +31,6 @@ export interface NsoSegment {
   readonly memoryOffset: number;
   readonly size: number;
   readonly fileSize: number;
-  readonly compressed: boolean;
   readonly compression: "none" | "lz4" | "zbic";
   readonly hashChecked: boolean;
   readonly sha256: string;
@@ -48,6 +51,8 @@ interface SwitchModuleHeader<Segment> {
 export interface NsoHeader extends SwitchModuleHeader<NsoSegment> {
   readonly format: "nso";
   readonly unknownFlags: number;
+  readonly nonzeroReservedHeaderRanges: readonly SwitchExtent[];
+  readonly moduleName: SwitchExtent;
 }
 
 export interface NroSegment {
@@ -159,7 +164,6 @@ export const parseNsoHeader = (
       memoryOffset: reader.u32(at + 4),
       size,
       fileSize: stored,
-      compressed,
       compression: !compressed ? "none" : useZbic ? "zbic" : "lz4",
       hashChecked: (flags & (1 << (index + 3))) !== 0,
       sha256: bytes.toString("hex", 0xa0 + index * 0x20, 0xc0 + index * 0x20),
@@ -180,6 +184,13 @@ export const parseNsoHeader = (
     version: reader.u32(0x04),
     flags,
     unknownFlags: (flags & ~NSO_KNOWN_FLAGS) >>> 0,
+    nonzeroReservedHeaderRanges: NSO_RESERVED_HEADER_RANGES.filter(
+      ({ offset, size }) =>
+        reader
+          .range(offset, size, "reserved NSO header range")
+          .some((byte) => byte !== 0),
+    ),
+    moduleName: { offset: reader.u32(0x1c), size: reader.u32(0x2c) },
     moduleId: bytes.toString("hex", 0x40, 0x60),
     bssSize: reader.u32(0x3c),
     embedded: extent(reader, 0x88),

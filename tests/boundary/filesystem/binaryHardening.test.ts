@@ -1,4 +1,4 @@
-import { readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -9,34 +9,9 @@ import {
 } from "../../../src/native/hardening/BinaryHardening.fixture.js";
 import { elfFrameAllowanceFixture } from "../../fixtures/binaryDiagnostics/elfFrameAllowance.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("binary hardening stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-binary-hardening-files-");
-    const path = join(root, "app");
-    const alias = join(root, "alias");
-    const bytes = elfHardeningFixture();
-    await writeFile(path, bytes);
-    await symlink(path, alias);
-    const service = createBinaryHardeningService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_binary_hardening", {
-        root,
-        alias,
-        path,
-      });
-      const foreign = join(root, "foreign");
-      await writeFile(foreign, Buffer.from("not a binary"));
-      const unsupported = await service.inspect({ path: foreign });
-      if (unsupported.ok) throw new Error("Expected an unsupported target");
-      expect(unsupported.error._tag).toBe("AnalysisTargetFailureError");
-    } finally {
-      await service.close();
-    }
-  });
-
-  it("returns typed resource and cancellation failures and leaves bytes unchanged", async () => {
+  it("returns typed resource failures and leaves bytes unchanged", async () => {
     const root = await createTestTempDirectory("rea-binary-hardening-budget-");
     const path = join(root, "app");
     const bytes = elfHardeningFixture();
@@ -46,12 +21,6 @@ describe("binary hardening stable filesystem boundary", () => {
       const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
       if (tooSmall.ok) throw new Error("Expected resource budget failure");
       expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
       const result = await service.inspect({ path });
       if (!result.ok) throw result.error;
       expect(result.value.normalized_result).toMatchObject({

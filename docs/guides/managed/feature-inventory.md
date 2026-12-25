@@ -32,9 +32,9 @@ The report has three lists:
   normalised to lower case, with their method and IL offset.
 
 For example, on a WPF application whose localization keys live in a
-separate assembly, `enum_arguments` lists each `Loc.Get(LocKey, …)` call
-with the key's value. Running the inventory on the localization assembly
-gives the `LocKey` members to name those values.
+separate assembly, `enum_arguments` lists matching `Loc.Get(LocKey, …)` calls
+when it can attribute a directly pushed key to the call. Run the inventory on
+the localization assembly to find the `LocKey` member names.
 
 The scan reads every method body once and keeps only the rows it reports.
 What it does not attribute is listed in `limitations`:
@@ -46,8 +46,9 @@ What it does not attribute is listed in `limitations`:
   name, and `member` is null;
 - GUIDs built from integers or byte arrays.
 
-A method whose CIL cannot be decoded completely is counted in
-`undecoded_methods`, and coverage is then `partial`.
+A method whose CIL cannot be decoded completely adds to `undecoded_methods` and
+makes coverage `partial`. Incomplete metadata can also make coverage `partial`
+when `undecoded_methods` is zero.
 
 The per-call budgets are:
 

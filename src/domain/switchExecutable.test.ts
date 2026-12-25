@@ -31,15 +31,14 @@ it("parses NSO segment headers, flags and the module id", () => {
       segment.name,
       segment.memoryOffset,
       segment.size,
-      segment.compressed,
       segment.compression,
       segment.hashChecked,
       segment.truncated,
     ]),
   ).toEqual([
-    ["text", 0, 32, true, "lz4", true, false],
-    ["rodata", 0x1000, 22, false, "none", true, false],
-    ["data", 0x2000, 13, true, "lz4", true, false],
+    ["text", 0, 32, "lz4", true, false],
+    ["rodata", 0x1000, 22, "none", true, false],
+    ["data", 0x2000, 13, "lz4", true, false],
   ]);
   expect(parsed.value.segments[0]?.fileSize).toBe(34);
 });
@@ -69,15 +68,11 @@ it("recognizes NSO flag bit 7 as ZBIC compression", () => {
     unknownFlags: 0,
   });
   expect(
-    parsed.value.segments.map((segment) => [
-      segment.name,
-      segment.compressed,
-      segment.compression,
-    ]),
+    parsed.value.segments.map((segment) => [segment.name, segment.compression]),
   ).toEqual([
-    ["text", true, "zbic"],
-    ["rodata", false, "none"],
-    ["data", true, "zbic"],
+    ["text", "zbic"],
+    ["rodata", "none"],
+    ["data", "zbic"],
   ]);
 
   const withUnknown = buildNso({ extraFlags: 0x180 });

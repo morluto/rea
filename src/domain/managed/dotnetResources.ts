@@ -265,36 +265,41 @@ export const readDotnetResourceSetHeader = (
       4,
     );
   const managerBody = cursor.offset;
-  if (managerBody + skip > fileSize)
-    throw truncatedInput(
-      FORMAT,
-      "The ResourceManager header extends past the end of the resource set",
-      {
-        offset: managerBody,
-        field: "ResourceManager header",
-        extent: { availableBytes: fileSize, requiredBytes: managerBody + skip },
-      },
-    );
-  if (managerBody + skip > limits.header_bytes)
-    throw overLimit(
-      "header_bytes",
-      limits,
-      managerBody + skip,
-      "The ResourceManager header exceeds the header byte allowance",
-    );
   let readerType: string | null = null;
   let resourceSetType: string | null = null;
   if (managerHeaderVersion === NAMED_MANAGER_HEADER_VERSION) {
     readerType = cursor.utf8("Resource reader type");
     resourceSetType = cursor.utf8("Resource set type");
-    if (cursor.offset > managerBody + skip)
-      throw malformed(
-        "The ResourceManager type names exceed the declared header length",
-        "ResourceManager header length",
-        8,
+    if (cursor.offset > limits.header_bytes)
+      throw overLimit(
+        "header_bytes",
+        limits,
+        cursor.offset,
+        "The ResourceManager header exceeds the header byte allowance",
       );
+  } else {
+    if (managerBody + skip > fileSize)
+      throw truncatedInput(
+        FORMAT,
+        "The ResourceManager header extends past the end of the resource set",
+        {
+          offset: managerBody,
+          field: "ResourceManager header",
+          extent: {
+            availableBytes: fileSize,
+            requiredBytes: managerBody + skip,
+          },
+        },
+      );
+    if (managerBody + skip > limits.header_bytes)
+      throw overLimit(
+        "header_bytes",
+        limits,
+        managerBody + skip,
+        "The ResourceManager header exceeds the header byte allowance",
+      );
+    cursor.offset = managerBody + skip;
   }
-  cursor.offset = managerBody + skip;
 
   const setStart = cursor.offset;
   const version = cursor.i32("RuntimeResourceSet version");

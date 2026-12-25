@@ -741,28 +741,48 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "elf",
     "pe",
     "plist",
+    "windows-shortcut",
     "jvm-class",
     "sqlite",
     "evtx",
+    "nettrace",
     "python-pyc",
   ];
 
 const directoryProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const present = new Set(
-    inventory.occurrences
-      .filter(
-        ({ entry_kind, artifact_format }) =>
-          entry_kind !== "symlink" ||
-          !isJavaScriptApplicationFormat(artifact_format),
-      )
-      .map(({ artifact_format }) => artifact_format),
-  );
-  const members = DIRECTORY_MEMBER_FORMATS.filter((memberFormat) =>
-    present.has(memberFormat),
-  );
-  return uniqueOperations(members.flatMap(directoryMemberProbes));
+  const present = new Set<ArtifactInventoryResult["manifest"]["root_format"]>();
+  let wasmCandidate = false;
+  for (const {
+    entry_kind,
+    artifact_format,
+    logical_path,
+  } of inventory.occurrences) {
+    if (
+      entry_kind === "symlink" &&
+      isJavaScriptApplicationFormat(artifact_format)
+    )
+      continue;
+    present.add(artifact_format);
+    if (
+      entry_kind === "file" &&
+      artifact_format === "file" &&
+      logical_path.toLowerCase().endsWith(".wasm")
+    )
+      wasmCandidate = true;
+  }
+  const probes = DIRECTORY_MEMBER_FORMATS.filter((format) =>
+    present.has(format),
+  ).flatMap(directoryMemberProbes);
+  if (wasmCandidate)
+    probes.push({
+      operation: "inspect_wasm_artifact",
+      rationale:
+        "Validate and inspect a .wasm file from the directory without executing it. The filename alone does not establish a WebAssembly module.",
+      authority: "artifact-bytes",
+    });
+  return uniqueOperations(probes);
 };
 
 const directoryMemberProbes = (
@@ -855,6 +875,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_evtx_archive",
     rationale:
       "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
+  nettrace: {
+    operation: "inspect_nettrace",
+    rationale:
+      "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
   },
   uefi: {
     operation: "inspect_uefi_firmware",

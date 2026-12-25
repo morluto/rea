@@ -132,11 +132,13 @@ A fixed ceiling needs a registry entry with its class and reason in
 
 ## Check
 
+Use the parser and reader test paths for your format. This example uses the
+bFLT tests.
+
 ```sh
-npx tsc --noEmit -p tsconfig.json
 npm run check:fast
 npx oxfmt --check .
-npm run test:local -- src/domain/<format>.test.ts src/artifacts/<Format>ArtifactReader.test.ts src/domain/artifactFormatRecognition.test.ts src/application/binary/TargetFormatVocabularies.test.ts
+npm run test:local -- src/domain/bfltExecutable.test.ts src/artifacts/BfltArtifactReader.test.ts src/domain/artifactFormatRecognition.test.ts src/application/binary/TargetFormatVocabularies.test.ts
 npm run test:focused -- tests/boundary/providers/native/artifactProvider.standaloneFormats.test.ts tests/conformance/artifactComparisonDocs.test.ts
 npm run docs:check
 ```

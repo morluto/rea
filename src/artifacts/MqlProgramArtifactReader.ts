@@ -18,6 +18,10 @@ import {
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
+import {
   PositionalArtifactReader,
   positionalRegionEntry,
   type PositionalArtifactEntries,
@@ -25,7 +29,6 @@ import {
 
 const OPAQUE_ENTRY =
   "Stored bytes as found in the file. REA does not decode, decompress or decrypt them, and their encoding is unknown.";
-const GAP_SCAN_CHUNK_BYTES = 64 * 1024;
 
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
@@ -47,7 +50,9 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ): Promise<PositionalArtifactEntries<MqlProgramMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
-    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
+    const read = createExactArtifactRead(this.format, handle, fileSize, () =>
+      this.assertOpen(signal),
+    );
     let layout: MqlProgramLayout;
     try {
       const header = parseMqlProgramHeader(
@@ -87,43 +92,34 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
       0,
     );
     admitArtifactExpansion(declaredBytes, expansionBudget);
-    let remainingScan = expansionBudget;
-    let nonzeroBytes = 0;
-    let firstNonzero: number | undefined;
-    let uncheckedBytes = 0;
-    let firstUnchecked: number | undefined;
-    for (const range of layout.unclaimedRanges) {
-      let cursor = range.offset;
-      const end = cursor + range.length;
-      while (cursor < end && remainingScan > 0) {
-        const chunk = await read(
-          cursor,
-          Math.min(end - cursor, remainingScan, GAP_SCAN_CHUNK_BYTES),
-        );
-        this.assertOpen(signal);
-        for (let index = 0; index < chunk.length; index += 1) {
-          if (chunk[index] !== 0) {
-            nonzeroBytes += 1;
-            firstNonzero ??= cursor + index;
-          }
-        }
-        cursor += chunk.length;
-        remainingScan -= chunk.length;
-      }
-      if (cursor < end) {
-        uncheckedBytes += end - cursor;
-        firstUnchecked ??= cursor;
-      }
-    }
+    const outside = new PaddingByteCounts();
+    const padding = new PaddingByteCounts();
+    const ranges = [
+      ...layout.unclaimedRanges.map((range) => ({ ...range, counts: outside })),
+      ...layout.slotPaddingRanges.map((range) => ({
+        ...range,
+        counts: padding,
+      })),
+    ].sort((left, right) => left.offset - right.offset);
+    await scanArtifactPadding({
+      ranges,
+      budget: expansionBudget,
+      read,
+    });
     const limitations = [...layout.limitations];
-    if (nonzeroBytes > 0)
-      limitations.push(
-        `${String(nonzeroBytes)} non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
-      );
-    if (uncheckedBytes > 0)
-      limitations.push(
-        `${String(uncheckedBytes)} byte(s) outside the MQL resource slots, the first at offset ${String(firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
-      );
+    for (const [place, stats] of [
+      ["outside the MQL resource slots", outside],
+      ["in MQL resource slot padding", padding],
+    ] as const) {
+      if (stats.nonzeroBytes > 0)
+        limitations.push(
+          `${String(stats.nonzeroBytes)} non-NUL byte(s) ${place}, the first at offset ${String(stats.firstNonzero)}, were not exposed as entries.`,
+        );
+      if (stats.uncheckedBytes > 0)
+        limitations.push(
+          `${String(stats.uncheckedBytes)} byte(s) ${place}, the first at offset ${String(stats.firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        );
+    }
     return {
       entries: layout.regions.map((region) =>
         positionalRegionEntry(region, "mql-program", region.metadata, [

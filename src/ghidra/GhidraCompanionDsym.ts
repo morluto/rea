@@ -16,7 +16,9 @@ import {
   FAT_SLICE_HEADER_PREFIX_BYTES,
   readFatContainerHeader,
   readMachoHeaderPrefixFacts,
+  type FatSliceDeclaration,
 } from "../domain/apple/machoContainer.js";
+import { machoCpuSubtypeBase } from "../domain/apple/machoCpuIdentity.js";
 import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
 
 export const companionDwarfPath = (sourcePath: string): string =>
@@ -76,15 +78,19 @@ export const selectCompanionDwarfRange = async (
   if (admitted === undefined) return null;
 
   const companionImage = await readMachOLayout(companion, signal);
-  const match = companionImage.slices.find(
-    (entry) =>
-      entry.cpuType === admitted.cpuType &&
-      entry.cpuSubtype === admitted.cpuSubtype,
-  );
+  const sameArchitecture = (
+    entry: Pick<FatSliceDeclaration, "cpuType" | "cpuSubtype">,
+  ): boolean =>
+    entry.cpuType === admitted.cpuType &&
+    machoCpuSubtypeBase(entry.cpuSubtype) ===
+      machoCpuSubtypeBase(admitted.cpuSubtype);
+  const candidates = companionImage.slices.filter(sameArchitecture);
+  const match =
+    candidates.find((entry) => entry.cpuSubtype === admitted.cpuSubtype) ??
+    (candidates.length === 1 ? candidates[0] : undefined);
   if (match !== undefined) return { offset: match.offset, size: match.size };
   const thin = companionImage.thin;
-  return thin?.cpuType === admitted.cpuType &&
-    thin.cpuSubtype === admitted.cpuSubtype
+  return thin !== null && sameArchitecture(thin)
     ? { offset: 0, size: companionImage.size }
     : null;
 };

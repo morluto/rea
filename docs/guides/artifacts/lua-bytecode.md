@@ -158,11 +158,8 @@ instruction bytes also count toward `artifact_limits.expanded_bytes`.
 ## Using the extracted code
 
 Extraction writes `prototypes/NNNN/code.bin` for each prototype: that
-prototype's instruction array, starting at its first instruction. Disassembly
-happens outside REA. The instruction encoding is the version's own: 5.1 and
-5.2 use the 32-bit ABC layout, 5.3 adds the `Bx`/`Ax` split, and 5.4 changes
-operand widths and adds `k` flags. The report names the version, so choose the
-disassembler written for that version.
+prototype's original instruction array. Choose a Lua bytecode disassembler
+for the version shown in the report.
 
 That byte range is not a headerless machine-code image, so
 [raw-binary analysis](../../providers/raw-binary.md) does not take it: raw

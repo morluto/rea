@@ -30,9 +30,10 @@ length, plus ELF class, byte order, machine, and object type.
 
 `eh_frame.status` is `present`, `absent`, `incomplete`, or `unknown`. A
 present table names its source: `section` when section headers name
-`.eh_frame`, or `program` when section headers are missing and
-`PT_GNU_EH_FRAME` supplies the bytes. `location` is the file range that was
-examined. A `.eh_frame` section that is `SHT_NOBITS` or lies outside the file
+`.eh_frame`. If the section is unavailable by name, REA can follow a usable
+`.eh_frame_hdr` pointer to the bytes in a load segment. That path reports
+`program`. REA reads the header from its named section or from
+`PT_GNU_EH_FRAME`. `location` is the file range that was examined. A `.eh_frame` section that is `SHT_NOBITS` or lies outside the file
 is `incomplete` with a null `location`. One that runs past the end of the
 file is `incomplete`, `location` is clamped to its in-file bytes, and the
 records in those bytes are still decoded. Only the first `.eh_frame` and
@@ -119,9 +120,9 @@ version 1 or 3, augmentation, code and data alignment,
 return-address register, pointer encoding, LSDA encoding, personality address
 when the augmentation carries one, signal-frame and B-key flags, and the byte
 length of the CFA program. CFA instructions are counted and not evaluated.
-A CIE whose augmentation has a letter other than `z`, `L`, `P`, `R`, `S`, or
-`B` is not decoded: the encodings of later letters cannot be trusted, so its
-FDEs are not decoded either. A limitation counts those FDEs and coverage is
+A CIE whose augmentation has a letter other than `z`, `L`, `P`, `R`, `S`,
+`B`, or `G` is not decoded: the encodings of later letters cannot be trusted,
+so its FDEs are not decoded either. A limitation counts those FDEs and coverage is
 `partial`.
 
 Use `cie_index` as a key when joining a range to its CIE. Array positions

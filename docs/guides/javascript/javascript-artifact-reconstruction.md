@@ -108,19 +108,12 @@ Previously retained Evidence keeps its original properties.
 
 ### Diagnose a missing renderer entry
 
-REA chooses the field before resolving its path. Suppose the package declares
-`"renderer": "missing.js"` and `"browser": "browser.js"`, and only
-`browser.js` exists. Run `rea analyze-javascript-application ./app --detail complete --json`
-and inspect the `loads` edges in `normalized_result.graph.edges` whose
-`properties.resolution_context` is `package-entrypoint`. The renderer edge
-still reports `source_field: "renderer"`, `resolution_status: "not-found"`
-and `resolved_path: null`. A separate resolved `main` edge describes the
-main process only.
-
-An empty `"renderer": ""` changes the selection. In the same example the
-edge then reports `source_field: "browser"` and `resolved_path: "browser.js"`.
-Check the selected field before concluding that the package lacks a
-browser script.
+When a package names a nonempty `renderer`, REA selects it before it resolves
+the path. A missing file leaves the edge unresolved. An empty `renderer` can
+let `browser` supply the candidate instead. Find the package entry in
+`normalized_result.graph.edges` and check the `loads` edge's
+`properties.source_field`, `declared_path`, `resolution_status` and
+`resolved_path`. A resolved `main` edge describes the main process.
 
 ## Select sources before analysis
 
@@ -139,6 +132,13 @@ give the same two counts:
 - If that file also exposes a literal API through Electron's
   `contextBridge.exposeInMainWorld`, it can report `recovered` with
   `context_bridge_apis: 1`. The two zero counts alone would miss that API.
+
+Also check `normalized_result.summary.unproven`. It appears when REA found
+Electron calls but can't prove that they reach Electron, and counts the windows,
+bridges, IPC operations and main handlers left out of the counts above. One
+cause is a Webpack bundle containing code that can replace a loaded module, such
+as `require-in-the-middle`. Those graph nodes carry
+`loader_authority: "candidate"`. Treat them as leads to check.
 
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
@@ -159,7 +159,9 @@ rea analyze /absolute/path/to/app.asar \
 REA inventories and verifies the complete artifact, including unselected bytes,
 but allocates source text and performs static analysis only for selected files.
 Include supporting manifests, HTML or source maps explicitly when needed;
-imports do not expand the selection. Paths must match relevant inventoried
+imports do not expand the selection. The one exception is the `package.json`
+nearest to a selected source: REA reads it only to tell whether the source is a
+CommonJS or an ES module, and a limitation names it. The file stays unselected. Paths must match relevant inventoried
 files exactly, including nested ASAR prefixes. Unknown paths, aliases and globs
 return an `invalid_request` correction. Selected files are analyzed in request
 order before unselected scopes are projected. Repeated paths preserve the
@@ -425,15 +427,14 @@ of its own. Preload associations retain the parsed constructor's mechanism rathe
 than labeling every view as a BrowserWindow. These are static associations, not
 proof that a renderer or preload executed.
 
-A positive `summary.preload_entrypoints` does not mean REA found the file.
-For example, run `rea analyze-javascript-application app --detail complete --json`
-on a package whose only BrowserWindow declares `preload: "./p.js"`.
-If the package contains only `p.ts` for that preload, the count is still
-`1`. Find the `loads` edge with `properties.declared_path: "./p.js"` in
-`normalized_result.graph.edges`. Its `properties.resolution_status` is
-`"not-found"` and `properties.resolved_path` is `null`. Adding the sibling
-`p.js` changes those fields to `"resolved"` and `"p.js"` without changing
-the count.
+The `summary.preload_entrypoints` count includes declarations whose files
+are missing. Check the preload's `loads` edge for its declared path and
+resolution status.
+
+An Electron `handles` edge records a static protocol registration call.
+`protocol.handle` can produce an edge with an omitted or nullish handler.
+Legacy `registerStringProtocol` calls with those handlers are excluded.
+Read the URL scheme observation's limitations before assessing reachability.
 
 The projector reuses the content-addressed artifact inventory and safe artifact
 readers. It retains canonical artifact-relative paths, exact byte counts,
@@ -557,7 +558,8 @@ Selected bounded text is then parsed as inert data to recover:
   replacing a parameter does not give the replacement object that role;
 - static imports, dynamic imports, CommonJS `require` calls, workers, and
   service workers (only `new Worker(new URL(path, import.meta.url))` resolves
-  relative to the calling module; string worker and service-worker paths use
+  relative to the calling module, and a Node `worker_threads` Worker also
+  accepts a proven Node `url.URL`; string worker and service-worker paths use
   the document base URL or Node's working directory, which static analysis
   does not establish, so they keep their expression and stay unresolved. A
   proven Node `worker_threads` Worker filename built from the module's own
@@ -714,7 +716,9 @@ file's analysis is partial rather than an exact empty export list. An
 export-shaped write through a role binding whose value at that read cannot be
 ordered against a replacement is also an unknown finding. Global
 property-definition intrinsics require lexical and visible-write proof. Factory export declarations
-also require the loader's `d` member to have no prior or unordered visible
+name exports through the loader's `d` member, as a getter object
+(`d(exports, {name: getter})`) or as webpack 4's `d(exports, "name", getter)`;
+they also require the loader's `d` member to have no prior or unordered visible
 replacement, including writes through lexical aliases. Unrelated loader members
 do not invalidate declarations. Ordering describes declarations within one factory
 activation; helper integrity on entry, effects of earlier invocations, and
@@ -855,18 +859,11 @@ and the remaining text is just `{`, REA reports invalid JSON instead.
 Retrieve the complete map before drawing conclusions about original
 sources. Both cases leave the map unavailable in the application graph.
 
-An Electron `handles` edge records a registration call in source. For
-example, with `protocol` and `session` imported from Electron, both
-`protocol.handle("omitted")` and
-`session.defaultSession.protocol.handle("missing", null)` contribute to
-`normalized_result.summary.protocol_registrations` even though neither
-supplies a callable handler. The legacy call
-`protocol.registerStringProtocol("legacy", null)` contributes no edge.
-Check the `url-scheme` observation's `evidence.limitations` before treating
-a scheme as reachable or successfully registered.
-
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
+A value written as `!` applied to an exact literal, such as the `!0` and `!1`
+that minifiers emit for `true` and `false`, is read as the boolean JavaScript
+produces; `!` applied to an unresolved value stays unknown.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
 remain unknown and make coverage partial.
 
@@ -989,8 +986,8 @@ seed such as `desktop.copy` can trace an exposed member through a unique IPC
 pairing to an external API call. `addListener` is normalized to `on`. Semantic
 projection retains these boundary paths before bulk function definitions, within
 the existing per-file node budget; omitted general semantics remain explicitly
-partial. Wrapper expansion is bounded by one million visits/substitutions and
-128 nested substitutions, with exhaustion reported as unknown coverage.
+partial. The [semantic precision settings](#bounds-and-coverage) set the
+wrapper visit and nesting budgets. Exhaustion leaves coverage unknown.
 
 Electron API identity follows proven lexical module aliases. Namespace interop
 also preserves identity when the complete Rolldown helper operations, lexical
@@ -1001,6 +998,10 @@ member and destructuring projections are retained from proven results.
 Omitted or literal node-mode arguments preserve named exports; a module-valued
 default projection requires a truthy literal node mode. Computed or extra
 arguments remain unresolved.
+Node builtins also keep their identity through the complete `__importStar` and
+`__importDefault` helpers of TypeScript and the `__toESM` helpers of esbuild and
+Rolldown. Their `default` is the module itself. Around Electron and other
+packages these added forms stay unresolved, as do helpers imported from `tslib`.
 Recognition uses structure rather than emitted names; other helper bodies and ambiguous
 runtime fallbacks remain unresolved. Captured function identities survive later global-property
 replacement, including copies through initialized aliases. Reads before an
@@ -1203,7 +1204,7 @@ a `trace-javascript-semantics` query for the `Number` boundary can return
 trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
 Changing only `--detail` changes delivery and cannot recover skipped analysis.
 
-Member-mutation analysis also has a work allowance of 524,288 alias states
+Member-mutation analysis also has a work allowance of 1,048,576 alias states
 per source, selected by the `javascript.member_mutation_alias_states` setting
 (1 to 8,388,608). Change it with `update_analysis_settings` on MCP, or with
 `REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES` for CLI or future REA processes;
@@ -1211,9 +1212,9 @@ it applies to the next `analyze_javascript_application`, `analyze_web_bundle`
 or `import-reference-source` operation. It is not a `semantic_precision` field.
 A source whose alias histories exceed it is refused with a
 `resource_constraint` that names the setting, its effective value and source,
-instead of exhausting the worker heap. Each scheduled state retains about
-1–2 KiB of worker heap until its query finishes, so a raised allowance usually
-needs a larger `max_heap_mb` too. In `analyze_javascript_application`, a
+instead of exhausting the worker heap. The default covers a 5 MB, 1,153-module
+Webpack bundle within the default 1 GiB heap. An allowance well above it can
+need a larger `max_heap_mb` too. In `analyze_javascript_application`, a
 source refused during the semantic phase keeps its completed static facts. One
 refused during the static phase still counts as parsed and keeps its
 syntax-level facts: parse status `partial`, syntax coverage,
@@ -1509,9 +1510,10 @@ For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's
 `createRequire(filename)` contract; the path is a loader-resolution fact and
-does not change the source file or call-site Evidence identity. If the filename
-cannot be proven, REA keeps the require target unresolved rather than silently
-resolving it from the caller's directory.
+does not change the source file or call-site Evidence identity. An unmodified
+`import.meta.url` or CommonJS `__filename` base is the source file itself. If
+the filename cannot be proven, REA keeps the require target unresolved rather
+than silently resolving it from the caller's directory.
 
 Module-reference graph edges, including native-addon `loads` edges, retain
 `properties.operation`: `load` identifies

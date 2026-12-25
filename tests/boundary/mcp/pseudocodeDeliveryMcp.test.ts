@@ -1,5 +1,4 @@
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
@@ -13,7 +12,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connectPseudocode = async (text: string | null) => {
   const harness = await connectGhidraMcp(
@@ -266,17 +265,13 @@ it("refuses summary delivery before calling a fixed provider without retention",
     },
     { environment: {} },
   );
-  const client = new Client(
-    { name: "pseudocode-no-retention", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "pseudocode-no-retention",
+    version: "1",
+  });
   onTestFinished(() =>
     closeVerifierResources([() => client.close(), () => server.close()]),
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const result = await client.callTool({
     name: "procedure_pseudo_code",
     arguments: { procedure: "main", detail: "summary" },

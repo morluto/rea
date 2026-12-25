@@ -1,7 +1,8 @@
 # Evidence, comparison, and verification workflows
 
-Evidence-producing tools return the complete Evidence record directly in MCP
-`structuredContent` and CLI JSON. Read `normalized_result` for operation data,
+Evidence-producing tools return an Evidence record in MCP `structuredContent`
+and CLI JSON. A summary or view can link to the complete producer record.
+Read `normalized_result` for operation data,
 and cite `evidence_id` when another tool or your explanation needs a stable
 reference. Preserve authority, limitations, coverage, and residual unknowns. If a result
 is incomplete or paginated, continue only when the remaining data matters to

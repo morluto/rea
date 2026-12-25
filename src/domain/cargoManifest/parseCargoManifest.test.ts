@@ -8,7 +8,10 @@ import {
 } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { Result } from "../result.js";
-import { CARGO_MANIFEST_FACT_BYTES } from "./cargoManifest.js";
+import {
+  CARGO_MANIFEST_BUDGETS,
+  CARGO_MANIFEST_FACT_BYTES,
+} from "./cargoManifest.js";
 
 const artifact: CargoManifest["artifact"] = {
   path: "/fixtures/Cargo.toml",
@@ -23,18 +26,27 @@ const required = <T>(result: Result<T, AnalysisError>): T => {
   return result.value;
 };
 
-const retainedFactsRefusal = <T>(result: Result<T, AnalysisError>) => {
+const retainedFactsRefusal = <T>(
+  result: Result<T, AnalysisError>,
+  effectiveValue = CARGO_MANIFEST_FACT_BYTES,
+) => {
   if (result.ok) throw new Error("Expected the retained-facts refusal");
   const error = result.error;
   if (!(error instanceof AnalysisResourceConstraintError)) throw error;
   expect(error.resource).toBe("memory");
-  expect(error.fixedAllowance).toEqual({
-    name: "The Cargo manifest retained-facts allowance",
-    kind: "bytes",
-    limit: CARGO_MANIFEST_FACT_BYTES,
+  expect(error.fixedAllowance).toBeUndefined();
+  expect(error.limit).toEqual({
+    control_kind: "parameter",
+    parameter: "max_fact_bytes",
+    effective_value: effectiveValue,
     unit: "bytes",
-    narrowing:
-      "Select a smaller complete manifest; reply paging does not increase the parser's retained-facts allowance.",
+    minimum: 1,
+    maximum: CARGO_MANIFEST_BUDGETS.max_fact_bytes.maximum,
+    default_value: CARGO_MANIFEST_FACT_BYTES,
+    applies_at: "next_call",
+  });
+  expect(error.reportedLimits).toMatchObject({
+    max_fact_bytes: effectiveValue,
   });
 };
 
@@ -473,6 +485,30 @@ exclude = [${excluded.map((e) => `"${e}"`).join(", ")}]
     expect(retainedFactsRefusal(result)).toBeUndefined();
   });
 
+  it("enforces a caller-supplied max_fact_bytes budget without reporting required_value", () => {
+    const document = parseToml(`[package]
+name = "demo"
+version = "0.1.0"
+`);
+    const refused = parseCargoManifest(document, artifact, 1);
+    expect(retainedFactsRefusal(refused, 1)).toBeUndefined();
+    const accepted = required(parseCargoManifest(document, artifact, 4096));
+    expect(accepted.packages[0]?.name).toBe("demo");
+  });
+
+  it("succeeds above the default 32 MiB max_fact_bytes when raised", () => {
+    const member = "x".repeat(17_000_000);
+    const document = { workspace: { members: [member] } };
+    expect(
+      retainedFactsRefusal(parseCargoManifest(document, artifact)),
+    ).toBeUndefined();
+    const accepted = required(
+      parseCargoManifest(document, artifact, 36 * 1024 * 1024),
+    );
+    expect(accepted.workspace.members).toHaveLength(1);
+    expect(accepted.workspace.members[0]?.length).toBe(17_000_000);
+  });
+
   it("rejects a document that is neither a package nor a workspace", () => {
     expect(parse(`[profile.release]\nlto = true\n`).ok).toBe(false);
   });
@@ -597,6 +633,129 @@ from_registry = { version = "2", registry = "internal" }
       source: "registry",
       registry: "internal",
     });
+  });
+
+  it("keeps the registry index that cargo package writes in place of a registry name", () => {
+    const value = required(
+      parse(`
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+build = false
+autolib = false
+
+[lib]
+name = "demo"
+path = "src/lib.rs"
+
+[dependencies.helper]
+version = "1"
+registry-index = "https://example.test/index"
+
+[dependencies.sparse]
+version = "2"
+registry-index = "sparse+https://user:token@example.test/index/"
+
+[dependencies.local]
+path = "../local"
+version = "3"
+registry-index = "https://example.test/index"
+
+[dependencies.public]
+version = "4"
+`),
+    );
+    expect(
+      value.dependencies.map(({ name, source, source_detail, registry }) => ({
+        name,
+        source,
+        source_detail,
+        registry,
+      })),
+    ).toEqual([
+      {
+        name: "helper",
+        source: "registry",
+        source_detail: "https://example.test/index",
+        registry: "https://example.test/index",
+      },
+      {
+        name: "sparse",
+        source: "registry",
+        source_detail: "sparse+https://example.test/index/",
+        registry: "sparse+https://example.test/index/",
+      },
+      {
+        name: "local",
+        source: "path",
+        source_detail: "../local",
+        registry: "https://example.test/index",
+      },
+      {
+        name: "public",
+        source: "registry",
+        source_detail: null,
+        registry: null,
+      },
+    ]);
+    expect(value.diagnostics).toEqual([]);
+    expect(value.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it.each([
+    [
+      'registry = "internal", registry-index = "https://example.test/index"',
+      "internal",
+      "registry and registry-index are both declared",
+    ],
+    ["registry-index = 7", null, "registry-index is not a string"],
+    ["registry = 7", null, "registry is not a string"],
+    [
+      'registry = 7, registry-index = "https://example.test/index"',
+      "https://example.test/index",
+      "registry is not a string",
+    ],
+  ])(
+    "diagnoses a registry source Cargo refuses: %s",
+    (fields, registry, message) => {
+      const value = required(
+        parse(`
+[package]
+name = "demo"
+
+[dependencies]
+helper = { version = "1", ${fields} }
+`),
+      );
+      expect(value.dependencies).toMatchObject([
+        { name: "helper", source: "registry", registry },
+      ]);
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: "/dependencies/helper",
+          message: expect.stringContaining(message),
+        },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("accepts both registry keys beside workspace = true, as Cargo does", () => {
+    const value = required(
+      parse(`
+[package]
+name = "demo"
+
+[dependencies]
+helper = { workspace = true, registry = "internal", registry-index = "https://example.test/index" }
+`),
+    );
+    expect(value.dependencies).toMatchObject([
+      { name: "helper", source: "workspace", registry: "internal" },
+    ]);
+    expect(value.diagnostics).toEqual([]);
   });
 
   it("leaves an inherited default-features unstated instead of enabled", () => {
