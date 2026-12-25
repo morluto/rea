@@ -33,6 +33,46 @@ it.each([
 });
 
 it.each([
+  [
+    "a bound string callback",
+    `const callback = "code"; setTimeout(callback, 0)`,
+  ],
+  ["a bound numeric callback", `const callback = 1; setTimeout(callback, 0)`],
+  ["a bound BigInt callback", `const callback = 1n; setTimeout(callback, 0)`],
+  ["a bound regexp callback", `const callback = /re/; setTimeout(callback, 0)`],
+  [
+    "a callback bound to another binding",
+    `const literal = "code"; const callback = literal; setTimeout(callback, 0)`,
+  ],
+  [
+    "a bound string setInterval callback",
+    `const callback = "code"; setInterval(callback, 0)`,
+  ],
+  [
+    "a bound string setImmediate callback",
+    `const callback = "code"; setImmediate(callback)`,
+  ],
+] as const)("emits no node timers schedule for %s", (_name, call) => {
+  expect(nodeTimersCalls(call)).toEqual([]);
+});
+
+it.each([
+  [
+    "a bound function",
+    `const callback = function () {}; setTimeout(callback, 0)`,
+  ],
+  [
+    "a reassigned callback",
+    `let callback = "code"; callback = () => {}; setTimeout(callback, 0)`,
+  ],
+  ["a bound class", `const callback = class {}; setTimeout(callback, 0)`],
+] as const)("keeps the node timers schedule for %s", (_name, call) => {
+  expect(nodeTimersCalls(call)).toEqual([
+    { kind: "schedule", method: "setTimeout" },
+  ]);
+});
+
+it.each([
   ["a function expression", `setTimeout(function () {}, 0)`, "setTimeout"],
   ["an arrow function", `setTimeout(() => {}, 0)`, "setTimeout"],
   ["an identifier", `setTimeout(fn, 0)`, "setTimeout"],
