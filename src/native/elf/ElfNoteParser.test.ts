@@ -2061,3 +2061,39 @@ it.each([
     );
   },
 );
+
+it.each(["program", "section"] as const)(
+  "refuses a short %s note read ending at a valid note boundary",
+  async (ownership) => {
+    const first = gnuAbiTagNote();
+    const notes = Buffer.concat([first, gnuBuildIdNote()]);
+    const bytes = elfNoteFixture({ ownership, notes });
+    const start = bytes.indexOf(notes);
+    const source = bufferByteSource(bytes, 64);
+    const short = {
+      ...source,
+      readRange: async (offset: number, length: number) =>
+        offset === start && length === notes.length
+          ? first
+          : source.readRange(offset, length),
+    };
+    const failure = { reason: "integrity", integrityCheck: "read-coverage" };
+    await expect(
+      parseElfNotesFromHandle(
+        short,
+        { path: defaults.path, sha256: "ab".repeat(32), bytes: bytes.length },
+        defaults,
+        async () => {},
+      ),
+    ).rejects.toMatchObject(failure);
+    await expect(
+      readElfBuildIdsFromHandle(
+        short,
+        defaults,
+        64,
+        async (request) => decodeElfSectionNameRequest(request),
+        async () => {},
+      ),
+    ).rejects.toMatchObject(failure);
+  },
+);

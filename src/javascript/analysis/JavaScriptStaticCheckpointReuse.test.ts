@@ -114,6 +114,8 @@ const startWorker = async () => {
       registerHooks({ resolve(specifier, context, next) {
         if (specifier === "@zip.js/zip.js")
           throw new Error("The source worker must not load ZIP readers");
+        if (specifier === "semver")
+          throw new Error("The source worker must not load runtime support checks");
         return next(specifier, context);
       } });
       await import(${JSON.stringify(entry)});`,

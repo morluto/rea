@@ -10,7 +10,7 @@ import {
   searchGuidanceInputSchema,
 } from "../contracts/guidanceContracts.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { cliOutcomeFromResult, logProjected } from "../cliLogging.js";
+import { logCliResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
@@ -90,31 +90,29 @@ export const registerGuidanceCommands = (
           }
         }),
       run: ({ options }) =>
-        logProjected(logger, CLI_COMMANDS.guidance, async () => {
+        logCliResult(logger, CLI_COMMANDS.guidance, undefined, () => {
           const resources = (retainedResources ??= new ArtifactResourceScope());
-          const result =
-            options.action === "search"
-              ? await searchGuidance(
-                  {
-                    ...(options.query === undefined
-                      ? {}
-                      : { query: options.query }),
-                    ...(options.limit === undefined
-                      ? {}
-                      : { limit: options.limit }),
-                    ...(options.cursor === undefined
-                      ? {}
-                      : { cursor: options.cursor }),
-                  },
-                  resources,
-                )
-              : await readGuidanceSection(
-                  {
-                    locator: options.locator,
-                  },
-                  resources,
-                );
-          return cliOutcomeFromResult(result);
+          return options.action === "search"
+            ? searchGuidance(
+                {
+                  ...(options.query === undefined
+                    ? {}
+                    : { query: options.query }),
+                  ...(options.limit === undefined
+                    ? {}
+                    : { limit: options.limit }),
+                  ...(options.cursor === undefined
+                    ? {}
+                    : { cursor: options.cursor }),
+                },
+                resources,
+              )
+            : readGuidanceSection(
+                {
+                  locator: options.locator,
+                },
+                resources,
+              );
         }),
     },
     {

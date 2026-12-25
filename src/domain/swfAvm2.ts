@@ -279,7 +279,7 @@ export const inferAvm2 = (
         | "constructprop",
       id = input.uint(),
     ) => {
-      const key = pools.multinameKeys?.get(id);
+      const key = pools.lookupKeys?.get(id);
       const name =
         key !== undefined
           ? { lookup: key }
@@ -294,9 +294,14 @@ export const inferAvm2 = (
         const base = source.pop(operation !== "deleteproperty");
         if (base.scope && base.scope.id !== id) return fail("unsupported");
         const receiver = base.text;
-        const label = source.string(name.lookup).text;
+        const notation = lexical("AVM2");
+        const lookup = name.lookup;
+        const label =
+          typeof lookup === "string"
+            ? `${id}, ${source.string(lookup).text}`
+            : `${notation}.qname(${id}, ${source.string(lookup.namespace).text}, ${source.string(lookup.name).text})`;
         const extra = values ? `, ${values}` : "";
-        return `${lexical("AVM2")}.${operation}(${receiver}, ${id}, ${label}${extra})`;
+        return `${notation}.${operation}(${receiver}, ${label}${extra})`;
       }
       const target = member(name, operation !== "deleteproperty");
       if (write) return `${target} = ${values}`;
@@ -305,9 +310,22 @@ export const inferAvm2 = (
       const construct = operation === "constructprop" ? "new " : "";
       return `${construct}${target}(${values})`;
     };
+    const readSavedUse = () => {
+      const op = input.reader.bytes[input.offset];
+      if (op !== 0x46 && op !== 0x4f) return readIndex();
+      const call = new AbcCursor(reader);
+      call.offset = input.offset + 1;
+      const id = call.uint();
+      if (
+        call.uint() !== 1 ||
+        pools.indexedNames?.has(id) ||
+        pools.runtimeNames?.has(id)
+      )
+        return fail("unsupported");
+    };
     const writeProperty = (op: number) => {
       const statement = access(op === 0x68 ? "initproperty" : "setproperty");
-      locals.emitPropertyWrite(statement + ";", input, readIndex);
+      locals.emitPropertyWrite(statement + ";", input, readSavedUse);
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
@@ -528,7 +546,7 @@ export const inferAvm2 = (
             const id = input.uint();
             const scope = { id, strict: op === 0x5d };
             let text = "";
-            if (pools.multinameKeys?.has(id)) {
+            if (pools.lookupKeys?.has(id)) {
               limits.scopeAccess?.();
               text = locals.scopeExpression(scope);
               source.charge(text);
@@ -555,7 +573,7 @@ export const inferAvm2 = (
             const id = input.uint();
             if (
               source.stack.at(-1)?.scope?.id === id &&
-              !pools.multinameKeys?.has(id)
+              !pools.lookupKeys?.has(id)
             ) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(access("getproperty", id));

@@ -7,6 +7,7 @@ import { providerCapabilitySet } from "../contracts/toolOutputSchemaPrimitives.j
 import { providerCapabilitySets } from "./binary/BinarySessionStatus.js";
 import { sqliteDatabaseCapability } from "./sqlite/SqliteDatabaseCapability.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
+import { toolFamilyScope } from "../contracts/toolFamilyIds.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
 import { progressiveCatalogIdentity } from "../contracts/catalog/catalogDiscovery.js";
 import {
@@ -37,9 +38,7 @@ export const runSessionStatus = async (
       const catalog = catalogIdentityForToolFamilies(
         COMPACT_INPUT_SCHEMA_PRESENTATION,
         resolveMcpOutputSchemaProfile(config.value.mcpOutputSchemaProfile),
-        config.value.mcpToolFamilies === undefined
-          ? undefined
-          : new Set(config.value.mcpToolFamilies),
+        toolFamilyScope(config.value.mcpToolFamilies),
       );
       return ok<JsonValue>({
         ...status,

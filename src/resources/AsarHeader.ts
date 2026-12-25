@@ -142,17 +142,11 @@ const ASAR_EXTENT_REFUSALS = {
       offset: 0,
       field: "pickle-prefix",
     }),
-  "leaves-container": () =>
-    truncatedArtifact("asar", "ASAR header leaves its observed container", {
-      offset: 8,
-      field: "header",
-    }),
 } as const satisfies Record<string, () => ArtifactReaderFailure>;
 type AsarExtentRefusal = keyof typeof ASAR_EXTENT_REFUSALS;
 
 const parseAsarHeaderExtents = (
   prefix: Uint8Array,
-  archiveBytes?: number,
 ): Result<Omit<AsarHeaderExtents, "archiveBytes">, AsarExtentRefusal> => {
   if (prefix.byteLength < 16) return err("truncated");
   const reader = new BinaryReader(
@@ -170,13 +164,6 @@ const parseAsarHeaderExtents = (
     jsonBytes > payloadBytes - 4
   )
     return err("invalid-pickle-extents");
-  if (
-    archiveBytes !== undefined &&
-    (!Number.isSafeInteger(archiveBytes) ||
-      archiveBytes < 8 ||
-      headerBytes > archiveBytes - 8)
-  )
-    return err("leaves-container");
   return ok({ headerBytes, jsonBytes });
 };
 
@@ -418,14 +405,33 @@ export const admitAsarHeader = async (
       ? truncatedArtifact("asar", "Truncated ASAR size pickle", {
           offset: 0,
           field: "pickle-prefix",
+          availableBytes: observed.size,
+          requiredBytes: 16,
         })
       : new ArtifactReaderFailure(
           "integrity",
           "ASAR size pickle read ended before the measured file size",
           { integrityCheck: "read-coverage" },
         );
-  const parsed = parseAsarHeaderExtents(prefix, observed.size);
+  const parsed = parseAsarHeaderExtents(prefix);
   if (!parsed.ok) throw ASAR_EXTENT_REFUSALS[parsed.error]();
+  if (!Number.isSafeInteger(observed.size) || observed.size < 16)
+    throw new ArtifactReaderFailure(
+      "integrity",
+      "ASAR size pickle exceeds the measured file size",
+      { integrityCheck: "read-coverage" },
+    );
+  if (parsed.value.headerBytes > observed.size - 8)
+    throw truncatedArtifact(
+      "asar",
+      "ASAR header leaves its observed container",
+      {
+        offset: 8,
+        field: "header",
+        availableBytes: observed.size - 8,
+        requiredBytes: parsed.value.headerBytes,
+      },
+    );
   if (parsed.value.headerBytes > admission.maximumBytes)
     throw asarHeaderAdmissionFailure(admission, parsed.value.headerBytes);
   return {

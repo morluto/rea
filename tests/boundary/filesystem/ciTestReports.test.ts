@@ -1506,6 +1506,12 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       await annotate("passing note <&>", "detail");
     });
     it.skip("skipped", () => {});
+    it.skip("skipped <&>", () => {});
+    it.skip("skipped 界", () => {});
+    it("skips after logging", ({ skip }) => {
+      console.log("before skip");
+      skip();
+    });
     it("failure <&>", () => {
       console.log("界".repeat(70000));
       console.error("captured stderr");
@@ -1551,6 +1557,9 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     "passing stdout",
     "passing stderr",
     "passing note &lt;&amp;&gt;",
+    "skipped &lt;&amp;&gt;",
+    "skipped 界",
+    "before skip",
     "<skipped/>",
     "fixture failure",
     "captured stderr",
@@ -1559,6 +1568,44 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   ])
     expect(reference).toContain(diagnostic);
   expect(await xml("merged.xml")).toBe(reference);
+});
+
+it("keeps JUnit times in decimal seconds at Vitest's rounding boundaries", async () => {
+  const { default: Reporter } =
+    await import("../../../scripts/ci/junit-reporter.mjs");
+  const root = await createTestTempDirectory("rea-ci-junit-time-");
+  const durations = [
+    0, 0.000001, 0.00099999, 0.001, 1.2345670000001, 1.234567049, 1.23456705,
+    1.234567051, 999.99999999, 1000, 1234567.89,
+  ];
+  const tasks = durations.map((duration, i) => ({
+    name: String(i),
+    type: "test",
+    mode: "run",
+    annotations: [],
+    benchmarks: [],
+    result: { state: "pass", duration },
+  }));
+  const reporter = new Reporter();
+  reporter.onInit({
+    config: { root, outputFile: { junit: "times.xml" } },
+    logger: { log() {} },
+  });
+  const task = { type: "suite", filepath: join(root, "times.test.js"), tasks };
+  await reporter.onTestRunEnd([{ task }], []);
+  const xml = await readFile(join(root, "times.xml"), "utf8");
+  const times = Array.from(
+    xml.matchAll(/<testcase [^>]* time="([^"]+)"/gu),
+    (match) => match[1],
+  );
+  expect(times).toEqual(
+    durations.map((ms) =>
+      (ms / 1000).toLocaleString("en-US", {
+        useGrouping: false,
+        maximumFractionDigits: 10,
+      }),
+    ),
+  );
 });
 
 async function expectLocationReuse(
@@ -2027,16 +2074,21 @@ it("omits only anonymous names matching their function row index", async () => {
       fn("(anonymous_1)"),
       fn("(anonymous_03)"),
       { ...fn("(anonymous_4)"), skip: true },
+      { ...fn("(anonymous_5)"), decl: { ...loc, end: { line: 1, column: 2 } } },
+      ...Array.from({ length: 64 }, (_, i) => fn(`(anonymous_${i + 6})`)),
     ],
     [],
   ];
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   expect(tables[1]?.[1]).toEqual([-6, -6]);
+  expect(tables[1]?.[5]).toEqual([-4, -6]);
+  expect(tables[1]?.at(-1)).toEqual([-6, -6]);
   expect(unpackRanges(structuredClone(tables), "finite")).toBe(false);
   expect(unpackRanges(tables, "anonymous")).toBe(true);
   expect(JSON.stringify(tables)).toBe(expected);
   expect(unpackRanges([[], [[1, 0]], []], "anonymous")).toBe(false);
+  expect(unpackRanges([[], [[1, loc]], []], "anonymous")).toBe(false);
   expect(unpackRanges([[], [], [[1, 1]]], "anonymous")).toBe(false);
 });
 
