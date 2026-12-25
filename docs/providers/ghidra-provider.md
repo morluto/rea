@@ -68,6 +68,14 @@ hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra
 language; family recognition alone does not establish them.
 
+Xtensa code, such as an ESP32's, repeats short stretches with a `loop`, `loopgtz`
+or `loopnez` instruction instead of a jump back. Ghidra 12.2 shows such a stretch
+once ([Ghidra issue 9027](https://github.com/NationalSecurityAgency/ghidra/issues/9027)).
+After a fresh import's analysis, REA connects the end of each loop to its start, so
+pseudocode, basic blocks and references show the repeat. A session limitation gives
+the counts. In existing-project mode REA changes nothing, and it cannot connect a loop
+whose end does not decode. A result for a function with such a loop names it.
+
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the
 signal. Confirm resource causes from process output or host/container records;

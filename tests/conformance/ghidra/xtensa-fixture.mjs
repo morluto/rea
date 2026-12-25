@@ -66,6 +66,19 @@ export const XTENSA_CALL0_C_FIXTURE_VALUES = {
   constant: 0x1234567,
 };
 
+export const XTENSA_LOOP_FIXTURE_TEXT = Buffer.from(
+  "3641000c047683044242001b221df0",
+  "hex",
+);
+export const XTENSA_LOOP_FIXTURE_SYMBOLS = {
+  rea_xtensa_clear: { address: BASE, size: 15, type: "FUNC" },
+};
+export const XTENSA_LOOP_FIXTURE_INSTRUCTIONS = {
+  loop: BASE + 5,
+  body: BASE + 8,
+  last: BASE + 11,
+};
+
 const TEXT_OFFSET = 0x1000;
 const descriptorText = (abi) => `USE_ABSOLUTE_LITERALS=0\nABI=${abi}\n`;
 
@@ -108,6 +121,14 @@ const CALL0 = {
   symbols: XTENSA_CALL0_FIXTURE_SYMBOLS,
   entry: "rea_xtensa_call0_entry",
   abi: "1",
+};
+
+const LOOP = {
+  text: XTENSA_LOOP_FIXTURE_TEXT,
+  base: BASE,
+  symbols: XTENSA_LOOP_FIXTURE_SYMBOLS,
+  entry: "rea_xtensa_clear",
+  abi: "0",
 };
 
 export function xtensaFixtureBytes() {
@@ -239,6 +260,10 @@ const writeFixture = async (directory, name, bytes) => {
 
 export function writeXtensaFixture(directory) {
   return writeFixture(directory, "xtensa-windowed.elf", xtensaFixtureBytes());
+}
+
+export function writeXtensaLoopFixture(directory) {
+  return writeFixture(directory, "xtensa-loop.elf", layoutFixture(LOOP));
 }
 
 export function writeXtensaCall0Fixture(directory) {

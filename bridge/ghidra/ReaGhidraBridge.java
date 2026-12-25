@@ -795,6 +795,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA Xtensa calling convention", null);
         if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));
+        String xtensaLoops = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString(ReaGhidraXtensaLoops.REPORT_KEY, null);
+        if (xtensaLoops != null) result.add("xtensa_hardware_loops", JsonParser.parseString(xtensaLoops));
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA RISC-V calling convention", null);
         if (riscvCallingConvention != null) result.add("riscv_calling_convention", JsonParser.parseString(riscvCallingConvention));
@@ -6902,6 +6905,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
+        private final boolean checkHardwareLoops =
+            "Xtensa".equals(currentProgram.getLanguage().getProcessor().toString());
         private final List<String> limitations = new ArrayList<>();
         private boolean inferredNoReturnCall;
         private final Set<Address> observedLoaderRelocations = new HashSet<>();
@@ -6948,6 +6953,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
             }
+            if (checkHardwareLoops && ReaGhidraXtensaLoops.runsOnceInPseudocode(instruction) &&
+                !retain("The hardware loop at " + canonicalAddress(instruction.getAddress()) +
+                    " repeats the instructions that follow it. Ghidra does not connect its end to its start, " +
+                    "so pseudocode and basic blocks show that code running once. Read the count from the " +
+                    "register that the instruction names.")) return;
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
                     String seh = borlandSehHandlerLimitation(

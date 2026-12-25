@@ -33,6 +33,7 @@ import {
   buildXtensaCall0CFixture,
   mutateXtensaFixture,
   writeXtensaCall0Fixture,
+  writeXtensaLoopFixture,
   writeXtensaFixture,
   XTENSA_C_FIXTURE_VALUES,
   XTENSA_CALL0_C_FIXTURE_VALUES,
@@ -43,6 +44,8 @@ import {
   XTENSA_FIXTURE_INSTRUCTIONS,
   XTENSA_FIXTURE_LITERAL,
   XTENSA_FIXTURE_SYMBOLS,
+  XTENSA_LOOP_FIXTURE_INSTRUCTIONS,
+  XTENSA_LOOP_FIXTURE_SYMBOLS,
 } from "../tests/conformance/ghidra/xtensa-fixture.mjs";
 import {
   mcpTextValue,
@@ -188,6 +191,7 @@ try {
         loader: "auto-from-header",
         language_id: "auto-from-header",
         compiler_spec_id: "auto-default",
+        xtensa_hardware_loops: "loop-back-v1",
         ...(abi === "call0"
           ? { xtensa_calling_convention: "call0-prototype-v1" }
           : {}),
@@ -334,6 +338,36 @@ try {
     dossierEvidence.normalized_result,
   );
   assert.equal(dossier.pseudocode, entryCode);
+
+  await call("close_binary");
+  const loops = await writeXtensaLoopFixture(workspace);
+  await open(loops.path, loops.sha256);
+  const cleared = await evidenceOf("analyze_function", {
+    procedure: hex(XTENSA_LOOP_FIXTURE_SYMBOLS.rea_xtensa_clear.address),
+    detail: "complete",
+  });
+  const clear = functionDossierSchema.parse(cleared.normalized_result);
+  assert.match(clear.pseudocode, /\b(?:while|for)\b/u, clear.pseudocode);
+  assert.doesNotMatch(clear.pseudocode, />> 4/u);
+  assert.ok(
+    (await deliveredLimitations(cleared)).some((item) =>
+      item.includes("connected the end of 1 of 1 loops"),
+    ),
+  );
+  const last = await call("inspect_native_instruction", {
+    address: hex(XTENSA_LOOP_FIXTURE_INSTRUCTIONS.last),
+  });
+  assert.equal(last.bytes, "1b22");
+  assert.ok(
+    last.references.some(
+      ({ target_address }) =>
+        BigInt(target_address) ===
+        BigInt(XTENSA_LOOP_FIXTURE_INSTRUCTIONS.body),
+    ),
+    JSON.stringify(last),
+  );
+  await call("close_binary");
+  await open(fixture.path, fixture.sha256);
 
   const refusals = [];
   for (const [change, reason] of [
