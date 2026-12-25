@@ -950,6 +950,12 @@ A string conversion prints as `String(value)`. An object conversion prints
 as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
 other values unchanged.
 
+In an XML literal, `AVM2.esc_xelem(value)` escapes element content and
+`AVM2.esc_xattr(value)` escapes an attribute value. Before an XML filter,
+`AVM2.checkfilter(rows)` keeps the input if it is an `XML` or `XMLList`
+and throws a `TypeError` otherwise. These helpers describe the bytecode.
+REA does not evaluate the XML or run the filter.
+
 A coercion to a string or object maps both `null` and `undefined` to `null`.
 The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that

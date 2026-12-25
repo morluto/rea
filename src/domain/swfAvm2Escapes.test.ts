@@ -42,20 +42,16 @@ it("keeps the escaped value inside a larger expression", () => {
 });
 
 it.each([0x71, 0x72, 0x78])(
-  "leaves an E4X operation without a value opaque",
+  "reports E4X operation %i without a value as malformed",
   (opcode) => {
     expect(infer([opcode])).toEqual({ status: "malformed", offset: 0 });
   },
 );
 
-it.each([
-  [0x71, "AVM2"],
-  [0x72, "AVM2"],
-  [0x78, "AVM2"],
-] as const)(
-  "refuses the E4X operation %# when its helper is shadowed",
-  (opcode, parameter) => {
-    expect(infer([0xd1, opcode], parameter)).toEqual({
+it.each([0x71, 0x72, 0x78])(
+  "refuses the E4X operation %i when its helper is shadowed",
+  (opcode) => {
+    expect(infer([0xd1, opcode], "AVM2")).toEqual({
       status: "unsupported",
       offset: 1,
     });
