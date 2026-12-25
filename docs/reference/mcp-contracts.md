@@ -1049,6 +1049,14 @@ and report the unavailable XML. See
 [offline Windows event logs](../guides/data/evtx-archives.md) for coverage,
 record paging, and resource limits.
 
+## Saved .NET trace events
+
+Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
+recorded events and their providers, and reports events the recorder dropped.
+It does not decode payloads or contact a running process. See
+[saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
+loss and coverage.
+
 ## Retained application Evidence inputs
 
 `analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
@@ -2595,7 +2603,8 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;

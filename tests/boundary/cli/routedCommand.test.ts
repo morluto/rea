@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import {
   createCommandCli,
@@ -46,7 +47,7 @@ const harness = () => {
         },
         async (input, { cliOptions }) => {
           calls.push({ route: "archive", cliOptions, input });
-          return {};
+          return new CliOutcome({});
         },
         {
           takes: async ({ path }) => String(path).endsWith(".asar"),
@@ -58,7 +59,7 @@ const harness = () => {
         { ...command, sessionTarget: { description: "Target" } },
         async (input, { cliOptions }) => {
           calls.push({ route: "program", cliOptions, input });
-          return {};
+          return new CliOutcome({});
         },
         { requirement: "a program target" },
       ),
@@ -155,7 +156,7 @@ it("refuses routes that check a shared JSON input differently", () => {
         jsonInputs: { policy: "policy must be JSON" },
         jsonInputChecks: { policy: check },
       },
-      async () => ({}),
+      async () => new CliOutcome({}),
       { takes: async () => true, requirement: name },
     );
   expect(() =>
@@ -189,7 +190,7 @@ it("accepts structurally matching shared options and rejects differing constrain
         ...command,
         positionals: ["path"],
       },
-      async () => ({}),
+      async () => new CliOutcome({}),
       { takes: async () => true, requirement: name },
     );
   expect(() =>
