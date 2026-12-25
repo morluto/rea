@@ -116,6 +116,8 @@
 
 - Stop suggesting `raw-binary` and the any-file tools when an ELF, Mach-O or MZ header is cut short; the refusal now points at the reported truncation instead. [#23586](https://github.com/morluto/rea/issues/23586). Thanks @njagan04.
 
+- Keep Java runtime resources listed with unknown contents when a compression stage is not marked final, even if the sizes match. [#24728](https://github.com/morluto/rea/pull/24728). Thanks @XiaoBinGan.
+
 - Keep readable ZIP entries and report how many bytes remain when the end comment is cut. [#24193](https://github.com/morluto/rea/issues/24193).
 
 - Report the declared end and available bytes when a DOS MZ load module or relocation table is truncated. [#24372](https://github.com/morluto/rea/pull/24372). Thanks @XiaoBinGan.

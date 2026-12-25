@@ -8,6 +8,7 @@ export interface JimageMember {
   readonly data: string | Buffer;
   readonly decompressor?: string;
   readonly intermediateSize?: number;
+  readonly terminal?: boolean;
   readonly attributes?: Readonly<Record<number, number>>;
 }
 
@@ -94,7 +95,7 @@ export const buildJimage = (
       write64(header, 12, member.intermediateSize ?? plain.length, little);
       write32(header, 20, string(member.decompressor), little);
       write32(header, 24, 0xffffffff, little);
-      header[28] = 1;
+      header[28] = member.terminal === false ? 0 : 1;
       stored = Buffer.concat([header, body]);
     }
     locate({
