@@ -2019,3 +2019,28 @@ it.each([
     });
   },
 );
+
+it.each([
+  [0, 0, 8, "storage_count"],
+  [0, 7, 8, "storage_count"],
+  [0, 8, 32, "storage_record"],
+  [0, 31, 32, "storage_record"],
+  [32, 7, 8, "storage_count"],
+] as const)(
+  "bounds a legacy storage at relative offset %i with %i bytes available",
+  async (relative, available, required, field) => {
+    const { bytes, dataStart } = legacyCheckpointFixture();
+    const offset = dataStart + relative;
+    const error = await refusal(bytes.subarray(0, offset + available));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset,
+        field,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+  },
+);
