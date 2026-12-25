@@ -101,6 +101,14 @@ const installed = async (
   return { kuna, installation: result.value };
 };
 
+const specTree = async (prefix: string) => {
+  const root = await createTestTempDirectory(prefix);
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  return { root, specs };
+};
+
 it("keeps an unchanged specification tree in the profile and export key", async () => {
   const root = await createTestTempDirectory("rea-kuna-spec-stable-");
   const specs = join(root, "specs");
@@ -276,10 +284,7 @@ it("refuses a launch when the tree differs from the committed profile", async ()
 });
 
 it("serves an adopted project without hashing the specification tree", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-cached-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-cached-");
   const { open } = await session(
     "rea-kuna-spec-cached-session-",
     {},
@@ -346,10 +351,7 @@ it("uses one unknown fence for the profile and the export key", async () => {
 });
 
 it("returns a typed cancellation when the spec scan is aborted", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-cancel-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-cancel-");
   const { open } = await session(
     "rea-kuna-spec-cancel-session-",
     {},
@@ -380,10 +382,7 @@ it("returns a typed cancellation when the spec scan is aborted", async () => {
 });
 
 it("does not cancel the export when the standalone decompile scan is aborted", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-independent-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-independent-");
   const { open, kuna } = await session(
     "rea-kuna-spec-independent-session-",
     {},
@@ -449,10 +448,7 @@ it("does not cancel the export when the standalone decompile scan is aborted", a
 });
 
 it("reports a spec close that fails after its wait is cancelled", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-cancel-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-cancel-close-");
   const { open } = await session(
     "rea-kuna-spec-cancel-close-session-",
     {},
@@ -525,10 +521,7 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
 });
 
 it("charges spec scan time against the child deadline", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-budget-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-budget-");
   const { open, kuna } = await session(
     "rea-kuna-spec-budget-session-",
     {},
@@ -574,10 +567,7 @@ it("charges spec scan time against the child deadline", async () => {
 });
 
 it("returns a typed timeout when the spec scan exceeds the operation deadline", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-timeout-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-timeout-");
   const { open, kuna } = await session(
     "rea-kuna-spec-timeout-session-",
     {},
@@ -633,10 +623,7 @@ it("returns a typed timeout when the spec scan exceeds the operation deadline", 
 });
 
 it("bounds an installation spec read with the function timeout", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-install-timeout-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { root, specs } = await specTree("rea-kuna-spec-install-timeout-");
   const kuna = await writeFakeKuna(root);
   const original = StableFileHash.hashStableFile;
   let markStarted: () => void = () => undefined;
@@ -691,10 +678,7 @@ it("bounds an installation spec read with the function timeout", async () => {
 });
 
 it("scans again after a clean installation spec timeout", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-timeout-retry-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-timeout-retry-");
   const { open } = await session(
     "rea-kuna-spec-timeout-retry-session-",
     {},
@@ -741,10 +725,7 @@ it("scans again after a clean installation spec timeout", async () => {
 });
 
 it("keeps a spec-file close failure on the timeout that stopped the read", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-timeout-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-timeout-close-");
   const { open, kuna } = await session(
     "rea-kuna-spec-timeout-close-session-",
     {},
@@ -805,10 +786,7 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
 });
 
 it("keeps a shared export's spec-close lease after the starting client closes", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-shared-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-shared-");
   const { open, provider } = await session(
     "rea-kuna-spec-shared-session-",
     {},
