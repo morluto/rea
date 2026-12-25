@@ -616,6 +616,15 @@ it("keeps a portable CI reporter on static checks and portable tests", async () 
     if (flag !== "code") expect(plan[flag]).toBe(false);
 });
 
+it("selects package verification for changes to the installed MCP canary Evidence client", async () => {
+  expect(
+    await classifyPaths(["scripts/lib/complete-evidence.mjs"]),
+  ).toMatchObject({
+    code: true,
+    package: true,
+  });
+});
+
 it("keeps Markdown summary formatting portable without narrowing changes to the planner", async () => {
   const summary = "scripts/ci/summary-text.mjs";
   const planner = "scripts/ci/plan.mjs";
