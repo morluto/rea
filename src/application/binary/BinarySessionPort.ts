@@ -78,7 +78,7 @@ export interface BinarySessionPort
     completionFailure: (
       value: Result<Value, AnalysisError>,
       error: AnalysisError,
-    ) => AnalysisError,
+    ) => AnalysisError | Promise<AnalysisError>,
     operationName?: string,
     cleanupRecovery?: (
       failure: AnalysisError | undefined,

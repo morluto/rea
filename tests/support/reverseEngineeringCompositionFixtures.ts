@@ -78,4 +78,60 @@ export const unusedReverseEngineeringCommands = (
       repair: fixtureCommandRepair,
       identity: { id: "test.rizin", name: "Test Rizin", version: null },
     }),
+  radare2: () =>
+    ok({
+      executable: "unused-radare2",
+      arguments: [path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.radare2", name: "Test Radare2", version: null },
+    }),
+  radare2Inspect: () =>
+    ok({
+      executable: "unused-radare2",
+      arguments: ["-c", "iSj", path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.radare2", name: "Test Radare2", version: null },
+    }),
+  radiff2: () =>
+    ok({
+      executable: "unused-radiff2",
+      arguments: [path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.radiff2", name: "Test radiff2", version: null },
+    }),
+  rabin2: () =>
+    ok({
+      executable: "unused-rabin2",
+      arguments: ["-Ij", path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rabin2", name: "Test rabin2", version: null },
+    }),
+  rasm2: () =>
+    ok({
+      executable: "unused-rasm2",
+      arguments: ["-d", "90"],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rasm2", name: "Test rasm2", version: null },
+    }),
+  rafind2: () =>
+    ok({
+      executable: "unused-rafind2",
+      arguments: ["-j", "-s", "needle", path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rafind2", name: "Test rafind2", version: null },
+    }),
+  rahash2: () =>
+    ok({
+      executable: "unused-rahash2",
+      arguments: ["-j", "-a", "sha256", path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rahash2", name: "Test rahash2", version: null },
+    }),
+  rasign2: () =>
+    ok({
+      executable: "unused-rasign2",
+      arguments: ["-j", path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rasign2", name: "Test rasign2", version: null },
+    }),
 });

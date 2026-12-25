@@ -770,7 +770,7 @@ export class BinarySession
     completionFailure: (
       value: Result<Value, AnalysisError>,
       error: AnalysisError,
-    ) => AnalysisError,
+    ) => AnalysisError | Promise<AnalysisError>,
     operationName = "execute_rizin_command",
     cleanupRecovery?: (
       failure: AnalysisError | undefined,
@@ -845,7 +845,7 @@ export class BinarySession
       if (retireTarget) {
         const retired = await this.#closeActive({});
         if (!retired.ok) {
-          const primary = completionFailure(value, retired.error);
+          const primary = await completionFailure(value, retired.error);
           const failure =
             retired.error.cleanupIncomplete && primary !== retired.error
               ? analysisErrorWithCleanupDependencies(
@@ -864,10 +864,15 @@ export class BinarySession
           );
         }
       }
-      if (isAborted(signal))
-        return err(
-          completionFailure(value, cancelledBy(operationName, signal)),
+      if (isAborted(signal)) {
+        const failure = await completionFailure(
+          value,
+          cancelledBy(operationName, signal),
         );
+        if (failure.cleanupIncomplete)
+          this.#externalMutationCleanupFailure = failure;
+        return err(failure);
+      }
       return ok(value);
     });
   }
@@ -1107,10 +1112,26 @@ export class BinarySession
   ): AnalysisError | undefined {
     const report = this.#unsavedCloseReport(active);
     if (report === null) return undefined;
-    return new AnalysisCapabilityUnavailableError(
+    const providerId =
       this.#pendingCleanup?.run.route.identity.id ??
-        this.#active?.route.identity.id ??
-        "rea",
+      this.#active?.route.identity.id ??
+      "rea";
+    if ("session_edits" in report) {
+      const edits = report.session_edits.edits.join(", ");
+      return new AnalysisCapabilityUnavailableError(
+        providerId,
+        operation,
+        "this session holds edits in the engine's in-memory analysis database, and this call would release them without reporting it",
+        {
+          userMessage: `This session holds ${edits} edits that exist only in the engine's in-memory analysis database; ${operation} would discard them.`,
+          remediationAction:
+            "Call close_binary first: it discards those edits and reports them. Then repeat this call, and reapply the edits if you still need them.",
+          retry: "change_first",
+        },
+      );
+    }
+    return new AnalysisCapabilityUnavailableError(
+      providerId,
       operation,
       "this session holds Program edits whose checkpoint save was refused, and this call would release them without reporting it",
       {

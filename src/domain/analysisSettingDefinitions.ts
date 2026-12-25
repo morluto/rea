@@ -570,7 +570,7 @@ export const ANALYSIS_SETTINGS = {
     minimum: MINIMUM_DEBUGGER_COMMAND_DEADLINE_MS,
     maximum: MAX_NODE_TIMER_DELAY_MS,
     provider: "gdb",
-    relatedProviders: ["rizin"],
+    relatedProviders: ["rizin", "radare2"],
     operations: [
       "start_gdb_session",
       "gdb_console",
@@ -578,6 +578,10 @@ export const ANALYSIS_SETTINGS = {
       "start_rizin_debug_session",
       "rizin_debug_command",
       "close_rizin_debug_session",
+      "start_radare2_session",
+      "radare2_command",
+      "start_radare2_debug_session",
+      "radare2_debug_command",
     ],
   },
   "debugger.max_command_output_bytes": {

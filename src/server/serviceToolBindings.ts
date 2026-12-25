@@ -55,6 +55,7 @@ import { captureSensitiveValues } from "../domain/webNetworkCapture.js";
 import type { WebNetworkCaptureService } from "../application/WebNetworkCaptureService.js";
 import type { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import {
+  resolveRadare2CommandRequest,
   resolveRizinCommandRequest,
   type ReverseEngineeringService,
 } from "../application/reverse/ReverseEngineeringService.js";
@@ -64,9 +65,12 @@ import {
   bindCutterTools,
   bindFridaTools,
   bindGdbTools,
+  bindRadare2Tools,
+  bindRadare2DebugTools,
   bindRizinDebugTools,
   type CutterToolOptions,
   type GdbToolOptions,
+  type Radare2SessionToolOptions,
   type RizinDebugToolOptions,
 } from "./debuggerToolBindings.js";
 import {
@@ -152,7 +156,18 @@ export interface AnalysisSettingsToolOptions {
 export interface ReverseEngineeringToolOptions {
   readonly service: Pick<
     ReverseEngineeringService,
-    "inspectWithObjdump" | "executeRizinCommandValidated" | "retryCleanup"
+    | "inspectWithObjdump"
+    | "executeRizinCommandValidated"
+    | "executeRadare2CommandValidated"
+    | "compareWithRadiff2"
+    | "inspectWithRabin2"
+    | "executeRasm2"
+    | "inspectWithRafind2"
+    | "executeRahash2"
+    | "inspectWithRasign2"
+    | "inspectWithRadare2"
+    | "analyzeFunctionWithRadare2"
+    | "retryCleanup"
   >;
   readonly session: ExternalMutationAdmission | undefined;
 }
@@ -166,6 +181,18 @@ const prepareRizinCommand =
     if (!cleanup.ok) return cleanup;
     return ok((signal) =>
       service.executeRizinCommandValidated(request.value, { signal }),
+    );
+  };
+
+const prepareRadare2Command =
+  (service: ReverseEngineeringToolOptions["service"]) =>
+  async (input: unknown): Promise<Result<EvidenceCommand, AnalysisError>> => {
+    const request = resolveRadare2CommandRequest(input);
+    if (!request.ok) return request;
+    const cleanup = await service.retryCleanup("execute_radare2_command");
+    if (!cleanup.ok) return cleanup;
+    return ok((signal) =>
+      service.executeRadare2CommandValidated(request.value, { signal }),
     );
   };
 
@@ -508,8 +535,52 @@ const SERVICE_TOOL_BINDINGS = {
         prepare: prepareRizinCommand(service),
       },
     },
+    execute_radare2_command: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "evidence",
+        retryCleanup: () => service.retryCleanup("execute_radare2_command"),
+        prepare: prepareRadare2Command(service),
+      },
+    },
+    compare_with_radiff2: {
+      admission: "sdk",
+      run: (input, options) => service.compareWithRadiff2(input, options),
+    },
+    inspect_with_rabin2: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRabin2(input, options),
+    },
+    execute_rasm2: {
+      admission: "sdk",
+      run: (input, options) => service.executeRasm2(input, options),
+    },
+    inspect_with_rafind2: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRafind2(input, options),
+    },
+    execute_rahash2: {
+      admission: "sdk",
+      run: (input, options) => service.executeRahash2(input, options),
+    },
+    inspect_with_rasign2: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRasign2(input, options),
+    },
+    inspect_with_radare2: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRadare2(input, options),
+    },
+    analyze_function_with_radare2: {
+      admission: "sdk",
+      run: (input, options) =>
+        service.analyzeFunctionWithRadare2(input, options),
+    },
   })) satisfies Bind<ReverseEngineeringToolOptions>,
   rizinDebug: bindRizinDebugTools satisfies Bind<RizinDebugToolOptions>,
+  radare2: bindRadare2Tools satisfies Bind<Radare2SessionToolOptions>,
+  radare2Debug: bindRadare2DebugTools satisfies Bind<Radare2SessionToolOptions>,
   gdb: bindGdbTools satisfies Bind<GdbToolOptions>,
   browserObservation:
     bindBrowserObservationTools satisfies Bind<BrowserObservationToolOptions>,

@@ -53,7 +53,7 @@ const countBytePairs = (
   return count === 0 ? undefined : count;
 };
 
-const validateBytePatternValue = (
+export const validateBytePatternValue = (
   pattern: string,
   mask?: string,
 ): Result<null, AnalysisInputError> => {

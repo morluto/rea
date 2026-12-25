@@ -1,7 +1,9 @@
 import { spawnFailure } from "../support/process/spawnFailure.js";
 import { createHash } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 import { registerSharedReverseEngineeringEdgeCaseTests } from "../support/reverseEngineeringCompositionEdgeCases.js";
@@ -19,9 +21,12 @@ import {
 } from "../support/reverseEngineeringService.js";
 import {
   AnalysisCapabilityUnavailableError,
+  AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../../src/domain/analysisErrorCore.js";
+import { err, ok } from "../../src/domain/result.js";
 import {
+  digestFile,
   ReverseEngineeringService as CoreReverseEngineeringService,
   type FileDigestBounds,
   POST_RUN_ARTIFACT_UNREADABLE,
@@ -34,6 +39,7 @@ import {
   runOwnedCommand,
 } from "../../src/process/OwnedCommand.js";
 import type { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
+import { DarwinProcessOwnershipInspectionError } from "../../src/process/DarwinProcessRunTokenReader.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../../src/contracts/reverseEngineeringToolContracts.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { waitFor } from "../support/testWait.js";
@@ -1060,6 +1066,743 @@ it("retains an objdump command's unverified process owner until a later inspecti
     expect(runOwned).toHaveBeenCalledTimes(2);
   } finally {
     await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("retains a dependency probe's unconfirmed stop after its result is discarded", async () => {
+  const { directory, path } = await createArtifact();
+  const cleanupOwner = {
+    stop: vi.fn(async () => ({
+      status: "incomplete" as const,
+      reason: "probe child remains",
+    })),
+  } as unknown as ProviderProcessSupervisor;
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  let probeLaunches = 0;
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn) => {
+    if (spawn.arguments.includes("-v")) {
+      probeLaunches += 1;
+      if (probeLaunches === 2)
+        return Promise.reject(
+          new OwnedCommandFailure(
+            "timeout",
+            "dependency probe stop did not confirm",
+            null,
+            "probe child remains",
+            undefined,
+            ["probe-run-id", "pid:43"],
+            cleanupOwner,
+          ),
+        );
+      return Promise.resolve(
+        ownedOutput("rafind2 6.2.6 +0 abi:174 @ linux-x86_64\n"),
+      );
+    }
+    return Promise.reject(
+      new OwnedCommandFailure("timeout", "search stop did not confirm"),
+    );
+  });
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    expect(searched.ok).toBe(false);
+    expect(searched).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTimeoutError",
+        cleanupIncomplete: true,
+        message: expect.stringContaining("timed out after"),
+      },
+    });
+    expect(runOwned).toHaveBeenCalledTimes(2);
+    expect(cleanupOwner.stop).not.toHaveBeenCalled();
+
+    expect(await service.retryCleanup()).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisOutputError",
+        cleanupIncomplete: true,
+        cleanup: {
+          reason: "probe child remains",
+          resources: ["probe-run-id", "pid:43"],
+        },
+      },
+    });
+    expect(cleanupOwner.stop).toHaveBeenCalledTimes(1);
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const failedPreparation = (inspectionOwner: { close(): Promise<void> }) =>
+  new DarwinProcessOwnershipInspectionError(
+    "Process ownership inspection could not be prepared: swiftc exited 1",
+    { cleanupOwner: inspectionOwner },
+  );
+
+const expectRetainedPreparation = async (
+  service: InstanceType<typeof ReverseEngineeringService>,
+  searched: Awaited<
+    ReturnType<
+      InstanceType<typeof ReverseEngineeringService>["inspectWithRafind2"]
+    >
+  >,
+  runOwned: ReturnType<typeof vi.fn<typeof runOwnedCommand>>,
+  launches: number,
+  inspectionOwner: { close(): Promise<void> },
+): Promise<void> => {
+  if (searched.ok) throw new Error("the search unexpectedly succeeded");
+  const { error } = searched;
+  expect(error).toMatchObject({
+    _tag: "ProviderAdapterError",
+    cleanup: { resources: ["process ownership inspection"] },
+  });
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.cause).toBeInstanceOf(AggregateError);
+  expect((error.cause as AggregateError).errors[0]).toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    message: expect.stringContaining(
+      "Darwin process ownership inspection could not be prepared",
+    ),
+  });
+  expect(runOwned).toHaveBeenCalledTimes(launches);
+  expect(inspectionOwner.close).not.toHaveBeenCalled();
+  expect(await service.retryCleanup()).toMatchObject({ ok: true });
+  expect(inspectionOwner.close).toHaveBeenCalledTimes(1);
+};
+
+it("ends the helper resolution when a candidate's ownership preparation fails", async () => {
+  const { directory, path } = await createArtifact();
+  const inspectionOwner = { close: vi.fn(async () => undefined) };
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const runOwned = vi.fn<typeof runOwnedCommand>(() =>
+    Promise.reject(failedPreparation(inspectionOwner)),
+  );
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    await expectRetainedPreparation(
+      service,
+      searched,
+      runOwned,
+      1,
+      inspectionOwner,
+    );
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("retains a banner probe's inspection cleanup when its preparation fails", async () => {
+  const { directory, path } = await createArtifact();
+  const inspectionOwner = { close: vi.fn(async () => undefined) };
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  let probes = 0;
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn) => {
+    if (spawn.arguments.includes("-v") && (probes += 1) === 2)
+      return Promise.reject(failedPreparation(inspectionOwner));
+    return Promise.resolve(
+      ownedOutput("rafind2 6.2.6 +0 abi:174 @ linux-x86_64\n"),
+    );
+  });
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    await expectRetainedPreparation(
+      service,
+      searched,
+      runOwned,
+      2,
+      inspectionOwner,
+    );
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("retains a dependency probe's inspection cleanup when its preparation fails", async () => {
+  const { directory, path } = await createArtifact();
+  const inspectionOwner = { close: vi.fn(async () => undefined) };
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  await writeFile(join(directory, "r2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn) =>
+    spawn.command.endsWith("/r2")
+      ? Promise.reject(failedPreparation(inspectionOwner))
+      : Promise.resolve(
+          ownedOutput("rafind2 6.2.4 +0 abi:174 @ linux-x86_64\n"),
+        ),
+  );
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    await expectRetainedPreparation(
+      service,
+      searched,
+      runOwned,
+      3,
+      inspectionOwner,
+    );
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("keeps the first cleanup failure when the dossier and inspection both fail", async () => {
+  const { directory, path } = await createArtifact();
+  const inspectionOwner = {
+    close: vi.fn(async () => {
+      throw new Error("inspection close failed");
+    }),
+  };
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const runOwned = vi.fn<typeof runOwnedCommand>(() =>
+    Promise.reject(failedPreparation(inspectionOwner)),
+  );
+  const dossierFailure = new AnalysisOutputError(
+    "reverse_engineering_cleanup",
+    "Dossier session cleanup remains incomplete.",
+    {
+      cleanup: {
+        reason: "dossier session remains",
+        resources: ["dossier-1"],
+      },
+    },
+  );
+  let dossierFailed = false;
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+    functionAnalysis: {
+      analyze: async () => {
+        throw new Error("no dossier is requested by this test");
+      },
+      retryCleanup: async () =>
+        dossierFailed ? err(dossierFailure) : ok(null),
+      pendingCleanupOwners: () => [],
+    },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    if (searched.ok) throw new Error("the search unexpectedly succeeded");
+    dossierFailed = true;
+    const retried = await service.retryCleanup();
+    expect(retried).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        cleanup: { reason: "dossier session remains" },
+      },
+    });
+    expect(inspectionOwner.close).toHaveBeenCalledTimes(1);
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("reports retryable host capacity when the helper resolution cannot launch", async () => {
+  const { directory, path } = await createArtifact();
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const runOwned = vi.fn<typeof runOwnedCommand>(() =>
+    Promise.reject(
+      new OwnedCommandFailure(
+        "process",
+        "The rafind2 probe could not launch.",
+        null,
+        null,
+        {
+          cause: Object.assign(new Error("spawn EMFILE"), {
+            code: "EMFILE",
+          }),
+        },
+      ),
+    ),
+  );
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    expect(searched.ok).toBe(false);
+    if (searched.ok) throw new Error("Expected a capacity refusal");
+    expect(searched.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(searched.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (searched.error instanceof AnalysisResourceConstraintError) {
+      expect(searched.error.retryable).toBe(true);
+      expect(searched.error.recovery).toMatchObject({
+        measuredExhaustion: true,
+      });
+      expect(searched.error.message).toContain("host exhaustion");
+    }
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "resolves the magic helper by launching each candidate before pinning it",
+  async () => {
+    const { directory, path } = await createArtifact();
+    const decoyDirectory = join(directory, "decoy");
+    const realDirectory = join(directory, "real");
+    await mkdir(decoyDirectory, { recursive: true });
+    await mkdir(realDirectory, { recursive: true });
+    const decoy = join(decoyDirectory, "rafind2");
+    const real = join(realDirectory, "rafind2");
+    await writeFile(decoy, "#!/nonexistent/interpreter\n", { mode: 0o755 });
+    await writeFile(real, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const r2 = join(realDirectory, "r2");
+    await writeFile(r2, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const decoyLaunch = realpathSync(decoy);
+    const runOwned = vi.fn<typeof runOwnedCommand>((spawn) => {
+      if (spawn.arguments.includes("-v")) {
+        if (spawn.command === decoyLaunch)
+          return Promise.reject(
+            new OwnedCommandFailure(
+              "process",
+              "The decoy probe could not launch.",
+              null,
+              null,
+              {
+                cause: Object.assign(new Error("spawn ENOEXEC"), {
+                  code: "ENOEXEC",
+                }),
+              },
+            ),
+          );
+        return Promise.resolve(
+          ownedOutput("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\n"),
+        );
+      }
+      if (spawn.arguments.includes("-v")) {
+        return Promise.resolve(
+          ownedOutput("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\n"),
+        );
+      }
+      if (spawn.command === decoyLaunch)
+        return Promise.reject(new Error("execvp: interpreter missing"));
+      return Promise.resolve(ownedOutput());
+    });
+    const service = new ReverseEngineeringService({
+      runOwned,
+      environment: {
+        ...process.env,
+        RAFIND2_COMMAND: "rafind2",
+        PATH: `${decoyDirectory}:${realDirectory}`,
+      },
+    });
+
+    try {
+      const searched = await service.inspectWithRafind2({
+        path,
+        operation: "magic",
+      });
+      expect(searched.ok).toBe(true);
+      expect(
+        runOwned.mock.calls.map((call) => [
+          call[0].command,
+          call[0].arguments.includes("-v"),
+        ]),
+      ).toEqual([
+        [realpathSync(decoy), true],
+        [realpathSync(real), true],
+        [realpathSync(real), true],
+        [realpathSync(r2), true],
+        [realpathSync(real), false],
+      ]);
+    } finally {
+      await service.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "skips a PATH candidate the scan cannot enter and pins the next working one",
+  async () => {
+    const { directory, path } = await createArtifact();
+    const deniedDirectory = join(directory, "denied");
+    const realDirectory = join(directory, "real");
+    await mkdir(deniedDirectory, { recursive: true });
+    await mkdir(realDirectory, { recursive: true });
+    const denied = join(deniedDirectory, "rafind2");
+    const real = join(realDirectory, "rafind2");
+    await writeFile(denied, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await writeFile(real, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const r2 = join(realDirectory, "r2");
+    await writeFile(r2, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const deniedLaunch = realpathSync(denied);
+    const runOwned = vi.fn<typeof runOwnedCommand>((spawn) => {
+      if (spawn.arguments.includes("-v")) {
+        if (spawn.command === deniedLaunch)
+          return Promise.reject(
+            new OwnedCommandFailure(
+              "process",
+              "The denied candidate could not launch.",
+              null,
+              null,
+              {
+                cause: Object.assign(new Error("spawn EACCES"), {
+                  code: "EACCES",
+                }),
+              },
+            ),
+          );
+        return Promise.resolve(
+          ownedOutput("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\n"),
+        );
+      }
+      return Promise.resolve(ownedOutput());
+    });
+    const service = new ReverseEngineeringService({
+      runOwned,
+      environment: {
+        ...process.env,
+        RAFIND2_COMMAND: "rafind2",
+        PATH: deniedDirectory + ":" + realDirectory,
+      },
+    });
+
+    try {
+      const searched = await service.inspectWithRafind2({
+        path,
+        operation: "magic",
+      });
+      expect(searched.ok).toBe(true);
+      expect(
+        runOwned.mock.calls.some((call) => !call[0].arguments.includes("-v")),
+      ).toBe(true);
+      expect(
+        runOwned.mock.calls
+          .map((call) => call[0].command)
+          .filter((command) => command.includes("rafind2")),
+      ).toEqual([
+        deniedLaunch,
+        realpathSync(real),
+        realpathSync(real),
+        realpathSync(real),
+      ]);
+    } finally {
+      await service.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops at a PATH entry the filesystem cannot enter instead of launching a helper",
+  async () => {
+    const { directory, path } = await createArtifact();
+    await symlink(join(directory, "rafind2"), join(directory, "rafind2"));
+    const runOwned = vi.fn<typeof runOwnedCommand>();
+    const service = new ReverseEngineeringService({
+      runOwned,
+      environment: {
+        ...process.env,
+        RAFIND2_COMMAND: "rafind2",
+        PATH: directory,
+      },
+    });
+
+    try {
+      const searched = await service.inspectWithRafind2({
+        path,
+        operation: "magic",
+      });
+      expect(searched).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCapabilityUnavailableError",
+          message: expect.stringContaining("symlink loop"),
+        },
+      });
+      expect(runOwned).not.toHaveBeenCalled();
+    } finally {
+      await service.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it("attaches a dependency probe's unconfirmed stop to the timeout it reports", async () => {
+  const { directory, path } = await createArtifact();
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  await writeFile(join(directory, "r2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const cleanupOwner = {
+    stop: vi.fn(async () => ({
+      status: "incomplete" as const,
+      reason: "probe child remains",
+    })),
+  } as unknown as ProviderProcessSupervisor;
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn) => {
+    if (spawn.arguments.includes("-v") && spawn.command.endsWith("/r2"))
+      return Promise.reject(
+        new OwnedCommandFailure(
+          "timeout",
+          "The dependency probe stop did not confirm.",
+          null,
+          "probe child remains",
+          undefined,
+          ["probe-run-id", "pid:45"],
+          cleanupOwner,
+        ),
+      );
+    if (spawn.arguments.includes("-v"))
+      return Promise.resolve(
+        ownedOutput("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\n"),
+      );
+    return Promise.resolve(ownedOutput());
+  });
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+    });
+    expect(searched).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTimeoutError",
+        cleanupIncomplete: true,
+        cleanup: {
+          reason: "probe child remains",
+          resources: ["probe-run-id", "pid:45"],
+        },
+      },
+    });
+    expect(cleanupOwner.stop).not.toHaveBeenCalled();
+    expect(await service.retryCleanup()).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError", cleanupIncomplete: true },
+    });
+    expect(cleanupOwner.stop).toHaveBeenCalledTimes(1);
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("returns the timeout without starting a search whose preflight spent the budget", async () => {
+  const { directory, path } = await createArtifact();
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  await writeFile(join(directory, "r2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn) =>
+    spawn.arguments.includes("-v")
+      ? Promise.resolve(
+          ownedOutput("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\n"),
+        )
+      : Promise.resolve(ownedOutput()),
+  );
+  const service = new ReverseEngineeringService({
+    runOwned,
+    digest: async (file) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return digestFile(file);
+    },
+    environment: { PATH: directory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+      command_timeout_ms: 300,
+    });
+    expect(searched).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisTimeoutError" },
+    });
+    expect(
+      runOwned.mock.calls.filter(([spawn]) => !spawn.arguments.includes("-v")),
+    ).toEqual([]);
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+it("rejects a regex rafind2 cannot compile instead of reporting an empty search", async () => {
+  const { directory, path } = await createArtifact();
+  await writeFile(join(directory, "rafind2"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  let stderr = "ERROR: Cannot compile '(' regexp\n";
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn) =>
+    Promise.resolve(
+      spawn.arguments.includes("-v")
+        ? ownedOutput("rafind2 6.2.6 +0 abi:174 @ linux-x86_64\n")
+        : ownedOutput("[]", stderr),
+    ),
+  );
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { PATH: directory },
+  });
+
+  try {
+    const rejected = await service.inspectWithRafind2({
+      path,
+      operation: "regex",
+      pattern: "/(/",
+    });
+    expect(rejected.ok).toBe(true);
+    if (!rejected.ok) throw new Error("Expected a rejected search");
+    expect(rejected.value.normalized_result).toMatchObject({
+      completion_status: "rejected",
+      refusal: {
+        reason: "invalid_pattern",
+        line: "ERROR: Cannot compile '(' regexp",
+      },
+    });
+
+    stderr = "";
+    const complete = await service.inspectWithRafind2({
+      path,
+      operation: "regex",
+      pattern: "/zzzz/",
+    });
+    expect(complete.ok).toBe(true);
+    if (!complete.ok) throw new Error("Expected a completed search");
+    expect(complete.value.normalized_result).toMatchObject({
+      completion_status: "complete",
+    });
+    expect(complete.value.normalized_result).not.toHaveProperty("refusal");
+  } finally {
+    await service.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("awaits a still-settling dependency probe before reporting its timeout", async () => {
+  const { directory, path } = await createArtifact();
+  const realDirectory = join(directory, "real");
+  await mkdir(realDirectory, { recursive: true });
+  const real = join(realDirectory, "rafind2");
+  await writeFile(real, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const r2 = join(realDirectory, "r2");
+  await writeFile(r2, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const cleanupOwner = {
+    stop: vi.fn(async () => ({
+      status: "incomplete" as const,
+      reason: "abandoned probe child remains",
+    })),
+  } as unknown as ProviderProcessSupervisor;
+  const runOwned = vi.fn<typeof runOwnedCommand>((spawn, limits) => {
+    if (spawn.arguments.includes("-v")) {
+      if (spawn.command.endsWith("/r2")) {
+        return new Promise((_, reject) => {
+          setTimeout(
+            () =>
+              reject(
+                new OwnedCommandFailure(
+                  "timeout",
+                  "The dependency probe stop did not confirm.",
+                  null,
+                  "abandoned probe child remains",
+                  undefined,
+                  ["probe-run-id", "pid:44"],
+                  cleanupOwner,
+                ),
+              ),
+            Math.min(limits?.timeoutMs ?? 200, 200),
+          );
+        });
+      }
+      return Promise.resolve(
+        ownedOutput("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\n"),
+      );
+    }
+    return Promise.resolve(ownedOutput());
+  });
+  const service = new ReverseEngineeringService({
+    runOwned,
+    environment: { ...process.env, PATH: realDirectory },
+  });
+
+  try {
+    const searched = await service.inspectWithRafind2({
+      path,
+      operation: "magic",
+      command_timeout_ms: 1000,
+    });
+    expect(searched.ok).toBe(false);
+    if (searched.ok) return;
+    expect(searched.error._tag).toBe("AnalysisTimeoutError");
+    expect(searched.error.cleanupIncomplete).toBe(true);
+    expect(
+      runOwned.mock.calls.filter(([spawn]) => spawn.command.endsWith("/r2")),
+    ).toHaveLength(1);
+    await service.close().catch(() => undefined);
+    expect(cleanupOwner.stop).toHaveBeenCalledTimes(1);
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

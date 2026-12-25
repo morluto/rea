@@ -3,6 +3,13 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import type { Logger } from "pino";
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
+import { RADARE2_PROVIDER_IDENTITY } from "../radare2/Radare2Command.js";
+import { RADIFF2_PROVIDER_IDENTITY } from "../radare2/Radiff2Command.js";
+import { RABIN2_PROVIDER_IDENTITY } from "../radare2/Rabin2Command.js";
+import { RASM2_PROVIDER_IDENTITY } from "../radare2/Rasm2Command.js";
+import { RAFIND2_PROVIDER_IDENTITY } from "../radare2/Rafind2Command.js";
+import { RAHASH2_PROVIDER_IDENTITY } from "../radare2/Rahash2Command.js";
+import { RASIGN2_PROVIDER_IDENTITY } from "../radare2/Rasign2Command.js";
 
 import { createReverseEngineeringService } from "../composition/reverseEngineering.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -53,18 +60,41 @@ import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
 
+const operationProviderIds = {
+  inspect_with_objdump: OBJDUMP_PROVIDER_IDENTITY.id,
+  execute_rizin_command: RIZIN_PROVIDER_IDENTITY.id,
+  execute_radare2_command: RADARE2_PROVIDER_IDENTITY.id,
+  compare_with_radiff2: RADIFF2_PROVIDER_IDENTITY.id,
+  inspect_with_rabin2: RABIN2_PROVIDER_IDENTITY.id,
+  execute_rasm2: RASM2_PROVIDER_IDENTITY.id,
+  inspect_with_rafind2: RAFIND2_PROVIDER_IDENTITY.id,
+  execute_rahash2: RAHASH2_PROVIDER_IDENTITY.id,
+  inspect_with_rasign2: RASIGN2_PROVIDER_IDENTITY.id,
+  inspect_with_radare2: RADARE2_PROVIDER_IDENTITY.id,
+  analyze_function_with_radare2: RADARE2_PROVIDER_IDENTITY.id,
+} as const;
+
 const executeWithCleanup = async (
   service: ReverseEngineeringService,
   signal: AbortSignal,
   execute: () => Promise<Result<Evidence, AnalysisError>>,
-  operation: "inspect_with_objdump" | "execute_rizin_command",
+  operation:
+    | "inspect_with_objdump"
+    | "execute_rizin_command"
+    | "execute_radare2_command"
+    | "compare_with_radiff2"
+    | "inspect_with_rabin2"
+    | "execute_rasm2"
+    | "inspect_with_rafind2"
+    | "execute_rahash2"
+    | "inspect_with_rasign2"
+    | "inspect_with_radare2"
+    | "analyze_function_with_radare2",
 ) =>
   finishAnalysisCommand(
     execute,
     service,
-    operation === "inspect_with_objdump"
-      ? OBJDUMP_PROVIDER_IDENTITY.id
-      : RIZIN_PROVIDER_IDENTITY.id,
+    operationProviderIds[operation],
     operation,
     signal,
     undefined,
@@ -228,6 +258,274 @@ export const registerReverseEngineeringCommands = (
           signal,
           () => service.executeRizinCommand(input, { signal }),
           "execute_rizin_command",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(
+      REVERSE_ENGINEERING_TOOL_CONTRACTS,
+      "execute_radare2_command",
+    ),
+    {
+      description: "Execute one Radare2 command against a local artifact",
+      positionals: ["path", "command"],
+      fields: {
+        path: { description: "Path to the local artifact to analyze." },
+        command: { description: "One caller-selected Radare2 command." },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.executeRadare2Command(input, { signal }),
+          "execute_radare2_command",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "compare_with_radiff2"),
+    {
+      description: "Compare two local artifacts with radiff2",
+      positionals: ["path_a", "path_b"],
+      fields: {
+        path_a: {
+          description:
+            "First local artifact to compare; Evidence digests cover this path.",
+        },
+        path_b: {
+          description:
+            "Second local artifact to compare; must be a readable regular file. The result reports path_b_sha256, path_b_sha256_after and path_b_changed for it, while Evidence digests name path_a as the subject.",
+        },
+        operation: {
+          description:
+            "Comparison granularity: functions returns the -Cj -A function-level JSON diff, bytes returns the -A byte-level diff text.",
+        },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.compareWithRadiff2(input, { signal }),
+          "compare_with_radiff2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "inspect_with_rabin2"),
+    {
+      description:
+        "Inspect one local artifact with rabin2 metadata extraction; all operations are read-only",
+      positionals: ["path", "operation"],
+      fields: {
+        path: { description: "Path to the local artifact to inspect." },
+        operation: {
+          description: "Read-only rabin2 metadata operation to run.",
+        },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.inspectWithRabin2(input, { signal }),
+          "inspect_with_rabin2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "execute_rasm2"),
+    {
+      description:
+        "Convert bytes to instructions or instructions to bytes with rasm2",
+      positionals: ["operation", "input"],
+      fields: {
+        operation: {
+          description:
+            "Conversion direction: disassemble reads hex bytes, assemble reads assembly text.",
+        },
+        input: {
+          description:
+            "One line of hex bytes (disassemble) or assembly text (assemble).",
+        },
+        arch: { description: "rasm2 architecture plugin, passed as -a." },
+        bits: { description: "rasm2 register size, passed as -b." },
+        cpu: { description: "rasm2 CPU, passed as -c." },
+        endian: { description: "Byte order; big passes -e." },
+        syntax: { description: "Assembly syntax, passed as -S." },
+        address: { description: "Initial seek address, passed as -s." },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.executeRasm2(input, { signal }),
+          "execute_rasm2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "inspect_with_rafind2"),
+    {
+      description: "Search one local file with rafind2",
+      positionals: ["path", "operation"],
+      fields: {
+        path: { description: "Path to the local file to search." },
+        operation: {
+          description:
+            "Search mode: string, wide_string, regex, hex, or magic.",
+        },
+        pattern: {
+          description:
+            "Search keyword: text, /pattern/flags for regex, or hex bytes with optional '.' nibble masks. Omitted only for magic.",
+        },
+        from: { description: "Start address, passed as -f." },
+        to: { description: "Stop address, passed as -t." },
+        alignment: { description: "Hit alignment, passed as -a." },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.inspectWithRafind2(input, { signal }),
+          "inspect_with_rafind2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "execute_rahash2"),
+    {
+      description: "Hash a local file or one string with rahash2",
+      positionals: ["operation"],
+      fields: {
+        operation: {
+          description:
+            "Hashing mode: hash (whole file), block_hash (per block), or string_hash.",
+        },
+        path: {
+          description: "Local file to hash; required for hash and block_hash.",
+        },
+        algorithms: {
+          description:
+            "Algorithm name, passed as -a; repeat the flag for several (e.g. --algorithms md5 --algorithms sha1). Omitted means sha256.",
+        },
+        block_size: {
+          description: "Block size in bytes for block_hash, passed as -b.",
+        },
+        input: {
+          description: "String to hash for string_hash, passed as -s.",
+        },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.executeRahash2(input, { signal }),
+          "execute_rahash2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "inspect_with_rasign2"),
+    {
+      description:
+        "List signature candidates or inspect a FLIRT signature file with rasign2",
+      positionals: ["path", "operation"],
+      fields: {
+        path: {
+          description:
+            "Local artifact whose signatures are listed, or the FLIRT .sig file to inspect.",
+        },
+        operation: {
+          description:
+            "Signature mode: list_signatures (analyze the artifact) or inspect_flirt (parse a .sig file).",
+        },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.inspectWithRasign2(input, { signal }),
+          "inspect_with_rasign2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(REVERSE_ENGINEERING_TOOL_CONTRACTS, "inspect_with_radare2"),
+    {
+      description: "Inspect one local artifact with radare2 inventory commands",
+      positionals: ["path", "operation"],
+      fields: {
+        path: { description: "Path to the local artifact to inspect." },
+        operation: {
+          description: "Read-only radare2 inventory operation to run.",
+        },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.inspectWithRadare2(input, { signal }),
+          "inspect_with_radare2",
+        ),
+      ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(
+      REVERSE_ENGINEERING_TOOL_CONTRACTS,
+      "analyze_function_with_radare2",
+    ),
+    {
+      description:
+        "Gather one function dossier (disassembly, call graph, xrefs, pseudo-C) from an ephemeral radare2 session",
+      positionals: ["path", "function"],
+      fields: {
+        path: { description: "Path to the local artifact to analyze." },
+        function: {
+          description:
+            "Function name or hexadecimal address, passed to radare2 after '@'.",
+        },
+      },
+    },
+    async (input, { signal }) =>
+      projectCliAnalysisResult(
+        await executeWithCleanup(
+          service,
+          signal,
+          () => service.analyzeFunctionWithRadare2(input, { signal }),
+          "analyze_function_with_radare2",
         ),
       ),
   );
