@@ -2176,6 +2176,8 @@
 
 - Return an MCP Invalid Params error for malformed percent-encoding in retained Evidence resource URIs. [#20320](https://github.com/morluto/rea/pull/20320). Thanks @2SinceJuly.
 
+- Inspect and extract ZIP and JAR files such as the Android SDK `apksigner.jar` when a member's local header leaves its CRC32 or sizes at zero. The whole archive was refused as `Ambiguous archive`. Local values that contradict the central directory are still refused. [#24668](https://github.com/morluto/rea/pull/24668). Thanks @Plastic-time.
+
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
 - Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
