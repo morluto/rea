@@ -40,6 +40,7 @@ import { zstandardWindowFrameFixture } from "../../tests/fixtures/zipZstandard.j
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { ArArtifactReader } from "../artifacts/ArArtifactReader.js";
+import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
 
 const artifact = (bytes: Uint8Array) => ({
   path: "/artifacts/hello.deb",
@@ -1983,4 +1984,117 @@ it("rejects empty short and BSD inline ar member names instead of emitting schem
     DebPackageFormatFailure,
   );
   expect(nulBsdError.kind).toBe("malformed");
+});
+
+it("agrees with TarArtifactReader on PAX overrides, local deletions, GNU extensions, and stop point", async () => {
+  const globalPayload = Buffer.from("global-body!");
+  const globalBlock = Buffer.alloc(512);
+  globalBlock.set(globalPayload);
+  const localPayload = Buffer.from("local-override-body");
+  const localBlock = Buffer.alloc(512);
+  localBlock.set(localPayload);
+
+  const sharedTar = Buffer.concat([
+    tarMember(
+      globalPaxHeader(
+        Buffer.concat([
+          paxRecord("size", String(globalPayload.length)),
+          paxRecord("uid", "3000000"),
+          paxRecord("uname", "global-owner"),
+        ]),
+      ),
+    ),
+    tarMember({ name: "./usr/share/inherited" }),
+    globalBlock,
+    tarMember({
+      name: "./PaxHeaders/local",
+      type: "x",
+      content: Buffer.concat([
+        paxRecord("size", String(localPayload.length)),
+        paxRecord("uname", "local-owner"),
+      ]),
+    }),
+    tarMember({ name: "./usr/share/local-override" }),
+    localBlock,
+    tarMember({
+      name: "./PaxHeaders/reset",
+      type: "x",
+      content: paxRecord("size", ""),
+    }),
+    tarMember({ name: "./usr/share/reset", content: "abcde" }),
+    tarMember({
+      name: "././@LongLink",
+      type: "K",
+      content: "long-target\0",
+    }),
+    tarMember({
+      name: "././@LongLink",
+      type: "L",
+      content: "./usr/share/long-link\0",
+    }),
+    tarMember({ name: "./usr/share/short", type: "2", linkname: "ignored" }),
+    Buffer.alloc(1024),
+  ]);
+
+  const debReport = await parseDataTar(sharedTar);
+  const debSummary = debReport.data_entries.map((entry) => ({
+    path: entry.path,
+    size: entry.size,
+    uid: entry.uid,
+    user: entry.user,
+    link: entry.link_target,
+  }));
+
+  const tarPath = await createTestTempFile(
+    "rea-deb-tar-",
+    "shared.tar",
+    sharedTar,
+  );
+  const reader = new TarArtifactReader(tarPath);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    const tarSummary = entries.map((entry) => {
+      const meta =
+        entry.formatMetadata?.kind === "tar-entry"
+          ? entry.formatMetadata
+          : undefined;
+      return {
+        path: entry.path,
+        size: entry.declaredSize ?? 0,
+        uid: meta?.uid ?? null,
+        user: meta?.uname ?? null,
+        link: meta?.link_name ?? null,
+      };
+    });
+    expect(tarSummary).toEqual(debSummary);
+    expect(coverage[0]?.status).toBe("complete");
+  } finally {
+    await reader.close();
+  }
+
+  const repeatedTar = repeatedExtensionTar("x", true);
+  const debError = await expectFailure(
+    () => parseDataTar(repeatedTar),
+    DebPackageFormatFailure,
+  );
+  expect(debError.kind).toBe("malformed");
+  const debPrior = debError.partial?.data_entries.map((entry) => entry.path);
+
+  const badTarPath = await createTestTempFile(
+    "rea-deb-tar-bad-",
+    "repeated.tar",
+    repeatedTar,
+  );
+  const badReader = new TarArtifactReader(badTarPath);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(badReader);
+    expect(entries.map((entry) => entry.path)).toEqual(debPrior);
+    expect(coverage[0]?.status).toBe("unknown");
+    expect(badReader.formatMetadata()).toMatchObject({
+      end_state: "malformed",
+      end_offset: 2048,
+    });
+  } finally {
+    await badReader.close();
+  }
 });
