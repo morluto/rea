@@ -1233,8 +1233,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       return undefined;
     const recordRefusal = (refusal: MacosPkgRefusal): void => {
       metadata.refusals.push(
-        refusal.code === "oversize" &&
-          !refusal.message.includes("artifact_limits.expanded_bytes")
+        refusal.code === "oversize"
           ? {
               ...refusal,
               message: `${refusal.message}; raise artifact_limits.expanded_bytes to admit larger ${larger}`,
