@@ -185,6 +185,51 @@ it("keeps a nested counter initialization inside the outer loop", () => {
     );
   }
 });
+it.each([true, false])(
+  "declares a reused counter inside each loop body with outer reset %s",
+  (reset) => {
+    const result = infer([
+      ...init,
+      ...loop(inner),
+      ...(reset ? init : []),
+      ...loop(inner),
+    ]);
+    expect(result).toMatchObject({ status: "inferred" });
+    if (result.status === "inferred") {
+      expect(result.source.match(/var register3 = 0;/gu)).toHaveLength(2);
+      expect(result.source.match(/var register2 = 0;/gu)).toHaveLength(1);
+      expect(result.source.match(/for \(;/gu)).toHaveLength(4);
+    }
+  },
+);
+
+it("reads a fresh store after a loop that may not have run", () => {
+  expect(
+    infer([
+      ...init,
+      ...loop(inner),
+      ...number(4),
+      ...store(3),
+      ...slot(3),
+      0x26,
+    ]),
+  ).toMatchObject({
+    source: expect.stringContaining(
+      "  var register3 = 4;\n  trace(register3);",
+    ),
+  });
+});
+
+it("keeps the generated counter name unavailable for ordinary lookups", () => {
+  const lookup = [...push(0, ...Buffer.from("register3"), 0), 0x1c, 0x26];
+  for (const code of [
+    [...init, ...loop(inner), ...lookup],
+    [...lookup, ...init, ...loop(inner)],
+    [...init, ...loop(inner), ...loop([...slot(3), 0x26, ...inner])],
+  ])
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
 it("leaves a counter unbound if the outer loop can skip it", () => {
   expect(infer([...init, ...loop(inner), ...slot(3), 0x26])).toMatchObject({
     status: "unsupported",

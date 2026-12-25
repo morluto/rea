@@ -76,6 +76,7 @@ interface ActionBindings {
   readonly registers: Map<number, string>;
   readonly limit: number | undefined;
   readonly references: Set<string>;
+  readonly generatedNames: Set<string>;
   readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly caseInsensitive: boolean;
@@ -94,7 +95,11 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
     scope;
     scope = scope.parent
   ) {
-    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) scope.references.add(key);
+    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) {
+      if (scope.generatedNames.has(key))
+        throw new ScriptStop("unsupported", offset);
+      scope.references.add(key);
+    }
     if (scope.unavailable.has(name) || scope.unavailable.has(key))
       throw new ScriptStop("unsupported", offset);
     if (scope.parameters.has(key) || name === "this" || name === "arguments")
@@ -134,7 +139,7 @@ const member = (
     while (script.parent) script = script.parent;
     for (const register of globalRegisters) {
       if (!dynamic && name !== register) continue;
-      if (script.unavailable.has(register))
+      if (script.generatedNames.has(register))
         throw new ScriptStop("unsupported", offset);
       script.references.add(register);
     }
@@ -519,6 +524,7 @@ const functionHeader = (
       parameters,
       limit: code === 0x8e ? limit : undefined,
       references: new Set<string>(),
+      generatedNames: new Set<string>(),
     },
     functionName,
     signature: `function(${params.join(", ")})`,
@@ -550,7 +556,7 @@ const storeRegister = (
     )
       throw new ScriptStop("unsupported", offset);
     bindings.registers.set(index, name);
-    bindings.unavailable.add(name);
+    bindings.generatedNames.add(name);
   } else if (preloadNames.has(name))
     throw new ScriptStop("unsupported", offset);
   const update =
@@ -1005,6 +1011,7 @@ export const inferAvm1 = (
       parameters: new Set(),
       unavailable: new Set(),
       references: new Set(),
+      generatedNames: new Set(),
       caseInsensitive: version < 7,
       actionEnd: bytes.length,
       parent: undefined,
