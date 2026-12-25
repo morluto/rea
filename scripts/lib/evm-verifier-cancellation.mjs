@@ -30,7 +30,7 @@ export async function createEvmVerifierGate(root, environment) {
     preload,
     `
     import assert from "node:assert/strict";
-    import { access, readFile, writeFile } from "node:fs/promises";
+    import { access, readFile, rename, writeFile } from "node:fs/promises";
     import { dirname } from "node:path";
     let armed = true;
     try { await access(${JSON.stringify(armed)}); }
@@ -43,8 +43,10 @@ export async function createEvmVerifierGate(root, environment) {
     // Keep the event loop alive before publishing readiness. Cancellation must
     // terminate this actual worker; it cannot complete between observations.
     setInterval(() => {}, 1000);
-    await writeFile(requestPath + ".ready", String(process.pid),
-      { flag: "wx", mode: 0o600 });
+    const ready = requestPath + ".ready";
+    const staged = ready + ".pending";
+    await writeFile(staged, String(process.pid), { flag: "wx", mode: 0o600 });
+    await rename(staged, ready);
     await new Promise(() => {});
     }
   `,

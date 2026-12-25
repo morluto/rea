@@ -1,8 +1,11 @@
-import { access, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { withEvmVerifierCli } from "../../../scripts/lib/evm-verifier-cancellation.mjs";
+import {
+  createEvmVerifierGate,
+  withEvmVerifierCli,
+} from "../../../scripts/lib/evm-verifier-cancellation.mjs";
 import { VerifierFixture } from "../../../scripts/lib/verifier-fixture.mjs";
 import type { ProviderProcessSupervisor } from "../../../src/process/ProviderProcess.js";
 
@@ -59,6 +62,73 @@ it.skipIf(process.platform === "win32")(
       await expect(access(input)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       allowCleanup = true;
+      await fixture.release();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "publishes worker readiness only after the full PID is written",
+  async () => {
+    const fixture = await VerifierFixture.open({
+      prefix: "rea-solc-worker-readiness-",
+    });
+    const request = join(fixture.path, "request.json");
+    const ready = request + ".ready";
+    const observation = join(fixture.path, "observation");
+    const preload = join(fixture.path, "observe-receipt-write.mjs");
+
+    try {
+      await createEvmVerifierGate(fixture.path, process.env);
+      await writeFile(
+        request,
+        JSON.stringify({
+          snapshot_path: join(fixture.path, "snapshot.hex"),
+          reply_path: join(fixture.path, "reply.json"),
+          failure_marker_path: join(fixture.path, "failure"),
+        }),
+      );
+      await writeFile(
+        preload,
+        `
+        import fs from "node:fs/promises";
+        import { syncBuiltinESMExports } from "node:module";
+        const writeFile = fs.writeFile;
+        fs.writeFile = async (file, data, options) => {
+          if (!file.startsWith(${JSON.stringify(ready)}))
+            return writeFile(file, data, options);
+          await writeFile(file, "", options);
+          let visible = null;
+          try {
+            visible = await fs.readFile(${JSON.stringify(ready)}, "utf8");
+          } catch (cause) {
+            if (cause.code !== "ENOENT") throw cause;
+          }
+          await writeFile(${JSON.stringify(observation)}, JSON.stringify(visible));
+          return writeFile(file, data);
+        };
+        syncBuiltinESMExports();
+        `,
+      );
+      await withEvmVerifierCli(
+        [
+          "--import",
+          preload,
+          "--import",
+          join(fixture.path, "worker-gate.mjs"),
+          "-e",
+          "",
+          "--",
+          request,
+        ],
+        process.env,
+        async (pid: number) => {
+          await expect.poll(() => readFile(ready, "utf8")).toBe(String(pid));
+          await expect(readFile(observation, "utf8")).resolves.toBe("null");
+        },
+        fixture,
+      );
+    } finally {
       await fixture.release();
     }
   },
