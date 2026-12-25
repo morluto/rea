@@ -113,7 +113,7 @@ export const reassembleNvsV2Blobs = async (
           joinedLength: 0,
           previewHex: "",
           sha256: EMPTY_SHA256,
-          allPresent: false,
+          allPresent: idx.chunkCount === 0,
           chunksCrcValid: true,
         };
       } else {

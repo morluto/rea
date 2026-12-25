@@ -1292,6 +1292,45 @@ describe("parseEspNvsPartition", () => {
       });
     }
   });
+
+  it.each([
+    ["valid empty v2 blob", 0, "complete", "complete"],
+    [
+      "zero-chunk v2 blob claiming non-zero size",
+      16,
+      "missing_chunks",
+      "partial",
+    ],
+  ] as const)(
+    "classifies a %s accurately",
+    async (_label, totalSize, expectedCompleteness, expectedCoverage) => {
+      const page = initActivePage(1);
+      writeNamespaceSlot(page, 0, "cfg", 1);
+      const idxData = Buffer.alloc(8, 0xff);
+      idxData.writeUInt32LE(totalSize, 0);
+      idxData[4] = 0;
+      idxData[5] = 0;
+      writeRawSlot(page, 1, {
+        nsId: 1,
+        typeCode: 0x48,
+        key: "empty_blob",
+        data: idxData,
+      });
+      const report = await parse(page);
+      expect(report.entries).toMatchObject([
+        {
+          namespace: "cfg",
+          key: "empty_blob",
+          data_type: "blob_v2",
+          blob_size: 0,
+          blob_preview_hex: "",
+          crc_valid: true,
+          completeness: expectedCompleteness,
+        },
+      ]);
+      expect(report.coverage.status).toBe(expectedCoverage);
+    },
+  );
 });
 
 it("charges the retained longer namespace name against max_decoded_bytes", async () => {
