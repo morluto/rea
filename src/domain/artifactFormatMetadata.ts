@@ -137,6 +137,10 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import {
+  bethesdaArchiveEntryMetadataSchema,
+  bethesdaArchiveMetadataSchema,
+} from "./formatMetadata/bethesdaArchiveMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
@@ -238,6 +242,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  bethesdaArchiveMetadataSchema,
+  bethesdaArchiveEntryMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
   luaBytecodeMetadataSchema,
@@ -493,6 +499,10 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "bethesda-archive":
+    "Its header facts come from the archive's own bytes, which content comparison covers.",
+  "bethesda-archive-entry":
+    "index is layout, the stored name and its hash restate the entry's path, and compression describes storage; member bytes are compared by content when they can be read.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",

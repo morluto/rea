@@ -38,6 +38,8 @@
 
 - Report nonzero KTX mip padding as unknown coverage, with the byte count and first offset, instead of complete. [#24045](https://github.com/morluto/rea/issues/24045).
 
+- Inventory Bethesda `.bsa` and general `.ba2` archives and extract their stored and zlib-compressed members. [#3706](https://github.com/morluto/rea/issues/3706).
+
 - Raise the default `javascript.member_mutation_alias_states` from 524,288 to 1,048,576, so large bundles such as Bitwarden desktop's 5 MB `main.js` are analyzed without changing a setting. [#7253](https://github.com/morluto/rea/issues/7253).
 
 - Restore Fish filename completion when REA has no matching completion suggestion. [#23986](https://github.com/morluto/rea/issues/23986).

@@ -497,6 +497,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute(
+        "Bethesda archives",
+        "/bethesda-archives",
+        "guides/artifacts/",
+      ),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),

@@ -774,6 +774,12 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Bethesda archive parsing enforces two representation allowances: 64 MiB of
+record and name tables ("The Bethesda archive table byte allowance") and
+524,288 declared files ("The Bethesda archive file count allowance"). This
+release has no runtime override for them. See
+[Bethesda archives](../guides/artifacts/bethesda-archives.md).
+
 Linux romfs parsing enforces five representation allowances: 64 nested
 directory levels ("The romfs directory depth allowance"), 65,536 visited
 headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry

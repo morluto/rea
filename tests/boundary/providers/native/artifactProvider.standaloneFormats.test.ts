@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { bsaFixture } from "../../../../src/domain/bethesdaArchive.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
@@ -268,6 +269,19 @@ it("inventories an Amiga Hunk load file without a follow-up probe", async () => 
   expect(await inspect(path)).toEqual({
     format: "amiga-hunk",
     subject: "amiga-hunk",
+    probes: [],
+  });
+});
+
+it("inventories a Bethesda archive without a follow-up probe", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("Data.bsa", () =>
+    bsaFixture([{ path: "a\\b.txt", content: Buffer.from("b") }]),
+  )(directory);
+
+  expect(await inspect(path)).toEqual({
+    format: "bethesda-archive",
+    subject: "bethesda-archive",
     probes: [],
   });
 });

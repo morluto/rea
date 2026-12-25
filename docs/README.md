@@ -167,6 +167,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
+- [Bethesda archives](guides/artifacts/bethesda-archives.md)
 - [UnityFS AssetBundle archives](unityfs.md)
 - [iNES containers](ines-containers.md)
 - [Game Boy ROMs](guides/firmware/game-boy-roms.md)
