@@ -92,6 +92,8 @@
 - Report the declared end and available bytes when a DOS MZ load module or relocation table is truncated. [#24372](https://github.com/morluto/rea/pull/24372). Thanks @XiaoBinGan.
 - Report short ELF hardening reads as integrity failures before interpreting the interpreter path or dynamic search paths.
 
+- Report nonzero alignment padding between Erlang BEAM chunks as partial coverage. Payload ranges and digests still exclude the padding. [#24620](https://github.com/morluto/rea/pull/24620). Thanks @XiaoBinGan.
+
 - Recognize hyphenated tRPC procedure names when JavaScript analysis can corroborate the tRPC client. [#24161](https://github.com/morluto/rea/pull/24161). Thanks @XiaoBinGan.
 
 - Return structured JSON or JSONL errors for invalid `rea completions` commands. [#23723](https://github.com/morluto/rea/issues/23723).
