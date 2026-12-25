@@ -392,7 +392,9 @@ it("saturates independent left and right predictors", () => {
 it("resets the predictor and step index at a 4096-sample packet boundary", () => {
   const payload = Buffer.alloc(2054);
   payload[0] = 0x80;
+  payload[2050] = 0x70;
   payload[2051] = 0x04;
+  payload[2052] = 0x04;
   const parsed = decode(
     swfMovie([
       swfTag(14, Buffer.concat([Buffer.of(1, 0, 0x1e, 2, 16, 0, 0), payload])),
@@ -400,8 +402,9 @@ it("resets the predictor and step index at a 4096-sample packet boundary", () =>
   );
   if (!parsed.ok) throw new Error(parsed.error.message);
   const reader = new BinaryReader(parsed.value.sounds[0]!.bytes, true, "wav");
-  expect(reader.i16(44 + 2 * 4095)).toBe(0);
+  expect(reader.i16(44 + 2 * 4095)).toBe(11);
   expect(reader.i16(44 + 2 * 4096)).toBe(64);
+  expect(reader.i16(44 + 2 * 4097)).toBe(68);
 });
 
 it.each(["", "8000", "80000007", "80000007f800"])(
