@@ -108,6 +108,16 @@ export const verifyReconstruction = (
   specificationInput: unknown,
   bundleInput: unknown,
 ): ReconstructionVerificationResult => {
+  const steps = verifyReconstructionSteps(specificationInput, bundleInput);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export function* verifyReconstructionSteps(
+  specificationInput: unknown,
+  bundleInput: unknown,
+): Generator<void, ReconstructionVerificationResult> {
   const parsedSpecification =
     reconstructionSpecificationSchema.safeParse(specificationInput);
   if (!parsedSpecification.success)
@@ -134,7 +144,8 @@ export const verifyReconstruction = (
     replayBlockers: new Map(),
   };
   const visualSelectors = new Set<string>();
-  const results = specification.claims.map((claim, index) => {
+  const results: ClaimResult[] = [];
+  for (const [index, claim] of specification.claims.entries()) {
     const result = evaluateClaim(
       claim,
       index,
@@ -155,8 +166,9 @@ export const verifyReconstruction = (
         );
       visualSelectors.add(selector);
     }
-    return result;
-  });
+    results.push(result);
+    yield;
+  }
   sortByStringKey(results, "claim_id");
   const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
@@ -184,7 +196,7 @@ export const verifyReconstruction = (
     ],
   };
   return reconstructionVerificationResultSchema.parse(output);
-};
+}
 
 const evaluateClaim = (
   claim: Claim,

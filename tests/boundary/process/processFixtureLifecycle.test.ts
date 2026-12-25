@@ -124,12 +124,12 @@ it("retains an unconfirmed child for shutdown retry after the run deadline", asy
   }
 });
 
-it("returns normal completion without a timeout and preserves child errors", async () => {
+it("preserves launch failure when shutdown runs before the failed spawn closes", async () => {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     stderr: new PassThrough(),
-    pid: 789,
+    pid: 789 as number | undefined,
     exitCode: null as number | null,
     signalCode: null as NodeJS.Signals | null,
     kill: vi.fn(() => true),
@@ -151,12 +151,14 @@ it("returns normal completion without a timeout and preserves child errors", asy
   await processes.shutdown();
 
   const failure = new Error("spawn failed");
+  child.pid = undefined;
   child.exitCode = null;
   const failedRun = processes.run("fixture", []);
   child.emit("error", failure);
-  child.emit("close", null, null);
   await expect(failedRun).rejects.toBe(failure);
   await processes.shutdown();
+  expect(child.kill).not.toHaveBeenCalled();
+  child.emit("close", null, null);
 });
 
 const releaseDescendant = async (peer: Socket | undefined): Promise<void> => {

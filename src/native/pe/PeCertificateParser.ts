@@ -386,10 +386,7 @@ export const parsePeCertificatesFromHandle = async (
   input: InspectPeCertificatesInput,
   onSignerSubject?: (subject: string | undefined) => void,
 ): Promise<PeCertificates> => {
-  const source = {
-    ...admittedByteSource("PE certificate", handle),
-    prefix: handle.prefix,
-  };
+  const source = admittedByteSource("PE certificate", handle);
   const image = await readCertificateImageAt(source);
   const range = certificateTableRange(image, source.size);
   const table =

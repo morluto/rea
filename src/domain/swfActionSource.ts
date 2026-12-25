@@ -122,6 +122,17 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
 const globalRegisters = ["register0", "register1", "register2", "register3"];
 const timelineNames = new Set(["this", "_root", "_parent", "_global"]);
 
+const timelineReceiver = (value: ScriptValue, bindings: ActionBindings) =>
+  typeof value.operand === "object"
+    ? value.operand.timeline
+    : timelineNames.has(
+        bindings.caseInsensitive ? value.text.toLowerCase() : value.text,
+      );
+const canDiscard = ({ operand }: ScriptValue) =>
+  operand === "call" ||
+  operand === "delete" ||
+  (typeof operand === "object" && operand.discardable);
+
 const member = (
   receiver: ScriptValue,
   key: ScriptValue,
@@ -141,10 +152,7 @@ const member = (
   const dynamic =
     name === undefined &&
     typeof key.operand !== "number" &&
-    (!bindings.parent ||
-      timelineNames.has(
-        bindings.caseInsensitive ? receiver.text.toLowerCase() : receiver.text,
-      ));
+    (!bindings.parent || timelineReceiver(receiver, bindings));
   if (dynamic || (name !== undefined && globalRegisters.includes(name))) {
     let script = bindings;
     while (script.parent) script = script.parent;
@@ -398,8 +406,7 @@ const readAction = (
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
     const result = source.pop();
-    if (result.operand !== "call" && result.operand !== "delete")
-      throw new ScriptStop("unsupported", offset);
+    if (!canDiscard(result)) throw new ScriptStop("unsupported", offset);
     source.emit(result.text + ";");
   } else if (code === 0x1c) {
     const name = source.pop();
@@ -545,20 +552,15 @@ const functionHeader = (
   };
 };
 
-const storeRegister = (
-  body: Buffer,
-  source: ScriptExpressions,
+const registerBinding = (
+  index: number,
   bindings: ActionBindings,
   canDeclare: boolean,
-  next: number | undefined,
+  offset: number,
 ) => {
-  const offset = source.offset;
-  if (body.length !== 1) throw new ScriptStop("malformed", offset);
-  const index = body[0]!;
   if (bindings.limit === undefined || (index === 0 && bindings.limit === 0))
     throw new ScriptStop("unsupported", offset);
   if (index > bindings.limit) throw new ScriptStop("malformed", offset);
-  const value = source.pop();
   const existing = bindings.registers.get(index);
   const name = existing ?? "register" + index;
   if (!existing) {
@@ -573,6 +575,26 @@ const storeRegister = (
     bindings.generatedNames.add(name);
   } else if (preloadNames.has(name))
     throw new ScriptStop("unsupported", offset);
+  return { existing, name };
+};
+
+const storeRegister = (
+  body: Buffer,
+  source: ScriptExpressions,
+  bindings: ActionBindings,
+  canDeclare: boolean,
+  next: number | undefined,
+) => {
+  const offset = source.offset;
+  if (body.length !== 1) throw new ScriptStop("malformed", offset);
+  const index = body[0]!;
+  const { existing, name } = registerBinding(
+    index,
+    bindings,
+    canDeclare,
+    offset,
+  );
+  const value = source.pop();
   const update =
     existing && value.update?.name === name ? value.update.operator : undefined;
   if (next === 0x4f && !bindings.parent && source.stack.length === 2) {
@@ -647,6 +669,7 @@ const registerUpdate = (reader: BinaryReader, start: number, end: number) => {
 
 interface Block {
   source: string;
+  value?: ScriptValue;
   jump?: number;
   terminal?: boolean;
   step?: { name: string; line: string; body: string };
@@ -666,6 +689,7 @@ export const inferAvm1 = (
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
       loop?: { step: number; exit?: number },
+      valueExit?: "jump" | "join",
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
@@ -732,29 +756,51 @@ export const inferAvm1 = (
             throw new ScriptStop("unsupported", offset);
           const object = source.pop();
           const enumeration = readAvm1Enumeration(reader, cursor, end);
-          const name = new ScriptExpressions(budget);
-          name.offset = enumeration.binding;
-          readOperands(0x96, enumeration.key, version, name, pool, bindings);
-          if (name.stack.length !== 1)
-            throw new ScriptStop("unsupported", offset);
-          const key = bindingName(
-            variable(identifier(name.pop(), offset), bindings, offset),
-            offset,
-            bindings.caseInsensitive,
-          );
+          let target: string;
+          let keyScope = bindings;
+          if (typeof enumeration.key === "number") {
+            keyScope = { ...bindings, registers: new Map(bindings.registers) };
+            const { existing, name } = registerBinding(
+              enumeration.key,
+              keyScope,
+              true,
+              enumeration.binding,
+            );
+            target = existing ?? "var " + name;
+          } else {
+            const name = new ScriptExpressions(budget);
+            name.offset = enumeration.binding;
+            readOperands(0x96, enumeration.key, version, name, pool, bindings);
+            if (name.stack.length !== 1)
+              throw new ScriptStop("unsupported", offset);
+            const local = bindingName(
+              variable(identifier(name.pop(), offset), bindings, offset),
+              offset,
+              bindings.caseInsensitive,
+            );
+            target = "var " + local;
+          }
           const body = translate(
             enumeration.body,
-            enumeration.exit,
+            enumeration.back,
             depth + 1,
             pool,
             "branch",
-            bindings,
-            { step: cursor },
+            keyScope,
+            enumeration.cleanup === undefined
+              ? { step: cursor }
+              : { step: cursor, exit: enumeration.cleanup },
           );
-          if (body.jump !== cursor) throw new ScriptStop("unsupported", offset);
-          source.emit(
-            `for (var ${key} in ${object.text}) ${braced(body.source)}`,
-          );
+          if (
+            body.terminal ||
+            (body.jump !== undefined && body.jump !== enumeration.cleanup)
+          )
+            throw new ScriptStop("unsupported", offset);
+          const lines =
+            body.jump === undefined
+              ? body.source
+              : [body.source, "break;"].filter(Boolean).join("\n");
+          source.emit(`for (${target} in ${object.text}) ${braced(lines)}`);
           cursor = enumeration.exit;
           straightLineStart = cursor;
           write = undefined;
@@ -931,6 +977,13 @@ export const inferAvm1 = (
             }
             if (kind !== "branch" || cursor !== end)
               throw new ScriptStop("unsupported", offset);
+            if (
+              valueExit === "jump" &&
+              target > cursor &&
+              !source.statements.length &&
+              source.stack.length === 1
+            )
+              return { source: "", jump: target, value: source.pop() };
             const block: Block = { source: source.finish(), jump: target };
             if (write?.update && write.count === source.statements.length) {
               block.step = {
@@ -969,7 +1022,6 @@ export const inferAvm1 = (
             continue;
           }
           const condition = source.pop();
-          if (source.stack.length) throw new ScriptStop("unsupported", offset);
           const skipped = translate(
             cursor,
             target,
@@ -978,7 +1030,10 @@ export const inferAvm1 = (
             "branch",
             bindings,
             step ? { step: step.start, exit: target } : undefined,
+            step ? undefined : "jump",
           );
+          if (source.stack.length && skipped.value === undefined)
+            throw new ScriptStop("unsupported", offset);
           cursor = target;
           const test = condition.negated ?? `!(${condition.text})`;
           if (step) {
@@ -990,6 +1045,7 @@ export const inferAvm1 = (
             step = undefined;
           } else if (
             loop &&
+            skipped.value === undefined &&
             skipped.jump !== undefined &&
             (skipped.jump === loop.step || skipped.jump === loop.exit)
           ) {
@@ -1041,11 +1097,29 @@ export const inferAvm1 = (
               pool,
               "alternate",
               bindings,
+              undefined,
+              skipped.value === undefined ? undefined : "join",
             );
+            cursor = skipped.jump;
+            if (skipped.value !== undefined) {
+              if (taken.value === undefined)
+                throw new ScriptStop("unsupported", offset);
+              pushOperand(
+                source,
+                `(${condition.text} ? ${taken.value.text} : ${skipped.value.text})`,
+                {
+                  timeline:
+                    timelineReceiver(taken.value, bindings) ||
+                    timelineReceiver(skipped.value, bindings),
+                  discardable:
+                    canDiscard(taken.value) && canDiscard(skipped.value),
+                },
+              );
+              continue;
+            }
             source.emit(
               `if (${condition.text}) ${braced(taken.source)} else ${braced(skipped.source)}`,
             );
-            cursor = skipped.jump;
           }
           straightLineStart = cursor;
           continue;
@@ -1057,6 +1131,12 @@ export const inferAvm1 = (
       }
       if (step) throw new ScriptStop("unsupported", step.start);
       if (kind === "script") throw new ScriptStop("malformed", end);
+      if (
+        valueExit === "join" &&
+        !source.statements.length &&
+        source.stack.length === 1
+      )
+        return { source: "", value: source.pop() };
       return { source: source.finish() };
     };
     return translate(0, bytes.length, 0, [], "script", {

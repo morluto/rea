@@ -17,7 +17,7 @@ import * as utf8 from "../../../src/domain/strictUtf8.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import {
-  parseMcpToolError,
+  parseCancelledMcpDelivery,
   retainedEvidenceDetailsSchema,
 } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -71,8 +71,7 @@ const cancelAfterSnapshot = async (
     const [prepared] = delivery.mock.results;
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
-    const { error } = parseMcpToolError(await prepared.value);
-    expect(error.code).toBe("cancelled");
+    const error = parseCancelledMcpDelivery(await prepared.value);
     await expect(client.ping()).resolves.toEqual({});
     return error;
   } finally {

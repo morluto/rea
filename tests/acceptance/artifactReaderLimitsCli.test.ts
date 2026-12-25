@@ -33,6 +33,7 @@ import {
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { buildGodotPck } from "../fixtures/godotPck.js";
+import { buildJimage } from "../fixtures/jimage.js";
 import { buildWxapkg } from "../fixtures/wxapkg.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
 
@@ -170,6 +171,27 @@ const readers: readonly ReaderCase[] = [
     lower: { wxapkg: { table_bytes: 1 } },
     raised: { wxapkg: { table_bytes: 4096 } },
     parameter: "artifact_limits.wxapkg.table_bytes",
+    value: 1,
+  },
+  {
+    format: "jimage",
+    expansionBytes: 9,
+    create: () =>
+      buildJimage(
+        [
+          { module: "java.base", path: "A.class", data: "class" },
+          {
+            module: "java.base",
+            path: "B.class",
+            data: "more",
+            decompressor: "zip",
+          },
+        ],
+        { tree: true },
+      ),
+    lower: { jimage: { index_bytes: 1 } },
+    raised: { jimage: { index_bytes: 4096 } },
+    parameter: "artifact_limits.jimage.index_bytes",
     value: 1,
   },
   {

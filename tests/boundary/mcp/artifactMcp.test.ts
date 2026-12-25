@@ -9,7 +9,10 @@ import {
   PROCESS_COMPARISON_EVIDENCE,
 } from "../../../src/contracts/investigationExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import {
   createEvidence,
   parseEvidence,
@@ -17,6 +20,7 @@ import {
 } from "../../../src/domain/evidence.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import {
@@ -68,6 +72,133 @@ const connect = (
     name,
     version: "1",
   });
+
+it.for(["retained", "refused"] as const)(
+  "preserves a completed file inventory when close fails and Evidence retention is %s",
+  async (retention, { mcp, onTestFinished }) => {
+    const root = await createTestTempDirectory("rea-artifact-close-mcp-");
+    const path = join(root, "fixture.zip");
+    const member = "source.txt";
+    await writeFile(path, await createSingleEntryZip(member, "fixture"));
+    const session = await createArtifactBinarySession({});
+    const inspectionSession = await createArtifactBinarySession({});
+    ownArtifactSession(session, onTestFinished);
+    ownArtifactSession(inspectionSession, onTestFinished);
+    const artifactSession =
+      await import("../../../src/composition/artifactSession.js");
+    const createPathInspection = artifactSession.createArtifactPathInspection;
+    const factory = vi
+      .spyOn(artifactSession, "createArtifactPathInspection")
+      .mockImplementationOnce((...args) => ({
+        ...createPathInspection(...args),
+        createArtifactBinarySession: async () => inspectionSession,
+      }));
+    const resource = "fixture inspection handle";
+    const close = vi.spyOn(inspectionSession, "close").mockResolvedValueOnce(
+      resultErr(
+        new ProviderCleanupError("rea", [resource], {
+          reason: "controlled close refusal",
+        }),
+      ),
+    );
+    const recordEvidence = session.recordEvidence.bind(session);
+    const writer = vi
+      .spyOn(session, "recordEvidence")
+      .mockImplementation((evidence) =>
+        retention === "refused" && evidence.operation === "inventory_artifact"
+          ? resultErr(
+              new EvidenceIntegrityError(
+                "controlled inventory retention refusal",
+              ),
+            )
+          : recordEvidence(evidence),
+      );
+    try {
+      const client = await connect(mcp, session, "artifact-close-retention");
+      const result = await client.callTool({
+        name: "inspect_artifact",
+        arguments: { path, detail: "complete" },
+      });
+      const { error } = parseMcpToolError(result);
+      expect(error).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          resources: [resource],
+          diagnostics: {
+            cleanup_error: { code: "cleanup_incomplete" },
+            partial_observation: {
+              result: {
+                subject: { root_format: "zip" },
+                coverage: { status: "complete-within-substeps" },
+              },
+            },
+          },
+        },
+      });
+      expect(close).toHaveBeenCalledOnce();
+      const execution = z
+        .object({
+          partial_observation: z.object({
+            result: z.object({
+              substeps: z.array(z.object({ evidence: z.unknown() })),
+            }),
+            sourceEvidence: z.array(z.unknown()),
+          }),
+        })
+        .parse(error.details?.diagnostics).partial_observation;
+      const substepEvidence = execution.result.substeps.map(
+        ({ evidence }) => evidence,
+      );
+      if (retention === "retained") {
+        const reference = retainedEvidenceDetailsSchema.parse(
+          error.details,
+        ).partial_observation;
+        expect(substepEvidence).toEqual([reference]);
+        expect(execution.sourceEvidence).toEqual([reference]);
+
+        await rm(path);
+        const page = await callOk(client, "inspect_analysis_view", {
+          source: reference,
+          view: {
+            kind: "inventory",
+            collection: "occurrences",
+            logical_paths: [member],
+          },
+        });
+        expect(
+          parseEvidence(page.structuredContent).normalized_result,
+        ).toMatchObject({
+          parent_evidence_id: reference.evidence_id,
+          source_complete: true,
+          items: [expect.objectContaining({ logical_path: member })],
+        });
+      } else {
+        const inventory = {
+          operation: "inventory_artifact",
+          normalized_result: {
+            occurrences: expect.arrayContaining([
+              expect.objectContaining({ logical_path: member }),
+            ]),
+          },
+        };
+        expect(error.details).toMatchObject({
+          partial_observation: { kind: "inline-evidence", evidence: inventory },
+          retention_error: { code: "evidence_integrity_mismatch" },
+        });
+        expect(substepEvidence).toMatchObject([inventory]);
+        expect(execution.sourceEvidence).toMatchObject([inventory]);
+      }
+      expect(close).toHaveBeenCalledOnce();
+      await callOk(client, "close_binary");
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      writer.mockRestore();
+      factory.mockRestore();
+      close.mockRestore();
+      await mcp.close();
+    }
+  },
+);
 
 it("distinguishes a streamed ZIP prefix from the final total on the same open artifact", async ({
   mcp,

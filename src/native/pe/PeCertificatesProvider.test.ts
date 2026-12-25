@@ -1,6 +1,6 @@
-import { writeFile, type FileHandle } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
-import { shortReadAfterStreamFileSystem } from "../../../tests/fixtures/firmwareShortReadFileSystem.js";
+import { artifactRangeReads } from "../../../tests/fixtures/artifactRangeReads.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
@@ -158,33 +158,18 @@ it("retains the file identity when any PE header or certificate read ends early"
   );
   const input = inspectPeCertificatesInputSchema.parse({ path });
   const expectedSha256 = sha256Hex(bytes);
-  const inspectAt = async (
-    shouldStop: (offset: number, length: number) => boolean,
-  ) => {
-    const source = shortReadAfterStreamFileSystem(shouldStop);
-    const handles: FileHandle[] = [];
-    const provider = new PeCertificatesProvider({
-      fileSystem: {
-        ...source,
-        open: async (...args) => {
-          const file = await source.open(...args);
-          handles.push(file);
-          return file;
-        },
-      },
-    });
+  const inspectAt = async (probe: ReturnType<typeof artifactRangeReads>) => {
+    const provider = new PeCertificatesProvider(probe);
     try {
       return await provider.inspect(input);
     } finally {
       await provider.close();
-      expect(handles.map((file) => file.fd)).toEqual([-1]);
+      expect(probe.handles.map((file) => file.fd)).toEqual([-1]);
     }
   };
-  const reads: { offset: number; length: number }[] = [];
-  const complete = await inspectAt((offset, length) => {
-    reads.push({ offset, length });
-    return false;
-  });
+  const probe = artifactRangeReads();
+  const complete = await inspectAt(probe);
+  const { reads } = probe;
   expect(complete).toMatchObject({
     ok: true,
     value: {
@@ -196,11 +181,11 @@ it("retains the file identity when any PE header or certificate read ends early"
   ).toBe(true);
   expect(reads.at(-1)).toEqual({ offset: tableAt, length: table.length });
   for (const [index] of reads.entries()) {
-    let next = 0;
-    const result = await inspectAt(() => next++ === index);
-    expect(result.ok).toBe(false);
-    if (result.ok) continue;
-    expect(next).toBe(index + 1);
+    const fault = artifactRangeReads(index);
+    const result = await inspectAt(fault);
+    expect(fault.reads).toEqual(reads.slice(0, index + 1));
+    if (result.ok)
+      throw new Error(`Expected read-coverage failure at read ${index}`);
     expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.partialObservation).toEqual({

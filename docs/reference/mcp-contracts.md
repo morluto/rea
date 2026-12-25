@@ -490,6 +490,17 @@ string as `target_address` and add
 `xrefs` still lists only references to the address it is given. If the provider
 cannot read bytes, a residual unknown says that such uses are not listed.
 
+A linker can store one string inside another. For example, code that prints
+`"connection refused"` can point into `"network connection refused"`, and Ghidra
+lists only the longer string. With Ghidra, `trace_feature` also looks for
+references to the later bytes of each matched string. It lists those where the
+text from that byte on still contains the query, and adds
+`via: {kind: "string_interior", byte_offset}`. String terminators and offsets
+inside encoded characters are excluded. For other encodings, REA checks the
+recorded bytes and reports unreadable strings as a coverage limitation.
+For references to any byte, use `procedure_references` with
+`direction: "incoming"` and `size`.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -733,6 +744,14 @@ session unchanged while following offsets. If a metadata page exceeds the
 response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
+
+For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
+`inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact` or
+`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
+as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
+order. Group indexes start at zero on each page. Otherwise the original
+format is returned. Filters, counts and pagination are unchanged.
 
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
@@ -2081,6 +2100,11 @@ reported only when its owning ledger confirms it; an inline result with
 observation cannot fit the MCP response, its corresponding `_omitted` detail
 reports the delivery limit. Cleanup failure and other completed source failures
 remain visible separately.
+When a client cancels a completed `compare_artifacts` or
+`compare_wasm_interfaces` request during finalization, typed cancellation
+remains the primary error. If a source write fails, the write error appears in
+`details.secondary_failures`. The completed comparison uses the same
+source-closure recovery.
 A composite request that completes one argument's observation before another
 step fails reports it in `details.argument_observations` as
 `{argument, observation}`, named by the composite's input field, beside the
@@ -2251,7 +2275,7 @@ analysis of captured sources starts an owned worker and transfers source through
 private temporary files. Its network and session effects remain declared, and
 the worker does not execute the captured application code.
 
-## Static Ghidra bytes and source mappings
+## Static bytes and source mappings
 
 `read_bytes` returns initialized analysis memory, including loader fixups, rather
 than live process memory. Check `returned_bytes` and `complete` before decoding:
@@ -2966,12 +2990,14 @@ available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
 that names the `discover_tools` call to load it. If an exact name belongs to
 an excluded family, both the direct call and `discover_tools` explain how to
-include that family. Ask the user before changing the selection. For a single
-excluded family, the suggested pack covers it and the current selection.
-For example, requesting a session tool with only `javascript-runtime` selected
-suggests `web`. If no single specialist pack fits, add the missing family
-directly or choose `all` for the full catalog. A rejected list of names loads
-nothing. Retry with only in-scope names, or search with `query` to find an
+include that family. Ask the user before changing the selection. When one focused
+pack covers the current selection and all the missing families, REA
+suggests it. For example, with only `session` selected, asking for
+`inspect_web_page` and `inspect_electron_page` together suggests `web`.
+If no focused pack fits, add the missing families to the current list.
+For a single missing family, REA also offers `all` in that case.
+
+A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.

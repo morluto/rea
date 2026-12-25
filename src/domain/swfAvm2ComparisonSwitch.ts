@@ -4,7 +4,7 @@ import { ScriptStop, type ScriptExpressions } from "./swfScriptExpressions.js";
 
 interface Arm {
   offset: number;
-  label: string;
+  value: string | number | undefined;
 }
 
 interface Table {
@@ -23,6 +23,17 @@ const selectorRegister = (input: AbcCursor) => {
   const op = input.byte();
   if (op === 0x62) return input.uint();
   return op >= 0xd0 && op <= 0xd3 ? op - 0xd0 : undefined;
+};
+
+const readArm = (input: AbcCursor, strings: readonly string[]) => {
+  const op = input.byte();
+  if (op === 0x10) return { offset: destination(input), value: undefined };
+  if (op !== 0x24 && op !== 0x2c) return;
+  const value =
+    op === 0x24 ? (input.byte() << 24) >> 24 : input.index(strings, false);
+  const register = selectorRegister(input);
+  if (register === undefined || input.byte() !== 0x19) return;
+  return { offset: destination(input), value, register };
 };
 
 export class ComparisonSwitch {
@@ -56,43 +67,39 @@ export class ComparisonSwitch {
     cursor.offset = table;
     let register: number | undefined;
     const arms: Arm[] = [];
-    const seen = new Set<number>();
+    const seen = new Set<string | number>();
+    let end = table;
     while (cursor.offset < limit) {
       cursor.skipDebug(strings, limit);
-      if (cursor.offset >= limit) return;
-      const op = cursor.byte();
-      let label: string;
-      if (op === 0x24) {
-        const value = (cursor.byte() << 24) >> 24;
-        if (seen.has(value)) return;
-        seen.add(value);
-        const id = selectorRegister(cursor);
-        if (id === undefined) return;
-        register ??= id;
-        if (id !== register || cursor.byte() !== 0x19) return;
-        label = `case ${value}:`;
-      } else if (op === 0x10 && arms.length >= 2) label = "default:";
-      else return;
-      const offset = destination(cursor);
+      if (cursor.offset >= limit) break;
+      const arm = readArm(cursor, strings);
+      if (!arm || cursor.offset > limit) break;
+      const { offset, value } = arm;
       const previous = arms.at(-1);
       if (
         (previous ? offset <= previous.offset : offset !== input.offset) ||
         offset >= table ||
         input.reader.bytes[offset] !== 0x09
       )
-        return;
-      arms.push({ offset, label });
-      if (op === 0x10 && cursor.offset <= limit && register !== undefined) {
-        if (maxStack < 2) throw new ScriptStop("malformed", table);
-        return new ComparisonSwitch(
-          locals.source,
-          strings,
-          { arms, start: table, end: cursor.offset, limit },
-          locals.read(register),
-        );
-      }
+        break;
+      if (value === undefined && arms.length < 2) return;
+      arms.push({ offset, value });
+      end = cursor.offset;
+      if (value === undefined) break;
+      if (seen.has(value)) return;
+      if (seen.size >= 4096) throw new ScriptStop("limited", table);
+      seen.add(value);
+      register ??= arm.register;
+      if (register !== arm.register) return;
     }
-    return;
+    if (arms.length < 2 || register === undefined) return;
+    if (maxStack < 2) throw new ScriptStop("malformed", table);
+    return new ComparisonSwitch(
+      locals.source,
+      strings,
+      { arms, start: table, end, limit },
+      locals.read(register),
+    );
   }
 
   beforeInstruction() {
@@ -114,7 +121,13 @@ export class ComparisonSwitch {
     if (arm?.offset !== this.source.offset)
       throw new ScriptStop("unsupported", this.source.offset);
     this.#body();
-    this.#lines.push("  " + arm.label);
+    const { value } = arm;
+    if (value === undefined) this.#lines.push("  default:");
+    else {
+      const label =
+        typeof value === "string" ? this.source.string(value).text : value;
+      this.#lines.push("  case " + label + ":");
+    }
   }
 
   jump(input: AbcCursor, target: number) {
