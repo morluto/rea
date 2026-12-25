@@ -265,6 +265,8 @@
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
+- Save persistent REA launcher paths on Windows when setup runs through an fnm shell. Run `npx rea-agents@latest setup` to refresh registrations that use an active shell path. [#24035](https://github.com/morluto/rea/pull/24035). Thanks @eyverop.
+
 - Omit current skill copies from the setup plan when another selected copy needs installation or repair. [#22834](https://github.com/morluto/rea/pull/22834). Thanks @Plastic-time.
 
 - Preserve quoted strings, including numeric and multiline values, when emitting or counting complete TOON CLI output. [#22926](https://github.com/morluto/rea/pull/22926). Thanks @MalikAhed.
