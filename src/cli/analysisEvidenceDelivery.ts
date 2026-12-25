@@ -52,7 +52,7 @@ import { isRecord } from "../kernel/isRecord.js";
 import {
   CliOutcome,
   cliFailureOutcome,
-  cliOutcomeFromResult,
+  cliOutcomeFromProjection,
 } from "../cliLogging.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
@@ -101,7 +101,7 @@ export const deliverCliAnalysisEvidence = async (
       signal,
       undefined,
       { redactFailure },
-    ).then(cliOutcomeFromResult);
+    ).then(cliOutcomeFromProjection);
   const callerInputPath =
     input.callerInputPath === undefined ||
     revealsSensitiveValue(input.callerInputPath, input)
