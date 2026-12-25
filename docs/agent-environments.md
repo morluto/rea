@@ -21,18 +21,16 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --format json > capture.json
-rea inspect-analysis-view view.json --format json > manifest.json
-rea environment-serve manifest.json --evidence capture.json --port 8765
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > /absolute/capture.json
 ```
 
-The first command inspects the capture; the second projects the
-[environment manifest](guides/web/web-network-captures.md#environment-manifest) view from
-it, where `view.json` wraps the capture Evidence as the inline source:
+The first command saves complete capture Evidence. Save the following
+request as `/absolute/view.json` before projecting the
+[environment manifest](guides/web/web-network-captures.md#environment-manifest).
 
 ```json
 {
-  "source": { "kind": "inline", "evidence": { "evidence_id": "ev_…" } },
+  "source": { "kind": "evidence-file", "path": "/absolute/capture.json" },
   "view": {
     "kind": "environment-manifest",
     "template_rules": ["after-uid-literal", "opaque-token", "sibling-variance"]
@@ -40,13 +38,15 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 }
 ```
 
-The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both served files
-are complete REA Evidence JSON as the commands write it with `--format json`;
-the `evidence` member of `view.json` is the whole of `capture.json`.
-A `view.json` can also name the capture file as
-`{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
-retained Evidence instead of charging the whole capture as inline input.
+Project the manifest and start the server:
+
+```sh
+rea inspect-analysis-view /absolute/view.json --format json > /absolute/manifest.json
+rea environment-serve /absolute/manifest.json --evidence /absolute/capture.json --port 8765
+```
+
+The server derives its state from the capture. See
+[Serve from the state](#serve-from-the-state).
 
 ## Build a bundle in one step
 
@@ -230,7 +230,7 @@ same report. Its `source` is capture Evidence the session retained
 `capture_browser_scenario` or `inspect_web_network_capture` result, or a
 capture Evidence file (`{"kind": "evidence-file", "path"}`); inspect a HAR with
 `inspect_web_network_capture` first. Retained Evidence is written into the
-bundle as `--format json` writes it, so the bundle is the one
+bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
@@ -310,7 +310,7 @@ kept when the declared secret has at least 12 characters:
 ```
 
 ```sh
-APP_PASSWORD=… rea capture-browser-scenario scenario.json --format json > capture.json
+APP_PASSWORD=… rea capture-browser-scenario scenario.json --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json   # view.json wraps capture.json as before
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -403,7 +403,8 @@ a catalog may therefore be refused even when its compact JSON is smaller.
 This was calibrated with 1500 query fields and eight concurrent SDK discovery
 requests (183,798-byte card, 507.27 MiB sampled process-family RSS). Over-capacity
 catalogs return `resource_constraint`, retain complete input Evidence, and require
-a smaller capture or manifest. Fields and tools are never silently omitted.
+a smaller capture or manifest. `details.refusal` names the reservation as a
+fixed allowance. Fields and tools are never silently omitted.
 Served from the state, each description is longer and the card declares the
 data plane, so a catalog replay admits can exceed the reservation; the state
 is then unavailable and the server serves replay instead (see
@@ -697,8 +698,9 @@ does not infer repeated-parameter semantics. A repeated-query write is refused
 before it can change state for the same reason.
 
 List counters retain their recorded number or digit-string representation.
-Changing a digit-string counter preserves its observed zero-padding width;
-query-total inference remains limited to canonical decimal counts. Path matching
+A digit string with leading zeros keeps its recorded width. Otherwise a count
+can shrink from `"10"` to `"9"`. Query-total inference remains limited to
+canonical decimal counts. Path matching
 uses the same segment parser as extraction, preserving empty internal segments.
 
 An item or list view that always spells a clock field otherwise than the
@@ -728,7 +730,8 @@ naming the entity, collection or document path, or `{"source": "recording",
 "reason": …}` with the view's reason, `no-view`, `unrecorded-request`, `page-exceeded` (a call naming a page of a whole list that the collection has outgrown), `projection` (a call to an item or list tool with replayed reads asking for a selection of fields the checked lines do not show, or leaving out a projection parameter every checked line names) or `variant` (a call matching another `projected_query_keys` key: a parameter, or a value of one, only lines showing the entities in another representation named, or leaving out a parameter every other line named). A `projection` or `variant` answer is a recording, so it does not show served writes. A
 state answer carries the base record's status, content type and `replay`
 provenance with `truncated: false`; one whose JSON would exceed 256 KiB is
-refused as a `resource_constraint` tool error rather than cut. Extraction does
+refused as a `resource_constraint` tool error rather than cut, and
+`details.refusal` names that size as a fixed allowance. Extraction does
 not state-back a document whose rendered JSON exceeds 256 KiB; that read stays
 recorded (`rendered-oversize`) and replays the captured body. Query `POST`s,
 and `POST` tools the capture shows only reading (a lookup answering as a `GET`
@@ -739,7 +742,7 @@ tools.
 state views report `method-replay` and coverage counts them as recorded reads.
 
 A line establishes whole-collection membership only from the beginning:
-`offset`, `start`, `_start` and `page` must be zero when present. Positive or
+`offset`, `skip`, `start`, `_start` and `page` must be zero when present. Positive or
 malformed positions do not by themselves establish whole membership. A separate
 query model may describe supported paging; an empty later page cannot start
 returning earlier entities merely because it was empty in the capture.
@@ -760,6 +763,10 @@ every MCP session and `data/get` then see:
 | bulk `update` or `delete` | A `DELETE`, `PUT` or `PATCH` at a collection, or a `POST` to it plus `delete`, `remove` or `destroy`, applies its effect to every entity the body names, as recorded: an array of ids or of objects carrying the id field, at the root or as the body's one array member (`{"IDs": […], "Read": true}`).                                                                                            |
 | `document`                | Merges the body into the plan's document object, or replaces it for `PUT`.                                                                                                                                                                                                                                                                                                                          |
 
+When a document write echoes the request body without returning the full
+updated document, the call must include each recorded member with its
+recorded value. Otherwise the reply would describe a different change.
+
 An update's unsent changes follow the plan's rules. A `held-clock` is a clock
 the client sends back as it read it and the application stamps anew (Ghost's
 `updated_at`): the call must send the entity's value and the field takes the
@@ -775,7 +782,11 @@ there (Miniflux's `PUT /v1/entries/{id}/bookmark` stars and unstars).
 
 Its answer has the status and content type of the plan's recorded response,
 with the written entity or its identity rendered in, no body, or the recorded
-body. A call whose body is not an object, sends a member the capture did not
+body. A bulk write cannot reuse a recorded body that uses target ids as
+object keys (for example, `{"1":"deleted","2":"deleted"}`). A later call
+may name different targets.
+
+A call whose body is not an object, sends a member the capture did not
 show stored, sends a fixed member with another value or a member of another
 JSON type, or lacks a required member is a tool error naming the accepted
 members; so is a call sending query parameters other than the exemplar's (they
@@ -950,11 +961,11 @@ The state starts as a projection of recorded reads and changes only through
 served write tools and the data plane. List and document calls answer from the
 state only for the lines their views checked, and every recorded view answers
 from recordings; item calls answer for any held entity but render only the
-envelope one recording carried. Values copied outside entity objects, derived
-values and counters other than those that count a list stay as recorded, and a
-served write changes only the one entity or document it writes: side effects
-on counters, relations and copies of entities in other collections, reordering
-after an update and referential rules on delete are not modelled. An exported
+envelope one recording carried. Values copied outside entity objects, derived values and counters other than
+list counts stay as recorded. A write updates the entities or documents covered
+by that tool. The model omits secondary effects on counters, relations and
+copies in other collections. It also omits reordering after an update and
+referential rules on delete. An exported
 bundle carries no state file: its server derives the state at startup, as the
 export does to predict what it serves.
 
@@ -990,7 +1001,7 @@ agent-env run ./grafana-example
 ```text
 grafana-example/
   README.md                                 provenance, what it serves, run command, rights note
-  envs/grafana-example/Dockerfile           pinned image: node:24.22.1-bookworm-slim + rea-agents@<this version>
+  envs/grafana-example/Dockerfile           pinned image: node:24.24.0-bookworm-slim + rea-agents@<this version>
   envs/grafana-example/env.toml             environment_name = "grafana-example"
   envs/grafana-example/manifest.json        byte-exact copy of manifest.json
   envs/grafana-example/evidence.json        byte-exact copy of capture.json
@@ -1025,7 +1036,10 @@ state, in the shape of the serve command's stopped document.
 
 Export uses the shared output-tree owner to check directory identities around
 exclusive creates, verify written bytes, and reject unowned entries before
-reporting success. It does not delete an inspectable partial folder on failure.
+reporting success. Before publication, a failed write attempts to remove the
+partial folder; when that removal is verified the destination can be retried,
+and when it cannot be verified the error reports the incomplete cleanup and
+the destination must be inspected before retrying.
 Node's portable pathname APIs leave a syscall-boundary race, so the output's
 parent directories must be trusted. On POSIX output files use mode `0600`;
 Windows inherits ACLs and REA does not establish owner-only access there. Choose
@@ -1079,7 +1093,7 @@ captured application and must not be published without the rights to it.
 
 ## Measure fidelity against the application
 
-An environment agrees with its own capture by construction. What matters to an agent is how it answers the calls the
+An environment can be compared with the recorded requests and responses. What matters to an agent is how it answers the calls the
 capture did not make, what it shows after a write, and how it fails. `rea environment-compare` measures that against the
 application itself:
 
@@ -1094,6 +1108,8 @@ makes no network call: whoever records the probes drives the application with it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once
 percent-decoded). A path argument is the raw segment, which the environment decodes once.
+For example, `Caf%C3%A9` and `Caf%c3%a9` match the same collection segment.
+Collection selection prefers the exact spelling when both are available.
 It answers the call as the served environment would, and compares that answer with the application's.
 
 A re-seeded application holds the same entities under other ids, so the comparison maps them. Objects in the two answers

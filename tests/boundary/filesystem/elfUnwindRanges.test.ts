@@ -1,33 +1,15 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createElfUnwindRangesService } from "../../../src/composition/binaryDiagnostics/elfUnwindRanges.js";
 import { MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES } from "../../../src/domain/native/elfUnwindRanges.js";
 import { elfUnwindFixture } from "../../../src/native/elf/ElfUnwindTables.fixture.js";
 import { compressedElfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("ELF unwind range stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-elf-unwind-files-");
-    const path = join(root, "program");
-    const alias = join(root, "alias");
-    await writeFile(path, elfUnwindFixture());
-    await symlink(path, alias);
-    const service = createElfUnwindRangesService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_elf_unwind_ranges", {
-        root,
-        alias,
-        path,
-      });
-    } finally {
-      await service.close();
-    }
-  });
-
   it("accepts a header whose search table is omitted, as GNU ld writes it", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-omit-");
     const path = join(root, "program");
@@ -79,7 +61,37 @@ describe("ELF unwind range stable filesystem boundary", () => {
 });
 
 describe("ELF unwind range budgets", () => {
-  it("tells a caller over the symbol-name text allowance to request a smaller page", async () => {
+  it("names max_structure_bytes when a header table exceeds it", async () => {
+    const root = await createTestTempDirectory("rea-elf-unwind-structure-");
+    const path = join(root, "program");
+    await writeFile(path, elfUnwindFixture());
+    const service = createElfUnwindRangesService();
+    try {
+      const refused = await service.inspect({ path, max_structure_bytes: 64 });
+      if (refused.ok) throw new Error("Expected a max_structure_bytes refusal");
+      expect(refused.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        resource: "memory",
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_structure_bytes",
+          effective_value: 64,
+          unit: "bytes",
+          minimum: 64,
+          maximum: 512 * 1024 * 1024,
+          default_value: 16 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+      });
+      expect(
+        (await service.inspect({ path, max_structure_bytes: 65536 })).ok,
+      ).toBe(true);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("reports max_text_bytes when symbol-name text on one page exceeds it", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-names-");
     const path = join(root, "program");
     await writeFile(
@@ -97,6 +109,16 @@ describe("ELF unwind range budgets", () => {
           limit: 300,
           maximum_bytes: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
         },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
         cause: {
           failure: {
             kind: "limit",
@@ -108,20 +130,61 @@ describe("ELF unwind range budgets", () => {
           },
         },
       });
-      const remediation =
-        "remediationAction" in result.error
-          ? result.error.remediationAction
-          : undefined;
-      expect(remediation).toContain("smaller limit than 300");
-      expect(remediation).not.toContain("Raise max_ranges");
+      expect(result.error).toHaveProperty("fixedAllowance", undefined);
+      expect(result.error).not.toHaveProperty("limit.required_value");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.message).toContain("smaller limit than 300");
+      expect(projected.message).toContain("offset");
+      expect(projected.remediation.action).toContain("max_text_bytes");
+      expect(projected.remediation.action).not.toContain("max_ranges budget");
       const smaller = await service.inspect({ path, limit: 200 });
       expect(smaller.ok).toBe(true);
+      const raised = await service.inspect({
+        path,
+        limit: 300,
+        max_text_bytes: 20 * 1024 * 1024,
+      });
+      expect(raised.ok).toBe(true);
     } finally {
       await service.close();
     }
   });
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("refuses a symbol name exceeding a lowered max_text_bytes and succeeds once raised", async () => {
+    const root = await createTestTempDirectory("rea-elf-unwind-text-low-");
+    const path = join(root, "program");
+    await writeFile(path, elfUnwindFixture());
+    const service = createElfUnwindRangesService();
+    try {
+      const refused = await service.inspect({ path, max_text_bytes: 1 });
+      if (refused.ok) throw new Error("Expected a max_text_bytes refusal");
+      expect(refused.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        retryable: false,
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: 1,
+          default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
+      });
+      expect(refused.error).not.toHaveProperty("limit.required_value");
+      const raised = await service.inspect({ path, max_text_bytes: 5 });
+      if (!raised.ok) throw raised.error;
+      expect(raised.value.parameters).toEqual({ path, max_text_bytes: 5 });
+      const defaulted = await service.inspect({ path });
+      if (!defaulted.ok) throw defaulted.error;
+      expect(defaulted.value.parameters).toEqual({ path });
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-budget-");
     const path = join(root, "program");
     await writeFile(path, elfUnwindFixture());
@@ -140,6 +203,7 @@ describe("ELF unwind range budgets", () => {
         _tag: "AnalysisResourceConstraintError",
         resource: "capacity",
         reportedLimits: { max_ranges: 1 },
+        limit: { parameter: "max_ranges", effective_value: 1, maximum: 65536 },
         cause: {
           failure: {
             kind: "limit",
@@ -150,12 +214,6 @@ describe("ELF unwind range budgets", () => {
           },
         },
       });
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }

@@ -20,8 +20,6 @@ from bridge.agentenv import capture
 
 
 CONTROLLER = Path(__file__).with_name("capture.py")
-# The supervisor finds same-session members through /proc only. Desktop build
-# computers run Linux; other hosts cannot exercise that enumeration.
 PROC_AVAILABLE = Path("/proc/self/stat").exists()
 
 
@@ -280,8 +278,6 @@ class LongRunTest(unittest.TestCase):
                             "AGENTENV_CONTROL_TOKEN": "not-for-the-child"}
         self.job = self.root / "job"
         self.output = self.root / "out.json"
-        # Runs before the folder is removed: a descendant that never saw its
-        # release file would otherwise poll a deleted path forever.
         self.addCleanup(self.release_descendant)
 
     def command(self, name, command_timeout=10, **values):
@@ -308,9 +304,6 @@ class LongRunTest(unittest.TestCase):
         if not pid_path.exists():
             return
         pid = int(pid_path.read_text())
-        # The test holds no live handle to this descendant, so a pid alone does
-        # not prove it is still ours; report a survivor rather than signal it.
-        # An unreaped zombie has exited too (a container init may not reap it).
         exited = lambda: not self.process_exists(pid) or (  # noqa: E731
             PROC_AVAILABLE and self.leader_has_exited(pid)
         )
@@ -534,8 +527,6 @@ class LongRunTest(unittest.TestCase):
 
     def start_resistant_child(self):
         release = self.root / "release"
-        # Inherit the mask until the command installs both ignore handlers.
-        # A slow startup can cross the real deadline before Python reaches them.
         previous_mask = signal.pthread_sigmask(
             signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM},
         )
@@ -602,6 +593,15 @@ class LongRunTest(unittest.TestCase):
         result = self.command("run-cancel", job=str(self.job), token="owner-token", timeout_s=5)
         self.assertTrue(result["cancelled"])
         supervisors[0].wait(timeout=5)
+
+    def test_run_cancel_returns_absent_again_on_retry_without_polling(self):
+        first = self.command("run-cancel", job=str(self.job), token="owner-token", timeout_s=5)
+        self.assertEqual(first, {"absent": True})
+        started = time.monotonic()
+        second = self.command("run-cancel", job=str(self.job), token="owner-token", timeout_s=5)
+        elapsed = time.monotonic() - started
+        self.assertEqual(second, {"absent": True})
+        self.assertLess(elapsed, 1.0)
 
 
 if __name__ == "__main__":

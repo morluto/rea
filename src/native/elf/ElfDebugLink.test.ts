@@ -15,17 +15,18 @@ import { readElfImage } from "../../domain/native/elfImage.js";
 import {
   parseElfDebugLinkFromHandle,
   verifyElfDebugCandidate,
+  verifyElfDebugCandidateCooperative,
 } from "./ElfDebugLink.js";
 import {
   debugaltlinkSection,
   debuglinkSection,
   elfDebugCandidateFixture,
-  elfDebugLinkByteSource,
   elfDebugLinkFixture,
   FIXTURE_BUILD_ID_HEX,
   FIXTURE_DEBUG_NAME,
   XZ_DEBUGDATA_STUB,
 } from "./ElfDebugLink.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 
 const artifactPath = "/artifacts/prog";
 const digest = "ab".repeat(32);
@@ -36,11 +37,11 @@ const inputFor = (extra: { readonly max_entries?: number } = {}) =>
 const parse = async (
   bytes: Buffer,
   extra: { readonly max_entries?: number } = {},
-  readRange?: Parameters<typeof elfDebugLinkByteSource>[1],
+  readRange?: Parameters<typeof elfFixtureByteSource>[2],
 ) =>
   elfDebugLinkSchema.parse(
     await parseElfDebugLinkFromHandle(
-      elfDebugLinkByteSource(bytes, readRange),
+      elfFixtureByteSource(bytes, 4096, readRange),
       { path: artifactPath, sha256: digest, bytes: bytes.length },
       inputFor(extra),
     ),
@@ -198,12 +199,15 @@ it("keeps a Latin1 debuglink byte as untrusted text", async () => {
 
 it("does not decode a duplicate, compressed, or nobits debuglink", async () => {
   expect(
-    (await parse(elfDebugLinkFixture({ repeatDebuglink: true }))).debuglink,
+    await parse(elfDebugLinkFixture({ repeatDebuglink: true })),
   ).toMatchObject({
-    status: "malformed",
-    location: null,
-    crc32_hex: null,
-    reason: "debuglink_duplicate_section",
+    debuglink: {
+      status: "malformed",
+      location: null,
+      crc32_hex: null,
+      reason: "debuglink_duplicate_section",
+    },
+    coverage: { examined_sections: 2 },
   });
   expect(
     (await parse(elfDebugLinkFixture({ debuglinkFlags: 0x800 }))).debuglink,
@@ -246,7 +250,6 @@ it("reports conflicting build-ids without selecting a lookup path", async () => 
   expect(report.build_id.status).toBe("conflict");
   expect(report.build_id.hex).toBeNull();
   expect(report.build_id.ids).toEqual([FIXTURE_BUILD_ID_HEX, "aa".repeat(20)]);
-  // Each contributing note keeps its file ranges so a conflict is traceable.
   const [first, second] = report.build_id.sources;
   expect(report.build_id.sources.map((source) => source.hex)).toEqual([
     FIXTURE_BUILD_ID_HEX,
@@ -384,19 +387,21 @@ const verify = async (
   candidatePath: string,
 ) => {
   const report = await parse(image);
-  return elfDebugLinkSchema.parse(
-    verifyElfDebugCandidate(
-      report,
-      {
-        path: candidatePath,
-        sha256: digest,
-        bytes: candidate.length,
-        crc32: crc32(candidate),
-        prefix: candidate,
-      },
-      inputFor(),
-    ),
+  const file = {
+    path: candidatePath,
+    sha256: digest,
+    bytes: candidate.length,
+    crc32: crc32(candidate),
+    prefix: candidate,
+  };
+  const input = inputFor();
+  const verified = await verifyElfDebugCandidateCooperative(
+    report,
+    file,
+    input,
   );
+  expect(verified).toEqual(verifyElfDebugCandidate(report, file, input));
+  return elfDebugLinkSchema.parse(verified);
 };
 
 it("counts legacy .zdebug_info as present candidate debug info", async () => {
@@ -419,7 +424,6 @@ it("counts legacy .zdebug_info as present candidate debug info", async () => {
   expect(report.candidate).toMatchObject({ debug_info: "present" });
 });
 
-/** Point one named section of a little-endian ELF64 candidate past its end. */
 const moveSectionPastEnd = (candidate: Buffer, name: string): Buffer => {
   const damaged = Buffer.from(candidate);
   const declared = readElfImage(candidate, "elf-directory").sections.find(
@@ -483,3 +487,40 @@ it("cannot verify when neither CRC32 nor build-id is comparable", async () => {
   expect(report.verification?.crc32.observed_hex).toBe("314f0306");
   expect(report.limitations).toContain(ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION);
 });
+
+it.each([
+  "name prefix",
+  "name continuation",
+  "CRC",
+  "alternate build ID",
+  "XZ magic",
+] as const)(
+  "rejects a short %s read inside an admitted ELF debug section",
+  async (part) => {
+    const name = "d".repeat(MAX_ELF_DEBUG_LINK_NAME_BYTES + 513);
+    const debuglink = debuglinkSection(name, 0xaabbccdd, true);
+    const buildId = Buffer.alloc(20, 0xad);
+    const image = elfDebugLinkFixture({
+      debuglink,
+      debugaltlink: debugaltlinkSection(name, buildId),
+      debugdata: XZ_DEBUGDATA_STUB,
+    });
+    const start = image.indexOf(debuglink);
+    const target = {
+      "name prefix": start,
+      "name continuation": start + MAX_ELF_DEBUG_LINK_NAME_BYTES + 1 + 3 + 4,
+      CRC: start + debuglink.length - 4,
+      "alternate build ID": image.indexOf(buildId),
+      "XZ magic": image.indexOf(XZ_DEBUGDATA_STUB),
+    }[part];
+    expect(target).toBeGreaterThanOrEqual(0);
+    await expect(
+      parse(image, {}, async (offset, length) =>
+        image.subarray(offset, offset + length - (offset === target ? 1 : 0)),
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);

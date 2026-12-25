@@ -1,19 +1,7 @@
-// Counts a guard's matches in source, skipping the ones a reason marker
-// exempts. A marker is a line comment `// <name>: <reason>` with a non-empty
-// reason, either trailing the matched line or in the run of whole-line
-// comments directly above it. A marker without a reason exempts nothing, and
-// marker text inside a block comment, a string, a template or a regular
-// expression is not a marker.
-//
-// Comments come from source-tokens.mjs, which tells them apart from strings,
-// templates (including `${…}` substitutions) and regular expressions. Matches
-// are taken from the code with every comment blanked (newlines kept).
-
 import { blankComments, tokenize } from "./source-tokens.mjs";
 
 const newlines = (text) => text.split("\n").length - 1;
 
-/** The code with comments blanked, and each line's `//` comment. */
 const scan = (raw) => {
   const { comments } = tokenize(raw);
   const lineComments = new Map();
@@ -26,7 +14,7 @@ const scan = (raw) => {
     line += newlines(text);
     last = end;
   }
-  return { code: blankComments(raw, comments), lineComments };
+  return { codeLines: blankComments(raw, comments).split("\n"), lineComments };
 };
 
 /**
@@ -57,8 +45,7 @@ const exempted = ({ codeLines, lineComments }, index, names) => {
  * @returns {Set<number>}
  */
 export const markedLineNumbers = (raw, names) => {
-  const { code, lineComments } = scan(raw);
-  const source = { codeLines: code.split("\n"), lineComments };
+  const source = scan(raw);
   const marked = new Set();
   source.codeLines.forEach((text, index) => {
     if (text.trim() !== "" && exempted(source, index, names)) marked.add(index);
@@ -68,23 +55,15 @@ export const markedLineNumbers = (raw, names) => {
 
 /**
  * @param {string} raw
- * @param {RegExp} pattern a global pattern
+ * @param {Iterable<RegExpMatchArray>} matches matches in the source with comments blanked
  * @param {readonly string[]} names
- * @param {(match: RegExpMatchArray) => boolean} [counts] which matches the
- *   guard counts at all; the rest are neither counted nor exempted
  */
-export const unmarkedMatchCount = (
-  raw,
-  pattern,
-  names,
-  counts = () => true,
-) => {
-  const { code, lineComments } = scan(raw);
-  const source = { codeLines: code.split("\n"), lineComments };
+export const unmarkedMatchCount = (raw, matches, names) => {
+  let source;
   let count = 0;
-  for (const match of code.matchAll(pattern)) {
-    if (!counts(match)) continue;
-    const line = newlines(code.slice(0, match.index));
+  for (const match of matches) {
+    source ??= scan(raw);
+    const line = newlines(raw.slice(0, match.index));
     if (!exempted(source, line, names)) count += 1;
   }
   return count;

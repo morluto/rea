@@ -8,20 +8,15 @@ import {
   MCP_HTTP_PORT_CONSTRAINT,
   mcpAllowedHostsTextSchema,
   mcpHttpListenerPortSchema,
+  mcpHttpHostSchema,
   mcpHttpPortSchema,
 } from "../config/mcpHttpEndpoint.js";
 
-/**
- * Canonical `rea mcp --http` options. The help renderer lists exactly this
- * schema and the parser accepts exactly these flags plus the `-h` alias.
- */
 const MCP_HTTP_OPTIONS = z.object({
   http: z
     .boolean()
     .describe("Serve the MCP catalog over streamable HTTP at /mcp, not stdio"),
-  host: z
-    .string()
-    .min(1)
+  host: mcpHttpHostSchema
     .optional()
     .describe("Listener address; default MCP_HOST, else 127.0.0.1"),
   port: mcpHttpListenerPortSchema
@@ -41,7 +36,6 @@ const MCP_HTTP_COMMAND = "rea mcp --http";
 const MCP_HTTP_DESCRIPTION =
   "Serve the MCP server over streamable HTTP for one local client";
 
-/** Render help for the dispatcher entry, which accepts no global options. */
 export const renderMcpHttpHelp = (): string =>
   formatCommandHelp(MCP_HTTP_COMMAND, {
     description: MCP_HTTP_DESCRIPTION,
@@ -50,7 +44,6 @@ export const renderMcpHttpHelp = (): string =>
     hint: "This entry accepts only the options above. The bound URL is logged as one JSON line on stderr.",
   });
 
-/** Parsed `rea mcp --http` arguments; omitted values defer to the environment. */
 export type McpHttpArguments =
   | {
       readonly ok: true;
@@ -67,14 +60,13 @@ const invalid = (message: string): McpHttpArguments => ({
   message,
 });
 
-/** Validate the transport options selected by the executable dispatcher. */
 export const validateMcpHttpCommand = (
   command: McpHttpCommand,
 ): McpHttpArguments => {
   if (command.kind === "help") return { ok: false, help: true };
   if (command.kind === "invalid") return invalid(command.message);
-  const host = command.host?.trim();
-  if (host !== undefined && host.length === 0)
+  const host = MCP_HTTP_OPTIONS.shape.host.safeParse(command.host);
+  if (!host.success)
     return invalid("--host must be a non-empty host name or IP address");
   const portText = command.port;
   const port =
@@ -95,7 +87,7 @@ export const validateMcpHttpCommand = (
     );
   return {
     ok: true,
-    ...(host === undefined ? {} : { host }),
+    ...(host.data === undefined ? {} : { host: host.data }),
     ...(port === undefined ? {} : { port: port.data }),
     ...(allowedHosts === undefined ? {} : { allowedHosts: allowedHosts.data }),
   };

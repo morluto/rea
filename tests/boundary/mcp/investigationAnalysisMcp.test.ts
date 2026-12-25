@@ -24,10 +24,14 @@ import {
 } from "../../../src/contracts/investigationExamples.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("aggregates comparison Evidence and records an approved runtime gap", async () => {
   const { session, server, client } = await connected();
@@ -158,7 +162,6 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
         typeof message.params.progressToken === "number")
     ) {
       if (preparationToken === undefined) {
-        // The first request cannot advance until this notification is released.
         preparationToken = message.params.progressToken;
         await callPathPreparation.hold();
       } else if (message.params.progressToken !== preparationToken) {
@@ -340,11 +343,7 @@ it.each<{
     const base = FUNCTION_COMPARISON_EXAMPLE.left;
     if (base.subject.identity.kind !== "file")
       throw new Error("missing fixture subject");
-    const provider = {
-      id: "fixture",
-      name: "Fixture analysis provider",
-      version: "1",
-    };
+    const provider = createFixtureProviderIdentity();
     const rawResult = { fixture_reply: scenario.label };
     const execution = createAnalysisExecution(
       {
@@ -443,7 +442,17 @@ it.each<{
           ...dossier,
           relationship_coverage: { status: "complete" },
         };
-        expect(() => parseEvidence(tampered)).toThrow();
+        expect(() => parseEvidence(tampered)).toThrow(
+          expect.objectContaining({
+            issues: [
+              expect.objectContaining({
+                path: ["evidence_id"],
+                message:
+                  "Evidence semantic identifier does not match its record",
+              }),
+            ],
+          }),
+        );
         const rejected = await client.callTool({
           name: "build_call_path",
           arguments: {
@@ -629,14 +638,10 @@ const connected = async (analysis?: AnalysisOperationPort) => {
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "investigation-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "investigation-test",
+    version: "1",
+  });
   return { session, server, client };
 };
 
@@ -787,7 +792,7 @@ it.each([
         { kind: "retained-evidence", evidence_id: `ev_${"f".repeat(64)}` },
       ],
     },
-    code: "evidence_integrity_mismatch",
+    code: "invalid_request",
   },
   {
     name: "wrong operation",
@@ -887,7 +892,7 @@ it("requires the original source closure even when the comparison reference exis
       },
     });
     expect(parseMcpToolError(response).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { reason: "missing", reference_scope: "retained-closure" },
     });
   } finally {

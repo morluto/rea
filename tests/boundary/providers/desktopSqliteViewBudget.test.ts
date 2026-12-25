@@ -2,14 +2,13 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 
 import { expect, it, onTestFinished } from "vitest";
 
 import { readSqliteStateView } from "../../../src/application/desktop/DesktopSqliteState.js";
 import { SqliteDatabaseService } from "../../../src/application/sqlite/SqliteDatabaseService.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import {
   PYTHON_IMPORTS,
   renderPythonHelpers,
@@ -21,7 +20,6 @@ const imports = PYTHON_IMPORTS.split("\n")
   .filter((line) => !line.includes("agentenv_protocol"))
   .join("\n");
 
-/** Execute emitted helpers or an independent oracle using only Python's standard library. */
 const python = async (
   scratch: string,
   program: string,
@@ -36,7 +34,6 @@ const python = async (
   );
 };
 
-/** One real DB and owned worker, read independently through both production readers. */
 const sqliteReaders = async (populate: (db: DatabaseSync) => void) => {
   const scratch = await createTestTempDirectory("desktop-sqlite-view-budget-");
   const path = join(scratch, "state.db");
@@ -50,17 +47,7 @@ const sqliteReaders = async (populate: (db: DatabaseSync) => void) => {
     db.close();
   }
   const before = await readFile(path);
-  const worker = fileURLToPath(
-    new URL("../../../dist/sqlite/SqliteDatabaseWorker.js", import.meta.url),
-  );
-  const provider = new SqliteDatabaseProvider(process.env, (spawn) =>
-    spawnOwnedProviderProcess({
-      ...spawn,
-      arguments: spawn.arguments.map((argument, index) =>
-        index === 1 ? worker : argument,
-      ),
-    }),
-  );
+  const provider = new SqliteDatabaseProvider(process.env, launchSqliteWorker);
   const service = new SqliteDatabaseService(provider);
   onTestFinished(async () => {
     await provider.close();
@@ -97,7 +84,6 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
     insert.run("\u0000é😀");
     insert.run(Buffer.from([0, 255]));
   });
-  // Independent expected JSON includes UTF-8, escaping and blob expansion.
   const expected = {
     columns: ["value"],
     primary_key: [],
@@ -131,15 +117,13 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
 it("counts numeric facts using each reader's native compact JSON spelling", async () => {
   const fixture = await sqliteReaders((db) =>
     db.exec(
-      "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL, neg REAL GENERATED ALWAYS AS (-0.0) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
+      "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
     ),
   );
-  // SQLite normalizes this generated -0.0 to zero; explicit signed-zero cell
-  // sizing is checked below without claiming the DB retained a missing sign.
   const expected = {
-    columns: ["id", "whole", "fraction", "small", "large", "neg"],
+    columns: ["id", "whole", "fraction", "small", "large"],
     primary_key: [],
-    rows: [[1, 16, 0.125, 1e-7, 1e20, 0]],
+    rows: [[1, 16, 0.125, 1e-7, 1e20]],
     truncated: false,
   };
   const typescriptBytes = Buffer.byteLength(JSON.stringify(expected));
@@ -148,7 +132,7 @@ it("counts numeric facts using each reader's native compact JSON spelling", asyn
       await python(
         fixture.scratch,
         `import json
-expected = {"columns": ["id", "whole", "fraction", "small", "large", "neg"], "primary_key": [], "rows": [[1, 16.0, 0.125, 1e-7, 1e20, 0.0]], "truncated": False}
+expected = {"columns": ["id", "whole", "fraction", "small", "large"], "primary_key": [], "rows": [[1, 16.0, 0.125, 1e-7, 1e20]], "truncated": False}
 print(len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
 `,
       )
@@ -174,7 +158,6 @@ print(len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode
 });
 
 it("keeps SQLite record and worker limits independent of a larger view allowance", async () => {
-  // A tiny stored declaration expands beyond the native hex/record allowance.
   const fixture = await sqliteReaders((db) =>
     db.exec(
       "CREATE TABLE native_limit(id, payload BLOB GENERATED ALWAYS AS (zeroblob(9 * 1024 * 1024)) VIRTUAL); INSERT INTO native_limit(id) VALUES(1)",
@@ -237,7 +220,5 @@ print(json.dumps({"size": size, "peak": peak, "negative_zero": negative_zero}))
   expect(result.negative_zero).toBe(
     Buffer.byteLength(JSON.stringify({ real: "-0" })),
   );
-  // Input exists before tracing. Whole-cell quoting previously made a six-MiB
-  // string merely to reject this one-KiB allowance.
   expect(result.peak).toBeLessThan(1024 * 1024);
 });

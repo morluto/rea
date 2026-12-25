@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ArtifactReaderFailure } from "./ArtifactReader.js";
 
 import {
   ArtifactPathRegistry,
@@ -42,6 +43,20 @@ it.each(["a:b", "C:cache/file.txt", "a:"])(
   "preserves a literal POSIX colon name %s",
   (path) => {
     expect(normalizeArtifactPath(path)).toBe(path);
+  },
+);
+
+it("normalizes Unicode and trailing separators while retaining valid segment characters", () => {
+  expect(normalizeArtifactPath("cafe\u0301/.state/part\\name\n///")).toBe(
+    "café/.state/part\\name\n",
+  );
+  expect(normalizeArtifactPath(".../a:b")).toBe(".../a:b");
+});
+
+it.each(["", ".", "..", "a//b", "a/./b", "a/../b", "a/..//"])(
+  "rejects non-normalized artifact path %j",
+  (path) => {
+    expect(() => normalizeArtifactPath(path)).toThrow("not normalized");
   },
 );
 
@@ -110,6 +125,26 @@ describe("English Unicode case collisions", () => {
       expect(byPath.get(path)?.[0]).toMatch(
         /English.*case folding.*case-insensitive destination cannot store both.*not a filesystem observation/iu,
       );
+  });
+
+  it("annotates duplicate occurrences with both ancestor and terminal collisions", () => {
+    const occurrences = ["Δ/NAME", "Δ/NAME", "Δ/name", "δ/else"].map(
+      (logical_path) => ({
+        entry_kind: "file" as const,
+        logical_path,
+        limitations: [] as string[],
+      }),
+    );
+    expect(annotateEnglishUnicodeCaseCollisions(occurrences)).toBe(
+      ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
+    );
+    for (const occurrence of occurrences.slice(0, 2)) {
+      expect(occurrence.limitations).toHaveLength(2);
+      expect(occurrence.limitations[0]).toContain("is under Δ");
+      expect(occurrence.limitations[0]).toContain("with δ;");
+      expect(occurrence.limitations[1]).toContain("Δ/NAME collides");
+      expect(occurrence.limitations[1]).toContain("with Δ/name;");
+    }
   });
 
   it("retains every spelling in a high-cardinality folded sibling group", () => {
@@ -191,23 +226,89 @@ it.each([["app.js", "App.js"], ["other.js"]])(
   },
 );
 
+const pathFailure = (run: () => void): ArtifactReaderFailure => {
+  try {
+    run();
+  } catch (cause) {
+    if (cause instanceof ArtifactReaderFailure) return cause;
+    throw cause;
+  }
+  throw new Error("Expected a path budget refusal");
+};
+
+it("refuses a deeper path at path_parts without claiming a required value", () => {
+  const registry = new ArtifactPathRegistry({
+    group: "deno",
+    maxParts: 2,
+    maxNodes: 100,
+  });
+  const failure = pathFailure(() => registry.reservePath("a/b/c"));
+  expect(failure.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_parts",
+    effective_value: 2,
+  });
+  expect(failure.readerLimit).not.toHaveProperty("required_value");
+});
+
 it("reserves prefix capacity atomically without declaring destination kinds", () => {
-  const registry = new ArtifactPathRegistry({ maxParts: 4, maxNodes: 3 });
+  const registry = new ArtifactPathRegistry({
+    group: "deno",
+    maxParts: 4,
+    maxNodes: 3,
+  });
   registry.reservePath("a/b");
-  expect(() => registry.reservePath("a/c/d")).toThrow();
+  const failure = pathFailure(() => registry.reservePath("a/c/d"));
+  expect(failure.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 3,
+  });
+  expect(failure.readerLimit).not.toHaveProperty("required_value");
   expect(() => registry.reservePath("z")).not.toThrow();
   expect(() => registry.reservePath("a/b")).not.toThrow();
   registry.add("a/b", "file");
-  expect(() => registry.add("a/b", "directory")).toThrow();
+  const collision = pathFailure(() => registry.add("a/b", "directory"));
+  expect(collision).toMatchObject({ reason: "path" });
+  expect(collision.message).toBe('Artifact path collision: "a/b"');
+  expect(collision.readerLimit).toBeUndefined();
+});
+
+it("adds children to an existing directory without spending its node allowance twice", () => {
+  const registry = new ArtifactPathRegistry({
+    group: "deno",
+    maxParts: 4,
+    maxNodes: 2,
+  });
+  registry.add("pkg", "directory");
+  expect(registry.conflicts("pkg")).toBe(true);
+  expect(registry.conflicts("pkg/member")).toBe(false);
+
+  registry.add("pkg/member", "file");
+  registry.add("pkg", "directory");
+  expect(registry.conflicts("pkg/member/alias")).toBe(true);
+  const refused = pathFailure(() => registry.reservePath("pkg/other"));
+  expect(refused.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 2,
+  });
+  expect(registry.conflicts("pkg/other")).toBe(false);
 });
 
 it("reports a file prefix conflict without inserting the candidate", () => {
-  const registry = new ArtifactPathRegistry({ maxParts: 4, maxNodes: 2 });
+  const registry = new ArtifactPathRegistry({
+    group: "deno",
+    maxParts: 4,
+    maxNodes: 2,
+  });
   registry.reservePath("a/b");
   expect(registry.conflicts("a/b")).toBe(true);
   expect(registry.conflicts("a")).toBe(true);
   expect(registry.conflicts("a/b/c")).toBe(true);
   expect(registry.conflicts("a/c")).toBe(false);
   expect(registry.conflicts("z")).toBe(false);
-  expect(() => registry.reservePath("z")).toThrow();
+  const refused = pathFailure(() => registry.reservePath("z"));
+  expect(refused.reason).toBe("limit");
+  expect(refused.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 2,
+  });
 });

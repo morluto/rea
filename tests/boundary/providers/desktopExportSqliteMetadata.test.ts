@@ -13,8 +13,6 @@ import { PYTHON_TASK_EVALUATOR } from "../../../src/domain/desktop/appTaskPython
 import { inspectSqliteDatabaseSnapshot } from "../../../src/sqlite/SqliteDatabaseInspection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Each PRAGMA must resolve past both kinds of application object. The other
-// SQLite encoding boundaries exercise all three encodings independently.
 it.each([
   ["UTF-8", "table", "pragma_table_list"],
   ["UTF-16le", "table", "pragma_table_info"],

@@ -2,10 +2,15 @@
 
 Run REA, connect your selected agents, and check the tools needed for your task.
 Setup previews configuration changes and asks for approval before applying them.
+New to REA? The [step-by-step guide on rea.tools](https://rea.tools/get-started/)
+walks through setup for your computer and agent. Check [host compatibility](../reference/supported-targets.md#host-compatibility)
+for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requirements.
 
 | Task                                  | Section                                                                                                             |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                           |
+| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                 |
+| Install with Nix                      | [Nix profile](#nixos) or [NixOS configuration](#declarative-nixos-installation)                                     |
 | Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                   |
 | Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
@@ -14,11 +19,39 @@ Setup previews configuration changes and asks for approval before applying them.
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
 
+## One-off CLI use
+
+For a one-off inspection, run the CLI from a trusted working directory
+outside the target project and any REA source checkout. Package runners may
+select a project-local executable before REA starts; see
+[Package runners and global installation](#package-runners-and-global-installation).
+This does not change agent registrations:
+
+```bash
+npx rea-agents@latest inspect-artifact /absolute/path/to/archive.zip --json
+```
+
+This reads the selected artifact without configuring an MCP client. npm may
+prompt to install the REA package for the command; package installation is
+separate from MCP registration. See [CLI and Evidence](cli.md) for other
+single-command inspections.
+
+Use MCP when the task needs retained Evidence pages, a live provider session,
+or several related tool calls. A setup-created MCP registration persists after
+the client session ends; stopping the session does not remove the registration.
+For opt-in Claude Code use, follow the [project/profile instructions](#limit-rea-to-one-project-or-agent-profile)
+and remove the scoped entry explicitly afterward. Other clients have their
+own registration and removal steps; REA does not promise automatic temporary
+attachment and configuration restoration across clients.
+
 ## Start setup
 
 ```bash
 npx rea-agents setup
 ```
+
+REA can inspect files on its own. For deeper analysis of compiled programs,
+it uses a separate tool such as [Ghidra](#ghidra).
 
 Choose the agents to configure, review the proposed paths and changes, and
 approve the plan. npm's package-download approval and REA's setup approval are
@@ -35,195 +68,304 @@ For the latest published release, use `npx rea-agents@latest setup`.
 [Package-runner and global-installation options](#package-runners-and-global-installation)
 cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 
+## NixOS
+
+With flakes enabled on x86_64 or aarch64 Linux, you can install REA
+and its Node.js runtime straight from this repository. The flake follows
+the default branch, which can include changes since the last npm release.
+To try it without installing it in your profile, run
+`nix run github:morluto/rea -- --version`.
+
+For a personal installation, run these commands as your usual user.
+If you have another copy of REA, check `command -v rea` before setup.
+Use the launcher from the profile you want your agents to follow.
+To switch profiles, run the new profile's `bin/rea setup` by its full path.
+Running `doctor` from that profile shows the same full path in its repair
+command even if your shell still finds the old profile first.
+The two profiles may contain the same package today and upgrade separately
+later. The `rea` and `rea-agents` names in one profile are interchangeable.
+
+```sh
+nix profile add github:morluto/rea
+rea setup
+```
+
+Review the proposed changes, then restart the clients you selected.
+
+To update that profile entry, run `nix profile upgrade rea` and then
+`rea setup`. If you gave the package a different name, use the name
+shown by `nix profile list`.
+
+When you run setup from a Nix profile or the NixOS system path, REA
+registers that executable directly if it can verify the packaged launcher.
+If you start setup through a symlink to the profile's `bin` directory,
+REA saves the command in the selected profile. Removing the directory
+link later leaves the saved command usable.
+Running setup from the same package in the Nix store keeps the verified
+profile command. A different package can still trigger a refresh.
+The client follows the active generation's CLI and Node.js together after
+an upgrade or rollback, including a switch to or from a prerelease.
+Restart the client to pick up a changed generation.
+
+To undo a profile upgrade, check `nix profile history` first. The command
+`nix profile rollback` restores the previous generation of the entire
+profile, including other packages. Check `rea --version` and rerun
+`rea setup` from that profile to refresh the bundled skill.
+
+Setup refreshes the bundled skill and any older registrations.
+If Nix already removed the previous package,
+`rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
+Preview the refresh with `rea setup --dry-run` before applying it.
+
+An older registration can also name a symlink you have since removed,
+such as `~/.local/bin/rea`. Setup leaves it alone if it cannot verify
+the launcher. If you recognize the link, restore it to the selected
+profile and run that profile's setup command, for example
+`~/.nix-profile/bin/rea setup`. Check that the client now names the
+profile command before removing the link again.
+
+Both `rea` and `rea-agents` use the packaged Node.js
+runtime and procps, including when an agent starts with a minimal search path.
+Bring your own analysis tools. The package omits the optional Frida binding.
+Hopper installation and individual providers need separate host checks.
+
+For a mise installation with an Aube shim, setup can use `dirname` and
+`readlink` from `/run/current-system/sw/bin` when the usual system paths
+lack those tools. Rerun setup to replace an older shim registration that
+depends on missing helpers.
+
+### Declarative NixOS installation
+
+Add `inputs.rea.url = "github:morluto/rea";` to your system flake. Include
+`rea` in its output arguments and add the following entries to the
+`modules` list of your `nixosSystem`.
+
+```nix
+rea.nixosModules.default
+{ programs.rea.enable = true; }
+```
+
+Rebuild the system using your usual NixOS workflow. This puts both commands
+on the system path. It leaves home directories and client configuration
+alone. Each user can run `rea setup` to select their agents. Set
+`programs.rea.package` to use a different REA derivation. To update the
+default package, run `nix flake update rea` in the system flake, rebuild
+and rerun setup.
+
+To install for one user, add the package to that user's NixOS configuration.
+This example assumes your module has `pkgs` and the `rea` flake input in
+scope. Replace `alice` with the account name.
+
+```nix
+users.users.alice.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+After rebuilding, run `rea setup` as that user. The saved command follows
+the user's profile under `/etc/profiles/per-user` when that is the launcher
+on the search path.
+
+To test the module from a REA checkout without changing your system, run
+`nix build .#nixos-test --no-link -L`. This optional check boots a NixOS
+guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
+the saved MCP command with an empty tool search path, inspects an ELF file
+and checks that updates stay with Nix. A second user checks the per-user
+launcher. A third user runs setup through a temporary symlink, removes
+it and runs `nix profile upgrade rea` against a local test flake. The
+saved commands must still work after the upgrade and rollback. The
+guest uses `--impure` to select prebuilt packages from its offline store.
+A normal installation does not need that flag.
+The guest also activates a NixOS specialisation with a different REA
+package and returns to the booted system. The first user's saved MCP
+command must launch the selected package after each switch.
+A fourth user removes an XDG profile entry before uninstalling REA.
+The guest checks that rolling back the profile lets `rea uninstall` remove
+the three client registrations while preserving an unrelated server.
+The first run can download the NixOS system and QEMU. Software
+emulation works when KVM is unavailable.
+
+### Home Manager
+
+Add the same `rea` input to your flake. In the `modules` list of your
+`homeManagerConfiguration`, enable REA for that user.
+
+```nix
+rea.homeModules.default
+{ programs.rea.enable = true; }
+```
+
+The module adds REA to `home.packages` and leaves your client files alone.
+Set `programs.rea.package` to use a different derivation. With Home Manager
+inside NixOS, import `rea.homeModules.default` in the user's home module.
+
+Before running setup, compare `command -v rea` with the launcher you
+want your clients to follow.
+
+| Home Manager installation                                  | Launcher                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| NixOS with `home-manager.useUserPackages = true`           | `/etc/profiles/per-user/$USER/bin/rea`                      |
+| User profile with Nix's `use-xdg-base-directories` enabled | `${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile/bin/rea` |
+| Default user profile                                       | `$HOME/.nix-profile/bin/rea`                                |
+
+If your shell finds `/run/current-system/sw/bin/rea` first, run the user
+profile's launcher by its full path. For example, run
+`"$HOME/.nix-profile/bin/rea" setup` for the default profile. A saved
+user command stays on that path even if you later remove the user
+package and the shell finds the system copy.
+
+You can also add the package directly. Pass the input to your home
+module with `extraSpecialArgs = { inherit rea; };`.
+
+```nix
+{ pkgs, rea, ... }:
+
+{
+  home.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+Apply the configuration, check `command -v rea` and run `rea setup` as
+your user. When you use the Home Manager profile launcher, the saved MCP
+command follows the profile across generations. After switching packages
+or returning to an earlier generation, restart the client to pick up the
+selected REA and Node runtime. Rerun setup to refresh the bundled skill.
+
+From a REA checkout, run
+`nix build --no-link -L --file nix/test-home-manager.nix vm` to test
+both Home Manager setups in a NixOS guest. The guest switches the
+managed user to a different REA package while a system copy is on the
+search path. It starts the saved MCP command before the switch, after
+the switch and after returning to the original configuration.
+
+### Build from a checkout
+
+From the repository root, build the package and check the installed commands.
+
+```sh
+nix build . -L
+nix run . -- --version
+./result/bin/rea mcp doctor --json
+```
+
+To keep this checkout's version, run `nix profile add .` and then run
+`rea setup` from the profile. When you run `./result/bin/rea setup`
+directly, REA records the verified package and runtime in the Nix store.
+Removing the build link no longer breaks that command while both store
+paths exist. To follow profile upgrades, run setup from the profile
+instead. If a saved command still mentions `result`, rerun setup before
+removing the link.
+
+### Remove a Nix installation
+
+To switch profiles, run setup from the new profile. To remove REA from
+your agents, run `rea uninstall` while the saved launcher still works.
+This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
+across clients. It leaves the Nix package installed.
+
+If you enabled Nix's `use-xdg-base-directories` setting, the profile
+launcher is under `$XDG_STATE_HOME/nix/profile/bin`. With no custom state
+directory, use `~/.local/state/nix/profile/bin`. Run uninstall from the
+same profile you used for setup.
+
+For a personal installation, check the entry name with `nix profile list`
+and run `nix profile remove rea` if the name is `rea`. For a declarative
+installation, remove the module setting or per-user package and rebuild.
+
+If you removed the package first, restore REA at the same profile path
+before running `rea uninstall`. Without that launcher, another copy of REA
+can leave client registrations behind. If you used `rea uninstall --json`,
+check each client for `retained` even when the overall status is `complete`.
+Rerun uninstall after restoring the launcher, then remove the package.
+
+### Updating the Nix package
+
+Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
+lockfile with dependency changes. A REA version bump alone needs no Nix
+hash update. Nix skips downloads for optional packages that exclude the
+target operating system, CPU or C library. The complete lockfile stays
+available to npm during the offline install. The installed check compares
+the selection with the platform rules in REA's pinned npm.
+
+Edits to `src` tests and fixtures excluded by
+`tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
+source unchanged. The toolchain still reads the npm integrity pin from
+`scripts/ci/npm-toolchain-integrity.json`.
+
+Run `nix flake check -L` on each supported Linux architecture
+to build the package and test the installed commands. The build checks the
+Cursor skill against its source, then runs REA's package checks on the
+unpacked files. If an asset is missing, check both the source file list in
+`nix/package.nix` and the `files` list in `package.json`.
+
 ## Review setup changes
 
-`rea setup` first offers the supported agents in a multi-select. Existing REA
-registrations are selected by default. Newly detected clients remain available
-but unselected: detection gives setup context, not permission to add a new
-registration. Clients without a detected configuration can still be selected.
-Explicit `--client` flags skip this question.
+Setup preselects agents it detects or has already registered. Select the ones
+you want to use. It adds REA to those agents and installs the bundled workflow
+unless you choose `--skill=false`. With no agent selected, setup can install
+just the [shared skill](#skill-destinations).
 
-Setup adds MCP access for selected clients. It installs REA's bundled workflow
-with those integrations by default; use `--skill=false` to omit it. If no agent
-is selected, setup offers the workflow separately for CLI use, with No as the
-default. Hopper is a separate optional choice: setup shows its proposed
-installation or connection and requires its own explicit approval. It can also
-save verified paths for an existing Ghidra installation.
+The plan shows which files will change, where backups go, and any steps you
+need to take yourself. Hopper installation needs separate approval. Setup can
+also save paths for an existing Ghidra installation. Press Ctrl-C before
+approval to leave the plan unapplied.
 
-After selection, review the plan's exact paths and changes and approve before
-REA writes files or installs Hopper. The approval view also shows known manual
-completion steps for selected clients, such as Grok Bot's hosted connector.
-Approving the local changes does not complete those manual steps. You can cancel
-at any prompt.
+Setup keeps unrelated settings and valid overrides. It stops before writing
+if the configuration is unsafe or it cannot verify that an existing `rea`
+entry belongs to REA. For an old npm cache path, follow the
+[stale registration repair](#repair-a-stale-package-runner-registration).
+If a file changes while setup is running, check the
+reported path and rerun setup. After an interrupted or failed apply, read the
+reported outcomes before retrying. Setup keeps the first `.rea.backup` and names
+the recovery copy when it needs to save newer bytes. Quit clients before
+editing their configuration.
 
-Before applying changes, REA checks your current configuration. The plan lists:
+After approval, follow the completion message. It tells you which agents to
+restart, which already work, and whether an analysis tool is missing.
 
-- an existing Hopper installation, a verified existing Ghidra installation, or the official Hopper package it proposes to install;
-- each detected agent configuration path;
-- each selected REA skill destination;
-- external software, network origins, integrity evidence, and package-manager
-  commands.
-
-Malformed or unsafe existing configuration blocks the whole transaction before
-Hopper installation or any file write. Declining or pressing Ctrl-C makes no
-changes. Client configuration files and bundled skill files have separate
-publication and recovery paths; the guarantees in this paragraph apply to
-client configuration. See [skill destinations](#skill-destinations) for skill
-rollback limits. Agent configuration writes preserve unrelated entries and comments,
-create backups, stage changes in a private directory, and verify their result.
-Before publication, they refuse detected changes to the selected configuration.
-Replacement uses an explicit destination under the selected canonical parent;
-it does not follow a newly inserted destination symlink. First-run setup uses
-an exclusive hard link and fails without overwriting a newly created destination;
-filesystems without hard-link support cannot publish a first-run configuration.
-Setup and uninstall retain an existing `.rea.backup` rather than replacing the
-first snapshot.
-If that snapshot differs from the current configuration, setup and uninstall
-preserve a verified `.rea.backup.<sha256>.recovery` copy of the current bytes
-before editing; setup also previews it. Both snapshots remain available.
-When an edit made a backup, a failed uninstall update or restore, and a failed
-setup readback or rollback, name the backup path that holds the bytes from just
-before that edit.
-If setup cannot verify a newly created configuration, it retains the file and
-reports manual recovery instead of deleting a pathname that may have changed.
-For an existing configuration, setup and uninstall recovery refuse a detected
-replacement or edit and name the recovery backup. Quit clients before editing their configuration;
-these checks do not lock out another writer modifying the same file in place,
-or exclude pathname changes between the final check and publication.
-Setup refreshes an existing `rea` registration only when its launcher proves REA
-ownership. Foreign or unresolved launcher identity blocks setup before any
-backup or write, including an OpenCode legacy entry that migration would remove.
-Review the existing launcher and manually rename or remove that registration to
-approve replacing it. A different existing installation path is foreign to the
-current entrypoint; a path that cannot be resolved remains unknown. Cordis uses
-its stable REA entry ID instead of launcher identity.
-Setup also retains valid environment overrides in REA's existing server entry,
-such as `REA_MCP_OUTPUT_SCHEMA_PROFILE`,
-`REA_MCP_MAX_RESPONSE_BYTES`, and `REA_MCP_TOOL_FAMILIES`.
-Detected provider settings replace only matching environment keys.
-Setup manages REA's launcher, selected provider settings, and recommended timeout
-defaults. Codex approval policies, tool selections, and other caller-owned server
-settings are preserved. Known malformed policy values block setup before it
-writes the configuration or a backup; see
-[Codex settings preservation](client-configuration.md#codex-and-devin).
-Setup and doctor report a malformed REA environment map or invalid runtime
-setting before setup writes files. Repair the named setting in the client
-configuration; setup does not silently discard the rest of the map.
-This includes malformed loader/exclusion JSON arrays and a Ghidra compiler
-specification without its required language identifier. Valid overrides keep
-their original strings, including empty Hopper arguments. DeepSeek Harness
-`!!js` environment expressions remain unevaluated and preserved; registration
-alignment does not verify the runtime values those expressions will produce.
-For layered OpenCode files, each file's values are checked before merging, while
-setting dependencies are checked against the effective merged environment.
-Setup preserves each layer's overrides instead of copying inherited settings
-into the file it updates.
-
-After setup, REA reports which agents, analysis tools, and workflow files passed
-its final checks. Restart any agent named in the completion message, then begin
-your investigation. Failed steps and diagnostics remain in terminal history.
-
-Select exact clients in scripts with repeatable `--client` flags. Each explicit
-client skips interactive selection. Use `--all-detected` only when you intend
-to configure every detected supported client. Combining `--client` with
-`--all-detected` configures both the explicitly selected and detected clients,
-even when an explicit client is not detected. Each client is configured once.
-`--skill=false` omits the workflow, and `--dry-run` returns a read-only plan
-with status `planned` and exit code 0:
+To preview specific changes, repeat `--client` for each agent:
 
 ```bash
 rea setup --client codex --client cursor --skill=false --dry-run
 ```
 
-Prompt UI and progress are written to stderr so stdout remains available for
-structured results and pipelines. `NO_COLOR=1` disables color. Use
-`--accessible` for sequential, vertically rendered yes/no prompts. Implicit
-interactive setup requires stdin, stdout, and stderr to all be terminals; when
-any stream is redirected, setup stays non-interactive. Declining or cancelling
-returns status `cancelled` with exit code 0.
+For scripts, `rea setup --json` reports the plan without applying it and
+includes a compact `.doctor` summary. Use `--yes --client <client-id>` to
+apply to named clients, or `--yes --all-detected` for every detected
+client. Using both scope options combines them. With neither scope flag,
+`--yes` selects only existing REA-owned registrations. Add
+`--install-hopper` to approve a Hopper install in a script.
 
-For automation, `rea setup --json` reports the plan and a compact `.doctor`
-readiness projection without applying it. Use `rea doctor --json` for full
-health diagnostics and canonical tool catalog details. Pair
-`--yes` with explicit scope such as `--client codex`, or use
-`--all-detected` when the broad scope is intended. Without a scope flag,
-`--yes` is limited to existing REA-owned registrations; it does not select all
-detected clients. An unapproved actual apply reports `needs_confirmation` and
-exits 1. Installing missing Hopper non-interactively additionally requires
-`--install-hopper`:
-
-```bash
-rea setup --yes --all-detected --install-hopper --json
-```
-
-Client configuration writes detect changes to the file read by setup, including
-when a matching recovery backup already exists. A detected conflict reports
-`reason: "conflict"` and preserves the newer file; review it and rerun setup.
-Rollback likewise requires the file identity and content installed by that
-transaction. Requests for the same resolved path are serialized within one REA
-process. These checks do not provide an operating-system compare-and-swap or
-coordinate arbitrary external writers, so avoid editing client configuration
-while setup is applying it.
+Setup writes prompts and progress to stderr. Use `--accessible` for
+sequential yes/no prompts or `NO_COLOR=1` to turn off color. Redirecting any
+standard stream disables implicit interactive setup. A dry run reports
+`planned` and a declined or cancelled plan reports `cancelled`, both with
+exit code 0. A required approval that was never given reports
+`needs_confirmation` and exits 1.
 
 ### Skill destinations
 
-The bundled skill is installed in each selected client's personal skill directory.
-See [client configuration](client-configuration.md) for client-specific roots,
-profiles, and environment overrides. A mixed selection plans each distinct
-destination. Selecting the skill without a client uses `~/.agents/skills`.
-Setup leaves existing skill copies in other locations untouched.
-Setup refuses symbolic links at the selected skill directory or its managed
-`references` directory, matching uninstall and update's ownership rules. Use a
-regular skill directory, or select `--skill=false` to configure the client
-registration without installing the bundled skill. A non-directory ancestor is
-reported as `ENOTDIR`; preserve the blocking file and correct the directory path
-before rerunning setup.
-The final selected directories are checked before approval and again before
-setup changes any client or Hopper installation. Unselected client destinations
-do not block other setup choices. Doctor reports linked or non-directory skill
-paths as `unmanaged`, names the affected paths, and provides those alternatives;
-an unreadable skill identity remains `unknown`. Uninstall retains and reports
-files it cannot safely remove, including their ownership manifest.
+Setup installs the skill in each selected client's personal skill directory.
+With no client selected, the standalone skill goes to `~/.agents/skills`.
+See [client configuration](client-configuration.md#skill-selection-and-maintenance)
+for client-specific paths and repair steps.
 
-The skill installer preserves byte-exact backups of changed existing files,
-including invalid UTF-8, BOMs, and permission modes, and verifies each published
-file through its owned descriptor. Before publication it checks the selected
-file identity; first installation uses an exclusive hard link and refuses a
-concurrently created destination. Filesystems without hard-link support cannot
-publish a first-install skill file.
+Use `--skill-client` to choose skill destinations separately from MCP
+registrations. Repeat it to include several destinations. For example, this
+previews a Codex registration and a Claude Code skill:
 
-Rollback restores an existing file only while its published identity, state,
-and bytes still match that installation attempt. A recovery backup preserves
-the original bytes; it does not authorize overwriting a later user edit or
-replacement. Conflicts report the affected paths and recovery backups. If a
-newly created skill file cannot be verified, setup retains it and reports manual
-recovery rather than deleting by pathname. Staging cleanup failures remain
-owned and retryable, and setup does not report installation success while
-cleanup is unresolved.
+```bash
+rea setup --client codex --skill-client claude_code --dry-run
+```
 
-These checks do not lock out another writer modifying the same inode or exclude
-pathname changes between the last check and publication. Avoid editing managed
-skill files or running another installer while setup applies them.
+Add `--skill-client codex` to include the Codex skill. To refresh just the
+Claude Code skill, run `rea setup --skill-client claude_code --yes --json`.
+Use `rea doctor --skill --json` to check the installed copies.
+`doctor.scope.skill_clients` shows which copies setup checked, and
+`identity.skill.state` reports readiness.
 
-`rea setup --skill-client claude_code --yes --json` refreshes and verifies the
-selected skill destination independently of MCP registration selection. The
-final `doctor.scope.skill_clients` records which skill destinations were
-checked; `doctor.scope.clients` continues to describe required registrations.
-An unselected shared skill does not affect a client-only refresh.
-
-`doctor --skill --json` verifies the selected copies against the bundled
-instructions and references. Consumers should use `identity.skill.state`,
-`installed_version`, and `installed_tool_count` for skill readiness. Catalog
-identity is available at `identity.catalog`.
-
-Setup records MCP registrations that launch the installation performing setup
-directly: its absolute JavaScript runtime and entry script, followed by `mcp`
-(see [MCP Registry](#mcp-registry)). Client starts therefore run that
-installation instead of resolving a package. In the same plan, setup installs
-the matching skill and on-demand references and adds
-`startup_timeout_sec = 30` for Codex and Grok Build when no positive timeout
-is already configured. Codex also receives a
-`tool_timeout_sec` derived from known provider startup plus operation headroom.
+A symlink or a path blocked by a regular file can prevent setup from writing a
+selected skill. Use a regular skill directory or rerun with `--skill=false`
+to register the client alone. If installation reports a conflict or failed
+recovery, check the named files and backups before retrying.
 
 ## Limit REA to one project or agent profile
 
@@ -369,79 +511,44 @@ with the default profile with `CLAUDE_CONFIG_DIR` unset. For local scope, run
 
 ## Check readiness for your task
 
-Run `rea doctor` when you need diagnosis. It reads host prerequisites and agent
-configuration without changing them. Without options, it audits every detected
-registration, the installed skill and optional analysis engines; its overall
-`healthy` value can be false while your chosen workflow works. An audit-wide
-report lists its checks once, in `checks`, and has no `scope_checks`. A passing
-provider check in `providerInspections[].checks` has
-`classification: "healthy"` and `code: null`; only a failing one carries a
-failure class. A top-level check can pass with `classification: "unknown"`,
-such as `registration_environment:<client>` when doctor cannot establish what
-the client passes. `--filter-output` applies to an unhealthy report as to a
-healthy one, including inside the `--full-output` envelope, which still has
-`ok: false`, and the exit status is still 1:
-`rea doctor --filter-output healthy --json` prints `false`. JSON Lines output
-frames an unhealthy report whole as an error record.
+Run `rea doctor` to check your installation without changing it. Pick the
+checks you need, or ask your agent to run them.
 
-Doctor's `providerInspections` are host-level engine and registration checks,
-not a readiness row for every advertised MCP adapter surface. `tools/list`
-remains the complete stable catalog. Call `binary_session` with `{}` before
-choosing an operation; it works before a target is opened, and
-`result.tool_availability` reports per-operation availability, reasons and
-client requirements for the current session state. It does not guarantee that
-a particular caller-supplied input will be valid. See
+| What to check                      | Command                                                  |
+| ---------------------------------- | -------------------------------------------------------- |
+| One analysis engine                | `rea doctor --provider ghidra --json`                    |
+| One agent registration             | `rea doctor --client codex --json`                       |
+| Installed workflow instructions    | `rea doctor --skill --json`                              |
+| Agent and analysis engine together | `rea doctor --client qwen_code --provider ghidra --json` |
+
+See the [client IDs](#supported-agents) and [available providers](cli.md#choose-a-provider).
+To check a desktop build workflow, use `--provider desktop_build` with the
+client you selected.
+
+Without a scope option, doctor checks all detected clients and optional
+engines, including ones you never set up. If the full report is unhealthy,
+check `configured_scope.failing_checks` for problems with the parts you set
+up. The `configured_scope.command` field gives you a command to rerun those
+checks. In an explicit scope, `scope_checks` determine `healthy` and the exit
+status. `--target` adds a target check. Use a scope option as well to limit
+the rest of the report.
+
+When you select one client, provider checks use settings from its saved
+registration. If the registration points to a missing Ghidra installation,
+check the `ghidra-installation` row for the path and remediation. An
+`unknown` registration environment check can mean the client file omits an
+environment setting present in your terminal. That check alone does not make
+the report unhealthy. Preview
+`rea setup --client <client-id> --skill=false --dry-run` from that terminal
+to see whether setup can save the setting.
+
+To check what the running agent can actually use, call `binary_session`
+through that agent and read `result.tool_availability`. See
 [MCP discovery](../reference/mcp-contracts.md#identity-and-discovery).
 
-Select the part you want to check:
-
-| Task                                | Readiness check                                                            |
-| ----------------------------------- | -------------------------------------------------------------------------- |
-| Static JavaScript/Electron analysis | Run `rea analyze-javascript-application PATH --json` directly.             |
-| One analysis engine                 | `rea doctor --provider ghidra --json` (or `hopper`, `ida`, `jadx`, `kuna`) |
-| One agent registration              | `rea doctor --client codex --json` (see [client IDs](#supported-agents))   |
-| Installed workflow instructions     | `rea doctor --skill --json`                                                |
-| Desktop app environment builds      | `rea doctor --provider desktop_build --client claude_code --json`          |
-
-A scoped report has `scope.mode: "explicit"`. Its `scope_checks` determine
-`healthy` and the exit status. Other checks appear in `informational_checks`;
-`environment_healthy` summarizes the full audit. `--target` adds a target check,
-but the report remains audit-wide unless a scope option is also supplied.
-
-With one selected client, the Hopper, ilspycmd, Ghidra, IDA, JADX and Kuna
-checks use its recorded environment over the terminal it inherits. If Doctor cannot read the registration or resolve
-a setting a provider needs, the affected check reports `unknown`. For Ghidra,
-IDA, JADX and Kuna, the provider's available value is also `null`; its configured
-value is `null` when the configuration setting itself is unknown. A missing
-registration still uses terminal settings for setup. Doctor validates
-`REA_HOPPER_STARTUP_TIMEOUT_MS` independently of launcher discovery and reports
-an unresolved value in the selected registration as `unknown`. A client-started
-server may receive a different environment, which doctor cannot observe. When an available
-provider relies on a setting that a registration's file does not record, or
-records with other text, doctor adds a non-blocking
-`registration_environment:<client>` check with `classification: "unknown"`. The
-setting names appear in that registration's `provider_settings`. Selecting the
-client or an affected provider places the check in `scope_checks`; it never
-changes `healthy`, because the client may still pass the setting on. Preview
-`rea setup --client <client-id> --skill=false --dry-run` from that terminal and
-approve it to record the settings, then restart the client. To see what the
-running server can use, call `binary_session` in the client and read
-`result.tool_availability`. For Hopper, only an explicit `HOPPER_LAUNCHER_PATH`
-is compared.
-
-An invalid `REA_LOG_LEVEL` fails every scope, including one client or the
-installed skill, because the executable rejects it before any command. A
-selected client also fails for every other setting that MCP startup rejects,
-including `REA_GHIDRA_STARTUP_TIMEOUT_MS` and `REA_HOPPER_STARTUP_TIMEOUT_MS`.
-Those settings still fail a selected provider and the audit-wide result. A
-skill-only report leaves them informational.
-
-Follow the remediation for the failed check. If a native target has several
-available providers, choose one with `--provider` on the CLI or `provider_id`
-on `open_binary`. A `capability_unavailable` failure carries
-`details.selection_reason`: `ambiguous` asks you to choose from
-`details.candidate_ids`, while `provider_unavailable` asks you to repair the
-selected engine. See [provider selection](cli.md#choose-a-provider).
+If more than one engine can open a native target, choose one with
+`--provider` on the CLI or `provider_id` in `open_binary`. See
+[provider selection](cli.md#choose-a-provider).
 
 ### Linux owned-process prerequisite
 
@@ -470,52 +577,31 @@ their own status. `open_binary` keeps the refusal described above.
 
 ## Diagnose, update, and remove
 
-`rea doctor --json` is strictly read-only. `rea update` updates only the npm or Bun global installation that owns the running CLI. Source checkouts and package-runner copies must be updated through the mechanism that owns them; a fresh package-runner invocation can use `npx rea-agents@latest` or `bunx rea-agents@latest`. `rea uninstall` removes only REA-owned agent registrations and skill files; `--purge-data` additionally removes REA cache and state paths.
+Use `rea doctor --json` to diagnose an installation. Use `rea update` for an
+npm or Bun global installation. For other installations, follow
+[the update instructions for your installation](#update-the-owning-installation).
 
-```bash
-rea update
-rea uninstall
-rea uninstall --purge-data
-```
+- Run `rea uninstall` to remove REA-owned user registrations and managed skills.
+- Run `rea uninstall --project DIR` to remove REA-owned registrations from
+  supported project files in that directory. This keeps user registrations,
+  ancestor files and skills in place.
+- Run `rea uninstall --purge-data` to remove user registrations and managed
+  skills and clear REA's default caches and state. This option applies to
+  user scope only. REA keeps a custom `REA_KUNA_CACHE_DIR` and retains cache
+  paths that are symlinks.
+  This includes the compiled Ghidra bridge cache at
+  `~/Library/Caches/rea/ghidra-bridge` on macOS or
+  `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge` on Linux.
 
-Uninstall preserves Hopper, Node.js, Evidence files, captures, unrelated skills
-and other MCP servers. Uninstall and `--purge-data` leave the saved provider
-settings file `rea.json` in place and can run when it is malformed. Purging
-removes REA's legacy cache and state under
-`~/.rea`, the default Kuna cache (`~/Library/Caches/rea/kuna` on macOS or
-`${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), and Linux Hopper release
-archives under `${XDG_CACHE_HOME:-~/.cache}/rea/hopper-releases`. Other cache
-namespaces remain intact. A caller-selected `REA_KUNA_CACHE_DIR` is retained
-and reported because REA cannot establish ownership of its entire contents.
-Lexically equivalent spellings of that default directory, including a trailing
-separator, a `.` segment, or a repeated separator, share its purge result.
-The comparison preserves POSIX `..` traversal and literal backslashes.
-A client configuration that is malformed, unreadable, or at an unsafe
-path stops the operation before anything is removed when that client's
-product applicability is established or unresolved. Shared registration
-storage such as `~/.agents/mcp.json` whose product cannot be established
-(for example when FreeBuff and ZCode discovery directories are absent) is
-retained unchanged and does not block other REA removals, including cache
-and state deletion with `--purge-data`. A client that fails while being
-updated stops the remaining removals. Uninstall reports each candidate
-`configuration_path` with its outcome. A client with multiple files keeps
-their individual `actions` alongside its aggregate status and detail,
-including earlier removals when a later file fails. The paths name
-the discovered configuration candidates, not resolved physical file identities.
-If resource cleanup remains incomplete, uninstall reports a failed
-`uninstall_cleanup` item alongside the completed removals, with a structured
-`cleanup` observation naming the outstanding resources. An embedded host retains
-the exact cleanup owners: retrying that host's `close()` updates previously
-returned cleanup observations when release is confirmed. A new CLI invocation
-does not inherit those owners; inspect the reported resources before proceeding.
-For JSON clients, uninstall removes every repeated `rea` member in the effective
-server table only when each registration is REA-owned. An unowned earlier
-member, or an unowned OpenCode V1 entry that removing V2 would expose, stops
-preflight before any
-removal. Repeats inside an inactive earlier copy of the server table stay
-unchanged. A purge path that is a
-symbolic link is retained and reported rather than followed. Uninstall checks
-REA's managed shared and Claude Code personal skill locations. See the
+Uninstall keeps the installed package, analysis engines, Node.js, saved
+provider settings, Evidence, captures, unrelated skills and other MCP servers.
+If uninstall reports a registration as `retained`, check the saved launcher.
+If you already removed the package, restore it at the same path and rerun
+`rea uninstall`. REA leaves registrations it cannot verify in place.
+
+If uninstall reports malformed or unreadable client configuration, fix the
+named file and retry. After a partial failure, check the outcome of each
+client or file and the reported recovery backups before retrying. See the
 [CLI guide](cli.md#output-and-exit-status) for exit statuses.
 
 ### Missing dependencies in an npx installation
@@ -567,20 +653,47 @@ Do not rename `index.cjs` to `index.mjs` or disable protection to make startup p
 
 ### Update the owning installation
 
+For npm, the configured global package directory must match the running copy.
+If you used the Linux curl installer and npm uses a different global directory,
+run `npm_config_prefix="$HOME/.local" rea update`. This sets the prefix for
+that command. Use the prefix you installed REA into when it differs from
+`$HOME/.local`.
+
 Read-only metadata and version checks time out after 10 seconds. This does not
 interrupt a package installation already in progress. If a probe cannot be
 stopped, the updater reports a cleanup failure.
 
+If the terminal's progress stream closes unexpectedly, the updater continues
+draining output so the package manager can finish. If you see a progress error,
+check `rea --version` before retrying. The installation may have completed.
+
+For a Linux installation in the Nix store, update the Nix profile or
+configuration that owns REA, then run `rea setup` again. In that case
+`rea update` stops before contacting a registry and reports
+`managed-installation`. Opening a Nix development shell leaves an existing
+npm or Bun installation under its original package manager.
+
 `rea update` installs the exact resolved
 release into the npm prefix or Bun global directory that owns the running
 package, then checks the new executable's version before reporting success.
-That verification covers the CLI version; it does not establish readiness of
-optional native providers such as Frida. Updates keep dependency lifecycle
-scripts disabled, so a native binding that needs an install or build step may
-remain unavailable. A later provider command reports its own load failure;
-retain that diagnostic and the owning installation path before choosing a manual
-repair. The updater does not download or rebuild the binding. It does not reopen
-onboarding. For npm installations, release lookup and
+That verification covers the CLI version. Separately, `optionalProviderReadiness`
+reports whether the installed Frida module loads in a fresh Node process, in
+both human and structured output. Loading the module does not establish device
+access or instrumentation readiness. An unavailable optional provider keeps a
+verified update successful (`updated`, exit 0). An already-current owned
+installation is checked again without reinstalling; an unidentified installation
+has no readiness result.
+
+Updates keep dependency lifecycle scripts disabled. If Frida cannot load,
+inspect the returned diagnostic, recovery arguments and working directory.
+The manual recovery command runs only the resolved Frida package's install
+script, including when the dependency is hoisted; it may download or build the
+native binding. The updater never runs that command. Rerun `rea update` after
+repair to check readiness. An absent optional dependency requires reinstalling
+REA with optional dependencies included. A failed or unparseable probe remains
+`unknown` and does not imply that a binding is missing.
+
+The updater does not reopen onboarding. For npm installations, release lookup and
 installation both use npm's configured registry. Bun global updates require
 Bun 1.2.17 or later, which introduced `bun info`. The updater checks `bun --version`
 first and stops with an instruction to upgrade Bun manually if the version is
@@ -602,6 +715,12 @@ non-TTY, and JSON modes without applying configuration changes.
 
 ## Released package and main
 
+For a Windows x64 directory with its own Node runtime and production
+dependencies, see [Windows portable preparation](portable-windows.md). The
+preparation machine needs the development toolchain; the resulting directory
+starts without npm on the destination machine. External analysis engines remain
+separate prerequisites.
+
 Repository main documents its current code and generated catalog. `@latest`
 selects the npm release, and managed MCP registrations bind the installation
 that performed setup. Installing newer instructions does not update a
@@ -611,7 +730,7 @@ A source build or a later release is required for functionality added to main
 after the installed release. Package startup alone does not verify a provider's real
 platform workflow.
 
-To check the published version, run `npm view rea-agents dist-tags.latest`.
+To check the published version, run `npm view rea-agents@latest dist-tags.latest`.
 Use the connected server's actual tool list and advertised input schemas for
 feature selection. The same package version string in a development checkout
 does not establish that its bytes match the npm tarball. Update a registration
@@ -625,13 +744,18 @@ version in `.nvmrc`:
 ```bash
 git clone https://github.com/morluto/rea.git
 cd rea
-npm ci
+npm ci --include=dev
 npm run build:cached
 ```
 
 These commands do not build the Windows x64 native addon or its manifest.
 Windows workflows that need native controls require the extra step in
 [Windows source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#windows-source-checkouts).
+
+On hosts where Turborepo does not ship a binary (such as FreeBSD), run
+`npm run build:direct` instead of `npm run build:cached` (and after `git pull`).
+See [FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts)
+for the produced artifacts and available checks.
 
 Then run `npm link` once in the checkout to put its `rea` on your `PATH`, or,
 wherever these docs say `rea …`, run
@@ -645,8 +769,8 @@ fails. Use the linked `rea` or
 `node /absolute/path/to/rea/scripts/rea.mjs` forms above. Run setup through
 that entrypoint to register the checkout for your agent.
 
-After `git pull`, run `npm ci` and `npm run build:cached` again. If the
-checkout's skill changed, refresh each installed copy before restarting its
+After `git pull`, run `npm ci --include=dev` and repeat the build command for
+your host. If the checkout's skill changed, refresh each installed copy before restarting its
 agent. For example, preview and review the Claude Code skill changes:
 
 ```bash
@@ -667,26 +791,38 @@ npx skills add morluto/rea --skill reverse-engineer-anything
 This installs agent instructions and bundled references, not REA MCP
 registration or analysis engines. Follow the skill's
 [conditional connection guide](https://github.com/morluto/rea/blob/main/.agents/skills/reverse-engineer-anything/SKILL.md#connect-only-when-needed).
-Working tools can be used immediately. If tools are missing, inspect the current
-client's registration with `doctor --client codex --json` (substitute its client
-ID), then plan repairs with `setup --client codex --dry-run --json`. Show and
-approve the exact changes before applying that scope. An aligned registration
-with tools absent from the active session needs a restart/reconnection;
-`doctor` checks files and prerequisites, not the live agent connection.
+If tools are missing, check the registration for your [client ID](#supported-agents)
+from a [trusted directory](#package-runners-and-global-installation). For Codex:
 
-Guided setup installs the package's matching skill by default. The skills.sh
+```bash
+npx rea-agents doctor --client codex --json
+```
+
+If the registration is aligned, restart or reconnect the client. Doctor checks
+files and prerequisites, not the live connection. If you need to add or repair
+the registration, preview it with `--skill=false` to keep the skills.sh copy
+under separate management. Otherwise setup also selects the bundled skill.
+
+```bash
+npx rea-agents setup --client codex --skill=false --dry-run --json
+```
+
+Review the exact changes before approving the same scope. The skills.sh
 route can select newer repository instructions, so follow actual server schemas
-and the release boundary above. Static JavaScript CLI inspection can proceed
-while MCP is unavailable:
+and the release boundary above. You or your agent can inspect a JavaScript
+application while MCP is unavailable. The command works without a native
+analysis engine.
 
 ```bash
 npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
 ```
 
-It returns the complete Evidence record directly and requires no native engine.
-Provider failures in doctor do not prevent unrelated target-free tools. To check
-readiness for one task instead of auditing every integration, see
-[Check readiness for your task](#check-readiness-for-your-task).
+If the result fits, the command prints the complete Evidence. For a larger
+result, follow the returned instructions to read the saved copy or rerun
+with `--detail complete` if no copy was saved. The [CLI guide](cli.md#run-a-command)
+shows how to save the complete record and read just the part you need.
+To check the tools needed for a particular task, use
+[scoped readiness checks](#check-readiness-for-your-task).
 
 ## Supported agents
 
@@ -706,11 +842,11 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Devin                     | `devin`                 |
 | OpenCode                  | `opencode`              |
 | Antigravity               | `antigravity`           |
-| GitHub Copilot CLI        | `copilot_cli`           |
+| GitHub Copilot            | `copilot_cli`           |
 | Command Code              | `commandcode`           |
 | Qwen Code                 | `qwen_code`             |
 | Kimi Code                 | `kimi`                  |
-| VS Code                   | `vscode`                |
+| VS Code (Local harness)   | `vscode`                |
 | Grok Build                | `grok_build`            |
 | OMP                       | `omp`                   |
 | Pi                        | `pi`                    |
@@ -730,6 +866,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Cline in Windsurf         | `cline_windsurf`        |
 | Kiro                      | `kiro`                  |
 | Mastra Code               | `mastracode`            |
+| Muse Code                 | `muse`                  |
 | Zed                       | `zed`                   |
 | Amp                       | `amp`                   |
 | MCPorter                  | `mcporter`              |
@@ -737,6 +874,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Junie                     | `junie`                 |
 | Goose                     | `goose`                 |
 | Kilo Code                 | `kilo`                  |
+| Mistral Vibe CLI          | `vibe`                  |
 
 Some clients require a minimum release.
 `droid`, `dsh`, `kimi`, `qoder`, `trae`, `workbuddy` and `zcode` require
@@ -745,12 +883,30 @@ reject `rea setup --client freebuff` as an unsupported client. `lm_studio`
 requires a release after 6.8.0. `cline_vscode`, `cline_vscode_insiders`,
 `cline_vscodium`, `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`,
 `amp`, `mcporter`, `fx`, `junie`, `goose` and `kilo` require a release after
-6.9.0. Setup never selects
+6.9.0. `vibe` requires a release after 7.0.0. Setup never selects
 `mcporter` from detection, because MCPorter already imports the registrations
 setup writes for other clients; select it with `--client mcporter`.
 
 See [client configuration and troubleshooting](client-configuration.md) for
 configuration paths, profiles, trust policies, and schema-limit workarounds.
+
+### Mistral Vibe CLI
+
+`rea setup --client vibe` manages a named `[[mcp_servers]]` stdio entry in
+`~/.vibe/config.toml` (or `$VIBE_HOME/config.toml`). To register REA manually
+when `rea` is on `PATH`:
+
+```bash
+vibe mcp add rea --transport stdio --command rea --arg mcp
+```
+
+Setup writes user-level configuration only (not project `.vibe/config.toml` or
+remote admin configuration). When `enable_mcp = false` is set in `config.toml`
+(or `VIBE_ENABLE_MCP` disables MCP), Vibe blocks MCP tools and native
+registration commands; setup refuses to report a usable registration and
+`rea doctor` explains why it is unavailable. See
+[Mistral Vibe CLI configuration](client-configuration.md#mistral-vibe-cli) for
+details and limits.
 
 ### DeepSeek Harness
 
@@ -776,10 +932,12 @@ The automated Hopper installer supports macOS 12+, subject to the minimum
 macOS version of the current Hopper release, and x86_64 hosts running
 Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy. The
 official Linux packages are x86_64-only, so setup does not offer Hopper on other
-Linux architectures; configure [Ghidra](#ghidra) there instead. REA itself runs on any
-Linux distribution with a recognized apt, dnf, or pacman package family, where
-an existing Hopper launcher is selected through `HOPPER_LAUNCHER_PATH`. Ghidra
-and IDA have their own provider-specific host requirements; Windows Ghidra uses
+Linux architectures. Configure [Ghidra](#ghidra) there instead. REA recognizes
+NixOS and Linux distributions with an apt, dnf, or pacman package family.
+On NixOS, `rea doctor` checks providers separately and setup skips automatic
+Hopper installation. `HOPPER_LAUNCHER_PATH` selects an existing launcher.
+On NixOS, verification still needs a matching retained signed Hopper package.
+Ghidra and IDA have their own provider-specific host requirements. Windows Ghidra uses
 the [experimental P0 boundary](../providers/windows-ghidra-p0.md).
 
 Bazzite uses RPM packages, but REA does not install Hopper automatically on it.
@@ -834,11 +992,13 @@ The Hopper launcher action used by REA creates a document from an executable;
 its supported command-line interface does not attach to an already-open
 document. While another live REA session owns the same target and loader
 profile, a second session reports the owning run ID instead of opening a
-duplicate document. On macOS, closing the owning REA session releases this guard;
-Hopper keeps its document open. A later REA session can therefore open another
-document for the same target. REA does not currently identify, focus, or reuse
-that existing GUI document, and the supported launcher exposes no attach or
-reuse action for it.
+duplicate document. On macOS, normal MCP server shutdown leaves the Hopper
+document open and releases this guard if cleanup is confirmed. A document backed
+by a REA-prepared image closes with that image. Explicitly closing or switching
+the target also closes its bound document. If a document remains open after
+shutdown, a later REA session can open another document for the same target.
+The supported launcher exposes no action to attach to, focus, or reuse the
+existing document.
 
 REA currently declines saved Hopper database (`.hop`) targets on macOS because
 the native `open database` launch route does not run REA's bridge script. To
@@ -975,6 +1135,13 @@ sessions before removing that recovery directory and retrying.
 
 ### Launcher paths and troubleshooting
 
+Hopper setup distinguishes a confirmed occupied destination from a failed
+destination inspection. It also reports local archive staging and installed
+launcher inspection failures separately from download failure or launcher
+absence. Follow the reported operation, path, and available filesystem code; an
+unresolved inspection does not establish that a destination exists or a launcher
+is missing.
+
 On macOS, REA checks executable Hopper launchers in this order: the canonical
 system application, the canonical application installed by `rea setup` under
 `~/Applications`, then other `Hopper*.app` bundles in `/Applications` and
@@ -1066,6 +1233,40 @@ bridge readiness, check Hopper for a pending demo, license, or loader dialog.
 Complete the dialog and retry. If REA reports `cleanup_incomplete`, follow the
 retained-resource guidance below before reopening the target.
 
+On macOS, Hopper embeds no Python. It runs REA's bridge bootstrap with the
+library named by its `PythonPath` user default, or with a framework it finds
+itself. Without one, Hopper logs `Cannot execute Python script` or shows `Python
+is Unavailable`, and REA reports a startup timeout. `rea doctor` reports a
+`hopper-python` check on macOS:
+
+- `config_drift`, failing: `PythonPath` names a missing path, or a file that is
+  not a complete Mach-O image for this host: its header, load commands or the
+  slice for this host are missing or truncated. A freshly launched Hopper 6.6.2
+  loaded no Python from such values and did not fall back to another framework;
+- `unknown`, failing: `PythonPath` or the file it names cannot be read, the
+  launcher is not inside an application bundle, the selected client's
+  registration leaves `HOME` or `DEVELOPER_DIR` unresolved, or no compatible
+  framework exists under `/Library/Frameworks/Python.framework`,
+  `/usr/local/Frameworks/Python.framework` or the active developer directory's
+  `Library/Frameworks/Python3.framework`. Doctor starts Hopper through
+  LaunchServices, so the slice it needs follows Hopper's own executable: an
+  x86_64-only Hopper needs x86_64, and a universal Hopper on Apple silicon runs
+  natively unless it is set to open using Rosetta. That choice is not observed,
+  so there an x86_64-only image is `unknown`. An x64 REA reads
+  `hw.optional.arm64` to tell an Intel Mac from Rosetta; when it cannot, an
+  image with only an arm64 slice is `unknown`. An image whose load commands
+  exceed the shared 16 MiB Mach-O bound is also `unknown`;
+- `unknown`, not failing: `PythonPath` names a compatible image, or it is unset
+  and compatible candidates exist. Mach-O structure does not establish that
+  Hopper loads Python: it refused a compatible library that is not Python.
+
+Launcher aliases are resolved before the bundle is identified. Hopper's full
+search order is not observed, so the interpreter it will load stays `unknown`.
+To choose one, quit Hopper and run
+`defaults write <Hopper bundle identifier> PythonPath <path to the Python library>`,
+then rerun `rea doctor --provider hopper`. See
+[#7954](https://github.com/morluto/rea/issues/7954).
+
 On macOS, Hopper can show an `Executing Python Script...` overlay while the REA
 bridge serves an active MCP connection. Long-lived MCP clients can keep that
 connection open across agent turns, so the overlay may remain visible after the
@@ -1129,11 +1330,13 @@ An external GUI's helper exit does not establish that the GUI itself exited.
 For cursor navigation, string decoding, symbol-name limits, and regex matching,
 see [Hopper analysis behavior](../guides/native/native-investigation.md#hopper-analysis-behavior).
 
-Closing or switching a target closes its bound Hopper document, shuts down REA's
-bridge and removes its temporary socket directory. The macOS Hopper application
-and unrelated documents remain open; the owned Linux demo application stops.
-A `cleanup_incomplete`
-result identifies resources whose cleanup could not be verified.
+Explicitly closing or switching a target closes its bound Hopper document.
+Normal MCP server shutdown keeps the macOS document open unless it uses a
+REA-prepared image. In both cases REA shuts down the bridge and removes the
+temporary socket directory. The macOS Hopper application and unrelated
+documents remain open. The owned Linux demo application stops. A
+`cleanup_incomplete` result identifies resources whose cleanup could not be
+verified.
 REA retains unresolved cleanup ownership and any confirmed shutdown phases.
 After addressing the reported failure, retry `close_binary` on the same
 connection. Unconfirmed document or process cleanup retains the target/application
@@ -1254,8 +1457,8 @@ reported as incompatible instead of being admitted from its directory name, and
 a header that cannot be read or recognized is reported as unknown. REA does not
 build or install native tools, or change Gatekeeper quarantine settings.
 
-The adapter exposes 27 read-only operations: fifteen inventory/name/search
-operations and twelve function-analysis operations. These cover metadata,
+The adapter supports read-only inventory, search, and function analysis. These
+operations cover metadata,
 decompilation, assembly, resolved calls, typed references, xrefs, function
 dossiers, instructions, recovered data types, measured load mappings, loaded
 memory bytes, and observed file offsets. Independent load-image attestation
@@ -1326,7 +1529,15 @@ bounds; the selected executable still undergoes the normal Java probe and
 admission checks. REA does not invoke Homebrew or install a JDK. Failed
 discovery probes remain available in installation diagnostics. Doctor distinguishes an absent Java
 command from a command that runs and fails, and retains bounded probe output
-and any parsed properties when the selected runtime cannot be admitted.
+and any parsed properties when the selected runtime cannot be admitted. When
+the Java check fails after configuration passes, doctor probes other installed
+JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
+`~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
+Linux). It names those that pass every Java admission check in the remediation
+and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
+When Java does not answer within 15 seconds, its version is unknown rather than
+unsuitable: the remediation is to try again when the computer is less busy, and
+doctor does not look for other JDKs.
 
 On Windows, configure the existing installation in PowerShell:
 
@@ -1344,54 +1555,12 @@ installation remains unavailable on Windows. Setup never installs Ghidra,
 Java, or Python. It preserves valid detected Ghidra/JDK settings in agent
 registrations. See [Windows Ghidra P0](../providers/windows-ghidra-p0.md) for provider diagnostics.
 
-`rea mcp add` registers the selected server launcher directly in client settings.
-It does not acquire a package or start the server. Omit `--command` to register
-the runtime and REA entrypoint currently executing the CLI. Use `--agent` to
-select clients; repeat it for a mixed selection. With no selection, REA uses
-detected user-level clients and Amp; if none of the other supported clients are
-detected, it selects their full registration catalog and Amp.
-
-REA preserves existing environment overrides, client policy, peer servers and
-unrelated settings. Registration checks the effective client environment
-before writing and reports the field to repair if it is invalid. A changed
-existing file gets a private backup. Repeating the same registration keeps
-the file and creates no new backup. The result reports exact
-`command` and `args`, each selected client's effective scope, and configured,
-unchanged, failed or not-started outcomes. A partial failure returns a nonzero
-status while retaining successful client outcomes and recovery paths.
-
-User-level registration for a client that `rea setup` also supports uses that
-client's setup definition, so the same native read rules apply, and doctor,
-update and uninstall inspect, refresh and remove what it wrote. For Kilo Code
-that is the last user-scope file Kilo loads (its config root, `KILO_CONFIG`,
-`~/.kilocode`, `~/.kilo`, then `KILO_CONFIG_DIR`); a relative Kilo path is
-reported as unresolved because Kilo's working directory is unknown.
-`KILO_CONFIG_CONTENT` is read as Kilo's highest layer and never edited: setup
-reports Kilo as needing manual repair when that value changes the `rea` entry,
-and doctor reports the registration Kilo actually loads. Uninstall changes no
-Kilo file when another layer or that value would keep a `rea` entry in effect,
-or expose a different one, after removal. Gemini CLI
-registration fails without writing when Gemini's system, defaults or trusted
-workspace settings exclude `rea`, leave it off a nonempty allowlist, or define
-a different `rea` entry with higher precedence. On Windows, registration refuses
-to write a Claude Desktop MSIX configuration the running app could overwrite,
-or any file this process's MSIX AppData redirection would divert.
-Because `rea mcp add` writes without an approval step, after it changes Claude
-Desktop's configuration it prints a notice on stderr: a running Claude Desktop
-can rewrite the file from memory and drop the registration, so quit it fully,
-rerun `rea mcp add`, then start it again. The JSON report is unchanged.
-fx registration follows `FX_HOME` and fails without writing when fx would
-refuse its value or when it contains `.` or `..` segments, which could name the
-home folder.
-
-`--no-global` writes only project-level settings. A selection containing Amp or
-another client without project storage fails before any writes; select those
-clients in a separate global registration. Managed `rea setup` remains available
-for its supported clients and additional setup tasks. Registration preserves
-Windows launcher paths and arguments as data. Windows ACL privacy cannot be
-verified through POSIX mode bits; Fx results distinguish requested Windows modes
-from verified POSIX modes. Controlled source tests do not establish real Windows
-client behavior.
+For direct MCP registration, see the [CLI options](cli.md#output-and-exit-status)
+and [client configuration](client-configuration.md). `rea mcp add` writes
+without an approval prompt. Use repeated `--agent` options to select clients.
+Without a selection, REA configures detected user-level clients and Amp. If
+it detects no other clients, it selects the full registration catalog.
+Use `rea setup` for a preview and additional setup steps.
 
 When `GHIDRA_INSTALL_DIR` is unset, doctor and the Ghidra provider also search
 `PATH` for `ghidra` or `ghidraRun`, resolve the selected launcher through its
@@ -1553,10 +1722,11 @@ One session contains exactly one imported Program; use `provider_id: "ghidra"`, 
 `REA_ANALYSIS_PROVIDER=ghidra` when both Hopper and Ghidra support the target.
 One persistent decompiler is owned by the Program, and a serial queue keeps
 Ghidra API calls on the owning Program thread without a fixed queue length.
-Operations run until a result, caller cancellation, or provider shutdown; there
-is no fixed per-operation or response-size ceiling. Cancelling an operation that
-is already running stops the Ghidra session, so one function whose
-decompilation runs past the MCP client's deadline costs the whole import.
+Replies are subject to the
+[bridge reply limit](../reference/rea-limit-inventory.md).
+Ghidra can preserve the imported program when it acknowledges cancellation of a
+read within the grace period. Cancelling edits or reads that miss that deadline
+closes the session. See [Active request cancellation](../providers/ghidra-provider.md#active-request-cancellation).
 `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` (an integer from 1 to 2,147,483; absent by
 default, which leaves decompilation unbounded) bounds each native decompile
 instead. This maximum keeps Ghidra’s signed 32-bit seconds-to-milliseconds
@@ -1667,17 +1837,78 @@ No separate save/restore tool or runtime analysis-setting update is required;
 enabling checkpoint mode requires the startup environment and an MCP restart.
 
 Storage is separated by target SHA-256 and analysis-profile identity, including
-the supported Ghidra version. Identical executable bytes at another path can
-reuse the Program. One live REA session holds the checkpoint's socket lease;
-a competing session reports that owner and must wait until it closes. Only
-REA-owned Programs are checkpointed. Caller-selected existing projects retain
-their separate read-only workflow below.
+the supported Ghidra version and the content digest of a staged sibling dSYM
+when present. That companion digest also binds saved analysis snapshots, so
+adding or changing a dSYM starts a separate analysis and checkpoint instead of
+replaying results produced without its symbols. Identical executable bytes at
+another path can reuse the Program. Only REA-owned Programs are checkpointed.
+Caller-selected existing projects retain their separate read-only workflow
+below.
+
+Several sessions and parallel CLI commands can use one checkpointed target at
+the same time. Each restores the packed Program into its own private project,
+so queries never wait for another session. Two sessions that both open a
+target with no checkpoint both analyze it; the first to finish publishes the
+initial checkpoint and the other keeps its own analysis without publishing a
+second copy.
+
+Saving is not merged. A session saves only onto the checkpoint it started
+from, and holds the checkpoint's socket lease only while it publishes. When
+another session saved first, the later session's `close_binary` fails with
+`cleanup_incomplete`, its remediation states that the edits were not saved,
+and the current checkpoint is unchanged. That refusal is permanent for the
+session: call `close_binary` again to discard its edits and release it, then
+reopen the target and reapply them. That close succeeds with
+`result.checkpoint` set to `{"status": "discarded", "reason": "superseded",
+"directory": ...}`, alongside the snapshot receipt when `snapshot_path` was
+given, so the discard is recorded rather than silent. Only the close that
+releases the edits reports it. If a later cleanup step of that close fails,
+the close reports `cleanup_incomplete` with the same object in
+`details.partial_observation.checkpoint`, and its retry returns no second
+report. Until that close, `open_binary` of another target, opening app
+resources, `reset_investigation` and external mutations refuse with
+`capability_unavailable` instead of releasing the edits unreported; call
+`close_binary` first. To avoid the refusal, make edits to one target from one
+session at a time.
+
+Two related refusals are not configuration faults and leave the checkpoint
+intact. A session whose selected checkpoint was replaced before its Ghidra
+process restored it, or whose initial analysis was overtaken by another
+session's saved edits, reports `capability_unavailable` with
+`retryable: false`; reopen the target. A save that waits its whole save wait
+for another session's publication names that session. During startup it
+reports a retryable `capability_unavailable`; during `close_binary` it reports
+`cleanup_incomplete` with `recovery.kind=retry_cleanup` and keeps the session
+and its edits. Repeat the call.
+
+The save wait is 30,000 ms by default. Set
+`REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS` to an integer from 50 to 600,000
+milliseconds in the environment that starts REA to change how long
+`close_binary`, or the first save of a startup, waits for another session's
+publication. The floor is one 50 ms poll of the lease; the maximum is ten
+minutes, past which a held lease is a stalled publisher and not a save in
+progress. REA reads the value when it starts and each session keeps the bound
+it opened with, so a change needs a restart; `update_analysis_settings` does
+not change it and `inspect_analysis_settings` does not list it. The busy
+refusal names the control, the value applied, whether it came from the default
+or the launch environment, and the range, and reports them as an environment
+`details.limit`. An empty, malformed or out-of-range value does not fall back
+to the default: `rea doctor` and registration validation report it, REA still
+starts, and a checkpointed Ghidra session refuses to open with
+`configuration_invalid` until it is corrected. Sessions without a checkpoint
+never apply the wait. The control lengthens only this session's wait; it does
+not shorten the other session's save. It also cannot make an MCP client wait
+longer: the client's own request deadline is separate and unknown to REA, so
+keep the wait below it, or the client gives up while the close continues. A
+forced stop, such as a cancelled request escalating a close, ends the wait
+without publishing.
 
 The directory retains the current manifest and packed Program. Publication
 writes and syncs a new packed file before atomically replacing the manifest;
 superseded files are removed after publication. A failed save preserves the
 previous checkpoint and the live session for retry. Correct the reported storage
-problem, then call `close_binary` again. Incomplete cleanup retains its owner.
+problem, then call `close_binary` again; the refused save described above is
+the exception, where the retry discards. Incomplete cleanup retains its owner.
 Corrupt, malformed or changed checkpoints fail explicitly instead of falling
 back to a fresh import. Preserve that directory and repair it or explicitly
 select a new directory to start fresh.
@@ -1709,7 +1940,9 @@ distinguish restored database state from fresh analysis.
 
 Run `npm run verify:ghidra:checkpoints` with your existing Ghidra/JDK installation
 to verify fresh CLI/MCP processes, name/comment/type preservation, competing
-sessions, corruption refusal and explicit recovery. Lifecycle fixtures cover
+sessions, corruption refusal and explicit recovery. `npm run verify:ghidra:type-edits`
+verifies caller-defined types and function signatures, their refusals and
+their restoration from a checkpoint in a new process. Lifecycle fixtures cover
 save failure/retry and cancellation during checkpoint finalization separately.
 
 ### Reuse an existing Ghidra project
@@ -1720,6 +1953,25 @@ use this shared selection. `REA_GHIDRA_PROGRAM_NAME` selects one exact program
 in the project root; when omitted it defaults to the selected target's filename.
 Paths, globs and command flags are not program names. The matching `.rep`
 directory must be present; restore `.grez` archives with Ghidra first.
+
+When a Ghidra launch setting is invalid, such as a project path that is not a
+`.gpr` marker, REA still starts and its other tools work. This covers
+`GHIDRA_INSTALL_DIR`, `JAVA_HOME` and the `REA_GHIDRA_*` project, checkpoint,
+import and analysis settings. REA applies none of them until the invalid one is
+corrected: Ghidra is unavailable with `open_options_invalid`, never a fresh
+import in place of the selected project. `binary_session`, an explicit Ghidra
+request and `rea doctor` name the setting. Automatic selection can still use
+another ready engine; each result's `provider_selection` then records that Ghidra
+was refused. Correct the setting and restart REA. Invalid settings shared by the
+whole server still stop startup.
+
+Ghidra opens a project only for the user recorded as its owner, and a project
+copied from another user account or machine keeps that owner. REA reports this
+refusal as `configuration_invalid` for `REA_GHIDRA_PROJECT_PATH` and names the
+recorded owner. To use the project, have its owner archive it in Ghidra
+(**File > Archive Current Project**) and restore the archive as the user that
+runs REA (**File > Restore Project**). The restoring user owns the restored
+project. REA does not change the recorded owner.
 
 For a `.gzf` packed program, first import it into a new Ghidra project in an
 existing, caller-selected directory. A packed program is not a `.grez` project
@@ -1861,12 +2113,14 @@ export REA_GHIDRA_DISABLED_ANALYZERS="Objective-C Message Analyzer"
 ```
 
 The value is a comma-separated list of exact Ghidra analyzer names. A pre-script
-disables each name before auto-analysis, the analysis profile records the
+disables each name before analysis seeds are applied and before auto-analysis, so
+seeded functions do not run it either. The analysis profile records the
 override in `analyzer_preset` (for example
 `ghidra-default+disabled:Objective-C Message Analyzer`), and a session fails to
-open when its committed profile and the setting differ. A name starts with a
-letter or digit and contains only letters, digits, spaces, periods, underscores,
-and hyphens; at most 32 names are admitted, each at most 120 characters.
+open when its committed profile and the setting differ. A name starts with an
+ASCII letter or digit and contains only ASCII letters, digits, spaces, periods,
+underscores, hyphens, and parentheses; at most 32 names are admitted, each at
+most 120 characters.
 
 The setting applies to every import in the REA server, but Ghidra registers
 format-specific analyzers, such as `Objective-C Message Analyzer` or
@@ -1876,13 +2130,49 @@ applicable: the import continues, the profile still commits the configured
 names, and result limitations report the applied preset with that name marked,
 for example `ghidra-default+disabled:Objective-C Message Analyzer(n/a)`. A name
 that no installed analyzer provides, or an option that remains enabled, aborts
-the headless import before auto-analysis and the bridge with an error naming
-`REA_GHIDRA_DISABLED_ANALYZERS` and the analyzer, so a misspelled override
-cannot produce a session claiming that the analyzer was disabled. Changing the
+the headless import before auto-analysis and the bridge, so a misspelled override
+cannot produce a session claiming that the analyzer was disabled. An unknown
+name is reported as `configuration_invalid` with a
+`REA_GHIDRA_DISABLED_ANALYZERS` settings entry that names the analyzer. Changing the
 environment requires restarting the server; reopening a target alone keeps the
 current setting. For Windows PE resource analysis, the exact name is
 `WindowsResourceReference`. Disabling an analyzer skips the facts it would have
 produced.
+
+To change one option of an analyzer instead of disabling it, set
+`REA_GHIDRA_ANALYZER_OPTIONS` to a JSON object keyed by exact analyzer name and
+then exact option name:
+
+```bash
+export REA_GHIDRA_ANALYZER_OPTIONS='{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false},"Decompiler Switch Analysis":{"Analysis Decompiler Timeout (sec)":30}}'
+```
+
+Names are the ones Ghidra shows in its Analysis Options, such as
+`Decompiler Parameter ID` and `Analysis Decompiler Timeout (sec)`. A value is a
+JSON boolean, number or string, and must fit the option's Ghidra type: booleans
+for boolean options, integers for integer options, any finite number for float
+and double options, strings for string options, and the constant name (for
+example `LEN_8` for `ASCII Strings` / `Minimum String Length`) for enumerated
+options. Write a 64-bit integer beyond 2^53 - 1 as a decimal string. File,
+color, keystroke and other option types cannot be set. At most 32 options are
+admitted; each name is at most 120 characters and a string value at most 1024.
+
+A pre-script resolves every entry against the options Ghidra registered for the
+program before it sets any, so one rejected entry changes nothing. It aborts the
+import before auto-analysis when an analyzer is not installed, an option is not
+registered for the program, an option type cannot be set, or a value does not
+fit, and REA reports `configuration_invalid` with a
+`REA_GHIDRA_ANALYZER_OPTIONS` settings entry that names the analyzer and option.
+Each value is read back after it is set. Options of an installed analyzer that
+Ghidra did not register for the program are not applicable: the import
+continues and result limitations name them. The analysis profile commits the
+options, sorted by analyzer and then option, in
+`analysis_options.analyzer_options`, and `analyzer_preset` gains
+`+analyzer-options`, so analysis with different options never shares a profile
+or cache entry. A session whose reported options differ from the committed
+profile fails to open. Like disabled analyzers, these options apply only to a
+fresh import: they cannot be combined with `REA_GHIDRA_PROJECT_PATH` or
+`REA_GHIDRA_CHECKPOINT_DIR`, and changing them requires restarting the server.
 
 Ghidra's Objective-C Message Analyzer can log
 `Required Objective-C data type not found in data type manager` /
@@ -1926,21 +2216,28 @@ unrelated terminal's environment does not reconfigure an existing server or
 JVM. A 512 MiB heap was verified with small native fixtures, but larger targets
 can require more memory. The Java heap limit does not bound JVM RSS, Node's
 heap, or total memory used by the process family. The startup deadline controls
-waiting time independently of these memory settings.
+waiting time independently of these memory settings. A startup timeout reports
+the heap the launch used and the setting that selected it; free host memory
+alone does not show whether that heap slowed analysis.
 
 REA clears `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, and
 `GHIDRA_JAVA_OPTIONS` inherited from the caller, and owns
 `GHIDRA_HEADLESS_JAVA_OPTIONS`. Custom flags injected through these variables
 are not supported configuration. On Windows, REA replaces `JDK_JAVA_OPTIONS`
 with its own isolated home/temp settings and `-XX:-UsePerfData`; on Linux and
-macOS it supplies isolated paths directly to Java. Use the supported heap
+macOS it supplies isolated paths directly to Java. For an identified HotSpot
+VM on Linux or macOS, REA also passes `-XX:-UsePerfData` to the launch helpers
+and the analysis JVM. This keeps Java from leaving shared performance files
+outside the temporary directory. JVM monitoring tools that rely on these
+files cannot use them for these processes. Use the supported heap
 settings above instead of adding a second `-Xmx` through an injection variable.
 
 The Linux/macOS launch sets `-XX:ParallelGCThreads=2` and
 `-XX:CICompilerCount=2`; the supported Windows headless script also sets these
 counts. These constrain particular JVM thread pools, not all analysis threads
 or CPU usage. REA does not pass Ghidra's `-max-cpu` option or expose a general
-Ghidra CPU limit. When needed, apply host CPU affinity and scheduling controls
+Ghidra CPU limit. For MIPS programs it sets one analysis thread to
+[keep results repeatable](../providers/ghidra-mips.md#repeatable-results). When needed, apply host CPU affinity and scheduling controls
 to the REA process and verify the resulting JVM's affinity. Select CPUs allowed
 on the host; do not assume CPU numbers from another machine are valid.
 
@@ -1970,7 +2267,7 @@ the environment that starts REA when a busy host needs longer. Restart REA to
 apply a change; the next ownership-helper compile uses the new value. A
 timeout names that effective deadline.
 On macOS, the Java prerequisite probe waits for this independently bounded
-preparation before starting its five-second command deadline. Caller cancellation
+preparation before starting its 15-second command deadline. Caller cancellation
 still interrupts preparation, and failed helper cleanup remains owned for retry.
 Linux process-table preparation remains inside the command deadline.
 Other rejection values retain their primitive value or an explicit type.
@@ -2028,9 +2325,9 @@ The qualified release archive contains a runtime-only manifest and
 for each supported OS and CPU; development dependencies and development-only overrides
 stay in the source manifest and lockfile. Both clients receive this same archive.
 
-This distribution becomes installable after the first qualified npm release
-containing these plugin manifests. Earlier published packages are not changed
-by this source proposal. For local source development, run `npm ci && npm run build:cached` to generate
+The npm package includes the Claude Code and Codex plugin manifests.
+For local source development, run
+`npm ci --include=dev && npm run build:cached` to generate
 the runtime and packaged skill before loading the repository as a plugin.
 A source plugin uses the locally built runtime and generated skill; rebuild after
 source changes. Missing builds and mismatched version pins fail with an actionable
@@ -2077,7 +2374,7 @@ terminal, use the package runner at the version the plugin pins:
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@6.10.1 doctor --provider ghidra --json
+npx -y rea-agents@7.1.0 doctor --provider ghidra --json
 ```
 
 <!-- x-release-please-end -->
@@ -2110,7 +2407,7 @@ therefore runs the published package instead of a local build:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-agents@6.10.1", "mcp"]
+      "args": ["-y", "rea-agents@7.1.0", "mcp"]
     }
   }
 }
@@ -2142,10 +2439,6 @@ Restart Cursor after the plugin is listed. If tools stay missing, read the
 plugin server's launch error. `rea doctor --client cursor` does not see
 Marketplace state and can report `missing`; do not run setup to repair a
 plugin-only install.
-
-Publishing the listing is a separate maintainer step at
-[cursor.com/marketplace/publish](https://cursor.com/marketplace/publish).
-This repository change does not submit the plugin.
 
 ## MCP Registry
 
@@ -2181,13 +2474,8 @@ Run current setup to migrate recognized older `npx`/`bunx` registrations, with
 backups, then restart the client. Unrelated or unidentified registrations remain
 untouched. Setup does not prewarm a separate package-runner command.
 
-If setup itself runs from a package-runner cache, the registration depends on
-that cache entry and the selected runtime remaining installed. Removing either
-makes startup fail; it does not download or resolve another package. Restore the
-same installation and rerun setup. Changing package requests, cache roots, or
-runtimes can create a different installation identity. If the old entry cannot be
-identified, restore it first or manually remove the confirmed REA registration
-before running setup again. A global installation provides a more durable path.
+If the saved launcher stops working after a package or runtime is removed, see
+[package-runner registration recovery](#repair-a-stale-package-runner-registration).
 
 ## Package runners and global installation
 
@@ -2222,6 +2510,10 @@ equivalent acquisition entry point. Managed registrations use the selected Bun
 executable and REA entry script directly. Windows registrations likewise use
 absolute runtime and script paths, without a package-runner command shim.
 
+On macOS 12 through 13.4, choose Node.js 22.x (>=22.23.4).
+[Official Node.js 24 and 26 builds](../reference/supported-targets.md#host-compatibility)
+require macOS 13.5 or newer.
+
 REA supports Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), and 26.12.1+. Node.js 23, 25, earlier 26.x releases, and prereleases are unsupported. It uses the npm already paired with that runtime and never upgrades Node.js, npm, or Homebrew.
 
 When REA runs on Bun, the `rea doctor` `node` check reports the Bun version and
@@ -2242,21 +2534,45 @@ on the shell `PATH`. Use the setup command above for the guided setup
 journey, `npx -y rea-agents@latest` for unattended one-off commands, or install globally
 with `npm install --global rea-agents` for a shell-visible `rea` command.
 
-For many concurrent agent sessions, run setup directly from a global installation
-to avoid keeping a separate npm launcher process for each MCP connection:
+To keep your REA installation outside the package-runner cache, install it
+globally and run setup from that installation.
 
 ```bash
 npm install --global rea-agents
 rea setup
 ```
 
-Review the plan, approve the selected client changes, then restart those clients.
-This registers the installed entrypoint directly; installing the global package
-alone does not replace existing `npx` registrations. Each client still has its own
-REA process and analysis state. Direct registrations follow the installed CLI;
-use `rea update` to update it. Running setup through `npx` again selects the
-installation that executes setup, potentially in npm's temporary package cache;
-retain that cache entry for as long as the registration uses it.
+Review the plan, approve the changes, and restart the selected clients.
+Installing the global package alone leaves existing registrations in place.
+Use `rea update` to update the global installation. Each client still has its own
+REA process and analysis state.
+
+### Repair a stale package-runner registration
+
+Setup saves the selected runtime and REA script so the client launches them
+directly. Keep both paths installed, including the cache entry when setup runs
+through a package runner. Removing either path can stop the server from
+starting. A different package version, cache folder, or runtime can change
+which installation setup selects.
+
+If the REA cache entry from an earlier `npx rea-agents setup` or
+`bunx rea-agents setup` is gone, doctor can identify the stale registration.
+Run the repair command from a trusted folder outside the project you plan to
+analyze and any REA checkout.
+
+```bash
+npx rea-agents@latest setup
+```
+
+You can ask your agent to run the command. Setup backs up the configuration
+when it replaces the stale registration. After you approve the plan, restart
+the affected client.
+
+If the launcher still points to another installed copy of REA, setup can
+refresh it when the saved script matches that package's declared CLI entry.
+If doctor cannot identify a missing installation, setup leaves the registration
+in place. Restore the same installation. If you can confirm the registration
+belongs to REA, you can remove that entry and then run setup.
 
 ### npm workspace errors before REA starts
 
@@ -2278,44 +2594,37 @@ without asking npm to resolve the workspace's dependency graph.
 
 ### Global installation wrapper
 
-The optional curl wrapper installs only the global npm package:
+The optional curl wrapper installs only the global npm package. Review an
+installer from a release tag before running it. This example uses 6.10.1.
+Replace the version to install a different release.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh | bash
+rea_version=6.10.1
+curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &&
+  less rea-install.sh &&
+  bash rea-install.sh --version "$rea_version"
 ```
 
-It prints the version, runtime, npm command, and destination before installing. When a controlling terminal exists it starts `rea setup`; otherwise it prints the command to run later.
+The tag selects the script revision. `--version` selects the npm package
+version. These commands do not verify a signature on the downloaded script. The
+script prints the version, runtime, npm command, and destination before
+installing. A successful package install does not mean your agents are connected.
+The wrapper starts setup only when it can open its controlling terminal, both
+stdout and stderr are terminals, and you did not pass `--no-setup` or
+`--no-prompt`. Redirecting either stream to a log skips setup.
 
-Pass options with `bash -s --`:
+If the wrapper prints a command to run setup later, use the executable path it
+shows, followed by `setup`, from an interactive terminal. Version 6.10.1 prints
+that path without shell quoting. If it contains spaces, quote the path, for
+example `"$HOME/.local/bin/rea" setup` if that is the path shown. Bare `rea`
+can resolve to an older installation or be missing from `PATH`.
+
+The default-branch URL tracks `main` and is not a pinned release. Use it only
+when that moving script is intentional:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh |
   bash -s -- --dry-run
 ```
 
-To review a version-pinned installer before running it, select the release
-version, download its tagged script, and inspect the downloaded file:
-
-```bash
-rea_version=6.7.0
-curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh
-less rea-install.sh
-```
-
-After reviewing it, install the same package version:
-
-```bash
-bash rea-install.sh --version "$rea_version"
-```
-
-The tag pins the selected script revision; `--version` selects the npm package
-version. Neither command verifies a signature on the downloaded script.
-
 Supported options are `--version <semver>`, `--dry-run`, `--no-setup`, `--no-prompt`, and `--verbose`. Neither `--no-prompt` nor a non-interactive shell grants permission to install external dependencies.
-
-Hopper setup distinguishes a confirmed occupied destination from a failed
-destination inspection. It also reports local archive staging and installed
-launcher inspection failures separately from download failure or launcher
-absence. Follow the reported operation, path, and available filesystem code; an
-unresolved inspection does not establish that a destination exists or a launcher
-is missing.

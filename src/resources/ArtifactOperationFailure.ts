@@ -1,4 +1,5 @@
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { isFormatTargetFailureKind } from "../domain/targetFailure.js";
 import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
@@ -13,16 +14,8 @@ import {
   bindArtifactFileCleanup,
 } from "./ArtifactFileOperation.js";
 
-/**
- * Translate one artifact boundary failure while retaining cleanup evidence. A
- * broken internal assumption is a REA defect, not an artifact read failure, so
- * it is rethrown for the provider adapter to report.
- *
- * A format owner's refusal of the bytes becomes the target failure of `path`,
- * the target the caller selected, whichever member the reader was reading.
- */
 export const translateArtifactFailure = (
-  operation: ArtifactOperationError["operation"],
+  operation: string,
   path: string,
   cause: unknown,
 ): AnalysisError => {
@@ -31,25 +24,22 @@ export const translateArtifactFailure = (
     return projectZstandardFrameAllowance(operation, cause);
   if (cause instanceof ArtifactReaderFailure) {
     const target = artifactReaderTargetFailure(operation, path, cause);
-    if (target === undefined)
-      return translateArtifactOperationFailure(operation, cause);
-    bindArtifactFileCleanup(cause, target);
-    return target;
+    const error = target ?? translateArtifactOperationFailure(operation, cause);
+    if (target !== undefined) bindArtifactFileCleanup(cause, target);
+    for (const secondary of cause.secondaryFailures ?? [])
+      error.retainSecondaryFailure(
+        translateArtifactFailure(operation, path, secondary),
+      );
+    return error;
   }
-  // Keep typed Evidence and other analysis failures instead of reducing them to I/O.
   if (cause instanceof AnalysisError) return cause;
   return new ArtifactOperationError(operation, "io", undefined, undefined, {
     cause,
   });
 };
 
-/**
- * Translate a reader failure of the operation rather than of its target, such
- * as a cancellation or a cleanup failure. A format owner's refusal is a
- * target failure and needs {@link translateArtifactFailure} with its path.
- */
 export const translateArtifactOperationFailure = (
-  operation: ArtifactOperationError["operation"],
+  operation: string,
   cause: ArtifactReaderFailure,
 ): ArtifactOperationError => {
   const reason = artifactOperationReason(cause);
@@ -103,11 +93,6 @@ export const translateArtifactOperationFailure = (
   return error;
 };
 
-/**
- * The target failure a reader's format owner raised, as the refusal of
- * `path`, with the reader's cleanup and completed observation. Undefined when
- * `cause` is not a format owner's refusal.
- */
 export const artifactReaderTargetFailure = (
   operation: string,
   path: string,
@@ -123,22 +108,14 @@ export const artifactReaderTargetFailure = (
       })
     : undefined;
 
-/**
- * The operation reason of a reader failure that carries no target failure.
- * A target reason without the owner's facts is a reader defect.
- */
 export const artifactOperationReason = (
   cause: ArtifactReaderFailure,
 ): ArtifactOperationError["reason"] => {
-  switch (cause.reason) {
-    case "malformed":
-    case "truncated":
-    case "unsupported":
-      throw new InternalInvariantError(
-        `Artifact reader raised ${cause.reason} without its format facts`,
-        { cause },
-      );
-    default:
-      return cause.reason;
-  }
+  const { reason } = cause;
+  if (isFormatTargetFailureKind(reason))
+    throw new InternalInvariantError(
+      `Artifact reader raised ${reason} without its format facts`,
+      { cause },
+    );
+  return reason;
 };

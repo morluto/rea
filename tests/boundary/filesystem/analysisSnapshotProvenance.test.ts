@@ -77,8 +77,6 @@ it("reruns ambiguous imported observations without changing their historical Evi
   await writeFile(path, bytes);
 
   const provider = new ManagedStaticProvider();
-  // Select a concrete profile for the real static reader at the session boundary.
-  // Production managed composition normally uses it as a profileless auxiliary.
   const profile = createAnalysisProfile(MANAGED_STATIC_PROVIDER, {
     fixture: "snapshot-provenance",
   });
@@ -113,8 +111,6 @@ it("reruns ambiguous imported observations without changing their historical Evi
   );
   if (!written.ok) throw written.error;
 
-  // Evidence import admits a second authenticated observation of the same facts
-  // with different upstream provenance. Neither ID identifies the cache entry alone.
   const alternative = createEvidence(opened.value, provider.identity(), {
     operation: original.operation,
     parameters: original.parameters,
@@ -139,8 +135,6 @@ it("reruns ambiguous imported observations without changing their historical Evi
   const historicalBytes = await readFile(ambiguousPath);
   const historicalEvidence = ambiguousSnapshot.value.evidence_bundle;
 
-  // An unambiguous recorded snapshot remains immutable: replay does not promise
-  // to re-read bytes after open admitted the selected target.
   const control = await session.open(path, {
     snapshot: originalSnapshot.value,
   });
@@ -172,8 +166,6 @@ it("reruns ambiguous imported observations without changing their historical Evi
   expect(session.exportEvidenceBundle()).toEqual(historicalEvidence);
   expect((await readFile(ambiguousPath)).equals(historicalBytes)).toBe(true);
 
-  // Once fresh source bytes are available again, the real reader can observe
-  // them while the imported records and their upstream links remain retained.
   await writeFile(path, bytes);
   const fresh = await session.execute("inspect_managed_artifact", {});
   if (!fresh.ok) throw fresh.error;

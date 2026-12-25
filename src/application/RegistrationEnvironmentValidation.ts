@@ -1,4 +1,6 @@
 import { inspectAnalysisSettingSeeds } from "../config/analysisSettings.js";
+import { inspectGhidraCancelGrace } from "../config/ghidraCancelGrace.js";
+import { inspectGhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
 import {
   parseEnvironment,
   parseEnvironmentValues,
@@ -14,7 +16,6 @@ export interface ValidatedRegistrationEnvironment {
   readonly unresolvedSettings: ReadonlySet<string>;
 }
 
-/** Validate literal registration settings while retaining expression-owned unknowns. */
 export const validateRegistrationEnvironment = (
   values: Readonly<Record<string, string>>,
   expressionSettings: ReadonlySet<string>,
@@ -35,10 +36,11 @@ export const validateRegistrationEnvironment = (
       ? parseEnvironmentValues(runtimeEnvironment, unresolvedSettings)
       : parseEnvironment(runtimeEnvironment, unresolvedSettings);
   if (!validated.ok) return validated;
-  const seedIssues = inspectAnalysisSettingSeeds(
-    runtimeEnvironment,
-    unresolvedSettings,
-  );
+  const seedIssues = [
+    ...inspectAnalysisSettingSeeds(runtimeEnvironment, unresolvedSettings),
+    ...inspectGhidraCancelGrace(runtimeEnvironment, unresolvedSettings),
+    ...inspectGhidraCheckpointSaveWait(runtimeEnvironment, unresolvedSettings),
+  ];
   if (seedIssues.length > 0)
     return err(
       new ConfigurationError("Invalid REA environment configuration", {

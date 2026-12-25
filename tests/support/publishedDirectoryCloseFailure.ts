@@ -5,7 +5,6 @@ import { vi } from "vitest";
 import { SafeOutputTree } from "../../src/resources/SafeOutputTree.js";
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 
-/** Fail closing the parent directory after publication until retry is allowed. */
 export const injectPublishedDirectoryCloseFailure = async (
   output: string,
   persistent = false,

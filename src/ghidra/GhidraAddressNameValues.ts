@@ -5,17 +5,12 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Exact source keys retained by successful naming request admission. */
 export interface GhidraNamingRequest {
   readonly keys: readonly string[];
 }
 
 type GhidraNamingOperation = "set_address_name" | "set_addresses_names";
 
-/**
- * Bridge-owned reasons why Ghidra did not apply one requested analyst name.
- * Batch reasons are decided from the names held before the batch.
- */
 const ADDRESS_NAME_FAILURE_REASONS = [
   "invalid_address",
   "unmapped_address",
@@ -28,13 +23,11 @@ const ADDRESS_NAME_FAILURE_REASONS = [
   "readback_mismatch",
 ] as const;
 type AddressNameFailureReason = (typeof ADDRESS_NAME_FAILURE_REASONS)[number];
-/** Reasons explained by one shared contested-destination record. */
 const conflictReasons: ReadonlySet<AddressNameFailureReason> = new Set([
   "duplicate_requested_name",
   "name_held_by_selected_address",
   "name_held_by_unselected_address",
 ]);
-/** Reasons a single-address edit can report; selection conflicts need a batch. */
 const singleAddressNameReasons: ReadonlySet<AddressNameFailureReason> = new Set(
   [
     "invalid_name",
@@ -66,7 +59,6 @@ const addressNameFailure = z
           "Exactly the conflict reasons refer to a contested destination",
       });
   });
-/** One contested destination, shared by every address that requested it. */
 const addressNameConflict = z.strictObject({
   namespace: z.string().min(1).nullable(),
   name: z.string().min(1),
@@ -78,10 +70,6 @@ const addressNameConflict = z.strictObject({
     .array(nativeAddressObservationSchema)
     .refine(distinct, "Holding addresses are distinct"),
 });
-/**
- * Per-key booleans, reasons for failed keys and each contested destination
- * once, so reply size grows linearly with the request and its holders.
- */
 const addressNameOutcomes = z
   .strictObject({
     results: jsonRecordSchema(z.boolean()),
@@ -97,7 +85,6 @@ const addressNameOutcomes = z
           message:
             "Exactly the addresses that were not applied report a reason",
         });
-    // Index each destination once so validation stays linear in reply size.
     const contested = conflicts.map((conflict) => ({
       members: new Set(conflict.requested_by),
       reasons:
@@ -144,7 +131,6 @@ const addressNameOutcomes = z
         });
     });
   });
-/** A single edit reports one key and only reasons one address can produce. */
 const singleAddressNameOutcome = addressNameOutcomes.superRefine(
   ({ results, failures }, context) => {
     if (
@@ -160,7 +146,6 @@ const singleAddressNameOutcome = addressNameOutcomes.superRefine(
   },
 );
 
-/** Admit per-request bridge outcomes once before projecting naming results. */
 export const parseGhidraAddressNameResult = (
   operation: GhidraNamingOperation,
   value: JsonValue,
@@ -177,8 +162,6 @@ export const parseGhidraAddressNameResult = (
   if (!parsed.success)
     return err(namingOutputFailure(operation, value, parsed.error));
   const { results, failures, conflicts } = parsed.data;
-  // Java returns every original request key, including distinct spellings
-  // that resolve to the same address. Canonicalizing here would erase them.
   if (
     namingRequest === null ||
     namingRequest.keys.length === 0 ||
@@ -188,15 +171,12 @@ export const parseGhidraAddressNameResult = (
     return err(namingOutputFailure(operation, value));
 
   const outcomes = Object.values(results);
-  // Booleans answer the caller. Failure facts stay in raw_result without a
-  // second copy of those booleans.
   return ok({
     value: operation === "set_address_name" ? outcomes[0]! : results,
     ...(outcomes.every(Boolean) ? {} : { rawResult: { failures, conflicts } }),
   });
 };
 
-/** An invalid reply does not establish whether remote database edits occurred. */
 const namingOutputFailure = (
   operation: GhidraNamingOperation,
   value: JsonValue,

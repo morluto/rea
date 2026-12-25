@@ -9,8 +9,8 @@ import { DEFAULT_CATALOG_IDENTITY } from "../../dist/contracts/catalog/catalogId
 import { MCP_TARGET_FREE_ENVIRONMENT_OVERRIDES } from "../../dist/config/mcpTargetEnvironment.js";
 import { mergeEnvironmentOverrides } from "../../dist/process/snapshotEnvironment.js";
 import { verifyCompleteToolCatalog } from "./verify-package-core.mjs";
+import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Install the selected archive or registry specifier with an owned ten-minute deadline. */
 export async function installCanaryPackage(
   specifier,
   workspace,
@@ -39,7 +39,6 @@ export async function installCanaryPackage(
   return join(prefix, "node_modules", "rea-agents");
 }
 
-/** Exercise the same installed CLI/MCP contract before and after publication. */
 export async function verifyInstalledCanaryPackage(
   packageRoot,
   version,
@@ -64,7 +63,6 @@ export async function verifyInstalledCanaryPackage(
   return verifyCanaryMcp(launcher, workspace, { environment, commands });
 }
 
-/** Check the available target-free tool catalog through the installed launcher. */
 export async function verifyCanaryMcp(
   launcher,
   workspace,
@@ -86,7 +84,9 @@ export async function verifyCanaryMcp(
     env: targetFreeEnvironment,
     stderr: "pipe",
   });
-  const client = new Client({ name: "release-package-canary", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "release-package-canary", version: "1" }),
+  );
   let stderr = "";
   transport.stderr?.on("data", (chunk) => {
     if (stderr.length < 16_384)

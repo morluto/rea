@@ -1,3 +1,4 @@
+import type { BrowserExclusionReason } from "../domain/browserCompleteness.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
 
@@ -14,8 +15,7 @@ export interface CdpWorkerTarget extends CdpWorkerRelationships {
   readonly attached: boolean;
 }
 
-/** Admit protocol facts before either consumer applies target or URL policy. */
-export const parseCdpWorkerTarget = (
+const parseCdpWorkerTarget = (
   input: unknown,
 ): Result<
   CdpWorkerTarget | { readonly kind: "non_worker" },
@@ -52,12 +52,13 @@ export const parseCdpWorkerTarget = (
   });
 };
 
-/** Optional CDP relationships establish ownership only when supplied. */
-export const workerTargetOwnership = (
+export type CdpWorkerTargetOwnership = "selected" | "foreign" | "unknown";
+
+const workerTargetOwnership = (
   relationships: CdpWorkerRelationships,
   selectedTargetId: string,
   frameIds: ReadonlySet<string>,
-): "selected" | "foreign" | "unknown" => {
+): CdpWorkerTargetOwnership => {
   const { openerTargetId, parentFrameId } = relationships;
   if (
     openerTargetId === selectedTargetId ||
@@ -67,4 +68,34 @@ export const workerTargetOwnership = (
   return openerTargetId === null && parentFrameId === null
     ? "unknown"
     : "foreign";
+};
+
+export const observedWorkerTarget = (
+  entry: unknown,
+  targetId: string,
+  frameIds: ReadonlySet<string>,
+):
+  | (CdpWorkerTarget & { readonly ownership: CdpWorkerTargetOwnership })
+  | "invalid_protocol_value"
+  | undefined => {
+  const parsed = parseCdpWorkerTarget(entry);
+  if (!parsed.ok) return "invalid_protocol_value";
+  const target = parsed.value;
+  if (target.kind === "non_worker") return undefined;
+  return {
+    ...target,
+    ownership: workerTargetOwnership(target, targetId, frameIds),
+  };
+};
+
+export const admitWorkerTarget = <T>(
+  target: Pick<CdpWorkerTarget, "url"> & {
+    readonly ownership: CdpWorkerTargetOwnership;
+  },
+  scope: Result<T, BrowserExclusionReason>,
+): Result<T, BrowserExclusionReason> => {
+  if (target.ownership === "foreign") return err("out_of_target_scope");
+  if (!scope.ok && target.url !== "") return scope;
+  if (target.ownership === "unknown") return err("unattributed_target");
+  return scope;
 };

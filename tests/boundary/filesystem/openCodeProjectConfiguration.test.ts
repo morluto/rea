@@ -1,28 +1,20 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import {
-  effectiveClientServer,
-  type ClientConfigurationDocument,
-} from "../../../src/application/ClientConfigurationDocument.js";
-import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
+import {
+  readProjectRegistration,
+  projectServer as readReaServer,
+  writeProjectConfiguration as writeConfiguration,
+} from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const writeConfiguration = async (path: string, configuration: unknown) => {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(configuration));
-};
 
 const localServer = (command: string) => ({
   type: "local",
   command: [command, "mcp"],
 });
-
-const readReaServer = (document: ClientConfigurationDocument | undefined) =>
-  document === undefined ? undefined : effectiveClientServer(document, "rea");
 
 const fixture = async (selection?: "file" | "directory", name = "child") => {
   const root = await createTestTempDirectory("rea-opencode-project-layout-");
@@ -48,15 +40,7 @@ const fixture = async (selection?: "file" | "directory", name = "child") => {
     root,
     projectDirectory,
     read: (mode?: "ownership") =>
-      readEffectiveClientRegistrationConfiguration(
-        client,
-        undefined,
-        process.platform,
-        {
-          projectDirectory,
-          ...(mode === undefined ? {} : { mode }),
-        },
-      ),
+      readProjectRegistration(client, projectDirectory, mode),
   };
 };
 

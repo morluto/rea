@@ -1,4 +1,8 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import {
+  ASK_BEFORE_INSTALLING,
+  EXTERNAL_TOOL_ABOUT,
+} from "../domain/toolSetupRemediation.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
   ArtifactReaderFailure,
@@ -46,7 +50,6 @@ const WASM_BYTE_BUDGETS = {
 } as const;
 type WasmByteBudget = keyof typeof WASM_BYTE_BUDGETS;
 
-/** Recovery names the exhausted per-call byte owner, independently of deadlines. */
 const byteBudgetRecovery = (
   parameter: WasmByteBudget,
   value: number,
@@ -55,7 +58,6 @@ const byteBudgetRecovery = (
   return `${parameter} is ${String(value)} bytes. ${value < maximum ? `Raise ${parameter} above ${String(value)} bytes (positive integer, maximum ${String(maximum)}), then retry the same complete input after cleanup settles.` : `This is already the runtime representation maximum of ${String(maximum)} bytes; use a suitable smaller complete input or report this blocker.`} The new value applies to the next inspection without restarting REA. command_timeout_ms, other byte budgets and client delivery settings do not raise this allowance. Do not truncate required bytes. Repeating the unchanged request fails the same way.`;
 };
 
-/** The per-call control of an exhausted byte budget, while a larger value is selectable. */
 const byteBudgetLimit = (
   parameter: WasmByteBudget,
   value: number,
@@ -78,7 +80,6 @@ const byteBudgetLimit = (
     : {};
 };
 
-/** Facts owned before dispatch, even when a version command does not return successfully. */
 export type WabtVersionProbe = {
   readonly configuration_key: "REA_WABT_BIN_DIRECTORY";
   readonly executable_path: string;
@@ -101,7 +102,6 @@ type WabtFailureContext = {
   readonly observedOutput?: AnalysisCapturedOutput | undefined;
 };
 
-/** Configuration is captured by the server; fixing files and changing its environment are distinct repairs. */
 export const wabtConfigurationRecoveryAction = (cause?: unknown): string => {
   const code =
     cause instanceof Error && "code" in cause ? cause.code : undefined;
@@ -113,9 +113,12 @@ export const wabtConfigurationRecoveryAction = (cause?: unknown): string => {
         : code === "ENOENT"
           ? "The reported configured tool is missing. "
           : "";
-  return `${action}Set absolute REA_WABT_BIN_DIRECTORY to a directory that contains wasm-validate, wasm-objdump and wasm2wat from one WABT installation; each --version must report ${WABT_ACCEPTED_RANGE} on stdout with empty stderr. Releases in that range other than ${WABT_VERSION} are admitted and reported as the observed banner. Correct the reported tool path, access or release before retrying, not the WASM input. Set this in the shell for the next CLI call, or in the MCP server launch environment and restart that server; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools implicitly.`;
+  const about =
+    code === undefined || code === "ENOENT"
+      ? `${EXTERNAL_TOOL_ABOUT.wabt} ${ASK_BEFORE_INSTALLING} `
+      : "";
+  return `${about}${action}Set absolute REA_WABT_BIN_DIRECTORY to a directory that contains wasm-validate, wasm-objdump and wasm2wat from one WABT installation; each --version must report ${WABT_ACCEPTED_RANGE} on stdout with empty stderr. Releases in that range other than ${WABT_VERSION} are admitted and reported as the observed banner. Correct the reported tool path, access or release before retrying, not the WASM input. Set this in the shell for the next CLI call, or in the MCP server launch environment and restart that server; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools implicitly.`;
 };
-/** The configured WABT installation cannot run this call. */
 const wabtUnavailable = (
   message: string,
   cause: unknown,
@@ -132,17 +135,14 @@ const wabtUnavailable = (
     },
   );
 
-/** Past the output budget, retained text is a prefix of an oversized stream; keep a bounded excerpt of each. */
 const outputLimitExcerpt = (snapshot: ProviderProcessSnapshot) => ({
   ...capturedProviderOutput(snapshot),
   stdout: utf8HeadExcerpt(snapshot.stdout.text, OUTPUT_LIMIT_EXCERPT_BYTES)
     .text,
   stderr: utf8HeadExcerpt(snapshot.stderr.text, OUTPUT_LIMIT_EXCERPT_BYTES)
     .text,
-  // The command reports output-limit only after retention was truncated.
   truncated: true,
 });
-/** WABT's per-call command deadline and the setting that changes it. */
 const wabtCommandTimeout = (execution: WabtFailureContext | undefined) => {
   const timeoutMs =
     execution?.commandTimeoutMs ?? DEFAULT_WASM_COMMAND_TIMEOUT_MS;
@@ -165,7 +165,6 @@ const wabtCommandTimeout = (execution: WabtFailureContext | undefined) => {
     } This is a per-call setting; no server restart is needed. Allow the MCP client deadline to cover all version/analysis commands, file checks, cleanup and delivery; increasing only that client deadline does not change this budget. max_input_bytes, max_tool_bytes and max_output_bytes are independent per-call controls; detail: summary reduces delivery size, not analysis work. Resolve any incomplete cleanup before retrying; do not repeat the unchanged failed call.`,
   };
 };
-/** The host refused to allocate an admitted acquisition buffer. */
 const allocationRefused = (cause: unknown): boolean => {
   const physical = artifactFilePrimaryFacts(cause).cause;
   return (
@@ -181,10 +180,6 @@ const allocationRefused = (cause: unknown): boolean => {
   );
 };
 
-/**
- * WABT's failure dialect for one phase: lifecycle failures and diagnostic
- * bytes are preserved instead of returning partial success.
- */
 export const wabtFailureDialect = (
   phase: "configuration" | "artifact" | "producer",
   path: string,
@@ -217,7 +212,10 @@ export const wabtFailureDialect = (
             max_tool_bytes: limits.toolBytes,
           },
           {
-            ...details,
+            ...(() => {
+              const { limit: _ignored, ...rest } = details;
+              return rest;
+            })(),
             cause: unknownCause,
             ...observed,
             retryable: false,
@@ -275,8 +273,6 @@ export const wabtFailureDialect = (
       launchUnavailable: (_failure, details) =>
         wabtUnavailable(outcome.message, outcome.cause, details),
       dialect: (exit, details, unclassified) =>
-        // A version probe that exits or whose output cannot be collected
-        // leaves the configured installation unusable for this call.
         phase === "configuration"
           ? wabtUnavailable(exit.message, exit.cause, details)
           : unclassified(),
@@ -287,8 +283,12 @@ export const wabtFailureDialect = (
             path,
             description: "WebAssembly input",
             field: execution?.inputField ?? ["path"],
-            fileSize: (limit, details) =>
-              new AnalysisResourceConstraintError(
+            fileSize: (limit, { limit: _ignored, ...details }) => {
+              const inputLimit = byteBudgetLimit(
+                "max_input_bytes",
+                limits.inputBytes,
+              ).limit;
+              return new AnalysisResourceConstraintError(
                 OPERATION,
                 "file-size",
                 limit.message,
@@ -296,13 +296,17 @@ export const wabtFailureDialect = (
                 {
                   ...details,
                   retryable: false,
-                  remediationAction: byteBudgetRecovery(
-                    "max_input_bytes",
-                    limits.inputBytes,
-                  ),
-                  ...byteBudgetLimit("max_input_bytes", limits.inputBytes),
+                  ...(inputLimit !== undefined
+                    ? { limit: inputLimit }
+                    : {
+                        remediationAction: byteBudgetRecovery(
+                          "max_input_bytes",
+                          limits.inputBytes,
+                        ),
+                      }),
                 },
-              ),
+              );
+            },
           },
         }
       : {}),

@@ -4,11 +4,10 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { nativeExportsSchema } from "../../../src/domain/native/nativeExports.js";
 import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { readNativeExports } from "../../support/cli/nativeExports.js";
 
 const oracle = z
   .object({
@@ -40,8 +39,6 @@ const oracle = z
     ),
   );
 
-// Keep coverage independent of the rows used to construct the ELF carrier.
-// Missing producer variants or symbols must fail before tests are registered.
 expect(
   oracle.variants.map(({ name, symbols }) => ({
     name,
@@ -74,8 +71,6 @@ for (const variant of oracle.variants) {
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-elf-inline-bindings-");
       const path = join(root, `${variant.name}.so`);
-      // Reframe independently observed symbol facts in a portable carrier. This
-      // does not claim to exercise the compiler's complete ELF layout in CI.
       const bytes = elfExportImage({
         symbols: variant.symbols.map((symbol) => ({
           name: symbol.name,
@@ -87,14 +82,7 @@ for (const variant of oracle.variants) {
       });
       bytes[7] = variant.os_abi;
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-native-exports", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract(
-        "inspect_native_exports",
-      ).outputSchema.parse(result.json);
-      const report = nativeExportsSchema.parse(evidence.normalized_result);
+      const report = await readNativeExports(cli, path);
       if (report.format !== "elf")
         throw new Error("Expected ELF export Evidence");
       expect(report).toMatchObject({

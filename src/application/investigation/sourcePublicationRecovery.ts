@@ -1,3 +1,7 @@
+import {
+  sessionExecutionEvidenceMetadata,
+  withSessionExecutionProvenance,
+} from "../binary/SessionEvidenceReuse.js";
 import { ZodError } from "zod";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
@@ -19,7 +23,6 @@ import {
 } from "../JsonAuthenticationHeadroom.js";
 import { admitInvestigationAuthentication } from "./InvestigationRetention.js";
 
-/** Preserve a completed result only after authenticating it and checking its actual owner. */
 export const preserveCompletedSourceEvidence = (
   error: AnalysisError,
   evidence: Evidence,
@@ -79,7 +82,6 @@ export const preserveCompletedSourceEvidence = (
   );
 };
 
-/** Materialize a provider result only after source recording failed and admission succeeds. */
 export const recoverProviderSourceFailure = (input: {
   readonly error: AnalysisError;
   readonly operation: string;
@@ -106,8 +108,7 @@ export const recoverProviderSourceFailure = (input: {
     evidenceForAnalysis,
   } = input;
   const { sourceEvidence, ...primaryExecution } = execution;
-  // The schema owns the envelope shape. Measure its generated fields and then
-  // account for source IDs incrementally, before allocating the ID array.
+  const metadata = sessionExecutionEvidenceMetadata(execution);
   const shell: Record<string, JsonValue> = Object.fromEntries(
     Object.keys(evidenceSchema.shape).map((key) => [key, null]),
   );
@@ -116,6 +117,8 @@ export const recoverProviderSourceFailure = (input: {
   shell.confidence = "observed";
   shell.authority = "shipped-artifact";
   shell.evidence_links = [];
+  if (metadata.provider_selection !== undefined)
+    shell.provider_selection = metadata.provider_selection;
   const base = estimateJsonStorage(shell);
   let sourceValueBytes = base.valueBytes;
   let sourceSerializedUtf16Bytes = base.serializedUtf16Bytes;
@@ -158,12 +161,15 @@ export const recoverProviderSourceFailure = (input: {
   let evidence: Evidence | undefined;
   if (validSourceIds) {
     try {
-      evidence = createAnalysisExecutionEvidence(
-        operation,
-        parameters,
+      evidence = withSessionExecutionProvenance(
         execution,
-        "observed",
-        { immutable: true },
+        createAnalysisExecutionEvidence(
+          operation,
+          parameters,
+          execution,
+          "observed",
+          { immutable: true },
+        ),
       );
     } catch (cause) {
       if (!(cause instanceof ZodError)) throw cause;
@@ -176,6 +182,7 @@ export const recoverProviderSourceFailure = (input: {
   const observation = jsonObjectSchema.parse({
     operation,
     parameters,
+    ...metadata,
     result: execution.result,
     raw_result: execution.rawResult,
     provider: execution.provider,
@@ -195,7 +202,6 @@ export const recoverProviderSourceFailure = (input: {
   );
 };
 
-/** Read only an ordinary data property; source payloads may have failed validation. */
 const recoverySourceId = (source: unknown): string | null => {
   if (typeof source !== "object" || source === null) return null;
   const property = Object.getOwnPropertyDescriptor(source, "evidence_id");

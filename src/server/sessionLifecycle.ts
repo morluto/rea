@@ -2,14 +2,15 @@ import type { Logger } from "pino";
 
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import {
-  retainSavedAnalysisSnapshot,
-  type SavedAnalysisSnapshot,
-} from "../domain/savedAnalysisSnapshot.js";
+  retainCloseOutcome,
+  type CloseValue,
+} from "../domain/engineCloseReport.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisCleanupRetry } from "../domain/analysisErrorRecovery.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { processCaptureFailureForClose } from "../process/capture/ProcessCaptureError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactReaderFailure,
@@ -17,10 +18,6 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/**
- * The session whose target the lifecycle tools close or reset, and the
- * adapter-owned resources that close with it.
- */
 export interface SessionLifecycleOptions {
   readonly session: BinarySessionPort;
   readonly logger: Logger;
@@ -28,7 +25,6 @@ export interface SessionLifecycleOptions {
   readonly closeProcessResources: () => Promise<Result<null, AnalysisError>>;
 }
 
-/** Expected lifecycle failures keep the same typed result when a child rejects. */
 const closeResult = async <Value>(
   close: () => Promise<Result<Value, AnalysisError>>,
 ): Promise<Result<Value, AnalysisError>> => {
@@ -40,26 +36,18 @@ const closeResult = async <Value>(
   }
 };
 
-/** close_binary retries the session and process-capture cleanup it retains. */
 export const CLOSE_RETRY: AnalysisCleanupRetry = { operation: "close_binary" };
 
-/** The process-capture scope keeps failed leases for the next close_binary. */
 const retainedProcessCleanup = (error: AnalysisError): AnalysisError =>
   error.cleanupIncomplete ? error.bindCleanupRetry(CLOSE_RETRY) : error;
 
-/**
- * Close the session together with the process-capture resources it owns.
- * Both settle; a failed resource cleanup is kept for the next close_binary,
- * and a saved snapshot stays reported when only the resources failed.
- */
 export const closeWithProcessResources =
   ({
     logger,
     closeProcessResources,
   }: Pick<SessionLifecycleOptions, "logger" | "closeProcessResources">) =>
-  async <Value>(
+  async <Value extends CloseValue>(
     closeSession: () => Promise<Result<Value, AnalysisError>>,
-    savedSnapshot?: (value: Value) => SavedAnalysisSnapshot,
   ): Promise<Result<Value, AnalysisError>> => {
     const [sessionClose, resourceClose] = await Promise.allSettled([
       closeResult(closeSession),
@@ -85,12 +73,10 @@ export const closeWithProcessResources =
     const resources = resourceClose.value;
     if (!closed.ok) {
       if (resources.ok) return closed;
-      const combined = analysisErrorWithCleanupDependencies(
-        closed.error,
-        resources.error,
+      const combined = retainCloseOutcome(
+        analysisErrorWithCleanupDependencies(closed.error, resources.error),
+        closed,
       );
-      // The session offers a retry only after retiring its target; a failed
-      // save keeps that target open and needs its own recovery first.
       return err(
         closed.error.cleanupRetry === undefined
           ? combined
@@ -98,18 +84,14 @@ export const closeWithProcessResources =
       );
     }
     if (resources.ok) return closed;
-    const retained = retainedProcessCleanup(resources.error);
     return err(
-      savedSnapshot === undefined
-        ? retained
-        : retainSavedAnalysisSnapshot(retained, savedSnapshot(closed.value)),
+      retainCloseOutcome(
+        retainedProcessCleanup(processCaptureFailureForClose(resources.error)),
+        closed,
+      ),
     );
   };
 
-/**
- * Retry the adapter-owned cleanup a reset joins under the session's drain.
- * Retry keeps the shared artifact scope open for the next investigation.
- */
 export const resetCleanupRetry =
   (
     {

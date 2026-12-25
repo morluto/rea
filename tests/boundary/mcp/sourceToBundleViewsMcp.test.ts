@@ -1,7 +1,13 @@
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import { readApplicationGraph } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
+import * as sourceToBundleReference from "../../../src/application/javascript/SourceToBundleReference.js";
+import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
+import * as sourceToBundleSignals from "../../../src/domain/javascript/sourceToBundleSignals.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -9,6 +15,7 @@ import { sourceToBundleComparisonResultSchema } from "../../../src/domain/javasc
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { importReferenceSource } from "../../support/referenceSourceResourceScope.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
@@ -25,7 +32,6 @@ it.each(["compact"] as const)(
       parent.normalized_result,
     );
     expect(full.summary).toMatchObject({ split: 1, unknown: 2 });
-    // Static source-to-bundle mappings are inferences; no view may strengthen them.
     expect(parent.confidence).toBe("inferred");
     const fileParent = await call("compare_source_to_bundle", {
       ...inputs,
@@ -121,87 +127,193 @@ it.each(["compact"] as const)(
       path,
       JSON.stringify({ ...reference.value, root_sha256: "0".repeat(64) }),
     );
-    expect(
-      (
-        await client.callTool({
-          name: "compare_source_to_bundle",
-          arguments: { ...inputs, reference: { kind: "file", path } },
-        })
-      ).isError,
-    ).toBe(true);
-    for (const value of [
-      { kind: "file", path: "relative.json" },
-      { kind: "file", path: root },
-      { kind: "file", path: join(root, "missing.json") },
-    ])
-      expect(
-        (
-          await client.callTool({
-            name: "compare_source_to_bundle",
-            arguments: { ...inputs, reference: value },
-          })
-        ).isError,
-      ).toBe(true);
-    expect(
-      (
-        await client.callTool({
-          name: "inspect_analysis_view",
-          arguments: { source, view: { ...request, fields: ["not_a_field"] } },
-        })
-      ).isError,
-    ).toBe(true);
+    await expectReferenceRefusals({
+      client,
+      inputs,
+      root,
+      path,
+      source,
+      request,
+    });
   },
 );
+
+it("does not start comparison when cancelled after reading the saved reference", async () => {
+  const { path, session, client, inputs, call } =
+    await comparisonFixture("compact");
+  const controller = new AbortController();
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const resolveReference =
+    sourceToBundleReference.resolveSourceToBundleReference;
+  const resolved = vi
+    .spyOn(sourceToBundleReference, "resolveSourceToBundleReference")
+    .mockImplementationOnce(async (...args) => {
+      const result = await resolveReference(...args);
+      if (result.ok)
+        queuedCancellation = setImmediate(() =>
+          controller.abort(new Error("cancelled after loading the reference")),
+        );
+      return result;
+    });
+  const scored = vi.spyOn(
+    sourceToBundleSignals,
+    "scoreSourceToBundleCandidate",
+  );
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    resolved.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+  const args = { ...inputs, reference: { kind: "file", path } };
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: args },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(resolved).toHaveBeenCalledTimes(1);
+  expect(scored).not.toHaveBeenCalled();
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("cancelled after loading the reference"),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  expect(
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  ).toBeDefined();
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", args);
+  expect(scored.mock.calls.length).toBeGreaterThan(0);
+  expect(
+    sourceToBundleComparisonResultSchema.parse(retry.normalized_result),
+  ).toMatchObject({ summary: { split: 1, unknown: 2 } });
+});
+
+it("stops scoring candidates when an in-progress comparison is cancelled", async () => {
+  const { session, client, inputs, call, reference } =
+    await comparisonFixture("compact");
+  const controller = new AbortController();
+  const reason = "cancelled during source-to-bundle scoring";
+  const score = sourceToBundleSignals.scoreSourceToBundleCandidate;
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const scored = vi
+    .spyOn(sourceToBundleSignals, "scoreSourceToBundleCandidate")
+    .mockImplementationOnce((...args) => {
+      const candidate = score(...args);
+      clock.mockReturnValue(100);
+      queuedCancellation = setImmediate(() =>
+        controller.abort(new Error(reason)),
+      );
+      return candidate;
+    });
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    clock.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: inputs },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(scored).toHaveBeenCalledTimes(1);
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  const source = readApplicationGraph(
+    "compare_source_to_bundle",
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  );
+  if (!source.ok) throw source.error;
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", inputs);
+  expect(scored.mock.calls.length).toBeGreaterThan(2);
+  const result = sourceToBundleComparisonResultSchema.parse(
+    retry.normalized_result,
+  );
+  expect(result).toMatchObject({ summary: { split: 1, unknown: 2 } });
+  const { evidence, graph, rootArtifactSha256 } = source.value;
+  expect(result).toEqual(
+    compareSourceToBundle({
+      reference: reference.value,
+      application: {
+        evidenceId: evidence.evidence_id,
+        graph,
+        rootArtifactSha256,
+      },
+    }),
+  );
+});
 
 const comparisonFixture = async (profile: "compact") => {
   const root = await createTestTempDirectory("rea-source-view-");
   const previous = join(root, "previous"),
     current = join(root, "current");
-  await mkdir(join(previous, "src"), { recursive: true });
-  await mkdir(join(previous, "src/other"), { recursive: true });
-  await writeFile(
-    join(previous, "src/other/a.js"),
-    "export const unrelated = 3;\n",
-  );
-  await mkdir(join(current, "dist"), { recursive: true });
-  await writeFile(join(previous, "src/a.js"), "export const value = 1;\n");
-  await writeFile(
-    join(previous, "src/unseen.js"),
-    "export const unseen = 1;\n",
-  );
-  for (const name of ["one", "two"]) {
-    await writeFile(
-      join(current, `dist/${name}.js`),
-      `var value = 2;\n//# sourceMappingURL=${name}.js.map\n`,
-    );
-    await writeFile(
-      join(current, `dist/${name}.js.map`),
-      JSON.stringify({
-        version: 3,
-        file: `${name}.js`,
-        sources: ["../src/a.js"],
-        sourcesContent: ["export const value = 2;\n"],
-        names: [],
-        mappings: "AAAA",
-      }),
-    );
-  }
-  await writeFile(join(previous, "src/b.js"), "export const other = 1;\n");
-  await writeFile(
-    join(current, "dist/three.js"),
-    "var other = 2;\n//# sourceMappingURL=three.js.map\n",
-  );
-  await writeFile(
-    join(current, "dist/three.js.map"),
-    JSON.stringify({
+  await writeFixtureFiles(previous, {
+    "src/other/a.js": "export const unrelated = 3;\n",
+    "src/a.js": "export const value = 1;\n",
+    "src/unseen.js": "export const unseen = 1;\n",
+    "src/b.js": "export const other = 1;\n",
+  });
+  const bundleFiles: Record<string, string> = {};
+  for (const [name, source, binding] of [
+    ["one", "a", "value"],
+    ["two", "a", "value"],
+    ["three", "b", "other"],
+  ] as const) {
+    bundleFiles[`dist/${name}.js`] =
+      `var ${binding} = 2;\n//# sourceMappingURL=${name}.js.map\n`;
+    bundleFiles[`dist/${name}.js.map`] = JSON.stringify({
       version: 3,
-      file: "three.js",
-      sources: ["../src/b.js"],
-      sourcesContent: ["export const other = 2;\n"],
+      file: `${name}.js`,
+      sources: [`../src/${source}.js`],
+      sourcesContent: [`export const ${binding} = 2;\n`],
       names: [],
       mappings: "AAAA",
-    }),
-  );
+    });
+  }
+  await writeFixtureFiles(current, bundleFiles);
   const reference = await importReferenceSource({
     root: previous,
     caller: "source-view-test",
@@ -383,5 +495,74 @@ const assertCandidateBoundaryPages = async (
       { source_path: "src/b.js", source_index: 1, candidate_index: 0 },
     ],
     coverage: { total: 3, next_offset: null, exhausted: true },
+  });
+};
+
+const expectReferenceRefusals = async ({
+  client,
+  inputs,
+  root,
+  path,
+  source,
+  request,
+}: Pick<
+  Awaited<ReturnType<typeof comparisonFixture>>,
+  "client" | "inputs" | "root" | "path"
+> & {
+  readonly source: Readonly<Record<string, unknown>>;
+  readonly request: Readonly<Record<string, unknown>>;
+}) => {
+  const refusal = async (name: string, arguments_: Record<string, unknown>) =>
+    parseMcpToolError(await client.callTool({ name, arguments: arguments_ }))
+      .error;
+  expect(
+    await refusal("compare_source_to_bundle", {
+      ...inputs,
+      reference: { kind: "file", path },
+    }),
+  ).toMatchObject({
+    code: "evidence_integrity_mismatch",
+    category: "integrity_mismatch",
+    retry_class: "never",
+    message:
+      "The selected historical source graph's entries do not match its root_sha256 commitment.",
+    details: {
+      reason: `Historical source graph ${path} does not match its root_sha256 commitment.`,
+    },
+  });
+  expect(
+    await refusal("compare_source_to_bundle", {
+      ...inputs,
+      reference: { kind: "file", path: "relative.json" },
+    }),
+  ).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [{ path: ["reference", "path"], reason: "invalid_format" }],
+    },
+  });
+  for (const [selected, reason] of [
+    [root, "not-file"],
+    [join(root, "missing.json"), "missing"],
+  ] as const)
+    expect(
+      await refusal("compare_source_to_bundle", {
+        ...inputs,
+        reference: { kind: "file", path: selected },
+      }),
+    ).toMatchObject({
+      code: "invalid_request",
+      details: { operation: "read", reason, path: selected },
+    });
+  expect(
+    await refusal("inspect_analysis_view", {
+      source,
+      view: { ...request, fields: ["not_a_field"] },
+    }),
+  ).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [{ path: ["view", "fields", 0], reason: "invalid_value" }],
+    },
   });
 };

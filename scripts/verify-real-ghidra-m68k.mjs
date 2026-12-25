@@ -1,16 +1,17 @@
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
-  requireMcpOperationResult,
-  requireMcpOutput,
   requireMcpToolError,
+  requireMcpAnalysisEvidenceOrSessionResult,
 } from "./lib/mcp-verifier-results.mjs";
 import {
   assertVerifierCleanupComplete,
@@ -23,7 +24,6 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-m68k.mjs");
-// Windows Ghidra P0 admits raw 6502 only; m68k has no Windows lane.
 if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "m68k raw-binary verification requires a Linux or macOS Ghidra host.",
@@ -34,17 +34,6 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   );
 const run = createVerifierRun();
 const root = fileURLToPath(new URL("..", import.meta.url));
-// Source-owned big-endian 68000 image, loaded at 0x1000:
-//   0x1000 7007      moveq   #7,d0
-//   0x1002 610e      bsr.b   add_three (0x1012)
-//   0x1004 0c40000a  cmpi.w  #10,d0
-//   0x1008 6604      bne.b   mismatch (0x100e)
-//   0x100a 702a      moveq   #42,d0
-//   0x100c 4e75      rts
-//   0x100e 7000      mismatch: moveq #0,d0
-//   0x1010 4e75      rts
-//   0x1012 5680      add_three: addq.l #3,d0
-//   0x1014 4e75      rts
 const bytes = Buffer.from(
   "7007610e0c40000a6604702a4e7570004e7556804e75",
   "hex",
@@ -57,7 +46,6 @@ assert.equal(
 await mkdir(join(root, "build"), { recursive: true });
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-m68k-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
   parent: join(root, "build"),
 });
@@ -76,19 +64,15 @@ const env = {
   REA_ANALYSIS_PROVIDER: "ghidra",
   REA_PROCESS_RUN_ID: run.run_id,
 };
-// Compiler and CLI launches share one command owner, created before either starts.
 const commands = await createVerifierCommands();
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = new Client({ name: "rea-real-m68k-proof", version: "1" });
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
+  "rea-real-m68k-proof",
+);
+const call = createGhidraVerifierMcpOperations(client, {
+  timeout: 240000,
+}).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
 let report;
 let primaryFailure;
 try {
@@ -147,17 +131,26 @@ try {
     ),
   );
   const pseudo = evidence(
-    await call("procedure_pseudo_code", { procedure: "0x1012" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "0x1012",
+    }),
   );
   assert.match(pseudo.normalized_result, /\+\s*(?:3|0x3)\b/u);
   const caller = evidence(
-    await call("procedure_pseudo_code", { procedure: "0x1000" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "0x1000",
+    }),
   );
   assert.match(caller.normalized_result, /==\s*(?:10|0xa)\b/iu);
   assert.match(caller.normalized_result, /return\s+(?:42|0x2a)\s*;/iu);
   assert.match(caller.normalized_result, /return\s+0\s*;/u);
   const filePseudo = evidence(
-    await call("procedure_pseudo_code", { procedure: "file-offset:0x12" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "file-offset:0x12",
+    }),
   );
   assert.equal(filePseudo.normalized_result, pseudo.normalized_result);
   assert.ok(
@@ -182,7 +175,6 @@ try {
         entry_point: entryPoint,
       },
     });
-    // admitRawBinary rejects the selection before Ghidra starts.
     const rejectedError = requireMcpToolError(rejected);
     assert.partialDeepStrictEqual(rejectedError, {
       code: "invalid_request",
@@ -203,6 +195,8 @@ try {
     [
       entrypoint,
       "inspect-native-load-image",
+      "--detail",
+      "complete",
       path,
       "--target-format",
       "raw-binary",
@@ -224,6 +218,8 @@ try {
     [
       entrypoint,
       "decompile",
+      "--detail",
+      "complete",
       path,
       "--file-offset=0x12",
       "--target-format",
@@ -242,8 +238,6 @@ try {
   assert.equal(fileCliEvidence.normalized_result, filePseudo.normalized_result);
   assert.deepEqual(fileCliEvidence.locations, filePseudo.locations);
   assert.deepEqual(await readFile(path), bytes);
-  // Ghidra projects end with their sessions; on macOS the server keeps its
-  // process-token helper under TMPDIR until shutdown, checked after close.
   assert.deepEqual(
     (await readdir(runtime)).filter((name) => name.startsWith("rea-ghidra-")),
     [],
@@ -271,6 +265,7 @@ try {
     runtime_cleanup: "complete",
   };
 } catch (cause) {
+  const stderr = readStderr();
   if (stderr) process.stderr.write(stderr);
   primaryFailure = cause;
 } finally {
@@ -337,16 +332,6 @@ await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify({ verifier_run: verifierRun, ...report }) + "\n",
 );
-
-async function call(name, args = {}) {
-  const result = await client.callTool(
-    { name, arguments: args },
-    { timeout: 240000 },
-  );
-  if (["open_binary", "binary_session", "close_binary"].includes(name))
-    return requireMcpOperationResult(result, name);
-  return requireMcpOutput(result, name);
-}
 
 function evidence(value) {
   const result = parseEvidence(value);

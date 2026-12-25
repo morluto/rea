@@ -8,7 +8,6 @@ import {
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
 
-/** Prove cold metadata stays unmaterialized and overload identities survive code generation. */
 export const verifyAndroidMetadata = async ({
   java,
   jar,
@@ -38,8 +37,6 @@ export const verifyAndroidMetadata = async ({
   }
   const classesFixture = await VerifierFixture.open({
     prefix: "rea-android-metadata-",
-    // A plain directory, as before: tools create directories beneath it,
-    // which a private root blocks on Windows.
     private: false,
   });
   const classes = classesFixture.path;
@@ -75,6 +72,7 @@ export const verifyAndroidMetadata = async ({
         resolve(repository, "tests/fixtures/android/static-initializers"),
         classes,
         resolve(repository, "tests/fixtures/android/direct-invokes"),
+        resolve(repository, "tests/fixtures/android/jna-bindings"),
       ],
       { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
     );
@@ -109,6 +107,10 @@ export const verifyAndroidMetadata = async ({
     assert.match(
       result.stdout,
       /NATIVE_DECLARATION_REGRESSION_PASS raw=true native_only=true unicode=true overloads=true duplicate_dex=true partial=true no_source=true/u,
+    );
+    assert.match(
+      result.stdout,
+      /JNA_REGISTRATION_REGRESSION_PASS branches=true helper=true parameters=true native_library=true/u,
     );
     assert.match(
       result.stdout,

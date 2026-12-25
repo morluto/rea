@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { analysisErrorRecoverySchema } from "./analysisErrorRecovery.js";
+import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
@@ -25,7 +26,9 @@ const common = {
   category: categorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
-  retry: z.enum(["none", "backoff", "after_change"]).optional(),
+  retry_class: z
+    .enum(["same_call", "change_first", "never", "unknown_outcome"])
+    .optional(),
   remediation: remediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),
 };
@@ -35,19 +38,15 @@ const generic = <Code extends string>(code: Code) =>
     .object({ code: z.literal(code), ...common, details: genericDetails })
     .strict();
 
-/** The canonical invalid-input projection, also used for facet-local refusals. */
 export const analysisInputErrorProjectionSchema = generic("invalid_request");
-/** The canonical resource refusal, including its reported limits and recovery. */
 export const analysisResourceErrorProjectionSchema = generic(
   "resource_constraint",
 );
-/** Authentication or integrity refusal for a supplied Evidence record. */
 export const evidenceIntegrityErrorProjectionSchema = generic(
   "evidence_integrity_mismatch",
 );
 
-/** Stable discriminated schema shared by every CLI and MCP error surface. */
-export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
+const projectedErrors = z.discriminatedUnion("code", [
   analysisInputErrorProjectionSchema,
   generic("access_denied"),
   generic("artifact_changed"),
@@ -69,6 +68,8 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
             declared_sha256: z.string().nullable(),
             calculated_sha256: z.string().nullable(),
             unpacked: z.boolean(),
+            signing_explanation:
+              signedAfterPackingExplanationSchema.exactOptional(),
           })
           .catchall(jsonValueSchema),
         z
@@ -79,6 +80,18 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
             calculated_md5: z
               .string()
               .regex(/^[a-f0-9]{32}$/u)
+              .nullable(),
+            unpacked: z.boolean(),
+          })
+          .catchall(jsonValueSchema),
+        z
+          .object({
+            logical_path: z.string(),
+            algorithm: z.literal("sha1"),
+            declared_sha1: z.string().regex(/^[a-f0-9]{40}$/u),
+            calculated_sha1: z
+              .string()
+              .regex(/^[a-f0-9]{40}$/u)
               .nullable(),
             unpacked: z.boolean(),
           })
@@ -110,4 +123,12 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
   generic("configuration_invalid"),
   generic("target_unavailable"),
   generic("execution_failure"),
-]) as unknown as z.ZodType<AnalysisErrorProjection>;
+]);
+
+export type AnalysisErrorProjectionTags = Pick<
+  z.output<typeof projectedErrors>,
+  "code" | "category"
+>;
+
+export const analysisErrorProjectionSchema =
+  projectedErrors as unknown as z.ZodType<AnalysisErrorProjection>;

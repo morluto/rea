@@ -1,23 +1,19 @@
 import { buildASTSchema, version, type GraphQLSchema } from "graphql";
 import { AnalysisError } from "../analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-} from "../analysisErrorCore.js";
-import { isHostLimitFailure } from "../parseFailure.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 import type { GraphqlContract } from "./graphqlContract.js";
 import { API_CONTRACT_OPERATION } from "./apiContract.js";
 import { GraphqlInventory } from "./GraphqlInventory.js";
 import {
   GraphqlDocumentRefusal,
+  graphqlRuntimeConstraint,
   parseGraphqlDocument,
   type GraphqlSourceDocument,
 } from "./GraphqlDocuments.js";
 import { collectGraphqlSchemaFacts } from "./GraphqlSchemaFacts.js";
 import { collectGraphqlOperationFacts } from "./GraphqlOperationFacts.js";
 
-/** One syntax/model interpretation owns all declarations and field bindings. */
 export function* parseGraphqlContractSteps(
   schema: GraphqlSourceDocument,
   operations?: GraphqlSourceDocument,
@@ -42,14 +38,12 @@ export function* parseGraphqlContractSteps(
       inventory.roots = roots;
       model = constructed;
     } catch (cause) {
-      if (isHostLimitFailure(cause))
-        throw new AnalysisResourceConstraintError(
-          API_CONTRACT_OPERATION,
-          "memory",
-          "GraphQL schema construction exceeded a runtime representation allowance.",
-          {},
-          { cause },
-        );
+      const constraint = graphqlRuntimeConstraint(
+        cause,
+        "schema",
+        "buildASTSchema",
+      );
+      if (constraint !== undefined) throw constraint;
       if (!(cause instanceof Error)) throw cause;
       inventory.diagnostic(
         "schema-model-unavailable",

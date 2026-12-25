@@ -16,11 +16,17 @@ import {
   inspectAnalysisSettingsInputSchema,
   updateAnalysisSettingsInputSchema,
 } from "../contracts/analysisSettingsContracts.js";
+import { toolContractEntry } from "../contracts/toolContracts.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
 
-/** One runtime's admitted overrides and operation snapshots; never writes configuration. */
+const knownOperation = (operation: string): boolean =>
+  toolContractEntry(operation) !== undefined ||
+  analysisSettingIds.some((id) =>
+    analysisSettingDefinition(id).operations.includes(operation),
+  );
+
 export class AnalysisSettings {
   readonly #accepted = new AsyncLocalStorage<AnalysisSettingsSnapshot>();
   #current: AnalysisSettingsSnapshot = Object.freeze({
@@ -39,7 +45,6 @@ export class AnalysisSettings {
       ]),
     );
   }
-  /** Provider readers inherit exactly the snapshot accepted by their enclosing operation. */
   readonly read = (): AnalysisSettingsSnapshot =>
     this.#accepted.getStore() ?? this.#current;
   run<Value>(operation: () => Value): Value {
@@ -48,6 +53,29 @@ export class AnalysisSettings {
     );
   }
   inspect(input: z.infer<typeof inspectAnalysisSettingsInputSchema> = {}) {
+    if (input.operation !== undefined && !knownOperation(input.operation))
+      return err(
+        new AnalysisInputError(
+          "inspect_analysis_settings",
+          {
+            conformsToInputContract: true,
+            userMessage: `Unknown operation ${JSON.stringify(input.operation)}.`,
+            remediationAction:
+              "Call inspect_analysis_settings without operation, or pass an advertised tool name or an operation listed on a setting.",
+          },
+          [
+            {
+              path: ["operation"],
+              reason: "invalid_value",
+              message:
+                "Operation must be an advertised tool name or an operation a setting applies to.",
+            },
+          ],
+        ),
+      );
+    return ok(this.#snapshot(input));
+  }
+  #snapshot(input: z.infer<typeof inspectAnalysisSettingsInputSchema>) {
     return {
       revision: this.#current.revision,
       scope: "rea-runtime" as const,
@@ -85,7 +113,9 @@ export class AnalysisSettings {
         new AnalysisInputError(
           "update_analysis_settings",
           {
-            userMessage: `Settings revision conflict: expected ${input.data.expected_revision}, current ${this.#current.revision}. Inspect settings before retrying.`,
+            conformsToInputContract: true,
+            userMessage: `Settings revision conflict: expected ${input.data.expected_revision}, current ${this.#current.revision}.`,
+            remediationAction: `Call inspect_analysis_settings to review the current settings, then retry with expected_revision ${this.#current.revision}.`,
           },
           [
             {
@@ -125,7 +155,7 @@ export class AnalysisSettings {
         >,
       });
     return ok({
-      ...this.inspect({ settings: ids }),
+      ...this.#snapshot({ settings: ids }),
       changed,
       changes: ids.map((setting) => {
         const oldValue = previous.get(setting);

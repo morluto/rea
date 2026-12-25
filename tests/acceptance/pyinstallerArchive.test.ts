@@ -10,6 +10,7 @@ import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   pyzArchive,
+  storedPyzMember,
 } from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
@@ -32,7 +33,6 @@ const onefile = async (
       layout: "2.1",
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
-      trailer: Buffer.from("signature"),
       members: [
         ...(marker
           ? [
@@ -73,18 +73,21 @@ const onefile = async (
           typeCode: "z",
           payload: pyzArchive({
             magic,
-            modules: [
-              { name: "app", typeCode: 0, body: Buffer.from("app-body") },
-              {
-                name: Buffer.concat([
-                  Buffer.from("node_"),
-                  Buffer.from("edb3bf", "hex"),
-                ]),
-                typeCode: 3,
-                body: Buffer.alloc(0),
-              },
-            ],
-            ...(pyzToc === undefined ? {} : { toc: pyzToc }),
+            ...(pyzToc === undefined
+              ? {
+                  modules: [
+                    { name: "app", typeCode: 0, body: Buffer.from("app-body") },
+                    {
+                      name: Buffer.concat([
+                        Buffer.from("node_"),
+                        Buffer.from("edb3bf", "hex"),
+                      ]),
+                      typeCode: 3,
+                      body: Buffer.alloc(0),
+                    },
+                  ],
+                }
+              : { modules: [], toc: pyzToc }),
           }),
           compress: compressPyz,
         },
@@ -129,15 +132,10 @@ const namespacePathCollision = async (): Promise<string> => {
       layout: "2.1",
       pythonVersion: 309,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
+        }),
         {
           name: "PYZ.pyz/ns",
           typeCode: "x",
@@ -169,7 +167,6 @@ cliTest(
       parseEvidence(JSON.parse(result.stdout)).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    // The archive has no package reader; its ELF carrier keeps its readers.
     expectCarrierProbes(inspection.next_probes, "elf");
     const inventory = inspection.substeps[0]?.evidence.normalized_result;
     expect(inventory?.manifest.root_format).toBe("pyinstaller");
@@ -250,9 +247,13 @@ cliTest(
       scope: "container-entries",
       status: "complete",
     });
-    expect(extracted.limitations).toContainEqual(
+    expect(
+      extracted.artifacts.find(
+        ({ relative_path }) => relative_path === "PYZ.pyz/app.pyc",
+      )?.limitations,
+    ).toContainEqual(
       expect.stringMatching(
-        /^PYZ\.pyz\/app\.pyc:.*header.*reconstructed.*archive.*magic.*digest.*derived file/iu,
+        /header.*reconstructed.*archive.*magic.*digest.*derived file/iu,
       ),
     );
     const expected = new Map([
@@ -308,18 +309,13 @@ cliTest(
         pythonVersion: 309,
         members: [
           { name: storedName, typeCode: "x", payload: stored, compress: false },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                { name: dataKey, typeCode: 2, body: icon },
-                { name: "pkg.mod", typeCode: 0, body: module },
-              ],
-            }),
-            compress: false,
-          },
+          storedPyzMember({
+            magic: PYTHON_39_MAGIC,
+            modules: [
+              { name: dataKey, typeCode: 2, body: icon },
+              { name: "pkg.mod", typeCode: 0, body: module },
+            ],
+          }),
         ],
       }),
     );

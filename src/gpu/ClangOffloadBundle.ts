@@ -8,10 +8,18 @@ import {
 } from "../domain/binaryContainer.js";
 import { assertArtifactReadActive } from "../resources/index.js";
 import {
+  DEFAULT_GPU_OBJECT_BYTES,
+  DEFAULT_GPU_PARSER_ENTRIES,
+  DEFAULT_GPU_REPORT_BYTES,
+  DEFAULT_GPU_TOKEN_BYTES,
+  GPU_OBJECT_BYTES_LIMIT,
+  type GpuCodeObjectsBudgets,
+} from "../domain/gpu/gpuCodeObjectsBudgets.js";
+import {
+  CONTAINER_SCAN_CHUNK_BYTES,
   gpuCount,
-  GPU_OBJECT_BYTES,
-  GPU_REPORT_BYTES,
   rejectGpu,
+  rejectTruncatedGpuRange,
   type GpuSource,
 } from "./GpuSource.js";
 import { gpuObject } from "./GpuObject.js";
@@ -22,27 +30,43 @@ import {
 } from "./AmdGpuTarget.js";
 export const CLANG_BUNDLE_MAGIC = Buffer.from("__CLANG_OFFLOAD_BUNDLE__");
 export const CCOB_MAGIC = Buffer.from("CCOB");
-const CLANG_BUNDLE_HEADER_BYTES = 32;
+export const CLANG_BUNDLE_HEADER_BYTES = 32;
+export const CCOB_MIN_HEADER_BYTES = 20;
 const CLANG_BUNDLE_ENTRY_BYTES = 24;
-const CLANG_BUNDLE_MAX_ENTRIES = 65_536;
-const CLANG_BUNDLE_MAX_ID_BYTES = 65_536;
+const HIP_BUNDLE_FORMAT = "hip-bundle";
 export const readClangBundleDirectory = async (
   source: GpuSource,
   base: number,
   signal?: AbortSignal,
+  budgets?: Pick<
+    GpuCodeObjectsBudgets,
+    "maxParserEntries" | "maxTokenBytes" | "maxReportBytes"
+  >,
 ): Promise<{
   declarations: { object: GpuObject; amdTarget: AmdGpuTargetIdentity | null }[];
   end: number;
 }> => {
-  const header = await source.read(base, CLANG_BUNDLE_HEADER_BYTES);
+  const maxEntries = budgets?.maxParserEntries ?? DEFAULT_GPU_PARSER_ENTRIES;
+  const maxIdBytes = budgets?.maxTokenBytes ?? DEFAULT_GPU_TOKEN_BYTES;
+  const maxDirectoryBytes = budgets?.maxReportBytes ?? DEFAULT_GPU_REPORT_BYTES;
+  const header = await source.read(
+    base,
+    Math.min(CLANG_BUNDLE_HEADER_BYTES, source.size - base),
+  );
   if (!header.subarray(0, CLANG_BUNDLE_MAGIC.length).equals(CLANG_BUNDLE_MAGIC))
     rejectGpu("Invalid Clang offload bundle magic");
+  if (header.length < CLANG_BUNDLE_HEADER_BYTES)
+    rejectTruncatedGpuRange("Clang offload bundle header is truncated", {
+      format: HIP_BUNDLE_FORMAT,
+      offset: base,
+      availableBytes: header.length,
+      requiredBytes: CLANG_BUNDLE_HEADER_BYTES,
+    });
   const declaredCount = new BinaryReader(
     header,
     true,
     "clang offload bundle",
   ).word(CLANG_BUNDLE_MAGIC.length, 64);
-  // Each directory entry needs three 64-bit words before its variable ID.
   const sourceEnd = BigInt(source.size);
   const firstEntry = base + CLANG_BUNDLE_HEADER_BYTES;
   if (
@@ -51,17 +75,14 @@ export const readClangBundleDirectory = async (
   )
     rejectGpu("Clang offload bundle directory is truncated");
   const count = gpuCount(declaredCount);
-  if (count > CLANG_BUNDLE_MAX_ENTRIES)
+  if (count > maxEntries)
     throw new BinaryResourceFailure(
       "structure",
-      CLANG_BUNDLE_MAX_ENTRIES,
+      maxEntries,
       "HIP bundle entry count exceeds the inventory budget",
       "hip-bundle-entries",
       "entries",
     );
-  // One wrapper/identity per admitted entry. Processor text is
-  // no longer than its admitted name; cumulative name bytes remain
-  // within the 16 MiB directory bound before identities are allocated.
   const declarations: {
     object: GpuObject;
     amdTarget: AmdGpuTargetIdentity | null;
@@ -100,18 +121,18 @@ export const readClangBundleDirectory = async (
     if (minimumDirectoryEnd > firstPayload)
       rejectGpu("HIP entry overlaps its bundle directory");
     const nameSize = Number(rawNameSize);
-    if (nameSize > CLANG_BUNDLE_MAX_ID_BYTES)
+    if (nameSize > maxIdBytes)
       throw new BinaryResourceFailure(
         "structure",
-        CLANG_BUNDLE_MAX_ID_BYTES,
-        `HIP bundle ID exceeds ${String(CLANG_BUNDLE_MAX_ID_BYTES)} bytes`,
+        maxIdBytes,
+        `HIP bundle ID exceeds ${String(maxIdBytes)} bytes`,
         "hip-bundle-id-bytes",
         "bytes",
       );
-    if (nameOffset - base + nameSize > GPU_REPORT_BYTES)
+    if (nameOffset - base + nameSize > maxDirectoryBytes)
       throw new BinaryResourceFailure(
         "structure",
-        GPU_REPORT_BYTES,
+        maxDirectoryBytes,
         "HIP bundle directory exceeds its retained byte budget",
         "hip-bundle-directory-bytes",
         "bytes",
@@ -146,64 +167,105 @@ export const readClangBundleDirectory = async (
   }
   return { declarations, end: Math.max(position, lastPayloadEnd) };
 };
-export const readCcobHeader = (bytes: Buffer, remaining: number) => {
-  if (bytes.length < 20) rejectGpu("CCOB header is truncated");
+export const readCcobHeader = (
+  bytes: Buffer,
+  remaining: number,
+  offset = 0,
+) => {
   if (!bytes.subarray(0, CCOB_MAGIC.length).equals(CCOB_MAGIC))
     rejectGpu("Invalid CCOB magic");
+  if (bytes.length < 6)
+    rejectTruncatedGpuRange("CCOB header is truncated", {
+      format: HIP_BUNDLE_FORMAT,
+      offset,
+      availableBytes: bytes.length,
+      requiredBytes: CCOB_MIN_HEADER_BYTES,
+    });
   const reader = new BinaryReader(bytes, true, "ccob");
-  const version = reader.u16(4),
-    method = reader.u16(6);
-  let width: number, total: number, decoded: bigint, hash: bigint;
-  if (version === 1) {
-    width = 20;
-    total = remaining;
-    decoded = reader.word(8, 32);
-    hash = reader.word(12, 64);
-  } else if (version === 2) {
-    width = 24;
-    if (bytes.length < width) rejectGpu("CCOB v2 header is truncated");
-    total = reader.u32(8);
-    decoded = reader.word(12, 32);
-    hash = reader.word(16, 64);
-  } else if (version === 3) {
-    width = 32;
-    if (bytes.length < width) rejectGpu("CCOB v3 header is truncated");
-    total = gpuCount(reader.word(8, 64));
-    decoded = reader.word(16, 64);
-    hash = reader.word(24, 64);
-  } else
+  const version = reader.u16(4);
+  if (version !== 1 && version !== 2 && version !== 3)
     throw new BinaryFormatFailure(
       "unsupported",
       `Unsupported CCOB version ${version}`,
     );
-  if (total < width || total > remaining)
-    rejectGpu("CCOB declared extent is invalid");
+  const width = version === 1 ? 20 : version === 2 ? 24 : 32;
+  if (bytes.length < width)
+    rejectTruncatedGpuRange(
+      version === 2
+        ? "CCOB v2 header is truncated"
+        : version === 3
+          ? "CCOB v3 header is truncated"
+          : "CCOB header is truncated",
+      {
+        format: HIP_BUNDLE_FORMAT,
+        offset,
+        availableBytes: bytes.length,
+        requiredBytes: width,
+      },
+    );
+  const method = reader.u16(6);
+  let total: number, decoded: bigint, hash: bigint;
+  if (version === 1) {
+    total = remaining;
+    decoded = reader.word(8, 32);
+    hash = reader.word(12, 64);
+  } else if (version === 2) {
+    total = reader.u32(8);
+    decoded = reader.word(12, 32);
+    hash = reader.word(16, 64);
+  } else {
+    total = gpuCount(reader.word(8, 64));
+    decoded = reader.word(16, 64);
+    hash = reader.word(24, 64);
+  }
+  if (total < width) rejectGpu("CCOB declared extent is invalid");
+  if (total > remaining)
+    rejectTruncatedGpuRange("CCOB payload is truncated", {
+      format: HIP_BUNDLE_FORMAT,
+      offset: offset + width,
+      field: "payload",
+      availableBytes: remaining - width,
+      requiredBytes: total - width,
+    });
   return { version, method, width, total, decoded, hash };
 };
 
-/** After failed/unsupported v1 decoding only: a marker is an uncertain recovery candidate. */
 export const findLegacyCcobRecoveryTotal = async (
   source: GpuSource,
   base: number,
+  maxObjectBytes: number = DEFAULT_GPU_OBJECT_BYTES,
 ): Promise<number> => {
-  const searchEnd = Math.min(source.size, base + GPU_OBJECT_BYTES);
+  const maxStart = Math.min(source.size, base + maxObjectBytes);
+  const searchEnd = Math.min(source.size, maxStart + CCOB_MAGIC.length);
+  const maxChunk = Math.max(
+    1,
+    Math.min(CONTAINER_SCAN_CHUNK_BYTES, maxObjectBytes),
+  );
   let position = base + 20;
   const seam = Buffer.allocUnsafe(6);
   let tailLen = 0;
   while (position < searchEnd) {
     const bytes = await source.read(
       position,
-      Math.min(64 * 1024, searchEnd - position),
+      Math.min(maxChunk, searchEnd - position),
     );
     if (bytes.length === 0) break;
     if (tailLen > 0) {
       const headLen = Math.min(3, bytes.length);
       bytes.copy(seam, tailLen, 0, headLen);
       const seamIndex = seam.subarray(0, tailLen + headLen).indexOf("CCOB");
-      if (seamIndex >= 0) return position - tailLen + seamIndex - base;
+      if (seamIndex >= 0) {
+        const matchOffset = position - tailLen + seamIndex;
+        if (matchOffset <= maxStart) return matchOffset - base;
+        break;
+      }
     }
     const index = bytes.indexOf("CCOB");
-    if (index >= 0) return position + index - base;
+    if (index >= 0) {
+      const matchOffset = position + index;
+      if (matchOffset <= maxStart) return matchOffset - base;
+      break;
+    }
     if (bytes.length >= 3) {
       bytes.copy(seam, 0, bytes.length - 3, bytes.length);
       tailLen = 3;
@@ -221,11 +283,13 @@ export const findLegacyCcobRecoveryTotal = async (
     }
     position += bytes.length;
   }
-  if (searchEnd < source.size)
+  if (maxStart < source.size)
     throw new BinaryResourceFailure(
       "structure",
-      GPU_OBJECT_BYTES,
-      "Legacy CCOB v1 extent exceeds the 128 MiB decoding budget",
+      maxObjectBytes,
+      `Legacy CCOB v1 extent exceeds the ${String(maxObjectBytes)}-byte decoding budget`,
+      GPU_OBJECT_BYTES_LIMIT,
+      "bytes",
     );
   return source.size - base;
 };

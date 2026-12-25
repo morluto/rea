@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { cleanupOwnedProcessGroup } from "../dist/process/ProcessOwnership.js";
 import {
@@ -21,9 +22,11 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const run = createVerifierRun();
 const installation = await inspectVerifierGhidraInstallation({
@@ -35,7 +38,6 @@ if (process.platform !== "darwin" || installation.status !== "available")
   throw new Error(
     "verify:ghidra:swift requires macOS, Ghidra 12.2 with its native decompiler, and JDK 25; set GHIDRA_INSTALL_DIR and JAVA_HOME.",
   );
-// swiftc and clang share one command owner, including the pre-workspace probe.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -58,13 +60,14 @@ try {
     { cause },
   );
 }
-// Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-ghidra-swift-",
   private: false,
 });
 const root = rootFixture.path;
-const client = new Client({ name: "ghidra-swift-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "ghidra-swift-verifier", version: "1" }),
+);
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [fileURLToPath(new URL("./rea.mjs", import.meta.url)), "mcp"],
@@ -81,7 +84,6 @@ const literalSource = fileURLToPath(
 );
 const binary = join(root, "swift-inventory");
 const literalBinary = join(root, "swift-literals");
-// swiftc rejects assembly inputs, so each source is assembled to an object first.
 const literalObjects = ["decoder-safeguards.S", "unresolved-string-jump.s"].map(
   (name) => ({
     source: fileURLToPath(
@@ -95,7 +97,6 @@ let connected = false;
 let verifierRun;
 let literalReport;
 let decoderCleaned = true;
-// The root is removed only after the session, client and decoder confirm.
 rootFixture.releaseAfter(async () => {
   if (connected) await call("close_binary", {});
 });
@@ -116,7 +117,6 @@ await withVerifierFixture(rootFixture, async () => {
     await mkdir(join(root, "copied"));
     const copied = join(root, "copied", "swift-inventory");
     await copyFile(binary, copied);
-    // Decoding covers AArch64 register pairs, so build that slice on any Mac host.
     for (const { source: assembly, object } of literalObjects)
       await execOwned(
         "xcrun",
@@ -155,7 +155,9 @@ await withVerifierFixture(rootFixture, async () => {
     ]) {
       await call("open_binary", { path, provider_id: "ghidra" });
       await withVerifierCleanup(async () => {
-        const procedures = await call("list_procedures", {});
+        const procedures = await call("list_procedures", {
+          detail: "complete",
+        });
         const inventory = await call("analyze_swift_types", {});
         assert(
           inventory.total > 0,
@@ -228,34 +230,13 @@ await withVerifierFixture(rootFixture, async () => {
   } catch (cause) {
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await rootFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification failed; retained diagnostic workspace: ${root}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Swift verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification interrupted; retained diagnostic workspace: ${root}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: rootFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Swift",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -284,11 +265,10 @@ async function call(name, arguments_) {
   return requireMcpOperationResult(response, name);
 }
 
-// Literal text lives only in register constants, so it must come from the decoded pairs.
 async function verifyStringLiterals() {
   await call("open_binary", { path: literalBinary, provider_id: "ghidra" });
   return withVerifierCleanup(async () => {
-    const procedures = await call("list_procedures", {});
+    const procedures = await call("list_procedures", { detail: "complete" });
     const expected = {
       smallLiteral: [["SleepDisabled", "small"]],
       largeLiteral: [["The power setting could not be changed.", "large"]],
@@ -351,8 +331,6 @@ async function verifyStringLiterals() {
   }, [() => call("close_binary", {})]);
 }
 
-// Exercise the Java producer inside an ephemeral Ghidra database. The explicit
-// budget seam makes exhaustion deterministic without exposing a runtime option.
 async function verifyDecoderSafeguards() {
   const scripts = join(root, "decoder-scripts");
   await mkdir(scripts);
@@ -412,7 +390,10 @@ async function runDecoderProbe(scripts, report) {
       ],
       runId: run.run_id,
       expectedCommand: null,
-      env: { JAVA_HOME: installation.javaHome },
+      env: {
+        JAVA_HOME: installation.javaHome,
+        ...(await ghidraFixtureHome(join(root, "ghidra-home"))),
+      },
       signal: controller.signal,
     });
     decoderCleaned = false;

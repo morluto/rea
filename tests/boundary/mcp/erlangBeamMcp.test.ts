@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import pino from "pino";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
@@ -6,13 +7,12 @@ import { BeamService } from "../../../src/application/erlang/BeamService.js";
 import { BeamProvider } from "../../../src/erlang/BeamProvider.js";
 import {
   erlangBeamSchema,
-  MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS,
+  ERLANG_BEAM_BUDGETS,
 } from "../../../src/domain/erlang/beam.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -25,6 +25,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 
+// distinct-adapter: Packaged CLI and MCP acceptance covers source Evidence and relative paths. This suite checks advertised hints, limit recovery, and retention.
 const completeBeamEvidenceSchema = toolContract(
   "inspect_erlang_beam",
 ).outputSchema.safeExtend({ normalized_result: erlangBeamSchema });
@@ -38,55 +39,14 @@ const connect = async (mcp: TestMcp) => {
 };
 
 mcpTest(
-  "advertises inspect_erlang_beam and reads the module atom",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_erlang_beam",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
-      const root = await createTestTempDirectory("rea-beam-mcp-");
-      const path = join(root, "app.beam");
-      await writeFile(path, erlangBeamFixture("mcp_mod"));
-      const response = await client.callTool({
-        name: "inspect_erlang_beam",
-        arguments: { path },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const evidence = completeBeamEvidenceSchema.parse(
-        response.structuredContent,
-      );
-      expect(evidence.normalized_result.module).toBe("mcp_mod");
-      expect(evidence.normalized_result.atom_encoding).toBe("utf8");
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-mcpTest(
-  "returns recovery for the actual exhausted BEAM allowance",
+  "advertises inspection hints and returns recovery for exhausted BEAM allowances",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     const root = await createTestTempDirectory("rea-beam-capacity-");
-    const rowLimit = MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS;
+    const rowLimit = ERLANG_BEAM_BUDGETS.max_table_rows.default_value;
     const halfRowLimit = Math.floor(rowLimit / 2);
-    const rowRefusal = {
-      kind: "fixed_ceiling",
-      operation: "inspect_erlang_beam",
-      ceiling: {
-        name: "BEAM table row ceiling",
-        kind: "parser",
-        limit: rowLimit,
-        unit: "rows",
-      },
-    } as const;
-    const rowRemediation = analysisRefusalRemediation(rowRefusal);
     try {
+      await expectInspectionHints(client, "inspect_erlang_beam");
       for (const [label, bytes, settings, budget, remediation] of [
         [
           "atoms",
@@ -95,21 +55,23 @@ mcpTest(
           ]),
           { max_atoms: 1 },
           { max_atoms: 1 },
-          expect.stringContaining("Raise max_atoms above 1"),
+          expect.stringContaining("Pass a larger max_atoms"),
         ],
         [
           "chunks",
           erlangBeamFixture(),
           { max_chunks: 1 },
           { max_chunks: 1 },
-          expect.stringContaining("Raise max_chunks above 1"),
+          expect.stringContaining("Pass a larger max_chunks"),
         ],
         [
           "single-table-rows",
           erlangBeamRowsFixture([["ExpT", rowLimit + 1]]),
           {},
           { max_table_rows: rowLimit },
-          rowRemediation,
+          expect.stringContaining(
+            `Pass a larger max_table_rows on the next inspect_erlang_beam call (at least ${String(rowLimit + 1)}`,
+          ),
         ],
         [
           "combined-table-rows",
@@ -120,7 +82,9 @@ mcpTest(
           ]),
           {},
           { max_table_rows: rowLimit },
-          rowRemediation,
+          expect.stringContaining(
+            `Pass a larger max_table_rows on the next inspect_erlang_beam call (at least ${String(rowLimit + 1)}`,
+          ),
         ],
       ] as const) {
         const path = join(root, `${label}.beam`);
@@ -130,6 +94,7 @@ mcpTest(
           arguments: { path, ...settings },
         });
         const error = parseMcpToolError(response).error;
+        const [parameter, effective] = Object.entries(budget)[0]!;
         expect(error, label).toMatchObject({
           code: "resource_constraint",
           retryable: false,
@@ -137,19 +102,33 @@ mcpTest(
           details: {
             resource: "capacity",
             reported_limits: budget,
-            ...("max_table_rows" in budget
-              ? {
-                  refusal: {
-                    kind: "fixed_ceiling",
-                    allowance_kind: "parser",
-                    limit: rowLimit,
-                    unit: "rows",
-                  },
-                }
-              : {}),
+            limit: {
+              control_kind: "parameter",
+              parameter,
+              effective_value: effective,
+              default_value:
+                ERLANG_BEAM_BUDGETS[
+                  parameter as keyof typeof ERLANG_BEAM_BUDGETS
+                ].default_value,
+              applies_at: "next_call",
+            },
           },
         });
+        expect(error.details?.refusal, label).toMatchObject({
+          kind: "adjustable_budget",
+          control: parameter,
+        });
       }
+      const admitted = join(root, "raised-table-rows.beam");
+      await writeFile(
+        admitted,
+        erlangBeamRowsFixture([["ExpT", rowLimit + 1]]),
+      );
+      const raised = await client.callTool({
+        name: "inspect_erlang_beam",
+        arguments: { path: admitted, max_table_rows: rowLimit + 1 },
+      });
+      expect(raised.isError, JSON.stringify(raised.content)).not.toBe(true);
       const malformed = join(root, "malformed-atoms.beam");
       await writeFile(
         malformed,
@@ -212,8 +191,8 @@ mcpTest(
       expect(complete.isError).not.toBe(true);
       expect(
         completeBeamEvidenceSchema.parse(complete.structuredContent)
-          .normalized_result.module,
-      ).toBe("without_retention");
+          .normalized_result,
+      ).toMatchObject({ module: "without_retention", atom_encoding: "utf8" });
     } finally {
       await service.close();
     }
@@ -230,7 +209,7 @@ mcpTest(
       await writeFile(
         path,
         erlangBeamDeclaredRowsFixture([
-          ["FunT", MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS + 1],
+          ["FunT", ERLANG_BEAM_BUDGETS.max_table_rows.default_value + 1],
         ]),
       );
       const response = await client.callTool({

@@ -1,33 +1,18 @@
-import { createHash } from "node:crypto";
+import {
+  u16,
+  u32,
+  u64,
+} from "../../../tests/fixtures/apkSignature/integers.js";
+import { nodeSha2Hash } from "../../kernel/nodeSha2Hash.js";
 
 import { describe, expect, it } from "vitest";
 
 import {
   computeApkContentDigest,
   computeApkContentDigestStreaming,
-  type HashFactory,
 } from "./apkContentDigest.js";
 import { parseZipTailFromReader } from "./apkSigningBlock.js";
 import { bufferByteSource } from "../byteSource.js";
-
-const nodeHash: HashFactory = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
-
-const u16 = (v: number): number[] => [v & 0xff, (v >> 8) & 0xff];
-const u32 = (v: number): number[] => [
-  v & 0xff,
-  (v >> 8) & 0xff,
-  (v >> 16) & 0xff,
-  (v >>> 24) & 0xff,
-];
-const u64 = (v: number): number[] => [...u32(v), ...u32(0)];
 
 const eocd = (cdSize: number, cdOffset: number): number[] => [
   ...u32(0x06054b50),
@@ -40,7 +25,6 @@ const eocd = (cdSize: number, cdOffset: number): number[] => [
   ...u16(0),
 ];
 
-/** 1.5 MiB of deterministic "entry" bytes, so the first section spans two chunks. */
 const ENTRIES = Uint8Array.from(
   { length: 1024 * 1024 + 512 * 1024 },
   (_, i) => (i * 31 + 7) & 0xff,
@@ -89,7 +73,7 @@ const digestOf = async (
   return computeApkContentDigest(
     bytes,
     { tail: tail.value.tail, blockStart, algorithm },
-    nodeHash,
+    nodeSha2Hash,
   );
 };
 
@@ -126,11 +110,9 @@ describe("computeApkContentDigest", () => {
   });
 
   it("matches for a Node Buffer at a non-zero byteOffset and never mutates its input", async () => {
-    // Regression: readStableArtifact yields a Buffer; Buffer#slice is a view, so
-    // rewriting the EOCD through it corrupted byte 16 and skipped the rewrite.
     const plain = withBlock();
     const pooled = Buffer.alloc(plain.length + 64);
-    const view = pooled.subarray(64); // non-zero byteOffset over a shared ArrayBuffer
+    const view = pooled.subarray(64);
     view.set(plain);
     const before = Buffer.from(view);
     expect(await digestOf(view, ENTRIES.length)).toEqual(
@@ -143,12 +125,12 @@ describe("computeApkContentDigest", () => {
     const bytes = withBlock();
     const tail = await parseZipTailFromReader(bufferByteSource(bytes, 4));
     if (!tail.ok) throw new Error("bad fixture");
-    const gapped = { ...tail.value.tail, centralDirectorySize: 3 }; // CD no longer abuts EOCD
+    const gapped = { ...tail.value.tail, centralDirectorySize: 3 };
     expect(
       computeApkContentDigest(
         bytes,
         { tail: gapped, blockStart: ENTRIES.length, algorithm: "sha256" },
-        nodeHash,
+        nodeSha2Hash,
       ),
     ).toBeNull();
   });
@@ -168,7 +150,7 @@ describe("computeApkContentDigest", () => {
           },
         },
         { tail: tail.value.tail, blockStart: ENTRIES.length, algorithm },
-        nodeHash,
+        nodeSha2Hash,
       );
       expect(streamed).toEqual(
         await digestOf(bytes, ENTRIES.length, algorithm),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dosMz, pe } from "./binaryTarget.fixture.js";
+import { dosMz, dosMzWithHeaderPadding, pe } from "./binaryTarget.fixture.js";
 import { parseExecutableHeader } from "./binaryTarget.js";
 import {
   observeMzWindowsHeader,
@@ -55,12 +55,22 @@ describe("DOS MZ load-module validation", () => {
     });
   });
 
+  it("reports the declared image end and measured file length when the load module is cut short", () => {
+    const bytes = dosMz(480);
+    expect(dosHeader(bytes.subarray(0, 400), 400)).toEqual({
+      ok: false,
+      error:
+        "truncated DOS MZ load module: the image ends at byte 512 but the file has 400 bytes",
+    });
+  });
+
   it("uses the actual file length rather than the bounded prefix length", () => {
     const bytes = dosMz(8192);
     expect(dosHeader(bytes.subarray(0, 64), bytes.length).ok).toBe(true);
     expect(dosHeader(bytes.subarray(0, 64))).toMatchObject({
       ok: false,
-      error: "truncated DOS MZ load module",
+      error:
+        "truncated DOS MZ load module: the image ends at byte 8224 but the file has 64 bytes",
     });
   });
 
@@ -161,12 +171,43 @@ describe("DOS MZ load-module validation", () => {
     expect(dosHeader(bytes)).toEqual({ ok: false, error });
   });
 
+  it("places wrapped header segments where the DOS loader does", () => {
+    const bytes = dosMz();
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0xfff0, 22);
+    bytes.writeUInt16LE(1, 6);
+    bytes.writeUInt16LE(0x0102, 28);
+    bytes.writeUInt16LE(0xfff0, 30);
+    expect(dosHeader(bytes)).toMatchObject({
+      ok: true,
+      value: {
+        entrySegment: 0xfff0,
+        entryOffset: 0x0100,
+        relocations: [
+          { segment: 0xfff0, offset: 0x0102, moduleOffset: 2, fileOffset: 34 },
+        ],
+      },
+    });
+    bytes.writeUInt16LE(0x00ff, 20);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ entry point lies outside its initialized load module",
+    });
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0x00ff, 28);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ relocation 0 points outside its load module",
+    });
+  });
+
   it("rejects a truncated relocation table even when the file size is known", () => {
     const bytes = dosMz();
     bytes.writeUInt16LE(1, 6);
-    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toMatchObject({
+    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toEqual({
       ok: false,
-      error: "truncated DOS MZ relocation table",
+      error:
+        "truncated DOS MZ relocation table: the table ends at byte 32 but only 30 bytes were read",
     });
   });
 });
@@ -292,16 +333,7 @@ describe("MZ Windows header observations", () => {
 
 describe("MZ header padding observations", () => {
   it("treats a complete header after the relocation table as DOS padding", () => {
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.writeUInt32LE(0, 28);
-    bytes.writeUInt32LE(0, 32);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
 
     const evidence = parseMzHeaderEvidence(bytes);
     expect(evidence.dos).toMatchObject({
@@ -409,7 +441,6 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
     { segment: 0, offset: 16, moduleOffset: 16, fileOffset: 80 },
     { segment: 0, offset: 17, moduleOffset: 17, fileOffset: 81 },
   ]);
-  // Parsed facts are snapshots, independent of later source-buffer edits.
   bytes.writeUInt16LE(63, 32);
   expect(parsed.value.relocations[1]).toEqual({
     segment: 0,
@@ -425,7 +456,7 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
 
 const extendedRelocationImage = (): Buffer => {
   const bytes = dosMz(8192);
-  bytes.writeUInt16LE(257, 8); // 4112-byte header.
+  bytes.writeUInt16LE(257, 8);
   bytes.writeUInt16LE(2, 6);
   bytes.writeUInt16LE(4096, 24);
   return bytes;
@@ -451,7 +482,8 @@ it("retains fixed declarations while requesting only a source-bounded relocation
   expect(evidence.relocationTableRead).toEqual({ offset: 0, byteLength: 4104 });
   expect(evidence.dos).toEqual({
     ok: false,
-    error: "truncated DOS MZ relocation table",
+    error:
+      "truncated DOS MZ relocation table: the table ends at byte 4104 but only 64 bytes were read",
   });
   const observed = parseMzHeaderEvidence(bytes.subarray(0, 4104), bytes.length);
   expect(observed.relocationTableRead).toBeUndefined();
@@ -512,7 +544,8 @@ it("keeps independent malformed declarations and the established DOS error prece
   bytes.writeUInt16LE(17, 4);
   expect(dosHeader(bytes.subarray(0, 64), bytes.length)).toEqual({
     ok: false,
-    error: "truncated DOS MZ relocation table",
+    error:
+      "truncated DOS MZ relocation table: the table ends at byte 4104 but only 64 bytes were read",
   });
   expect(dosHeader(bytes)).toEqual({
     ok: false,
@@ -534,7 +567,8 @@ it("keeps declared Windows signatures independent of incomplete DOS relocations"
   });
   expect(evidence.dos).toEqual({
     ok: false,
-    error: "truncated DOS MZ relocation table",
+    error:
+      "truncated DOS MZ relocation table: the table ends at byte 4104 but only 64 bytes were read",
   });
   expect(evidence.relocationTableRead?.byteLength).toBe(4104);
 });
@@ -588,9 +622,6 @@ it("adds distant Windows signatures while retaining prior DOS observations", () 
 });
 
 it("declares a PE image when its signature sits at e_lfanew inside a DOS relocation table", () => {
-  // corkami dllnullep.dll and nullEP.exe: e_crlc 0xff01 from e_lfarlc 0
-  // claims e_lfanew, and the page fields are invalid. The loader reads
-  // e_lfanew alone.
   const bytes = pe(0x14c);
   bytes.writeUInt16LE(4200, 2);
   bytes.writeUInt16LE(16, 4);

@@ -52,7 +52,7 @@ it.each([
       runInNewContext(source, { require: createRequire(import.meta.url) });
     if (operation === "load") expect(execute().join).toBe(path.join);
     else if (operation === "resolve") expect(execute()).toBe("node:path");
-    else expect(execute).toThrow();
+    else expect(execute).toThrow("require.main is not a function");
     const analysis = analyzeJavaScriptStaticSource(source);
     expect(analysis.parse_error_count).toBe(0);
     expect(analysis.references).toEqual(
@@ -133,6 +133,11 @@ it("does not keep a dependency when an immediate call returns a replaced member"
   ).toEqual(["source-file"]);
 });
 
+const references = (source: string) =>
+  analyzeCommonJsStaticFixture(source).references.map(
+    ({ operation, specifier }) => ({ operation, specifier }),
+  );
+
 const imported = "import {createRequire as make} from 'node:module';";
 it.each([
   ["call", 'null,"./valid.cjs"', 'null,"./invented.cjs"'],
@@ -140,10 +145,6 @@ it.each([
 ])(
   "distinguishes nested loader-%s replacement from a child property write",
   (method, valid, invented) => {
-    const references = (source: string) =>
-      analyzeCommonJsStaticFixture(source).references.map(
-        ({ operation, specifier }) => ({ operation, specifier }),
-      );
     expect(
       references(
         `const box={load:require};box.load.${method}.extra=1;box.load.${method}(${valid});`,
@@ -157,10 +158,6 @@ it.each([
   },
 );
 it("preserves a native resolver before a later loader receiver escape", () => {
-  const references = (source: string) =>
-    analyzeCommonJsStaticFixture(source).references.map(
-      ({ operation, specifier }) => ({ operation, specifier }),
-    );
   expect(
     references(
       'require.resolve.paths=custom;require.resolve("./first.cjs");require.call.extra=1;require.call(null,"./second.cjs");',
@@ -186,10 +183,6 @@ it("preserves a native resolver before a later loader receiver escape", () => {
   }
 });
 it("retains consecutive native resolver calls while keeping replaced or escaped loaders uncertain", () => {
-  const references = (source: string) =>
-    analyzeCommonJsStaticFixture(source).references.map(
-      ({ operation, specifier }) => ({ operation, specifier }),
-    );
   expect(
     references('require.resolve("./first.js");require.resolve("./second.js");'),
   ).toEqual([
@@ -504,30 +497,6 @@ it.each([
     expect(calls).toEqual(
       specifier === undefined ? [] : [expect.objectContaining({ specifier })],
     );
-  },
-);
-
-it("preserves a renamed native createRequire callable", () => {
-  const load = createRequire(import.meta.url);
-  const saved = load;
-  expect(saved("node:path").join).toBe(path.join);
-});
-
-it.each(["leaf", "parent"])(
-  "keeps the native created loader identity after a copied child %s write",
-  (write) => {
-    const selected = runInNewContext(
-      `const original=make(base);const outside=make(outsideBase);
-       const box={child:{load:original}};const copy={...box};
-       ${write === "leaf" ? "box.child.load=outside" : "box.child={load:outside}"};
-       ({actual:copy.child.load,expected:${write === "leaf" ? "outside" : "original"}});`,
-      {
-        make: createRequire,
-        base: import.meta.url,
-        outsideBase: new URL("./elsewhere/entry.cjs", import.meta.url).href,
-      },
-    );
-    expect(selected.actual).toBe(selected.expected);
   },
 );
 

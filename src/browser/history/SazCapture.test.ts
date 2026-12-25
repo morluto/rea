@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { runWithAnalysisOperationSnapshot } from "../../domain/analysisOperationSnapshot.js";
 import { decodeSazCapture } from "./SazCapture.js";
 
 it("preserves mixed source spellings and session ordering within one SAZ", async () => {
@@ -63,19 +64,16 @@ it("preserves mixed source spellings and session ordering within one SAZ", async
       limitations: [],
     },
   ]);
-  const prefixNote = expect.stringContaining(
-    "leading current-directory prefix",
+  expect(capture.records[0]?.limitations ?? []).not.toContainEqual(
+    expect.stringContaining("leading current-directory prefix"),
   );
-  expect(capture.records[0]?.limitations).toContainEqual(prefixNote);
   expect(capture.container.reported).toHaveProperty(
     "members",
     entries.map(([path, logical_path, content]) => ({
       path,
       kind: "file",
       bytes: Buffer.byteLength(content),
-      ...(path === logical_path
-        ? {}
-        : { logical_path, limitations: [prefixNote] }),
+      ...(path === logical_path ? {} : { logical_path }),
     })),
   );
   expect((await readFile(path)).equals(bytes)).toBe(true);
@@ -95,3 +93,65 @@ it("keeps rejecting distinct source names that collide on one logical session me
     message: "SAZ contains duplicate archive member names.",
   });
 });
+
+it("reports a SAZ archive past the session member count as a count", async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useWebWorkers: false,
+  });
+  await writer.add("a.txt", new TextReader("a"));
+  await writer.add("b.txt", new TextReader("b"));
+  const root = await createTestTempDirectory("rea-saz-member-count-");
+  const path = join(root, "capture.saz");
+  await writeFile(path, Buffer.from(await writer.close()));
+  await expect(
+    runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "artifact.member_count": 1 } },
+      () => decodeSazCapture(path, []),
+    ),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining("artifact.member_count"),
+    failure: {
+      kind: "limit",
+      limit: { name: "zip-member-count", maximum: 1 },
+    },
+  });
+});
+
+const sazRequest = async (requestLine: string) => {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useWebWorkers: false,
+  });
+  await writer.add(
+    "raw/1_c.txt",
+    new TextReader(`${requestLine}\r\nHost: example.test\r\n\r\n`),
+  );
+  const root = await createTestTempDirectory("rea-saz-request-line-");
+  const path = join(root, "capture.saz");
+  await writeFile(path, Buffer.from(await writer.close()));
+  return decodeSazCapture(path, []);
+};
+
+it.each(["/café", "/voilà", "/中", "/加"])(
+  "reads a request whose URL holds the raw UTF-8 bytes of %s",
+  async (target) => {
+    const capture = await sazRequest(`GET ${target} HTTP/1.1`);
+    expect(capture.records[0]?.reported).toMatchObject({
+      request: {
+        method: "GET",
+        url: Buffer.from(target).toString("latin1"),
+        http_version: "HTTP/1.1",
+      },
+    });
+  },
+);
+
+it.each(["\t", "\v", "\f", "\r", " "])(
+  "still rejects a request URL split by whitespace %j",
+  async (separator) => {
+    await expect(
+      sazRequest(`GET /a${separator}b HTTP/1.1`),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("start line is malformed"),
+    });
+  },
+);

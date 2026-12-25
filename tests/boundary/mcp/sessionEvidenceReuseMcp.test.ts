@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -23,18 +22,15 @@ import {
 import { createServer } from "../../../src/server/createServer.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
+import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.each(["normal", "copied", "parameters", "forged", "source"] as const)(
   "preserves direct observation identity across the %s session boundary",
   async (mode) => {
-    const provider = {
-      id: "fixture",
-      name: "Fixture analysis provider",
-      version: "1",
-    };
+    const provider = createFixtureProviderIdentity();
     const path = join(
       await createTestTempDirectory("rea-session-reuse-"),
       "fixture.com",
@@ -133,14 +129,11 @@ it.each(["normal", "copied", "parameters", "forged", "source"] as const)(
         withAdmittedAnalysis: admitted,
       },
     );
-    const client = new Client(
-      { name: "reuse-control", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "reuse-control",
+      version: "1",
+    });
     try {
-      await server.connect(st);
-      await client.connect(ct);
       const response = await client.callTool({
         name: "xrefs",
         arguments: { address: "0x100", document: "fixture" },
@@ -175,11 +168,7 @@ it("preserves the selected path when reusing an identical observation for a diff
   const bytes = Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]);
   await writeFile(first, bytes);
   await writeFile(second, bytes);
-  const provider = {
-    id: "fixture",
-    name: "Fixture analysis provider",
-    version: "1",
-  };
+  const provider = createFixtureProviderIdentity();
   const router = createTestProviderRouter(
     () => ({
       execute: async () => ok(createAnalysisExecution(["0x200"], provider)),
@@ -192,14 +181,11 @@ it("preserves the selected path when reusing an identical observation for a diff
   );
   const session = new BinarySession(router);
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "reused-subject", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "reused-subject",
+    version: "1",
+  });
   try {
-    await server.connect(st);
-    await client.connect(ct);
     const call = async (name: string, args: Record<string, unknown>) => {
       const r = await client.callTool({ name, arguments: args });
       expect(r.isError).not.toBe(true);

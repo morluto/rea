@@ -59,7 +59,6 @@ describe("setup with configured but unavailable providers", () => {
       clientIds: ["cursor"],
       installSkill: false,
       proposeHopper: false,
-      // This lane checks registration effects; no deep provider is required.
       readinessScope: { clients: [], providers: [], skill: false },
     };
     const first = await runSetup(selected, createHost());

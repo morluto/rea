@@ -1,16 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** One function the fake exports; `error` renders Kuna's failed-function header. */
 export interface FakeKunaFunction {
   readonly name: string;
   readonly addr: string;
   readonly error?: string;
-  /** Inventory aliases, such as versioned-symbol names or generated `sub_` names. */
   readonly aliases?: readonly string[];
 }
 
-/** One inventory-only row; Kuna reports a size of 0 for an unmeasured entry. */
 export interface FakeKunaInventoryEntry {
   readonly name: string;
   readonly addr: string;
@@ -27,19 +24,13 @@ export interface FakeKunaString {
 
 type FakeKunaGatedCommand = "decompile" | "decompile-project" | "strings";
 
-/** Scripted behavior of the fake `kuna` executable for one test. */
 export interface FakeKunaBehavior {
-  /** Text printed by `--version`; `exit` fails the probe instead. */
   readonly version?:
     | { readonly stdout: string; readonly gate?: string }
     | { readonly exit: number }
     | { readonly ignoreTerm: true };
   readonly inventory?: "ok" | "not-json" | "hang";
   readonly inventoryImports?: boolean;
-  /**
-   * Rows only `functions --json` lists, as Kuna lists import slots and Mach-O
-   * exported data symbols that its export never decompiles.
-   */
   readonly inventoryEntries?: readonly FakeKunaInventoryEntry[];
   readonly project?:
     | "ok"
@@ -48,28 +39,18 @@ export interface FakeKunaBehavior {
     | "miscounted"
     | "silent"
     | "block-manifest"
-    /** Writes more than REA's 8 MiB export output buffer before its summary. */
     | "noisy";
   readonly functions?: readonly FakeKunaFunction[];
-  /** Extra `.asm` bytes, for capacity tests. */
   readonly asmPadding?: number;
-  /** Extra C comment bytes inside each exported body, for buffered-read capacity. */
   readonly cPadding?: number;
-  /** Exact bytes inside the first exported C body, for text-admission tests. */
   readonly cBodyComment?: readonly number[];
   readonly decompile?: "ok" | "hang";
   readonly standaloneFunctions?: readonly FakeKunaFunction[];
-  /** Hold successful work until releaseFakeKunaCommand acknowledges the test phase. */
   readonly gatedCommands?: readonly FakeKunaGatedCommand[];
-  /** Milliseconds one `decompile --addr` run takes before printing. */
   readonly decompileDelayMs?: number;
-  /** Extra comment bytes in each `decompile --addr` text, for retention budgets. */
   readonly decompilePadding?: number;
-  /** Milliseconds `functions --json` takes before printing. */
   readonly inventoryDelayMs?: number;
-  /** Milliseconds the export takes before writing its files. */
   readonly delayMs?: number;
-  /** `noisy` writes more diagnostics than REA buffers (8 MiB) before the graph. */
   readonly graph?:
     | "ok"
     | "hang"
@@ -79,12 +60,9 @@ export interface FakeKunaBehavior {
     | "noisy";
   readonly graphIndirectCalls?: boolean;
   readonly graphDataFunction?: string;
-  /** Bytes of an extra root member in the graph JSON. */
   readonly graphPadding?: number;
   readonly xrefs?: "ok" | "hang" | "not-json";
-  /** Include stored pointers to the selected target and its forwarding alias. */
   readonly pointerAliasReferences?: boolean;
-  /** Additional exact-target incoming call-site addresses. */
   readonly extraXrefSources?: readonly number[];
   readonly incomingRows?: Readonly<
     Record<
@@ -99,7 +77,6 @@ export interface FakeKunaBehavior {
   >;
   readonly referenceDelayMs?: number;
   readonly referencePadding?: number;
-  /** `invalid-then-hang` writes a contradictory first row, then never finishes. */
   readonly strings?:
     | "ok"
     | "hang"
@@ -109,26 +86,53 @@ export interface FakeKunaBehavior {
     | "invalid-then-hang";
   readonly stringRows?: readonly FakeKunaString[];
   readonly stringDelayMs?: number;
-  /** Bytes of an extra root member in the string JSON. */
   readonly stringPadding?: number;
-  /** Bytes written to stderr before the string JSON. */
   readonly stringStderrBytes?: number;
+  readonly segments?: readonly {
+    readonly start: number;
+    readonly hex: string;
+    readonly memory: number;
+    readonly fileOffset: number;
+  }[];
+  readonly fixups?: readonly {
+    readonly address: number;
+    readonly kind: "bind" | "rebase";
+    readonly symbol: string | null;
+    readonly target: number | null;
+    readonly file_bytes: string | null;
+    readonly returned: "file" | "applied" | "placeholder";
+  }[];
+  readonly fixupsUnread?: string;
+  readonly readExtentOff?: boolean;
 }
 
-/**
- * The fake reads its behavior from `<script>.json` and appends one line per
- * invocation to `<script>.calls`. REA gives Kuna children no PATH, so the
- * shebang names this Node binary directly. Output formats follow Kuna 1.833:
- * `functions --json` and the `// Function:` headers of `render_c`.
- */
 const SCRIPT = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
 const behavior = JSON.parse(fs.readFileSync(__filename + ".json", "utf8"));
 fs.appendFileSync(__filename + ".calls", JSON.stringify({ pid: process.pid, at: Date.now(), argv: process.argv.slice(2), home: process.env.HOME, xdg: process.env.XDG_CACHE_HOME, path: process.env.PATH ?? null }) + "\n");
 const args = process.argv.slice(2);
-const functions = behavior.functions ?? [{ name: "main", addr: "0x1000" }, { name: "helper", addr: "0x1040" }];
+const detected = behavior.functions ?? [{ name: "main", addr: "0x1000" }, { name: "helper", addr: "0x1040" }];
 const hang = () => setInterval(() => {}, 1000);
+const mapOption = ["--boundaries", "--define-function"].find((option) => args.includes(option));
+const mapFile = args[args.indexOf(mapOption) + 1];
+const ranges = mapOption === undefined ? undefined : fs.readFileSync(mapFile.slice(1), "utf8").split("\n").filter((line) => line !== "" && !line.startsWith("#")).map((line) => {
+  const parsed = /^(0x[0-9a-f]+)-(0x[0-9a-f]+)(?:=(.+))?$/u.exec(line);
+  if (parsed === null) { process.stderr.write("error: --boundaries " + mapFile + ": 1 range does not parse, so none was applied\nusage: kuna functions <binary>\n                [--json]\n"); process.exit(2); }
+  return { addr: parsed[1], start: parseInt(parsed[1], 16), end: parseInt(parsed[2], 16), name: parsed[3] };
+});
+const bounded = (listed) => {
+  if (ranges === undefined) return { listed };
+  const strict = args.includes("--strict-boundaries");
+  const inside = (fn) => ranges.some(({ start, end }) => parseInt(fn.addr, 16) >= start && parseInt(fn.addr, 16) < end);
+  const outside = listed.filter((fn) => !inside(fn));
+  const declared = ranges.map(({ addr, start, end, name }) => ({ addr, name: name ?? "sub_" + start.toString(16), size: end - start }));
+  return {
+    listed: strict ? declared : [...declared, ...outside],
+    boundaries: { ranges: ranges.length, dropped_inside: listed.filter((fn) => inside(fn) && !ranges.some(({ addr }) => addr === fn.addr)).length, unlisted: outside.length, strict },
+  };
+};
+const functions = bounded(detected).listed;
 const whenReleased = (command, action) => {
   if (!behavior.gatedCommands?.includes(command)) { action(); return; }
   const waiting = setInterval(() => {
@@ -153,8 +157,9 @@ if (args[0] === "--version") {
   if (mode === "hang") hang();
   else if (mode === "not-json") process.stdout.write("functions: 2\n");
   else {
-    const listed = [...functions, ...(behavior.inventoryEntries ?? []), ...(behavior.inventoryImports === false ? [] : [{ name: "puts", addr: "0x2000" }])].map((fn) => ({ name: fn.name, address: parseInt(fn.addr, 16), address_hex: fn.addr, aliases: fn.aliases ?? [], object_location: null, size: fn.size ?? (fn.name === "puts" ? 0 : 16) }));
-    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], count: listed.length, total: listed.length, error: null, functions: listed }, null, 2) + "\n"), behavior.inventoryDelayMs ?? 0);
+    const found = bounded([...detected, ...(behavior.inventoryEntries ?? []), ...(behavior.inventoryImports === false ? [] : [{ name: "puts", addr: "0x2000" }])]);
+    const listed = found.listed.map((fn) => ({ name: fn.name, address: parseInt(fn.addr, 16), address_hex: fn.addr, aliases: fn.aliases ?? [], object_location: null, size: fn.size ?? (fn.name === "puts" ? 0 : 16) }));
+    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], count: listed.length, total: listed.length, error: null, boundaries: found.boundaries, functions: listed }, null, 2) + "\n"), behavior.inventoryDelayMs ?? 0);
   }
 } else if (args[0] === "strings") {
   if (behavior.strings === "exit-failure") { process.stderr.write("fixture string scan failed\n"); process.exit(7); }
@@ -242,6 +247,19 @@ if (args[0] === "--version") {
     if (mode === "noisy") process.stdout.write(Buffer.alloc(9 * 1024 * 1024, 0x20));
     if (mode !== "silent") process.stdout.write("wrote " + output + ": " + stem + ".c (" + c.length + " bytes); functions: " + reported + " ok, " + failed + " failed\n");
   }, behavior.delayMs ?? 0));
+} else if (args[0] === "read") {
+  // read <input> 0xADDR --addr --bytes N --json
+  const start = parseInt(args[2], 16);
+  const segment = (behavior.segments ?? []).find((entry) => start >= entry.start && start < entry.start + entry.memory);
+  if (segment === undefined) { process.stderr.write("error: no bytes mapped at " + args[2] + " in " + args[1] + ": no loaded segment covers it\n"); process.exit(1); }
+  const hex = (value) => "0x" + value.toString(16);
+  const end = Math.min(start + Number(args[5]), segment.start + segment.memory);
+  const fileEnd = segment.start + segment.hex.length / 2;
+  const image = segment.hex.padEnd(segment.memory * 2, "0").slice((start - segment.start) * 2, (end - segment.start) * 2);
+  const range = (from, to, source) => ({ start: from, start_hex: hex(from), end: to, end_hex: hex(to), size: to - from, source, file_offset: source === "file" ? segment.fileOffset + from - segment.start : null, segment: { index: 0 }, overlaps: [] });
+  const provenance = [...(start < fileEnd ? [range(start, Math.min(end, fileEnd), "file")] : []), ...(end > fileEnd ? [range(Math.max(start, fileEnd), end, "zero-fill")] : [])];
+  const fixups = (behavior.fixups ?? []).filter((slot) => slot.address + 8 > start && slot.address < end).map((slot) => ({ ...slot, address_hex: hex(slot.address), size: 8, addend: null, target_hex: slot.target === null ? null : hex(slot.target) }));
+  process.stdout.write(JSON.stringify({ binary: args[1], kind: "data", target: { address: start }, start, start_hex: hex(start), end, end_hex: hex(end), count: 1, bytes: end - start + (behavior.readExtentOff ? 1 : 0), truncated: false, notes: [], hex: image, rows: [{ address: start, size: 16, bytes: "", ascii: "" }], fixups_coverage: behavior.fixupsUnread === undefined ? "chained-fixups" : "partial", fixups_reason: behavior.fixupsUnread ?? null, fixups, provenance }, null, 2));
 } else if (args[0] === "decompile") {
   // decompile <input> <0xaddr> --addr: the single-function path.
   const fn = (behavior.standaloneFunctions ?? functions).find((candidate) => candidate.addr === args[2]);
@@ -258,7 +276,6 @@ if (args[0] === "--version") {
 }
 `;
 
-/** Write a fake `kuna` into a directory and return its path. */
 export const writeFakeKuna = async (
   directory: string,
   behavior: FakeKunaBehavior = {},
@@ -269,19 +286,16 @@ export const writeFakeKuna = async (
   return path;
 };
 
-/** Replace the scripted behavior of an existing fake. */
 export const setFakeKunaBehavior = (
   path: string,
   behavior: FakeKunaBehavior,
 ): Promise<void> => writeFile(`${path}.json`, JSON.stringify(behavior));
 
-/** Invocations the fake recorded, oldest first. */
 export const fakeKunaCalls = async (
   path: string,
 ): Promise<
   readonly {
     readonly pid: number;
-    /** Epoch milliseconds when the invocation started. */
     readonly at: number;
     readonly argv: readonly string[];
     readonly home: string;
@@ -296,7 +310,6 @@ export const fakeKunaCalls = async (
     .map((line) => JSON.parse(line) as never);
 };
 
-/** When each completed single-function run finished, by process id. */
 export const fakeKunaExits = async (
   path: string,
 ): Promise<ReadonlyMap<number, number>> => {
@@ -312,7 +325,6 @@ export const fakeKunaExits = async (
   );
 };
 
-/** Release a command only after the test has observed its required interleaving. */
 export const releaseFakeKunaCommand = (
   path: string,
   command: FakeKunaGatedCommand,

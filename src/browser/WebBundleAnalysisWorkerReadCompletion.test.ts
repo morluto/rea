@@ -89,6 +89,7 @@ import {
 import { OwnedWorkerRuntime } from "../process/OwnedWorkerRuntime.js";
 import { WebBundleAnalysisWorker } from "./WebBundleAnalysisWorker.js";
 import { WEB_BUNDLE_WORKER_LIMITS } from "./WebBundleAnalysisWorkerProtocol.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const ownedSourceLauncher = (
   failCleanupOnce = false,
@@ -177,7 +178,7 @@ it("retains completed facts and resolves a result-file lease through another cle
     expect(result.error.error.cleanupIncomplete).toBe(false);
     expect(closeFailure.resultCloseAttempts).toBeGreaterThanOrEqual(2);
     expect(closeFailure.rootRemovedBeforeResultClose).toBe(false);
-    await expect(access(closeFailure.root ?? "")).rejects.toThrow();
+    await expectRemoved(closeFailure.root);
   } finally {
     await worker.close().catch(() => undefined);
     await OwnedWorkerRuntime.retryPending().catch(() => undefined);

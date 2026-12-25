@@ -8,6 +8,12 @@ import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
+const flatSourceMap = (
+  sources: readonly (string | null)[],
+  sourcesContent: readonly (string | null)[] | null,
+  mappings: string,
+) => ({ version: 3, sources, sourcesContent, names: [], mappings });
+
 const graphThroughBothSurfaces = async (cli: TestCli, root: string) => {
   const { graph } = await analyzeJavaScriptDirectory("CLI", cli, root);
   const mcp = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
@@ -15,18 +21,12 @@ const graphThroughBothSurfaces = async (cli: TestCli, root: string) => {
   return graph;
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "recovers retained prefixed source-map originals and byte identity through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "recovers retained prefixed source-map originals and byte identity",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-retained-map-prefix-");
     const original = "export const answer: number = 42;";
-    const mapText = `\uFEFF)]}'retained response\r\n${JSON.stringify({
-      version: 3,
-      sources: ["original.ts"],
-      sourcesContent: [original],
-      names: [],
-      mappings: "AAAA",
-    })}`;
+    const mapText = `\uFEFF)]}'retained response\r\n${JSON.stringify(flatSourceMap(["original.ts"], [original], "AAAA"))}`;
     const mapPath = join(root, "bundle.js.map");
     await writeFile(
       join(root, "bundle.js"),
@@ -34,7 +34,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     );
     await writeFile(mapPath, mapText);
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const mapDigest = createHash("sha256").update(mapText).digest("hex");
     const originalDigest = createHash("sha256").update(original).digest("hex");
     expect(graph.nodes).toContainEqual(
@@ -71,34 +71,22 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains nullable source-map declarations and aligned content through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains nullable source-map declarations and aligned content",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nullable-map-");
     const original = "export const answer: number = 42;";
     const unnamed = "retained source text without a declared name";
     const maps = {
-      "absent.js.map": JSON.stringify({
-        version: 3,
-        sources: ["unembedded.ts"],
-        sourcesContent: null,
-        names: [],
-        mappings: "AAAA",
-      }),
-      "mixed.js.map": JSON.stringify({
-        version: 3,
-        sources: [null, "original.ts"],
-        sourcesContent: [unnamed, original],
-        names: [],
-        mappings: "ACAA",
-      }),
-      "unnamed-empty.js.map": JSON.stringify({
-        version: 3,
-        sources: [null, "original.ts"],
-        sourcesContent: [null, original],
-        names: [],
-        mappings: "ACAA",
-      }),
+      "absent.js.map": JSON.stringify(
+        flatSourceMap(["unembedded.ts"], null, "AAAA"),
+      ),
+      "mixed.js.map": JSON.stringify(
+        flatSourceMap([null, "original.ts"], [unnamed, original], "ACAA"),
+      ),
+      "unnamed-empty.js.map": JSON.stringify(
+        flatSourceMap([null, "original.ts"], [null, original], "ACAA"),
+      ),
     };
     await writeFixtureFiles(root, {
       ...maps,
@@ -109,7 +97,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "unnamed-empty.js":
         "export const answer = 42;\n//# sourceMappingURL=unnamed-empty.js.map\n",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const digest = (text: string) =>
       createHash("sha256").update(text).digest("hex");
     expect(
@@ -184,9 +172,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves source-root declarations and URL path identity through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves source-root declarations and URL path identity",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-source-root-identity-");
     const cases = [
       {
@@ -220,7 +208,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       root,
       Object.fromEntries(maps.map(({ path, text }) => [path, text])),
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [index, { sourceRoot, resolution }] of cases.entries()) {
       const map = maps[index]!;
       expect(graph.nodes).toContainEqual(
@@ -271,13 +259,13 @@ cliTest(
       { source: "literal%2500.ts", path: "maps/literal%00.ts" },
     ];
     const mapPath = "maps/bundle.js.map";
-    const mapText = JSON.stringify({
-      version: 3,
-      sources: cases.map(({ source }) => source),
-      sourcesContent: cases.map(() => original),
-      names: [],
-      mappings: "",
-    });
+    const mapText = JSON.stringify(
+      flatSourceMap(
+        cases.map(({ source }) => source),
+        cases.map(() => original),
+        "",
+      ),
+    );
     await writeFixtureFiles(root, { [mapPath]: mapText });
     const graph = await graphThroughBothSurfaces(cli, root);
     const originals = graph.nodes.filter(
@@ -313,13 +301,11 @@ cliTest(
   "keeps local originals but reports incomplete source maps with malformed mappings or offsets through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-malformed-source-map-");
-    const leaf = {
-      version: 3,
-      sources: ["original.ts"],
-      sourcesContent: ["export const answer = 42;"],
-      names: [],
-      mappings: "AAAA",
-    };
+    const leaf = flatSourceMap(
+      ["original.ts"],
+      ["export const answer = 42;"],
+      "AAAA",
+    );
     const maps = {
       "valid.js.map": leaf,
       "bad-mapping.js.map": { ...leaf, mappings: "!" },

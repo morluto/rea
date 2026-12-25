@@ -11,11 +11,14 @@ import { expect, it, vi } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { silentLogger } from "../../../src/logger.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
+import { ErrorEvidenceTransport } from "../../../src/server/ErrorEvidenceTransport.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { withAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -26,13 +29,11 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Public SDK validation, transport recovery, ledger and checkpoint owners are
-// real. This fixture requires no target or simulated provider execution.
-const fixture = () =>
+const fixture = (delivery = createToolResultDelivery(4096)) =>
   createApplicationMcpHarness({
     serverOptions: {
       logger: silentLogger,
-      delivery: createToolResultDelivery(4096),
+      delivery,
       environment: {
         REA_MCP_MAX_INPUT_ELEMENTS: "1024",
       },
@@ -144,8 +145,6 @@ it("publishes an oversized validation-error reference only after an earlier rese
     const [reset, reply] = await Promise.all([resetting, invalid]);
     expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
     const id = retainedReference(reply);
-    // A returned reference belongs to the new investigation, and can actually
-    // be exported through the public operation after the reset has completed.
     const exportReply = await test.client.callTool({
       name: "export_evidence_bundle",
       arguments: { path: exported },
@@ -235,18 +234,101 @@ it("drains retained error publication before checkpointing a later reset", async
   }
 });
 
-it("does not retain or offer a validation-error reference after shutdown admission closes", async () => {
+it.each([
+  ["transport overflow", createToolResultDelivery(4096)],
+  [
+    "agent budget",
+    createToolResultDelivery(undefined, {
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    }),
+  ],
+] as const)(
+  "does not retain or offer a %s reference after shutdown admission closes",
+  async (_, delivery) => {
+    const test = await fixture(delivery);
+    try {
+      test.session.beginShutdown();
+      const reply = await test.client.callTool(invalidRequest);
+      const projected = parseMcpToolError(reply).error;
+      expect(projected.code).toBe("cancelled");
+      expect(projected.details).not.toHaveProperty(
+        "reported_limits.evidence_reference",
+      );
+      expect(projected.details).not.toHaveProperty("failure_delivery");
+      expect(test.session.exportEvidenceBundle().records).toEqual([]);
+    } finally {
+      await test.close();
+    }
+  },
+);
+
+it("suppresses a recovered error reply cancelled before its transport write", async () => {
   const test = await fixture();
+  const recovery = phaseGate();
+  const deliver = ToolResultDelivery.prototype.toErrorToolResult;
+  const encoding = vi
+    .spyOn(ToolResultDelivery.prototype, "toErrorToolResult")
+    .mockImplementation(async function (this: ToolResultDelivery, ...args) {
+      const [error] = args;
+      if (
+        error instanceof AnalysisResourceConstraintError &&
+        error.resource === "transport"
+      )
+        await recovery.hold();
+      return deliver.apply(this, args);
+    });
+  const offered = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
+  const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+  const controller = new AbortController();
+  const pending = test.client
+    .callTool(invalidRequest, { signal: controller.signal })
+    .catch((cause: unknown) => cause);
   try {
-    test.session.beginShutdown();
-    const reply = await test.client.callTool(invalidRequest);
-    const projected = parseMcpToolError(reply).error;
-    expect(projected.code).toBe("cancelled");
-    expect(projected.details).not.toHaveProperty(
-      "reported_limits.evidence_reference",
+    await recovery.reached(
+      pending,
+      "encoding the response limit after the SDK offers the validation error",
     );
-    expect(test.session.exportEvidenceBundle().records).toEqual([]);
+    const index = offered.mock.calls.findIndex(
+      ([message]) =>
+        isJSONRPCResultResponse(message) &&
+        isCallToolResult(message.result) &&
+        message.result.isError === true,
+    );
+    const offer = offered.mock.calls[index]?.[0];
+    const writing = offered.mock.results[index];
+    if (offer === undefined || !("id" in offer) || writing?.type !== "return")
+      throw new Error("Expected the SDK to offer the validation error reply");
+    controller.abort();
+    expect(await pending).toBeInstanceOf(Error);
+    await expect(test.client.ping()).resolves.toEqual({});
+    recovery.release();
+    await writing.value;
+    expect(
+      encoding.mock.calls.filter(
+        ([error]) =>
+          error instanceof AnalysisResourceConstraintError &&
+          error.resource === "transport",
+      ),
+    ).toHaveLength(1);
+    expect(
+      wire.mock.calls.some(
+        ([message]) =>
+          isJSONRPCResultResponse(message) && message.id === offer.id,
+      ),
+    ).toBe(false);
+    expect(test.session.exportEvidenceBundle().records).toHaveLength(1);
+    const summary = await test.client.callTool({
+      name: "get_evidence_bundle",
+      arguments: { detail: "summary" },
+    });
+    expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
   } finally {
+    controller.abort();
+    recovery.release();
+    await pending;
+    wire.mockRestore();
+    offered.mockRestore();
+    encoding.mockRestore();
     await test.close();
   }
 });
@@ -309,7 +391,6 @@ it("cancels queued SDK error recovery before it can write into the next investig
     });
     checkpointCleanup.release();
     expect((await resetting).isError).not.toBe(true);
-    // A public read after reset confirms the new investigation has no late write.
     const current = await test.client.callTool({
       name: "get_evidence_bundle",
       arguments: {},
@@ -400,8 +481,6 @@ it("waits for handler cleanup when cancellation suppresses its unsent SDK reply"
           const recorded = fixture.session.recordEvidence(record);
           if (!recorded.ok) throw recorded.error;
           try {
-            // Opposite RPC directions may reuse IDs. Outbound pings are not
-            // publication of this tool's eventual, cancellable response.
             const requestId = context.mcpReq.id;
             if (typeof requestId !== "number")
               throw new Error(

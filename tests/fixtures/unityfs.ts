@@ -1,4 +1,5 @@
-/** Synthetic UnityFS (AssetBundle) builders for reader tests. */
+import { lz4LiteralBlock } from "./lz4LiteralBlock.js";
+import { encodeLzmaBlock, type LzmaBits } from "./lzmaBlock.js";
 
 export interface UnityFsMember {
   readonly path: string;
@@ -28,22 +29,26 @@ const cstring = (value: string): Buffer =>
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
-/** One final LZ4 literal sequence; separate sequences require intervening matches. */
-const lz4LiteralBlock = (data: Buffer): Buffer => {
-  const head = [Math.min(data.length, 15) << 4];
-  if (data.length >= 15) {
-    let extra = data.length - 15;
-    while (extra >= 255) {
-      head.push(255);
-      extra -= 255;
-    }
-    head.push(extra);
-  }
-  return Buffer.concat([Buffer.from(head), data]);
-};
+export const encodeUnityLzma = (data: Buffer, bits?: LzmaBits): Buffer =>
+  encodeLzmaBlock(data, bits === undefined ? undefined : { bits });
 
-const maybeCompress = (data: Buffer, compression: number): Buffer =>
-  compression === 2 || compression === 3 ? lz4LiteralBlock(data) : data;
+export const encodeUnityLzmaWithEndMarker = (data: Buffer): Buffer =>
+  encodeLzmaBlock(data, { endMarker: true });
+
+export const LIBLZMA_UNITY_BLOCK = Buffer.from(
+  "5d00008000002a9b8927786125f45d29c1db00ce05ec45d1a7618bab7542fa5d08205ad3f3151c6ad851cc22bb450623f515d99384334022fef9b8a2bd3e5ccd3b92d043e47220b880870116c6c164fde1407273cbe86828b33a5798daae3c2481da8839682318ad949d020baf84fffd62e000",
+  "hex",
+);
+export const LIBLZMA_UNITY_PLAIN = Buffer.concat([
+  Buffer.from("UnityFS lzma known-answer payload ".repeat(20)),
+  Buffer.from(Array.from({ length: 64 }, (_, index) => index)),
+]);
+
+const maybeCompress = (data: Buffer, compression: number): Buffer => {
+  if (compression === 1) return encodeLzmaBlock(data);
+  if (compression === 2 || compression === 3) return lz4LiteralBlock(data);
+  return data;
+};
 
 interface BlockRecord {
   readonly uncompressedSize: number;
@@ -51,7 +56,6 @@ interface BlockRecord {
   readonly flags: number;
 }
 
-/** Chunk the virtual stream into blocks the way a producer would. */
 const chunkIntoBlocks = (
   stream: Buffer,
   blockSize: number,
