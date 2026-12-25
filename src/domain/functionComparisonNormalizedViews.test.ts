@@ -29,6 +29,7 @@ import { functionDossierSchema } from "./native/functionDossier.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { FUNCTION_COMPARISON_PROVIDER } from "./comparisonEvidenceIdentity.js";
 
 const compareFunctions = (
   left: Evidence,
@@ -498,6 +499,15 @@ const syntheticDossier = (input: {
     locals: [],
   },
   pseudocode: input.pseudocode ?? "void f(void) {}",
+  decompiler_completeness: {
+    status: "no-warnings-reported",
+    provenance: "fixture-warning-observations",
+    warning_count: 0,
+    warnings: [],
+    diagnostic: null,
+    dropped_blocks: [],
+    disassembly_available: true,
+  },
   assembly: [...input.assembly],
   comments: [],
   callers: (input.callers ?? []).map(({ address, name }) => ({
@@ -1488,11 +1498,7 @@ const comparisonEvidence = (
 ): Evidence =>
   createEvidence(
     unknownTarget("derived-from-linked-evidence"),
-    {
-      id: "rea-function-comparison",
-      name: "REA function comparison",
-      version: "1",
-    },
+    FUNCTION_COMPARISON_PROVIDER,
     {
       predicateType: "rea.function-comparison",
       operation: "compare_functions",
@@ -1850,11 +1856,7 @@ describe("normalized view opt-in integrity", () => {
       );
       const mismatched = createEvidence(
         unknownTarget("derived-from-linked-evidence"),
-        {
-          id: "rea-function-comparison",
-          name: "REA function comparison",
-          version: "1",
-        },
+        FUNCTION_COMPARISON_PROVIDER,
         {
           predicateType: "rea.function-comparison",
           operation: "compare_functions",
@@ -2268,11 +2270,7 @@ describe("normalized view source citations", () => {
     const [first, second] = result.normalized_views!.views;
     const evidence = createEvidence(
       unknownTarget("derived-from-linked-evidence"),
-      {
-        id: "rea-function-comparison",
-        name: "REA function comparison",
-        version: "1",
-      },
+      FUNCTION_COMPARISON_PROVIDER,
       {
         predicateType: "rea.function-comparison",
         operation: "compare_functions",

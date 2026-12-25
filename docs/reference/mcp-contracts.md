@@ -3153,6 +3153,21 @@ usual response size limits.
 
 ### Function comparison limitations
 
+Pseudocode comparison requires both source dossiers to record
+`decompiler_completeness.status: "no-warnings-reported"`. A missing,
+`unavailable`, or `warnings` observation makes the exact and normalized
+pseudocode dimensions `unknown`, including when the retained text is identical.
+Assembly and the other dimensions retain their own coverage checks. The
+comparison reads the structured observation, so caller-authored warning text
+inside pseudocode does not supply or invalidate that observation. A report of
+no warnings establishes only what the provider reported about warnings.
+
+These semantics use function-comparison provider revision 2 and workflow
+revision 4. Downstream comparison consumers reject revision-1 Evidence.
+Re-run `compare_functions` with the retained source analysis Evidence to
+produce a current comparison. Source Evidence that predates the optional
+coverage field remains readable and yields an unknown pseudocode comparison.
+
 `compare_functions` compares the `pseudocode` and `assembly` dimensions as
 exact provider text. A `changed` status establishes a textual difference, not a
 behavior change. Addresses and generated names are not normalized, so relocated
@@ -3167,8 +3182,8 @@ known block start in the same address space; an absent or unresolvable entry
 keeps `cfg` unknown, including an empty block inventory. Text from different
 provider identities remains unknown.
 
-`compare_functions` keeps its eight exact dimensions and summary statuses
-unchanged. Set `include_normalized_views: true` to add separate normalized
+`compare_functions` returns eight exact dimensions and their summary statuses.
+Set `include_normalized_views: true` to add separate normalized
 pseudocode and assembly views. These views preserve literals and comments,
 replace recognized address-derived identifiers and evidence-supported address
 operands, and retain exact function-relative offsets. Constants, ambiguous

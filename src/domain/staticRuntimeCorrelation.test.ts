@@ -834,3 +834,26 @@ describe("unobserved artifact paths", () => {
     );
   });
 });
+
+it("rejects authenticated revision-1 function comparisons", () => {
+  const current = FUNCTION_COMPARISON_EVIDENCE;
+  const legacy = createEvidence(
+    evidenceSubjectInput(current.subject),
+    { ...current.provider, version: "1" },
+    {
+      operation: current.operation,
+      predicateType: current.predicate_type,
+      parameters: current.parameters,
+      result: current.normalized_result,
+      confidence: current.confidence,
+      authority: current.authority,
+      evidenceLinks: current.evidence_links,
+    },
+  );
+  expect(() =>
+    correlateStaticAndRuntime({
+      ...mapping(processComparison("changed"), "cochanged"),
+      static_comparisons: [legacy],
+    }),
+  ).toThrowError(expect.objectContaining({ _tag: "EvidenceIntegrityError" }));
+});

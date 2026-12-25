@@ -53,6 +53,15 @@ it.each([
       : undefined;
     const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
     Object.assign(dossier, {
+      decompiler_completeness: {
+        status: pseudocodeAvailable ? "no-warnings-reported" : "unavailable",
+        provenance: "fixture-warning-observations",
+        warning_count: 0,
+        warnings: [],
+        diagnostic: null,
+        dropped_blocks: [],
+        disassembly_available: true,
+      },
       comments: [],
       callers: [],
       callees: [],

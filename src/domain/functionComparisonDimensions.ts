@@ -128,7 +128,7 @@ export const functionFacetLimitations = (
     DimensionName,
     [keyof NonNullable<typeof dossier.facet_availability>, number][]
   >;
-  return fields[dimension].flatMap(([field, count]) => {
+  const limitations = fields[dimension].flatMap(([field, count]) => {
     const availability = dossier.facet_availability?.[field];
     if (availability?.available === false)
       return [`${field}: ${availability.reason}`];
@@ -136,6 +136,16 @@ export const functionFacetLimitations = (
       ? [`${field}: Provider did not declare coverage for this empty facet.`]
       : [];
   });
+  if (
+    dimension === "pseudocode" &&
+    dossier.decompiler_completeness?.status !== "no-warnings-reported"
+  )
+    limitations.push(
+      dossier.decompiler_completeness?.status === "warnings"
+        ? "Decompiler warnings or diagnostics leave the pseudocode comparison unresolved; inspect the original instructions."
+        : "Decompiler warning coverage was not recorded or is unavailable; the pseudocode comparison is unresolved.",
+    );
+  return limitations;
 };
 
 const compareText = (
