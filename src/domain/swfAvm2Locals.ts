@@ -337,7 +337,10 @@ export class Avm2Locals {
     const index = this.#register(input, "write");
     const existing = this.#lookup(index);
     const next = bytes[input.offset];
-    if (next === 0x41 && prefix.length >= 2) {
+    if (
+      (next === 0x41 && prefix.length >= 2) ||
+      (next === 0x42 && prefix.length >= 1)
+    ) {
       if (conditional || existing === undefined)
         throw new ScriptStop("unsupported", source.offset);
       const held = prefix

@@ -22,21 +22,16 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
-import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
+import {
+  COMMONJS_WRAPPER_PARAMETERS,
+  javaScriptRuntimeContext,
+} from "./javascriptSourceParser.js";
 
 type Shape = "array" | "unknown";
 
 export type JavaScriptExpressionShapeResolver = ReturnType<
   typeof createSemanticExpressionShapeResolver
 >;
-const commonJsWrapperParameterNames = new Set([
-  "exports",
-  "require",
-  "module",
-  "__filename",
-  "__dirname",
-]);
-
 export const createSemanticExpressionShapeResolver = (
   state: JavaScriptSemanticAnalysisState,
 ) => {
@@ -77,7 +72,7 @@ export const createSemanticExpressionShapeResolver = (
         if (
           context === "unknown" ||
           (context === "commonjs" &&
-            commonJsWrapperParameterNames.has(binding.name))
+            COMMONJS_WRAPPER_PARAMETERS.includes(binding.name))
         )
           return "unknown";
       }

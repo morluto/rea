@@ -6,7 +6,7 @@ import { ConfigurationError } from "../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
 import {
-  logProjected,
+  logCliResult,
   isCliOperationFailure,
   logCliCommand,
 } from "../../src/cliLogging.js";
@@ -244,8 +244,11 @@ describe("CLI structured failure output", () => {
       ),
     };
 
-    const outcome = await logProjected(silentLogger, "inspect-artifact", () =>
-      Promise.resolve(output),
+    const outcome = await logCliResult(
+      silentLogger,
+      "inspect-artifact",
+      undefined,
+      async () => err(output),
     );
     expect(outcome.value).toBe(output);
     expect(process.exitCode).toBe(1);

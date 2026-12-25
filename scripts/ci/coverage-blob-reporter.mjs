@@ -1,13 +1,15 @@
 import { constants, zstdCompressSync } from "node:zlib";
+import { hash } from "node:crypto";
 
 import { ReportersMap } from "vitest/node";
-import { packRanges } from "./coverage-ranges.mjs";
+import { hasDenseIds, packRanges } from "./coverage-ranges.mjs";
 
-function encode(value) {
+function encode(value, params) {
   return zstdCompressSync(JSON.stringify(value), {
     params: {
-      [constants.ZSTD_c_compressionLevel]: 6,
+      [constants.ZSTD_c_compressionLevel]: 9,
       [constants.ZSTD_c_minMatch]: 6,
+      ...params,
     },
   }).toString("base64");
 }
@@ -15,8 +17,7 @@ function encode(value) {
 function denseValues(counts) {
   if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
   const values = Object.keys(counts);
-  const last = values.length - 1;
-  if (last >= 0 && values[last] !== String(last)) return;
+  if (!hasDenseIds(values)) return;
   for (let i = 0; i < values.length; i++) {
     const value = counts[i];
     if (value === undefined) return;
@@ -58,18 +59,27 @@ function packLocations(name, map) {
   return map.path === name ? tables : [map.path, ...tables];
 }
 
-function encodeLocations(locations) {
-  const names = Object.keys(locations).sort();
+function encodeCoverage(locations, counters) {
+  const files = Object.keys(counters);
+  const names = files.toSorted();
   const rows = names.map((name) => locations[name]);
   if (
     rows.length > 1 &&
     rows.every((row) => Array.isArray(row) && row.length === 3)
   ) {
     const columns = [names, ...[0, 1, 2].map((i) => rows.map((row) => row[i]))];
-    return `v19:${encode(columns)}`;
+    const ids = new Map(names.map((name, i) => [name, i]));
+    const hits = [
+      hash("sha256", JSON.stringify(files)),
+      files.map((name) => ids.get(name)),
+      files.map((name) => counters[name]),
+    ];
+    const locationParams = { [constants.ZSTD_c_searchLog]: 6 };
+    const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
+    return `v20:${encode(columns, locationParams)}:${encode(hits, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
-  return `v18:${encode(maps)}`;
+  return `v18:${encode(maps)}:${encode(counters)}`;
 }
 
 function blobProjects(projects) {
@@ -125,6 +135,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
       counters[name] = packCounters(s, f, b);
       locations[name] = packLocations(name, map);
     }
-    super.onCoverage(`${encodeLocations(locations)}:${encode(counters)}`);
+    super.onCoverage(encodeCoverage(locations, counters));
   }
 }

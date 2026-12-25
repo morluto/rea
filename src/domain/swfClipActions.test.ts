@@ -250,6 +250,32 @@ it("leaves placements without the clip-actions flag alone", () => {
   });
 });
 
+it("reads a final handler when its SWF 6 terminator is only the lower zero half", () => {
+  const data = movie([
+    ...placement,
+    ...clip(3, ...record(3, [7, 0])).slice(0, -2),
+  ]);
+  data[3] = 15;
+  expect(decode(data)).toMatchObject({
+    ok: true,
+    value: {
+      scripts: [
+        {
+          metadata: {
+            clip: {
+              depth: 4,
+              character_id: 23,
+              event_flags: 3,
+              events: ["load", "enterFrame"],
+            },
+            reconstruction: { source: "stop();" },
+          },
+        },
+      ],
+    },
+  });
+});
+
 it.each([5, 6, 13])(
   "treats a terminated event table without records as empty in SWF %i",
   (version) => {

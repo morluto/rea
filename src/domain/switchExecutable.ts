@@ -46,6 +46,7 @@ interface SwitchModuleHeader<Segment> {
 export interface NsoHeader extends SwitchModuleHeader<NsoSegment> {
   readonly format: "nso";
   readonly unknownFlags: number;
+  readonly moduleName: SwitchExtent;
 }
 
 export interface NroSegment {
@@ -176,6 +177,7 @@ export const parseNsoHeader = (
     version: reader.u32(0x04),
     flags,
     unknownFlags: (flags & ~NSO_KNOWN_FLAGS) >>> 0,
+    moduleName: { offset: reader.u32(0x1c), size: reader.u32(0x2c) },
     moduleId: bytes.toString("hex", 0x40, 0x60),
     bssSize: reader.u32(0x3c),
     embedded: extent(reader, 0x88),

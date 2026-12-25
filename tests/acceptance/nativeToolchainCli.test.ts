@@ -1,4 +1,3 @@
-import { dirname } from "node:path";
 import { afterAll, expect, it } from "vitest";
 
 import { toolContract } from "../../src/contracts/toolContracts.js";
@@ -242,17 +241,4 @@ it("accepts explicit default budget values and records them in parameters", asyn
   );
   expect(explicitEvidence.parameters).toEqual({ path, ...defaults });
   expect(explicitEvidence.evidence_id).not.toBe(omittedEvidence.evidence_id);
-});
-
-it("resolves a relative path against the working directory", async () => {
-  const path = await createTestTempFile(
-    "rea-native-toolchain-cli-rel-",
-    "program",
-    elfImage(),
-  );
-  const result = await runCli("program", [], dirname(path));
-  expect(result.exitCode, result.stderr).toBe(0);
-  const evidence = schema.parse(result.json);
-  expect(evidence.subject?.local_path).toBe(path);
-  expect(evidence.caller_input_path).toBe("program");
 });

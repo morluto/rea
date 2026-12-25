@@ -22,3 +22,13 @@ it("keeps the statement after a debug record that names a register", () => {
     source: "return 1;",
   });
 });
+
+it.each([0, 99])(
+  "rejects a local debug record with string index %i",
+  (name) => {
+    expect(read([0xef, 1, name, 0, 0, 0x24, 1, 0x48])).toEqual({
+      status: "malformed",
+      offset: 3,
+    });
+  },
+);
