@@ -40,8 +40,10 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
-import { fileStringsSchema } from "../native/fileStrings.js";
-import { projectFileStringsView } from "./fileStringsView.js";
+import {
+  projectFileStringsView,
+  projectFileStringsViewSteps,
+} from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
@@ -186,13 +188,25 @@ export function* prepareJavaScriptFactGroupsProjector(
   return () => result;
 }
 
-export function* prepareBundleComparisonProjector(
+export function* prepareReportArrayProjector(
   parent: AnalysisViewParent,
-  view: Extract<AnalysisViewRequest, { readonly kind: "bundle-comparison" }>,
+  view: Extract<
+    AnalysisViewRequest,
+    { readonly kind: "bundle-comparison" | "file-strings" }
+  >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
-  if (parent.operation !== "compare_bundles") return undefined;
-  const result = yield* projectBundleComparisonViewSteps(parent, view);
-  return () => result;
+  switch (view.kind) {
+    case "bundle-comparison": {
+      if (parent.operation !== "compare_bundles") return undefined;
+      const result = yield* projectBundleComparisonViewSteps(parent, view);
+      return () => result;
+    }
+    case "file-strings": {
+      if (parent.operation !== "inspect_file_strings") return undefined;
+      const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+  }
 }
 
 const unsupportedParent = (
@@ -234,7 +248,7 @@ const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
-  inspect_file_strings: parsed(fileStringsSchema, projectFileStringsView),
+  inspect_file_strings: projectFileStringsView,
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,

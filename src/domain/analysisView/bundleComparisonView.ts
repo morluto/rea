@@ -3,14 +3,7 @@ import {
   bundleComparisonResultSchema,
   type BundleComparisonResult,
 } from "../bundleComparison.js";
-import { isRecord } from "../../kernel/isRecord.js";
-import {
-  canBorrowParsedJsonSnapshot,
-  freezeOwnedJsonSnapshotSteps,
-  immutableJsonSnapshotMember,
-  isImmutableJsonSnapshot,
-} from "../immutableJson.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import {
   completeSummaryView,
   viewResultBaseFields,
@@ -21,8 +14,7 @@ import {
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  analysisViewResultInputError,
-  parseAnalysisViewResult,
+  createReportArrayReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
@@ -57,51 +49,15 @@ type BundleComparisonView =
   | SummaryAnalysisView
   | z.output<typeof bundleComparisonViewRequestSchema>;
 
-const reportHeader = bundleComparisonResultSchema.omit({ changes: true });
-const changeRow = bundleComparisonResultSchema.shape.changes.element;
-const parsedReports = new WeakMap<object, BundleComparisonResult>();
-const ROWS_PER_CHECKPOINT = 128;
-
-function* readBundleComparison(parent: AnalysisViewParent) {
-  const source = parent.normalizedResult;
-  if (!isRecord(source) || !Array.isArray(source.changes))
-    return parseAnalysisViewResult(bundleComparisonResultSchema, parent);
-  const rawChanges: readonly unknown[] = source.changes;
-  const cacheKey =
-    parent.sealedResult === true && isImmutableJsonSnapshot(source)
-      ? source
-      : undefined;
-  const cached =
-    cacheKey === undefined ? undefined : parsedReports.get(cacheKey);
-  if (cached !== undefined) return ok(cached);
-  const header = reportHeader.safeParse(source);
-  const issues = header.success ? [] : [...header.error.issues];
-  const sourceRows = immutableJsonSnapshotMember(cacheKey, "changes");
-  const changes: BundleComparisonResult["changes"] = [];
-  for (const [index, row] of rawChanges.entries()) {
-    if (index > 0 && index % ROWS_PER_CHECKPOINT === 0) yield;
-    const parsed = changeRow.safeParse(row);
-    if (parsed.success) {
-      const original = immutableJsonSnapshotMember(sourceRows, String(index));
-      changes.push(
-        canBorrowParsedJsonSnapshot(original, parsed.data)
-          ? original
-          : parsed.data,
-      );
-    } else {
-      for (const issue of parsed.error.issues)
-        issues.push({ ...issue, path: ["changes", index, ...issue.path] });
-    }
-  }
-  if (!header.success || issues.length > 0)
-    return err(analysisViewResultInputError(source, new z.ZodError(issues)));
-  const report = { ...header.data, changes };
-  if (cacheKey !== undefined) {
-    yield* freezeOwnedJsonSnapshotSteps(report);
-    parsedReports.set(cacheKey, report);
-  }
-  return ok(report);
-}
+const readBundleComparison = createReportArrayReader<
+  "changes",
+  BundleComparisonResult
+>({
+  schema: bundleComparisonResultSchema,
+  header: bundleComparisonResultSchema.extend({ changes: z.unknown() }),
+  field: "changes",
+  row: bundleComparisonResultSchema.shape.changes.element,
+});
 
 export function* projectBundleComparisonViewSteps(
   parent: AnalysisViewParent,

@@ -27,8 +27,8 @@ import {
 } from "../../domain/analysisView/analysisViewRequest.js";
 import {
   prepareAnalysisViewProjection,
-  prepareBundleComparisonProjector,
   prepareJavaScriptFactGroupsProjector,
+  prepareReportArrayProjector,
 } from "../../domain/analysisView/analysisView.js";
 import { admitAnalysisViewParent } from "../../domain/analysisView/analysisViewProjection.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
@@ -331,7 +331,8 @@ const projectInterruptibleAnalysisView = async (
     signal === undefined ||
     (view.kind !== "evidence-json" &&
       view.kind !== "javascript-fact-groups" &&
-      view.kind !== "bundle-comparison")
+      view.kind !== "bundle-comparison" &&
+      view.kind !== "file-strings")
   )
     return projectReadyAnalysisView(input, lookup, budgetBytes);
   const projection = prepareAnalysisViewProjection(view);
@@ -351,9 +352,9 @@ const projectInterruptibleAnalysisView = async (
   const steps =
     view.kind === "evidence-json"
       ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-      : view.kind === "bundle-comparison"
-        ? prepareBundleComparisonProjector(viewParent, view)
-        : prepareJavaScriptFactGroupsProjector(viewParent, view);
+      : view.kind === "javascript-fact-groups"
+        ? prepareJavaScriptFactGroupsProjector(viewParent, view)
+        : prepareReportArrayProjector(viewParent, view);
   try {
     let step = steps.next();
     while (!step.done) {
