@@ -1084,6 +1084,22 @@ it("reads a Payload split across concatenated gzip members", () => {
   });
 });
 
+it("names an empty gzip cpio archive by its contents", async () => {
+  const { reader, coverage, entries } = await entriesOf(
+    buildXar({
+      files: [{ path: "Scripts", bytes: gzipSync(buildCpioOdc([])) }],
+    }),
+    "gzip-empty.pkg",
+  );
+  try {
+    expect(entries.map((entry) => entry.path)).toEqual(["Scripts.cpio.gz"]);
+    expect(reader.formatMetadata()?.refusals).toEqual([]);
+    expect(coverage).toMatchObject([{ status: "complete" }]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it.each([
   {
     cut: "after a member",
