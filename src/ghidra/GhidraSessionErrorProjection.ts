@@ -168,12 +168,11 @@ export const projectSessionError = (
           cleanupOwner,
           operation,
           (primary, cleanup) =>
-            analysisErrorWithCleanupFailure(
-              primary,
-              cleanup,
-              operation,
-              closeFailure?.cleanupIncomplete ? closeFailure : cleanup,
-            ),
+            analysisErrorWithCleanupFailure(primary, cleanup, operation, {
+              cleanupPresentation: closeFailure?.cleanupIncomplete
+                ? closeFailure
+                : cleanup,
+            }),
         );
   for (const secondary of failure.secondaryFailures)
     projected.retainSecondaryFailure(secondary);

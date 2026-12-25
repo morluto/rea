@@ -1,5 +1,6 @@
 export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   bridge: "ReaGhidraBridge.java",
+  delphiStrings: "ReaGhidraDelphiStrings.java",
   bundleActivator: "ReaGhidraBundleActivator.java",
   extensions: "ReaGhidraExtensions.java",
   loaderEntry: "ReaGhidraLoaderEntry.java",

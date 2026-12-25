@@ -34,6 +34,11 @@ export default targetFailureReaders([
   foreign("inspect_pe_imports", "unrecognized", "native-binary"),
   foreign("inspect_kernel_module", "unrecognized", "elf"),
   foreign("inspect_apple_ips", "malformed", "apple-ips"),
+  foreign(
+    "inspect_provisioning_profile",
+    "unrecognized",
+    "provisioning-profile",
+  ),
   foreign("inspect_pe_load_config", "unrecognized", "native-binary"),
   foreign("inspect_pe_certificates", "unrecognized", "native-binary"),
   foreign("inspect_pe_resources", "unrecognized", "native-binary"),

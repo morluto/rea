@@ -29,7 +29,6 @@ import {
 } from "../application/artifacts/ArtifactComparisonEvidence.js";
 import {
   inventoryArtifactPath,
-  retainedInArtifactScope,
   type ArtifactPathInspectionDependencies,
 } from "../application/artifacts/ArtifactPathInspection.js";
 import {
@@ -148,16 +147,18 @@ const unknownPageOverflow = (rows: number): OverflowRecovery => ({
         },
 });
 
-const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
+const evidenceBundleOverflow = (
+  detail: Parameters<typeof inspectEvidenceBundle>[1]["detail"],
+): OverflowRecovery => ({
   kind: "retained",
   next: {
     operation: "get_evidence_bundle",
     guidance:
-      projection === "evidence-bundle-summary"
+      detail === "summary"
         ? MCP_TRANSPORT_EVIDENCE_SUMMARY
-        : projection === "evidence-link-inspection"
+        : detail === "links"
           ? MCP_TRANSPORT_EVIDENCE_LINKS
-          : projection === "evidence-record-selection"
+          : detail === "records"
             ? MCP_TRANSPORT_EVIDENCE_RECORDS
             : MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   },
@@ -217,7 +218,8 @@ export const bindSessionDerivedTools = ({
   verify_reconstruction: {
     admission: "sdk",
     session,
-    derive: (input) => verifyReconstructionEvidence(input, session),
+    derive: (input, _evidenceForAnalysis, signal) =>
+      verifyReconstructionEvidence(input, session, signal),
   },
   cluster_artifacts: {
     admission: "application",
@@ -259,7 +261,7 @@ export const bindSessionDerivedTools = ({
                     await createArtifactPathInspection(),
                     source,
                     sourceSignal,
-                    retainedInArtifactScope(resources),
+                    resources.forCloseOwners(),
                   ),
               }),
         },
@@ -702,9 +704,7 @@ export const bindSessionRecordTools = ({
       return inspected.ok
         ? ok(
             new DeclaredValue(inspected.value, {
-              overflow: evidenceBundleOverflow(
-                isRecord(inspected.value) ? inspected.value.kind : undefined,
-              ),
+              overflow: evidenceBundleOverflow(input.detail),
             }),
           )
         : inspected;

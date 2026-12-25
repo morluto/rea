@@ -1,4 +1,4 @@
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -424,7 +424,6 @@ it(
       });
     } finally {
       await processes.shutdown();
-      await rm(home, { recursive: true, force: true });
     }
   },
 );

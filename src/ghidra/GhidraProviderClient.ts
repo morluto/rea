@@ -158,6 +158,7 @@ import {
   type GhidraSessionSource,
   ghidraEmptyXrefsLimitation,
   ghidraEmptyIncomingReferencesLimitation,
+  ghidraEmptyRangeReferencesLimitation,
   ghidraEmptyDossierIncomingLimitation,
   ghidraEmptyExternalOutgoingLimitation,
   ghidraEmptyInstructionOutgoingLimitation,
@@ -284,6 +285,7 @@ const emptyProcedureReferencesCaveat = (
   record: Readonly<Record<string, JsonValue>>,
 ): string | undefined => {
   if (!isEmptyArray(record.references)) return undefined;
+  if (record.range !== undefined) return ghidraEmptyRangeReferencesLimitation;
   return record.direction === "outgoing"
     ? outgoingCaveat(isExternalProcedureRecord(record))
     : ghidraEmptyIncomingReferencesLimitation;

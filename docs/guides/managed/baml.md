@@ -21,8 +21,8 @@ With detail omitted, the CLI and a retaining MCP session that offers
 `inspect_analysis_view` deliver the complete report inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 The summary of a larger report includes the artifact identity, format,
-`class_name`, coverage and counts of assemblies, types, elements, bindings and
-resource references.
+`class_name`, coverage and counts of assemblies, types, elements, bindings,
+event handlers and resource references.
 
 MCP delivers the summary when it fits the budget and can be retained. Use
 `normalized_result.parent_evidence_id` with `inspect_analysis_view` kind
@@ -68,12 +68,20 @@ The complete report contains:
   - the value as XAML would spell it;
   - the type converter or binary serializer the record names;
 - `bindings`: `Binding` paths and `TemplateBinding` properties, with their
-  target property;
+  target property and optional `element_name`, `mode`, `converter`, and
+  `relative_source` clauses when present;
+- `event_handlers`: routed and CLR event subscriptions correlated with their
+  `element` index, `element_type`, `element_name`, `connection_id`, `event`,
+  `handler`, and `class_name`;
 - `resource_references`: `StaticResource` and `DynamicResource` keys, with
   the property that uses them.
 
-Dictionary values carry the keys from the deferred key section, and a
-`StaticResource` that BAML stores by index is resolved to its key. WPF's own
+Dictionary values carry the keys from the deferred key section. In a dictionary
+without one, such as `Style.Resources`, each value carries the key recorded
+inside it, and the last key wins when BAML records two. A
+`StaticResource` that BAML stores by index is resolved to its key. A resource
+key that is itself an object, such as a `ComponentResourceKey`, is written as
+`{ComponentResourceKey ...}` with its arguments and properties. WPF's own
 types, properties and strings are named from a table generated from a pinned
 dotnet/wpf revision, recorded as `known_types_source`. Values that WPF stores
 binary-serialized are decoded when the serializer is known:

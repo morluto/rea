@@ -244,6 +244,124 @@ it("reports partial coverage when non-zero bytes follow the data tar end marker"
   expect(padded.coverage.status).toBe("complete");
 });
 
+const HIDDEN = Buffer.from("hidden payload");
+const packedDeb = (
+  suffix: "gz" | "zst",
+  extra: { readonly control?: Buffer; readonly data?: Buffer },
+): Buffer => {
+  const pack = suffix === "gz" ? gzipSync : zstdCompressSync;
+  const none = Buffer.alloc(0);
+  const control = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
+  const data = tarArchive([{ name: "./usr/bin/visible", content: "x" }]);
+  return arArchive([
+    { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
+    {
+      name: `control.tar.${suffix}`,
+      data: Buffer.concat([pack(control), extra.control ?? none]),
+    },
+    {
+      name: `data.tar.${suffix}`,
+      data: Buffer.concat([
+        pack(data.subarray(0, 700)),
+        pack(data.subarray(700)),
+        extra.data ?? none,
+      ]),
+    },
+  ]);
+};
+const bytesAfterStream = (count: number, member: string): string =>
+  `${String(count)} non-zero byte(s) follow the compressed stream in ${member}; they were not inventoried.`;
+
+it.each([
+  { suffix: "gz", place: "directly", gap: 0 },
+  { suffix: "gz", place: "after zeros", gap: 8 },
+  { suffix: "zst", place: "directly", gap: 0 },
+  { suffix: "zst", place: "after zeros", gap: 8 },
+] as const)(
+  "keeps the inventory and reports bytes that follow a $suffix stream $place",
+  async ({ suffix, gap }) => {
+    const hidden = Buffer.concat([Buffer.alloc(gap), HIDDEN]);
+    for (const member of ["control", "data"] as const) {
+      const report = await parse(packedDeb(suffix, { [member]: hidden }));
+      expect(report.control?.package).toBe("hello");
+      expect(report.data_entries.map(({ path }) => path)).toEqual([
+        "usr/bin/visible",
+      ]);
+      expect(report.coverage).toMatchObject({
+        status: "partial",
+        examined_control_bytes: 2048,
+        examined_data_bytes: 2048,
+      });
+      expect(
+        report.limitations.filter((text) => text.includes("compressed stream")),
+      ).toEqual([bytesAfterStream(HIDDEN.length, `${member}.tar.${suffix}`)]);
+    }
+  },
+);
+
+it.each(["gz", "zst"] as const)(
+  "keeps coverage complete when only zeros follow a %s stream",
+  async (suffix) => {
+    const zeros = Buffer.alloc(512);
+    const report = await parse(
+      packedDeb(suffix, { control: zeros, data: zeros }),
+    );
+    expect(report.coverage.status).toBe("complete");
+    expect(report.limitations.join(" ")).not.toContain("compressed stream");
+  },
+);
+
+it.each([0x28b52ffd, 0x502a4d18, 0x5f2a4d18])(
+  "reports an incomplete trailing Zstandard marker %i after the last frame",
+  async (magic) => {
+    const marker = Buffer.alloc(4);
+    marker.writeUInt32BE(magic);
+    for (const length of [1, 2, 3]) {
+      const tail = marker.subarray(0, length);
+      const report = await parse(
+        packedDeb("zst", { control: tail, data: tail }),
+      );
+      expect(report.coverage.status).toBe("partial");
+      expect(
+        report.limitations.filter((text) => text.includes("compressed stream")),
+      ).toEqual([
+        bytesAfterStream(length, "control.tar.zst"),
+        bytesAfterStream(length, "data.tar.zst"),
+      ]);
+      expect(report.data_entries.map(({ path }) => path)).toEqual([
+        "usr/bin/visible",
+      ]);
+    }
+  },
+);
+
+it("applies max_data_bytes to a gzip stream that other bytes follow", async () => {
+  const error = await expectFailure(
+    () => parse(packedDeb("gz", { data: HIDDEN }), { max_data_bytes: 1024 }),
+    DebPackageCapacityFailure,
+  );
+  expect(error.resource).toBe("max_data_bytes");
+});
+
+it("keeps the bytes after a control stream on a later data failure", async () => {
+  const error = await expectFailure(
+    () =>
+      parse(
+        packedDeb("gz", {
+          control: HIDDEN,
+          data: gzipSync("x").subarray(0, 12),
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("truncated");
+  expect(error.partial?.limitations).toContain(
+    bytesAfterStream(HIDDEN.length, "control.tar.gz"),
+  );
+});
+
 it.each(["gzip", "zstd", "xz", "none"] as const)(
   "decodes %s control and data members",
   async (compression) => {
