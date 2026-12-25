@@ -520,6 +520,8 @@
 
 - Include tests affected by changed dependencies reached through static CommonJS `require()` calls. [#21556](https://github.com/morluto/rea/pull/21556). Thanks @2SinceJuly.
 
+- Keep native Windows tools available when Windows drops the requested access restrictions on a new private file or folder. REA reapplies the permissions and verifies them before use. [#17364](https://github.com/morluto/rea/issues/17364). Thanks @ARUTC.
+
 - Report why native Windows cannot run the Kuna provider separately from what to do instead, so doctor no longer repeats the same text as both detail and remediation. [#21800](https://github.com/morluto/rea/pull/21800). Thanks @Plastic-time.
 
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
