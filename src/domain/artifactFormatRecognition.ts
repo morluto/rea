@@ -40,6 +40,7 @@ import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { pspPbpRecognition } from "./pspPbp.js";
 import { psxExeRecognition } from "./psxExe.js";
 import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
@@ -254,6 +255,7 @@ export const recognizeArchiveHeader = ({
 export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
+  whenClaimed("psp-pbp", pspPbpRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
   ({ prefix, fileSize }) =>
     hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)

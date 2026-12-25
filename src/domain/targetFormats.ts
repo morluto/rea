@@ -24,6 +24,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "lua-bytecode": "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
+  "psp-pbp": "archive",
   "psx-exe": "archive",
   "godot-pck": "archive",
   unityfs: "archive",

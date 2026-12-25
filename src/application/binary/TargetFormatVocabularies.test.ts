@@ -108,6 +108,7 @@ const TARGETS: TargetFixtures = {
   "lua-bytecode": { ...archive, format: "lua-bytecode" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
+  "psp-pbp": { ...archive, format: "psp-pbp" },
   "psx-exe": { ...archive, format: "psx-exe" },
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },

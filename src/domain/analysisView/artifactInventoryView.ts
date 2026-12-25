@@ -377,6 +377,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "lua-bytecode" ||
     inventory.manifest.root_format === "mega-drive-rom" ||
     inventory.manifest.root_format === "n64-rom" ||
+    inventory.manifest.root_format === "psp-pbp" ||
     inventory.manifest.root_format === "psx-exe" ||
     inventory.manifest.root_format === "qualcomm-mbn" ||
     inventory.manifest.root_format === "apple-img4" ||

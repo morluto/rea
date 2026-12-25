@@ -1247,6 +1247,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Nintendo DS ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md)
+- [Sony PSP PBP containers](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psp-pbp-containers.md)
 - [PlayStation executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psx-exe.md)
 - [Switch executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/switch-executables.md)
 
