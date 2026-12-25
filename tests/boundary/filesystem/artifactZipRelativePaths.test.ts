@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
 import type { ArtifactEntry } from "../../../src/resources/ArtifactReader.js";
 import { ZipArtifactReader } from "../../../src/resources/index.js";
 
@@ -144,3 +145,127 @@ it("does not skip a ZIP symlink spelled /", async () => {
     reason: "path",
   });
 });
+
+const FAT_HOST = { msDosCompatible: true, versionMadeBy: 20 };
+const writeHostZip = async (
+  names: readonly string[],
+  host: object = FAT_HOST,
+  file = "windows.zip",
+) => {
+  const path = join(await createTestTempDirectory("rea-zip-windows-"), file);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const name of names)
+    await writer.add(
+      name,
+      new TextReader(name.endsWith("\\") ? "" : "retained bytes"),
+      host,
+    );
+  await writeFile(path, await writer.close());
+  return path;
+};
+const memberPaths = async (path: string) => {
+  const { occurrences, limitations } = await inventoryArtifact(path);
+  return {
+    members: occurrences
+      .slice(1)
+      .map(({ logical_path, source_path, entry_kind }) => ({
+        logical_path,
+        source_path,
+        entry_kind,
+      })),
+    limitations: limitations.filter((text) => text.includes("member name(s)")),
+  };
+};
+const BACKSLASH_LIMITATION =
+  "ZIP member name(s) written for a FAT host use backslashes as folder separators, as Windows PowerShell 5.1 does; their logical paths use forward slashes and each occurrence's source_path keeps the recorded name.";
+
+it("reads backslashes in names from a FAT host as folder separators", async () => {
+  const names = ["plain.txt", ".hidden\\x.txt", "sub\\中文.txt", "empty\\"];
+  const { members, limitations } = await memberPaths(await writeHostZip(names));
+  expect(members).toHaveLength(names.length);
+  expect(members).toEqual(
+    expect.arrayContaining([
+      {
+        logical_path: "plain.txt",
+        source_path: undefined,
+        entry_kind: "file",
+      },
+      {
+        logical_path: ".hidden/x.txt",
+        source_path: names[1],
+        entry_kind: "file",
+      },
+      {
+        logical_path: "sub/中文.txt",
+        source_path: names[2],
+        entry_kind: "file",
+      },
+      { logical_path: "empty", source_path: names[3], entry_kind: "directory" },
+    ]),
+  );
+  expect(limitations).toEqual([`3 ${BACKSLASH_LIMITATION}`]);
+});
+
+it("omits a current-directory prefix written with a backslash", async () => {
+  const { members, limitations } = await memberPaths(
+    await writeHostZip([".\\.\\sub\\data.txt"]),
+  );
+  expect(members.map(({ logical_path }) => logical_path)).toEqual([
+    "sub/data.txt",
+  ]);
+  expect(limitations).toEqual([
+    expect.stringMatching(/^1 ZIP .* prefix/u),
+    `1 ${BACKSLASH_LIMITATION}`,
+  ]);
+});
+
+const UNIX_HOST = { msDosCompatible: false, versionMadeBy: 0x0314 };
+it.each([
+  { name: "a\\b.txt", host: UNIX_HOST, file: "unix.zip" },
+  { name: "a\\b.txt", host: FAT_HOST, file: "library.jar" },
+  { name: "a/b\\c.txt", host: FAT_HOST, file: "mixed.zip" },
+  { name: "..\\escape.txt", host: FAT_HOST, file: "traversal.zip" },
+  { name: "a\\.\\b.txt", host: FAT_HOST, file: "dot.zip" },
+  { name: "\\root.txt", host: FAT_HOST, file: "root.zip" },
+])("keeps the backslash in $name of $file", async ({ name, host, file }) => {
+  const { members, limitations } = await memberPaths(
+    await writeHostZip([name], host, file),
+  );
+  expect(members).toEqual([
+    { logical_path: name, source_path: undefined, entry_kind: "file" },
+  ]);
+  expect(limitations).toEqual([]);
+});
+
+const writeRawNameZip = async (name: Buffer, utf8Flag: boolean) => {
+  const path = await writeHostZip([]);
+  const placeholder = "_".repeat(name.length);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add(placeholder, new TextReader("retained bytes"), FAT_HOST);
+  const archive = Buffer.from(await writer.close());
+  await writeFile(
+    path,
+    rewriteZipMemberName(archive, placeholder, name, { utf8Flag }),
+  );
+  return path;
+};
+
+it("keeps a nonempty FAT member whose name ends in a backslash", async () => {
+  const path = await writeRawNameZip(Buffer.from("data\\"), true);
+  expect((await memberPaths(path)).members).toEqual([
+    { logical_path: "data\\", source_path: undefined, entry_kind: "file" },
+  ]);
+});
+
+it.each([
+  { raw: Buffer.from([0x95, 0x5c, 0x2e, 0x74]), logicalPath: "ò\\.t" },
+  { raw: Buffer.from([0x95, 0x41, 0x5c, 0x74]), logicalPath: "òA/t" },
+])(
+  "separates a name without a declared encoding only where 0x5c cannot end a multibyte character: $logicalPath",
+  async ({ raw, logicalPath }) => {
+    const { members } = await memberPaths(await writeRawNameZip(raw, false));
+    expect(members.map(({ logical_path }) => logical_path)).toEqual([
+      logicalPath,
+    ]);
+  },
+);

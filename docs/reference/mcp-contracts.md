@@ -238,6 +238,14 @@ APK signing block is accounted for, as is all-zero padding under 4 KiB that
 aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
+Windows PowerShell 5.1 (`Compress-Archive`) writes ZIP folder separators as
+backslashes. In a `zip` whose member record names a FAT host, a member name
+that has backslashes and no `/` is read with `/`, so `sub\x.txt` becomes
+`sub/x.txt`. A limitation counts those names, and `source_path` keeps the
+recorded one. REA keeps the backslash in names from other hosts, in application
+packages and JVM archives, in a name that would then be absolute or contain an
+empty, `.` or `..` part, in a nonempty member whose name ends with one, and in a
+name without a declared encoding when the byte can end a multibyte character.
 Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
 unclaimed prefix, including an inert launch script. The prefix remains part of
 the root identity and unaccounted-byte coverage; it is never executed. Zip64
@@ -2636,8 +2644,8 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./` or a
-trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+normalization changes its spelling, including Unicode NFC, a leading `./`,
+Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed

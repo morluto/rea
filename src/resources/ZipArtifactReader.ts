@@ -387,6 +387,7 @@ export class ZipArtifactReader implements ArtifactReader {
     let index = 0;
     let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
+    let backslashMembers = 0;
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
     const enumeration = this.#directoryRecords(signal);
@@ -411,7 +412,11 @@ export class ZipArtifactReader implements ArtifactReader {
             : undefined;
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
-        if (metadata.sourcePath !== undefined) prefixedMembers += 1;
+        const { path, sourcePath } = metadata;
+        if (sourcePath !== undefined && /^\.[\\/]/u.test(sourcePath))
+          prefixedMembers += 1;
+        if (sourcePath?.includes("\\") === true && !path.includes("\\"))
+          backslashMembers += 1;
         if (
           metadata.kind === "file" &&
           !metadata.encrypted &&
@@ -462,7 +467,14 @@ export class ZipArtifactReader implements ArtifactReader {
           this.#assertOpen(signal);
           return this.#source.readUint8Array(at, length);
         },
-        prefixedMembers,
+        [
+          ...(prefixedMembers === 0
+            ? []
+            : [currentDirectoryPrefixLimitation("ZIP", prefixedMembers)]),
+          ...(backslashMembers === 0
+            ? []
+            : [backslashSeparatorLimitation(backslashMembers)]),
+        ],
       );
       this.#assertOpen(signal);
       await this.#source.verify();
@@ -686,7 +698,7 @@ export const zipReaderListingCoverage = async (
   records: readonly ZipListingRecord[],
   fileSize: number,
   read: (offset: number, length: number) => Promise<Uint8Array>,
-  prefixedMembers = 0,
+  nameLimitations: readonly string[] = [],
 ): Promise<ArtifactReaderTraversal> => {
   const { directoryOffset, directoryLength, comment } = reader;
   const signatureLength = reader.digitalSignature?.length;
@@ -725,14 +737,43 @@ export const zipReaderListingCoverage = async (
       members.status === "complete" && tail.length === 0
         ? "complete"
         : "unknown",
-    limitations: [
-      ...members.limitations,
-      ...tail,
-      ...(prefixedMembers === 0
-        ? []
-        : [currentDirectoryPrefixLimitation("ZIP", prefixedMembers)]),
-    ],
+    limitations: [...members.limitations, ...tail, ...nameLimitations],
   };
+};
+
+const ZIP_FAT_HOST = 0;
+
+const backslashSeparatorLimitation = (members: number): string =>
+  `${String(members)} ZIP member name(s) written for a FAT host use backslashes as folder separators, as Windows PowerShell 5.1 does; their logical paths use forward slashes and each occurrence's source_path keeps the recorded name.`;
+
+const mayContainMultibyteBackslash = (entry: Entry): boolean =>
+  !entry.filenameUTF8 &&
+  entry.extraFieldUnicodePath?.valid !== true &&
+  entry.rawFilename.some(
+    (byte, index, bytes) => byte === 0x5c && (bytes[index - 1] ?? 0) >= 0x80,
+  );
+
+const zipSeparatorPath = (
+  entry: Entry,
+  name: string,
+  format: ZipPackageFormat,
+): string => {
+  if (
+    format !== "zip" ||
+    entry.versionMadeBy >>> 8 !== ZIP_FAT_HOST ||
+    !name.includes("\\") ||
+    name.includes("/") ||
+    mayContainMultibyteBackslash(entry)
+  )
+    return name;
+  const path = name.replaceAll("\\", "/");
+  const directory = path.endsWith("/");
+  const segments = withoutCurrentDirectoryPrefix(path).split("/");
+  if (directory) segments.pop();
+  return (directory && entry.uncompressedSize > 0) ||
+    segments.some((segment) => ["", ".", ".."].includes(segment))
+    ? name
+    : path;
 };
 
 const projectZipEntry = (
@@ -740,18 +781,19 @@ const projectZipEntry = (
   index: number,
   format: ZipPackageFormat,
 ): ArtifactEntry | undefined => {
+  const sourcePath = zipEntryPath(entry);
+  const separatorPath = zipSeparatorPath(entry, sourcePath, format);
   const kind = entry.symlink
     ? "symlink"
-    : entry.directory
+    : entry.directory || separatorPath.endsWith("/")
       ? "directory"
       : "file";
-  const sourcePath = zipEntryPath(entry);
   const storedName =
     format === "jar" &&
     (entry.extraFieldUnicodePath?.valid === true || !entry.filenameUTF8)
       ? decodeUtf8PreservingBomOrNull(entry.rawFilename)
       : sourcePath;
-  const path = withoutCurrentDirectoryPrefix(sourcePath);
+  const path = withoutCurrentDirectoryPrefix(separatorPath);
   if (kind === "directory" && (path === "" || path === "." || path === "/"))
     return undefined;
   return {
