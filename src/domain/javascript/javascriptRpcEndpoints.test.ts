@@ -291,6 +291,17 @@ describe("tRPC binding identity and bundled syntax", () => {
     ]);
   });
 
+  it("preserves identifier-only bracket hooks without a tRPC marker", () => {
+    expect(
+      rpcEndpoints(
+        'import { api } from "./api"; api.posts["byId"].useQuery(); api.posts.bySlug["useQuery"]();',
+      ),
+    ).toEqual([
+      expectedProcedure("posts.byId", "useQuery"),
+      expectedProcedure("posts.bySlug", "useQuery"),
+    ]);
+  });
+
   it("recognizes hyphenated procedure names through bracket access", () => {
     expect(
       rpcEndpoints(`
