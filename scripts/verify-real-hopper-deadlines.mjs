@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { copyFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,11 +18,7 @@ import { HopperClient } from "../dist/hopper/HopperClient.js";
 import { HOPPER_PROVIDER_IDENTITY } from "../dist/hopper/HopperProviderMetadata.js";
 import { loadRealHopperFixtureTargets } from "./lib/real-hopper-fixture.mjs";
 
-assert.equal(
-  process.platform,
-  "darwin",
-  "This lane requires native macOS Hopper",
-);
+assert.equal(platform(), "darwin", "This lane requires native macOS Hopper");
 const fixtures = await loadRealHopperFixtureTargets(
   process.env.REA_HOPPER_CONFORMANCE_MANIFEST_PATH ??
     "build/conformance/manifest.json",

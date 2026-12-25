@@ -14,6 +14,7 @@ const entry = new URL(
 ).href;
 
 const modules = {
+  "node:os": 'export const platform = () => probe.platform ?? "darwin";',
   "../dist/application/BinaryTargetResolver.js":
     "export const parseBinaryTarget = async () => ({ ok: true, value: {} });",
   "../dist/resources/ArtifactResourceScope.js": String.raw`
@@ -87,7 +88,6 @@ import { readdirSync } from "node:fs";
 import { registerHooks } from "node:module";
 
 const { modules, ...probe } = JSON.parse(process.argv[1]);
-Object.defineProperty(process, "platform", { value: "darwin" });
 const println = console.log;
 console.log = (message) => {
   if (readdirSync(probe.root).some((name) => name.startsWith("rea-hopper-deadlines-")))
@@ -117,6 +117,7 @@ const runVerifier = async (
   processes: TestProcesses,
   mode: string,
   flags: {
+    readonly platform?: NodeJS.Platform;
     readonly unready?: boolean;
     readonly cleanupFails?: boolean;
     readonly keepsActivity?: boolean;
@@ -140,6 +141,20 @@ const runVerifier = async (
   );
   return { ...result, retained };
 };
+
+processTest(
+  "refuses other platforms before running the Hopper deadline checks",
+  async ({ processes }) => {
+    const result = await runVerifier(processes, "matching", {
+      platform: "linux",
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("This lane requires native macOS Hopper");
+    expect(result.stderr).not.toContain("client close");
+    expect(result.retained).toEqual([]);
+  },
+);
 
 processTest.for([
   ["completed", "completed_within_deadline", false, "not_observed"],
