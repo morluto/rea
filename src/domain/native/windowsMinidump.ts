@@ -195,7 +195,7 @@ export const windowsMinidumpSchema = z.strictObject({
       teb: hex64,
       stack: z.strictObject({
         start_address: hex64,
-        location: range,
+        location: range.nullable(),
       }),
       context,
     }),

@@ -43,6 +43,16 @@ it("publishes observed Evidence with the recorded architecture", async () => {
   expect(JSON.stringify(result.value)).toContain('"x86_64"');
 });
 
+it("publishes a thread stack whose location is unknown", async () => {
+  const report = await observedReport();
+  report.threads[0]!.stack.location = null;
+  const result = await serviceReturning(report).inspect({ path: PATH });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    threads: [{ stack: { location: null } }],
+  });
+});
+
 it.each(["", "C:\\Recorded\\module-測試.dll"])(
   "preserves the UTF-16LE name bytes in observed Evidence: %s",
   async (moduleName) => {

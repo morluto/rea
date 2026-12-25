@@ -141,7 +141,7 @@ const validReport = (
       (thread, index) =>
         thread.index === index &&
         inside(thread.entry_location) &&
-        inside(thread.stack.location) &&
+        (thread.stack.location === null || inside(thread.stack.location)) &&
         contextInside(thread.context),
     ) &&
     (exception === null ||
