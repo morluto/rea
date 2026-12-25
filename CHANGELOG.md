@@ -519,6 +519,8 @@
 
 - Honor explicit `--threads` and `--type-aware` options in `npm run lint:typed` without passing duplicate flags to Oxlint. [#22383](https://github.com/morluto/rea/pull/22383). Thanks @Plastic-time.
 
+- Skip the full MCP tool catalog when checking one-shot CLI input or reporting a missing target. IDA loads its input checks when a session needs them.
+
 - Skip loading the full MCP tool catalog during CLI artifact inspection. [#23465](https://github.com/morluto/rea/pull/23465). Thanks @ShuaixinHuang.
 
 - Keep the generated product catalog and its provider digest stable across build locales. [#22325](https://github.com/morluto/rea/pull/22325). Thanks @Plastic-time.

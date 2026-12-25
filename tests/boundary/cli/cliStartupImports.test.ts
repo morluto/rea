@@ -472,6 +472,30 @@ describe("CLI startup imports", () => {
     expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
+  it("checks one-shot input and a missing target without loading the full catalog", async () => {
+    const target = join(
+      await createTestTempDirectory("rea-startup-target-"),
+      "missing.exe",
+    );
+    const resolved = await resolvedPackages(
+      evaluate(`
+        import assert from "node:assert/strict";
+        import { createDirectAnalysis } from "./dist/composition/directAnalysis.js";
+        const analysis = createDirectAnalysis({});
+        const inspect = input => analysis.runDirectAnalysis(
+          ${JSON.stringify(target)}, "inspect_native_load_image", input, { providerId: "ghidra" },
+        );
+        const invalid = await inspect({ detail: "summary" });
+        assert.equal(invalid.error?._tag, "AnalysisInputError");
+        const missing = await inspect({});
+        assert.equal(missing.error?._tag, "BinaryTargetError");
+      `),
+    );
+    expect(resolved).toContain("direct-analysis");
+    expect(resolved).toContain("binary-composition");
+    expect(resolved).not.toContain("tool-contracts");
+  });
+
   it("loads native provider composition when a provider operation is called", async () => {
     const resolved = await resolvedPackages(
       evaluate(

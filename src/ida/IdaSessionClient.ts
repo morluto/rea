@@ -79,7 +79,6 @@ import {
   supervisorOpenTimeoutSeconds,
 } from "./IdaProtocolValues.js";
 import { IdaWorkspace, sameIdaHostPath } from "./IdaWorkspace.js";
-import { parseIdaInput } from "./IdaInput.js";
 import { createEvidence } from "../domain/evidence.js";
 import {
   ArtifactReaderFailure,
@@ -388,6 +387,8 @@ export class IdaSessionClient implements AnalysisClient {
     options?: ExecutionOptions,
     readyOnly = false,
   ) {
+    const validation =
+      operation === "health" ? undefined : await import("./IdaInput.js");
     if (this.#closed || this.#closing)
       return err(
         new AnalysisProtocolError(
@@ -396,31 +397,22 @@ export class IdaSessionClient implements AnalysisClient {
       );
     if (isAborted(options?.signal))
       return err(cancelledBy(operation, options?.signal));
-    if (operation !== "health" && !isIdaOperation(operation))
-      return err(
-        new AnalysisCapabilityUnavailableError(
-          "ida",
-          operation,
-          "This integration admits read-only analysis operations only.",
-        ),
-      );
-    const unavailableReason =
-      operation === "health"
-        ? undefined
-        : idaOperationUnavailableReason(
+    if (validation !== undefined) {
+      const unavailableReason = isIdaOperation(operation)
+        ? idaOperationUnavailableReason(
             operation,
             idaCompatibilityProfile(this.config),
-          );
-    if (unavailableReason !== undefined)
-      return err(
-        new AnalysisCapabilityUnavailableError(
-          "ida",
-          operation,
-          unavailableReason,
-        ),
-      );
-    if (operation !== "health") {
-      const parsed = parseIdaInput(operation, parameters);
+          )
+        : "This integration admits read-only analysis operations only.";
+      if (unavailableReason !== undefined)
+        return err(
+          new AnalysisCapabilityUnavailableError(
+            "ida",
+            operation,
+            unavailableReason,
+          ),
+        );
+      const parsed = validation.parseIdaInput(operation, parameters);
       if (!parsed.ok) return parsed;
       parameters = parsed.value;
     }
