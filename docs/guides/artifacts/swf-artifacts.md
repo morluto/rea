@@ -1196,8 +1196,9 @@ When the WAV would exceed that allowance, `conversion_limits` on the
 original sound lists each blocking parameter, its effective value and
 the minimum needed for this sound, including earlier conversions and WAV
 padding. Raise the listed values within the supported range and inspect
-again. Unsupported formats and mismatched sample counts keep their raw
-data without a limit warning.
+again. Defined codecs without a converter and mismatched sample counts
+keep their raw data without a limit warning. REA rejects a movie with a
+reserved event sound format (7–10 or 12–15) and reports the format number.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).

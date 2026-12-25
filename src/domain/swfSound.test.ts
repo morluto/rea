@@ -1,37 +1,36 @@
 import { expect, it } from "vitest";
-import { swfMovie, swfTag } from "../../tests/fixtures/swfMovie.js";
-import { DEFAULT_SWF_READER_LIMITS } from "./artifactReaderLimits.js";
-import { createSwfDecoder } from "./swfMovie.js";
+import { readSwfSound } from "./swfSound.js";
 
-const decode = (bytes: Buffer) => {
-  const decoder = createSwfDecoder(bytes.length, DEFAULT_SWF_READER_LIMITS);
-  if (!decoder.ok) return decoder;
-  const written = decoder.value.write(bytes);
-  if (!written.ok) return written;
-  return decoder.value.finish();
-};
-
-const sound = (format: number) => {
-  const payload = Buffer.from([1, 0, (format << 4) | 0x0f, 1, 0, 0, 0]);
-  return swfTag(
-    14,
-    format === 2 ? Buffer.concat([payload, Buffer.alloc(2)]) : payload,
-  );
-};
-
-it.each([7, 8, 9, 10, 12, 13, 14, 15])(
-  "rejects a reserved DefineSound format %i",
-  (format) => {
-    expect(decode(swfMovie([sound(format)]))).toMatchObject({
-      ok: false,
-      error: { kind: "malformed" },
-    });
-  },
-);
-
-it.each([0, 1, 2, 3, 4, 5, 6, 11])(
-  "keeps a defined DefineSound format %i",
-  (format) => {
-    expect(decode(swfMovie([sound(format)])).ok).toBe(true);
-  },
-);
+it("separates the event sound format from the low four playback bits", () => {
+  const defined = new Set([0, 1, 2, 3, 4, 5, 6, 11]);
+  const payload = Buffer.of(0xab, 0xcd);
+  for (let flags = 0; flags <= 0xff; flags++) {
+    const format = flags >> 4;
+    const header = Buffer.of(
+      42,
+      0,
+      flags,
+      1,
+      0,
+      0,
+      0,
+      ...(format === 2 ? [0xfe, 0xff] : []),
+    );
+    const result = readSwfSound(Buffer.concat([header, payload]), 16, 18);
+    if (defined.has(format)) {
+      if (!result.ok) throw new Error(result.error);
+      expect(result.value.bytes).toEqual(payload);
+      expect(result.value.metadata).toMatchObject({
+        character_id: 42,
+        sound_format: format,
+        normalized_payload_offset: 18 + header.length,
+        seek_samples: format === 2 ? -2 : null,
+      });
+    } else {
+      expect(result).toEqual({
+        ok: false,
+        error: `SWF DefineSound uses reserved sound format ${format}.`,
+      });
+    }
+  }
+});
