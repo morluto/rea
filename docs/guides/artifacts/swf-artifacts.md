@@ -914,6 +914,9 @@ A guard or nested case that jumps directly to the test can use `continue`
 to skip the statements between the switch and the test. A final case can
 do this when an earlier case identifies the next instruction as the switch
 exit. The listing resumes the enclosing case there.
+A guard inside a case can choose between `continue` and a labeled
+`break`. The jump between the two branches must skip exactly the other
+jump and any debug records that precede it.
 
 If a jump leaves the loop as well as the switch, the listing names
 the loop. For example, `break loop4;` exits the loop whose bytecode
