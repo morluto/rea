@@ -21,6 +21,9 @@ import {
   type TraceContainingProcedure,
 } from "../domain/native/nativeObservation.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
+import { stopsTraversal } from "./CallRelationshipTraversal.js";
+import { readCfStringRecord } from "./native/CfStringRecords.js";
 import type { EnhancedResult, TraceReference } from "./EnhancedToolTypes.js";
 
 type AnalysisCall = (
@@ -62,7 +65,7 @@ export const traceLiteralFeature = async (
   };
   const searched = await literalMatches(analysis, input, signal);
   if (!searched.ok) return searched;
-  const traced = await traceReferences(call, observe, {
+  const traced = await traceReferences(analysis, call, observe, {
     matches: searched.value.matches,
     ...(signal === undefined ? {} : { signal }),
   });
@@ -116,7 +119,15 @@ const literalMatches = async (
   });
 };
 
+interface ReferenceTarget {
+  readonly address: string;
+  readonly matchedAddress: string;
+  readonly literal?: string;
+  readonly via?: TraceReference["via"];
+}
+
 const traceReferences = async (
+  analysis: AnalysisOperationPort,
   call: AnalysisCall,
   observe: ObserveCall,
   request: ReferenceTraceRequest,
@@ -132,24 +143,30 @@ const traceReferences = async (
   const tracedTargets = new Set<string>();
   const containing = new Map<string, TraceContainingProcedure>();
   const imageCoverageGaps = new Set<string>();
-  for (const match of request.matches) {
-    if (tracedTargets.has(match.address)) continue;
-    tracedTargets.add(match.address);
+  const unreadRecords = new Set<string>();
+  const targets: ReferenceTarget[] = request.matches.map((match) => ({
+    address: match.address,
+    matchedAddress: match.address,
+    ...(match.type === "string" ? { literal: match.value } : {}),
+  }));
+  for (const target of targets) {
+    if (tracedTargets.has(target.address)) continue;
+    tracedTargets.add(target.address);
     const observed = await observe(
       "xrefs",
-      { address: match.address },
+      { address: target.address },
       request.signal,
     );
     if (!observed.ok) return observed;
     if (observed.value.referencesTruncated === true) {
       truncated = true;
       residual.push(
-        `References to ${match.address} were truncated by the provider; additional references may exist.`,
+        `References to ${target.address} were truncated by the provider; additional references may exist.`,
       );
     }
     for (const gap of observed.value.referenceCoverageGaps ?? []) {
       if (gap.scope === "observation") {
-        residual.push(`References to ${match.address}: ${gap.description}`);
+        residual.push(`References to ${target.address}: ${gap.description}`);
       } else {
         const key = JSON.stringify([observed.value.provider.id, gap.code]);
         if (!imageCoverageGaps.has(key)) {
@@ -171,7 +188,7 @@ const traceReferences = async (
       { kind: "stored_pointer"; provenance: string; width: number }[]
     >();
     for (const fact of observed.value.referenceClassifications ?? []) {
-      if (fact.targetAddress !== match.address) continue;
+      if (fact.targetAddress !== target.address) continue;
       const values = classifications.get(fact.sourceAddress) ?? [];
       values.push({
         kind: fact.kind,
@@ -222,14 +239,53 @@ const traceReferences = async (
         containing.set(source, containingProcedure);
       }
       references.push({
-        target_address: match.address,
+        target_address: target.matchedAddress,
         source_address: source,
         containing_procedure: containingProcedure,
+        ...(target.via === undefined ? {} : { via: target.via }),
         ...(classifications.has(source)
           ? { source_classifications: classifications.get(source)! }
           : {}),
       });
+      if (
+        target.literal === undefined ||
+        ("found" in containingProcedure && containingProcedure.found)
+      )
+        continue;
+      const record = await readCfStringRecord(
+        analysis,
+        { source, text: target.literal, subject: observed.value.subject },
+        request.signal,
+      );
+      if (!record.ok) {
+        if (request.signal?.aborted === true)
+          return err(
+            record.error.cleanupIncomplete
+              ? analysisErrorWithCancellation(
+                  record.error,
+                  cancelledBy("trace_feature", request.signal),
+                )
+              : cancelledBy("trace_feature", request.signal),
+          );
+        if (stopsTraversal(record.error)) return record;
+        unreadRecords.add(
+          record.error instanceof AnalysisCapabilityUnavailableError
+            ? record.error.reason
+            : record.error.message,
+        );
+      } else if (record.value.status === "unread")
+        unreadRecords.add(record.value.reason);
+      else if (record.value.status === "found")
+        targets.push({
+          address: record.value.address,
+          matchedAddress: target.matchedAddress,
+          via: { kind: "cfstring", record_address: record.value.address },
+        });
     }
   }
+  for (const reason of unreadRecords)
+    residual.push(
+      `Code that uses matched text through Objective-C string literals is not listed, because the literals could not be read: ${reason}`,
+    );
   return ok({ references, residual, truncated });
 };
