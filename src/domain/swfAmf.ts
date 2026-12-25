@@ -1,4 +1,5 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
+import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import { Budget } from "./budget.js";
 import type {
   SwfAmfPacket,
@@ -169,7 +170,7 @@ export const readAmfPacket = (
     return {};
   try {
     const amf = new AmfReader(bytes).packet();
-    if (budget.tryCharge(Buffer.byteLength(JSON.stringify(amf))))
+    if (budget.tryCharge(jsonValueByteLength(amf, budget.remaining)))
       return { amf };
   } catch (cause) {
     if (!(

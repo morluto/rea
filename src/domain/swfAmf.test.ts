@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Budget } from "./budget.js";
 import { readAmfPacket } from "./swfAmf.js";
 
@@ -115,4 +115,22 @@ it("accounts for the complete preview across occurrences", () => {
   expect(exact.remaining).toBe(0);
   expect(read(bytes, exact)).toBeUndefined();
   expect(read(bytes, new Budget(budget.used - 1))).toBeUndefined();
+});
+
+it("measures escaped previews without serializing rejected strings", () => {
+  const data = packet("0c00000400" + "00".repeat(1024));
+  const small = new Budget(2048);
+  const stringify = vi.spyOn(JSON, "stringify");
+  try {
+    const result = read(data, small);
+    expect(stringify).not.toHaveBeenCalled();
+    expect(result).toBeUndefined();
+    expect(small.used).toBe(0);
+  } finally {
+    stringify.mockRestore();
+  }
+  const enough = new Budget(8192);
+  const expanded = read(data, enough);
+  expect(expanded).toBeDefined();
+  expect(enough.used).toBe(Buffer.byteLength(JSON.stringify(expanded)));
 });
