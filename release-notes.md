@@ -4675,6 +4675,7 @@
 * **ghidra:** reuse the shared DOL verifier workspace ([#18469](https://github.com/morluto/rea/issues/18469)) ([3d8e89d](https://github.com/morluto/rea/commit/3d8e89d7a37b46d68ed9474af4657cba529309eb))
 * **ghidra:** run shared startup cancellation on Windows ([#20328](https://github.com/morluto/rea/issues/20328)) ([8c0385a](https://github.com/morluto/rea/commit/8c0385a9cdc83f264cb1df29f7a8870a916c1eb7))
 * **ghidra:** share installation inspection options ([#18488](https://github.com/morluto/rea/issues/18488)) ([a227d5d](https://github.com/morluto/rea/commit/a227d5d1f8f1053bd67028ff949c716fc43e0cdc))
+* **ghidra:** share launcher fixtures ([#24163](https://github.com/morluto/rea/issues/24163)) ([34bef16](https://github.com/morluto/rea/commit/34bef165f135d219cd5aa0d65cb0009c3be991df))
 * **ghidra:** share mapped file byte assertions ([d308d52](https://github.com/morluto/rea/commit/d308d52dca796dc9a5f5ea1d8170f9330bc6e4ce))
 * **ghidra:** share snapshot replay assertions ([7c4d610](https://github.com/morluto/rea/commit/7c4d61020a35a8f4296e7b9c7f4b40ee1b44e432))
 * **ghidra:** strengthen raw-binary, firmware, and instruction flow verification ([#5263](https://github.com/morluto/rea/issues/5263)) ([39f126d](https://github.com/morluto/rea/commit/39f126dfbda918c1646f37e7e8cc7dbb355e7d3a))
