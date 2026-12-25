@@ -346,7 +346,7 @@ interface VariableWrite {
 const numericStep = (source: ScriptExpressions, op: number) => {
   const value = source.pop();
   const operator = op === 0x50 ? "++" : "--";
-  const text = `(+(${value.text}) ${operator[0]} 1)`;
+  const text = `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
   source.charge(text);
   source.stack.push(
     value.operand === "reference"
@@ -382,6 +382,7 @@ const readAction = (
         : bindingName(
             variable(identifier(key, offset), bindings, offset),
             offset,
+            bindings.caseInsensitive,
           );
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
@@ -405,6 +406,7 @@ const readAction = (
     const name = bindingName(
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
+      bindings.caseInsensitive,
     );
     if (value === undefined) {
       source.emit(`var ${name};`);
@@ -445,8 +447,15 @@ const preloads = [
 
 const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
 
-const bindingName = (name: string, offset: number) => {
-  if (preloadNames.has(name) || printedNames.has(name))
+const bindingName = (
+  name: string,
+  offset: number,
+  caseInsensitive: boolean,
+) => {
+  if (
+    preloadNames.has(caseInsensitive ? name.toLowerCase() : name) ||
+    printedNames.has(name)
+  )
     throw new ScriptStop("unsupported", offset);
   return name;
 };
@@ -471,7 +480,7 @@ const functionHeader = (
   const functionName =
     binding === ""
       ? null
-      : bindingName(scriptIdentifier(binding, offset), offset);
+      : bindingName(scriptIdentifier(binding, offset), offset, caseInsensitive);
   const count = reader.u16(at);
   at += 2;
   const registers = new Map<number, string>();
@@ -504,6 +513,7 @@ const functionHeader = (
     const param = bindingName(
       scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
       offset,
+      caseInsensitive,
     );
     if (unavailable.has(bindingKey(param, caseInsensitive)))
       throw new ScriptStop("unsupported", offset);
@@ -585,6 +595,7 @@ const catchBinding = (
       name: bindingName(
         variable(scriptIdentifier(binding, offset), bindings, offset),
         offset,
+        bindings.caseInsensitive,
       ),
       bindings,
     };

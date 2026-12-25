@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 
 import { runRollbackFixtureControl } from "../../../scripts/lib/rollback-fixture-control.mjs";
 
-const buildOutput = vi.hoisted(() => ({ value: "" }));
+const buildOutput = vi.hoisted(() => ({ value: "" as string | null }));
 
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
@@ -22,6 +22,12 @@ vi.mock("../../../scripts/lib/verify-commands.mjs", async () => {
         (command, arguments_, options) => {
           if (command === "/usr/bin/sw_vers") {
             expect(arguments_).toEqual(["-buildVersion"]);
+            if (buildOutput.value === null)
+              return exec(
+                process.execPath,
+                ["--eval", "process.exitCode = 17"],
+                options,
+              );
             return Promise.resolve({ stdout: buildOutput.value, stderr: "" });
           }
           return exec(command, arguments_, options);
@@ -32,11 +38,16 @@ vi.mock("../../../scripts/lib/verify-commands.mjs", async () => {
   };
 });
 
-it.skipIf(process.platform !== "darwin" && process.platform !== "linux").each([
-  { output: "build-123", build: "build-123", passed: true },
-  { output: " \t\n", build: null, passed: false },
-])(
-  "requires observed OS build identity for a passing rollback manifest ($passed)",
+it
+  .skipIf(process.platform !== "darwin" && process.platform !== "linux")
+  .each([
+    { output: "build-123", build: "build-123", passed: true },
+    { output: " \t\n", build: null, passed: false },
+    ...(process.platform === "darwin"
+      ? [{ output: null, build: null, passed: false }]
+      : []),
+  ])(
+  "records cleanup with OS build probe output $output",
   async ({ output, build, passed }) => {
     buildOutput.value = output;
 
