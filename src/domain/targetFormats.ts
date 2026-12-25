@@ -52,6 +52,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "android-super-image": "archive",
   "ubi-image": "archive",
   romfs: "archive",
+  ext4: "archive",
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",

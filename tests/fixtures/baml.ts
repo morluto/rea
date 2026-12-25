@@ -43,6 +43,10 @@ export const baml = {
   complexStart: (attributeId: number) => fixed(7, i16(attributeId)),
   complexEnd: () => fixed(8),
   text: (value: string) => variable(16, text(value)),
+  routedEvent: (attributeId: number, handler: string) =>
+    variable(18, i16(attributeId), text(handler)),
+  clrEvent: (attributeId: number, handler: string) =>
+    variable(19, i16(attributeId), text(handler)),
   xmlns: (prefix: string, namespace: string, assemblyIds: number[]) =>
     variable(
       20,

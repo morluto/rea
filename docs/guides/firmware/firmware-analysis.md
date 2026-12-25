@@ -688,7 +688,7 @@ The limits bound metadata work. REA hashes the entire carrier before reader
 admission and makes another full pass to validate its identity before releasing
 partial Evidence. If that pass fails, REA withholds the Evidence and reports
 the record limit as a secondary diagnostic.
-Partition extraction, EROFS and ext4 decoding, companion-device contents, and
+Partition extraction, EROFS decoding, companion-device contents, and
 AVB verification are outside this inventory.
 
 ## Expand Android sparse images
@@ -699,6 +699,13 @@ one `image.raw` child offline. RAW chunks are copied, FILL chunks repeated and
 DONT_CARE chunks written as zeros; stored checksums are not verified. The
 expanded child is classified again, so a sparse-wrapped boot image continues
 to the Android boot image reader. See [Android sparse images](android-sparse-image.md).
+
+## Inspect ext4 images
+
+`inspect-artifact` / `extract-artifact` list and extract the files in ext2,
+ext3 and ext4 images such as `system.img` and `vendor.img`, with owners,
+permissions and symbolic link targets. Nothing is mounted. See
+[ext4 images](ext4-images.md).
 
 ## Inspect UBI images
 

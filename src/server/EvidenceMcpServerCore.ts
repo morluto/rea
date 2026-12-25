@@ -640,11 +640,19 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.withAdmittedAnalysis,
         this.presentation.output,
         this.maximumInputElements,
-        this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
           disabledReason: (name) => this.disabledToolReason(name),
+          canReferenceEvidence: (name) =>
+            this.evidenceReferenceAlternatives.has(name),
+          importAvailability: () => {
+            const name = "import_evidence_bundle";
+            if (this.registrations.get(name)?.enabled === true) return "loaded";
+            return this.disabledToolReason(name)?.kind === "unloaded"
+              ? "unloaded"
+              : undefined;
+          },
         },
       ),
     );
