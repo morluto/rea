@@ -75,7 +75,9 @@ The complete report contains:
 Dictionary values carry the keys from the deferred key section. In a dictionary
 without one, such as `Style.Resources`, each value carries the key recorded
 inside it, and the last key wins when BAML records two. A
-`StaticResource` that BAML stores by index is resolved to its key. WPF's own
+`StaticResource` that BAML stores by index is resolved to its key. A resource
+key that is itself an object, such as a `ComponentResourceKey`, is written as
+`{ComponentResourceKey ...}` with its arguments and properties. WPF's own
 types, properties and strings are named from a table generated from a pinned
 dotnet/wpf revision, recorded as `known_types_source`. Values that WPF stores
 binary-serialized are decoded when the serializer is known:

@@ -12,6 +12,7 @@ import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import {
   type Avm1Operand,
   inferScript,
+  isScriptIdentifierName,
   scriptIdentifier,
   ScriptExpressions,
   ScriptStop,
@@ -286,6 +287,14 @@ const readOperands = (
   return pool;
 };
 
+const mtascPropertyKeywords =
+  /^(?:and|break|case|catch|class|continue|default|delete|do|dynamic|else|eq|extends|finally|for|function|ge|gt|if|ifFrameLoaded|implements|import|in|instanceof|interface|intrinsic|le|lt|ne|new|not|on|onClipEvent|or|private|public|return|static|switch|tellTarget|this|throw|try|typeof|var|void|while|with)$/u;
+
+const objectKey = (name: string, quoted: string) =>
+  isScriptIdentifierName(name) && !mtascPropertyKeywords.test(name)
+    ? name
+    : quoted;
+
 const literalList = (
   source: ScriptExpressions,
   objectVersion?: number,
@@ -320,9 +329,10 @@ const literalList = (
       if (name === "__proto__" || keys.has(name))
         throw new ScriptStop("unsupported", offset);
       keys.add(name);
-      args.push(key.text + ": " + arg.text);
+      args.push(objectKey(key.literal, key.text) + ": " + arg.text);
     } else args.push(arg.text);
   }
+  if (keys) args.reverse();
   return args.join(", ");
 };
 
@@ -720,6 +730,7 @@ export const inferAvm1 = (
       let testMark = 0;
       const statementStarts: number[] = [];
       let straightLineStart = start;
+      let selectorSlot: { join: number; name: string } | undefined;
       let write: VariableWrite | undefined;
       let step: { start: number; update: string } | undefined;
       while (cursor < end) {
@@ -750,12 +761,15 @@ export const inferAvm1 = (
           if (
             !bindings.parent ||
             !bindings.limit ||
-            bindings.registers.has(0) ||
+            (bindings.registers.has(0) &&
+              (selectorSlot?.join !== testStart ||
+                straightLineStart !== testStart)) ||
             source.stack.length !== 1
           )
             throw new ScriptStop("unsupported", offset);
           const object = source.pop();
           const enumeration = readAvm1Enumeration(reader, cursor, end);
+          bindings.registers.delete(0);
           let target: string;
           let keyScope = bindings;
           if (typeof enumeration.key === "number") {
@@ -864,6 +878,10 @@ export const inferAvm1 = (
         cursor += size;
         if (code === 0x87 && version >= (bindings.parent ? 6 : 5)) {
           const next = cursor < end ? reader.u8(cursor) : undefined;
+          if (body[0] === 0 && selectorSlot) {
+            bindings.registers.set(0, selectorSlot.name);
+            selectorSlot = undefined;
+          }
           if (
             storeRegister(
               body,
@@ -885,6 +903,8 @@ export const inferAvm1 = (
               const selector = source.pop();
               source.emit(`switch (${selector.text}) {\n${result.body}\n}`);
               cursor = result.join;
+              if (kind === "function")
+                selectorSlot = { join: cursor, name: selector.text };
             }
           }
           straightLineStart = cursor;

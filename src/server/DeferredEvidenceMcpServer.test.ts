@@ -350,6 +350,20 @@ it("refuses excess input before loading a deferred runtime, then admits a valid 
   expect(f.calls).toHaveBeenCalledOnce();
 });
 
+it("keeps the connection's paging allowance when the runtime replaces delivery", async () => {
+  const { server } = await fixture({ maximumInputElements: 6 });
+  expect(server.delivery.canPageRetainedEvidence).toBe(false);
+  server.attachRuntime(
+    undefined,
+    new ToolResultDelivery(16_384),
+    catalog.identity,
+  );
+  expect(server.delivery.canPageRetainedEvidence).toBe(false);
+  expect(server.delivery.retainedEvidenceRecovery("fixture").next).toEqual({
+    operation: "export_evidence_bundle",
+  });
+});
+
 it("uses recorded Evidence-reference guidance without loading the deferred runtime", async () => {
   const f = await fixture({
     maximumInputElements: 2,
