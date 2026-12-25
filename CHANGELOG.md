@@ -2544,6 +2544,8 @@
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
 
+- Read HAR exports from Reqable 2.8.2, 2.33.12, 3.0.38 and 3.2.23, which leave out times, media types and the status text of requests without a response, instead of refusing the whole capture. The report keeps the recorded values and says what is unknown. Thanks @Plastic-time.
+
 - Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.

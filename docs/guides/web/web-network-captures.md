@@ -222,6 +222,15 @@ always `1`, and `time` can be `0` for a request that received a body, so do not
 read either value as a measured duration. Other negative times, other versions
 and other producers stay validation failures.
 
+Exports from Reqable 2.8.2, 2.33.12, 3.0.38 and 3.2.23 report the same `-1`
+timings and empty addresses, and REA accepts them in the same way. They also
+leave out `response.content.mimeType` when a response declares no content type.
+For a request without a recorded response they report `response.status` as `0`,
+leave out `response.statusText` and set the entry's `time` to `-1`. REA fills in
+these fields only in the validation copy, and the record's `limitations` say
+which facts are unknown. A missing `statusText` or a negative `time` on a
+response with another status stays a validation failure.
+
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
 
