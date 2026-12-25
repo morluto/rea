@@ -92,6 +92,22 @@ it("gives a reused PID a new process instance", () => {
   expect(observed.coverage.completeness).toBe("complete");
 });
 
+it("retains a child's events when its ancestor's spawn record was lost", () => {
+  const { tree, coverage } = observe(
+    [...started, ["f", 102, 101], ["x", 102, 101], ["x", 101, ROOT]],
+    { lost_records: 1 },
+  );
+  expect(coverage).toMatchObject({
+    completeness: "partial",
+    gaps: ["missing_history", "records_lost"],
+  });
+  expect(tree.events).toMatchObject([
+    { kind: "spawn", process: 3, creator: "unknown" },
+    { kind: "exit", process: 3, parent: "unknown" },
+    { kind: "exit", process: 2, parent: 1 },
+  ]);
+});
+
 it("keeps threads out of the process tree and exits with the last thread", () => {
   const observed = observe([
     ...started,

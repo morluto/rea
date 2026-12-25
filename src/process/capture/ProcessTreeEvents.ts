@@ -189,7 +189,14 @@ export const processTreeObservation = (
     );
   const imageName = (image: string): string =>
     normalizeProcessText(image, scenario, undefined, rootPid);
+  const observed = new Set([PROCESS_TREE_ROOT]);
+  const observedRelation = (relative: RelatedProcess): RelatedProcess => {
+    if (typeof relative !== "number" || observed.has(relative)) return relative;
+    gaps.add("missing_history");
+    return "unknown";
+  };
   const events = facts.map((fact, sequence): ProcessTreeEvent => {
+    observed.add(fact.process);
     const common = {
       sequence,
       at_ms: milliseconds(fact.time),
@@ -201,7 +208,7 @@ export const processTreeObservation = (
           ...common,
           kind: "spawn",
           basis: "reported",
-          creator: fact.creator,
+          creator: observedRelation(fact.creator),
           ...(scenario.normalization.pids ? {} : { pid: fact.pid }),
         };
       case "exec":
@@ -216,15 +223,15 @@ export const processTreeObservation = (
           ...common,
           kind: "exit",
           basis: "reported",
-          parent: fact.parent,
+          parent: observedRelation(fact.parent),
         };
       case "reparent":
         return {
           ...common,
           kind: "reparent",
           basis: "derived",
-          from: fact.from,
-          to: fact.to,
+          from: observedRelation(fact.from),
+          to: observedRelation(fact.to),
           not_before_ms: milliseconds(fact.after),
         };
     }
