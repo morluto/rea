@@ -1835,6 +1835,10 @@ it.each([
     },
   ],
   [
+    "scripts/verify-solidity-source-map.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
@@ -2068,6 +2072,15 @@ it.each([
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
   ),
+  [
+    "scripts/lib/browser-verifier-mcp.mjs",
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      evm: false,
+    },
+  ],
   [
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     {

@@ -5,6 +5,10 @@ import { Readable } from "node:stream";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 
+import {
+  DEFAULT_UBI_IMAGE_READER_LIMITS,
+  type UbiImageReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import type {
   UbiImageMetadata,
   UbiVolumeMetadata,
@@ -15,6 +19,7 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   artifactFormatFailure,
+  artifactReaderLimitFailure,
   copyArtifactEntry,
   malformedArtifactFor,
   assertProducedEntry,
@@ -35,6 +40,7 @@ import {
   parseUbiImage,
   ubiVolumeExtractRefusalLimitation,
   UBI_PEB_COUNT_LIMIT,
+  UBI_PEB_SIZE_LIMIT,
   type UbiImage,
   type UbiImageParseError,
   type UbiLebRange,
@@ -55,14 +61,20 @@ export class UbiImageArtifactReader implements ArtifactReader {
   readonly #entries = new Map<string, UbiEntry>();
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
+  readonly #limits: UbiImageReaderLimits;
   readonly #preparation = new ArtifactPreparation(
     (signal) => this.#prepare(signal),
     (signal) => this.#assertOpen(signal),
   );
   #image: UbiImage | undefined;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    limits: UbiImageReaderLimits = DEFAULT_UBI_IMAGE_READER_LIMITS,
+  ) {
     this.#source = new ArtifactFileSource(path, LABEL, admitted);
+    this.#limits = limits;
   }
 
   formatMetadata(): UbiImageMetadata | undefined {
@@ -178,6 +190,7 @@ export class UbiImageArtifactReader implements ArtifactReader {
       size,
       createExactArtifactRead(FORMAT, handle, size, signal),
       {
+        limits: this.#limits,
         checkpoint: async (yieldControl) => {
           if (yieldControl) await setImmediate();
           this.#assertOpen(signal);
@@ -272,16 +285,29 @@ const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
   switch (failure.kind) {
     case "limit": {
       const parserLimit = failure.failure.limit;
+      if (parserLimit.name === UBI_PEB_SIZE_LIMIT)
+        return artifactReaderLimitFailure(
+          "artifact_limits.ubi_image.eraseblock_bytes",
+          parserLimit.maximum,
+          "bytes",
+          parserLimit.required,
+        );
+      if (parserLimit.name === UBI_PEB_COUNT_LIMIT)
+        return artifactReaderLimitFailure(
+          "artifact_limits.ubi_image.eraseblock_count",
+          parserLimit.maximum,
+          "count",
+          parserLimit.required,
+        );
       return new ArtifactReaderFailure("limit", failure.message, {
         boundary: "capacity",
         cause: failure,
         parserLimit,
         fixedAllowance: {
           kind: "parser",
-          name: `The ${parserLimit.name} allowance`,
+          name: "The UBI static payload CRC bytes allowance",
           limit: parserLimit.maximum,
-          unit:
-            parserLimit.name === UBI_PEB_COUNT_LIMIT ? "eraseblocks" : "bytes",
+          unit: "bytes",
         },
       });
     }

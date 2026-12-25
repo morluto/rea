@@ -83,7 +83,7 @@ export const deliverApplicationExecution = async (
       ? records.recordEvidence?.(parent)
       : records.recordEvidenceWithUnknown?.(parent, execution.unknown);
   if (view === undefined)
-    return delivery.toEvidenceToolResult(
+    return delivery.toSummarizableEvidenceToolResult(
       parent,
       contract,
       saved,

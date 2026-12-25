@@ -165,13 +165,11 @@ export const zip64EndUsesSingleVolume = ({
 export const readZipEndOfCentralDirectory = (
   reader: BinaryReader,
   offset: number,
-  commentLength: number,
 ): ZipEndOfCentralDirectory | undefined => {
   if (
     offset < 0 ||
     offset > reader.bytes.length - ZIP_EOCD_BYTES ||
-    reader.u32(offset) !== EOCD_SIGNATURE ||
-    reader.u16(offset + 20) !== commentLength
+    reader.u32(offset) !== EOCD_SIGNATURE
   )
     return undefined;
   return {
@@ -182,7 +180,7 @@ export const readZipEndOfCentralDirectory = (
     totalEntries: reader.u16(offset + 10),
     directorySize: reader.u32(offset + 12),
     directoryOffset: reader.u32(offset + 16),
-    commentLength,
+    commentLength: reader.u16(offset + 20),
   };
 };
 
@@ -203,11 +201,8 @@ export function* zipEndOfCentralDirectoryCandidates(
     const offset = tail.lastIndexOf(EOCD_SIGNATURE_BYTES, searchFrom);
     if (offset < 0) break;
     searchFrom = offset - 1;
-    const end = readZipEndOfCentralDirectory(
-      reader,
-      offset,
-      tail.length - offset - ZIP_EOCD_BYTES,
-    );
-    if (end !== undefined) yield { ...end, offset: earliest + offset };
+    const end = readZipEndOfCentralDirectory(reader, offset);
+    if (end?.commentLength === tail.length - offset - ZIP_EOCD_BYTES)
+      yield { ...end, offset: earliest + offset };
   }
 }
