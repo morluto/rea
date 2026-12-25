@@ -290,3 +290,20 @@ describe("ordinary objects whose fields overlap", () => {
     expect(map.size).toBe(0);
   });
 });
+
+it("tracks accepted live IDs across many scopes without admitting rejected pairs", () => {
+  const map = new IdMap();
+  for (let id = 0; id < 4096; id += 1) map.learn(id, id, "scope" + id);
+  map.learn("blocked", 4095, "scope4095");
+  expect(map.hasLive("blocked")).toBe(false);
+  expect(map.conflicts).toBe(1);
+  expect(map.size).toBe(0);
+  expect(
+    Array.from({ length: 4096 }, (_, id) => map.hasLive(String(id))).every(
+      Boolean,
+    ),
+  ).toBe(true);
+  expect(map.hasLive("missing")).toBe(false);
+  map.learn("blocked", 4095, "other");
+  expect(map.hasLive("blocked")).toBe(true);
+});

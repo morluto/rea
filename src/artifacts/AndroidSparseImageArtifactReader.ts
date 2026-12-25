@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { androidParserFailure } from "./AndroidParserFailure.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import type { FileHandle } from "node:fs/promises";
@@ -27,7 +28,7 @@ import {
 import { cancellableArtifactChunks } from "./OwnedAsyncArtifactStreams.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { AndroidSparseImageMetadata } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   DEFAULT_ANDROID_SPARSE_IMAGE_READER_LIMITS,
   type AndroidSparseImageReaderLimits,
@@ -228,16 +229,7 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       );
     const declared = androidSparseDeclaredExpandedBytes(header);
     if (!declared.ok) throw parseFailure(declared.error);
-    const budget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    if (declared.value > budget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        budget,
-        "bytes",
-        declared.value,
-        "capacity",
-      );
+    admitArtifactExpansion(declared.value, fileSize, this.#expandedBytes);
     const window = new FileWindow(
       handle,
       fileSize,
@@ -268,7 +260,11 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       image: image.value,
       entry: entryFor(image.value),
       coverage: {
-        status: image.value.trailingBytes === 0 ? "complete" : "unknown",
+        status:
+          image.value.trailingBytes === 0 &&
+          image.value.firstReservedDataOffset === null
+            ? "complete"
+            : "unknown",
         limitations: image.value.limitations,
       },
     };
@@ -371,7 +367,7 @@ async function* expandRuns(
   cancellationFailure: (reason: unknown) => ArtifactReaderFailure,
 ): AsyncGenerator<Buffer> {
   const assertActive = (): void => {
-    if (signal.aborted) throw cancellationFailure(signal.reason);
+    if (isAborted(signal)) throw cancellationFailure(signal.reason);
   };
   const window = new FileWindow(handle, fileSize, undefined);
   const batch = new OutputBatch();

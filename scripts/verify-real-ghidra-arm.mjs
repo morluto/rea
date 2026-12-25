@@ -26,7 +26,10 @@ import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { BinaryReader } from "../dist/domain/binaryContainer.js";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
-import { buildArmFixture } from "../tests/conformance/ghidra/arm-fixture.mjs";
+import {
+  buildArmCompatibilityFixtures,
+  buildArmFixture,
+} from "../tests/conformance/ghidra/arm-fixture.mjs";
 import {
   requireMcpToolError,
   requireMcpOperationResult,
@@ -289,7 +292,7 @@ try {
 
     const refusals = [];
     for (const [label, mask, set] of [
-      ["legacy-eabi", 0xff000000, 0x04000000],
+      ["eabi3", 0xff000000, 0x03000000],
       ["be8", 0x00800000, 0x00800000],
     ]) {
       const original = await readFile(fixture.path);
@@ -321,7 +324,7 @@ try {
         );
         const error = requireMcpToolError(rejected);
         const text = JSON.stringify(error);
-        assert.match(text, label === "legacy-eabi" ? /EABI5/u : /BE8/u);
+        assert.match(text, label === "eabi3" ? /EABI5/u : /BE8/u);
         refusals.push({ variant: label, error });
       } finally {
         if (connection !== undefined)
@@ -503,6 +506,79 @@ try {
       fixture.sha256,
       "Analysis modified the source executable",
     );
+    const compatibility = [];
+    for (const variant of await buildArmCompatibilityFixtures(workspace, {
+      exec: execute,
+    })) {
+      const resolved = await parseBinaryTarget(variant.path);
+      if (!resolved.ok) throw resolved.error;
+      assert.equal(resolved.value.architecture, "arm");
+      assert.equal(resolved.value.arm?.type, variant.type);
+      assert.equal(resolved.value.arm?.flags, variant.flags);
+      assert.equal(
+        resolved.value.arm?.hasInterpreter === true,
+        variant.hasInterpreter,
+      );
+      const analyze = async (procedure) => {
+        const analyzed = await execute(
+          process.execPath,
+          [
+            entrypoint,
+            ...(await completeEvidenceCliArguments([
+              "function",
+              variant.path,
+              procedure,
+              "--provider",
+              "ghidra",
+              "--json",
+            ])),
+          ],
+          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+        );
+        return parseEvidence(JSON.parse(analyzed.stdout));
+      };
+      const evidence = await analyze("rea_arm_compatibility");
+      assert.equal(evidence.subject?.identity.sha256, resolved.value.sha256);
+      const pinned = variant.name === "armhf-divide-exec";
+      assert.equal(
+        evidence.analysis_profile?.parameters.arm_support_lane,
+        pinned ? "elf32-exec-le-eabi5-v7-pinned" : "elf32-le-header-selected",
+      );
+      assert.equal(
+        evidence.analysis_profile?.parameters.language_id,
+        pinned ? "ARM:LE:32:v7" : "auto-from-header",
+      );
+      assert.equal(
+        evidence.limitations.some((item) =>
+          item.includes("declares the soft-float ABI"),
+        ),
+        (variant.flags & 0x200) !== 0,
+      );
+      const dossier = functionDossierSchema.parse(evidence.normalized_result);
+      assert.match(dossier.pseudocode, /\* 3\b/u);
+      assert.match(dossier.pseudocode, /\+ 7\b/u);
+      if (variant.hardwareDivide)
+        for (const [procedure, pattern] of [
+          ["rea_arm_divide", /\bvalue \/ divisor\b/u],
+          ["rea_arm_divide_thumb", /\bvalue \/ divisor\b/u],
+          ["rea_arm_privileged", /hvc[\s\S]*smc/iu],
+        ])
+          assert.match(
+            functionDossierSchema.parse(
+              (await analyze(procedure)).normalized_result,
+            ).pseudocode,
+            pattern,
+            `${variant.name} ${procedure}`,
+          );
+      assert.equal(
+        createHash("sha256")
+          .update(await readFile(variant.path))
+          .digest("hex"),
+        resolved.value.sha256,
+        "Analysis modified the source executable",
+      );
+      compatibility.push({ ...variant, sha256: resolved.value.sha256 });
+    }
     reports.push({
       ...fixture,
       independent_reader: independent,
@@ -512,11 +588,14 @@ try {
         "attributes-declared Tag_CPU_arch v7 admission",
         "pinned ARM:LE:32:v7 language checked after import",
         "ARM and Thumb-2 probe encodings",
-        "typed refusals for legacy EABI, BE8, v8-A, Realtime profile, and absent attributes",
+        "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
+        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, ARMv5TEJ and ARMv7-A, and EABI4 fixtures",
+        "hardware divide and HVC/SMC decoding in the header-selected and pinned languages",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],
       refusals,
+      compatibility,
       status: "passed",
     });
   };

@@ -1,9 +1,10 @@
+import { setImmediate } from "node:timers/promises";
+
 import {
   ProtocolError,
   ProtocolErrorCode,
   ResourceNotFoundError,
   ResourceTemplate,
-  type McpServer,
   type ReadResourceResult,
   type ResourceLink,
 } from "@modelcontextprotocol/server";
@@ -11,9 +12,9 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
-import { jsonParts, jsonStringCodeUnits } from "../domain/jsonSerialization.js";
-import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
-import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
+import { jsonParts } from "../domain/jsonSerialization.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
+import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -28,9 +29,10 @@ export const retainedEvidenceUri = (evidenceId: string): string =>
   `${URI_PREFIX}${encodeURIComponent(evidenceId)}`;
 
 const READ_ENVELOPE_BYTES = 1_024;
+const READ_YIELD_BYTES = 64 * 1_024;
 
-const pagingCall = (evidenceId: string) => ({
-  operation: RETAINED_SUMMARY_VIEW_TOOL,
+export const retainedEvidencePagingCall = (evidenceId: string) => ({
+  operation: INSPECT_ANALYSIS_VIEW_OPERATION,
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
     view: { kind: "evidence-json", offset: 0 },
@@ -38,38 +40,68 @@ const pagingCall = (evidenceId: string) => ({
   },
 });
 
-const measureRetainedEvidenceRead = (
+function* measureRetainedEvidenceRead(
   evidence: Evidence,
   budgetBytes: number,
   stringLimit: number,
   parts?: string[],
-): "receive-buffer" | "string-length" | undefined => {
+): Generator<void, "receive-buffer" | "string-length" | undefined> {
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
+  let nextYield = bytes + READ_YIELD_BYTES;
   for (const part of jsonParts(evidence)) {
-    bytes += jsonStringByteLength(part, budgetBytes - bytes + 2) - 2;
-    codeUnits += jsonStringCodeUnits(part) - 2;
+    if (part.includes('"') || part.includes("\\")) {
+      const escaped = JSON.stringify(part);
+      bytes += Buffer.byteLength(escaped, "utf8") - 2;
+      codeUnits += escaped.length - 2;
+    } else {
+      bytes += Buffer.byteLength(part, "utf8");
+      codeUnits += part.length;
+    }
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
+    if (bytes >= nextYield) {
+      nextYield = bytes + READ_YIELD_BYTES;
+      yield;
+    }
   }
   return undefined;
+}
+
+const finishCooperatively = async <T>(
+  measurement: Generator<void, T | undefined>,
+  signal?: AbortSignal,
+): Promise<T | undefined> => {
+  signal?.throwIfAborted();
+  let step = measurement.next();
+  try {
+    while (!step.done) {
+      await setImmediate();
+      signal?.throwIfAborted();
+      step = measurement.next();
+    }
+    return step.value;
+  } finally {
+    measurement.return(undefined);
+  }
 };
 
-export const retainedEvidenceReadFits = (
-  evidence: Evidence,
-  budgetBytes: number,
-  stringLimit = MCP_RESULT_STRING_LIMIT,
-): boolean =>
-  measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit) === undefined;
-
-export const readRetainedEvidenceResource = (
+export const readRetainedEvidenceResource = async (
   uri: URL,
   evidenceId: string,
-  lookup: EvidenceLookup | undefined,
-  budgetBytes: number,
-  stringLimit = MCP_RESULT_STRING_LIMIT,
-): ReadResourceResult => {
+  {
+    lookup,
+    budgetBytes,
+    stringLimit = MCP_RESULT_STRING_LIMIT,
+  }: {
+    readonly lookup: EvidenceLookup | undefined;
+    readonly budgetBytes: number;
+    readonly stringLimit?: number | undefined;
+  },
+  signal: AbortSignal,
+): Promise<ReadResourceResult> => {
+  signal.throwIfAborted();
   const evidence = lookup?.(evidenceId);
   if (evidence === undefined)
     throw new ResourceNotFoundError(
@@ -77,11 +109,9 @@ export const readRetainedEvidenceResource = (
       `Evidence ${evidenceId} is not retained in this MCP session. Only Evidence retained by this session can be read, and a session reset clears it; call get_evidence_bundle with detail summary to list what is retained.`,
     );
   const parts: string[] = [];
-  const constraint = measureRetainedEvidenceRead(
-    evidence,
-    budgetBytes,
-    stringLimit,
-    parts,
+  const constraint = await finishCooperatively(
+    measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit, parts),
+    signal,
   );
   if (constraint !== undefined)
     throw new ProtocolError(
@@ -96,15 +126,28 @@ export const readRetainedEvidenceResource = (
         reason: "response-budget",
         constraint,
         result_budget_bytes: budgetBytes,
-        next: pagingCall(evidenceId),
+        next: retainedEvidencePagingCall(evidenceId),
       },
     );
   const text = parts.join("");
   return { contents: [{ uri: uri.href, mimeType: MIME_TYPE, text }] };
 };
 
+const decodeEvidenceId = (uri: URL, raw: string): string => {
+  try {
+    return decodeURIComponent(raw);
+  } catch (cause: unknown) {
+    if (!(cause instanceof URIError)) throw cause;
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      `Resource URI ${uri.href} is not valid percent-encoding.`,
+      { uri: uri.href, reason: "invalid_uri" },
+    );
+  }
+};
+
 export const registerRetainedEvidenceResource = (
-  server: McpServer,
+  server: RequestTrackingMcpServer,
   read: () => {
     readonly lookup: EvidenceLookup | undefined;
     readonly budgetBytes: number;
@@ -119,32 +162,53 @@ export const registerRetainedEvidenceResource = (
         "The exact JSON of one Evidence record this session retains. Tool results link the complete record they summarized; inspect_analysis_view pages the same record.",
       mimeType: MIME_TYPE,
     },
-    (uri, variables) => {
-      const { lookup, budgetBytes } = read();
+    (uri, variables, { mcpReq: { signal } }) => {
       const id = variables.evidence_id;
-      return readRetainedEvidenceResource(
-        uri,
-        typeof id === "string" ? decodeURIComponent(id) : "",
-        lookup,
-        budgetBytes,
+      return server.runRequest(signal, () =>
+        readRetainedEvidenceResource(
+          uri,
+          typeof id === "string" ? decodeEvidenceId(uri, id) : "",
+          read(),
+          signal,
+        ),
       );
     },
   );
 };
 
-export const retainedEvidenceLink = (
+function* retainedEvidenceLinkSteps(
   evidence: Evidence,
   completeBytes: number,
   budgetBytes: number,
-): ResourceLink | undefined =>
-  completeBytes <= budgetBytes &&
-  retainedEvidenceReadFits(evidence, budgetBytes)
-    ? {
-        type: "resource_link",
-        uri: retainedEvidenceUri(evidence.evidence_id),
-        name: "complete-evidence",
-        title: `Complete ${evidence.operation} Evidence (${String(completeBytes)} bytes)`,
-        mimeType: MIME_TYPE,
-        size: completeBytes,
-      }
-    : undefined;
+): Generator<void, ResourceLink | undefined> {
+  if (completeBytes > budgetBytes) return undefined;
+  const bounds = Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT);
+  if (
+    completeBytes > (bounds - READ_ENVELOPE_BYTES) / 2 &&
+    (yield* measureRetainedEvidenceRead(
+      evidence,
+      budgetBytes,
+      MCP_RESULT_STRING_LIMIT,
+    )) !== undefined
+  )
+    return undefined;
+  return {
+    type: "resource_link",
+    uri: retainedEvidenceUri(evidence.evidence_id),
+    name: "complete-evidence",
+    title: `Complete ${evidence.operation} Evidence (${String(completeBytes)} bytes)`,
+    mimeType: MIME_TYPE,
+    size: completeBytes,
+  };
+}
+
+export const retainedEvidenceLinkCooperatively = (
+  evidence: Evidence,
+  completeBytes: number,
+  budgetBytes: number,
+  signal?: AbortSignal,
+): Promise<ResourceLink | undefined> =>
+  finishCooperatively(
+    retainedEvidenceLinkSteps(evidence, completeBytes, budgetBytes),
+    signal,
+  );

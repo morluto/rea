@@ -96,10 +96,12 @@ export const ownedCommandResources = (
   `process-group:${ownership.processGroupId}`,
 ];
 
+export type OwnedCommandStdin = "pipe" | "closed-pipe" | Buffer;
+
 interface OwnedCommandLimits {
   readonly diagnosticBytes: ProcessDiagnosticBudget;
   readonly runtime?: ManagedRuntime;
-  readonly stdin?: "pipe" | "closed-pipe";
+  readonly stdin?: OwnedCommandStdin;
   readonly acceptNonZeroExit?: boolean;
   readonly observeCompleted?: (snapshot: ProviderProcessSnapshot) => void;
   readonly stdout?: Writable;
@@ -243,9 +245,12 @@ interface CommandProcessFailure {
   readonly processError?: Error | undefined;
 }
 
-const exitFailure = {
-  message: "Command failed; inspect its exit status and diagnostics.",
-};
+const exitFailure = (signal: ProviderProcessSnapshot["signal"]) => ({
+  message:
+    signal === null
+      ? "Command failed; inspect its exit status and diagnostics."
+      : `Command terminated by ${signal}.`,
+});
 
 const observedProcessFailure = (
   failure: CommandProcessFailure,
@@ -341,7 +346,7 @@ const collectOwnedCommand = async (
             (event.code !== null && event.code !== 0 && !acceptedNonzeroExit)
           )
             processFailureBeforeInterruption ??= {
-              ...exitFailure,
+              ...exitFailure(event.signal),
               collectionFailure: false,
             };
         }
@@ -371,8 +376,8 @@ const collectOwnedCommand = async (
   });
   let inputFailure: CommandProcessFailure | undefined;
   const inputCompleted =
-    limits.stdin === "closed-pipe"
-      ? finishCommandInput(launched.process.stdin, (cause) => {
+    limits.stdin === "closed-pipe" || Buffer.isBuffer(limits.stdin)
+      ? finishCommandInput(launched.process.stdin, limits.stdin, (cause) => {
           inputFailure ??= {
             cause,
             message: `stdin stream failed: ${errorMessage(cause)}`,
@@ -452,7 +457,11 @@ const collectOwnedCommand = async (
       (snapshot.exitCode !== 0 || snapshot.signal !== null) &&
       !acceptedNonzeroExit
     )
-      throw observedProcessFailure(exitFailure, snapshot, false);
+      throw observedProcessFailure(
+        exitFailure(snapshot.signal),
+        snapshot,
+        false,
+      );
     limits.observeCompleted?.(snapshot);
   } catch (cause: unknown) {
     failure =
@@ -560,6 +569,7 @@ const collectOwnedCommand = async (
 
 const finishCommandInput = (
   input: Writable | null | undefined,
+  payload: "closed-pipe" | Buffer,
   failed: (cause: unknown) => void,
 ): Promise<void> => {
   if (input === null || input === undefined) {
@@ -579,7 +589,8 @@ const finishCommandInput = (
       else resolve();
     });
     try {
-      input.end();
+      if (payload === "closed-pipe") input.end();
+      else input.end(payload);
     } catch (cause: unknown) {
       failure(cause);
     }

@@ -10,7 +10,11 @@ export const workflowFixtureEnvironment = (
 ): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) => !name.startsWith("GITHUB_") && !name.startsWith("CI_"),
+      ([name]) =>
+        !name.startsWith("GITHUB_") &&
+        !name.startsWith("CI_") &&
+        name !== "NO_COLOR" &&
+        name !== "FORCE_COLOR",
     ),
   ),
   ...overrides,

@@ -17,6 +17,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -70,8 +71,7 @@ export const resolveApktoolCommand = async (
   platform: NodeJS.Platform,
   signal?: AbortSignal,
 ): Promise<ApktoolCommandSelection> => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_apktool_client", signal);
+  if (isAborted(signal)) throw cancelledBy("inspect_apktool_client", signal);
   const selectedEnvironment = snapshotEnvironment(environment, platform);
   const configured = selectedEnvironment[APKTOOL_COMMAND_ENV];
   if (configured !== undefined && configured.trim() !== "") {
@@ -112,6 +112,19 @@ export const resolveApktoolCommand = async (
           command_source: "path",
           invalid_extension: failure.extension,
         },
+      );
+    if (failure.kind === "store_alias")
+      throw new ApktoolConfigurationFailure(
+        "command_unresolved",
+        `The only apktool match on PATH is a Microsoft Store app execution alias REA cannot launch: ${failure.path}`,
+        `Install a non-Store apktool, or set ${APKTOOL_COMMAND_ENV} to an absolute non-Store apktool launcher.`,
+        {
+          selected_command: "apktool",
+          command_source: "path",
+          candidate_path: failure.path,
+          store_alias_target: failure.target,
+        },
+        { cause: failure.cause },
       );
     if (failure.kind === "inspection")
       throw new ApktoolConfigurationFailure(

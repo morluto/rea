@@ -11,6 +11,7 @@ export const TOOL_FAMILY_IDS = [
   "flutter",
   "frida",
   "apktool",
+  "jvm",
   "jeb",
   "adb",
   "browser",
@@ -24,6 +25,14 @@ export type ToolFamilyId = (typeof TOOL_FAMILY_IDS)[number];
 
 export const isToolFamilyId = (value: string): value is ToolFamilyId =>
   (TOOL_FAMILY_IDS as readonly string[]).includes(value);
+
+export const toolFamilyScope = (
+  families: readonly ToolFamilyId[] | undefined,
+): ReadonlySet<ToolFamilyId> | undefined => {
+  if (families === undefined) return undefined;
+  const selected = new Set(families);
+  return TOOL_FAMILY_IDS.every((id) => selected.has(id)) ? undefined : selected;
+};
 
 export const isToolFamilyAdvertised = (
   selection: ReadonlySet<string> | undefined,

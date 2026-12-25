@@ -34,6 +34,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
@@ -441,7 +442,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     source: FridaScriptSource,
     signal?: AbortSignal,
   ): Promise<Result<FridaScriptObservation, AnalysisError>> {
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledOperation("load_frida_script", signal));
     const admitted = this.#admitSessionWork(sessionId, "load_frida_script");
     if (!admitted.ok) return admitted;
@@ -488,7 +489,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       );
     }
 
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledOperation("load_frida_script", signal));
     const scriptId = randomUUID();
     const capture: ScriptMessageCapture = {
@@ -514,11 +515,11 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       };
       managed.scripts.set(scriptId, entry);
       nativeScript.message.connect(onMessage);
-      if (!signal?.aborted) await nativeScript.load();
+      if (!isAborted(signal)) await nativeScript.load();
     } catch (cause: unknown) {
       nativeFailure = { cause };
     }
-    const cancellation = signal?.aborted
+    const cancellation = isAborted(signal)
       ? { reason: signal.reason }
       : undefined;
     let cleanupReason: string | undefined;
@@ -585,7 +586,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       "resume_frida_session",
       () =>
         this.#withSessionLock(sessionId, () =>
-          signal?.aborted
+          isAborted(signal)
             ? Promise.resolve(
                 err(cancelledOperation("resume_frida_session", signal)),
               )
@@ -688,7 +689,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       "unload_frida_script",
       () =>
         this.#withSessionLock(sessionId, () =>
-          signal?.aborted
+          isAborted(signal)
             ? Promise.resolve(
                 err(cancelledOperation("unload_frida_script", signal)),
               )
@@ -1056,7 +1057,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         start = () => {
           try {
             resolve(
-              signal?.aborted
+              isAborted(signal)
                 ? err(cancelledOperation(name, signal))
                 : operation(),
             );

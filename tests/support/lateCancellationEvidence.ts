@@ -8,7 +8,7 @@ export const lateCancellationEvidence = async <
   Report extends { artifact: { path: string } },
 >(
   report: Report,
-  request: string | Readonly<Record<string, unknown>>,
+  request: string | object,
   createService: (inspect: () => Promise<Result<Report, never>>) => {
     inspect(
       input: { path: string },

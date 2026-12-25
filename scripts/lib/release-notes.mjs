@@ -241,15 +241,20 @@ function requiredCredits(inventory, { references, links, prose }) {
   }
   for (const match of [prose, ...links]
     .join(" ")
-    .matchAll(
-      /https:\/\/github\.com\/([^/]+\/[^/]+)\/commit\/([a-f0-9]{7,40})\b/gu,
-    )) {
-    if (match[1].toLowerCase() !== inventory.repository.toLowerCase()) continue;
+    .matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/\w+/giu)) {
+    const reference = githubReleaseReference(match[0]);
+    if (
+      !reference?.commit ||
+      reference.repository !== inventory.repository.toLowerCase()
+    )
+      continue;
     const matches = inventory.commits.filter((item) =>
-      item.sha.startsWith(match[2]),
+      item.sha.startsWith(reference.commit),
     );
     if (matches.length !== 1)
-      throw new Error(`Unknown or ambiguous release commit ${match[2]}`);
+      throw new Error(
+        `Unknown or ambiguous release commit ${reference.commit}`,
+      );
     if (matches[0].parents.length > 1) continue;
     for (const identity of matches[0].authors) {
       const handle = human(identity.user);

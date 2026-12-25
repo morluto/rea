@@ -91,7 +91,7 @@ export const createProviderOperationToolHandler =
             mcpProgressReporter(context),
             contract.name,
           );
-          await progress.start();
+          await progress.start(context.mcpReq.signal);
           const providerParameters =
             contract.retainedSummary === undefined
               ? parameters
@@ -130,13 +130,13 @@ export const createProviderOperationToolHandler =
               primary.readerLimit?.parameter ===
                 "artifact_limits.android_super_image.record_count";
             return progress.complete(
-              retainPartialInventory
+              await (retainPartialInventory
                 ? server.delivery.toPartialErrorToolResult(
                     execution.error,
                     contract.returnsTargetContent,
                     dependencies.recordEvidence,
                   )
-                : server.delivery.toCallToolResult(execution, contract),
+                : server.delivery.toCallToolResult(execution, contract)),
             );
           }
           const sourceEvidence = execution.value.sourceEvidence ?? [];
@@ -146,7 +146,7 @@ export const createProviderOperationToolHandler =
           );
           if (!sourceRecorded.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(sourceRecorded, contract),
+              await server.delivery.toCallToolResult(sourceRecorded, contract),
             );
           const evidenceParameters =
             contract.retainedSummary?.evidenceParameters === "omit-detail"
@@ -164,18 +164,18 @@ export const createProviderOperationToolHandler =
           );
           if (!evidence.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(evidence, contract),
+              await server.delivery.toCallToolResult(evidence, contract),
             );
           const projected =
             delivery?.projectEvidence(resolved, evidence.value) ??
             ok(evidence.value);
           if (!projected.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(projected, contract),
+              await server.delivery.toCallToolResult(projected, contract),
             );
           const recorded = dependencies.recordEvidence?.(projected.value);
           return progress.complete(
-            server.delivery.toEvidenceToolResult(
+            await server.delivery.toSummarizableEvidenceToolResult(
               projected.value,
               contract,
               recorded,

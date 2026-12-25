@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   selectObjcClassCandidates,
+  selectObjcImageClasses,
   projectObjcClassCandidates,
 } from "./symbolAnalysis.js";
+import { objcClassSchema } from "./native/objcSwiftMetadata.js";
 
 const completeCoverage = { status: "complete" as const, reason: null };
+const noImageClasses = {
+  coverage: { status: "not_applicable" as const, reason: null },
+  classes: [],
+  addresses: "file_declared" as const,
+};
 const classImport = {
   requested_address: "0x1000",
   symbol: "_OBJC_CLASS_$_Document",
@@ -75,6 +82,7 @@ describe("Objective-C class label discovery", () => {
       projectObjcClassCandidates(
         [alias, plain, canonical, laterCanonical],
         scan,
+        noImageClasses,
       ),
     ).toEqual({
       count: 2,
@@ -98,14 +106,16 @@ describe("Objective-C class label discovery", () => {
         plain,
       ],
       identity_coverage: completeCoverage,
+      class_list_coverage: noImageClasses.coverage,
     });
 
     const secondAlias = { ...canonical, name: "OBJC_CLASS_$_Document$ptr" };
     expect(
-      projectObjcClassCandidates([alias, secondAlias], {
-        ...scan,
-        bindings: [canonicalImport, classImport],
-      }),
+      projectObjcClassCandidates(
+        [alias, secondAlias],
+        { ...scan, bindings: [canonicalImport, classImport] },
+        noImageClasses,
+      ),
     ).toMatchObject({ count: 1, classes: [alias] });
   });
 });
@@ -120,13 +130,17 @@ it.each([
   ];
   const binding = { ...classImport, library_ordinal: 0, library: null };
   expect(
-    projectObjcClassCandidates(rows, {
-      bindings: [
-        { ...binding, [field]: left },
-        { ...binding, [field]: right, requested_address: "0x2000" },
-      ],
-      coverage: completeCoverage,
-    }),
+    projectObjcClassCandidates(
+      rows,
+      {
+        bindings: [
+          { ...binding, [field]: left },
+          { ...binding, [field]: right, requested_address: "0x2000" },
+        ],
+        coverage: completeCoverage,
+      },
+      noImageClasses,
+    ),
   ).toMatchObject({
     count: 2,
     classes: [
@@ -154,4 +168,41 @@ it("excludes pointer and string labels that only contain a class marker", () => 
   expect(result).toEqual([
     { address: "0x3", name: "AppKit::_OBJC_CLASS_$_NSAlert" },
   ]);
+});
+
+it("lists no image class whose class-list slot is unresolved", () => {
+  const imageClass = (
+    name: string,
+    address: string,
+    membership: "established" | "unresolved",
+  ) =>
+    objcClassSchema.parse({
+      name,
+      super_class: null,
+      is_meta_class: false,
+      is_root_class: true,
+      ivar_count: 0,
+      instance_size: 0,
+      location: { address, file_offset: 0 },
+      list_membership: membership,
+      decode: { status: "decoded", reason: null },
+      evidence: [
+        {
+          kind: "binary_metadata",
+          description: "Objective-C class and class_ro_t records",
+          location: { address, file_offset: 0 },
+          artifact_path: "/fixture",
+          artifact_sha256: "0".repeat(64),
+        },
+      ],
+    });
+  expect(
+    selectObjcImageClasses(
+      [
+        imageClass("Listed", "0x2000", "established"),
+        imageClass("Unestablished", "0x3000", "unresolved"),
+      ],
+      "",
+    ),
+  ).toEqual([{ address: "0x2000", name: "Listed" }]);
 });

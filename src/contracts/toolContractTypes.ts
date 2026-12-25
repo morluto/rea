@@ -19,6 +19,7 @@ export const TOOL_KINDS = [
   "android-provider",
   "apktool-provider",
   "flutter-provider",
+  "jvm-provider",
   "jeb-provider",
   "adb-provider",
   "firmware-provider",
@@ -53,6 +54,7 @@ export interface ToolContract<
   readonly kind: ToolKind;
   readonly availability?: ToolAvailabilityDeclaration;
   readonly cli?: true;
+  readonly retainedViewExample?: ToolExample["input"];
   readonly retainedSummary?: {
     readonly evidenceParameters: "omit-detail" | "preserve-detail";
   };

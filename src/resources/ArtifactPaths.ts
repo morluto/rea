@@ -1,5 +1,4 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
-import { posix } from "node:path";
 
 import { logicalPathNfc } from "../domain/artifactIdentity.js";
 import { quotedExcerpt } from "../domain/excerpt.js";
@@ -8,6 +7,8 @@ import { ArtifactReaderFailure, type ArtifactEntry } from "./ArtifactReader.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 
 const ABSOLUTE_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
+
+const NONCANONICAL_ARTIFACT_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
 
 const PATH_DIAGNOSTIC_CODE_UNITS = 128;
 const pathDiagnostic = (path: string): string =>
@@ -78,12 +79,7 @@ export const normalizeArtifactPath = (input: string): string => {
       `Artifact path is absolute or unsafe: ${pathDiagnostic(input)}`,
     );
   const normalized = logicalPathNfc(input).replace(/\/+$/u, "");
-  const parts = normalized.split("/");
-  if (
-    normalized.length === 0 ||
-    parts.some((part) => part === "" || part === "." || part === "..") ||
-    posix.normalize(normalized) !== normalized
-  )
+  if (NONCANONICAL_ARTIFACT_SEGMENT.test(normalized))
     throw new ArtifactReaderFailure(
       "path",
       `Artifact path is not normalized: ${pathDiagnostic(input)}`,
@@ -95,7 +91,7 @@ export class ArtifactPathRegistry {
   readonly #root: PathTrieNode = {
     kind: undefined,
     occupied: false,
-    children: new Map(),
+    children: undefined,
   };
   #nodeCount = 0;
 
@@ -121,11 +117,13 @@ export class ArtifactPathRegistry {
     let node = this.#root;
     for (const part of parts) {
       if (node.occupied && node.kind !== "directory") return true;
-      const child = node.children.get(part);
+      const child = node.children?.get(part);
       if (child === undefined) return false;
       node = child;
     }
-    return node.occupied || node.kind !== undefined || node.children.size > 0;
+    return (
+      node.occupied || node.kind !== undefined || node.children !== undefined
+    );
   }
 
   #visit(path: string, kind?: DestinationEntryKind): void {
@@ -140,7 +138,7 @@ export class ArtifactPathRegistry {
     if (budget !== undefined) {
       let observed = this.#root;
       for (const [index, part] of parts.entries()) {
-        const existing = observed.children.get(part);
+        const existing = observed.children?.get(part);
         if (existing === undefined) {
           if (parts.length - index > budget.maxNodes - this.#nodeCount)
             throw artifactReaderLimitFailure(
@@ -164,10 +162,10 @@ export class ArtifactPathRegistry {
           "path",
           `Artifact prefix conflict: ${pathDiagnostic(path)}`,
         );
-      let child = node.children.get(part);
+      let child = node.children?.get(part);
       if (child === undefined) {
-        child = { kind: undefined, occupied: false, children: new Map() };
-        node.children.set(part, child);
+        child = { kind: undefined, occupied: false, children: undefined };
+        (node.children ??= new Map()).set(part, child);
         if (this.budget !== undefined) this.#nodeCount++;
       }
       node = child;
@@ -177,7 +175,7 @@ export class ArtifactPathRegistry {
             "path",
             `Artifact path collision: ${pathDiagnostic(path)}`,
           );
-        if (kind !== "directory" && node.children.size > 0)
+        if (kind !== "directory" && node.children !== undefined)
           throw new ArtifactReaderFailure(
             "path",
             `Artifact prefix conflict: ${pathDiagnostic(path)}`,
@@ -193,20 +191,13 @@ export class ArtifactPathRegistry {
 interface PathTrieNode {
   kind: DestinationEntryKind | undefined;
   occupied: boolean;
-  readonly children: Map<string, PathTrieNode>;
+  children: Map<string, PathTrieNode> | undefined;
 }
 
 interface CaseNode {
-  readonly bySpelling: Map<string, CaseNode>;
-  readonly spellingsByFold: Map<string, string[]>;
-  readonly terminals: string[];
+  children?: Map<string, CaseNode>;
+  terminal?: string;
 }
-
-const emptyCaseNode = (): CaseNode => ({
-  bySpelling: new Map(),
-  spellingsByFold: new Map(),
-  terminals: [],
-});
 
 const englishCaseFold = (part: string): string =>
   part.toLocaleLowerCase("en-US");
@@ -278,21 +269,20 @@ export const destinationCaseCollision = (
 const englishUnicodeCaseCollisions = (
   paths: readonly string[],
 ): ReadonlyMap<string, readonly CaseCollision[]> => {
-  const root = emptyCaseNode();
+  const root: CaseNode = {};
   for (const path of paths) {
     if (path.length === 0 || path === ".") continue;
     let node = root;
     for (const part of path.split("/")) {
-      let child = node.bySpelling.get(part);
+      const children: Map<string, CaseNode> = (node.children ??= new Map());
+      let child = children.get(part);
       if (child === undefined) {
-        const folded = englishCaseFold(part);
-        appendToMapList(node.spellingsByFold, folded, part);
-        child = emptyCaseNode();
-        node.bySpelling.set(part, child);
+        child = {};
+        children.set(part, child);
       }
       node = child;
     }
-    node.terminals.push(path);
+    node.terminal = path;
   }
   const collisions = new Map<string, readonly CaseCollision[]>();
   const pending: {
@@ -302,32 +292,42 @@ const englishUnicodeCaseCollisions = (
   }[] = [{ node: root, prefix: undefined, chain: undefined }];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     const { node, prefix, chain } = item;
-    if (chain !== undefined)
-      for (const path of node.terminals)
-        collisions.set(path, collisionsAlong(chain));
-    for (const spellings of node.spellingsByFold.values())
-      spellings.sort(compareUnicodeCodePoints);
-    for (const [spelling, child] of node.bySpelling) {
-      const childPrefix =
-        prefix === undefined ? spelling : `${prefix}/${spelling}`;
-      const spellings =
-        node.spellingsByFold.get(englishCaseFold(spelling)) ?? [];
-      const other = spellings[0] === spelling ? spellings[1] : spellings[0];
-      pending.push({
-        node: child,
-        prefix: childPrefix,
-        chain:
+    if (chain !== undefined && node.terminal !== undefined)
+      collisions.set(node.terminal, collisionsAlong(chain));
+    const children = node.children;
+    if (children === undefined) continue;
+    const spellingsByFold = new Map<string, string[]>();
+    for (const spelling of children.keys())
+      appendToMapList(spellingsByFold, englishCaseFold(spelling), spelling);
+    for (const spellings of spellingsByFold.values()) {
+      if (spellings.length > 1) spellings.sort(compareUnicodeCodePoints);
+      for (const [index, spelling] of spellings.entries()) {
+        const child = children.get(spelling)!;
+        const other = spellings[index === 0 ? 1 : 0];
+        if (
+          child.children === undefined &&
+          chain === undefined &&
           other === undefined
-            ? chain
-            : {
-                collision: {
-                  prefix: childPrefix,
-                  other: prefix === undefined ? other : `${prefix}/${other}`,
-                  additional: spellings.length - 2,
+        )
+          continue;
+        const childPrefix =
+          prefix === undefined ? spelling : `${prefix}/${spelling}`;
+        pending.push({
+          node: child,
+          prefix: childPrefix,
+          chain:
+            other === undefined
+              ? chain
+              : {
+                  collision: {
+                    prefix: childPrefix,
+                    other: prefix === undefined ? other : `${prefix}/${other}`,
+                    additional: spellings.length - 2,
+                  },
+                  parent: chain,
                 },
-                parent: chain,
-              },
-      });
+        });
+      }
     }
   }
   return collisions;

@@ -2,7 +2,11 @@ import type { Stats } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -30,6 +34,7 @@ import {
   type AsarHeaderAdmission,
 } from "../config/asarHeaderAdmission.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type ElectronFileOperation =
@@ -60,7 +65,7 @@ export class ElectronFileScope {
     } catch (cause: unknown) {
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw cause;
-      if (signal?.aborted === true) throw cancelledBy(operation, signal);
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
       throw cause;
     }
   }
@@ -295,12 +300,17 @@ const asarFiles = async (
       throwIfAborted(signal);
       if (!sameRegularFileState(identity, afterRead))
         throw new Error("ASAR identity changed during header read");
-      const parsed: unknown = JSON.parse(
+      const parsed = parseJsonWithDuplicatePolicy(
         decodeStrictUtf8(json, "strip-signature"),
+        "reject",
       );
-      if (!isRecord(parsed) || !isRecord(parsed.files))
+      if (
+        !parsed.ok ||
+        !isRecord(parsed.value) ||
+        !isRecord(parsed.value.files)
+      )
         throw new Error("ASAR header has no file tree");
-      return { files: parsed.files, jsonBytes, headerBytes };
+      return { files: parsed.value.files, jsonBytes, headerBytes };
     },
   );
   throwIfAborted(signal);

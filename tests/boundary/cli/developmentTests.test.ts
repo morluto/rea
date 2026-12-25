@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
@@ -83,6 +84,28 @@ const fixture = async () => {
   return root;
 };
 
+const multiProjectFixture = async (shared: string) => {
+  const root = await fixture();
+  await writeFile(
+    join(root, "scripts/lib/complete-evidence.mjs"),
+    'export const completeDetailCommands = async () => ["inspect-example"];\n',
+  );
+  await writeFile(
+    join(root, shared),
+    `import { inject, it } from "vitest";
+import { writeFileSync } from "node:fs";
+it("records the project and its CLI metadata", () => {
+  writeFileSync("selected-" + process.env.REA_TEST_PROJECT + ".json", JSON.stringify(inject("cliDetailCommands") ?? null));
+});
+`,
+  );
+  await writeFile(
+    join(root, "vitest.config.mjs"),
+    'export default { test: { fsModuleCache: false, projects: ["domain", "acceptance"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared*.test.ts"] } })) } };\n',
+  );
+  return root;
+};
+
 const testCommand = (root: string, ...arguments_: string[]) =>
   run(
     root,
@@ -100,6 +123,57 @@ const tracedTestCommand = (root: string, ...arguments_: string[]) =>
   );
 
 describe("development test runner comparison base", () => {
+  it("forwards the comparison base and dry run through check:changed", async () => {
+    const root = await fixture();
+    const base = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    await git(root, "branch", "comparison");
+    await writeFile(join(root, "src/value.ts"), "export const value = 2;\n");
+    await git(root, "add", "src/value.ts");
+    await commit(root, "change dependency");
+    const { scripts }: { scripts: Record<string, string> } = JSON.parse(
+      await readFile("package.json", "utf8"),
+    );
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        type: "module",
+        scripts: {
+          "check:changed": scripts["check:changed"],
+          "test:changed": scripts["test:changed"],
+          "check:fast": "node fast-check.mjs",
+        },
+      }),
+    );
+    await writeFile(
+      join(root, "fast-check.mjs"),
+      'import { writeFileSync } from "node:fs"; writeFileSync("checked.txt", "ran");',
+    );
+
+    const npm = npmInvocation(
+      [
+        "--silent",
+        "run",
+        "check:changed",
+        "--",
+        "--base",
+        "comparison",
+        "--dry-run",
+      ],
+      process.env,
+    );
+    const { stdout } = await run(root, npm.command, npm.arguments);
+    expect(JSON.parse(stdout)).toMatchObject({
+      base: "comparison",
+      baseCommit: base,
+      dryRun: true,
+      vitestArguments: expect.arrayContaining([`--changed=${base}`]),
+    });
+    expect(await readFile(join(root, "checked.txt"), "utf8")).toBe("ran");
+    await expect(lstat(join(root, "selected.txt"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("keeps Git diagnostics out of the changed-test revision", async () => {
     const root = await fixture();
     const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();
@@ -423,22 +497,32 @@ describe("development test runner exact selection", () => {
     expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
   });
 
-  it("preserves all configured projects for an exact file", async () => {
-    const root = await fixture();
-    await writeFile(
-      join(root, "src/value.test.ts"),
-      'import { it } from "vitest"; import { writeFileSync } from "node:fs"; it("records the project", () => writeFileSync(`selected-${process.env.REA_TEST_PROJECT}.txt`, "ran"));\n',
-    );
-    await writeFile(
-      join(root, "vitest.config.mjs"),
-      'export default { test: { fsModuleCache: false, projects: ["domain", "evaluation"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: ["src/value.test.ts"] } })) } };\n',
-    );
-    await testCommand(root, "focused", "src/value.test.ts");
-    for (const name of ["domain", "evaluation"])
-      expect(await readFile(join(root, `selected-${name}.txt`), "utf8")).toBe(
-        "ran",
-      );
-  });
+  it.each([
+    ["focused", "src/sharedCli.test.ts", null],
+    ["ci-selected", "src/sharedMcp.test.ts", null],
+    ["ci-selected", "src/sharedCli.test.ts", ["inspect-example"]],
+  ] as const)(
+    "keeps all selected projects and scopes built CLI metadata for %s %s",
+    async (mode, shared, expected) => {
+      const root = await multiProjectFixture(shared);
+      const files = ["src/value.test.ts", shared];
+      const result =
+        mode === "focused"
+          ? await testCommand(root, mode, ...files)
+          : await run(
+              root,
+              process.execPath,
+              ["scripts/run-exact-tests.mjs", mode, ...files],
+              { ...process.env, NO_COLOR: "1" },
+            );
+      expect(result.stdout).toContain("3 passed");
+      expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
+      const metadata = async (name: string): Promise<unknown> =>
+        JSON.parse(await readFile(join(root, `selected-${name}.json`), "utf8"));
+      expect(await metadata("domain")).toBeNull();
+      expect(await metadata("acceptance")).toEqual(expected);
+    },
+  );
 
   it("fails an exact file with no tests even when another selected file passes", async () => {
     const root = await fixture();

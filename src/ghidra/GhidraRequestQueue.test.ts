@@ -216,7 +216,7 @@ it.each([false, true])(
   "records the session close on a late remote failure (cleanup failed: %s)",
   async (cleanupFailed) => {
     const execution = phaseGate<void, ExecutionResult>();
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "decompile limit reached",
       { remote_code: "decompile_timed_out" },
@@ -270,7 +270,10 @@ it("awaits active cancellation cleanup when execution rejects", async () => {
   );
   const controller = new AbortController();
   const queue = new GhidraRequestQueue(
-    () => execution.hold(),
+    (_method, _parameters, options) => {
+      options.onAdmitted?.(91);
+      return execution.hold();
+    },
     failure,
     () => cleanup.hold(),
   );
@@ -281,15 +284,71 @@ it("awaits active cancellation cleanup when execution rejects", async () => {
       settled = true;
       return result;
     });
+  expect(queue.activity()).toMatchObject({
+    requestId: 91,
+    operation: "active",
+    callerState: "waiting",
+  });
   controller.abort(null);
   execution.reject(cause);
   await nextTurn();
   expect(settled).toBe(false);
+  expect(queue.activity()).toMatchObject({
+    requestId: 91,
+    callerState: "cancelled",
+    queuedRequests: 0,
+  });
   cleanup.release(err(cleanupFailure));
   const result = await pending;
+  expect(queue.activity()).toBeNull();
   if (result.ok) throw new Error("Expected execution failure");
   expect(result.error).toMatchObject({ kind: "protocol", cause });
   expect(result.error.cleanupFailure).toBe(cleanupFailure);
+});
+
+it("holds reopened work behind the cancelled request until cleanup settles", async () => {
+  const execution = phaseGate<void, ExecutionResult>();
+  const cleanup = phaseGate<void, CleanupResult>();
+  const called: string[] = [];
+  const queue = new GhidraRequestQueue(
+    (method, _parameters, options) => {
+      called.push(method);
+      options.onAdmitted?.(called.length);
+      return method === "active" ? execution.hold() : Promise.resolve(ok(null));
+    },
+    failure,
+    () => cleanup.hold(),
+  );
+  const controller = new AbortController();
+  const active = queue.run("active", {}, { signal: controller.signal });
+  const stale = queue.run("old", {}, {});
+  controller.abort();
+  execution.release(ok(null));
+  await cleanup.reached(active, "cancellation cleanup");
+  await expect(stale).resolves.toMatchObject({
+    ok: false,
+    error: { kind: "process" },
+  });
+  queue.reopen();
+  const first = queue.run("first", {}, {});
+  const second = queue.run("second", {}, {});
+  expect(called).toEqual(["active"]);
+  expect(queue.activity()).toMatchObject({
+    operation: "active",
+    callerState: "cancelled",
+    queuedRequests: 2,
+  });
+  cleanup.release(ok(null));
+  await expect(active).resolves.toMatchObject({
+    ok: false,
+    error: { kind: "cancelled" },
+  });
+  await expect(Promise.all([first, second])).resolves.toEqual([
+    ok(null),
+    ok(null),
+  ]);
+  expect(called).toEqual(["active", "first", "second"]);
+  expect(queue.activity()).toBeNull();
 });
 
 it("normalizes a synchronous executor rejection and drains the next request", async () => {
@@ -389,7 +448,7 @@ it.each([
       ["cancellation-owner"],
       {},
     );
-    const primary = new GhidraSessionError(
+    const primary = GhidraSessionError.create(
       "remote",
       "Operation failed",
       {},
@@ -456,7 +515,7 @@ it("does not admit a read-ahead request removed while it is queued", async () =>
 
 describe("Ghidra request queue interruptible cancellation", () => {
   const cancelledReply = (): GhidraSessionError =>
-    new GhidraSessionError(
+    GhidraSessionError.create(
       "remote",
       "Ghidra decompilation was cancelled",
       {},
@@ -525,7 +584,7 @@ describe("Ghidra request queue interruptible cancellation", () => {
   it("keeps an unrelated bridge failure primary without recording a session close", async () => {
     const { queue, execution, stop } = interruptibleQueue(60_000);
     const controller = new AbortController();
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "decompile limit reached",
       {},
@@ -698,12 +757,18 @@ describe("Ghidra request queue interruptible cancellation", () => {
     const { queue, execution, executed, stop } = interruptibleQueue(60_000);
     const controller = new AbortController();
     const active = queue.run("decompile", {}, { signal: controller.signal });
+    expect(queue.activity()).toBeNull();
+    executed[0]?.options.onAdmitted?.(12);
     const queuedController = new AbortController();
     const queued = queue.run(
       "decompile",
       {},
       { signal: queuedController.signal },
     );
+    expect(queue.activity()).toMatchObject({
+      requestId: 12,
+      queuedRequests: 1,
+    });
     queuedController.abort("queued caller stopped");
     await expect(queued).resolves.toMatchObject({
       ok: false,
@@ -713,8 +778,14 @@ describe("Ghidra request queue interruptible cancellation", () => {
       },
     });
     expect(executed[0]?.options.interrupt?.aborted).toBe(false);
+    expect(queue.activity()).toMatchObject({
+      requestId: 12,
+      queuedRequests: 0,
+      callerState: "waiting",
+    });
     execution.release(ok(null));
-    await expect(active).resolves.toEqual(ok(null));
+    expect(await active).toEqual(ok(null));
+    expect(queue.activity()).toBeNull();
     expect(executed).toHaveLength(1);
     expect(stop).not.toHaveBeenCalled();
   });

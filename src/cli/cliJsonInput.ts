@@ -31,6 +31,7 @@ import {
   measuredHeapConstraint,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -67,7 +68,7 @@ export const parseCliJsonInput = async (
       ...projectAnalysisError(cancelledBy(operation, carriedReason(cause))),
     },
   });
-  if (signal?.aborted) return cancelled(signal.reason);
+  if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
   try {
     const inline = safeParseJson(value);
@@ -127,24 +128,12 @@ export const parseCliJsonInput = async (
     }
     if (cause instanceof JsonInputCancellationFailure)
       return cancelled(cause.reason);
-    if (cause instanceof JsonInputPhysicalReadFailure)
-      return jsonFileReadError(value, operation, cause.physicalCause);
-    if (isAbortOf(cause, signal)) return cancelled(signal.reason);
-    if (accessDeniedSystemCode(cause) !== undefined)
-      return jsonFileReadError(value, operation, cause);
     if (
-      ["{", "["].includes(value.trimStart()[0] ?? "") &&
-      cannotBeAnExistingFile(cause) &&
-      !hasExplicitJsonFileExtension(value)
+      !(cause instanceof JsonInputPhysicalReadFailure) &&
+      isAbortOf(cause, signal)
     )
-      return { ok: false, error: inputError(operation) };
-    if (
-      !(cause instanceof Error) ||
-      !("code" in cause) ||
-      typeof cause.code !== "string"
-    )
-      throw cause;
-    return jsonFileReadError(value, operation, cause);
+      return cancelled(signal.reason);
+    return jsonFileReadError(value, operation, observeReadFailure(cause));
   }
 };
 
@@ -162,7 +151,7 @@ const readCliJsonStdin = async (
 > => {
   const stream = options?.stdin ?? process.stdin;
   const maxBytes = DEFAULT_MAX_STDIN_BYTES;
-  const chunks: Buffer[] = [];
+  let buffer = Buffer.alloc(0);
   let totalBytes = 0;
   const requireHeadroom = (): void => {
     const heap = getHeapStatistics();
@@ -194,6 +183,7 @@ const readCliJsonStdin = async (
     try {
       for await (const chunk of stream) {
         signal?.throwIfAborted();
+        const offset = totalBytes;
         totalBytes +=
           typeof chunk === "string"
             ? Buffer.byteLength(chunk)
@@ -217,7 +207,21 @@ const readCliJsonStdin = async (
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.from(chunk));
+        if (totalBytes > buffer.length) {
+          const capacity = Math.min(
+            maxBytes,
+            Math.max(totalBytes, buffer.length * 2),
+          );
+          const grown = Buffer.alloc(capacity);
+          buffer.copy(grown, 0, 0, offset);
+          buffer = grown;
+        }
+        if (typeof chunk === "string") buffer.write(chunk, offset);
+        else
+          buffer.set(
+            chunk instanceof Uint8Array ? chunk : Buffer.from(chunk),
+            offset,
+          );
       }
     } catch (cause: unknown) {
       if (
@@ -233,7 +237,7 @@ const readCliJsonStdin = async (
     signal?.throwIfAborted();
     requireHeadroom();
     const parsed = parseUtf8Json(
-      Buffer.concat(chunks, totalBytes),
+      buffer.subarray(0, totalBytes),
       operation,
       "-",
     );
@@ -266,15 +270,6 @@ const readCliJsonStdin = async (
     if (cause instanceof AnalysisResourceConstraintError) return err(cause);
     throw cause;
   }
-};
-
-const accessDeniedSystemCode = (
-  cause: unknown,
-): "EACCES" | "EPERM" | undefined => {
-  if (!(cause instanceof Error) || !("code" in cause)) return undefined;
-  return cause.code === "EACCES" || cause.code === "EPERM"
-    ? cause.code
-    : undefined;
 };
 
 const URL_REFERENCE_SOURCE = "(?:[Ff][Ii][Ll][Ee]:|[A-Za-z][A-Za-z0-9+.-]+://)";
@@ -321,13 +316,8 @@ const resolveJsonPath = (
   return Object.fromEntries(entries);
 };
 
-const cannotBeAnExistingFile = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  (cause.code === "ENOENT" ||
-    cause.code === "ENAMETOOLONG" ||
-    cause.code === "ENOTDIR");
+const cannotBeAnExistingFile = (code: string | undefined): boolean =>
+  code === "ENOENT" || code === "ENAMETOOLONG" || code === "ENOTDIR";
 
 const hasExplicitJsonFileExtension = (value: string): boolean =>
   value.toLowerCase().endsWith(".json");
@@ -387,13 +377,7 @@ const jsonFileCleanupPrimary = (
     if (cause instanceof AnalysisError) return cause;
     if (cause instanceof JsonInputCancellationFailure)
       return cancelledBy(operation, carriedReason(cause.reason));
-    return jsonFileReadFailure(
-      path,
-      operation,
-      cause instanceof JsonInputPhysicalReadFailure
-        ? cause.physicalCause
-        : cause,
-    );
+    return jsonFileReadFailure(path, operation, observeReadFailure(cause));
   }
   const decoded = outcome.value as
     | { readonly ok?: unknown; readonly error?: unknown }
@@ -405,35 +389,55 @@ const jsonFileCleanupPrimary = (
     : cancelledBy(operation, carriedReason(cancellation.reason));
 };
 
-const jsonFileReadFailure = (
-  path: string,
-  operation: string,
-  cause: unknown,
-): AnalysisInputError | AnalysisAccessDeniedError => {
-  const systemCode = accessDeniedSystemCode(cause);
-  return systemCode === undefined
-    ? new AnalysisInputError(operation, { cause }, [
-        readFailureIssue(path, cause),
-      ])
-    : new AnalysisAccessDeniedError(operation, path, systemCode, { cause });
+const observeReadFailure = (failure: unknown) => {
+  const physical = failure instanceof JsonInputPhysicalReadFailure;
+  const cause = physical ? failure.physicalCause : failure;
+  return { physical, cause, code: reportedSystemCode(cause) };
 };
 
 const jsonFileReadError = (
   path: string,
   operation: string,
-  cause: unknown,
-) => ({
-  ok: false as const,
-  error: {
-    error: "Application workflow failed",
-    ...projectAnalysisError(jsonFileReadFailure(path, operation, cause)),
-    input_path: path,
-    input_reason: "read-failed" as const,
-  },
-});
+  failure: ReturnType<typeof observeReadFailure>,
+) => {
+  if (!failure.physical) {
+    if (
+      ["{", "["].includes(path.trimStart()[0] ?? "") &&
+      cannotBeAnExistingFile(failure.code) &&
+      !hasExplicitJsonFileExtension(path)
+    )
+      return { ok: false as const, error: inputError(operation) };
+    if (!(failure.cause instanceof Error) || failure.code === undefined)
+      throw failure.cause;
+  }
+  return {
+    ok: false as const,
+    error: {
+      error: "Application workflow failed",
+      ...projectAnalysisError(jsonFileReadFailure(path, operation, failure)),
+      input_path: path,
+      input_reason: "read-failed",
+    },
+  };
+};
 
-const readFailureIssue = (path: string, cause: unknown) => {
-  const code = reportedSystemCode(cause);
+const jsonFileReadFailure = (
+  path: string,
+  operation: string,
+  { cause, code }: ReturnType<typeof observeReadFailure>,
+): AnalysisInputError | AnalysisAccessDeniedError => {
+  if ((code === "EACCES" || code === "EPERM") && cause instanceof Error)
+    return new AnalysisAccessDeniedError(operation, path, code, { cause });
+  return new AnalysisInputError(operation, { cause }, [
+    readFailureIssue(path, cause, code),
+  ]);
+};
+
+const readFailureIssue = (
+  path: string,
+  cause: unknown,
+  code: string | undefined,
+) => {
   const suffix = code === undefined ? "" : ` (${code})`;
   return {
     path: [],

@@ -5,7 +5,9 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
 } from "../resources/index.js";
+import { truncatedInput } from "../domain/parseFailure.js";
 import {
+  MODEL_FORMAT,
   modelCapacityFailure,
   MODEL_HEADER_BYTES,
   rejectModel,
@@ -36,21 +38,40 @@ export class ModelHeaderReader {
     this.#headerPrefixBytes = 8;
   }
 
-  requireFileExtent(offset: number, length: bigint): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      offset < 0 ||
-      length < 0n ||
-      BigInt(offset) + length > BigInt(this.size)
-    )
+  requireFileExtent(
+    offset: number,
+    length: bigint,
+    site?: { readonly offset: number; readonly field: string },
+  ): void {
+    if (!Number.isSafeInteger(offset) || offset < 0 || length < 0n)
       rejectModel("Declared extent is outside the file");
+    const requiredEnd = BigInt(offset) + length;
+    if (requiredEnd <= BigInt(this.size)) return;
+    if (site === undefined || requiredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      rejectModel("Declared extent is outside the file");
+    throw truncatedInput(
+      MODEL_FORMAT,
+      `${site.field} needs ${String(requiredEnd)} bytes; the file holds ${String(this.size)}`,
+      {
+        offset: site.offset,
+        field: site.field,
+        extent: {
+          availableBytes: Math.max(0, this.size - site.offset),
+          requiredBytes: Number(requiredEnd) - site.offset,
+        },
+      },
+    );
   }
 
-  guarantee(bytes: number | bigint): void {
+  guarantee(bytes: number | bigint, field?: string): void {
     if (typeof bytes === "number" && !Number.isSafeInteger(bytes))
       rejectModel("Invalid header field length");
     const length = BigInt(bytes);
-    this.requireFileExtent(this.position, length);
+    this.requireFileExtent(
+      this.position,
+      length,
+      field === undefined ? undefined : { offset: this.position, field },
+    );
     const end = this.position + Number(length);
     this.#validateEnd(end);
     this.#guaranteedEnd = Math.max(this.#guaranteedEnd, end);

@@ -32,7 +32,6 @@ import { authorizedMainFrame } from "../CdpAuthorizedMainFrame.js";
 import { cdpOriginScopeRefusal } from "../CdpOriginScopeError.js";
 import type { CdpEndpointDiscovery } from "../CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   cdpRootDocument,
   failCdpOpenAfterCleanup,
   openCdpEndpoint,
@@ -348,36 +347,24 @@ const openRuntimeTarget = async (
 > => {
   const { discovery, connection } = endpoint;
   const { signal, owner, commandTimeoutMs } = setup;
-  if (connection === undefined) {
-    const authorized = authorizeCdpTarget(discovery, input, operation);
-    return {
-      ...authorized,
-      transport: await openCdpTargetSession(
-        discovery,
-        authorized.target,
-        operation,
-        signal,
-        {
-          maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
-          commandTimeoutMs,
-        },
-        owner,
-      ),
-    };
-  }
   try {
     const authorized = authorizeCdpTarget(discovery, input, operation);
     return {
       ...authorized,
-      transport: await attachCdpTargetSession(
-        connection,
+      transport: await openCdpTargetSession(
+        endpoint,
         authorized.target,
         operation,
-        signal,
-        owner,
+        {
+          signal,
+          owner,
+          commandTimeoutMs,
+          maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
+        },
       ),
     };
   } catch (cause: unknown) {
+    if (connection === undefined) throw cause;
     return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
   }
 };

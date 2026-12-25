@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { digestSchema } from "../digests.js";
 import { offset, uint32 } from "./primitives.js";
 
 const macosPkgChecksumSchema = z.strictObject({
@@ -79,6 +80,8 @@ export const macosPkgMetadataSchema = z.strictObject({
     .strictObject({
       offset,
       length: uint32,
+      sha256: digestSchema.exactOptional(),
+      magic: z.enum(["s8ch", "unknown"]).exactOptional(),
     })
     .nullable()
     .exactOptional(),
@@ -119,10 +122,20 @@ export const macosPkgMetadataSchema = z.strictObject({
           cf_bundle_identifier: z.string().nullable(),
           cf_bundle_version: z.string().nullable(),
           cf_bundle_short_version: z.string().exactOptional(),
+          parent_index: uint32.exactOptional(),
         }),
       ),
       preinstall: z.string().nullable(),
       postinstall: z.string().nullable(),
+      install_scripts: z
+        .array(
+          z.strictObject({
+            kind: z.enum(["preinstall", "postinstall"]),
+            file: z.string().nullable(),
+            component_id: z.string().nullable(),
+          }),
+        )
+        .exactOptional(),
     }),
   ),
   scripts: z.strictObject({

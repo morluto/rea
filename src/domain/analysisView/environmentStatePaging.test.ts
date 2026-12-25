@@ -25,3 +25,14 @@ it("does not infer a page bound from unsafe numeric query values", () => {
   ])
     expect(pageBound(query, 5), query).toBeUndefined();
 });
+
+it.each(["take", "itemsPerPage", "count"])(
+  "bounds %s pages from the first item",
+  (name) => {
+    const query = `?skip=0&${name}=2`;
+    expect(startsAtBeginning(query)).toBe(true);
+    expect(startsAtBeginning(`?skip=1&${name}=2`)).toBe(false);
+    expect(pageBound(query, 2)).toBe(2);
+    expect(pageBound(`?${name}=0`, 2)).toBeUndefined();
+  },
+);

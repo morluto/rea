@@ -352,10 +352,12 @@ export const parseDebianDependency = (
     const tokens = text.split(/\s+/u);
     const negated = text.startsWith("!");
     if (tokens.some((token) => token.startsWith("!") !== negated)) return null;
-    arch_restriction = {
-      negated,
-      architectures: negated ? tokens.map((token) => token.slice(1)) : tokens,
-    };
+    const architectures = negated
+      ? tokens.map((token) => token.slice(1))
+      : tokens;
+    if (architectures.some((arch) => arch.length === 0 || arch.startsWith("!")))
+      return null;
+    arch_restriction = { negated, architectures };
     rest = rest.slice(close + 1).trim();
   }
   if (rest.length > 0) return null;
@@ -513,6 +515,11 @@ const md5CrossCheckSchema = z
     present: uint,
     missing_from_inventory: uint,
     missing_from_md5sums: uint,
+    conffiles_missing_from_md5sums: z.exactOptional(
+      uint.describe(
+        "How many of missing_from_md5sums the package declares as conffiles. Debian packaging tools leave conffiles out of md5sums, so these are expected. Absent when conffiles is not readable text.",
+      ),
+    ),
   })
   .nullable();
 
