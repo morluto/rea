@@ -2411,6 +2411,8 @@
 
 - Speed up SQLite reply sizing for small rows while preserving the byte limit.
 
+- Report the file size and host read limit when an oversized task or verifier blocks `measure_build_task` or `check_build_task`. Both tools explain how to change the allowance before retrying.
+
 - Derive recovery from typed refusals while preserving launch environment guidance, measured capacity and partial report counts. Keep bridge-ceiling alignment separate from budget exhaustion and retain measured Apple metadata retry sizes. Preserve browser deadline and reference-source guidance, point CLI recovery at the command the caller ran, and report observed file-size exhaustion without claiming an unverified cap. [#15553](https://github.com/morluto/rea/pull/15553). Thanks @aakash1552005. Preserve recovery guidance in partial WebAssembly interfaces. Preserve browser deadline guidance when declared secrets are redacted.
 
 - Suggest another analysis provider only when it is available and reports support for the selected target. Preserve the original reason when a provider refuses the file. [#15319](https://github.com/morluto/rea/issues/15319). Thanks @BeqaKs.
