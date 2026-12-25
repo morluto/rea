@@ -554,7 +554,9 @@ REA_FIRMWARE_VERIFY_GHIDRA=1 npm run verify:firmware
 `scripts/rea.mjs` to verify the packaged CLI/MCP workflow. Real coverage here is
 generated gzip/USTAR/ext4 with a Linux x64 ELF child; SquashFS, UBIFS, proprietary
 firmware, other hosts and architectures remain unverified. UBI volume containers
-have a native reader; see [Inspect UBI images](#inspect-ubi-images).
+have a native reader; see [Inspect UBI images](#inspect-ubi-images). SquashFS 4.0
+images also have a native reader that needs no external tool; see
+[Inspect SquashFS images](#inspect-squashfs-images).
 
 ## Inspect ESP images
 
@@ -705,6 +707,20 @@ eraseblocks into `volumes/<name>`; a volume with a missing logical eraseblock
 is inventoried and refuses extraction. UBIFS and SquashFS contents inside a
 volume are not decoded. See [UBI images](ubi-images.md) for layout facts,
 volume table checks, reassembly rules and verification scope.
+
+## Inspect SquashFS images
+
+`inspect-artifact` / `extract-artifact` recognize a SquashFS 4.0
+little-endian image by its `hsqs` superblock at offset 0 and read it on every
+host without Binwalk or Unblob. When a UBI volume, FIT image or archive member
+contains a SquashFS image, inventory identifies it by its superblock as a
+single entry; extract it from the outer container, then open the extracted
+image directly to list or extract its contents. Directories, regular files and
+symlinks become occurrences with their modes, ids and link counts; gzip,
+Zstandard and LZ4 file contents are streamed on extraction. An xz, LZMA or LZO
+image keeps its superblock facts with a named limitation. See
+[SquashFS images](squashfs-images.md) for variants, validation and
+verification scope.
 
 ## Inspect UF2 and DfuSe images
 

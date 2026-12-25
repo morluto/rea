@@ -1199,6 +1199,37 @@ it("compares a romfs name stored as non-UTF-8 bytes by those bytes", () => {
   ).toMatchObject({ status: "unchanged", changes: [] });
 });
 
+it("compares a squashfs name stored as non-UTF-8 bytes by those bytes", () => {
+  const squashfsFile: FormatMetadata = {
+    kind: "squashfs-entry",
+    inode: 2,
+    inode_type: 2,
+    mode: 0o644,
+    uid: 0,
+    gid: 0,
+    mtime: 1_700_000_000,
+    link_count: 1,
+    data_block_count: 0,
+    sparse_block_count: 0,
+    fragment_tail_bytes: 4,
+  };
+  expect(
+    compareArtifacts(
+      declared({ ...squashfsFile, stored_path_hex: "ff" }),
+      declared(squashfsFile),
+    ),
+  ).toMatchObject(changedDimensions("metadata"));
+  expect(
+    compareArtifacts(
+      declared({ ...squashfsFile, stored_path_hex: "ff" }),
+      declared({ ...squashfsFile, stored_path_hex: "ff" }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(declared(squashfsFile), declared(squashfsFile)),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+});
+
 it("compares a romfs name by its stored spelling, not its NFC path", () => {
   const romfsFile: FormatMetadata = {
     kind: "romfs-entry",

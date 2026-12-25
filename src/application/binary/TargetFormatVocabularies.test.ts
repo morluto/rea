@@ -138,6 +138,7 @@ const TARGETS: TargetFixtures = {
   "android-sparse-image": { ...archive, format: "android-sparse-image" },
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
+  squashfs: { ...archive, format: "squashfs" },
   romfs: { ...archive, format: "romfs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },

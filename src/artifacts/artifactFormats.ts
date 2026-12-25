@@ -10,6 +10,7 @@ import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSpar
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
+import { SQUASHFS_IMAGE_LIMITATIONS } from "../domain/firmware/squashfsImage.js";
 import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
 import {
   ZIP_PACKAGE_FORMATS,
@@ -82,6 +83,7 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { SquashfsImageArtifactReader } from "./SquashfsImageArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
@@ -659,6 +661,19 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.ubi_image,
+      ),
+  }),
+  squashfs: container("squashfs", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation: SQUASHFS_IMAGE_LIMITATIONS.inventoryScope,
+    createReader: (path, options) =>
+      new SquashfsImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   romfs: container("romfs", {
