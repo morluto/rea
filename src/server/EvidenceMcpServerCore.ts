@@ -273,6 +273,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     registerRetainedEvidenceResource(this, () => ({
       lookup: this.evidenceLookup,
       budgetBytes: this.delivery.resultBudgetBytes,
+      recovery: (evidenceId) =>
+        this.delivery.retainedEvidenceRecovery(evidenceId),
+      listBundle: this.advertisesTool("get_evidence_bundle"),
     }));
   }
 

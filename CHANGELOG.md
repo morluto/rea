@@ -402,6 +402,8 @@
 
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.
 
+- Recommend only available recovery tools when a retained Evidence resource exceeds the MCP response budget. Sessions with bundle export can save the Evidence even when paging is outside the selected tool families. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Skip MCP HTTP initialization when the client disconnects during a session drain or transport connection.
 
 - Stop sizing complete Evidence links when an MCP call is cancelled during summary or error delivery. Retained records stay available to other requests.

@@ -107,8 +107,10 @@ A client that supports resources can read the complete JSON in one
 `resources/read` call. Use the `complete-evidence` link or
 `rea://evidence/<evidence_id>`. The content matches the joined
 `evidence-json` pages. When the connection budget prevents a complete read,
-use the `inspect_analysis_view` call in `error.data.next`. To save Evidence
-locally, use `export_evidence_bundle`.
+`error.data.next` identifies the available recovery. Use the supplied
+`inspect_analysis_view` arguments to page the record, or supply a destination
+path when it names `export_evidence_bundle`. If the catalog exposes neither
+tool, the error omits `next` and the record remains retained in the session.
 
 For a file-backed bundle, import it once if the tool is available and the
 whole bundle belongs in the investigation. Then page the record by retained
