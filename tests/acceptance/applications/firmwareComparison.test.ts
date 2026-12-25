@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -141,7 +142,7 @@ cliTest(
       arguments: ["compare-artifacts", requestPath, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(parseEvidence(result.json)).toEqual(evidence);
+    expect(expectCliEvidence(result.json)).toEqual(evidence);
     const cliBundlePath = join(root, "cli-inspection.json");
     const cliInspection = await run({
       arguments: [

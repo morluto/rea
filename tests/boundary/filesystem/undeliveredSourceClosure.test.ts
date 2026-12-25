@@ -10,6 +10,7 @@ import {
   deliverCliAnalysisEvidence,
   publishCliAnalysisEvidence,
 } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
@@ -74,6 +75,31 @@ const expectPublicationFailure = async (
 const closureOf = (output: unknown) =>
   (output as { details: { source_closure: UndeliveredSourceClosure } }).details
     .source_closure;
+
+it("keeps the source note on a complete fallback when the result cannot be replayed", async () => {
+  const held = source("held");
+  const complete = source("x".repeat(8192), [held.evidence_id]);
+  const outcome = await withCliEvidencePublication(
+    () =>
+      publishCliAnalysisEvidence(ok(complete), {
+        operation: complete.operation,
+        signal: new AbortController().signal,
+        detail: undefined,
+        evidenceOutput: undefined,
+        sourceEvidence: [held],
+        rerunRecoversResult: false,
+      }),
+    { agentBudgetSeed: "8192" },
+  );
+  expect(outcome.failure).toBeUndefined();
+  expect(outcome.value).toMatchObject({
+    evidence_id: complete.evidence_id,
+    source_closure: {
+      complete: false,
+      omitted: [{ evidence_id: held.evidence_id, reason: "not_inlined" }],
+    },
+  });
+});
 
 it("reports never-captured links as explicit omissions without fabricating records", async () => {
   const root = await createTestTempDirectory("rea-closure-missing-");

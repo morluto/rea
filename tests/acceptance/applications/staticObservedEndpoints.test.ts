@@ -1,3 +1,4 @@
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -213,7 +214,7 @@ const assertCliPublication = async (
     arguments: ["inspect-analysis-view", fileViewPath, "--json"],
   });
   expect(cliPage.exitCode, cliPage.stderr).toBe(0);
-  expect(parseEvidence(cliPage.json).normalized_result).toEqual(firstView);
+  expect(expectCliEvidence(cliPage.json).normalized_result).toEqual(firstView);
   const inlineCli = await run({
     arguments: [
       "compare-static-and-observed-endpoints",
@@ -275,7 +276,7 @@ cliTest(
       arguments: ["compare-static-and-observed-endpoints", inputPath, "--json"],
     });
     expect(compared.exitCode, compared.stderr).toBe(0);
-    const complete = parseEvidence(compared.json);
+    const complete = expectCliEvidence(compared.json);
     const report = staticObservedEndpointComparisonSchema.parse(
       complete.normalized_result,
     );

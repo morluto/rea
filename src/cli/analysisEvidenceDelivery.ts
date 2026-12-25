@@ -213,19 +213,22 @@ export const publishCliAnalysisEvidence = async (
           [SOURCE_CLOSURE_FIELD]: sourceClosure,
         } as JsonValue) - NOTE_MEMBER_OVERHEAD_BYTES;
   const overBudget = budgetDelivery(complete, input, noteBytes);
-  if (evidenceOutput === undefined)
-    return overBudget === undefined
-      ? new CliOutcome(
-          sourceClosure === undefined
-            ? complete
-            : { ...complete, source_closure: sourceClosure },
-        )
-      : deliverRetainedSummary(
-          complete,
-          closureInput,
-          overBudget,
-          projectFailure,
-        );
+  if (evidenceOutput === undefined) {
+    if (overBudget !== undefined) {
+      const summary = await deliverRetainedSummary(
+        complete,
+        closureInput,
+        overBudget,
+        projectFailure,
+      );
+      if (summary !== undefined) return summary;
+    }
+    return new CliOutcome(
+      sourceClosure === undefined
+        ? complete
+        : { ...complete, source_closure: sourceClosure },
+    );
+  }
   const outputPath = absoluteCallerPath(evidenceOutput);
   const published = await publishDeliveredEvidence(
     complete,
@@ -289,9 +292,9 @@ const deliverRetainedSummary = async (
   input: CliEvidencePublication,
   overBudget: OverBudgetDelivery,
   projectFailure: (error: AnalysisError) => JsonValue,
-): Promise<CliOutcome> => {
+): Promise<CliOutcome | undefined> => {
   const summary = await overBudgetSummary(complete);
-  if (summary === undefined) return new CliOutcome(complete);
+  if (summary === undefined) return undefined;
   const retained = await retainOverBudgetEvidence(
     complete,
     input,
@@ -307,7 +310,7 @@ const deliverRetainedSummary = async (
     );
   const recovery = rerunRecovery(input, retained?.error.reason);
   return recovery === undefined
-    ? new CliOutcome(complete)
+    ? undefined
     : budgetedSummaryOutcome({ summary }, (withheld) =>
         overBudget(recovery, withheld),
       );
