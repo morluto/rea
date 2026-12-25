@@ -6,7 +6,7 @@ const UNAVAILABLE = {
   blocked: -1,
   dns: -1,
   ssl: -1,
-  connect: 12.5,
+  connect: 1,
   send: -1,
   wait: -1,
   receive: -1,

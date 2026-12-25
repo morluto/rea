@@ -99,7 +99,7 @@ export const decodeHarCapture = (
         ...(adaptedIpv6Entries.has(ordinal) ? ipv6Limitations : []),
         ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
-              `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress, which its HAR writer emits when a request has no remote address. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
+              `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
@@ -126,7 +126,7 @@ export const decodeHarCapture = (
         ...(unavailableTimings !== undefined &&
         unavailableTimingEntries.has(ordinal)
           ? [
-              `This capture declares ${unavailableTimings.producer} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement. Producer declarations are not authenticated.`,
+              `This capture declares ${unavailableTimings.producer} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement, and the other timings may be placeholders too. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
