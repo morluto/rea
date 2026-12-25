@@ -290,8 +290,10 @@ export class Avm2Branches {
     const jump = input.offset - 4;
     if (
       !outer &&
-      this.#guardJoin?.target === input.offset &&
-      target === input.offset
+      target === input.offset &&
+      (this.#guardJoin
+        ? this.#guardJoin.target === target
+        : this.#switch?.isFinalExit(target))
     ) {
       this.#guardJoin = undefined;
       return false;

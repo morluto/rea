@@ -842,7 +842,9 @@ fall through to the next label after a statement when the stack is empty
 and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. In the last arm, a guard
-can also end at the shared exit when an earlier `break` proves its target.
+can also end at a shared exit, including the final void return, when
+an earlier `break` proves its target. REA ignores a redundant jump after
+a guarded return or throw if the jump lands immediately at that exit.
 A conditional return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
