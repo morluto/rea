@@ -3,8 +3,10 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import { readApplicationGraph } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import * as sourceToBundleReference from "../../../src/application/javascript/SourceToBundleReference.js";
-import * as sourceToBundleComparison from "../../../src/domain/javascript/sourceToBundleComparison.js";
+import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
+import * as sourceToBundleSignals from "../../../src/domain/javascript/sourceToBundleSignals.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -153,7 +155,10 @@ it("does not start comparison when cancelled after reading the saved reference",
         );
       return result;
     });
-  const compared = vi.spyOn(sourceToBundleComparison, "compareSourceToBundle");
+  const scored = vi.spyOn(
+    sourceToBundleSignals,
+    "scoreSourceToBundleCandidate",
+  );
   const partial = vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
@@ -162,7 +167,7 @@ it("does not start comparison when cancelled after reading the saved reference",
     if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
     controller.abort();
     resolved.mockRestore();
-    compared.mockRestore();
+    scored.mockRestore();
     partial.mockRestore();
   });
   const args = { ...inputs, reference: { kind: "file", path } };
@@ -176,7 +181,7 @@ it("does not start comparison when cancelled after reading the saved reference",
       (error: unknown) => error,
     );
   expect(resolved).toHaveBeenCalledTimes(1);
-  expect(compared).not.toHaveBeenCalled();
+  expect(scored).not.toHaveBeenCalled();
   expect(outcome).toMatchObject({
     code: "REQUEST_TIMEOUT",
     message: expect.stringContaining("cancelled after loading the reference"),
@@ -196,10 +201,89 @@ it("does not start comparison when cancelled after reading the saved reference",
 
   await client.ping();
   const retry = await call("compare_source_to_bundle", args);
-  expect(compared).toHaveBeenCalledTimes(1);
+  expect(scored.mock.calls.length).toBeGreaterThan(0);
   expect(
     sourceToBundleComparisonResultSchema.parse(retry.normalized_result),
   ).toMatchObject({ summary: { split: 1, unknown: 2 } });
+});
+
+it("stops scoring candidates when an in-progress comparison is cancelled", async () => {
+  const { session, client, inputs, call, reference } =
+    await comparisonFixture("compact");
+  const controller = new AbortController();
+  const reason = "cancelled during source-to-bundle scoring";
+  const score = sourceToBundleSignals.scoreSourceToBundleCandidate;
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const scored = vi
+    .spyOn(sourceToBundleSignals, "scoreSourceToBundleCandidate")
+    .mockImplementationOnce((...args) => {
+      const candidate = score(...args);
+      clock.mockReturnValue(100);
+      queuedCancellation = setImmediate(() =>
+        controller.abort(new Error(reason)),
+      );
+      return candidate;
+    });
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    clock.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: inputs },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(scored).toHaveBeenCalledTimes(1);
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  const source = readApplicationGraph(
+    "compare_source_to_bundle",
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  );
+  if (!source.ok) throw source.error;
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", inputs);
+  expect(scored.mock.calls.length).toBeGreaterThan(2);
+  const result = sourceToBundleComparisonResultSchema.parse(
+    retry.normalized_result,
+  );
+  expect(result).toMatchObject({ summary: { split: 1, unknown: 2 } });
+  const { evidence, graph, rootArtifactSha256 } = source.value;
+  expect(result).toEqual(
+    compareSourceToBundle({
+      reference: reference.value,
+      application: {
+        evidenceId: evidence.evidence_id,
+        graph,
+        rootArtifactSha256,
+      },
+    }),
+  );
 });
 
 const comparisonFixture = async (profile: "compact") => {

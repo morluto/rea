@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Stop `compare_source_to_bundle` before mapping sources when the request is cancelled after loading its reference. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop `compare_source_to_bundle` when the request is cancelled after loading its reference or while scoring candidates. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
