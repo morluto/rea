@@ -18,6 +18,7 @@ import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { exportSwfLossless, type SwfLosslessRecord } from "./swfLossless.js";
 import { exportSwfOpacity } from "./swfOpacity.js";
 import { readSwfImage, type SwfImage } from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
@@ -195,7 +196,7 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 class SwfTags {
   readonly scripts: SwfScript[] = [];
   readonly sounds = new Map<number, SwfSound>();
-  readonly images: SwfImage[] = [];
+  readonly images: (SwfImage | SwfLosslessRecord)[] = [];
   readonly shapes: SwfShapeRecord[] = [];
   readonly soundStreams: SwfSoundStream[] = [];
   readonly streamLimitations = new Set<string>();
@@ -275,6 +276,15 @@ class SwfTags {
           );
         this.actionScript3 =
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
+        break;
+      case 20:
+      case 36:
+        this.images.push({
+          code,
+          bytes,
+          tagOffset: HEADER_BYTES + tagOffset,
+          payloadOffset: HEADER_BYTES + payloadOffset,
+        });
         break;
       case 21:
       case 35:
@@ -719,7 +729,9 @@ const readMovie = (
       stream.finish(mediaBudgets),
     ),
     images: tags.value.images.map((image) =>
-      exportSwfOpacity(image, mediaBudgets),
+      "code" in image
+        ? exportSwfLossless(image, mediaBudgets)
+        : exportSwfOpacity(image, mediaBudgets),
     ),
     shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },

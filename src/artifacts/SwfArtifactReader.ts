@@ -79,6 +79,7 @@ const movieRegions = (movie: SwfMovie) => {
       const picture = region(
         prefix + (entry.metadata.image_format ?? "bin"),
         entry,
+        entry.metadata.conversion === "png",
       );
       const images = [picture];
       if (entry.alpha) images.push(region(prefix + "alpha.zlib", entry.alpha));

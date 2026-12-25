@@ -977,8 +977,8 @@ real start. REA skips that pair. Only an uncompressed movie can report
 a direct `source_location`. An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
-checks the tag code, character ID and any JPEG4 deblocking setting and
-ignores the offset. For separate opacity data, it also checks dimensions.
+checks the tag code, character ID, bitmap format and any JPEG4 deblocking
+setting. It ignores the offset. For separate opacity data, it also checks dimensions.
 
 [`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
 and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
@@ -1005,6 +1005,19 @@ The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
 outside the tag or an extra alpha plane on a PNG or GIF leaves the full
 tag payload available as `.bin`. The filter setting remains available on a
 rejected image if both bytes are present.
+
+For [`DefineBitsLossless`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=142)
+and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=144),
+`bitmap_format: 5` gives one four-byte record per pixel. REA exports an
+RGB or RGBA PNG in the same definition order as embedded images. For
+RGBA pixels, it reverses premultiplication and rounds to the nearest
+channel value. A fully transparent pixel becomes transparent black.
+
+A generated PNG reports `conversion: "png"` and no physical
+`source_location`. Its normalized payload offset points to the compressed
+pixels. The same byte limits apply as for opacity masks. An invalid
+pixel, unsupported format or exhausted limit leaves the complete tag
+payload in `.bin`.
 
 ### Extract vector shapes
 
@@ -1044,7 +1057,7 @@ exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
 share a separate `tag_count` allowance across shapes. SVGs share the media
-allowance with WAVs, joined MP3 streams and opacity masks.
+allowance with WAVs, joined MP3 streams, opacity masks and lossless images.
 
 For a limited shape, `conversion_limits` lists each control that blocked
 the next operation. Each entry gives its `parameter`, the `effective`
@@ -1123,7 +1136,7 @@ prevents assembly. The reader still exposes the blocks it kept.
 If a combined file exceeds the shared media allowance, check
 `conversion_limits` on its first block for the minimum needed. Individual
 blocks remain available. Event sounds use the allowance first, followed
-by combined streams in header order, opacity masks in tag order and then
+by combined streams in header order, images in tag order and then
 shapes.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for

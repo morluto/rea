@@ -107,12 +107,20 @@ export type SwfConversionLimits = z.infer<typeof conversionLimits>;
 
 export const swfImageMetadataSchema = z.strictObject({
   kind: z.literal("swf-image"),
-  tag_code: z.literal([21, 35, 90]),
+  tag_code: z.literal([20, 21, 35, 36, 90]),
+  bitmap_format: z.int().min(0).max(255).exactOptional(),
   deblock_raw: z.int().min(0).max(0xffff).exactOptional(),
   character_id: z.int().min(1).max(0xffff).nullable(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
-  conversion: z.enum(["embedded", "malformed", "unsupported"]),
+  conversion: z.enum([
+    "embedded",
+    "malformed",
+    "unsupported",
+    "png",
+    "limited",
+  ]),
+  conversion_limits: conversionLimits.exactOptional(),
   image_format: z.enum(["jpeg", "png", "gif"]).nullable(),
   width: z.int().positive().nullable(),
   height: z.int().positive().nullable(),
