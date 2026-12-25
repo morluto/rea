@@ -279,16 +279,24 @@ it("reports early partition stream termination as truncated with partition byte 
   try {
     const [entry] = await collectEntries(reader);
     const stream = await reader.open(entry!);
-    await expect(buffer(stream)).rejects.toMatchObject({
+    const failure = await buffer(stream).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
       reason: "truncated",
+      message: expect.stringContaining("decoded byte 1024 of 4096"),
       parseFailure: {
         kind: "truncated",
         format: "android-ota-payload",
-        offset: 1024,
         field: "partition-data",
         extent: { availableBytes: 1024, requiredBytes: 4096 },
       },
     });
+    expect(
+      (failure as { readonly parseFailure: Record<string, unknown> })
+        .parseFailure,
+    ).not.toHaveProperty("offset");
   } finally {
     spy.mockRestore();
     await reader.close();

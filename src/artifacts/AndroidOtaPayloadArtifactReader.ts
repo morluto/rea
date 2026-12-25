@@ -274,9 +274,8 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     const check = async (): Promise<void> => {
       if (bytes < expectedSize)
         throw truncatedFailure(
-          `member ended early (${String(bytes)} of ${String(expectedSize)} byte(s))`,
+          `reconstructed partition ${entry.path} stream ended at decoded byte ${String(bytes)} of ${String(expectedSize)} byte(s)`,
           {
-            offset: bytes,
             field: "partition-data",
             availableBytes: bytes,
             requiredBytes: expectedSize,
