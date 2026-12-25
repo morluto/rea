@@ -19,6 +19,11 @@ import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { readClipActions } from "./swfClipActions.js";
+import {
+  exportSwfShape,
+  type SwfShape,
+  type SwfShapeRecord,
+} from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
@@ -57,6 +62,7 @@ export interface SwfMovie {
   readonly binaryData: readonly SwfBinaryData[];
   readonly scripts: readonly SwfScript[];
   readonly sounds: readonly SwfSound[];
+  readonly shapes: readonly SwfShape[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
 }
 
@@ -180,6 +186,7 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 class SwfTags {
   readonly scripts: SwfScript[] = [];
   readonly sounds = new Map<number, SwfSound>();
+  readonly shapes: SwfShapeRecord[] = [];
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -256,6 +263,17 @@ class SwfTags {
           );
         this.actionScript3 =
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
+        break;
+      case 2:
+      case 22:
+      case 32:
+      case 83:
+        this.shapes.push({
+          code,
+          tagOffset: HEADER_BYTES + tagOffset,
+          payloadOffset: HEADER_BYTES + payloadOffset,
+          bytes,
+        });
         break;
       case DEFINE_SOUND: {
         const sound = readSwfSound(
@@ -608,6 +626,7 @@ const readMovie = (
       signature === "FWS" ? expandedBytes : expandedBytes - body.length,
     ),
   );
+  const shapeWork = new Budget(limits.tag_count);
   const normalizedSha = createHash("sha256")
     .update("FWS")
     .update(source.subarray(3, HEADER_BYTES))
@@ -633,6 +652,9 @@ const readMovie = (
     scripts: tags.value.scripts,
     sounds: Array.from(tags.value.sounds.values(), (sound) =>
       exportSwfSound(sound, media),
+    ),
+    shapes: tags.value.shapes.map((tag) =>
+      exportSwfShape(tag, shapeWork, media),
     ),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });

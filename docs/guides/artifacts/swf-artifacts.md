@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its event sounds, binary data and ActionScript blocks from the movie and
+list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
 its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
 (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
@@ -850,6 +850,30 @@ to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups an
 statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
+
+### Extract vector shapes
+
+At matching paths, artifact comparison checks the tag code and character
+ID. It ignores the shape’s offset.
+
+Each top-level `DefineShape`, `DefineShape2`, `DefineShape3` or
+`DefineShape4` tag has an occurrence in definition order. If REA can
+convert the first shape, select `shapes/1.svg` by its `occurrence_id`.
+Its `character_id` identifies the symbol inside the movie.
+
+The SVG represents the shape in its local coordinate system. The view box
+uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
+and its size uses 20 twips per logical pixel. Straight and quadratic edges,
+solid fills, alpha, winding rules and simple round strokes are supported.
+The SVG omits placement, animation and effects. Its `source_location` is
+null. The normalized offsets refer to the original tag and its payload.
+
+For a shape that needs another paint style, has incomplete geometry or
+exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
+tag payload, starting with the character ID. The `conversion` field reports
+`unsupported`, `malformed` or `limited` respectively. Styles and records
+share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
+share the media allowance described below.
 
 ### Extract event sounds
 

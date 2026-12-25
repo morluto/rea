@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { swfShape } from "../../tests/fixtures/swfShape.js";
 
 import {
   traceAbc,
@@ -310,6 +311,65 @@ describe("SWF tag stream", () => {
   it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
   });
+});
+
+it.each([2, 22, 32, 83] as const)(
+  "exports solid fills and round strokes for shape tag %i",
+  (code) => {
+    const result = decode(
+      swfMovie([swfShape(code, { stroke: true, rule: 4 })]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const entry = result.value.shapes[0]!;
+    expect(entry.metadata).toMatchObject({
+      kind: "swf-shape",
+      character_id: 41,
+      tag_code: code,
+      conversion: "svg",
+    });
+    const svg = entry.bytes.toString();
+    expect(svg).toContain('width="50" height="30" viewBox="0 0 1000 600"');
+    expect(svg).toContain('fill="#1464b4"');
+    expect(svg).toContain('stroke="#321428"');
+    expect(svg).toContain('stroke-width="40"');
+    expect(svg).toContain("M0 0L1000 0L1000 600L0 600L0 0Z");
+    expect(svg.includes("opacity=")).toBe(code === 32 || code === 83);
+    expect(svg).toContain(
+      code === 83 ? 'fill-rule="nonzero"' : 'fill-rule="evenodd"',
+    );
+  },
+);
+
+it("reverses left-hand fills and preserves the quadratic control point", () => {
+  const result = decode(
+    swfMovie([swfShape(32, { reverse: true, curved: true })]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes[0]?.bytes.toString()).toContain("Q500 -100 0 0");
+});
+
+it("preserves the complete tag payload when a vector preview is unavailable", () => {
+  const unsupported = swfShape(32, { fill: 0x40 });
+  const data = swfMovie([
+    unsupported,
+    swfShape(22, { open: true }),
+    swfTag(2, Buffer.of(1)),
+    swfShape(32),
+  ]);
+  const result = decode(data);
+  if (!result.ok) throw new Error(result.error.message);
+  const shapes = result.value.shapes;
+  expect(shapes.map((s) => s.metadata.conversion)).toEqual([
+    "unsupported",
+    "malformed",
+    "malformed",
+    "svg",
+  ]);
+  expect(shapes[0]?.bytes.equals(unsupported.subarray(2))).toBe(true);
+  expect(shapes[2]?.metadata.character_id).toBeNull();
+  const limited = decode(data, data.length, 15);
+  if (!limited.ok) throw new Error(limited.error.message);
+  expect(limited.value.shapes[3]?.metadata.conversion).toBe("limited");
 });
 
 const pcm = (flags: number, frames: number, samples: number[], id = 1) =>

@@ -81,6 +81,16 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   amf: amfPacket.exactOptional(),
 });
 
+export const swfShapeMetadataSchema = z.strictObject({
+  kind: z.literal("swf-shape"),
+  character_id: z.int().min(1).max(0xffff).nullable(),
+  tag_code: z.literal([2, 22, 32, 83]),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),
+});
+export type SwfShapeMetadata = z.infer<typeof swfShapeMetadataSchema>;
+
 export const swfSoundMetadataSchema = z.strictObject({
   kind: z.literal("swf-sound"),
   character_id: z.int().min(1).max(0xffff),
