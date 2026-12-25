@@ -75,6 +75,7 @@ import {
 } from "../process/ProviderDeadline.js";
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
 import { ProviderRunLineage } from "../process/ProviderRunLineage.js";
+import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
 import {
   BridgeStartupCoordinator,
   type StartupCloseHandoff,
@@ -111,13 +112,12 @@ import {
 } from "../config/bridgeMaxRequestBytes.js";
 import {
   admitBridgeReplyLimit,
-  bridgeReplyOversizeError,
   DEFAULT_BRIDGE_MAX_REPLY,
   type BridgeMaxReplyBytes,
 } from "../config/bridgeMaxReplyBytes.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import {
   HopperRequestQueue,
-  type HopperRequestActivity,
   type HopperRequestFailure,
 } from "./HopperRequestQueue.js";
 import {
@@ -352,7 +352,7 @@ export class HopperClient<
     return this.#lineage.snapshot();
   }
 
-  requestActivity(): HopperRequestActivity | null {
+  requestActivity(): BridgeRequestActivity | null {
     return this.#requests.activity();
   }
 
@@ -1331,39 +1331,16 @@ export class HopperClient<
   }
 
   #abortReplyStream(failure: JsonLineBridgeFailure): void {
-    switch (failure.kind) {
-      case "reply_oversize":
-        this.#failAll(
-          bridgeReplyOversizeError(
-            "Hopper",
-            this.#replyLimit,
-            failure.observedBytes,
-          ),
-        );
-        this.#socket?.destroy();
-        return;
-      case "utf8":
-        this.#abortProtocol(
-          "Hopper bridge response is not valid UTF-8",
-          failure.cause,
-        );
-        return;
-      case "envelope":
-        this.#abortProtocol(failure.cause.message, failure.cause);
-        return;
-      case "unknown_id":
-        this.#abortProtocol("Hopper returned an unknown response id");
-        return;
-      case "connection_rejected":
-        this.#abortProtocol(
-          `Hopper rejected the connection: ${failure.cause.message}`,
-          failure.cause,
-        );
-    }
-  }
-
-  #abortProtocol(message: string, cause?: Error): void {
-    this.#failAll(new HopperProtocolError(message, { cause }));
+    const reply = bridgeReplyFailure(
+      "Hopper",
+      failure,
+      this.#replyLimit.source,
+    );
+    this.#failAll(
+      reply.kind === "reply_oversize"
+        ? reply.cause
+        : new HopperProtocolError(reply.message, { cause: reply.cause }),
+    );
     this.#socket?.destroy();
   }
 

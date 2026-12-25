@@ -174,8 +174,23 @@ const removeManagedPath = async (
     await fileSystem.remove(path);
     return item(name, "removed", `Removed ${path}.`);
   } catch (cause: unknown) {
-    return isEnoentError(cause)
-      ? item(name, "skipped", `${path} does not exist.`)
+    if (isEnoentError(cause))
+      return item(name, "skipped", `${path} does not exist.`);
+    const code = reportedSystemCode(cause);
+    const blocked =
+      typeof cause === "object" &&
+      cause !== null &&
+      "path" in cause &&
+      typeof cause.path === "string"
+        ? cause.path
+        : undefined;
+    return blocked !== undefined &&
+      (code === "EBUSY" || code === "EPERM" || code === "EACCES")
+      ? item(
+          name,
+          "failed",
+          `${path} may be partly removed: ${blocked} is in use or protected (${code}). Close REA and any agent app that uses it, then delete ${path} by hand or run uninstall with purge again.`,
+        )
       : item(
           name,
           "failed",
