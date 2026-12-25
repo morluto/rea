@@ -7,6 +7,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -584,7 +585,7 @@ it("pages filtered Unknowns without narrowing MCP completion", async () => {
   }
 });
 
-it("cancels a cold Unknown page and keeps retries consistent across writes", async () => {
+it("cancels Unknown page and prompt completion scans and keeps retries consistent", async () => {
   const session = createTestBinarySession(providerWithCapabilities([]));
   const server = createServer({ kind: "session", session });
   const client = await connectFixtureClient(
@@ -638,6 +639,7 @@ it("cancels a cold Unknown page and keeps retries consistent across writes", asy
   await observed.cancelled(serverSide, "cold Unknown page");
   await observed.settled(serverSide, "cancelled Unknown page");
   expect(observed.replies).toEqual([]);
+  observed.restore();
   expect(dispatch).toHaveBeenCalledTimes(1);
   await expect(client.ping()).resolves.toEqual({});
 
@@ -668,6 +670,48 @@ it("cancels a cold Unknown page and keeps retries consistent across writes", asy
     total: updated.length,
     offset: updated.length - 2,
     next_offset: null,
+  });
+
+  const completionRequest = {
+    ref: { type: "ref/prompt", name: "audit_residual_unknowns" },
+    argument: { name: "unknown_id", value: "" },
+  } as const;
+  const completionController = new AbortController();
+  const transport = vi.spyOn(InMemoryTransport.prototype, "send");
+  onTestFinished(() => transport.mockRestore());
+  dispatch.mockClear().mockImplementationOnce(async () => {
+    completionController.abort(new Error("stop completing Unknown IDs"));
+    await checkpoint();
+  });
+  await expect(
+    client.complete(completionRequest, { signal: completionController.signal }),
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("stop completing Unknown IDs"),
+  });
+  expect(await server.drainRequests()).toBe(true);
+  const completionFrame = transport.mock.calls
+    .map(([frame]) => frame)
+    .find(
+      (frame) => "method" in frame && frame.method === "completion/complete",
+    );
+  if (completionFrame === undefined || !("id" in completionFrame))
+    throw new Error("Expected a completion request frame");
+  expect(
+    transport.mock.calls.some(
+      ([frame]) =>
+        "id" in frame &&
+        frame.id === completionFrame.id &&
+        ("result" in frame || "error" in frame),
+    ),
+  ).toBe(false);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  await expect(client.ping()).resolves.toEqual({});
+  const retry = (await client.complete(completionRequest)).completion;
+  expect(retry).toEqual({
+    values: updated.slice(0, 100),
+    total: updated.length,
+    hasMore: true,
   });
 });
 

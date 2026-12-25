@@ -100,19 +100,19 @@ const compareUnknownIds = (
   right: ResidualUnknown,
 ): number => compareUnicodeCodePoints(left.unknown_id, right.unknown_id);
 
-const UNKNOWN_PAGE_BATCH_ROWS = 512;
+const UNKNOWN_READ_BATCH_ROWS = 512;
 
 function* sortUnknownHeads(
   rows: ResidualUnknown[],
   cooperative: boolean,
 ): Generator<void, ResidualUnknown[]> {
-  if (!cooperative || rows.length <= UNKNOWN_PAGE_BATCH_ROWS)
+  if (!cooperative || rows.length <= UNKNOWN_READ_BATCH_ROWS)
     return rows.sort(compareUnknownIds);
 
   const length = rows.length;
-  for (let start = 0; start < length; start += UNKNOWN_PAGE_BATCH_ROWS) {
+  for (let start = 0; start < length; start += UNKNOWN_READ_BATCH_ROWS) {
     const run = rows
-      .slice(start, start + UNKNOWN_PAGE_BATCH_ROWS)
+      .slice(start, start + UNKNOWN_READ_BATCH_ROWS)
       .sort(compareUnknownIds);
     for (const [index, head] of run.entries()) rows[start + index] = head;
     yield;
@@ -120,7 +120,7 @@ function* sortUnknownHeads(
 
   let ordered = rows;
   let merged = new Array<ResidualUnknown>(length);
-  for (let width = UNKNOWN_PAGE_BATCH_ROWS; width < length; width *= 2) {
+  for (let width = UNKNOWN_READ_BATCH_ROWS; width < length; width *= 2) {
     for (let start = 0; start < length; start += width * 2) {
       const middle = Math.min(start + width, length);
       const end = Math.min(middle + width, length);
@@ -133,7 +133,7 @@ function* sortUnknownHeads(
             compareUnknownIds(ordered[left]!, ordered[right]!) <= 0)
             ? ordered[left++]!
             : ordered[right++]!;
-        if ((index + 1) % UNKNOWN_PAGE_BATCH_ROWS === 0) yield;
+        if ((index + 1) % UNKNOWN_READ_BATCH_ROWS === 0) yield;
       }
     }
     [ordered, merged] = [merged, ordered];
@@ -141,12 +141,22 @@ function* sortUnknownHeads(
   return ordered;
 }
 
-const finishUnknownPageSteps = <Value>(
-  steps: Generator<void, Value>,
-): Value => {
+const finishUnknownSteps = <Value>(steps: Generator<void, Value>): Value => {
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
+};
+
+const finishUnknownRequestSteps = async <Value>(
+  steps: Generator<void, Value>,
+  signal: AbortSignal,
+): Promise<Value | undefined> => {
+  while (!isAborted(signal)) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    await dispatchQueuedInterrupts();
+  }
+  return undefined;
 };
 
 export class EvidenceLedger {
@@ -643,7 +653,7 @@ export class EvidenceLedger {
       )
         rows.push(unknown);
       scanned += 1;
-      if (cooperative && scanned % UNKNOWN_PAGE_BATCH_ROWS === 0) yield;
+      if (cooperative && scanned % UNKNOWN_READ_BATCH_ROWS === 0) yield;
     }
     if (ordered === undefined)
       rows = yield* sortUnknownHeads(rows, cooperative);
@@ -667,7 +677,7 @@ export class EvidenceLedger {
     const end = Math.min(heads.length, start + limit);
     for (let index = start; index < end; index += 1) {
       items.push(structuredClone(heads[index]!));
-      if (cooperative && items.length % UNKNOWN_PAGE_BATCH_ROWS === 0) yield;
+      if (cooperative && items.length % UNKNOWN_READ_BATCH_ROWS === 0) yield;
     }
     return {
       items,
@@ -679,33 +689,48 @@ export class EvidenceLedger {
   }
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
-    return finishUnknownPageSteps(this.#unknownPage(query, false));
+    return finishUnknownSteps(this.#unknownPage(query, false));
   }
 
   async listUnknownsPageForRequest(
     query: UnknownQuery,
     signal: AbortSignal,
   ): Promise<Result<UnknownPage, AnalysisError>> {
-    const steps = this.#unknownPage(query, true);
-    while (!isAborted(signal)) {
-      const step = steps.next();
-      if (step.done) return ok(step.value);
-      await dispatchQueuedInterrupts();
-    }
-    return err(cancelledBy("list_unknowns", signal));
+    const page = await finishUnknownRequestSteps(
+      this.#unknownPage(query, true),
+      signal,
+    );
+    return page === undefined
+      ? err(cancelledBy("list_unknowns", signal))
+      : ok(page);
   }
 
-  listUnresolvedUnknownIds(prefix: string): string[] {
+  *#unresolvedUnknownIds(
+    prefix: string,
+    cooperative: boolean,
+  ): Generator<void, string[]> {
     const exact = this.#unknownHeads.get(prefix);
-    const heads =
-      exact === undefined
-        ? finishUnknownPageSteps(this.#unknownHeadsForQuery({}, false))
-        : [exact];
+    if (exact !== undefined)
+      return exact.status === "resolved" ? [] : [exact.unknown_id];
+
+    const heads = yield* this.#unknownHeadsForQuery({}, cooperative);
     const ids: string[] = [];
-    for (const head of heads)
+    for (const [index, head] of heads.entries()) {
       if (head.status !== "resolved" && head.unknown_id.startsWith(prefix))
         ids.push(head.unknown_id);
+      if (cooperative && (index + 1) % UNKNOWN_READ_BATCH_ROWS === 0) yield;
+    }
     return ids;
+  }
+
+  async listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const steps = this.#unresolvedUnknownIds(prefix, signal !== undefined);
+    return signal === undefined
+      ? finishUnknownSteps(steps)
+      : ((await finishUnknownRequestSteps(steps, signal)) ?? []);
   }
 
   verifyUnknownResolution(

@@ -570,8 +570,11 @@ export abstract class BinarySessionRecords {
     return this.#records.listUnknownsPageForRequest(query, signal);
   }
 
-  listUnresolvedUnknownIds(prefix: string): string[] {
-    return this.#records.listUnresolvedUnknownIds(prefix);
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    return this.#records.listUnresolvedUnknownIds(prefix, signal);
   }
 
   verifyUnknownResolution(unknownId: string): Result<

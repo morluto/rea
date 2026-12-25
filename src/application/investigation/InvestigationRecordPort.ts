@@ -61,7 +61,10 @@ export interface UnknownRegistryPort {
     query: UnknownQuery,
     signal: AbortSignal,
   ): Promise<Result<UnknownPage, AnalysisError>>;
-  listUnresolvedUnknownIds(prefix: string): string[];
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
   verifyUnknownResolution(unknownId: string): Result<
     {
       readonly valid: boolean;

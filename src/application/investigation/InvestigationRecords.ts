@@ -184,8 +184,11 @@ export class InvestigationRecords
     return this.#evidence.listUnknownsPageForRequest(query, signal);
   }
 
-  listUnresolvedUnknownIds(prefix: string): string[] {
-    return this.#evidence.listUnresolvedUnknownIds(prefix);
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    return this.#evidence.listUnresolvedUnknownIds(prefix, signal);
   }
 
   verifyUnknownResolution(unknownId: string) {
