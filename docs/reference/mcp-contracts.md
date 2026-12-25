@@ -2642,6 +2642,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
+SWF audio streams (`swf-sound-stream`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
 SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
