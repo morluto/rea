@@ -1394,6 +1394,8 @@
 
 - Report nonzero data after a DfuSe target name terminator with its file offset and unknown coverage. [#23798](https://github.com/morluto/rea/issues/23798).
 
+- Report nonzero bytes hidden inside an unnamed DfuSe target name field as unknown inventory coverage with the starting file offset instead of complete.
+
 - Recognize DfuSe images cut before the minimum header and suffix, and report the available and required byte counts. [#21121](https://github.com/morluto/rea/pull/21121). Thanks @XiaoBinGan.
 
 - Report truncation when a DfuSe file ends inside its signature. [#22841](https://github.com/morluto/rea/pull/22841). Thanks @XiaoBinGan.
