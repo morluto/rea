@@ -97,7 +97,7 @@ export class SwfSoundStream {
     offset: number,
     spriteId: number | null,
   ) {
-    if (bytes.length < 4) return undefined;
+    if (bytes.length < 4 || bytes[0]! & 0xf0) return undefined;
     const encoding = soundEncoding(bytes[1]!);
     const mp3 = encoding.sound_format === 2;
     if (bytes.length !== (mp3 ? 6 : 4)) return undefined;
