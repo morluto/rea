@@ -1,0 +1,111 @@
+import { z } from "zod";
+import { knownCoverageStatusSchema } from "../coverage.js";
+import { digestSchema } from "../digests.js";
+import {
+  absoluteLocalPathStringSchema,
+  localPathStringSchema,
+} from "../localPath.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+
+export const DELPHI_MAP_OPERATION = "inspect_delphi_map";
+
+export const DELPHI_MAP_FILE_BYTES = {
+  minimum: 1,
+  default_value: 4 * 1024 * 1024,
+  maximum: 16 * 1024 * 1024,
+  unit: "bytes",
+} as const satisfies ParameterBudget;
+
+export const delphiMapFileLimit = (effective: number) =>
+  parameterBudgetLimit("max_file_bytes", DELPHI_MAP_FILE_BYTES, effective);
+
+const address = z
+  .string()
+  .regex(/^[0-9A-Fa-f]+:[0-9A-Fa-f]+$/u)
+  .describe("Recorded hexadecimal segment:offset coordinate");
+const nonnegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const line = nonnegative.positive();
+const collection = z.enum(["publics", "lines"]);
+
+export const inspectDelphiMapInputSchema = z
+  .strictObject({
+    path: absoluteLocalPathStringSchema,
+    collection: collection.default("publics"),
+    address: address.optional().describe("Match an exact MAP segment:offset"),
+    symbol: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Match a complete, case-sensitive name in the publics collection",
+      ),
+    offset: nonnegative.default(0),
+    limit: z.number().int().min(1).max(128).default(32),
+    max_file_bytes: parameterBudgetSchema(DELPHI_MAP_FILE_BYTES),
+  })
+  .refine(
+    (input) => input.collection === "publics" || input.symbol === undefined,
+    {
+      path: ["symbol"],
+      message: "Symbol name filtering requires the publics collection.",
+    },
+  );
+
+const publicLocations = z.strictObject({
+  first_line: line,
+  rows: line,
+});
+const publicRow = z.strictObject({
+  kind: z.literal("public"),
+  address,
+  symbol: z.string(),
+  by_name: publicLocations.nullable(),
+  by_value: publicLocations.nullable(),
+});
+const sourceRow = z.strictObject({
+  kind: z.literal("line"),
+  address,
+  module: z.string(),
+  source: z.string(),
+  section: z.string(),
+  source_line: z.string().regex(/^[0-9]+$/u),
+  map_line: line,
+  header_line: line,
+});
+const table = z.strictObject({
+  first_header_line: line.nullable(),
+  malformed_rows: nonnegative,
+  first_malformed_line: line.nullable(),
+});
+
+export const delphiMapSchema = z.strictObject({
+  artifact: z.strictObject({
+    path: localPathStringSchema,
+    sha256: digestSchema,
+    bytes: nonnegative,
+  }),
+  format: z.literal("rad-studio-style-map"),
+  compiler: z.null(),
+  executable_association: z.literal("unverified"),
+  collection,
+  tables: z.strictObject({ by_name: table, by_value: table, lines: table }),
+  rows: z.array(z.discriminatedUnion("kind", [publicRow, sourceRow])).max(128),
+  page: z.strictObject({
+    status: knownCoverageStatusSchema,
+    table_present: z.boolean(),
+    offset: nonnegative,
+    limit: z.number().int().min(1).max(128),
+    observed_matches: nonnegative,
+    next_offset: nonnegative.nullable(),
+  }),
+  limitations: z.array(z.string()),
+});
+
+export type InspectDelphiMapInput = z.output<
+  typeof inspectDelphiMapInputSchema
+>;
+export type DelphiMapReport = z.output<typeof delphiMapSchema>;
