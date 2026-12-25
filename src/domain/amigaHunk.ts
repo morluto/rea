@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "./nonzeroByteCounts.js";
 import { nulTerminatedBytes } from "./nulTerminatedBytes.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
@@ -462,6 +463,7 @@ class AmigaHunkParser {
   private readonly hunks: HunkDraft[] = [];
   private readonly units: UnitDraft[] = [];
   private readonly limitations: AmigaHunkLimitation[] = [];
+  private readonly namePaddingCounts = new NonzeroByteCounts();
   private readonly entries: AmigaHunkEntry[] = [];
   private symbolBytes = 0;
   private aborted = false;
@@ -518,7 +520,7 @@ class AmigaHunkParser {
         name: unit.name,
         offset: unit.offset,
       })),
-      limitations: this.limitations,
+      limitations: [...this.limitations, ...this.namePadding()],
       entries: this.entries,
     };
   }
@@ -1207,7 +1209,24 @@ class AmigaHunkParser {
     const slice = this.bytes.subarray(this.offset, this.offset + byteLength);
     this.offset += byteLength;
     this.symbolBytes += byteLength;
-    return latin1Name(slice);
+    const name = latin1Name(slice);
+    this.namePaddingCounts.observe(
+      slice.subarray(name.length),
+      this.offset - byteLength + name.length,
+    );
+    return name;
+  }
+
+  private namePadding(): readonly AmigaHunkLimitation[] {
+    const { nonzeroBytes, firstNonzero } = this.namePaddingCounts;
+    if (firstNonzero === undefined) return [];
+    return [
+      {
+        kind: "padding",
+        offset: firstNonzero,
+        detail: `${String(nonzeroBytes)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(firstNonzero)}, are not part of any reported name.`,
+      },
+    ];
   }
 
   private align4(): boolean {

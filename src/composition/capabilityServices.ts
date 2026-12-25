@@ -33,6 +33,7 @@ import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
 import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
+import { createSoliditySourceMapService } from "./soliditySourceMap.js";
 import {
   evmHostSupported,
   evmLimiterAvailability,
@@ -313,6 +314,7 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  soliditySourceMap: service(() => createSoliditySourceMapService()),
   solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>

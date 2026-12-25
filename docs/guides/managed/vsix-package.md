@@ -201,6 +201,28 @@ or inside the fixed record a complete signature opens, reports `truncated` at
 offset 0 with `field: "header"`. `required_bytes` is 4 for the signature and
 the record size otherwise, for example 30 for a local file header.
 
+Two per-call controls bound the work of building a manifest in memory. Each
+defaults to 1,048,576. Select a positive integer for each budget.
+
+- `max_xml_nodes` (`--max-xml-nodes`) counts elements, attributes, text,
+  CDATA, comments and processing instructions in `extension.vsixmanifest`.
+  The maximum is 1,572,864. Large XML trees can use considerably more
+  memory than the file itself.
+- `max_json_values` (`--max-json-values`) counts object keys, scalar values,
+  arrays and objects separately for each JSON document. For example,
+  `{"name":"hello"}` counts as three. The same budget applies independently
+  to the main package, the default title catalog and a directory entry
+  point's `package.json`. The maximum is 2,097,152 per document.
+
+If a primary manifest exceeds its count, increase the control named in
+`details.limit` and retry. Counting stops at the first excess, so
+`details.reported_limits.lower_bound` can be smaller than the full count.
+Increasing the byte budget alone does not change this limit. If the count
+already exceeds the maximum, select a smaller package. A title catalog or
+directory entry point over budget leaves the inventory available with a
+limitation. REA preserves untranslated titles and leaves a directory entry
+point unresolved without guessing an index file.
+
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is
 unsupported. This workflow does not install extensions, verify signatures, or

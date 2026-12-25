@@ -1,4 +1,5 @@
-import { access, cp, symlink } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { access, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { describe, expect } from "vitest";
@@ -24,10 +25,10 @@ const installCliRuntime = async (
   resultOutput = fixtureResultOutput.createCliResultOutput,
 ): Promise<void> => {
   await workspace.mkdir("dist");
-  await cp("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
+  cpSync("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
     recursive: true,
   });
-  await cp(
+  cpSync(
     "dist/generatedPackageMetadata.js",
     workspace.path("dist/generatedPackageMetadata.js"),
   );

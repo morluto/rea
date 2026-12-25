@@ -1,9 +1,12 @@
 import { once } from "node:events";
-import { createServer, type AddressInfo, type Socket } from "node:net";
+import { createServer, type AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { connectLocalSocketOnce } from "./LocalSocketConnection.js";
+import {
+  attachLocalSocket,
+  connectLocalSocketOnce,
+} from "./LocalSocketConnection.js";
 
 for (const transport of ["tcp", "unix"] as const)
   it.skipIf(transport === "unix" && process.platform === "win32")(
@@ -122,4 +125,32 @@ it("reports a synchronous invalid port through the connection result", async () 
     ok: false,
     error: { kind: "error", cause: { code: "ERR_SOCKET_BAD_PORT" } },
   });
+});
+
+it("detaches only the listeners owned by a bridge session", () => {
+  const socket = new Socket();
+  const events = ["data", "end", "error", "close"] as const;
+  const before = events.map((event) => socket.listenerCount(event));
+  const observed: string[] = [];
+  const handlers = (label: string) => {
+    const record = () => {
+      observed.push(label);
+    };
+    return { data: record, end: record, error: record, close: record };
+  };
+  const first = attachLocalSocket(socket, handlers("first"));
+  const next = attachLocalSocket(socket, handlers("next"));
+  try {
+    first.detach();
+    first.detach();
+    socket.emit("data", Buffer.from("ok"));
+    expect(observed).toEqual(["next"]);
+    expect(events.map((event) => socket.listenerCount(event))).toEqual(
+      before.map((count) => count + 1),
+    );
+    next.detach();
+    expect(events.map((event) => socket.listenerCount(event))).toEqual(before);
+  } finally {
+    socket.destroy();
+  }
 });

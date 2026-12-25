@@ -554,11 +554,16 @@ it("serves every input schema within Codex's compaction threshold with setting I
       detail: { enum: ["complete", "summary"] },
       cdp_endpoint: { pattern: expect.any(String) },
       discovery_timeout_ms: { minimum: 1 },
+      target_id: { description: expect.stringContaining("CDP target") },
     },
   });
-  expect(
-    bundle?.inputSchema.properties?.include_console_text,
-  ).not.toHaveProperty("description");
+  expect(bundle?.description).toContain(
+    "`include_script_sources` must be true",
+  );
+  for (const key of ["include_console_text", "include_script_sources"])
+    expect(bundle?.inputSchema.properties?.[key]).not.toHaveProperty(
+      "description",
+    );
   const settings = served.find(
     ({ name }) => name === "update_analysis_settings",
   );

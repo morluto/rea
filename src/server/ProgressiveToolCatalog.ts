@@ -77,11 +77,8 @@ export class ProgressiveToolCatalog {
     });
   }
 
-  unloadedTools(): ReadonlySet<string> {
-    const unloaded = new Set<string>();
-    for (const [name, { registered }] of this.tools)
-      if (!registered.enabled) unloaded.add(name);
-    return unloaded;
+  isUnloaded(name: string): boolean {
+    return this.tools.get(name)?.registered.enabled === false;
   }
 
   private inputSchemaFor(registered: RegisteredTool): Record<string, unknown> {

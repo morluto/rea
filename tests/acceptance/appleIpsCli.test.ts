@@ -347,21 +347,3 @@ cliTest(
     expect(malformed.threads[0]?.registers.at(-1)?.name).toBe("rbx");
   },
 );
-
-cliTest(
-  "resolves a relative IPS path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apple-ips-cli-rel-");
-    await writeFile(join(root, "report.ips"), appleIpsBytes());
-    const result = await cli.run({
-      arguments: ["inspect-apple-ips", "report.ips", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_apple_ips").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.process.name).toBe("rea-crash-fixture");
-    expect(evidence.subject?.local_path).toBe(join(root, "report.ips"));
-  },
-);

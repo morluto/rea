@@ -1232,12 +1232,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads ELF and PE hardening through the CLI and MCP",
       ),
     ),
-    covered(
-      test(
-        "tests/boundary/filesystem/binaryHardening.test.ts",
-        "returns typed resource and cancellation failures and leaves bytes unchanged",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-cdp-browser": {
     ownership: "connection",
@@ -1334,7 +1329,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "inspects a fixture .deb without installing it or running maintainer scripts",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/debPackage.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-devicetree": inProcess(
     covered(
@@ -1380,7 +1375,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "preserves explicit DWARF defaults in Evidence across CLI and MCP",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-native-toolchain": inProcess(
     covered(
@@ -1389,7 +1384,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "identifies a toolchain through CLI and MCP with the same Evidence",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-elf-debug-link": inProcess(
     covered(
@@ -1416,7 +1411,12 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports needed libraries, RUNPATH tokens, and versioned imports through the public CLI",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/elfDependencies.test.ts"),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/ElfDependenciesService.test.ts",
+        "retains a completed observation if the caller cancels while the provider completes",
+      ),
+    ),
   ),
   "rea-elf-notes": inProcess(
     covered(
@@ -1425,7 +1425,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/elfNotes.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-elf-unwind-ranges": inProcess(
     covered(
@@ -1434,7 +1434,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "accepts a header whose search table is omitted, as GNU ld writes it",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/elfUnwindRanges.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-erlang-beam": inProcess(
     covered(
@@ -1443,7 +1443,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports BEAM tables and code for a path relative to the CLI working directory",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/erlangBeam.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-esp-nvs": inProcess(
     covered(
@@ -1453,6 +1453,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-solidity-source-map": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/soliditySourceMapMcpCli.test.ts",
+        "maps the same PCs through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/SoliditySourceMapProvider.test.ts"),
   ),
   "rea-solidity-metadata": inProcess(
     covered(
@@ -1612,7 +1621,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports license, duplicate aliases, and version CRCs through the public CLI",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/kernelModule.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-labview-rsrc": inProcess(
     covered(
@@ -1672,7 +1681,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports PKCS#7 signer identity and BER lengths through both adapters",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peCertificates.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-imports": inProcess(
     covered(
@@ -1681,7 +1690,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "retains partial Evidence for an import name beyond the read allowance",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peImports.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-load-config": inProcess(
     covered(
@@ -1690,7 +1699,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "retains completed PE acquisition through %s",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peLoadConfig.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-overlay": inProcess(
     covered(
@@ -1699,7 +1708,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "retains completed PE acquisition through %s",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peOverlay.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-resources": inProcess(
     covered(
@@ -1708,7 +1717,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "admits the largest measured stock Windows resource table by default",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peResources.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-unwind-ranges": inProcess(
     covered(
@@ -1717,7 +1726,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads x64 exception-directory ranges identically over CLI and MCP",
       ),
     ),
-    typedFailures("src/native/pe/PeUnwindRangesProvider.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-macho-function-starts": inProcess(
     covered(
@@ -1726,7 +1735,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads Mach-O function starts identically over CLI and packaged MCP",
       ),
     ),
-    typedFailures("src/native/apple/MachoFunctionStartsProvider.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-playwright-browser-scenario": {
     ownership: "process",
@@ -2066,7 +2075,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports Shell Link facts through CLI and stdio MCP",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/windowsShortcut.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-firmware-architecture-candidates": inProcess(
     covered(

@@ -878,7 +878,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
         run: >-
           node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -895,6 +895,8 @@ jobs:
         if: >-
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
+        env:
+          NODE_OPTIONS: "--max-semi-space-size=32"
         run: >-
           node node_modules/vitest/vitest.mjs --merge-reports
           --reporter=minimal --silent=false
@@ -1123,7 +1125,7 @@ jobs:
       - run: npm run verify:windows-native:artifact
       - name: Verify NativeAOT diagnostic applicability on this host
         run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
-      - run: npm run verify:package
+      - run: node --run verify:package
         env:
           npm_config_cache: ${{ steps.npm-cache.outputs.path }}
           REA_VERIFIED_PACKAGE_DIRECTORY: ${{ needs.changes.outputs.tier == 'full' && matrix.platform == 'linux' && matrix.architecture == 'x64' && '.cache/verified-package' || '' }}
