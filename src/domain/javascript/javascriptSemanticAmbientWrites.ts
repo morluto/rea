@@ -23,6 +23,7 @@ import {
   ambientEffectCovers,
   selectAmbientEffects,
   ambientPathMayObserveAt,
+  evalCallMayPrecede,
   opaqueCodeMayChangeGlobalRead,
   semanticEffectMayFollow,
   semanticEffectMayPrecede,
@@ -77,12 +78,13 @@ export const mappedCommonJsArgumentsMayChangeParameterAt = (
   return (
     index >= 0 &&
     javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
-    (ambientPathMayObserveAt(
-      state,
-      read,
-      ["global", "arguments", String(index)],
-      "contents",
-    ) ||
+    (evalCallMayPrecede(state, read) ||
+      ambientPathMayObserveAt(
+        state,
+        read,
+        ["global", "arguments", String(index)],
+        "contents",
+      ) ||
       resolveSemanticBindingState(
         state,
         state.program,

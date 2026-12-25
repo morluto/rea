@@ -159,6 +159,15 @@ export const semanticOpaqueGlobalMayHaveChanged = (
     (effect) => semanticEffectTiming(read, effect, state) !== "after",
   );
 
+const opaqueLookupMayTargetBinding = (
+  state: JavaScriptSemanticAnalysisState,
+  site: t.Node,
+  binding: JavaScriptSemanticBindingState,
+): boolean => {
+  const lookup = semanticBindingLookupAt(state, site, binding.name);
+  return "binding" in lookup && lookup.binding.bindingId === binding.bindingId;
+};
+
 function* semanticOpaqueBindingEffects(
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
@@ -173,8 +182,7 @@ function* semanticOpaqueBindingEffects(
     for (const node of state.opaqueEffects.byScope.get(scope) ?? [])
       if (
         kind === "reference" ||
-        resolveSemanticBindingState(state, node, binding.name)?.bindingId ===
-          binding.bindingId
+        opaqueLookupMayTargetBinding(state, node, binding)
       )
         yield node;
     for (const child of state.opaqueEffects.children.get(scope) ?? [])
@@ -256,8 +264,7 @@ const semanticOpaqueNameMayHaveChanged = (
         (effect) =>
           state.opaqueEffects.sloppySites.has(effect) &&
           (binding === undefined ||
-            resolveSemanticBindingState(state, effect, binding.name)
-              ?.bindingId === binding.bindingId) &&
+            opaqueLookupMayTargetBinding(state, effect, binding)) &&
           semanticEffectTiming(read, effect, state) !== "after" &&
           !semanticReadPrecedesEffectWithinActivation(
             read,

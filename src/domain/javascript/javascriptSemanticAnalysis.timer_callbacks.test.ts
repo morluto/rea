@@ -234,3 +234,32 @@ it("keeps a Node timer when a classic script can change its global var", () => {
   expect(calls("var")).toEqual([{ kind: "schedule", method: "setTimeout" }]);
   expect(calls("const")).toEqual([]);
 });
+
+it("keeps a callback that eval may rebind across a with environment", () => {
+  const timers = (body: string) =>
+    analyzeCommonJsSemanticFixture(`
+      function run() {
+        const { setTimeout } = require("node:timers");
+        let callback = "code";
+        with ({}) { ${body} }
+        setTimeout(callback, 0);
+      }
+      run();
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+  const rebind = 'eval("callback = () => {}");';
+  expect(timers(rebind)).toEqual([{ kind: "schedule", method: "setTimeout" }]);
+  expect(timers(`let callback; ${rebind}`)).toEqual([]);
+});
+
+it("keeps a mapped wrapper callback changed by eval beneath a shadowed name", () => {
+  const timers = (directive: string) =>
+    analyzeCommonJsSemanticFixture(`
+      ${directive}
+      const { setTimeout } = require("node:timers");
+      var require = "code";
+      { let require; eval("arguments[1] = () => {}"); }
+      setTimeout(require, 0);
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+  expect(timers("")).toEqual([{ kind: "schedule", method: "setTimeout" }]);
+  expect(timers('"use strict";')).toEqual([]);
+});
