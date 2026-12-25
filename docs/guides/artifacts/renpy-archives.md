@@ -32,7 +32,10 @@ a name already used (ignoring case and Unicode composition), is listed as `unnam
 `unnamed-2` and so on when the archive already uses that name.
 
 Some indexes split a file over several ranges or keep its first bytes in the
-index. These members are listed, but their bytes are not extracted.
+index. These members are listed, but their bytes are not extracted. They have no
+`source_location`, because no single range holds the file. `declared_size` is also
+absent (`null`) when a range lies outside the archive or the index holds some of
+the bytes.
 
 Compiled scripts (`.rpyc`) are extracted as stored. They are not decompiled.
 
@@ -44,7 +47,8 @@ writes before each file. Otherwise it is `unknown`, with a limitation.
 
 ## Limits
 
-An index can use up to 64 MiB, stored or decompressed, and 4,194,304 pickle steps,
-which is several hundred thousand files. This release has no runtime override for
-them. A list of ranges that several files share counts once for each
-file. Member bytes share `artifact_limits.expanded_bytes`.
+An index can use up to 64 MiB, stored or decompressed, and 4,194,304 pickle steps.
+The objects those steps create can use an estimated 256 MiB, including any the
+index later discards. An index of 150,000 ordinary files fits. This release has
+no runtime override for these limits. A list of ranges that several files share
+counts once for each file. Member bytes share `artifact_limits.expanded_bytes`.

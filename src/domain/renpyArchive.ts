@@ -113,8 +113,8 @@ export interface RenpyIndexFile {
 
 export interface RenpyArchiveEntry {
   readonly path: string;
-  readonly offset: number;
-  readonly size: number;
+  readonly offset: number | null;
+  readonly size: number | null;
   readonly unavailable: string | undefined;
   readonly metadata: RenpyArchiveEntryMetadata;
 }
@@ -169,8 +169,10 @@ export const layoutRenpyArchive = async (
     return {
       path:
         path ?? `${fallbackDirectory}/${String(position).padStart(6, "0")}.bin`,
-      offset: segments[0]?.extent?.offset ?? 0,
-      size: segments.reduce((total, { size }) => total + size, 0),
+      offset: unavailable === undefined ? segments[0]!.extent!.offset : null,
+      size: segments.every(({ extent, hasPrefix }) => extent && !hasPrefix)
+        ? segments.reduce((total, { extent }) => total + extent!.size, 0)
+        : null,
       unavailable,
       metadata: {
         kind: "renpy-archive-entry",
@@ -189,7 +191,8 @@ export const layoutRenpyArchive = async (
     limitations.push(
       `${String(renamed)} Ren'Py archive member(s) have a repeated or unsafe name and are listed by index.`,
     );
-  extents.push(...(await paddingExtents(extents, isPadding)));
+  for (const extent of await paddingExtents(extents, isPadding))
+    extents.push(extent);
   const gaps = unaccountedBytes(0, fileSize, extents);
   if (gaps.firstOffset !== null)
     limitations.push(
@@ -221,7 +224,6 @@ const unusedDirectory = (used: ReadonlySet<string>): string => {
 
 interface PlacedSegment {
   readonly extent: Extent | undefined;
-  readonly size: number;
   readonly hasPrefix: boolean;
 }
 
@@ -237,7 +239,6 @@ const placeSegment = (
     offset >= 0n && length >= 0n && offset + length <= BigInt(fileSize);
   return {
     extent: fits ? { offset: Number(offset), size: Number(length) } : undefined,
-    size: fits ? Number(length) : 0,
     hasPrefix: segment.hasPrefix,
   };
 };

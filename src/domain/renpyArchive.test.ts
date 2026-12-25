@@ -102,6 +102,29 @@ describe("Ren'Py archive layout", () => {
       expect.stringContaining("exactly one byte range"),
       undefined,
     ]);
+    expect(entries.map(({ offset, size }) => [offset, size])).toEqual([
+      [null, 10],
+      [null, null],
+      [null, null],
+      [null, 0],
+      [40, 60],
+    ]);
+  });
+
+  it("lays out more files than one call can take as arguments", async () => {
+    const files = Array.from({ length: 150_000 }, (_, at) => ({
+      name: String(at),
+      segments: [segment(25 + at * 20 + 17, 3)],
+    }));
+    const indexOffset = 25 + files.length * 20;
+    const { entries, limitations } = await layoutRenpyArchive(
+      indexOffset + 50,
+      { version: "2.0", bytes: 25, indexOffset, key: null },
+      { storedBytes: 50, files },
+      () => Promise.resolve(true),
+    );
+    expect(entries).toHaveLength(files.length);
+    expect(limitations).toEqual([]);
   });
 
   it.each(["unnamed/000001.bin", "Unnamed/other.txt", "unnamed"])(

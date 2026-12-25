@@ -80,6 +80,10 @@ describe("Ren'Py archive reader", () => {
     try {
       const entries: ArtifactEntry[] = [];
       for await (const entry of reader.entries()) entries.push(entry);
+      expect(entries[0]).toMatchObject({
+        byteOffset: null,
+        declaredSize: null,
+      });
       await expect(reader.open(entries[0]!)).rejects.toMatchObject({
         reason: "unavailable",
       });
@@ -155,10 +159,35 @@ describe("Ren'Py archive index", () => {
     );
   });
 
+  it.each([
+    ["lists", "(", "]", "1}."],
+    ["nested tuples", "N", "\x85", "0}."],
+    ["calls", "cx\ny\nq\0(", "h\0)R", "1}."],
+    ["memo entries", "(", "N\x94", "1}."],
+    ["recalled values", "Nq\0(", "h\0", "1}."],
+    ["marks", "", "(1", "}."],
+    ["extension references", "(", "\x82\x01", "1}."],
+    ["object states", "cx\ny\n)R", "Nb", "0}."],
+    ["set items", "\x8f", "(N\x90", "0}."],
+    ["dictionaries", "(", "}NNs", "1}."],
+  ])("counts discarded %s in an index", (_name, start, repeated, end) => {
+    const stored = deflateSync(
+      Buffer.from(start + repeated.repeat(20_000) + end, "latin1"),
+    );
+    const readWith = (maxIndexMemory: number) =>
+      readRenpyIndex(stored, 0, {
+        ...DEFAULT_RENPY_INDEX_LIMITS,
+        maxIndexMemory,
+      }).files;
+    expect(readWith(DEFAULT_RENPY_INDEX_LIMITS.maxIndexMemory)).toEqual([]);
+    expect(() => readWith(256 * 1024)).toThrow("262144 bytes of memory");
+  });
+
   it("bounds index bytes, pickle steps and member bytes", async () => {
     const bytes = renpyArchive(DATA, INDEX);
     for (const limits of [
       { maxIndexBytes: INDEX.length - 1 },
+      { maxIndexMemory: 512 },
       { maxIndexSteps: 5 },
     ])
       await expect(read(bytes, limits)).rejects.toMatchObject({

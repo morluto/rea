@@ -801,9 +801,10 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
-Ren'Py archive parsing enforces two representation allowances: a 64 MiB index
-("The Ren'Py archive index byte allowance") and 4,194,304 pickle steps ("The
-Ren'Py archive index step allowance"). This release has no runtime override for
+Ren'Py archive parsing enforces three representation allowances: a 64 MiB index
+("The Ren'Py archive index byte allowance"), an estimated 256 MiB of parsed index
+objects ("The Ren'Py archive index memory allowance") and 4,194,304 pickle steps
+("The Ren'Py archive index step allowance"). This release has no runtime override for
 them. See [Ren'Py archives](../guides/artifacts/renpy-archives.md).
 
 Linux romfs parsing enforces five representation allowances: 64 nested

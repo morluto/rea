@@ -17,11 +17,13 @@ import {
   indexLimit,
   readRenpyIndex,
   RENPY_INDEX_BYTES_LIMIT,
+  RENPY_INDEX_MEMORY_LIMIT,
   RENPY_INDEX_STEPS_LIMIT,
   type RenpyIndexLimits,
 } from "./renpyIndexPickle.js";
 import {
   ArtifactEntryContentUnavailable,
+  type ArtifactEntry,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
@@ -30,11 +32,10 @@ import {
   PositionalArtifactReader,
   positionalParseFailure,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
   type PositionalParserAllowance,
 } from "./PositionalArtifactReader.js";
 
-type RenpyReaderEntry = PositionalArtifactEntry & {
+type RenpyReaderEntry = ArtifactEntry & {
   readonly formatMetadata: RenpyArchiveEntryMetadata;
 };
 
@@ -156,6 +157,16 @@ const ALLOWANCES: ReadonlyMap<string, PositionalParserAllowance> = new Map([
     {
       fixedAllowance: {
         name: "The Ren'Py archive index byte allowance",
+        unit: "bytes",
+      },
+      boundary: "memory",
+    },
+  ],
+  [
+    RENPY_INDEX_MEMORY_LIMIT,
+    {
+      fixedAllowance: {
+        name: "The Ren'Py archive index memory allowance",
         unit: "bytes",
       },
       boundary: "memory",

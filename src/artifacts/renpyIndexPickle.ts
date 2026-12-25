@@ -24,15 +24,18 @@ import {
 } from "../domain/pickle/PickleWalker.js";
 
 export const RENPY_INDEX_BYTES_LIMIT = "renpy_archive.index_bytes";
+export const RENPY_INDEX_MEMORY_LIMIT = "renpy_archive.index_memory";
 export const RENPY_INDEX_STEPS_LIMIT = "renpy_archive.index_steps";
 
 export interface RenpyIndexLimits {
   readonly maxIndexBytes: number;
+  readonly maxIndexMemory: number;
   readonly maxIndexSteps: number;
 }
 
 export const DEFAULT_RENPY_INDEX_LIMITS: RenpyIndexLimits = {
   maxIndexBytes: 64 * 1024 * 1024,
+  maxIndexMemory: 256 * 1024 * 1024,
   maxIndexSteps: 4_194_304,
 };
 
@@ -91,7 +94,14 @@ export const indexLimit = (name: string, maximum: number, unit: string) =>
   );
 
 const walkIndex = (bytes: Buffer, limits: RenpyIndexLimits): PickleNode => {
-  const objects = new Budget(limits.maxIndexBytes);
+  const memory = new Budget(limits.maxIndexMemory);
+  const heap = {
+    charge: (bytes: number) => {
+      memory.charge(bytes, () =>
+        indexLimit(RENPY_INDEX_MEMORY_LIMIT, memory.maximum, "bytes of memory"),
+      );
+    },
+  };
   const walker = new PickleWalker(
     { fileOffset: null, member: "the archive index" },
     new PickleWork(
@@ -100,13 +110,8 @@ const walkIndex = (bytes: Buffer, limits: RenpyIndexLimits): PickleNode => {
         max_pickle_memo_entries: limits.maxIndexSteps,
       },
       RENPY_ARCHIVE_FORMAT,
-      {
-        charge: (bytes) => {
-          objects.charge(bytes, () =>
-            indexLimit(RENPY_INDEX_BYTES_LIMIT, objects.maximum, "bytes"),
-          );
-        },
-      },
+      heap,
+      heap,
     ),
   );
   try {
@@ -115,7 +120,7 @@ const walkIndex = (bytes: Buffer, limits: RenpyIndexLimits): PickleNode => {
     if (!(cause instanceof ParseFailureError)) throw cause;
     if (
       cause.failure.kind === "limit" &&
-      cause.failure.limit.name !== RENPY_INDEX_BYTES_LIMIT
+      cause.failure.limit.name !== RENPY_INDEX_MEMORY_LIMIT
     )
       throw indexLimit(
         RENPY_INDEX_STEPS_LIMIT,

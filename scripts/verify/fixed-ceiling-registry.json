@@ -165,6 +165,10 @@
       "class": "representation",
       "reason": "Bounds the stored and decompressed pickle index (64 MiB) so a small archive cannot expand into an unbounded index."
     },
+    "\"The Ren'Py archive index memory allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the estimated memory of parsed pickle objects (256 MiB) so an index of a few kilobytes cannot expand into gigabytes of discarded lists, calls or memo entries."
+    },
     "\"The Ren'Py archive index step allowance\"": {
       "class": "representation",
       "reason": "Bounds pickle instructions and memo entries (4,194,304) so a compact index cannot build an unbounded object tree."
