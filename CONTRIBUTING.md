@@ -297,6 +297,10 @@ and overridden. Run that check separately with `nix build --no-link -L
 test in a separate offline NixOS guest. The guest user enables REA, runs
 setup, disables REA and reactivates the original generation. The saved
 MCP command must work again without rewriting the client configuration.
+A second user gets REA through the NixOS Home Manager module with
+`home-manager.useUserPackages`. The test runs the saved MCP command from
+that user’s profile without relying on `PATH` and confirms that REA stays
+off the system path.
 Both checks use the same Home Manager pin, independent of the user-facing
 flake. They leave your own Home Manager configuration untouched.
 
