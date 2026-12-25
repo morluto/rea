@@ -1012,6 +1012,28 @@ it("reads the .debug_info outside a section group before grouped copies", async 
   });
 });
 
+it("keeps companion section selection for an ELF object with only grouped info", async () => {
+  const grouped = namedUnit({ version: 5, name: "grouped.cpp" });
+  const read = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_abbrev", body: grouped.abbrev, flags: 0x200n },
+        { name: ".debug_abbrev", body: compileUnitAbbrev([]) },
+      ],
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.units).toMatchObject([
+    {
+      unit_type: 1,
+      name: { state: "present", value: "grouped.cpp" },
+      producer: { state: "present", value: "clang" },
+    },
+  ]);
+  expect(read.value.coverage.status).toBe("complete");
+});
+
 it("reports DWARF 4 type unit sections it does not read as partial", async () => {
   const named = namedUnit({ name: "types.c" });
   const types = frameUnit(Buffer.alloc(24, 1));

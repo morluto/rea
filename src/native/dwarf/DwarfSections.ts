@@ -31,6 +31,8 @@ import { readMachoImageFromReader } from "../../domain/apple/machoImage.js";
 import {
   readElfDirectoryFromReader,
   readPeSectionDirectory,
+  type ElfSectionDirectory,
+  type NativeSection,
   type NativeSectionDirectory,
 } from "../../domain/native/nativeSectionDirectory.js";
 import {
@@ -463,6 +465,27 @@ const finish = (image: ImageIdentity): LocatedDwarfImage => {
   };
 };
 
+function* elfDwarfReadOrder(
+  directory: ElfSectionDirectory,
+): Iterable<NativeSection> {
+  if (directory.elf_type !== ET_REL) {
+    yield* directory.sections;
+    return;
+  }
+  // DWARF 5 type units can precede the compile unit in grouped .debug_info.
+  const groupedInfo: NativeSection[] = [];
+  for (const section of directory.sections) {
+    if (
+      (section.flags & SHF_GROUP) !== 0n &&
+      section.name !== null &&
+      objectSectionRole(section.name) === ".debug_info"
+    )
+      groupedInfo.push(section);
+    else yield section;
+  }
+  yield* groupedInfo;
+}
+
 const locateElf = async (
   source: ByteSource,
   budget: InflateBudget,
@@ -485,12 +508,7 @@ const locateElf = async (
   const chosen = new Map<DwarfSectionRole, number>();
   const satisfied = new Set<DwarfSectionRole>();
   const readStored = storedDwarfSections(source);
-  const ungroupedFirst = directory.sections.toSorted(
-    (left, right) =>
-      Number((left.flags & SHF_GROUP) !== 0n) -
-      Number((right.flags & SHF_GROUP) !== 0n),
-  );
-  for (const section of ungroupedFirst) {
+  for (const section of elfDwarfReadOrder(directory)) {
     if (section.name_state !== "known" || section.name === null)
       throw new BinaryFormatFailure(
         "unsupported",
