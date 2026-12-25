@@ -56,6 +56,21 @@ const skipsSibling = (input: AbcCursor, arm: Arm, join: number | undefined) => {
   return check.byte() === 0x10 && branchTarget(check) === join;
 };
 
+const skipsAlternateJump = (
+  input: AbcCursor,
+  arm: Arm,
+  strings: readonly string[],
+) => {
+  if (arm.first || input.offset + 4 !== arm.end) return false;
+  const alternate = new AbcCursor(input.reader);
+  alternate.offset = arm.end;
+  alternate.skipDebug(strings);
+  return (
+    input.reader.bytes[alternate.offset] === 0x10 &&
+    skipsSibling(input, arm, alternate.offset + 4)
+  );
+};
+
 const exitsBottomTest = (
   input: AbcCursor,
   target: number,
@@ -461,7 +476,13 @@ export class Avm2Branches {
           enclosing.named = true;
         }
         const statement = exits ? `break loop${enclosing.label};` : "continue;";
-        if (parent?.end === input.offset && !parent.depth)
+        if (
+          parent &&
+          !parent.depth &&
+          !source.stack.length &&
+          (parent.end === input.offset ||
+            skipsAlternateJump(input, parent, this.strings))
+        )
           return source.emit(statement);
         if (!parent && this.#switch.jumpFromCase(input, target, statement))
           return;

@@ -1103,6 +1103,76 @@ it("continues from a guard in a case without executing the switch successor", ()
   });
 });
 
+const pairedExits = (
+  first: number,
+  second: number,
+  skip = 4,
+  prefix: number[] = [],
+) => {
+  const tail = [0xc2, 1];
+  const last = [
+    ...condition([
+      ...jump(14 + prefix.length + first),
+      ...jump(skip + prefix.length),
+    ]),
+    ...prefix,
+    ...jump(6 + second),
+    ...jump(0),
+  ];
+  return whileBody(continued(last, last.length, tail));
+};
+
+it.each([
+  [0, 5, "continue;", "break loop4;"],
+  [5, 0, "break loop4;", "continue;"],
+] as const)(
+  "distinguishes the two loop destinations in a switch guard %i / %i",
+  (first, second, yes, no) => {
+    expect(infer(pairedExits(first, second))).toEqual({
+      status: "inferred",
+      source: [
+        "loop4: while (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      break;",
+        "    case 0:",
+        "      if (arg1) {",
+        "        " + yes,
+        "      } else {",
+        "        " + no,
+        "      }",
+        "      break;",
+        "  }",
+        "  arg1 = int(int(arg1) + 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("checks debug records before the alternate loop transfer", () => {
+  const plain = infer(pairedExits(5, 0));
+  expect(plain.status).toBe("inferred");
+  expect(infer(pairedExits(5, 0, 4, [0xf0, 0x81, 1, 0xf1, 1]))).toEqual(plain);
+  expect(infer(pairedExits(5, 0, 4, [0xc2, 1]))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(pairedExits(5, 0, 4, [0xf1, 0x7f]))).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it("requires both loop destinations and a jump over exactly the alternate arm", () => {
+  for (const code of [
+    pairedExits(0, 5, 3),
+    pairedExits(5, 0, 5),
+    pairedExits(1, 5),
+    pairedExits(5, 2),
+  ])
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
 const nestedContinue = (dead: number[], shift = 0) => {
   const tail = [0xc2, 1];
   const rest = [...jump(0), 0xc3, 1, ...jump(0)];
