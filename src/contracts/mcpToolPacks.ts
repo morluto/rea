@@ -17,6 +17,11 @@ export const MCP_TOOL_PACKS = [
     label: "Firmware and UEFI",
     families: ["firmware", "uefi", "direct", "session"],
   },
+  {
+    id: "evidence",
+    label: "Review saved results",
+    families: ["application", "session"],
+  },
   { id: "all", label: "All current tools", families: TOOL_FAMILY_IDS },
 ] as const satisfies readonly {
   id: string;

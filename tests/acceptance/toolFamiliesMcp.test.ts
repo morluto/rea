@@ -87,6 +87,22 @@ it.each([
   },
 );
 
+it.each([
+  ["session", "inspect_analysis_view", "evidence"],
+  ["application", "import_evidence_bundle", "evidence"],
+  ["managed,session", "inspect_analysis_view", "all"],
+])("keeps %s when recommending a pack for %s", async (scope, name, pack) => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: scope,
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const refused = parseMcpToolError(
+    await call("discover_tools", { names: [name] }),
+  ).error;
+  expect(refused.remediation.action).toContain(`--tool-pack ${pack}`);
+  await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
+});
+
 it("keeps the selected family when recommending a pack for a session tool", async () => {
   const { client, call } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: "javascript-runtime",

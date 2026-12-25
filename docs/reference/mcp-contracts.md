@@ -3090,10 +3090,13 @@ The catalog profile is independent of this selection.
 | `web`      | `browser,electron,javascript-runtime,session` |
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
+| `evidence` | `application,session`                         |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
+The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
+so the agent can page through supported results from a saved bundle.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the
