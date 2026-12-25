@@ -76,6 +76,7 @@ interface ActionBindings {
   readonly registers: Map<number, string>;
   readonly limit: number | undefined;
   readonly references: Set<string>;
+  readonly generatedNames: Set<string>;
   readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly caseInsensitive: boolean;
@@ -94,7 +95,11 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
     scope;
     scope = scope.parent
   ) {
-    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) scope.references.add(key);
+    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) {
+      if (scope.generatedNames.has(key))
+        throw new ScriptStop("unsupported", offset);
+      scope.references.add(key);
+    }
     if (scope.unavailable.has(name) || scope.unavailable.has(key))
       throw new ScriptStop("unsupported", offset);
     if (scope.parameters.has(key) || name === "this" || name === "arguments")
@@ -134,7 +139,7 @@ const member = (
     while (script.parent) script = script.parent;
     for (const register of globalRegisters) {
       if (!dynamic && name !== register) continue;
-      if (script.unavailable.has(register))
+      if (script.generatedNames.has(register))
         throw new ScriptStop("unsupported", offset);
       script.references.add(register);
     }
@@ -519,6 +524,7 @@ const functionHeader = (
       parameters,
       limit: code === 0x8e ? limit : undefined,
       references: new Set<string>(),
+      generatedNames: new Set<string>(),
     },
     functionName,
     signature: `function(${params.join(", ")})`,
@@ -550,7 +556,7 @@ const storeRegister = (
     )
       throw new ScriptStop("unsupported", offset);
     bindings.registers.set(index, name);
-    bindings.unavailable.add(name);
+    bindings.generatedNames.add(name);
   } else if (preloadNames.has(name))
     throw new ScriptStop("unsupported", offset);
   const update =
@@ -644,10 +650,11 @@ export const inferAvm1 = (
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
+      loop?: { step: number; exit: number },
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
-        !scope.parent && (kind === "branch" || kind === "alternate")
+        loop || (!scope.parent && (kind === "branch" || kind === "alternate"))
           ? { ...scope, registers: new Map(scope.registers) }
           : scope;
       const source = new ScriptExpressions(budget);
@@ -763,7 +770,7 @@ export const inferAvm1 = (
               body,
               source,
               bindings,
-              !bindings.parent || kind === "function",
+              !bindings.parent || kind === "function" || loop !== undefined,
               next,
             )
           ) {
@@ -917,6 +924,7 @@ export const inferAvm1 = (
             pool,
             "branch",
             bindings,
+            step ? { step: step.start, exit: target } : undefined,
           );
           cursor = target;
           const test = condition.negated ?? `!(${condition.text})`;
@@ -927,6 +935,16 @@ export const inferAvm1 = (
               `for (; ${test}; ${step.update}) ${braced(skipped.source)}`,
             );
             step = undefined;
+          } else if (
+            loop &&
+            (skipped.jump === loop.step || skipped.jump === loop.exit)
+          ) {
+            const transfer =
+              skipped.jump === loop.step ? "continue;" : "break;";
+            const lines = skipped.source
+              ? skipped.source + "\n" + transfer
+              : transfer;
+            source.emit(`if (${test}) ${braced(lines)}`);
           } else if (skipped.jump === undefined || skipped.jump === testStart) {
             if (
               skipped.jump === testStart &&
@@ -993,6 +1011,7 @@ export const inferAvm1 = (
       parameters: new Set(),
       unavailable: new Set(),
       references: new Set(),
+      generatedNames: new Set(),
       caseInsensitive: version < 7,
       actionEnd: bytes.length,
       parent: undefined,

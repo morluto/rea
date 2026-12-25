@@ -168,6 +168,7 @@ const TARGETS: TargetFixtures = {
   uefi: { ...artifact, format: "uefi" },
   evtx: { ...artifact, format: "evtx" },
   nettrace: { ...artifact, format: "nettrace" },
+  "windows-minidump": { ...artifact, format: "windows-minidump" },
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },

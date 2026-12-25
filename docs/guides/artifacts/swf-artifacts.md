@@ -286,8 +286,12 @@ pool change or register store.
 
 MTASC can place a register update before the loop test and skip it on
 entry. REA prints the step in a `for` header when the back edge returns
-to that exact update. The initializer stays before the loop. A step that
-writes back to the same register can appear as `register2++` or `register2--`.
+to that exact update. The initializer stays before the loop. A conditional
+jump to the step becomes `continue` and a jump past the back edge becomes
+`break`. A nested counter first set in the body stays local to that part
+of the listing, since the outer loop can run zero times. If a later loop
+initializes the same register, its body gets a fresh declaration. A step
+that writes back to the same register can appear as `register2++` or `register2--`.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
@@ -386,6 +390,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
+It also recognizes Apache Royale ASC exports that read the script global
+from scope zero and reuse a single lookup of the base class. The script
+must start with an empty scope stack for that scope lookup.
 Source file, line and local debug records can appear before the global
 scope lookup and after the export. Byte offsets still include those
 records. A file record must refer to an existing string.
@@ -529,7 +536,10 @@ local assignment. A Boolean conversion stays visible. For example,
 `var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
 before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
-reads its value.
+reads its value. A loop body can introduce a local for the current key or
+value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
+be outside any conditional arm within the loop. REA stops tracking the
+new local at the loop test, which can run before the first iteration.
 
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
@@ -599,6 +609,11 @@ name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), ke
 calls the method named by ABC pool entry 1. The two strings retain the
 namespace URI and local name, even if either contains a dot. The URI
 does not identify a package or establish the type of `map`.
+
+For a private name, `AVM2.getlex(AVM2.privateName(2, 3, "_amount"))`
+looks up multiname 2 with private namespace 3 and local name `_amount`.
+The namespace index matters because two private namespaces in one ABC
+block can have the same URI. Compare these indexes within that block.
 
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
@@ -860,6 +875,10 @@ through either coercion unchanged. For other named types, a listing such
 as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
+
+A compiler can place file, line or local debug records before the first
+case or between a return and the next case. REA checks each record up to
+the case target. A target inside a record is malformed.
 
 A `lookupswitch` can produce a `switch` when an arm returns, throws,
 falls through or jumps to a shared exit after the last arm. A jump appears as
