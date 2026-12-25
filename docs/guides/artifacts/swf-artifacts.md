@@ -953,9 +953,12 @@ REA checks the image header, dimensions and end marker without decoding
 the pixels. This does not establish that every scan or frame is intact.
 
 For `conversion: "embedded"`, the payload starts at the image signature.
-A pre-SWF 8 JPEG can have a stray end and start marker pair before the
-real start. REA skips that pair. Only an uncompressed movie can report
-a direct `source_location`. An unrecognized format or invalid header
+A JPEG can have a stray end and start marker pair before the real start.
+REA skips that pair. The pair can also sit inside the JPEG, between its
+tables and its frame header, where most image viewers stop reading. REA
+leaves those four bytes out of the saved image, records their position in
+`normalized_removed_markers_offset` and reports no `source_location`. Otherwise,
+an uncompressed movie reports a direct `source_location`. An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
 checks the tag code, character ID and any JPEG4 deblocking setting and

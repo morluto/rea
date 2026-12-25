@@ -112,6 +112,7 @@ export const swfImageMetadataSchema = z.strictObject({
   character_id: z.int().min(1).max(0xffff).nullable(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
+  normalized_removed_markers_offset: z.int().min(8).exactOptional(),
   conversion: z.enum(["embedded", "malformed", "unsupported"]),
   image_format: z.enum(["jpeg", "png", "gif"]).nullable(),
   width: z.int().positive().nullable(),

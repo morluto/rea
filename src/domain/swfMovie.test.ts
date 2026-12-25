@@ -1055,6 +1055,116 @@ it("keeps the alpha offset independent of a legacy JPEG prefix", () => {
   );
 });
 
+const STRAY_MARKERS = Buffer.of(255, 217, 255, 216);
+const withStrayMarkers = (image: Buffer, ...offsets: readonly number[]) =>
+  offsets
+    .toSorted((left, right) => right - left)
+    .reduce(
+      (bytes, at) =>
+        Buffer.concat([
+          bytes.subarray(0, at),
+          STRAY_MARKERS,
+          bytes.subarray(at),
+        ]),
+      image,
+    );
+const imageOf = (version: number, tag: Buffer) => {
+  const movie = swfMovie([tag]);
+  movie[3] = version;
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  return { movie, image: result.value.images[0]! };
+};
+const jpegSegments = (jpeg: Buffer) => {
+  const tables = jpeg.indexOf(Buffer.of(255, 219));
+  const frame = jpeg.indexOf(Buffer.of(255, 192));
+  const scan = jpeg.indexOf(Buffer.of(255, 218));
+  return { tables, frame, scan };
+};
+
+it.each([
+  { version: 7, place: "start" },
+  { version: 7, place: "tables" },
+  { version: 9, place: "tables" },
+  { version: 9, place: "frame" },
+] as const)(
+  "removes stray JPEG markers before the $place in SWF $version",
+  ({ version, place }) => {
+    const { jpeg } = embeddedImages();
+    const at = place === "start" ? 2 : jpegSegments(jpeg)[place];
+    const alpha = deflateSync(Buffer.of(1, 2, 3, 4, 5, 6));
+    const { movie, image } = imageOf(
+      version,
+      swfTag(35, splitImagePayload(35, withStrayMarkers(jpeg, at), alpha)),
+    );
+    const start = movie.indexOf(jpeg.subarray(0, at));
+    expect(image.bytes.equals(jpeg)).toBe(true);
+    expect(image.metadata).toMatchObject({
+      conversion: "embedded",
+      image_format: "jpeg",
+      width: 3,
+      height: 2,
+      normalized_payload_offset: start,
+      normalized_removed_markers_offset: start + at,
+    });
+    expect(
+      movie.subarray(start + at, start + at + 4).equals(STRAY_MARKERS),
+    ).toBe(true);
+    expect(image.alpha?.bytes.equals(alpha)).toBe(true);
+    expect(image.alpha?.metadata.normalized_payload_offset).toBe(
+      movie.indexOf(alpha),
+    );
+  },
+);
+
+it("skips leading stray JPEG markers in SWF 9", () => {
+  const { jpeg } = embeddedImages();
+  const { movie, image } = imageOf(
+    9,
+    swfTag(21, Buffer.concat([Buffer.of(22, 0), STRAY_MARKERS, jpeg])),
+  );
+  expect(image.bytes.equals(jpeg)).toBe(true);
+  expect(image.metadata.normalized_payload_offset).toBe(movie.indexOf(jpeg));
+  expect(image.metadata).not.toHaveProperty(
+    "normalized_removed_markers_offset",
+  );
+});
+
+it("does not skip stray JPEG markers before a PNG", () => {
+  const { png } = embeddedImages();
+  const payload = Buffer.concat([Buffer.of(22, 0), STRAY_MARKERS, png]);
+  const { image } = imageOf(9, swfTag(21, payload));
+  expect(image.metadata.conversion).toBe("unsupported");
+  expect(image.bytes.equals(payload)).toBe(true);
+});
+
+it.each([
+  "repeated",
+  "after the frame header",
+  "end marker alone",
+  "two end markers",
+])("keeps a JPEG malformed when its stray markers are %s", (problem) => {
+  const { jpeg } = embeddedImages();
+  const { tables, frame, scan } = jpegSegments(jpeg);
+  const image =
+    problem === "repeated"
+      ? withStrayMarkers(jpeg, tables, frame)
+      : problem === "after the frame header"
+        ? withStrayMarkers(jpeg, scan)
+        : Buffer.concat([
+            jpeg.subarray(0, tables),
+            STRAY_MARKERS.subarray(0, 2),
+            problem === "two end markers"
+              ? STRAY_MARKERS.subarray(0, 2)
+              : Buffer.alloc(0),
+            jpeg.subarray(tables),
+          ]);
+  const payload = Buffer.concat([Buffer.of(22, 0), image]);
+  const result = imageOf(9, swfTag(21, payload)).image;
+  expect(result.metadata.conversion).toBe("malformed");
+  expect(result.bytes.equals(payload)).toBe(true);
+});
+
 it("keeps a standalone JPEG after the legacy end and start markers", () => {
   const { jpeg } = embeddedImages();
   const tag = swfTag(
