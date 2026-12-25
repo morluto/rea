@@ -659,6 +659,32 @@ it("keeps static check inputs on code checks and portable tests", async () => {
   });
 });
 
+it.each([
+  [
+    "scripts/lib/canonical-output-schema.mjs",
+    [
+      "apple",
+      "packet_capture",
+      "signal_recording",
+      "browser",
+      "apk_signature",
+      "ghidra_bridge",
+      "go_binary",
+    ],
+  ],
+  ["scripts/lib/artifact-e2e.mjs", ["apple", "browser", "go_binary"]],
+])(
+  "selects hosted consumers of shared verifier input %s",
+  async (path, lanes) => {
+    const plan = await classifyPaths([path]);
+    const { CI_FLAGS } = await loadScopes();
+    expect(CI_FLAGS.filter((flag) => plan[flag] === true).sort()).toEqual(
+      ["code", "runtime", ...lanes].sort(),
+    );
+    expect(plan.appleSuites).toEqual(["tests", "formats"]);
+  },
+);
+
 it("retains runtime checks for unknown static task context inputs", async () => {
   expect(
     await classifyPaths(["scripts/ci/static-task-context.reader.mjs"]),
