@@ -2,20 +2,27 @@
 
 ## Unreleased
 
+- Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding large MCP error replies when the client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
+- Skip building an MCP error summary when the request is cancelled after its partial Evidence is retained. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop scanning filtered MCP inventory pages when the request is cancelled. The source Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Retrieve a completed file inventory by Evidence ID when MCP `inspect_artifact` reports that its inspection session could not close. [#740](https://github.com/morluto/rea/issues/740).
+- Keep completed directory inventory recoverable when MCP `inspect_artifact` is cancelled during reader cleanup or reports a reader close failure. [#740](https://github.com/morluto/rea/issues/740).
 
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
+- Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 
 - Find all code that uses a table, structure or string, not only code that refers to its first byte. `procedure_references` takes a `size` in bytes for incoming references (`--size` in the CLI) and keeps the exact target of each one. Ghidra only. [#8569](https://github.com/morluto/rea/issues/8569).
 
-- Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
+- Require an observed OS build for the rollback fixture verifier to pass. A blank build, nonzero exit or timeout from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
+
+- Follow setup, approval, Doctor and maintenance in order in the installation guide, with commands for both npx and installed copies. [#2156](https://github.com/morluto/rea/issues/2156).
 
 - Tell callers to ask the JEB project owner to close the active project when the engine requires it before opening another project. [#15319](https://github.com/morluto/rea/issues/15319).
 
@@ -64,6 +71,8 @@
 - Stop `compare_web_captures` before computing or retaining a result when the client cancels as the selected captures are resolved. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Let MCP clients reuse cached analysis profiles, provider choices and limitations on repeated calls. The full Evidence stays available in the session. [#15315](https://github.com/morluto/rea/issues/15315). Thanks @kllin8154-arch.
+
+- Use `--tool-pack evidence` during setup to reopen saved Evidence bundles and page through results with fewer MCP tools. [#17345](https://github.com/morluto/rea/issues/17345)
 
 - Show the size of the tool list and its largest schemas in `rea mcp doctor` so you can compare tool packs. Thanks @rancy777.
 
@@ -179,6 +188,8 @@
 
 - Report unknown coverage in `inspect_native_initializers` for ELF slots with an unknown relocation width, including named imports. [#23578](https://github.com/morluto/rea/pull/23578). Thanks @Ali-Raza-Arain.
 
+- Name the section that holds an ELF initializer or finalizer slot, such as `.init_array`, in `inspect_native_initializers`. It named zero-filled thread-local data (`.tbss`) declared at the same address. [#24663](https://github.com/morluto/rea/pull/24663). Thanks @Plastic-time.
+
 - Stop Ghidra's threads from changing the functions listed for a MIPS program between runs, by analyzing it on one thread.
 - Report unsupported ELF header flags when Ghidra refuses a recordless MIPS executable. [#10420](https://github.com/morluto/rea/pull/10420). Thanks @Bobtoshi.
 
@@ -258,6 +269,8 @@
 
 - Report the available and required byte counts for a short Mach-O section header. [#24554](https://github.com/morluto/rea/pull/24554). Thanks @XiaoBinGan.
 
+- Report the byte counts for a short Mach-O segment header. When the complete command declares too few bytes, the image reader identifies the invalid size and its file offset. [#24669](https://github.com/morluto/rea/pull/24669). Thanks @XiaoBinGan.
+
 - Identify the offset and field of an undersized Mach-O load command. Include the available and required bytes when a command read ends early. [#24470](https://github.com/morluto/rea/pull/24470). Thanks @xu91102.
 
 - Report a short Mach-O header or load command table with byte counts bounded to the selected slice. Keep impossible command counts distinct from truncation.
@@ -267,6 +280,8 @@
 - Report boot code, partition tables and other nonzero bytes in the first 32 KiB of an ISO 9660 image, as found on USB-bootable installer images, with unknown coverage instead of complete. [#24313](https://github.com/morluto/rea/pull/24313). Thanks @Plastic-time.
 
 - Report the full expansion budget needed to read the available compressed segments in a Nintendo Switch NSO file. Retrying with an earlier partial count could leave another segment unreadable. [#16518](https://github.com/morluto/rea/issues/16518).
+
+- Report Nintendo Switch NSO segment compression in artifact inventory, including unsupported ZBIC. Uncompressed segments stay readable, and truncated segments keep their own error. [#23112](https://github.com/morluto/rea/issues/23112). Thanks @viniciusdsandrade and @XiaoBinGan.
 
 - Report how many bytes are available when an Amiga Hunk input ends before the four-byte magic is complete.
 
@@ -308,7 +323,7 @@
 
 - Read [ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) functions, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches with shared labels and fallthrough, and exception handlers. REA distinguishes [unnamed constructors](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"` and accepts the [last available register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
-- Read startup scripts that use the four global registers and pass `this` to an entry point. Follow guarded class definitions that save a constructor and reuse its prototype. Track local register zero and register writes in MTASC functions targeting SWF 6. Follow switches that save the selector in that register, including nested switches and cases that return early. Show the counter step in a `for` loop when the first test skips the update, including nested counters and conditional `break` and `continue` statements. Use subtraction for standalone numeric steps so MTASC can compile them even when the movie redefines `Number`. Print ordinary ActionScript 2 object keys as identifiers and preserve their order so MTASC can recompile object literals without reversing iteration order.
+- Read startup scripts that use the four global registers and pass `this` to an entry point. Follow guarded class definitions that save a constructor and reuse its prototype. Track local register zero and register writes in MTASC functions targeting SWF 6. Follow switches that save the selector in that register, including nested switches and cases that return early. Show the counter step in a `for` loop when the first test skips the update, including nested counters and conditional `break` and `continue` statements. Use subtraction for standalone numeric steps so MTASC can compile them even when the movie redefines `Number`. Print ordinary ActionScript 2 object keys as identifiers and preserve their order so MTASC can recompile object literals without reversing iteration order. Keep local names from the constant pool separate from generated function register names.
 
 - Match ActionScript parameter names regardless of case in SWF 5 and 6. Keep differently capitalized names distinct in SWF 7 and later.
 
@@ -344,7 +359,7 @@
 
 - Keep [ActionScript 3 loop bodies](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) readable when a compiler leaves a jump back to the test after an early return or throw. Read sparse switch cases when Apache Royale compares numbers or strings after the case bodies, including adjacent labels without a default. Haxe can also compile a switch into a series of comparisons. Listings preserve `break` and `continue` in those branches and recognize direct conditional exits in optimized ActionScript.
 
-- Follow both branches of an ActionScript 3 case when one continues the enclosing loop and the other breaks out of it, including builds with debug records between jumps. A conditional branch can contain a switch table, including a branch in a sequence of sparse case comparisons. Listings also keep the code after the branch when every case returns or throws, or when both blocks share a final void return. A case can also contain an `if` that guards another switch.
+- Follow both branches of an ActionScript 3 case when one continues the enclosing loop and the other breaks out of it, including builds with debug records between jumps. A conditional branch can contain a switch table, including a branch in a sequence of sparse case comparisons. Listings also keep the code after the branch when every case returns or throws, or when both blocks share a final void return. A case can also contain an `if` that guards another switch. Its last case can return conditionally before the shared fallback.
 
 - Read named and typed catches, rethrows and [guarded returns](https://github.com/morluto/rea/pull/23784). Follow [local variables initialized from short constants](https://github.com/morluto/rea/pull/23767) and read-only parameter copies into handlers. A guarded field initializer keeps the original receiver while preparing its value. The listing keeps setup calls outside `try` and can show a protected block inside a loop. Thanks @XiaoBinGan.
 
@@ -417,6 +432,8 @@
 - Name the missing tool families when a caller requests excluded tools through `discover_tools` and explain how to include them. A rejected request leaves the loaded tools unchanged.
 
 - Suggest one focused MCP tool pack when it covers the current selection and all the families missing from a `discover_tools` request.
+
+- For oversized MCP calls, suggest Evidence references and file views when the input allowance can fit them. Name the bundle import tool or its discovery step when available on the connection. [#18939](https://github.com/morluto/rea/issues/18939).
 
 - Keep the selected MCP tool families when suggesting a pack for a disabled tool. [#24464](https://github.com/morluto/rea/issues/24464).
 
@@ -1447,6 +1464,7 @@
 
 - Recognize short Amiga Hunk headers and report truncation when the available header fields are consistent with the format.
 
+- Find short and accented text in Delphi programs with Ghidra. `search_strings`, `trace_feature` and `analyze_function` now include Delphi string literals that Ghidra leaves undefined or cuts off. [#2825](https://github.com/morluto/rea/issues/2825).
 - Report inline Rock Ridge alternate names in the primary ISO 9660 tree alongside the original ISO identifiers. [#15848](https://github.com/morluto/rea/pull/15848). Thanks @WoWHellgarve-HolyDeeW.
 
 - Preserve unknown kernel export-CRC layouts as raw section evidence and honor cancellation during long symbol-name scans. [#14394](https://github.com/morluto/rea/pull/14394). Thanks @saariuslystoned. Bound section and long-name digest work between cancellation checks.
@@ -2162,12 +2180,16 @@
 
 - Read Firefox HAR exports that contain cached (`304`) responses or requests answered from its own cache, instead of refusing the whole capture. The report keeps the values that Firefox wrote. [#24599](https://github.com/morluto/rea/pull/24599). Thanks @Plastic-time.
 
+- Read HAR files saved from Chrome or Edge DevTools when an internal redirect or cached response has a slightly negative time, instead of refusing the whole capture. The report keeps the values that the browser wrote. [#24656](https://github.com/morluto/rea/pull/24656). Thanks @Plastic-time.
+
 - Report invalid MCP arguments under their exact field names, including names with whitespace, and preserve tool errors after execution starts. [#19722](https://github.com/morluto/rea/pull/19722). Thanks @WoWHellgarve-HolyDeeW.
 
 - Preserve the error code, reason, and recovery action when an MCP tool fails after admission. [#23490](https://github.com/morluto/rea/pull/23490). Thanks @Unknown420-alt.
 - Report why the latest directory inspection cleanup attempt failed and preserve the original inspection error. [#740](https://github.com/morluto/rea/issues/740).
 
 - Return an MCP Invalid Params error for malformed percent-encoding in retained Evidence resource URIs. [#20320](https://github.com/morluto/rea/pull/20320). Thanks @2SinceJuly.
+
+- Inspect and extract ZIP and JAR files such as the Android SDK `apksigner.jar` when a member's local header leaves its CRC32 or sizes at zero. The whole archive was refused as `Ambiguous archive`. Local values that contradict the central directory are still refused. [#24668](https://github.com/morluto/rea/pull/24668). Thanks @Plastic-time.
 
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
@@ -2176,6 +2198,8 @@
 - Avoid starting CodeQL analyses for ordinary prose in hidden directories. [#20976](https://github.com/morluto/rea/pull/20976). Thanks @XiaoBinGan.
 
 - Start all three CodeQL analyses on main pushes, schedules and manual runs without a separate language selection job.
+
+- Show and extract the folders in ZIP files made by `Compress-Archive` in Windows PowerShell 5.1. Members appeared as single names such as `sub\x.txt`, and extraction failed on Windows. [#24665](https://github.com/morluto/rea/pull/24665). Thanks @Plastic-time.
 
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
@@ -2548,6 +2572,7 @@
 - Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
 
+- List and extract the files in ext2, ext3 and ext4 images, such as Android `system.img` and `vendor.img`. `inspect-artifact` and `extract-artifact` read them on any operating system without mounting them, and show owners, permissions and symbolic link targets. See [ext4 images](docs/guides/firmware/ext4-images.md). [#14391](https://github.com/morluto/rea/issues/14391).
 - Explain how to preserve and open an Evidence export when its target or format revision needs a compatible REA reader. [#22969](https://github.com/morluto/rea/pull/22969). Thanks @Entrpi.
 
 - Refuse duplicate collection templates when loading served environment state so each collection has one type definition. [#20082](https://github.com/morluto/rea/pull/20082). Thanks @sx4im.
@@ -2943,6 +2968,10 @@
 - Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
 
 - Show the keys of WPF resources stored in `Style.Resources` and template resources when reading BAML. They were missing while the result still said complete. [#24600](https://github.com/morluto/rea/pull/24600). Thanks @Plastic-time.
+
+- Show WPF event handlers and their owning elements in `inspect_baml`. Binding reports now include the element name, mode, converter and relative source when recorded. [#21927](https://github.com/morluto/rea/pull/21927). Thanks @dark13b.
+
+- List `StaticResource` and `DynamicResource` references whose key is a `ComponentResourceKey` or another object when reading BAML, and show property values that use a stored static resource. They were missing while the result could still say complete. [#24655](https://github.com/morluto/rea/pull/24655). Thanks @Plastic-time.
 
 - Report inconsistent Ogg Opus channel maps and header order, and flag XMA2 playback ranges beyond the encoded samples. Thanks @Afloat16. [#19623](https://github.com/morluto/rea/pull/19623)
 

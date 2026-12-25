@@ -238,6 +238,17 @@ APK signing block is accounted for, as is all-zero padding under 4 KiB that
 aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
+Windows PowerShell 5.1 (`Compress-Archive`) writes ZIP folder separators as
+backslashes. When REA inspects or extracts a `zip` whose member record names a
+FAT host, a member name that has backslashes and no `/` is read with `/`, so
+`sub\x.txt` becomes `sub/x.txt`. A limitation counts those names, and
+`source_path` keeps the recorded one. If the resulting path needs a folder where
+another member is a file, the archive is refused, as it is for names with `/`.
+REA keeps the backslash in names from other hosts, in JARs, APKs and other
+formats with their own package reader, in an absolute name, in one that would
+then contain an empty, `.` or `..` part, in a nonempty member whose name ends
+with one, and in a name without a declared encoding when the byte can end a
+multibyte character.
 Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
 unclaimed prefix, including an inert launch script. The prefix remains part of
 the root identity and unaccounted-byte coverage; it is never executed. Zip64
@@ -2655,8 +2666,8 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./` or a
-trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+normalization changes its spelling, including Unicode NFC, a leading `./`,
+Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed
@@ -2671,7 +2682,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF audio streams (`swf-sound-stream`),
@@ -3090,10 +3101,13 @@ The catalog profile is independent of this selection.
 | `web`      | `browser,electron,javascript-runtime,session` |
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
+| `evidence` | `application,session`                         |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
+The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
+so the agent can page through supported results from a saved bundle.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

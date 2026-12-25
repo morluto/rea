@@ -55,6 +55,7 @@ import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
+import { hasExt4Superblock } from "./firmware/ext4Image.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -550,6 +551,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasAndroidSuperGeometry(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasExt4Superblock(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ext4" }
       : undefined,
   when("game-boy-rom", hasGameBoyRomSignature),
   whenClaimed("gba-rom", gbaRomRecognition),

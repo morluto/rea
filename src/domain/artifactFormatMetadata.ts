@@ -88,6 +88,8 @@ import {
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -198,6 +200,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -420,6 +424,8 @@ const declarationsByKind: {
     "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
   romfs:
     "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  ext4: "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "ext4-entry": declaredFields("mode", "uid", "gid"),
   "romfs-entry": {
     declaration: (metadata) =>
       metadata.entry_type === "hardlink"

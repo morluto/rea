@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,10 @@ import {
   fixtureUserStringHeap,
   managedPeFixtureTarget,
 } from "./ManagedPe.fixture.js";
-import { parseExceptionRegions } from "./ManagedMemberInstructionDecoder.js";
+import {
+  decodeInstructions,
+  parseExceptionRegions,
+} from "./ManagedMemberInstructionDecoder.js";
 
 const smallExceptionSection = (
   physicalSize: number,
@@ -1029,5 +1033,60 @@ describe("managed catch fact retention", () => {
         );
       expect(result.user_strings?.state).toBe("complete");
     },
+  );
+});
+
+const OPERAND_FORMS: Readonly<Record<string, readonly [number, string]>> = {
+  InlineNone: [0, "none"],
+  ShortInlineVar: [1, "variable"],
+  InlineVar: [2, "variable"],
+  ShortInlineI: [1, "constant"],
+  InlineI: [4, "constant"],
+  InlineI8: [8, "constant"],
+  ShortInlineR: [4, "constant"],
+  InlineR: [8, "constant"],
+  ShortInlineBrTarget: [1, "branch"],
+  InlineBrTarget: [4, "branch"],
+  InlineSwitch: [4, "switch"],
+  InlineMethod: [4, "method"],
+  InlineField: [4, "field"],
+  InlineType: [4, "type"],
+  InlineString: [4, "string"],
+  InlineSig: [4, "signature"],
+  InlineTok: [4, "token"],
+};
+
+it.each(
+  readFileSync(
+    new URL("../../tests/fixtures/managed-cil-opcodes.txt", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split(" ") as [string, ...string[]]),
+)("decodes the .NET runtime's %s instructions", (form, ...instructions) => {
+  const [width, operandKind] = OPERAND_FORMS[form]!;
+  const decoded = instructions.map((instruction) => {
+    const [code, name] = instruction.split(":") as [string, string];
+    const opcode = Buffer.from(code, "hex");
+    const il = Buffer.concat([
+      opcode,
+      Buffer.alloc(width),
+      Buffer.from("2a", "hex"),
+    ]);
+    const { issue, parsed } = decodeInstructions(il);
+    return {
+      expected: { name, operandKind, next: opcode.length + width, issue: null },
+      actual: {
+        name: parsed[0]?.opcode,
+        operandKind: parsed[0]?.operandKind,
+        next: parsed[1]?.offset,
+        issue,
+      },
+    };
+  });
+  expect(decoded.map(({ actual }) => actual)).toEqual(
+    decoded.map(({ expected }) => expected),
   );
 });

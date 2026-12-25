@@ -45,7 +45,10 @@ import {
 import { traceDylibResolution } from "./apple/DylibResolutionReader.js";
 import { dirname } from "node:path";
 import { readJvmMemberPage } from "./JvmMemberReader.js";
-import { inventoryArtifact } from "./inventory/ArtifactInventory.js";
+import {
+  capturedArtifactInventory,
+  inventoryArtifact,
+} from "./inventory/ArtifactInventory.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { analyzeInterfaceBuilderBundle } from "./apple/InterfaceBuilderAnalysis.js";
 import { analyzeAppleAssetCatalogs } from "./apple/AppleAssetCatalogAnalysis.js";
@@ -135,8 +138,8 @@ export class ArtifactProvider implements AnalysisProvider {
     try {
       inspected = await inspectInventory(
         artifactInventoryInputSchema.parse(parameters),
-        (inventoryParameters) =>
-          inventoryArtifact(path, {
+        async (inventoryParameters) => {
+          const inventoryOptions = {
             selectedPath: path,
             resourceScope: resources,
             ...inventoryRuntimeOptions(
@@ -146,7 +149,33 @@ export class ArtifactProvider implements AnalysisProvider {
               options,
               policy,
             ),
-          }),
+          };
+          try {
+            return await inventoryArtifact(path, inventoryOptions);
+          } catch (cause: unknown) {
+            if (
+              !(cause instanceof ArtifactReaderFailure) ||
+              (cause.cleanup === undefined && cause.reason !== "cancelled")
+            )
+              throw cause;
+            const inventory = capturedArtifactInventory(
+              cause.partialObservation,
+              inventoryOptions.readerLimits,
+            );
+            if (inventory === undefined) throw cause;
+            const error = translateArtifactFailure(
+              "inspect_artifact",
+              path,
+              cause,
+            );
+            error.partialObservation = createArtifactInventoryEvidence(
+              artifactInventorySubject(path, inventory),
+              inventoryParameters,
+              inventory,
+            );
+            throw error;
+          }
+        },
         (inventory) => ({
           subject: artifactInventorySubject(path, inventory),
           rootImage: undefined,
@@ -761,7 +790,7 @@ class ArtifactReaderPolicy {
 const inspectInventory = async (
   parsed: InventoryParameters,
   inventory: (
-    parameters: InventoryParameters,
+    parameters: InventoryParameters & Readonly<Record<string, JsonValue>>,
   ) => Promise<ArtifactInventoryResult>,
   describe: (inventory: ArtifactInventoryResult) => {
     readonly subject: InventorySubject;

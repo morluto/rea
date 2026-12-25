@@ -16,9 +16,10 @@ The root occurrence's `format_metadata` (`kind: "switch-executable"`)
 records:
 
 - `format`: `nso` or `nro`.
-- `version`, `flags` and, for NSO, `unknown_flags`: flag bits outside the six
-  that mark per-segment LZ4 compression and hash checks. Unknown bits are
-  reported and add a limitation; they are not interpreted.
+- `version` and `flags`. For NSO, bits 0–2 mark compressed segments and
+  bits 3–5 select hash checks. Bit 7 selects ZBIC for every compressed
+  segment. REA reports bit 6 and any higher bits beyond bit 7 in
+  `unknown_flags` and adds a limitation when any of them are set.
 - `module_id`: the 32-byte build id, as lowercase hex.
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.
@@ -37,6 +38,8 @@ its `role` (`text`, `rodata`, `data`, `icon`, `nacp`, `romfs`), file offset,
 memory offset for segments, stored size and whether it is compressed. Entries
 are named `text.bin`, `rodata.bin`, `data.bin`, `assets/icon.jpg`,
 `assets/control.nacp` and `assets/romfs.bin`.
+NSO entries also record `compression` as `none`, `lz4` or `zbic`, including
+segments whose content is truncated or unsupported.
 
 ## Locate NRO assets in the original file
 
@@ -59,15 +62,15 @@ coverage leaves the validity of the NACP contents unconfirmed.
 
 ## Compressed segments and hashes
 
-NSO segments flagged as compressed are raw LZ4 blocks. The reader decodes
-them in memory so it can hash and extract the loaded bytes. Each complete
-compressed segment counts once toward `artifact_limits.expanded_bytes`, for
-both its stored and decoded bytes. The reader checks the remaining allowance
+NSO segments flagged as compressed are raw LZ4 blocks when flag bit 7 (`0x80`)
+is clear. The reader decodes them in memory so it can hash and extract the
+loaded bytes. Each complete LZ4 segment counts once toward
+`artifact_limits.expanded_bytes` for both its stored and decoded bytes. The reader checks the remaining allowance
 before allocating either buffer. A segment that does not fit is still listed
 with its declared sizes and `hash_status` set to `unavailable`. Coverage becomes
 `unknown`. Smaller segments that fit remain readable.
 
-The limitation gives the total needed for all compressed segments whose
+The limitation gives the total needed for all LZ4 segments whose
 stored bytes are present. The same total appears in `reader_limit.required_value`
 on the cause of an open refusal. Truncated segments and uncompressed segments
 contribute nothing to that total. Raising the budget cannot repair bad data.
@@ -77,12 +80,22 @@ Pass that total as `artifact_limits.expanded_bytes` on the next
 so `update_analysis_settings` does not accept it. For a total of 213 bytes,
 run `rea inspect-artifact main.nso --artifact-limits '{"expanded_bytes":213}' --json`.
 
+With NSO flag bit 7 (`0x80`) set, compressed segments use ZBIC. REA cannot
+decode them. Raising `artifact_limits.expanded_bytes` will not help. They cost
+nothing against that allowance. The inventory keeps their declared offsets
+and sizes, sets `hash_status` to `unavailable` and `observed_sha256` to `null`,
+and explains why. Opening a complete ZBIC segment returns `unsupported`.
+A segment with missing stored bytes still returns `truncated`. If the text
+segment uses ZBIC, `mod0_offset` is `null`. REA can still read, hash and
+extract uncompressed segments in the same file.
+
 For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
 `observed_sha256` is the digest REA computed. `format_metadata.hash_status` is:
 
 - `match` or `mismatch` when the header's flag asks for a check;
 - `not-checked` when it does not (both digests are still reported);
-- `unavailable` when the segment was truncated, over budget or not valid LZ4.
+- `unavailable` when the segment was truncated, uses unsupported ZBIC
+  compression, is over budget or is not valid LZ4.
 
 A mismatch is a limitation on that entry and on the inventory. It does not
 drop the segment.
@@ -165,7 +178,7 @@ load at the reported memory offset.
 ## Verification scope
 
 Synthetic fixtures built in the tests cover NSO files with compressed and
-stored segments, a hash mismatch, unchecked hashes, unknown flag bits, a
-truncated segment, invalid LZ4 data and the expansion allowance, and NRO
-files with and without an `ASET` trailer, a truncated asset and trailing
-bytes. No retail or homebrew files were checked.
+stored segments, a hash mismatch, unchecked hashes, unknown flag bits, ZBIC
+compression flags, a truncated segment, invalid LZ4 data and the expansion
+allowance, and NRO files with and without an `ASET` trailer, a truncated
+asset and trailing bytes. No retail or homebrew files were checked.
