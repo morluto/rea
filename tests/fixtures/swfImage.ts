@@ -13,6 +13,17 @@ export const embeddedImages = () => ({
   ),
 });
 
+export const splitJpeg = (jpeg = embeddedImages().jpeg) => {
+  const boundary = jpeg.indexOf(Buffer.of(0xff, 0xc0));
+  if (boundary <= 2) throw new Error("Expected JPEG frame");
+  const tables = Buffer.concat([
+    jpeg.subarray(0, boundary),
+    Buffer.of(0xff, 0xd9),
+  ]);
+  const scans = Buffer.concat([Buffer.of(0xff, 0xd8), jpeg.subarray(boundary)]);
+  return { jpeg, tables, scans };
+};
+
 export const splitImagePayload = (
   code: 35 | 90,
   image: Buffer,

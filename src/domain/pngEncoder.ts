@@ -38,7 +38,7 @@ const compress = (raw: Buffer, allowance?: PngAllowance) => {
 export const encodePng = (
   width: number,
   height: number,
-  colorType: 0 | 2,
+  colorType: 0 | 2 | 6,
   raw: Buffer,
   allowance?: PngAllowance,
 ): Buffer => {

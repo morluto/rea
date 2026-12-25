@@ -11,9 +11,13 @@ import {
 } from "../../contracts/javascript/applicationWorkflowInputContracts.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
-import type { ResolvedSourceToBundleReference } from "./SourceToBundleReference.js";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import { compareJavaScriptApplicationVersions } from "../../domain/javascript/javascriptApplicationVersionComparison.js";
 import {
@@ -31,8 +35,10 @@ import {
   type ApplicationFeatureTraceResult,
 } from "../../domain/javascript/javascriptFeatureTraceSchemas.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { compareSourceToBundle } from "../../domain/javascript/sourceToBundleComparison.js";
+import { compareSourceToBundleSteps } from "../../domain/javascript/sourceToBundleComparison.js";
 import type { SourceToBundleComparisonResult } from "../../domain/javascript/sourceToBundleComparisonSchemas.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
+import { runAnalysisSteps } from "./JavaScriptAnalysisScheduler.js";
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
@@ -236,8 +242,10 @@ export const executeSourceToBundleComparison = async (
     AnalysisError
   >
 > => {
+  const operation = "compare_source_to_bundle";
+  const { signal } = options;
   const selected = resolveEvidenceRequest(
-    "compare_source_to_bundle",
+    operation,
     rawInput,
     compareSourceToBundleRequestSchema,
     lookup,
@@ -248,39 +256,42 @@ export const executeSourceToBundleComparison = async (
     await import("./SourceToBundleReference.js");
   const reference = await resolveSourceToBundleReference(
     selected.value.input.reference,
-    options.signal,
+    signal,
     resources,
     options.requestedReferencePath,
   );
-  return reference.ok
-    ? compareSourceToBundleEvidence({
-        ...reference.value,
-        application: selected.value.input.application,
-      })
-    : reference;
-};
-
-const compareSourceToBundleEvidence = (
-  input: ResolvedSourceToBundleReference & { readonly application: unknown },
-): Result<
-  ApplicationWorkflowExecution<SourceToBundleComparisonResult>,
-  AnalysisError
-> => {
-  const operation = "compare_source_to_bundle";
-  const applicationResult = readApplicationGraph(operation, input.application);
+  if (!reference.ok) return reference;
+  if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
+  const applicationResult = readApplicationGraph(
+    operation,
+    selected.value.input.application,
+  );
   if (!applicationResult.ok) return applicationResult;
   const application = applicationResult.value;
-  const result = compareSourceToBundle({
-    reference: input.reference,
-    application: comparisonSource(application),
-  });
+  let result: SourceToBundleComparisonResult;
+  try {
+    result = await runAnalysisSteps(
+      compareSourceToBundleSteps({
+        reference: reference.value.reference,
+        application: comparisonSource(application),
+      }),
+      () => {
+        if (isAborted(signal)) throw cancelledBy(operation, signal);
+      },
+    );
+  } catch (cause) {
+    if (cause instanceof AnalysisCancelledError) return err(cause);
+    throw cause;
+  }
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
   const evidence = createSourceToBundleComparisonEvidence(
     {
-      reference_root_sha256: input.reference.root_sha256,
+      reference_root_sha256: reference.value.reference.root_sha256,
       application_evidence_id: application.evidence.evidence_id,
-      ...(input.reference_source === undefined
+      ...(reference.value.reference_source === undefined
         ? {}
-        : { reference_source: input.reference_source }),
+        : { reference_source: reference.value.reference_source }),
     },
     result,
   );

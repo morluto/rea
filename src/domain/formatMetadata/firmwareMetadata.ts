@@ -836,3 +836,37 @@ export const romfsEntryMetadataSchema = z.strictObject({
   hardlink_target: z.string().nullable().exactOptional(),
 });
 export type RomfsEntryMetadata = z.infer<typeof romfsEntryMetadataSchema>;
+
+export const ext4MetadataSchema = z.strictObject({
+  kind: z.literal("ext4"),
+  uuid: z.string(),
+  volume_name: z.string().nullable(),
+  last_mounted: z.string().nullable(),
+  block_size: uint32,
+  block_count: offset,
+  inode_count: uint32,
+  features: z.array(z.string()),
+  directory_count: offset,
+  file_count: offset,
+  symlink_count: offset,
+  special_node_count: offset,
+});
+export type Ext4Metadata = z.infer<typeof ext4MetadataSchema>;
+
+export const ext4EntryMetadataSchema = z.strictObject({
+  kind: z.literal("ext4-entry"),
+  inode: uint32,
+  mode: z.int().min(0).max(0o7777),
+  uid: uint32,
+  gid: uint32,
+  links: uint32,
+  mtime: z.int(),
+  layout: z
+    .enum(["contiguous", "fragmented", "sparse", "empty", "unknown"])
+    .exactOptional(),
+  name_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})+$/u)
+    .exactOptional(),
+});
+export type Ext4EntryMetadata = z.infer<typeof ext4EntryMetadataSchema>;

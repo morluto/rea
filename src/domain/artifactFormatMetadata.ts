@@ -48,6 +48,7 @@ import {
   pyInstallerMetadataSchema,
   unityFsEntryMetadataSchema,
   unityFsMetadataSchema,
+  jimageMetadataSchema,
   wxapkgEntryMetadataSchema,
   wxapkgMetadataSchema,
   tarMetadataSchema,
@@ -87,6 +88,8 @@ import {
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -156,6 +159,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
+  jimageMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
@@ -196,6 +200,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -307,6 +313,8 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
+  jimage:
+    "Its fields come from the image's own bytes, which content comparison covers.",
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
@@ -416,6 +424,8 @@ const declarationsByKind: {
     "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
   romfs:
     "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  ext4: "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "ext4-entry": declaredFields("mode", "uid", "gid"),
   "romfs-entry": {
     declaration: (metadata) =>
       metadata.entry_type === "hardlink"
@@ -591,15 +601,20 @@ const declarationsByKind: {
   },
   "swf-binary-data": declaredFields("symbol_names"),
   "swf-image": {
-    declaration: ({ tag_code, character_id, deblock_raw }) => ({
+    declaration: ({ tag_code, character_id, deblock_raw, bitmap_format }) => ({
       tag_code,
       character_id,
       ...(tag_code === 90 ? { deblock_raw: deblock_raw ?? null } : {}),
+      ...(tag_code === 20 || tag_code === 36
+        ? { bitmap_format: bitmap_format ?? null }
+        : {}),
     }),
-    unreadable: ({ character_id, tag_code, deblock_raw }) => {
+    unreadable: ({ character_id, tag_code, deblock_raw, bitmap_format }) => {
       const fields = character_id === null ? ["character_id"] : [];
       if (tag_code === 90 && deblock_raw === undefined)
         fields.push("deblock_raw");
+      if ((tag_code === 20 || tag_code === 36) && bitmap_format === undefined)
+        fields.push("bitmap_format");
       return fields;
     },
   },

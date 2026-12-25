@@ -76,6 +76,7 @@ vi.mock(
 );
 import {
   elf32RelativeInitializers,
+  elf64OverlappedInitArray,
   elf64PieInitializers,
   elf64AliasedInitializers,
   elfArmRelocatableInitializers,
@@ -313,6 +314,29 @@ describe("ELF", () => {
       report.limitations.slice(0, NATIVE_INITIALIZER_LIMITATIONS.length),
     ).toEqual([...NATIVE_INITIALIZER_LIMITATIONS]);
   });
+
+  it.each([
+    { name: ".tbss", type: 8, flags: 0x403, expected: ".init_array" },
+    { name: ".tdata", type: 1, flags: 0x403, expected: ".tdata" },
+    { name: ".bss", type: 8, flags: 0x3, expected: ".bss" },
+  ])(
+    "names $expected for constructor slots that share addresses with $name",
+    async ({ name, type, flags, expected }) => {
+      const { entries, coverage } = await read(
+        elf64OverlappedInitArray(name, type, flags),
+      );
+      expect(
+        entries
+          .filter(({ kind }) => kind === "init_array")
+          .map(({ slot_va, slot_section }) => [slot_va, slot_section?.name]),
+      ).toEqual([
+        ["0x200", expected],
+        ["0x208", expected],
+        ["0x210", expected],
+      ]);
+      expect(coverage.status).toBe("complete");
+    },
+  );
 
   it("pages entries without changing their indexes", async () => {
     const report = await read(elf64PieInitializers(), { offset: 2, limit: 2 });

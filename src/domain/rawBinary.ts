@@ -189,7 +189,9 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
-const VECTOR_TABLE_ALIGNMENT = BigInt(ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES);
+export const VECTOR_TABLE_ALIGNMENT = BigInt(
+  ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
+);
 const VECTOR_TABLE_READ_LAST = BigInt(ARM_M_PROFILE_VECTOR_PREFIX_BYTES - 1);
 const selectionRejected = (
   reason: string,

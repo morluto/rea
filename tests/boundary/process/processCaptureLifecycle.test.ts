@@ -331,29 +331,25 @@ itWithCaptureCapability(
       expect(unownedState).toBeDefined();
       expect(unownedState?.startsWith("Z")).toBe(false);
     } finally {
+      let fixturePids: number[] = [];
+      let teardownFailure: unknown;
       try {
-        let fixturePids: number[] = [];
-        let teardownFailure: unknown;
-        try {
-          fixturePids = await readDetachedFixturePids(pidMarker);
-        } catch (cause: unknown) {
-          teardownFailure = cause;
-        }
-        for (const pid of new Set([
-          ...fixturePids,
-          ...(ownedPid === undefined ? [] : [ownedPid]),
-          ...(unownedPid === undefined ? [] : [unownedPid]),
-        ])) {
-          try {
-            await terminateFixtureProcess(pid);
-          } catch (cause: unknown) {
-            teardownFailure ??= cause;
-          }
-        }
-        if (teardownFailure !== undefined) throw teardownFailure;
-      } finally {
-        await rm(root, { recursive: true, force: true });
+        fixturePids = await readDetachedFixturePids(pidMarker);
+      } catch (cause: unknown) {
+        teardownFailure = cause;
       }
+      for (const pid of new Set([
+        ...fixturePids,
+        ...(ownedPid === undefined ? [] : [ownedPid]),
+        ...(unownedPid === undefined ? [] : [unownedPid]),
+      ])) {
+        try {
+          await terminateFixtureProcess(pid);
+        } catch (cause: unknown) {
+          teardownFailure ??= cause;
+        }
+      }
+      if (teardownFailure !== undefined) throw teardownFailure;
     }
   },
   10_000,
@@ -485,20 +481,16 @@ itWithCaptureCapability(
     const root = await createTestTempDirectory("rea-executable-replaced-");
     const executable = join(root, "selected-executable");
     await symlink(process.execPath, executable);
-    try {
-      const selected = await observeSelectedExecutable(executable);
-      expect(selected.sha256).toMatch(/^[a-f0-9]{64}$/u);
-      await rm(executable);
-      await symlink("/bin/sh", executable);
-      expect(observeLaunchedExecutable(executable, selected)).toEqual({
-        selectedSha256: selected.sha256,
-        sha256: null,
-        state: "unknown",
-        reason: "Executable path metadata changed between sampling and spawn.",
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const selected = await observeSelectedExecutable(executable);
+    expect(selected.sha256).toMatch(/^[a-f0-9]{64}$/u);
+    await rm(executable);
+    await symlink("/bin/sh", executable);
+    expect(observeLaunchedExecutable(executable, selected)).toEqual({
+      selectedSha256: selected.sha256,
+      sha256: null,
+      state: "unknown",
+      reason: "Executable path metadata changed between sampling and spawn.",
+    });
   },
 );
 
@@ -512,50 +504,46 @@ itWithCaptureCapability(
     const launchedDigest = createHash("sha256")
       .update(await readFile(process.execPath))
       .digest("hex");
-    try {
-      const capturePromise = captureProcessScenario(
-        processScenarioSchema.parse({
-          executable,
-          arguments: [processFixture, "ready-hang", readyMarker],
-          working_directory: root,
-          timeout_ms: 1_500,
-          idle_timeout_ms: 5_000,
-        }),
-        undefined,
-        process.platform,
-      );
-      const deadline = Date.now() + 2_000;
-      let ready = false;
-      while (!ready && Date.now() < deadline) {
-        try {
-          await access(readyMarker);
-          ready = true;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
+    const capturePromise = captureProcessScenario(
+      processScenarioSchema.parse({
+        executable,
+        arguments: [processFixture, "ready-hang", readyMarker],
+        working_directory: root,
+        timeout_ms: 1_500,
+        idle_timeout_ms: 5_000,
+      }),
+      undefined,
+      process.platform,
+    );
+    const deadline = Date.now() + 2_000;
+    let ready = false;
+    while (!ready && Date.now() < deadline) {
+      try {
+        await access(readyMarker);
+        ready = true;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      expect(ready).toBe(true);
-      await rm(executable);
-      await symlink("/bin/sh", executable);
-      const result = await capturePromise;
-      const { capture } = captureObservations(result);
-      expect(capture.manifest).toMatchObject({
-        selected_executable_sha256: launchedDigest,
-        executable_sha256: launchedDigest,
-        executable_identity: {
-          state: "path_metadata_unchanged",
-          reason: null,
-        },
-      });
-      expect(capture.exit.reason).toBe("timeout");
-      expect(capture.limitations).toContainEqual(
-        expect.stringMatching(
-          /digest.*prelaunch.*path metadata.*does not prove.*atomic.*image binding/iu,
-        ),
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
     }
+    expect(ready).toBe(true);
+    await rm(executable);
+    await symlink("/bin/sh", executable);
+    const result = await capturePromise;
+    const { capture } = captureObservations(result);
+    expect(capture.manifest).toMatchObject({
+      selected_executable_sha256: launchedDigest,
+      executable_sha256: launchedDigest,
+      executable_identity: {
+        state: "path_metadata_unchanged",
+        reason: null,
+      },
+    });
+    expect(capture.exit.reason).toBe("timeout");
+    expect(capture.limitations).toContainEqual(
+      expect.stringMatching(
+        /digest.*prelaunch.*path metadata.*does not prove.*atomic.*image binding/iu,
+      ),
+    );
   },
   10_000,
 );
@@ -565,40 +553,36 @@ itWithCaptureCapability(
   async () => {
     const root = await createTestTempDirectory("rea-symlink-test-");
     await symlink("/etc/passwd", join(root, "escape"));
-    try {
-      const result = await captureProcessScenario(
-        processScenarioSchema.parse({
-          executable: "/usr/bin/true",
-          working_directory: root,
-          filesystem_observation_paths: [root],
-        }),
-        undefined,
-        process.platform,
-      );
-      const { capture } = captureObservations(result);
-      const escaped = capture.files_after.find((file) =>
-        file.path.endsWith(":escape"),
-      );
-      expect(escaped?.symlink_target).toBe("/etc/passwd");
-      expect(processSourceTruncated(capture, "filesystem")).toBe(true);
-      for (const coverage of [
-        capture.truncation_details.filesystem_before,
-        capture.truncation_details.filesystem_after,
-      ]) {
-        expect(coverage.enumeration_reasons).toContain("symlink_not_followed");
-        expect(coverage.enumeration_omissions).toContainEqual({
-          path: escaped?.path,
-          reason: "symlink_not_followed",
-          system_code: null,
-        });
-      }
-      expect(JSON.stringify(capture.files_after)).not.toContain(root);
-      expect(
-        capture.files_after.some((file) => file.path.includes("passwd")),
-      ).toBe(false);
-    } finally {
-      await rm(root, { recursive: true, force: true });
+    const result = await captureProcessScenario(
+      processScenarioSchema.parse({
+        executable: "/usr/bin/true",
+        working_directory: root,
+        filesystem_observation_paths: [root],
+      }),
+      undefined,
+      process.platform,
+    );
+    const { capture } = captureObservations(result);
+    const escaped = capture.files_after.find((file) =>
+      file.path.endsWith(":escape"),
+    );
+    expect(escaped?.symlink_target).toBe("/etc/passwd");
+    expect(processSourceTruncated(capture, "filesystem")).toBe(true);
+    for (const coverage of [
+      capture.truncation_details.filesystem_before,
+      capture.truncation_details.filesystem_after,
+    ]) {
+      expect(coverage.enumeration_reasons).toContain("symlink_not_followed");
+      expect(coverage.enumeration_omissions).toContainEqual({
+        path: escaped?.path,
+        reason: "symlink_not_followed",
+        system_code: null,
+      });
     }
+    expect(JSON.stringify(capture.files_after)).not.toContain(root);
+    expect(
+      capture.files_after.some((file) => file.path.includes("passwd")),
+    ).toBe(false);
   },
 );
 
