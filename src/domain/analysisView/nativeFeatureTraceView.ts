@@ -12,6 +12,8 @@ import {
   selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
+import { isRecord } from "../../kernel/isRecord.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import {
   indexedValueRowSchema,
@@ -58,6 +60,33 @@ export const nativeFeatureTraceViewRequestSchema = z.discriminatedUnion(
     nativeFeatureTraceRequests.unknowns,
   ],
 );
+
+export const firstNativeFeatureTraceView = (
+  trace: JsonValue,
+  parameters: JsonValue,
+):
+  | Pick<
+      z.input<typeof nativeFeatureTraceRequests.matches>,
+      "kind" | "collection"
+    >
+  | SummaryAnalysisView
+  | undefined => {
+  if (
+    !isRecord(trace) ||
+    typeof trace.query !== "string" ||
+    !Array.isArray(trace.matches)
+  )
+    return undefined;
+  const page = createRowByteBudget(
+    { source_parameters: parameters, summary: { query: trace.query } },
+    "reject",
+  );
+  if (!page.envelopeFits) return undefined;
+  const [match] = trace.matches;
+  if (match !== undefined && !page.admit({ source_index: 0, value: match }))
+    return { kind: "summary" };
+  return { kind: "native-feature-trace", collection: "matches" };
+};
 
 export const nativeFeatureTraceViewItems = {
   matches: z.strictObject({

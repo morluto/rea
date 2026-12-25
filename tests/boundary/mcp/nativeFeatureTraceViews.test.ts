@@ -1,6 +1,13 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
+import { ok } from "../../../src/domain/result.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
+import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { fakeGhidraStringItem } from "../../fixtures/fakeGhidraReplies.mjs";
+import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
@@ -28,6 +35,111 @@ const traceFixture = () => ({
   })),
   truncated: true,
   residual_unknowns: ["0x1010 owner unknown", "0x1020 owner unknown"],
+});
+
+const recoverTrace = async (
+  value: string,
+  sources: string[],
+  query = "goal",
+) => {
+  const { mcp, calls, close } = await connectGhidraMcp(
+    "retained-trace-overflow",
+    async (operation, input) => {
+      switch (operation) {
+        case "search_strings":
+          return ok([fakeGhidraStringItem("0x1000", value)]);
+        case "search_procedures":
+          return ok([]);
+        case "xrefs":
+          return ok(sources);
+        case "resolve_containing_procedure":
+          return ok({
+            query_address: z.string().parse(input.address),
+            found: false,
+            procedure: null,
+            reason: "not_in_procedure",
+          });
+        default:
+          throw new Error(`Unexpected call: ${operation}`);
+      }
+    },
+    { delivery: createToolResultDelivery(128 * 1024) },
+  );
+  onTestFinished(close);
+  const reply = await mcp.callTool({
+    name: "trace_feature",
+    arguments: { query, case_sensitive: true, detail: "complete" },
+  });
+  const { error } = parseMcpToolError(reply);
+  expect(error.code).toBe("resource_constraint");
+  const { reported_limits: limits } = z
+    .object({
+      reported_limits: z.object({
+        boundary: z.literal("mcp-response"),
+        evidence_id: z.string(),
+        continuation: z.object({
+          name: z.literal("inspect_analysis_view"),
+          arguments: inspectAnalysisViewInputSchema,
+        }),
+      }),
+    })
+    .parse(error.details);
+  const { continuation } = limits;
+  expect(continuation.arguments.source).toEqual({
+    kind: "retained-evidence",
+    evidence_id: limits.evidence_id,
+  });
+  const before = calls.length;
+  const retained = await mcp.callTool(continuation);
+  expect(retained.isError).not.toBe(true);
+  const page = analysisViewResultSchema.parse(
+    parseEvidence(retained.structuredContent).normalized_result,
+  );
+  expect(page.parent_evidence_id).toBe(limits.evidence_id);
+  expect(calls).toHaveLength(before);
+  return page;
+};
+
+it("recovers an oversized native trace through the retained matches without repeating analysis", async () => {
+  const sources = Array.from(
+    { length: 512 },
+    (_, i) => `0x${(0x4000 + i).toString(16)}`,
+  );
+  expect(await recoverTrace("goal", sources)).toMatchObject({
+    kind: "native-feature-trace",
+    summary: {
+      matches: 1,
+      references: sources.length,
+      unknowns: 0,
+      truncated: false,
+    },
+    coverage: { total: 1, exhausted: true, next_offset: null },
+    items: {
+      collection: "matches",
+      rows: [
+        {
+          source_index: 0,
+          value: { type: "string", address: "0x1000", value: "goal" },
+        },
+      ],
+    },
+  });
+});
+
+it("returns the retained summary when the first match alone exceeds a view page", async () => {
+  const value = "goal" + "Δ".repeat(ANALYSIS_VIEW_PAGE_BYTES / 2);
+  expect(await recoverTrace(value, [])).toMatchObject({
+    kind: "summary",
+    summary: { matches: 1, references: 0, unknowns: 0, truncated: false },
+  });
+});
+
+it("keeps exact JSON paging when the trace query itself would overflow a summary", async () => {
+  const query = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  expect(await recoverTrace(query, [], query)).toMatchObject({
+    kind: "evidence-json",
+    coverage: { exhausted: false },
+  });
 });
 
 it("delivers complete oversized native trace rows and follows the retained offsets", async () => {

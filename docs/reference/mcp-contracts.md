@@ -534,6 +534,17 @@ count, provider identity, analysis-profile digest, original query, parent Eviden
 ID, limitations and explicit unknown discovery coverage. Delivery detail is excluded from provider arguments
 and original Evidence identity.
 
+If a complete `trace_feature` response exceeds the transport limit and the
+session offers retained views, follow `details.reported_limits.continuation`.
+The first page shows matches and counts for matches, references and unknowns.
+If the first match would exceed the page allowance, the continuation requests
+a summary with those counts. If the query itself is too large for the summary,
+the continuation pages the exact Evidence JSON instead. Use the same source with
+`kind: "native-feature-trace"` and `collection: "matches"`, `"references"`
+or `"unknowns"` for individual rows. Each collection has its own offsets.
+Use `kind: "evidence-json"` to read the exact record in parts, including a
+match too large to deliver in one response.
+
 Read selected rows with `inspect_analysis_view`:
 
 ```json
