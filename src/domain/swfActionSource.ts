@@ -100,6 +100,8 @@ interface ActionBindings {
   readonly parent: ActionBindings | undefined;
 }
 
+const registerName = /^register(?:0|[1-9]\d{0,2})_?$/u;
+
 const variable = (name: string, bindings: ActionBindings, offset: number) => {
   const key = checkedKey(name, bindings.caseInsensitive, offset);
   for (
@@ -107,7 +109,7 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
     scope;
     scope = scope.parent
   ) {
-    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) {
+    if (registerName.test(key)) {
       if (scope.generatedNames.has(key))
         throw new ScriptStop("unsupported", offset);
       scope.references.add(key);
@@ -176,14 +178,19 @@ const pushOperand = (
   source.stack.push({ text, operand });
 };
 
+interface ActionPool {
+  readonly values: readonly ScriptValue[];
+  readonly registerNames: ReadonlySet<string>;
+}
+
 const readOperands = (
   code: number,
   body: Buffer,
   version: number,
   source: ScriptExpressions,
-  pool: ScriptValue[],
+  pool: ActionPool,
   bindings: ActionBindings,
-): ScriptValue[] => {
+): ActionPool => {
   const size = body.length;
   const offset = source.offset;
   const data = new BinaryReader(body, true, "swf");
@@ -238,7 +245,7 @@ const readOperands = (
       at += 8;
     } else if (kind === 8 || kind === 9) {
       if (size - at < (kind === 8 ? 1 : 2)) return invalid();
-      const value = pool[kind === 8 ? data.u8(at) : data.u16(at)];
+      const value = pool.values[kind === 8 ? data.u8(at) : data.u16(at)];
       if (!value) return invalid();
       source.charge(value.text);
       source.stack.push(value);
@@ -274,10 +281,17 @@ const readOperands = (
     if (size < 2) return invalid();
     const count = data.u16(0);
     at = 2;
-    pool = [];
+    const values: ScriptValue[] = [];
+    const registerNames = new Set<string>();
     for (let i = 0; i < count; i++) {
-      pool.push(string());
+      const value = string();
+      values.push(value);
+      if (value.literal && value.literal.length <= "register255".length) {
+        const name = bindingKey(value.literal, bindings.caseInsensitive);
+        if (registerName.test(name)) registerNames.add(name);
+      }
     }
+    pool = { values, registerNames };
   } else if (code === 0x96) {
     while (at < size) {
       readValue();
@@ -565,6 +579,7 @@ const functionHeader = (
 const registerBinding = (
   index: number,
   bindings: ActionBindings,
+  pool: ActionPool,
   canDeclare: boolean,
   offset: number,
 ) => {
@@ -572,7 +587,10 @@ const registerBinding = (
     throw new ScriptStop("unsupported", offset);
   if (index > bindings.limit) throw new ScriptStop("malformed", offset);
   const existing = bindings.registers.get(index);
-  const name = existing ?? "register" + index;
+  const base = "register" + index;
+  const name =
+    existing ??
+    (bindings.parent && pool.registerNames.has(base) ? base + "_" : base);
   if (!existing) {
     if (
       !canDeclare ||
@@ -592,6 +610,7 @@ const storeRegister = (
   body: Buffer,
   source: ScriptExpressions,
   bindings: ActionBindings,
+  pool: ActionPool,
   canDeclare: boolean,
   next: number | undefined,
 ) => {
@@ -601,6 +620,7 @@ const storeRegister = (
   const { existing, name } = registerBinding(
     index,
     bindings,
+    pool,
     canDeclare,
     offset,
   );
@@ -695,7 +715,7 @@ export const inferAvm1 = (
       start: number,
       end: number,
       depth: number,
-      pool: ScriptValue[],
+      pool: ActionPool,
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
       loop?: { step: number; exit?: number },
@@ -777,6 +797,7 @@ export const inferAvm1 = (
             const { existing, name } = registerBinding(
               enumeration.key,
               keyScope,
+              pool,
               true,
               enumeration.binding,
             );
@@ -887,6 +908,7 @@ export const inferAvm1 = (
               body,
               source,
               bindings,
+              pool,
               !bindings.parent || kind === "function" || loop !== undefined,
               next,
             )
@@ -1159,7 +1181,8 @@ export const inferAvm1 = (
         return { source: "", value: source.pop() };
       return { source: source.finish() };
     };
-    return translate(0, bytes.length, 0, [], "script", {
+    const pool: ActionPool = { values: [], registerNames: new Set() };
+    return translate(0, bytes.length, 0, pool, "script", {
       registers: new Map(),
       limit: globalRegisters.length - 1,
       parameters: new Map(),
