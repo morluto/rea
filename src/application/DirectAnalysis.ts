@@ -113,6 +113,7 @@ export const runDirectAnalysis = async (
     readonly signal?: AbortSignal;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
     readonly includeEvidenceSources?: boolean;
     readonly progress?: ProgressReporter;
@@ -154,11 +155,13 @@ export interface ArtifactTargetSelection {
 
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
 }) => ({
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
+  ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
 });
 
@@ -353,6 +356,7 @@ const runAnalysis = async (
     readonly progress?: ProgressReporter;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
   },
 ): Promise<DirectAnalysisResult<Evidence>> => {
@@ -863,6 +867,7 @@ const prepareSnapshot = async (options: {
   >;
   readonly path: string;
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;

@@ -20,6 +20,7 @@ createRuleTester().run("typed-resource-refusal", rule, {
     construct(", { limit: analysisSettingLimit(setting, value, source) }"),
     construct(', { remediationAction: "Raise the setting." }'),
     construct(", { retryable: true, measuredExhaustion: true }"),
+    construct(", { cause, hostCapacity }"),
     construct(", recovery"),
     'new AnalysisInputError("op", { cause });',
   ],

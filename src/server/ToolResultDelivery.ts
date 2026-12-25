@@ -205,7 +205,7 @@ const retainedEvidenceOverflow = (
   retainedEvidenceId: string,
   facts: Readonly<Record<string, JsonValue>>,
   tools: RetainedRecoveryTools,
-): OverflowRecovery => {
+): Extract<OverflowRecovery, { readonly kind: "retained" }> => {
   const located = {
     ...facts,
     evidence_reference: {
@@ -557,10 +557,37 @@ export class ToolResultDelivery {
 
   toSelectedViewToolResult(
     view: Evidence,
-    selection: { readonly parent: Evidence; readonly request: JsonValue },
+    selection: {
+      readonly parent: Evidence;
+      readonly parentRetained: boolean;
+      readonly request: JsonValue;
+    },
     contract: ToolContract,
     recorded: Result<unknown, AnalysisError> | undefined,
   ): Promise<CallToolResult> {
+    if (
+      selection.parentRetained &&
+      recorded?.ok === false &&
+      recorded.error instanceof AnalysisResourceConstraintError &&
+      recorded.error.resource === "capacity"
+    ) {
+      const projected = projectAnalysisError(recorded.error);
+      const recovery = retainedEvidenceOverflow(
+        selection.parent.evidence_id,
+        {},
+        this.retainedRecoveryTools,
+      );
+      return this.projectedErrorResult(
+        {
+          ...projected,
+          remediation: {
+            action: `The complete Evidence remains retained. ${recovery.next.guidance}`,
+          },
+          details: { ...projected.details, ...recovery.facts },
+        },
+        contract.returnsTargetContent,
+      );
+    }
     const refusal = this.evidenceDeliveryRefusal(contract, recorded);
     if (refusal !== undefined) return refusal;
     return this.successResult(

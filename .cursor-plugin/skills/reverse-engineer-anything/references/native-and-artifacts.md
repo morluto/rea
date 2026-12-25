@@ -1238,6 +1238,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md)
 - [Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md)
 - [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/anvil-regions.md)
 - [Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md)
 
 ### Console ROMs and executables

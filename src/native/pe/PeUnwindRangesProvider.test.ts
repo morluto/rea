@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,11 +14,14 @@ import { PeUnwindRangesService } from "../../application/binaryDiagnostics/PeUnw
 import { PE_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
 import { ok } from "../../domain/result.js";
 import {
+  fileOffsetOf,
+  PE_UNWIND_FIXTURE,
   peUnwindImage,
   runtimeFunction,
   unwindInfo,
   type PeUnwindFixtureOptions,
 } from "./PeUnwindRanges.fixture.js";
+import { parsePeUnwindRangesFromHandle } from "./PeUnwindRangesParser.js";
 import { PeUnwindRangesProvider } from "./PeUnwindRangesProvider.js";
 import { createPeUnwindRangesService } from "../../composition/binaryDiagnostics/peUnwindRanges.js";
 
@@ -70,6 +74,42 @@ const CHAINED_IMAGE: PeUnwindFixtureOptions = {
 };
 
 describe("x64 PE exception directory", () => {
+  it.each([
+    { region: "directory", rva: PE_UNWIND_FIXTURE.pdataRva, received: 11 },
+    { region: "unwind data", rva: primary.unwind, received: 4 },
+  ])(
+    "rejects a short $region read before reporting coverage",
+    async ({ rva, received }) => {
+      const bytes = peUnwindImage({
+        entries: [primary],
+        blobs: [{ rva: primary.unwind, bytes: unwindInfo(0, 0) }],
+      });
+      const input = inspectPeUnwindRangesInputSchema.parse({
+        path: "/artifacts/app.exe",
+      });
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      await expect(
+        parsePeUnwindRangesFromHandle(
+          {
+            sha256,
+            size: bytes.length,
+            prefix: bytes.subarray(0, fileOffsetOf(primary.begin)),
+            readRange: async (offset, length) =>
+              bytes.subarray(
+                offset,
+                offset + (offset === fileOffsetOf(rva) ? received : length),
+              ),
+          },
+          { path: input.path, bytes: bytes.length, sha256 },
+          input,
+        ),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+    },
+  );
+
   it("names max_entries with the declared entry count", async () => {
     const refused = await inspect(CHAINED_IMAGE, { max_entries: 2 });
     if (refused.ok) throw new Error("Expected a max_entries refusal");

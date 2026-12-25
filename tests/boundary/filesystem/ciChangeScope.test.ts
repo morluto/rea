@@ -1896,6 +1896,27 @@ it.each([
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
   [
+    "scripts/lib/verifier-mcp-owner.mjs",
+    {
+      code: true,
+      runtime: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      package: true,
+      browser: false,
+    },
+  ],
+  [
+    "scripts/lib/elf-section-name-fixtures.mjs",
+    {
+      binary_layout: true,
+      evm: false,
+      ghidra_bridge: false,
+      package: false,
+    },
+  ],
+  [
     "src/browser/execution/evaluate.ts",
     {
       code: true,
@@ -2079,6 +2100,11 @@ it.each([
     "src/ghidra/GhidraBridgeSources.ts",
     { code: true, ghidra_bridge: true, runtime: true, package: true },
   ],
+  ...scopeCases(
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
+    "src/ghidra/GhidraClient.ts",
+    "src/providers/BridgeRuntimeRoots.ts",
+  ),
   [
     "bridge/ghidra/Example.java",
     {
@@ -2137,6 +2163,30 @@ it.each([
     "src/application/BrowserObservationService.ts",
     "src/cli/browserCommands.ts",
   ),
+  [
+    "scripts/lib/mcp-verifier-results.mjs",
+    {
+      package: true,
+      apple: true,
+      readiness: true,
+      browser: true,
+      packet_capture: true,
+      signal_recording: true,
+      binary_layout: true,
+      evm: true,
+      apk_signature: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      agentenv: false,
+      sqlite: false,
+      nativeaot: false,
+    },
+  ],
   [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
@@ -2760,6 +2810,18 @@ const stepRuns = z.object({
   ),
 });
 
+it("selects the JVM source workflow when its MCP results helper changes", async () => {
+  const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/mcp-verifier-results.mjs", path),
+    ),
+  ).toBe(true);
+});
+
 it("runs the browser request journey in the real browser lane", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-browser.yml"));
   const commands = workflow.jobs["real-browser"]?.steps?.map(
@@ -2768,6 +2830,17 @@ it("runs the browser request journey in the real browser lane", async () => {
   expect(commands).toContain("dbus-run-session -- npm run verify:browser");
   expect(commands).toContain(
     "dbus-run-session -- node scripts/verify-browser-request.mjs",
+  );
+});
+
+it("runs JVM source verification when the retained MCP summary owner changes", async () => {
+  const workflow = z
+    .object({
+      on: z.object({ pull_request: z.object({ paths: z.array(z.string()) }) }),
+    })
+    .parse(await workflowFile("real-jvm-source.yml"));
+  expect(workflow.on.pull_request.paths).toContain(
+    "src/application/analysisView/AnalysisViewService.ts",
   );
 });
 

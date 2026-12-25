@@ -106,6 +106,12 @@ const inputCases = (
   return [
     pathCase("open_binary", "path", { path: absolute }, { path: relative }),
     pathCase(
+      "open_binary",
+      "dsym_path",
+      { path: absolute, dsym_path: absolute },
+      { path: absolute, dsym_path: relative },
+    ),
+    pathCase(
       "extract_artifact",
       "output_root",
       { output_root: absolute },
@@ -292,6 +298,7 @@ it("rejects relative paths through in-memory MCP handlers", async () => {
     expect(checked).toEqual(
       expect.arrayContaining([
         "open_binary.path",
+        "open_binary.dsym_path",
         "open_binary.snapshot_path",
         "extract_firmware.path",
         "extract_firmware.output_directory",
@@ -338,6 +345,7 @@ it("rejects unpaired surrogates through in-memory MCP handlers", async () => {
     expect(checked).toEqual(
       expect.arrayContaining([
         "open_binary.path",
+        "open_binary.dsym_path",
         "open_binary.snapshot_path",
         "extract_firmware.path",
         "extract_firmware.output_directory",
