@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import pino from "pino";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -35,7 +36,7 @@ describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
       };
       const handle = async (input: unknown) => {
         received.push(input);
-        return {};
+        return new CliOutcome({});
       };
       if (kind === "direct")
         registerContractCommand(

@@ -43,14 +43,24 @@ void testValidUserAndSystemPass() {
   const auto systemToken = evaluate({true, 2, true, true}, {{true, true}, {true, true}});
   expect(systemToken.ok && systemToken.win32Code == 0 && systemToken.constraint.empty(),
          "process user equal to SYSTEM satisfies both trustee flags");
+
+  const auto coalesced = evaluate({true, 1, true, true}, {{true, true}}, true);
+  expect(coalesced.ok && coalesced.win32Code == 0 && coalesced.constraint.empty(),
+         "one SYSTEM grant satisfies both trustee flags for a SYSTEM token");
 }
 
 void testUnexpectedAceCountRefusals() {
-  const auto single = evaluate({true, 1, true, true}, {{true, true}});
+  const auto single = evaluate({true, 1, true, false}, {{true, false}});
   expect(!single.ok && single.win32Code == rea::kPrivateDaclAccessDenied &&
              single.constraint ==
-                 "Private DACL contains unexpected trustees; ace_count=1 protected=1 token_user_equals_system=1",
-         "single-ACE DACL reports observed ace_count=1 and token_user_equals_system=1 with ERROR_ACCESS_DENIED");
+                 "Private DACL contains unexpected trustees; ace_count=1 protected=1 token_user_equals_system=0",
+         "one grant cannot cover distinct user and SYSTEM trustees");
+
+  const auto foreign = evaluate({true, 1, true, true}, {{false, false}});
+  expect(!foreign.ok && foreign.win32Code == rea::kPrivateDaclAccessDenied &&
+             foreign.constraint ==
+                 "Private DACL permits an unrelated principal; ace_count=1 protected=1 token_user_equals_system=1",
+         "a SYSTEM token does not admit a single unrelated trustee");
 
   const auto three = evaluate({true, 3, true, false}, {{true, false}, {false, true}, {false, false}});
   expect(!three.ok && three.win32Code == rea::kPrivateDaclAccessDenied &&

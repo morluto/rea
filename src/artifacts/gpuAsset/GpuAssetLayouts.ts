@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../../domain/nonzeroByteCounts.js";
 import {
   fitRegions,
   malformed,
@@ -559,6 +560,7 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
+  const paddingCounts = new NonzeroByteCounts();
   const cube = faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
@@ -568,13 +570,22 @@ export const ktxLayout = async (
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
     regions.push(ktxLevel(levelsRead, at + 4, stored));
-    at += 4 + stored + ((4 - (stored % 4)) % 4);
+    const paddingStart = at + 4 + stored;
+    at = paddingStart + ((4 - (stored % 4)) % 4);
+    if (at === paddingStart || paddingStart >= fileSize) continue;
+    const padding = await read(paddingStart, at - paddingStart);
+    paddingCounts.observe(padding, paddingStart);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
   const missingLevels = levelsRead < storedLevels;
   if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
+    );
+  const hasNonzeroPadding = paddingCounts.firstNonzero !== undefined;
+  if (hasNonzeroPadding)
+    fit.limitations.push(
+      `${String(paddingCounts.nonzeroBytes)} nonzero byte(s) in KTX mip padding, the first at offset ${String(paddingCounts.firstNonzero)}, were not exposed as entries.`,
     );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
@@ -598,7 +609,7 @@ export const ktxLayout = async (
     },
     regions: fit.regions,
     limitations: fit.limitations,
-    regionsExamined: "complete",
+    regionsExamined: hasNonzeroPadding ? "unknown" : "complete",
   };
 };
 

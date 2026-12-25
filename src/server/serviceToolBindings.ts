@@ -34,7 +34,7 @@ import {
 } from "./captures/packetCaptureToolBindings.js";
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
-import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
+import { bindJavaScriptRecoveryTools } from "./javascriptRecoveryToolBindings.js";
 import { bindSignalRecordingTools } from "./signals/signalRecordingToolBindings.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -430,12 +430,7 @@ const SERVICE_TOOL_BINDINGS = {
         }),
     },
   })) satisfies Bind<ArtifactResourceScope>,
-  javascriptRecovery: ((service) => ({
-    recover_javascript_sources: {
-      admission: "sdk",
-      run: (input, options) => service.recover(input, options),
-    },
-  })) satisfies Bind<JavaScriptRecoveryService>,
+  javascriptRecovery: bindJavaScriptRecoveryTools,
   guidance: ((resources) => ({
     search_guidance: {
       admission: "application",

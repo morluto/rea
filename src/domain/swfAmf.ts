@@ -6,15 +6,22 @@ import type {
   SwfAmfValue,
 } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
-
-class InvalidPacket extends Error {}
+import {
+  Amf3Values,
+  InvalidPacket,
+  type Collection,
+  type Packed,
+} from "./swfAmf3.js";
 
 class AmfReader {
   #offset = 2;
   readonly #values = new Budget(4096);
   readonly #input: BinaryReader;
 
-  constructor(bytes: Buffer) {
+  readonly #strings: Budget;
+
+  constructor(bytes: Buffer, maximum: number) {
+    this.#strings = new Budget(maximum);
     this.#input = new BinaryReader(bytes, false, "swf");
   }
 
@@ -61,20 +68,56 @@ class AmfReader {
     const start = this.#offset;
     const values: SwfAmfValue[] = [];
     const refs: number[] = [];
+    const amf3 = new Amf3Values({
+      byte: () => this.#byte(),
+      boolean: () => this.#boolean(),
+      double: () => this.#double(),
+      text: (length) => this.#text(length),
+      hex: (length) => {
+        if (length * 2 > this.#strings.remaining) throw new InvalidPacket();
+        return this.#input
+          .range(this.#take(length), length, "AMF ByteArray")
+          .toString("hex");
+      },
+      available: () => this.#values.remaining,
+    });
     const read = (
       parent: number | null,
       key: SwfAmfValue["key"],
       depth: number,
+      source: "amf0" | "amf3" | Packed = "amf0",
     ): void => {
       if (depth > 32 || !this.#values.tryCharge(1)) throw new InvalidPacket();
       const index = values.length;
+      const marker = source === "amf0" ? this.#byte() : 17;
       const put = (
         kind: SwfAmfValue["kind"],
         value: SwfAmfValue["value"] = null,
+        collection?: Collection,
       ) => {
-        values.push({ parent, key, kind, value });
+        for (const field of [key, value, collection?.type_name]) {
+          if (
+            typeof field === "string" &&
+            !this.#strings.tryCharge(Buffer.byteLength(field))
+          )
+            throw new InvalidPacket();
+        }
+        values.push({
+          parent,
+          key,
+          kind,
+          value,
+          ...(marker === 17 ? { encoding: 3 as const } : {}),
+          ...collection,
+        });
       };
-      const marker = this.#byte();
+      if (source === "int") return put("integer", this.#word() | 0);
+      if (source === "uint") return put("integer", this.#word());
+      if (source === "double") return put("number", this.#double());
+      if (marker === 17)
+        return amf3.read(this.#byte(), index, put, (field, packed) =>
+          read(index, field, depth + 1, packed ?? "amf3"),
+        );
       switch (marker) {
         case 0:
           return put("number", this.#double());
@@ -153,7 +196,7 @@ class AmfReader {
     }));
     if (!messages.length || this.#offset !== this.#input.bytes.length)
       throw new InvalidPacket();
-    return { version: 0, headers, messages };
+    return { version: this.#input.u8(1) === 3 ? 3 : 0, headers, messages };
   }
 }
 
@@ -164,12 +207,12 @@ export const readAmfPacket = (
   if (
     bytes.length < 15 ||
     bytes[0] !== 0 ||
-    bytes[1] !== 0 ||
+    (bytes[1] !== 0 && bytes[1] !== 3) ||
     bytes.length > budget.remaining
   )
     return {};
   try {
-    const amf = new AmfReader(bytes).packet();
+    const amf = new AmfReader(bytes, budget.remaining).packet();
     if (budget.tryCharge(jsonValueByteLength(amf, budget.remaining)))
       return { amf };
   } catch (cause) {

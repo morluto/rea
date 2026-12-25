@@ -122,6 +122,7 @@ describe("Game Boy ROM reader", () => {
         for await (const entry of reader.entries()) void entry;
       }).rejects.toMatchObject({
         reason: "limit",
+        boundary: "capacity",
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
           effective_value: 16,

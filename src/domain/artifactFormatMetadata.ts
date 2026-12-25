@@ -129,6 +129,9 @@ import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
   swfScriptMetadataSchema,
+  swfSoundMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -210,6 +213,9 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitImageMetadataSchema,
   swfMetadataSchema,
   swfScriptMetadataSchema,
+  swfSoundMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -576,6 +582,24 @@ const declarationsByKind: {
     }),
   },
   "swf-binary-data": declaredFields("symbol_names"),
+  "swf-image": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
+  "swf-shape": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
+  "swf-sound": declaredFields(
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "sample_count",
+    "seek_samples",
+  ),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",

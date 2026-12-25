@@ -267,9 +267,9 @@ it("retains the complete oversized diagnostic before removing its private struct
     evidence_id: retained[0]?.evidence_id,
   });
   expect(retained[0]?.normalized_result).toEqual(
-    oversizedFailure().structuredContent,
+    (await oversizedFailure()).structuredContent,
   );
-  expect(retained[0]?.raw_result).toEqual(oversizedFailure());
+  expect(retained[0]?.raw_result).toEqual(await oversizedFailure());
 });
 
 it("retains an oversized failed-open receipt with its original error", async () => {
@@ -411,12 +411,12 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
   }
 });
 
-const deliveredErrorBytes = (
+const deliveredErrorBytes = async (
   nameBytes: number,
   targetContent: boolean,
   selectedDelivery = delivery,
 ) => {
-  const { structuredContent: _carrier, ...wire } = failureWithName(
+  const { structuredContent: _carrier, ...wire } = await failureWithName(
     nameBytes,
     targetContent,
     selectedDelivery,
@@ -430,9 +430,9 @@ it.each([false, true])(
     const boundaryDelivery = createToolResultDelivery(4096);
     const fittingName =
       boundaryDelivery.resultBudgetBytes -
-      deliveredErrorBytes(0, targetContent, boundaryDelivery);
+      (await deliveredErrorBytes(0, targetContent, boundaryDelivery));
     expect(
-      deliveredErrorBytes(fittingName, targetContent, boundaryDelivery),
+      await deliveredErrorBytes(fittingName, targetContent, boundaryDelivery),
     ).toBe(boundaryDelivery.resultBudgetBytes);
     const toolName = targetContent ? "procedure_pseudo_code" : "record_unknown";
     const retained: Evidence[] = [];
@@ -473,7 +473,7 @@ it.each([false, true])(
         targetContent ? UNTRUSTED_TARGET_CONTENT : undefined,
       );
       expect(parseMcpToolError(fitting)).toEqual(
-        failureWithName(fittingName, targetContent, boundaryDelivery)
+        (await failureWithName(fittingName, targetContent, boundaryDelivery))
           .structuredContent,
       );
       const over = await client.callTool({

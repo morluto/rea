@@ -497,10 +497,12 @@ it("preserves earlier entries when a later member is truncated", async () => {
     arFile(arMember("first.o/", "ok"), arMember("truncated.o/", "x", 30)),
   );
   expect([...result.contents]).toEqual([["first.o", "ok"]]);
-  expect(result.coverage).toMatchObject([
+  expect(result.coverage).toEqual([
     {
       status: "unknown",
-      limitations: [expect.stringContaining("Truncated ar member")],
+      limitations: [
+        "Truncated ar member at byte 70: the header declares 30 byte(s) of member data, but only 2 byte(s) are available in the 132-byte file.",
+      ],
     },
   ]);
 });

@@ -36,6 +36,24 @@ export const deliverApplicationExecution = async (
 ): Promise<CallToolResult> => {
   const retained = "retainedEvidence" in execution;
   const parent = retained ? execution.retainedEvidence : execution.evidence;
+  const cancelled = () =>
+    delivery.toErrorToolResult(
+      cancelledBy(
+        contract.name,
+        signal,
+        retained
+          ? {
+              partialObservation: {
+                kind: "retained-evidence",
+                evidence_id: parent.evidence_id,
+              },
+            }
+          : {},
+      ),
+      contract.returnsTargetContent,
+    );
+  if (view !== undefined && !isAborted(signal)) await setImmediate();
+  if (isAborted(signal)) return cancelled();
   const selected =
     view === undefined
       ? ok(parent)
@@ -52,22 +70,7 @@ export const deliverApplicationExecution = async (
           delivery.agentBudgetSeed,
         );
   await setImmediate();
-  if (isAborted(signal))
-    return delivery.toErrorToolResult(
-      cancelledBy(
-        contract.name,
-        signal,
-        retained
-          ? {
-              partialObservation: {
-                kind: "retained-evidence",
-                evidence_id: parent.evidence_id,
-              },
-            }
-          : {},
-      ),
-      contract.returnsTargetContent,
-    );
+  if (isAborted(signal)) return cancelled();
   if (!selected.ok) return delivery.toCallToolResult(selected, contract);
   if (!retained) {
     const sources = recordEvidenceSources(
@@ -83,7 +86,7 @@ export const deliverApplicationExecution = async (
       ? records.recordEvidence?.(parent)
       : records.recordEvidenceWithUnknown?.(parent, execution.unknown);
   if (view === undefined)
-    return delivery.toEvidenceToolResult(
+    return delivery.toSummarizableEvidenceToolResult(
       parent,
       contract,
       saved,

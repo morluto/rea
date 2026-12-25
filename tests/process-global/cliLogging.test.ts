@@ -7,7 +7,7 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 
 import {
   logCliResult,
-  isCliOperationFailure,
+  cliOperationFailurePayload,
   logCliCommand,
 } from "../../src/cliLogging.js";
 import { silentLogger } from "../../src/logger.js";
@@ -86,10 +86,10 @@ it("keeps independent verdicts when commands share an object", async () => {
 
 it("does not classify nested Evidence as command failure", () => {
   expect(
-    isCliOperationFailure({
+    cliOperationFailurePayload({
       result: projectAnalysisError(new ConfigurationError("source setting")),
     }),
-  ).toBe(false);
+  ).toBeUndefined();
 });
 
 describe("CLI command outcome classification", () => {

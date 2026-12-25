@@ -1,3 +1,5 @@
+import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
+import type { z } from "zod";
 import {
   AnalysisInputError,
   type AnalysisInputIssue,
@@ -8,60 +10,74 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProjection.js";
 import type { ToolAdmission } from "./analysisAdmission.js";
-import type { McpToolRequest } from "./McpToolRequest.js";
 
-const sdkDiagnostic = (tool: string, text: string): string | undefined => {
-  const prefix = `Input validation error: Invalid arguments for tool ${tool}:`;
-  if (!text.startsWith(prefix)) return undefined;
-  const diagnostic = text.slice(prefix.length).trimStart();
-  return diagnostic.length === 0 ? undefined : diagnostic;
+type InputIssues = NonNullable<
+  Awaited<ReturnType<StandardSchemaWithJSON["~standard"]["validate"]>>["issues"]
+>;
+
+const inputIssueText = ({ path, message }: InputIssues[number]): string =>
+  path === undefined || path.length === 0
+    ? message
+    : `${path.map((part) => String(typeof part === "object" ? part.key : part)).join(".")}: ${message}`;
+
+export const inputIssueDiagnostic = (issues: InputIssues): string =>
+  issues.map(inputIssueText).join(", ");
+
+export interface InputValidation {
+  readonly input: unknown;
+  readonly issues: InputIssues;
+  readonly schema: z.ZodType | undefined;
+}
+
+const issueWithSourceMessage = (
+  raw: z.core.$ZodIssue,
+  group: readonly AnalysisInputIssue[],
+): AnalysisInputIssue | undefined => {
+  const issue = group.length === 1 ? group[0] : undefined;
+  if (
+    issue === undefined ||
+    raw.path.length !== issue.path.length ||
+    !raw.path.every((part, i) => part === issue.path[i])
+  )
+    return undefined;
+  if (issue.message !== undefined)
+    return issue.message === raw.message ? issue : undefined;
+  if (
+    raw.code === "invalid_union" ||
+    raw.code === "invalid_key" ||
+    raw.code === "unrecognized_keys"
+  )
+    return undefined;
+  return { ...issue, message: raw.message };
 };
 
 const projectFields = (
   tool: string,
-  validation: NonNullable<McpToolRequest["validation"]>,
+  validation: InputValidation,
   budget: number,
 ) => {
+  if (validation.schema === undefined) return undefined;
+  const issues = validation.issues as readonly z.core.$ZodIssue[];
   const groups = projectInputIssueGroupsWithinBudget(
-    validation.issues,
+    issues,
     validation.input,
     budget,
-    tool,
+    { operation: tool, schema: validation.schema },
   );
   if (groups === undefined) return undefined;
   const mapped: AnalysisInputIssue[] = [];
   const remaining: string[] = [];
-  for (const [index, raw] of validation.issues.entries()) {
+  for (const [index, raw] of issues.entries()) {
     const group = groups[index]!;
-    const issue = group.length === 1 ? group[0] : undefined;
-    const sameField =
-      issue !== undefined &&
-      raw.path.length === issue.path.length &&
-      raw.path.every((part, i) => part === issue.path[i]);
-    const sameMessage =
-      issue?.message !== undefined && issue.message === raw.message;
-    const direct =
-      raw.code !== "invalid_union" &&
-      raw.code !== "invalid_key" &&
-      raw.code !== "unrecognized_keys";
-    if (sameField && (sameMessage || (direct && issue.message === undefined))) {
-      mapped.push(
-        issue.message === undefined
-          ? { ...issue, message: raw.message }
-          : issue,
-      );
-    } else {
+    const field = issueWithSourceMessage(raw, group);
+    if (field !== undefined) mapped.push(field);
+    else {
       for (const issue of group) mapped.push(issue);
       const explainedByIssues =
         (raw.code === "unrecognized_keys" || raw.code === "invalid_union") &&
         group.length > 0 &&
         group.every((item) => item.message !== undefined);
-      if (!explainedByIssues)
-        remaining.push(
-          raw.path.length === 0
-            ? raw.message
-            : `${raw.path.map(String).join(".")}: ${raw.message}`,
-        );
+      if (!explainedByIssues) remaining.push(inputIssueText(raw));
     }
   }
   return { issues: mapped, remaining: remaining.join(", ") };
@@ -70,26 +86,19 @@ const projectFields = (
 export const mcpInputRefusal = ({
   tool,
   validation,
-  text,
   budget,
   admission,
 }: {
   readonly tool: string;
-  readonly validation: McpToolRequest["validation"];
-  readonly text: string;
+  readonly validation: InputValidation;
   readonly budget: number;
   readonly admission: ToolAdmission | undefined;
-}): AnalysisInputError | undefined => {
-  const fields =
-    validation === undefined
-      ? undefined
-      : projectFields(tool, validation, budget);
-  const limited = validation !== undefined && fields === undefined;
+}): AnalysisInputError => {
+  const fields = projectFields(tool, validation, budget);
+  const limited = validation.schema !== undefined && fields === undefined;
   let issues: readonly AnalysisInputIssue[];
   if (fields === undefined) {
-    const diagnostic =
-      sdkDiagnostic(tool, text) ?? (limited ? text : undefined);
-    if (diagnostic === undefined) return undefined;
+    const diagnostic = inputIssueDiagnostic(validation.issues);
     issues = [
       {
         path: [],
