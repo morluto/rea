@@ -131,7 +131,7 @@ _incur_complete_${id}() {
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
     if [[ -n $completions ]]; then
-        _describe 'values' completions -S ''
+        _describe 'values' completions
     elif [[ \${words[CURRENT]} != -* ]]; then
         _files
     fi

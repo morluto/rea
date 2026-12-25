@@ -599,6 +599,7 @@ done
         "zsh",
         "rea inspect-byte-entropy sam",
         "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-entropy --for\ty",
         "rea inspect-byte-ent",
         "rea inspect-byte-entropy --nonexistent",
       ],
@@ -618,6 +619,7 @@ done
     expect(result.stderr).toBe("");
     expect(result.stdout.trimEnd().split("\n")).toEqual([
       "rea|inspect-byte-entropy|sample file.txt",
+      "rea|inspect-byte-entropy|--format|yaml",
       "rea|inspect-byte-entropy|--format|yaml",
       "rea|inspect-byte-entropy",
       "rea|inspect-byte-entropy|--nonexistent",
