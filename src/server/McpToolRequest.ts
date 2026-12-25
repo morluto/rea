@@ -32,6 +32,7 @@ export class McpToolRequest {
   >();
   validation?: {
     readonly issues: readonly z.core.$ZodIssue[];
+    readonly schema?: z.ZodType | undefined;
     readonly input: unknown;
   };
   deliverySelection?: {
