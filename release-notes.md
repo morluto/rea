@@ -4852,6 +4852,8 @@
 * **setup:** share TOML CLI round-trip checks ([#18542](https://github.com/morluto/rea/issues/18542)) ([efe921f](https://github.com/morluto/rea/commit/efe921f5a49aa7f8aa63df7052da83c3e5f6788b))
 * share Ghidra Java probe fixture ([#19183](https://github.com/morluto/rea/issues/19183)) ([77f4608](https://github.com/morluto/rea/commit/77f46089272309348b992d68db3c8eca2aef1567))
 * share strict fixture notes reader ([#19182](https://github.com/morluto/rea/issues/19182)) ([93bdb01](https://github.com/morluto/rea/commit/93bdb0132ace094135172eaa46c190934e5c54fa))
+* share the Interface Builder bundle setup ([#24175](https://github.com/morluto/rea/issues/24175)) ([e039e70](https://github.com/morluto/rea/commit/e039e7067562603d306db9d519967e9c463bb78b))
+* shorten normalized function comparison setup ([#24176](https://github.com/morluto/rea/issues/24176)) ([3d5895f](https://github.com/morluto/rea/commit/3d5895f368ab6f843ccc41a14c60548b29a33992))
 * **snapshot:** make the replay Evidence copy editable ([#20491](https://github.com/morluto/rea/issues/20491)) ([2fa0326](https://github.com/morluto/rea/commit/2fa03267b0c95d86f6555fea14030bdd97861858))
 * **swf:** check catch names against unequal ABC pools ([#23860](https://github.com/morluto/rea/issues/23860)) ([ec0bc91](https://github.com/morluto/rea/commit/ec0bc91305aa2e8bcd43b96fb5701763b9a8afb6))
 * **swf:** cover Haxe activation captures across initial scope depths ([#23802](https://github.com/morluto/rea/issues/23802)) ([4103019](https://github.com/morluto/rea/commit/4103019859969179a302132d94d903a99bc7d1ce))
