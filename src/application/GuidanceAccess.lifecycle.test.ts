@@ -72,6 +72,68 @@ it.each(["search", "read"] as const)(
   },
 );
 
+it.each(["search", "read"] as const)(
+  "stops a cancelled %s after the active guide read and permits a retry",
+  async (action) => {
+    const resources = new ArtifactResourceScope();
+    const secondRead = phaseGate();
+    const controller = new AbortController();
+    const reason = new Error("stop reading the guidance bundle");
+    const paths: string[] = [];
+    const initial = await searchGuidanceWithReader(
+      { query: "needle" },
+      async (path) => content(path),
+      resources,
+    );
+    if (!initial.ok || initial.value.status !== "matches")
+      throw new Error("Expected a guide locator");
+    const locator = initial.value.matches[0]?.locator;
+    const reader = (path: string, child: ArtifactResourceScope) =>
+      child.run(async () => {
+        paths.push(path);
+        if (path === MANAGED_SKILL_FILES[1]) await secondRead.hold();
+        return content(path);
+      });
+    const run = (signal?: AbortSignal) =>
+      action === "search"
+        ? searchGuidanceWithReader(
+            { query: "needle" },
+            reader,
+            resources,
+            signal,
+          )
+        : readGuidanceSectionWithReader({ locator }, reader, resources, signal);
+    const pending = run(controller.signal);
+    try {
+      await secondRead.reached(pending, "second guidance read");
+      controller.abort(reason);
+      secondRead.release();
+      expect(await pending).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCancelledError",
+          operation:
+            action === "search" ? "search_guidance" : "read_guidance_section",
+          cause: reason,
+        },
+      });
+      expect(paths).toEqual(MANAGED_SKILL_FILES.slice(0, 2));
+      expect(resources.hasPending).toBe(false);
+
+      paths.length = 0;
+      expect(await run()).toMatchObject({
+        ok: true,
+        value: { status: action === "search" ? "matches" : "section" },
+      });
+      expect(paths).toEqual(MANAGED_SKILL_FILES);
+    } finally {
+      secondRead.release();
+      await Promise.allSettled([pending]);
+      await resources.close();
+    }
+  },
+);
+
 it("retains a failed child while another admitted request reaches later reads", async () => {
   const resources = new ArtifactResourceScope();
   const overlappingRead = phaseGate();
@@ -102,13 +164,16 @@ it("retains a failed child while another admitted request reaches later reads", 
     );
     launched.push(active);
     await overlappingRead.reached(active, "overlapping guidance read");
+    const failedRead = new AbortController();
     const failing = searchGuidanceWithReader(
       { query: "needle" },
       async (_path, child) => {
+        failedRead.abort("cancel during descriptor close");
         child.retain(failure.cleanupOwner);
         throw failure;
       },
       resources,
+      failedRead.signal,
     );
     launched.push(failing);
     const failed = await failing;
