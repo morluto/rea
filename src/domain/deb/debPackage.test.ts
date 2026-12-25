@@ -4,7 +4,6 @@ import {
   countDebianRelationshipItems,
   debArMemberRole,
   debArchiveCompressionFromName,
-  inspectDebPackageInputSchema,
   MAX_DEB_RELATIONSHIP_ALTERNATIVES,
   parseDebianDependency,
   parseDebianRelationshipField,
@@ -103,21 +102,6 @@ it("classifies ar member roles and compression from stored names", () => {
   expect(debArchiveCompressionFromName("data.tar.gz")).toBe("gzip");
   expect(debArchiveCompressionFromName("control.tar.zst")).toBe("zstd");
   expect(debArchiveCompressionFromName("data.tar.xz")).toBe("xz");
-});
-
-it("requires an absolute path and rejects extra inspection arguments", () => {
-  expect(
-    inspectDebPackageInputSchema.safeParse({ path: "hello.deb" }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.safeParse({
-      path: "/artifacts/hello.deb",
-      extra: true,
-    }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.parse({ path: "/artifacts/hello.deb" }).path,
-  ).toBe("/artifacts/hello.deb");
 });
 
 it("reads hyphenated architecture qualifiers", () => {

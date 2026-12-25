@@ -617,11 +617,13 @@ describe("installed launch paths", () => {
       if (!parsed.ok) throw new Error(parsed.error);
       const tokens = tokenizeDesktopExec(parsed.value.exec ?? "");
       if (!tokens.ok) throw new Error(tokens.error);
-      const argv = expandDesktopExec(
+      const expanded = expandDesktopExec(
         tokens.value,
         { name: "Typora", icon: null, location: desktop },
         [],
       );
+      if (!expanded.ok) throw new Error(expanded.error.code);
+      const { argv } = expanded.value;
       const { stdout } = await execute(argv[0]!, argv.slice(1), {
         env: { PATH: "/usr/bin:/bin" },
       });

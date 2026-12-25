@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import { setImmediate as yieldToIo } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
@@ -65,6 +65,33 @@ const ready =
 const phaseAfterRequest =
   'process.stdin.once("data", chunk => { const request=JSON.parse(String(chunk)); process.stdout.write(JSON.stringify({kind:"phase",id:request.id,phase:"parse"})+"\\n");';
 
+const analyzeOnce = async (
+  script: string,
+  observe?: (
+    launched: Awaited<ReturnType<typeof spawnOwnedProviderProcess>>,
+  ) => void,
+  signal?: AbortSignal,
+) => {
+  const worker = new JavaScriptAnalysisWorker(
+    { heapMb: 128, timeoutMs: 30_000 },
+    async (request) => {
+      const launched = await spawnOwnedProviderProcess({
+        ...request,
+        arguments: ["-e", script],
+      });
+      observe?.(launched);
+      return launched;
+    },
+  );
+  onTestFinished(() => worker.close());
+  return worker.analyze(file, { nodes: 100, unknowns: 100 }, signal);
+};
+const analysisFailure = async (...input: Parameters<typeof analyzeOnce>) => {
+  const result = await analyzeOnce(...input);
+  if (result.ok) throw new Error("Expected the worker analysis to fail");
+  return result.error;
+};
+
 it.each([
   {
     memoryLimitReached: false,
@@ -80,53 +107,34 @@ it.each([
   "keeps an owned worker exit primary and retains later abort ($memoryLimitReached, $reason)",
   async ({ memoryLimitReached, reason }) => {
     const controller = new AbortController();
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs: 30_000 },
-      async (request) => {
-        const launched = await spawnOwnedProviderProcess({
-          ...request,
-          arguments: [
-            "-e",
-            `${ready} process.stdin.once("data", () => process.exit(7));`,
-          ],
-        });
+    const failure = await analysisFailure(
+      `${ready} process.stdin.once("data", () => process.exit(7));`,
+      ({ process }) => {
         let exited = false;
-        launched.process.once("exit", () => {
+        process.once("exit", () => {
           exited = true;
           setImmediate(() => controller.abort(reason));
         });
-        Object.defineProperty(launched.process, "memoryLimitReached", {
+        Object.defineProperty(process, "memoryLimitReached", {
           get: () => memoryLimitReached && exited,
         });
-        return launched;
       },
+      controller.signal,
     );
-    try {
-      const result = await worker.analyze(
-        file,
-        { nodes: 100, unknowns: 100 },
-        controller.signal,
-      );
-      expect(controller.signal.reason).toBe(reason);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.error).toMatchObject(
-          memoryLimitReached
-            ? { _tag: "AnalysisResourceConstraintError", resource: "memory" }
-            : {
-                _tag: "ProviderAdapterError",
-                diagnostics: { exit_code: 7 },
-              },
-        );
-        expect(result.error.error.secondaryFailures).toHaveLength(1);
-        expect(result.error.error.secondaryFailures[0]).toBeInstanceOf(
-          AnalysisCancelledError,
-        );
-        expect(result.error.error.secondaryFailures[0]?.cause).toBe(reason);
-      }
-    } finally {
-      await worker.close();
-    }
+    expect(controller.signal.reason).toBe(reason);
+    expect(failure.error).toMatchObject(
+      memoryLimitReached
+        ? { _tag: "AnalysisResourceConstraintError", resource: "memory" }
+        : {
+            _tag: "ProviderAdapterError",
+            diagnostics: { exit_code: 7 },
+          },
+    );
+    expect(failure.error.secondaryFailures).toHaveLength(1);
+    expect(failure.error.secondaryFailures[0]).toBeInstanceOf(
+      AnalysisCancelledError,
+    );
+    expect(failure.error.secondaryFailures[0]?.cause).toBe(reason);
   },
 );
 
@@ -140,41 +148,22 @@ it.each([
   "preserves caller cancellation after the request barrier with $label",
   async ({ reason }) => {
     const controller = new AbortController();
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs: 30_000 },
-      async (request) => {
-        const launched = await spawnOwnedProviderProcess({
-          ...request,
-          arguments: [
-            "-e",
-            `${ready} ${phaseAfterRequest} setTimeout(() => process.exit(7), 500); });`,
-          ],
-        });
+    const failure = await analysisFailure(
+      `${ready} ${phaseAfterRequest} setTimeout(() => process.exit(7), 500); });`,
+      ({ process }) => {
         let acknowledged = false;
-        launched.process.stdout?.on("data", (chunk: Buffer | string) => {
+        process.stdout?.on("data", (chunk: Buffer | string) => {
           if (String(chunk).includes('"kind":"phase"') && !acknowledged) {
             acknowledged = true;
             setImmediate(() => controller.abort(reason));
           }
         });
-        return launched;
       },
+      controller.signal,
     );
-    try {
-      const result = await worker.analyze(
-        file,
-        { nodes: 100, unknowns: 100 },
-        controller.signal,
-      );
-      expect(controller.signal.aborted).toBe(true);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.error.cause).toBe(reason);
-      }
-    } finally {
-      await worker.close();
-    }
+    expect(controller.signal.aborted).toBe(true);
+    expect(failure.error._tag).toBe("AnalysisCancelledError");
+    expect(failure.error.cause).toBe(reason);
   },
 );
 
@@ -268,159 +257,85 @@ it("keeps coalesced static and resource frames in FIFO order and reuses the work
 it("retains coalesced static evidence when abort follows a resource frame", async () => {
   const controller = new AbortController();
   const encodedStatic = JSON.stringify(staticCheckpointFacts);
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const fs=require("node:fs"); const {createHash}=require("node:crypto"); const staticFacts=JSON.parse(${JSON.stringify(encodedStatic)}); require("node:readline").createInterface({input:process.stdin}).on("line", line => { const request=JSON.parse(line); if(!request.file)return; const text=JSON.stringify(staticFacts); fs.writeFileSync(request.id+".static.json",text); const frames=[{kind:"static",id:request.id,bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")},{kind:"failure",id:request.id,reason:"resource",resource:"memory",limits:null,message:"resource failure before abort"}]; process.stdout.write(frames.map(frame=>JSON.stringify(frame)).join("\\n")+"\\n"); });`,
-        ],
-      });
-      observeWorkerFrames(launched.process.stdout, (frame) => {
+  const failure = await analysisFailure(
+    `${ready} const fs=require("node:fs"); const {createHash}=require("node:crypto"); const staticFacts=JSON.parse(${JSON.stringify(encodedStatic)}); require("node:readline").createInterface({input:process.stdin}).on("line", line => { const request=JSON.parse(line); if(!request.file)return; const text=JSON.stringify(staticFacts); fs.writeFileSync(request.id+".static.json",text); const frames=[{kind:"static",id:request.id,bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")},{kind:"failure",id:request.id,reason:"resource",resource:"memory",limits:null,message:"resource failure before abort"}]; process.stdout.write(frames.map(frame=>JSON.stringify(frame)).join("\\n")+"\\n"); });`,
+    ({ process }) => {
+      observeWorkerFrames(process.stdout, (frame) => {
         if (
           frame.kind === "failure" &&
           frame.message === "resource failure before abort"
         )
           queueMicrotask(() => controller.abort(null));
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisResourceConstraintError",
-        reason: "resource failure before abort",
-      });
-      expect(result.error.javascript?.parse_status).toBe("complete");
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    reason: "resource failure before abort",
+  });
+  expect(failure.javascript?.parse_status).toBe("complete");
 });
 
 it("selects output EOF before a later abort when the current job has no terminal frame", async () => {
   const controller = new AbortController();
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", () => process.exit(0));`,
-        ],
-      });
-      launched.process.once("close", () => {
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", () => process.exit(0));`,
+    ({ process }) => {
+      process.once("close", () => {
         queueMicrotask(() =>
           controller.abort({ requested: "abort after EOF" }),
         );
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: expect.stringMatching(
-          /worker closed output.*terminal response/i,
-        ),
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: expect.stringMatching(/worker closed output.*terminal response/i),
+  });
 });
 
 it("selects startup EOF before an abort queued by the same close event", async () => {
   const controller = new AbortController();
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: ["-e", "process.exit(0);"],
-      });
-      launched.process.once("close", () => {
+  const failure = await analysisFailure(
+    "process.exit(0);",
+    ({ process }) => {
+      process.once("close", () => {
         queueMicrotask(() =>
           controller.abort({ requested: "abort after startup EOF" }),
         );
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: expect.stringMatching(
-          /worker closed output.*terminal response/i,
-        ),
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: expect.stringMatching(/worker closed output.*terminal response/i),
+  });
 });
 
 it("keeps a parsed terminal failure primary over startup-close abort", async () => {
   const controller = new AbortController();
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"terminal failure before EOF"})+"\\n",()=>process.exit(0)); });`,
-        ],
-      });
-      launched.process.once("close", () => {
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"terminal failure before EOF"})+"\\n",()=>process.exit(0)); });`,
+    ({ process }) => {
+      process.once("close", () => {
         queueMicrotask(() =>
           controller.abort({ requested: "abort after terminal EOF" }),
         );
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: "app.mjs during source-transfer: terminal failure before EOF",
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: "app.mjs during source-transfer: terminal failure before EOF",
+  });
 });
 
 it.each([false, true])(
@@ -430,49 +345,33 @@ it.each([false, true])(
     const reason = { requested: "abort after valid terminal frame" };
     let abortedBeforeEof = false;
     const encodedStatic = JSON.stringify(staticCheckpointFacts);
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs: 30_000 },
-      async (request) => {
-        const launched = await spawnOwnedProviderProcess({
-          ...request,
-          arguments: [
-            "-e",
-            `${ready} const fs=require("node:fs"); const {createHash}=require("node:crypto"); const staticFacts=JSON.parse(${JSON.stringify(encodedStatic)}); let id; require("node:readline").createInterface({input:process.stdin}).on("line", line => { const request=JSON.parse(line); if(request.file){ id=request.id; const text=JSON.stringify(staticFacts); fs.writeFileSync(id+".static.json",text); process.stdout.write(JSON.stringify({kind:"static",id,bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")})+"\\n"); } else { process.stdout.write(JSON.stringify({kind:"complete",id,descriptor:null})+"\\n",()=>process.exit(0)); } });`,
-          ],
-        });
+    const result = await analyzeOnce(
+      `${ready} const fs=require("node:fs"); const {createHash}=require("node:crypto"); const staticFacts=JSON.parse(${JSON.stringify(encodedStatic)}); let id; require("node:readline").createInterface({input:process.stdin}).on("line", line => { const request=JSON.parse(line); if(request.file){ id=request.id; const text=JSON.stringify(staticFacts); fs.writeFileSync(id+".static.json",text); process.stdout.write(JSON.stringify({kind:"static",id,bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")})+"\\n"); } else { process.stdout.write(JSON.stringify({kind:"complete",id,descriptor:null})+"\\n",()=>process.exit(0)); } });`,
+      ({ process }) => {
         if (abortAfterTerminal) {
-          observeWorkerFrames(launched.process.stdout, (frame, beforeEof) => {
+          observeWorkerFrames(process.stdout, (frame, beforeEof) => {
             if (frame.kind !== "complete") return;
             abortedBeforeEof = beforeEof;
             controller.abort(reason);
           });
         }
-        return launched;
       },
+      controller.signal,
     );
-    try {
-      const result = await worker.analyze(
-        file,
-        { nodes: 100, unknowns: 100 },
-        controller.signal,
-      );
-      expect(controller.signal.aborted).toBe(abortAfterTerminal);
-      if (abortAfterTerminal) {
-        expect(abortedBeforeEof).toBe(true);
-        expect(result.ok).toBe(false);
-        if (!result.ok) {
-          expect(result.error.error._tag).toBe("AnalysisCancelledError");
-          expect(result.error.error.cause).toBe(reason);
-          expect(result.error.javascript?.parse_status).toBe("complete");
-        }
-      } else {
-        expect(result).toMatchObject({
-          ok: true,
-          value: { javascript: { parse_status: "complete" } },
-        });
+    expect(controller.signal.aborted).toBe(abortAfterTerminal);
+    if (abortAfterTerminal) {
+      expect(abortedBeforeEof).toBe(true);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.error._tag).toBe("AnalysisCancelledError");
+        expect(result.error.error.cause).toBe(reason);
+        expect(result.error.javascript?.parse_status).toBe("complete");
       }
-    } finally {
-      await worker.close();
+    } else {
+      expect(result).toMatchObject({
+        ok: true,
+        value: { javascript: { parse_status: "complete" } },
+      });
     }
   },
 );
@@ -485,18 +384,11 @@ it.each([
   "keeps a complete-before-static protocol failure primary and retains later abort ($abortAfterComplete, $reason)",
   async ({ abortAfterComplete, reason }) => {
     const controller = new AbortController();
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs: 30_000 },
-      async (request) => {
-        const launched = await spawnOwnedProviderProcess({
-          ...request,
-          arguments: [
-            "-e",
-            `${ready} require("node:readline").createInterface({input:process.stdin}).once("line", line => { const {id}=JSON.parse(line); process.stdout.write(JSON.stringify({kind:"complete",id,descriptor:null})+"\\n"); setInterval(()=>{},1000); });`,
-          ],
-        });
+    const failure = await analysisFailure(
+      `${ready} require("node:readline").createInterface({input:process.stdin}).once("line", line => { const {id}=JSON.parse(line); process.stdout.write(JSON.stringify({kind:"complete",id,descriptor:null})+"\\n"); setInterval(()=>{},1000); });`,
+      ({ process }) => {
         if (abortAfterComplete) {
-          const stdout = launched.process.stdout;
+          const stdout = process.stdout;
           let readySeen = false;
           stdout?.on("data", (chunk: Buffer | string) => {
             if (!readySeen && String(chunk).includes('"kind":"ready"')) {
@@ -508,236 +400,139 @@ it.each([
             }
           });
         }
-        return launched;
       },
+      controller.signal,
     );
-    try {
-      const result = await worker.analyze(
-        file,
-        { nodes: 100, unknowns: 100 },
-        controller.signal,
+    expect(controller.signal.aborted).toBe(abortAfterComplete);
+    expect(failure.error).toMatchObject({
+      _tag: "AnalysisOutputError",
+      reason: "JavaScript worker completed before a static checkpoint",
+    });
+    if (abortAfterComplete) {
+      expect(failure.error.secondaryFailures).toHaveLength(1);
+      expect(failure.error.secondaryFailures[0]).toBeInstanceOf(
+        AnalysisCancelledError,
       );
-      expect(controller.signal.aborted).toBe(abortAfterComplete);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.error).toMatchObject({
-          _tag: "AnalysisOutputError",
-          reason: "JavaScript worker completed before a static checkpoint",
-        });
-        if (abortAfterComplete) {
-          expect(result.error.error.secondaryFailures).toHaveLength(1);
-          expect(result.error.error.secondaryFailures[0]).toBeInstanceOf(
-            AnalysisCancelledError,
-          );
-          expect(result.error.error.secondaryFailures[0]?.cause).toBe(reason);
-        } else {
-          expect(result.error.error.secondaryFailures).toHaveLength(0);
-        }
-      }
-    } finally {
-      await worker.close();
+      expect(failure.error.secondaryFailures[0]?.cause).toBe(reason);
+    } else {
+      expect(failure.error.secondaryFailures).toHaveLength(0);
     }
   },
 );
 
 it("includes the owned process output-loss marker in captured truncation", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", () => process.exit(0));`,
-        ],
-      });
-      Object.defineProperty(launched.process, "outputIncomplete", {
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", () => process.exit(0));`,
+    ({ process }) => {
+      Object.defineProperty(process, "outputIncomplete", {
         value: true,
       });
-      return launched;
     },
   );
-  try {
-    const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("AnalysisOutputError");
-      expect(result.error.error.capturedOutput).toMatchObject({
-        truncated: true,
-      });
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(failure.error._tag).toBe("AnalysisOutputError");
+  expect(failure.error.capturedOutput).toMatchObject({
+    truncated: true,
+  });
 });
 
 it("selects a control-frame budget failure observed before caller abort", async () => {
   const controller = new AbortController();
   let stdoutBytes = 0;
   let abortQueued = false;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} ${phaseAfterRequest} process.stdout.write("x".repeat(1_100_000)+"\\n", () => process.exit(7)); });`,
-        ],
-      });
-      launched.process.stdout?.on("data", (chunk: Buffer | string) => {
+  const failure = await analysisFailure(
+    `${ready} ${phaseAfterRequest} process.stdout.write("x".repeat(1_100_000)+"\\n", () => process.exit(7)); });`,
+    ({ process }) => {
+      process.stdout?.on("data", (chunk: Buffer | string) => {
         stdoutBytes += Buffer.byteLength(chunk);
         if (stdoutBytes > 65_536 && !abortQueued) {
           abortQueued = true;
           setTimeout(() => controller.abort("late caller abort"), 20);
         }
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(abortQueued).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: "JavaScript worker control frame is unterminated or oversized",
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(abortQueued).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: "JavaScript worker control frame is unterminated or oversized",
+  });
 });
 
 it("keeps abort-first cancellation when the owned worker exits during stop", async () => {
   const controller = new AbortController();
   const reason = new AnalysisOutputError("fixture", "opaque abort value");
   let exitedDuringStop = false;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.on("SIGTERM",()=>process.exit(7)); ${phaseAfterRequest} setInterval(()=>{},1000); });`,
-        ],
-      });
+  const failure = await analysisFailure(
+    `${ready} process.on("SIGTERM",()=>process.exit(7)); ${phaseAfterRequest} setInterval(()=>{},1000); });`,
+    ({ process }) => {
       let acknowledged = false;
-      launched.process.stdout?.on("data", (chunk: Buffer | string) => {
+      process.stdout?.on("data", (chunk: Buffer | string) => {
         if (String(chunk).includes('"kind":"phase"') && !acknowledged) {
           acknowledged = true;
           setImmediate(() => controller.abort(reason));
         }
       });
-      launched.process.once("exit", () => {
+      process.once("exit", () => {
         exitedDuringStop = controller.signal.aborted;
       });
-      return { process: launched.process, ownership: launched.ownership };
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(exitedDuringStop).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.error.cause).toBe(reason);
-      expect(result.error.error.secondaryFailures).toHaveLength(0);
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(exitedDuringStop).toBe(true);
+  expect(failure.error._tag).toBe("AnalysisCancelledError");
+  expect(failure.error.cause).toBe(reason);
+  expect(failure.error.secondaryFailures).toHaveLength(0);
 });
 
 it("bounds exit-output drain when a descendant holds the inherited pipe", async () => {
   const controller = new AbortController();
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const {spawn}=require("node:child_process"); spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"inherit"}); process.stdin.once("data",()=>process.exit(7));`,
-        ],
-      });
-      launched.process.once("exit", () => {
+  const started = performance.now();
+  const failure = await analysisFailure(
+    `${ready} const {spawn}=require("node:child_process"); spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"inherit"}); process.stdin.once("data",()=>process.exit(7));`,
+    ({ process }) => {
+      process.once("exit", () => {
         setImmediate(() => controller.abort("abort after observed exit"));
       });
-      return launched;
     },
+    controller.signal,
   );
-  const started = performance.now();
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(result.ok).toBe(false);
-    expect(performance.now() - started).toBeLessThan(2_000);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "ProviderAdapterError",
-        diagnostics: { exit_code: 7 },
-      });
-  } finally {
-    await worker.close();
-  }
+
+  expect(performance.now() - started).toBeLessThan(2_000);
+  expect(failure.error).toMatchObject({
+    _tag: "ProviderAdapterError",
+    diagnostics: { exit_code: 7 },
+  });
 });
 
 it("admits a final valid control frame written after the worker exit event", async () => {
   const frameWasWrittenAfterExit: boolean[] = [];
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const response = {
-        kind: "failure",
-        id: "",
-        reason: "output",
-        resource: null,
-        limits: null,
-        message: "final response after child exit",
-      };
-      const script = `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", chunk => { const response=${JSON.stringify(response)}; response.id=JSON.parse(String(chunk)).id; const frame=JSON.stringify(response)+"\\n"; const lateScript="setTimeout(()=>process.stdout.write("+JSON.stringify(frame)+"),50); setInterval(()=>{},1000)"; spawn(process.execPath,["-e",lateScript],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`;
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: ["-e", script],
-      });
-      let exited = false;
-      launched.process.once("exit", () => {
-        exited = true;
-      });
-      launched.process.stdout?.on("data", (chunk: Buffer | string) => {
-        if (String(chunk).includes("final response after child exit"))
-          frameWasWrittenAfterExit.push(exited);
-      });
-      return launched;
-    },
-  );
+  const response = {
+    kind: "failure",
+    id: "",
+    reason: "output",
+    resource: null,
+    limits: null,
+    message: "final response after child exit",
+  };
+  const script = `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", chunk => { const response=${JSON.stringify(response)}; response.id=JSON.parse(String(chunk)).id; const frame=JSON.stringify(response)+"\\n"; const lateScript="setTimeout(()=>process.stdout.write("+JSON.stringify(frame)+"),50); setInterval(()=>{},1000)"; spawn(process.execPath,["-e",lateScript],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`;
   const started = performance.now();
-  try {
-    const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-    expect(frameWasWrittenAfterExit).toEqual([true]);
-    expect(performance.now() - started).toBeLessThan(2_000);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: expect.stringContaining("final response after child exit"),
-      });
-  } finally {
-    await worker.close();
-  }
+  const failure = await analysisFailure(script, ({ process }) => {
+    let exited = false;
+    process.once("exit", () => {
+      exited = true;
+    });
+    process.stdout?.on("data", (chunk: Buffer | string) => {
+      if (String(chunk).includes("final response after child exit"))
+        frameWasWrittenAfterExit.push(exited);
+    });
+  });
+  expect(frameWasWrittenAfterExit).toEqual([true]);
+  expect(performance.now() - started).toBeLessThan(2_000);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: expect.stringContaining("final response after child exit"),
+  });
 });
 
 it.each([
@@ -746,148 +541,78 @@ it.each([
 ])(
   "retains the owned worker's V8 heap exhaustion classification %s",
   async (_where, noise) => {
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs: 30_000 },
-      async (request) =>
-        spawnOwnedProviderProcess({
-          ...request,
-          arguments: [
-            "-e",
-            `${ready} process.stdin.once("data", () => { process.stderr.write("x".repeat(${String(noise)}) + "\\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7)); });`,
-          ],
-        }),
+    const failure = await analysisFailure(
+      `${ready} process.stdin.once("data", () => { process.stderr.write("x".repeat(${String(noise)}) + "\\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7)); });`,
     );
-    try {
-      const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.error).toBeInstanceOf(
-          AnalysisResourceConstraintError,
-        );
-        expect(result.error.error.diagnostics).toMatchObject({
-          runtime_exhaustion_report: {
-            runtime: "v8",
-            stream: "stderr",
-            line_complete: true,
-          },
-        });
-        const projected = projectAnalysisError(result.error.error);
-        if (javaScriptRuntime(process.versions).id === "node") {
-          expect(projected.message).toContain(
-            "128 MiB V8 old-space heap (max_heap_mb)",
-          );
-          expect(projected.remediation.action).toContain(
-            "Pass a larger max_heap_mb",
-          );
-          expect(projected.remediation.action).not.toContain("--max-heap-mb");
-        } else {
-          expect(projected.message).toContain(
-            "Bun ignores the V8 old-space flag",
-          );
-          expect(projected.message).not.toContain(
-            "128 MiB V8 old-space heap (max_heap_mb)",
-          );
-          expect(projected.remediation.action).not.toContain(
-            "Pass a larger max_heap_mb",
-          );
-        }
-      }
-    } finally {
-      await worker.close();
+    expect(failure.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(failure.error.diagnostics).toMatchObject({
+      runtime_exhaustion_report: {
+        runtime: "v8",
+        stream: "stderr",
+        line_complete: true,
+      },
+    });
+    const projected = projectAnalysisError(failure.error);
+    if (javaScriptRuntime(process.versions).id === "node") {
+      expect(projected.message).toContain(
+        "128 MiB V8 old-space heap (max_heap_mb)",
+      );
+      expect(projected.remediation.action).toContain(
+        "Pass a larger max_heap_mb",
+      );
+      expect(projected.remediation.action).not.toContain("--max-heap-mb");
+    } else {
+      expect(projected.message).toContain("Bun ignores the V8 old-space flag");
+      expect(projected.message).not.toContain(
+        "128 MiB V8 old-space heap (max_heap_mb)",
+      );
+      expect(projected.remediation.action).not.toContain(
+        "Pass a larger max_heap_mb",
+      );
     }
   },
 );
 
 it("captures late stderr completely when the exited worker's inherited pipes close", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) =>
-      spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>{process.stderr.write('late stderr tail');process.exit(0)},80)"],{stdio:["ignore","inherit","inherit"]}); process.exit(7); });`,
-        ],
-      }),
+  const failure = await analysisFailure(
+    `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>{process.stderr.write('late stderr tail');process.exit(0)},80)"],{stdio:["ignore","inherit","inherit"]}); process.exit(7); });`,
   );
-  try {
-    const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("ProviderAdapterError");
-      expect(result.error.error.capturedOutput).toMatchObject({
-        stderr: "late stderr tail",
-        truncated: false,
-      });
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(failure.error._tag).toBe("ProviderAdapterError");
+  expect(failure.error.capturedOutput).toMatchObject({
+    stderr: "late stderr tail",
+    truncated: false,
+  });
 });
 
 it("marks worker diagnostics incomplete when caller abort interrupts inherited-pipe drain", async () => {
   const controller = new AbortController();
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>{process.stderr.write('late stderr tail');process.exit(0)},1000)"],{stdio:["ignore","inherit","inherit"]}); process.exit(7); });`,
-        ],
-      });
-      launched.process.once("exit", () => {
+  const failure = await analysisFailure(
+    `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>{process.stderr.write('late stderr tail');process.exit(0)},1000)"],{stdio:["ignore","inherit","inherit"]}); process.exit(7); });`,
+    ({ process }) => {
+      process.once("exit", () => {
         setImmediate(() =>
           controller.abort("abort during output finalization"),
         );
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("ProviderAdapterError");
-      expect(result.error.error.capturedOutput).toMatchObject({
-        stderr: "",
-        truncated: true,
-      });
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error._tag).toBe("ProviderAdapterError");
+  expect(failure.error.capturedOutput).toMatchObject({
+    stderr: "",
+    truncated: true,
+  });
 });
 
 it("does not classify a live worker's heap-related stderr as OOM", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) =>
-      spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stderr.write("heap limit is configured\\n"); process.stdout.write(JSON.stringify({kind:"phase",id,phase:"parse"})+"\\n"+JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"fixture output failure"})+"\\n",()=>process.exit(0)); });`,
-        ],
-      }),
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stderr.write("heap limit is configured\\n"); process.stdout.write(JSON.stringify({kind:"phase",id,phase:"parse"})+"\\n"+JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"fixture output failure"})+"\\n",()=>process.exit(0)); });`,
   );
-  try {
-    const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: "app.mjs during parse: fixture output failure",
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: "app.mjs during parse: fixture output failure",
+  });
 });
 
 it("keeps cancellation after successful exit while a final response is pending", async () => {
@@ -896,161 +621,83 @@ it("keeps cancellation after successful exit while a final response is pending",
     "fixture",
     "abort after successful exit",
   );
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; const frame=JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"late healthy response"})+"\\n"; const lateScript="setTimeout(()=>process.stdout.write("+JSON.stringify(frame)+"),500)"; spawn(process.execPath,["-e",lateScript],{stdio:["ignore","inherit","ignore"]}); process.exit(0); });`,
-        ],
-      });
-      launched.process.once("exit", () => {
+  const failure = await analysisFailure(
+    `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; const frame=JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"late healthy response"})+"\\n"; const lateScript="setTimeout(()=>process.stdout.write("+JSON.stringify(frame)+"),500)"; spawn(process.execPath,["-e",lateScript],{stdio:["ignore","inherit","ignore"]}); process.exit(0); });`,
+    ({ process }) => {
+      process.once("exit", () => {
         setImmediate(() => controller.abort(reason));
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.error.cause).toBe(reason);
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error._tag).toBe("AnalysisCancelledError");
+  expect(failure.error.cause).toBe(reason);
 });
 
 it("latches an owned stdin error observed before caller abort", async () => {
   const controller = new AbortController();
   const abortReason = { requested: "cancel after input failure" };
   const inputFailure = new Error("fixture stdin failure");
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", () => setInterval(()=>{},1000));`,
-        ],
-      });
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", () => setInterval(()=>{},1000));`,
+    ({ process }) => {
       let injected = false;
-      launched.process.stdout?.on("data", (chunk: Buffer | string) => {
+      process.stdout?.on("data", (chunk: Buffer | string) => {
         if (!injected && String(chunk).includes('"kind":"ready"')) {
           injected = true;
           setImmediate(() => {
-            launched.process.stdin?.emit("error", inputFailure);
+            process.stdin?.emit("error", inputFailure);
             controller.abort(abortReason);
           });
         }
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("AnalysisOutputError");
-      expect(result.error.error.cause).toBe(inputFailure);
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error._tag).toBe("AnalysisOutputError");
+  expect(failure.error.cause).toBe(inputFailure);
 });
 
 it("keeps a failed exit primary over a later request-stream error", async () => {
   const controller = new AbortController();
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", () => process.exit(7));`,
-        ],
-      });
-      launched.process.once("exit", () => {
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", () => process.exit(7));`,
+    ({ process }) => {
+      process.once("exit", () => {
         queueMicrotask(() => {
-          launched.process.stdin?.emit("error", new Error("late EPIPE"));
+          process.stdin?.emit("error", new Error("late EPIPE"));
           controller.abort("late abort");
         });
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "ProviderAdapterError",
-        diagnostics: { exit_code: 7, signal: null },
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "ProviderAdapterError",
+    diagnostics: { exit_code: 7, signal: null },
+  });
 });
 
 it("keeps a failed exit primary over malformed descendant control output", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) =>
-      spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>process.stdout.write('not-json\\\\n'),50);setInterval(()=>{},1000)"],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`,
-        ],
-      }),
+  const failure = await analysisFailure(
+    `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>process.stdout.write('not-json\\\\n'),50);setInterval(()=>{},1000)"],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`,
   );
-  try {
-    const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "ProviderAdapterError",
-        diagnostics: { exit_code: 7 },
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(failure.error).toMatchObject({
+    _tag: "ProviderAdapterError",
+    diagnostics: { exit_code: 7 },
+  });
 });
 
 it("preserves a complete current-job failure parsed before caller abort", async () => {
   const controller = new AbortController();
   let completeFrameSeen = false;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stdout.write(JSON.stringify({kind:"phase",id,phase:"parse"})+"\\n"); setTimeout(() => process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"complete current-job failure"})+"\\n"),1); setInterval(()=>{},1000); });`,
-        ],
-      });
-      observeWorkerFrames(launched.process.stdout, (frame) => {
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stdout.write(JSON.stringify({kind:"phase",id,phase:"parse"})+"\\n"); setTimeout(() => process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"complete current-job failure"})+"\\n"),1); setInterval(()=>{},1000); });`,
+    ({ process }) => {
+      observeWorkerFrames(process.stdout, (frame) => {
         if (
           frame.kind === "failure" &&
           frame.message === "complete current-job failure"
@@ -1059,43 +706,25 @@ it("preserves a complete current-job failure parsed before caller abort", async 
           queueMicrotask(() => controller.abort("abort after parsed failure"));
         }
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(completeFrameSeen).toBe(true);
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: "app.mjs during parse: complete current-job failure",
-      });
-  } finally {
-    await worker.close();
-  }
+  expect(completeFrameSeen).toBe(true);
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: "app.mjs during parse: complete current-job failure",
+  });
 });
 
 it("does not let a wrong-job failure frame override later caller abort", async () => {
   const controller = new AbortController();
   let completeFrameSeen = false;
   const reason = { requested: "stop after unrelated frame" };
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} process.stdin.once("data", () => { const id="00000000-0000-4000-8000-000000000000"; process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"unrelated job failure"})+"\\n"); setInterval(()=>{},1000); });`,
-        ],
-      });
-      observeWorkerFrames(launched.process.stdout, (frame) => {
+  const failure = await analysisFailure(
+    `${ready} process.stdin.once("data", () => { const id="00000000-0000-4000-8000-000000000000"; process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"unrelated job failure"})+"\\n"); setInterval(()=>{},1000); });`,
+    ({ process }) => {
+      observeWorkerFrames(process.stdout, (frame) => {
         if (
           frame.kind === "failure" &&
           frame.message === "unrelated job failure"
@@ -1104,25 +733,13 @@ it("does not let a wrong-job failure frame override later caller abort", async (
           queueMicrotask(() => controller.abort(reason));
         }
       });
-      return launched;
     },
+    controller.signal,
   );
-  try {
-    const result = await worker.analyze(
-      file,
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(completeFrameSeen).toBe(true);
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.error.cause).toBe(reason);
-    }
-  } finally {
-    await worker.close();
-  }
+  expect(completeFrameSeen).toBe(true);
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.error._tag).toBe("AnalysisCancelledError");
+  expect(failure.error.cause).toBe(reason);
 });
 
 it.each([
@@ -1138,43 +755,24 @@ it.each([
   },
 ])(
   "keeps abort-first cancellation when a matching $reason frame arrives afterward",
-  async (failure) => {
+  async (response) => {
     const controller = new AbortController();
     let failureFrameSeenAfterAbort = false;
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs: 30_000 },
-      async (request) => {
-        const launched = await spawnOwnedProviderProcess({
-          ...request,
-          arguments: [
-            "-e",
-            `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; const phase={kind:"phase",id,phase:"parse"}; const failure={...${JSON.stringify(failure)},kind:"failure",id,message:"fixture failure delivered after caller cancellation"}; process.stdout.write(JSON.stringify(phase)+"\\n"+JSON.stringify(failure)+"\\n"); setInterval(()=>{},1000); });`,
-          ],
-        });
-        observeWorkerFrames(launched.process.stdout, (frame) => {
+    const failure = await analysisFailure(
+      `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; const phase={kind:"phase",id,phase:"parse"}; const failure={...${JSON.stringify(response)},kind:"failure",id,message:"fixture failure delivered after caller cancellation"}; process.stdout.write(JSON.stringify(phase)+"\\n"+JSON.stringify(failure)+"\\n"); setInterval(()=>{},1000); });`,
+      ({ process }) => {
+        observeWorkerFrames(process.stdout, (frame) => {
           if (frame.kind === "phase") controller.abort(null);
           if (controller.signal.aborted && frame.kind === "failure")
             failureFrameSeenAfterAbort = true;
         });
-        return launched;
       },
+      controller.signal,
     );
-    try {
-      const result = await worker.analyze(
-        file,
-        { nodes: 100, unknowns: 100 },
-        controller.signal,
-      );
-      expect(controller.signal.aborted).toBe(true);
-      expect(controller.signal.reason).toBe(null);
-      expect(failureFrameSeenAfterAbort).toBe(true);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.error.cause).toBe(null);
-      }
-    } finally {
-      await worker.close();
-    }
+    expect(controller.signal.aborted).toBe(true);
+    expect(controller.signal.reason).toBe(null);
+    expect(failureFrameSeenAfterAbort).toBe(true);
+    expect(failure.error._tag).toBe("AnalysisCancelledError");
+    expect(failure.error.cause).toBe(null);
   },
 );

@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { bufferByteSource } from "../domain/byteSource.js";
@@ -332,6 +333,7 @@ it("reports undecodable, repeated and unparsed metadata without guessing values"
   );
   expect(report.metadata).toMatchObject({ name: null, version: "1.2.3" });
   expect(report.wheel).toBeNull();
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.noTags);
   expect(report.limitations).toEqual(
     expect.arrayContaining([
       WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/METADATA`, ["name"]),
@@ -365,6 +367,36 @@ it("stops folding wheel headers at malformed lines and resumes at the next field
       WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/WHEEL`, 2),
     ]),
   );
+});
+
+it.each(["", "Tag:  \t\n"])(
+  "reports no usable compatibility tags in a decoded WHEEL with %j",
+  async (field) => {
+    const report = await parse(
+      await pythonWheelFixture({
+        members: { [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${field}` },
+      }),
+    );
+    expect(report.wheel).toMatchObject({ wheel_version: "1.0", tags: [] });
+    expect(report.limitations).toContain(WHEEL_LIMITATIONS.noTags);
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  },
+);
+
+it("compares expanded wheel tags without losing their original spelling", async () => {
+  const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${tags.map((tag) => `Tag: ${tag}\n`).join("")}`,
+    },
+  });
+  const report = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-PY2.py3-None-any.whl",
+  });
+  expect(report.filename?.python_tags).toEqual(["PY2", "py3"]);
+  expect(report.wheel?.tags).toEqual(tags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.noTags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
 });
 
 it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
@@ -591,6 +623,10 @@ it("refuses bytes that are not a ZIP as another format", async () => {
   });
 });
 
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("python-wheel", parse);
+});
+
 it.each(["P", "PK", "PK\x03", "PK\x07"])(
   "reports a ZIP signature cut inside %j as a truncated header",
   async (signature) => {
@@ -657,6 +693,21 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   expect(
     report.limitations.some((line) =>
       line.includes("does not account for 64 byte"),
+    ),
+  ).toBe(true);
+});
+
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await pythonWheelFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.record_states.verified).toBe(6);
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
     ),
   ).toBe(true);
 });

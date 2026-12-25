@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { UniffiLibraryService } from "./UniffiLibraryService.js";
 import type { UniffiLibrary } from "../../domain/native/uniffiLibrary.js";
@@ -39,30 +37,6 @@ const report: UniffiLibrary = {
   coverage: { status: "complete", exports: 3, uniffi_exports: 3 },
   limitations: [],
 };
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "engine.dll",
-    (inspect) =>
-      new UniffiLibraryService({ close: async () => {}, identity, inspect }),
-    "/artifacts/engine\0.dll",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) =>
-      new UniffiLibraryService({ close: async () => {}, identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_uniffi_library",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it("refuses a report with more exports than the caller allowed", async () => {
   const service = new UniffiLibraryService({

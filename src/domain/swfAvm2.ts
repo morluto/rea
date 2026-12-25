@@ -1,0 +1,674 @@
+import {
+  coerce,
+  doubleLiteral,
+  integerOperations,
+  integerLiteral,
+  isIntegerPush,
+  numberOperations,
+  operationCall,
+} from "./swfAvm2Values.js";
+import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { guardedBlock, type Region } from "./swfAvm2Catch.js";
+import type { Budget } from "./budget.js";
+import type { AbcPools } from "./swfAbc.js";
+import { Avm2Branches } from "./swfAvm2Branches.js";
+import { conversions, stackUpdates } from "./swfAvm2Conversions.js";
+import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
+import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
+import { AbcCursor } from "./swfAbcCursor.js";
+import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
+import {
+  inferScript,
+  ScriptExpressions,
+  ScriptStop,
+  scriptIdentifier,
+} from "./swfScriptExpressions.js";
+
+const binary = new Map<number, string>([
+  ...numberOperations,
+  [0xa5, "<<"],
+  [0xa6, ">>"],
+  [0xa7, ">>>"],
+  [0xa8, "&"],
+  [0xa9, "|"],
+  [0xaa, "^"],
+  [0xab, "=="],
+  [0xac, "==="],
+  [0xad, "<"],
+  [0xae, "<="],
+  [0xaf, ">"],
+  [0xb0, ">="],
+  [0xb1, "instanceof"],
+  [0xb4, "in"],
+]);
+
+const binaryInstructions = new Map<number, string>([
+  [0x1e, "nextname"],
+  [0x1f, "hasnext"],
+  [0x23, "nextvalue"],
+  ...integerOperations,
+]);
+
+const unary = new Map<number, string>([
+  [0x90, "-"],
+  [0x95, "typeof "],
+  [0x96, "!"],
+  [0x97, "~"],
+]);
+
+const constants = new Map<number, string>([
+  [0x20, "null"],
+  [0x21, "undefined"],
+  [0x26, "true"],
+  [0x27, "false"],
+  [0x28, "NaN"],
+]);
+
+const collection = (
+  source: ScriptExpressions,
+  count: number,
+  object: boolean,
+) => {
+  if (count * (object ? 2 : 1) > source.stack.length)
+    throw new ScriptStop("malformed", source.offset);
+  const entries: string[] = [];
+  const keys = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    const value = source.pop().text;
+    if (!object) {
+      entries.push(value);
+      continue;
+    }
+    const key = source.pop();
+    if (
+      key.literal === undefined ||
+      key.literal === "__proto__" ||
+      keys.has(key.literal)
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    keys.add(key.literal);
+    entries.push(`${key.text}: ${value}`);
+  }
+  const list = entries.reverse().join(", ");
+  if (object) return count ? `{ ${list} }` : "{}";
+  return `[${list}]`;
+};
+
+interface MethodLimits extends LocalLimits {
+  handler?: Region;
+  setsDxns?: boolean;
+  captures?: Captures;
+  onFallthrough?: () => void;
+  scopeAccess?: () => void;
+  catchClosure?: (method: number, offset: number) => void;
+  maxStack: number;
+  scopeLimit: number;
+  initialScope?: number;
+  methodCount?: number;
+  classExport?: ClassExport | null;
+}
+
+export const inferAvm2 = (
+  body: Buffer,
+  pools: AbcPools,
+  budget: Budget,
+  limits: MethodLimits,
+): SwfScriptSource =>
+  inferScript(body, budget, (reader) => {
+    const input = new AbcCursor(reader);
+    const handler = limits.handler;
+    const conditional =
+      handler &&
+      guardedBlock(
+        input,
+        new ScriptExpressions(budget),
+        handler,
+        limits,
+        pools.strings,
+        (code, initialized, { caught, onFallthrough, outer, binding }) =>
+          inferAvm2(code, pools, budget, {
+            maxStack: limits.maxStack,
+            locals: limits.locals,
+            scopeLimit: 0,
+            initialScope:
+              (limits.initialScope ?? 0) + (handler.start === 0 ? 0 : 2),
+            ...(limits.methodCount !== undefined
+              ? { methodCount: limits.methodCount }
+              : {}),
+            parameterNames: limits.parameterNames ?? [],
+            ...(limits.parameterSlots
+              ? { parameterSlots: limits.parameterSlots }
+              : {}),
+            guarded: {
+              start: input.offset,
+              ...(outer ? { outer } : {}),
+              ...(binding ? { binding } : {}),
+            },
+            setsDxns: !!limits.setsDxns,
+            ...(onFallthrough ? { onFallthrough } : {}),
+            initialized,
+            ...(caught !== undefined
+              ? { caught: { index: caught, typed: handler.type !== undefined } }
+              : {}),
+            catchClosure: (method: number, offset: number) => {
+              if (!limits.catchClosure)
+                throw new ScriptStop("unsupported", offset);
+              limits.catchClosure(method, input.offset + offset);
+            },
+          }),
+      );
+    if (typeof conditional === "string") return conditional;
+    const source = new ScriptExpressions(budget);
+    const branches = new Avm2Branches(source, !!limits.onFallthrough);
+    let scopes = conditional ? 2 : 0;
+    const fail = (status: "malformed" | "unsupported"): never => {
+      throw new ScriptStop(status, source.offset);
+    };
+    const locals = new Avm2Locals(source, limits, conditional?.frame);
+    const lexical = (text: string) => locals.lexical(text);
+    if (limits.captures) {
+      limits.scopeAccess?.();
+      return capturedFunction(input, locals, limits.captures, limits, pools);
+    }
+    const declaration =
+      limits.classExport &&
+      classDeclaration(
+        input,
+        source,
+        limits.classExport,
+        limits,
+        lexical,
+        pools.strings,
+      );
+    if (declaration) {
+      limits.scopeAccess?.();
+      scopes = 1;
+    }
+    const property = (id = input.uint()) => {
+      const name = pools.names[id];
+      if (!id || name === undefined) return fail("malformed");
+      if (name === null) return fail("unsupported");
+      source.charge(name);
+      const builtin = pools.builtinNames?.get(id);
+      if (builtin !== undefined) {
+        const text = `${lexical("AS3")}::${scriptIdentifier(builtin, source.offset)}`;
+        return { id, text, qualified: false };
+      }
+      const qualified = pools.qualifiedNames.has(id);
+      if (qualified) {
+        for (const part of name.split("."))
+          scriptIdentifier(part, source.offset);
+      } else scriptIdentifier(name, source.offset);
+      return { id, text: name, qualified };
+    };
+    const typeReference = (id = input.uint()) => {
+      limits.scopeAccess?.();
+      if (id && pools.names[id] === "int") {
+        source.charge("int");
+        return { id, text: "int", qualified: false };
+      }
+      return property(id);
+    };
+    const staticType = () => {
+      const id = input.uint();
+      const vector = pools.vectorTypes?.get(id);
+      if (!vector) return typeReference(id).text;
+      if (vector.element !== 0) lexical(typeReference(vector.element).text);
+      source.charge(vector.text);
+      return vector.text;
+    };
+    const staticAddress = (id: number) => {
+      const keyword = pools.publicKeywords?.get(id);
+      return keyword === undefined
+        ? property(id)
+        : { key: source.string(keyword).text };
+    };
+    const address = (id = input.uint()) => {
+      const runtime = pools.runtimeNames?.get(id);
+      if (runtime !== undefined) return { runtime };
+      return pools.indexedNames?.has(id) ? null : staticAddress(id);
+    };
+    const member = (name: ReturnType<typeof address>, allowScope = true) => {
+      if (name === null) {
+        const key = source.pop();
+        return `(${source.pop().text})[${key.text}]`;
+      }
+      if ("key" in name) return `(${source.pop().text})[${name.key}]`;
+      if ("runtime" in name) {
+        const key = name.runtime === null ? source.pop() : null;
+        const ns = source.stack.pop();
+        if (!ns) return fail("malformed");
+        if (!ns.namespace) return fail("unsupported");
+        const receiver = source.pop().text;
+        if (key) {
+          if (ns.namespace !== "public") return fail("unsupported");
+          return `(${receiver})[${key.text}]`;
+        }
+        if (name.runtime === null) return fail("unsupported");
+        source.charge(name.runtime);
+        const label = scriptIdentifier(name.runtime, source.offset);
+        const qualifier = ns.namespace === "AS3" ? `${lexical("AS3")}::` : "";
+        return `(${receiver}).${qualifier}${label}`;
+      }
+      const base = source.pop(allowScope);
+      if (base.scope?.id === name.id && !base.text) return lexical(name.text);
+      if ((base.scope && base.scope.id !== name.id) || name.qualified)
+        return fail("unsupported");
+      return `(${base.text}).${name.text}`;
+    };
+    const readIndex = () => {
+      if (input.byte() !== 0x66 || address() !== null)
+        return fail("unsupported");
+      source.push(member(null));
+    };
+    const args = () => {
+      const count = input.uint();
+      if (count >= source.stack.length) return fail("malformed");
+      const values: string[] = [];
+      for (let i = 0; i < count; i++) values.push(source.pop().text);
+      return values.reverse().join(", ");
+    };
+    const access = (
+      operation:
+        | "getproperty"
+        | "setproperty"
+        | "initproperty"
+        | "deleteproperty"
+        | "callproperty"
+        | "callpropvoid"
+        | "constructprop",
+      id = input.uint(),
+    ) => {
+      const key = pools.multinameKeys?.get(id);
+      const name =
+        key !== undefined
+          ? { lookup: key }
+          : operation === "constructprop"
+            ? staticAddress(id)
+            : address(id);
+      const write = operation === "setproperty" || operation === "initproperty";
+      const read =
+        operation === "getproperty" || operation === "deleteproperty";
+      const values = write ? source.pop().text : read ? "" : args();
+      if (name && "lookup" in name) {
+        const base = source.pop(operation !== "deleteproperty");
+        if (base.scope && base.scope.id !== id) return fail("unsupported");
+        const receiver = base.text;
+        const label = source.string(name.lookup).text;
+        const extra = values ? `, ${values}` : "";
+        return `${lexical("AVM2")}.${operation}(${receiver}, ${id}, ${label}${extra})`;
+      }
+      const target = member(name, operation !== "deleteproperty");
+      if (write) return `${target} = ${values}`;
+      if (operation === "getproperty") return target;
+      if (operation === "deleteproperty") return `delete ${target}`;
+      const construct = operation === "constructprop" ? "new " : "";
+      return `${construct}${target}(${values})`;
+    };
+    const writeProperty = (op: number) => {
+      const statement = access(op === 0x68 ? "initproperty" : "setproperty");
+      locals.emitPropertyWrite(statement + ";", input, readIndex);
+    };
+    while (input.offset < body.length) {
+      source.offset = input.offset;
+      branches.beforeInstruction();
+      locals.beginInstruction();
+      const op = input.byte();
+      if (conditional?.consume(op, branches, locals)) continue;
+      if (
+        declaration &&
+        (op === 0x03 ||
+          (op >= 0x0c && op <= 0x1b) ||
+          op === 0x30 ||
+          op === 0x48 ||
+          op === 0x49)
+      )
+        return fail("unsupported");
+      const operator = binary.get(op);
+      const operation = binaryInstructions.get(op);
+      const prefix = unary.get(op);
+      const conversion = conversions.get(op);
+      const update = stackUpdates.get(op);
+      const value = constants.get(op);
+      if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
+      else if (value)
+        source.push(
+          value,
+          op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
+        );
+      else if (isIntegerPush(op))
+        source.push(integerLiteral(op, input, pools).value);
+      else if (operator) source.binary(operator);
+      else if (operation) {
+        const right = source.pop().text;
+        const left = source.pop().text;
+        source.push(operationCall(operation, left, right, lexical));
+      } else if (prefix)
+        source.push(
+          `${prefix}(${source.pop().text})`,
+          op === 0x95 ? "string" : undefined,
+        );
+      else if (update)
+        source.push(locals.updatedValue(source.pop().text, update));
+      else if (conversion)
+        source.push(`${lexical(conversion)}(${source.pop().text})`);
+      else
+        switch (op) {
+          case 0x02:
+            break;
+          case 0x06:
+          case 0x07: {
+            if (!limits.setsDxns) return fail("malformed");
+            const uri =
+              op === 0x06
+                ? source.string(input.index(pools.strings, false))
+                : source.pop();
+            source.emit(`default xml namespace = ${uri.text};`);
+            break;
+          }
+          case 0x08:
+            locals.kill(input.uint(), branches.active);
+            branches.markKill();
+            break;
+          case 0x09:
+            branches.markLabel();
+            break;
+          case 0x1b:
+            branches.startSwitch(input);
+            break;
+          case 0x2b:
+            locals.swap(branches.active);
+            break;
+          case 0x2c: {
+            const literal = source.string(input.index(pools.strings, false));
+            source.stack.push({ ...literal, known: "string" });
+            break;
+          }
+          case 0x2f:
+            source.push(doubleLiteral(input, pools));
+            break;
+          case 0xc4:
+            source.push(`int(-int(${source.pop().text}))`);
+            break;
+          case 0x29: {
+            const discarded = source.pop();
+            source.emit(
+              discarded.known === "call" || discarded.known === "delete"
+                ? `${discarded.text};`
+                : `void (${discarded.text});`,
+            );
+            break;
+          }
+          case 0x2a:
+            if (source.stack.length >= limits.maxStack)
+              return fail("malformed");
+            if (body[input.offset] === 0x66) {
+              locals.duplicateReceiver();
+              break;
+            }
+            locals.duplicateForStore(input, writeProperty, branches.active);
+            break;
+          case 0x32: {
+            const object = input.uint();
+            const index = input.uint();
+            const next = body[input.offset];
+            if (
+              !object ||
+              !index ||
+              object === index ||
+              source.stack.length ||
+              (next !== 0x11 && next !== 0x12 && next !== 0x48)
+            )
+              return fail("unsupported");
+            locals.checkCatchWrite(object);
+            locals.checkCatchWrite(index);
+            source.push(
+              `${lexical("AVM2")}.hasnext2(${locals.read(object)}, ${locals.read(index)})`,
+            );
+            break;
+          }
+          case 0x30:
+            if (branches.active || limits.guarded || conditional)
+              return fail("unsupported");
+            if (++scopes > limits.scopeLimit) return fail("malformed");
+            if (source.pop().text !== "this") return fail("unsupported");
+            break;
+          case 0x31: {
+            const ns = input.index(pools.namespaces ?? [null], false);
+            if (ns?.builtin) source.stack.push({ text: "", namespace: "AS3" });
+            else if (ns?.kind === 22 && ns.name === "")
+              source.stack.push({ text: "", namespace: "public" });
+            else return fail("unsupported");
+            break;
+          }
+          case 0x40: {
+            const method = input.uint();
+            if (limits.methodCount === undefined) return fail("unsupported");
+            if (method >= limits.methodCount) return fail("malformed");
+            if (limits.guarded?.binding || limits.parameterSlots)
+              return fail("unsupported");
+            limits.scopeAccess?.();
+            if (
+              conditional ||
+              limits.guarded?.outer ||
+              limits.caught !== undefined ||
+              limits.initialized?.size
+            ) {
+              if (!limits.catchClosure) return fail("unsupported");
+              limits.catchClosure(method, source.offset);
+            }
+            source.push(`${lexical("AVM2")}.newfunction(${method})`);
+            break;
+          }
+          case 0x41: {
+            const values = args();
+            const receiver = source.pop().text;
+            const callee = source.pop().text;
+            const extra = values ? `, ${values}` : "";
+            source.push(
+              `${lexical("AVM2")}.call(${callee}, ${receiver}${extra})`,
+            );
+            break;
+          }
+          case 0x42: {
+            const values = args();
+            source.push(`new (${source.pop().text})(${values})`);
+            break;
+          }
+          case 0x46:
+          case 0x4f: {
+            const call = access(op === 0x4f ? "callpropvoid" : "callproperty");
+            if (op === 0x4f) source.emit(call + ";");
+            else source.push(call, "call");
+            break;
+          }
+          case 0x03:
+          case 0x47:
+          case 0x48:
+            if (op === 0x03) source.emit(`throw ${source.pop().text};`);
+            else if (op === 0x48) source.emit(`return ${source.pop().text};`);
+            else if (branches.active) source.emit("return;");
+            else if (limits.onFallthrough) return fail("unsupported");
+            if (branches.active) {
+              if (branches.afterReturn(input)) return source.finish();
+              break;
+            }
+            if (
+              (op === 0x03 || op === 0x48) &&
+              input.offset + 1 === body.length &&
+              body[input.offset] === 0x47
+            )
+              return source.finish();
+            if (input.offset !== body.length) return fail("unsupported");
+            return source.finish();
+          case 0x49: {
+            const values = args();
+            if (source.pop().text !== "this") return fail("unsupported");
+            source.emit(`super(${values});`);
+            break;
+          }
+          case 0x4a:
+            source.push(access("constructprop"));
+            break;
+          case 0x53: {
+            const count = input.uint();
+            if (count >= source.stack.length) return fail("malformed");
+            if (count !== 1) return fail("unsupported");
+            const parameter = source.pop().text;
+            const base = source.pop().text;
+            source.push(`${lexical("AVM2")}.applytype(${base}, ${parameter})`);
+            break;
+          }
+          case 0x55:
+          case 0x56:
+            source.push(collection(source, input.uint(), op === 0x55));
+            break;
+          case 0x5d:
+          case 0x5e: {
+            const id = input.uint();
+            const scope = { id, strict: op === 0x5d };
+            let text = "";
+            if (pools.multinameKeys?.has(id)) {
+              limits.scopeAccess?.();
+              text = locals.scopeExpression(scope);
+              source.charge(text);
+            } else typeReference(id);
+            source.stack.push({ text, scope });
+            break;
+          }
+          case 0x60:
+            source.push(lexical(typeReference().text), "lexical");
+            break;
+          case 0x61:
+          case 0x68:
+            writeProperty(op);
+            break;
+          case 0x64:
+            limits.scopeAccess?.();
+            if (!scopes && !limits.initialScope) return fail("malformed");
+            source.push(`${lexical("AVM2")}.global`);
+            break;
+          case 0x65:
+            source.push(locals.scopeSlot(input));
+            break;
+          case 0x66: {
+            const id = input.uint();
+            if (
+              source.stack.at(-1)?.scope?.id === id &&
+              !pools.multinameKeys?.has(id)
+            ) {
+              source.push(member(typeReference(id)), "lexical");
+            } else source.push(access("getproperty", id));
+            break;
+          }
+          case 0x6a:
+            source.push(access("deleteproperty"), "delete");
+            break;
+          case 0x6c: {
+            const index = input.uint();
+            if (!index) return fail("malformed");
+            source.push(
+              `${lexical("AVM2")}.getslot(${source.pop().text}, ${index})`,
+            );
+            break;
+          }
+          case 0x6d: {
+            const index = input.uint();
+            if (!index) return fail("malformed");
+            const value = source.pop().text;
+            const owner = source.pop().text;
+            source.emit(
+              `${lexical("AVM2")}.setslot(${owner}, ${index}, ${value});`,
+            );
+            break;
+          }
+          case 0x70:
+            source.push(`${lexical("String")}(${source.pop().text})`, "string");
+            break;
+          case 0x82:
+            source.stack.push(source.pop());
+            break;
+          case 0x80:
+            coerce(source, staticType(), lexical);
+            break;
+          case 0x85:
+          case 0x89:
+            coerce(source, op === 0x85 ? "String" : "Object", lexical);
+            break;
+          case 0x86:
+          case 0xb2: {
+            const type = lexical(staticType());
+            source.push(
+              `(${source.pop().text} ${op === 0xb2 ? "is" : "as"} ${type})`,
+            );
+            break;
+          }
+          case 0x87:
+          case 0xb3: {
+            const type = source.pop();
+            if (type.known === "local") {
+              const opName = op === 0xb3 ? "istypelate" : "astypelate";
+              source.push(
+                `${lexical("AVM2")}.${opName}(${source.pop().text}, ${type.text})`,
+              );
+              break;
+            }
+            if (type.known !== "lexical") return fail("unsupported");
+            source.push(
+              `(${source.pop().text} ${op === 0xb3 ? "is" : "as"} ${type.text})`,
+            );
+            break;
+          }
+          case 0x62:
+          case 0xd0:
+          case 0xd1:
+          case 0xd2:
+          case 0xd3: {
+            const index = op === 0x62 ? input.uint() : op - 0xd0;
+            source.push(locals.read(index), "local");
+            break;
+          }
+          case 0x63:
+          case 0xd4:
+          case 0xd5:
+          case 0xd6:
+          case 0xd7:
+            locals.assign(
+              op === 0x63 ? input.uint() : op - 0xd4,
+              branches.active,
+            );
+            break;
+          case 0x92:
+          case 0x94:
+          case 0xc2:
+          case 0xc3:
+            locals.updateNumeric(
+              input.uint(),
+              op === 0x92 || op === 0xc2 ? "+" : "-",
+              op === 0x92 || op === 0x94 ? "Number" : "int",
+              input,
+              readIndex,
+              branches.startsLoopTest,
+            );
+            break;
+          case 0xef:
+          case 0xf0:
+          case 0xf1:
+            input.readDebug(op, pools.strings);
+            branches.afterDebug(input);
+            break;
+          default:
+            return fail("unsupported");
+        }
+      if (source.stack.length > limits.maxStack) return fail("malformed");
+    }
+    if (limits.onFallthrough) {
+      source.offset = input.offset;
+      branches.beforeInstruction();
+      if (branches.active) return fail("unsupported");
+      const statements = source.finish();
+      limits.onFallthrough();
+      return statements;
+    }
+    throw new ScriptStop("malformed", input.offset);
+  });

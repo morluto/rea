@@ -1,5 +1,6 @@
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import type { CapabilityDescriptor } from "../ports/AnalysisProvider.js";
+import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import {
   inspectWindowsNativeReadiness,
   type WindowsNativeReadiness,
@@ -79,14 +80,20 @@ const stringInventoryLimitation =
 const searchLimitation =
   "Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.";
 
+const UNRECORDED_REFERENCE_CHECKS =
+  "Check with search_bytes for the stored address (0x0809aaec is ec aa 09 08 in little-endian memory; a Thumb pointer is one higher) and search_instructions for the operand or half of a split address. Relocated and computed addresses can match neither.";
+
 export const ghidraEmptyXrefsLimitation =
-  "Ghidra's ReferenceManager returned no actionable references to this address in this session. An empty list reflects what this analysis resolved, not proof that the address is unreferenced; synthetic entry-point references are omitted. No independent in-product cross-check exists for this empty result: surrounding disassembly can confirm direct references at a code address, and data or string addresses need an external disassembly scan (for example otool -tV, pairing adrp with add or ldr) before concluding there are no xrefs.";
+  "Ghidra's ReferenceManager returned no actionable references to this address in this session. An empty list reflects what this analysis resolved, not proof that the address is unreferenced; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyIncomingReferencesLimitation =
-  "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. Incoming references have no independent in-product check and require scanning other code (for example an external otool -tV adrp/add pairing) before concluding there are none.";
+  "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyDossierIncomingLimitation =
-  "Ghidra's ReferenceManager returned no actionable incoming references from outside this function's body in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function: synthetic entry-point references are omitted before the dossier's body filter, and sources inside the body are excluded (a self-recursive call is one), so the list can be empty even when such edges exist. In-body edges remain visible in the outgoing references and disassembly, and procedure_references(incoming) reads the same ReferenceManager stream without the in-body exclusion (it omits synthetic entry-point references as well) to separate the cases. Sources outside the program's observed references still require an external scan (for example otool -tV, pairing adrp with add or ldr) before concluding there are none.";
+  "Ghidra's ReferenceManager returned no actionable incoming references from outside this function's body in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function: synthetic entry-point references are omitted before the dossier's body filter, and sources inside the body are excluded (a self-recursive call is one), so the list can be empty even when such edges exist. In-body edges remain visible in the outgoing references and disassembly, and procedure_references(incoming) reads the same ReferenceManager stream without the in-body exclusion (it omits synthetic entry-point references as well) to separate the cases. " +
+  UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyExternalOutgoingLimitation =
   "Ghidra's ReferenceManager returned no actionable outgoing references for this external function in this session. An external function's defining body is not part of this program database, so its outgoing list cannot describe what the function references: this program's call sites (its incoming references and callers) and the defining artifact are the checks before concluding anything about its behavior.";
@@ -310,6 +317,19 @@ export const checkpointCapabilities = (): readonly CapabilityDescriptor[] =>
   CAPABILITIES.map((capability) => ({
     ...capability,
     limitations: limitationsFor(capability.operation, "owned-checkpoint"),
+  }));
+
+export const refusedConfigurationCapabilities = (refusal: {
+  readonly code: ProviderRejectionCode;
+  readonly reason: string;
+  readonly remediation: string;
+}): readonly CapabilityDescriptor[] =>
+  CAPABILITIES.map((capability) => ({
+    ...capability,
+    available: false,
+    reason: refusal.reason,
+    availabilityCode: refusal.code,
+    remediation: refusal.remediation,
   }));
 
 export const existingProjectCapabilities = (

@@ -143,6 +143,76 @@ describe("androidDtboFormat", () => {
     });
   });
 
+  it("parses a 64-byte v2 row with flags and custom[11] words, as mkdtboimg packs it", () => {
+    const image = Buffer.alloc(168);
+    for (const [index, word] of [
+      0xd7b7ab1e, 168, 32, 64, 1, 32, 2048, 2, 72, 96, 0x11, 0x22, 0x8000_0002,
+      0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa,
+    ].entries()) {
+      image.writeUInt32BE(word, index * 4);
+    }
+    const header = parseAndroidDtboHeader(image, image.length);
+    if (!header.ok) throw header.error;
+    expect(header.value).toMatchObject({
+      version: 2,
+      dtEntrySize: 64,
+      tableSize: 64,
+      limitations: [],
+    });
+
+    const table = parseAndroidDtboEntries(header.value, image.subarray(32, 96));
+    if (!table.ok) throw table.error;
+    expect(table.value).toEqual({
+      entries: [
+        {
+          index: 0,
+          absRowOffset: 32,
+          dtSize: 72,
+          dtOffset: 96,
+          id: 0x11,
+          rev: 0x22,
+          flags: 0x8000_0002,
+          compression: "gzip",
+          custom: [
+            0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa,
+          ],
+        },
+      ],
+      limitations: [],
+      unaccountedRanges: [],
+    });
+  });
+
+  it("measures extra row bytes from the v2 row size and rejects shorter v2 rows", () => {
+    const wide = buildSyntheticAndroidDtbo({ version: 2, dtEntrySize: 72 });
+    const wideHeader = parseAndroidDtboHeader(wide, wide.length);
+    if (!wideHeader.ok) throw wideHeader.error;
+    expect(wideHeader.value.limitations).toEqual([
+      "Each dt_table_entry reserves 72 bytes; 8 trailing bytes per entry beyond 64 bytes were not decoded.",
+    ]);
+
+    const empty = buildSyntheticAndroidDtbo({
+      version: 2,
+      dtEntrySize: 0,
+      entries: [],
+    });
+    expect(parseAndroidDtboHeader(empty, empty.length).ok).toBe(true);
+
+    for (const options of [
+      { dtEntrySize: 63, entries: [] },
+      { dtEntrySize: 32 },
+      { dtEntrySize: 0 },
+    ]) {
+      const short = buildSyntheticAndroidDtbo({ version: 2, ...options });
+      const shortHeader = parseAndroidDtboHeader(short, short.length);
+      expect(shortHeader.ok).toBe(false);
+      if (!shortHeader.ok) {
+        expect(shortHeader.error.kind).toBe("malformed");
+        expect(shortHeader.error.failure.field).toBe("dt_entry_size");
+      }
+    }
+  });
+
   it("admits large header_size and dt_entry_size within file bounds and entry_table_bytes", () => {
     const largeHeader = buildSyntheticAndroidDtbo({
       headerSize: 65_537,
@@ -227,7 +297,7 @@ describe("androidDtboFormat", () => {
     }
 
     const unsupportedVer = buildSyntheticAndroidDtbo({
-      version: 2,
+      version: 3,
       entries: [],
     });
     const badVer = parseAndroidDtboHeader(

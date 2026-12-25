@@ -251,6 +251,26 @@ it.each([
   },
 );
 
+it("preserves an oversized lower bound without suggesting an impossible increase", () => {
+  const lowerBound = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
+  const failure = artifactReaderLimitFailure(
+    "artifact_limits.expanded_bytes",
+    10,
+    "bytes",
+    { lowerBound },
+  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", failure);
+  expect(projected).toMatchObject({
+    details: {
+      reader_limit: { lower_bound: lowerBound.toString(), can_increase: false },
+    },
+  });
+  expect(projected).not.toHaveProperty("details.reader_limit.required_value");
+  expect(failure.message).toContain(
+    "at least " + lowerBound.toString() + " bytes",
+  );
+});
+
 it("preserves adjustable reader admission facts and gives cleanup priority", () => {
   const failure = artifactReaderLimitFailure(
     "artifact_limits.node_sea.argument_count",

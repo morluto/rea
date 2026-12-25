@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { packageSetupSupport } from "../../../scripts/verify-package-discovery.mjs";
+import {
+  packageSetupSupport,
+  verifyPackageDiscovery,
+} from "../../../scripts/verify-package-discovery.mjs";
 import { parseLinuxDistribution } from "../../../src/application/LinuxHopper.js";
 
 const ubuntuRelease = "ID=ubuntu\nVERSION_ID=24.04";
@@ -10,6 +13,31 @@ const checks = ({ node = true, host = true } = {}) => [
   { name: "node", ok: node },
   { name: "host", ok: host },
 ];
+
+it("settles both failed discovery commands before returning their errors", async () => {
+  const help = new Error("help failed");
+  const doctor = new Error("doctor failed");
+  const started: string[] = [];
+  const result = verifyPackageDiscovery({
+    cli: "rea",
+    environment: {},
+    commands: {
+      async run(_cli, args) {
+        started.push(args.join(" "));
+        throw help;
+      },
+      async runWithStatus(_cli, args) {
+        started.push(args.join(" "));
+        await Promise.resolve();
+        throw doctor;
+      },
+    },
+  });
+  await expect(result).rejects.toMatchObject({
+    errors: expect.arrayContaining([help, doctor]),
+  });
+  expect(started.toSorted()).toEqual(["--help", "doctor --json"]);
+});
 
 describe("packaged setup support derivation", () => {
   it.each([
