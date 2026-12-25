@@ -521,10 +521,13 @@ const firstProcessTreeDivergence = (
     const before = leftHistories.get(lineage);
     const after = rightHistories.get(lineage);
     const index = before?.index ?? after?.index;
-    const event = firstDifferingIndex(
-      before?.comparable.events ?? [],
-      after?.comparable.events ?? [],
-    );
+    const event =
+      before === undefined || after === undefined
+        ? 0
+        : firstDifferingIndex(
+            before.comparable.events,
+            after.comparable.events,
+          );
     if (index === undefined || event === undefined) continue;
     const timing = {
       left_at_ms: before?.observed.events[event]?.at_ms ?? null,
