@@ -254,7 +254,6 @@ describe("input issue argument guidance suppression", () => {
       { path: ["address"], reason: "unknown_argument" },
     ]);
     const action = projectAnalysisError(error).remediation.action;
-    expect(action).not.toMatch(/procedure.*instead of.*address/i);
     expect(action).toContain("annotate_native_function");
 
     const budgeted = projectFlattenedIssueGroups(

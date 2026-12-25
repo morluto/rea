@@ -15,7 +15,7 @@ import { PassThrough, Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
 import { parse as parseYaml } from "yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { writeJsonOutput } from "../../../src/cli/jsonOutput.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
@@ -24,7 +24,7 @@ import {
   CliOutcome,
   cliOutcomeFromResult,
   logCliCommand,
-  projectedCliOutcome,
+  cliFailureOutcome,
 } from "../../../src/cliLogging.js";
 import { z } from "zod";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
@@ -642,7 +642,7 @@ describe("full-output token counts", () => {
       argv,
       "Missing JSON output surface",
     );
-    await output.write(projectedCliOutcome(failure), {
+    await output.write(cliFailureOutcome(failure), {
       command: "inspect-managed-artifact",
       duration: "0ms",
     });
@@ -709,7 +709,7 @@ describe("full-output token counts", () => {
       "Missing output surface",
     );
     await output.write(
-      projectedCliOutcome({
+      cliFailureOutcome({
         code: "target_unavailable",
         category: "unavailable",
         message: "Missing target",
@@ -744,7 +744,12 @@ describe("CLI result output surface", () => {
     expect(output.failed).toBe(true);
   });
 
-  it("streams managed command output past the engine string limit and declines oversized token counting", async () => {
+  it("streams a managed command failure past the string limit and measures its error envelope for token counting", async () => {
+    const previous = process.exitCode;
+    onTestFinished(() => {
+      process.exitCode = previous;
+    });
+    process.exitCode = 0;
     const leaf = "x".repeat(64 * 1024);
     const count = Math.ceil(constants.MAX_STRING_LENGTH / leaf.length) + 1;
     const value = { methods: Array.from({ length: count }, () => leaf) };
@@ -791,17 +796,18 @@ describe("CLI result output surface", () => {
       },
       runManagedProviderEvidence: unusedManagedEvidence,
     });
-    let exitCode = 0;
+    let outputExitCode = 0;
     let fallbackBytes = 0;
     await cli.serve(argv, {
       stdout: (text) => {
         if (!output.handled) fallbackBytes += text.length;
       },
       exit: (code) => {
-        exitCode = code;
+        outputExitCode = code;
       },
     });
-    expect(exitCode).toBe(0);
+    expect(process.exitCode).toBe(1);
+    expect(outputExitCode).toBe(0);
     expect(fallbackBytes).toBe(0);
     expect(bytes).toBe(expectedCharacters);
     expect(actual.digest("hex")).toBe(expected.digest("hex"));
@@ -819,10 +825,10 @@ describe("CLI result output surface", () => {
         if (!tokenOutput.handled) fallbackBytes += text.length;
       },
       exit: (code) => {
-        exitCode = code;
+        outputExitCode = code;
       },
     });
-    expect(exitCode).toBe(1);
+    expect(outputExitCode).toBe(1);
     expect(fallbackBytes).toBe(0);
     const report = JSON.parse(readTokenText());
     expect(report).toMatchObject({
@@ -847,7 +853,7 @@ describe("CLI result output surface", () => {
               (count - 1) +
               '{"methods":[]}'.length +
               1 +
-              JSON.stringify({ ok: true, data: null, meta: report.meta })
+              JSON.stringify({ ok: false, error: null, meta: report.meta })
                 .length -
               4,
             max_string_characters: constants.MAX_STRING_LENGTH,

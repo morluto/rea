@@ -20,6 +20,8 @@ vi.mock("node:fs", async (importOriginal) => {
     },
     readFileSync: (...args: Parameters<typeof original.readFileSync>) =>
       fixture.files.get(String(args[0])) ?? original.readFileSync(...args),
+    readlinkSync: (...args: Parameters<typeof original.readlinkSync>) =>
+      fixture.links.get(String(args[0])) ?? original.readlinkSync(...args),
     realpathSync: Object.assign(
       (...args: Parameters<typeof original.realpathSync>) =>
         fixture.links.get(String(args[0])) ?? original.realpathSync(...args),
@@ -93,3 +95,48 @@ it.each(["7.1.0", "7.2.0-rc.1"])(
     });
   },
 );
+
+it("follows a symlinked launcher to the Nix profile it selects", () => {
+  const version = "7.1.0";
+  const packageRoot = store + "-rea-agents-" + version;
+  const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
+  const profileLauncher = "/home/tester/.nix-profile/bin/rea";
+  const alias = "/home/tester/.local/bin/rea";
+  fixture.links.set("/home/tester/.nix-profile", store + "-home-manager-path");
+  fixture.links.set(profileLauncher, script);
+  fixture.links.set(alias, profileLauncher);
+  fixture.links.set(packageRoot + "/bin/rea", script);
+  fixture.files.set(
+    packageRoot + "/lib/node_modules/rea-agents/package.json",
+    JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+  );
+  fixture.files.set(script, `#!${node}\n`);
+  expect(nixRegistrationLauncher(alias, node, "linux")).toEqual({
+    kind: "profile",
+    path: profileLauncher,
+  });
+});
+
+it("follows a relative launcher link from its real directory", () => {
+  const packageRoot = store + "-rea-agents-7.1.0";
+  const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
+  const profileLauncher = "/home/tester/.nix-profile/bin/rea";
+  const alias = "/home/tester/.local/bin/rea";
+  fixture.links.set("/home/tester/.nix-profile", store + "-home-manager-path");
+  fixture.links.set(profileLauncher, script);
+  fixture.links.set(
+    "/home/tester/.local/bin",
+    "/home/tester/dotfiles/tools/bin",
+  );
+  fixture.links.set(alias, "../../../.nix-profile/bin/rea");
+  fixture.links.set(packageRoot + "/bin/rea", script);
+  fixture.files.set(
+    packageRoot + "/lib/node_modules/rea-agents/package.json",
+    JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+  );
+  fixture.files.set(script, `#!${node}\n`);
+  expect(nixRegistrationLauncher(alias, node, "linux")).toEqual({
+    kind: "profile",
+    path: profileLauncher,
+  });
+});

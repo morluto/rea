@@ -310,3 +310,47 @@ it.each([
     ]);
   },
 );
+
+it("reports bytes after name terminators in load and object files as unknown coverage", async () => {
+  const object = amigaObjectFile([
+    { name: "unit1", hunks: [{ type: "code", bytes: CODE }] },
+  ]);
+  for (const { clean, name, occurrences } of [
+    { clean: loadFile(), name: "start", occurrences: 2 },
+    { clean: object, name: "unit1", occurrences: 1 },
+  ]) {
+    expect(parseAmigaHunk(clean).limitations).toEqual([]);
+    const dirty = Buffer.from(clean);
+    const offsets: number[] = [];
+    for (
+      let at = dirty.indexOf(`${name}\0`);
+      at !== -1;
+      at = dirty.indexOf(`${name}\0`, at + 1)
+    ) {
+      offsets.push(at + name.length + 1);
+      dirty[at + name.length + 1] = 0x41;
+      dirty[at + name.length + 2] = 0x42;
+    }
+    expect(offsets).toHaveLength(occurrences);
+
+    const { limitations, ...parsed } = parseAmigaHunk(dirty);
+    expect(parsed).toEqual(
+      expect.objectContaining({
+        hunks: parseAmigaHunk(clean).hunks,
+        units: parseAmigaHunk(clean).units,
+      }),
+    );
+    expect(limitations).toEqual([
+      {
+        kind: "padding",
+        offset: offsets[0],
+        detail: `${String(occurrences * 2)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(offsets[0])}, are not part of any reported name.`,
+      },
+    ]);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile("rea-amiga-name-", "program.hunk", dirty),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations).toContain(limitations[0]!.detail);
+  }
+});

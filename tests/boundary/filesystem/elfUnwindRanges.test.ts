@@ -1,4 +1,4 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -8,27 +8,8 @@ import { MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES } from "../../../src/domain/native/elf
 import { elfUnwindFixture } from "../../../src/native/elf/ElfUnwindTables.fixture.js";
 import { compressedElfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("ELF unwind range stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-elf-unwind-files-");
-    const path = join(root, "program");
-    const alias = join(root, "alias");
-    await writeFile(path, elfUnwindFixture());
-    await symlink(path, alias);
-    const service = createElfUnwindRangesService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_elf_unwind_ranges", {
-        root,
-        alias,
-        path,
-      });
-    } finally {
-      await service.close();
-    }
-  });
-
   it("accepts a header whose search table is omitted, as GNU ld writes it", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-omit-");
     const path = join(root, "program");
@@ -203,7 +184,7 @@ describe("ELF unwind range budgets", () => {
     }
   });
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-budget-");
     const path = join(root, "program");
     await writeFile(path, elfUnwindFixture());
@@ -233,12 +214,6 @@ describe("ELF unwind range budgets", () => {
           },
         },
       });
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }

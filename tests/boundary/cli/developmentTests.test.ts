@@ -84,6 +84,28 @@ const fixture = async () => {
   return root;
 };
 
+const multiProjectFixture = async (shared: string) => {
+  const root = await fixture();
+  await writeFile(
+    join(root, "scripts/lib/complete-evidence.mjs"),
+    'export const completeDetailCommands = async () => ["inspect-example"];\n',
+  );
+  await writeFile(
+    join(root, shared),
+    `import { inject, it } from "vitest";
+import { writeFileSync } from "node:fs";
+it("records the project and its CLI metadata", () => {
+  writeFileSync("selected-" + process.env.REA_TEST_PROJECT + ".json", JSON.stringify(inject("cliDetailCommands") ?? null));
+});
+`,
+  );
+  await writeFile(
+    join(root, "vitest.config.mjs"),
+    'export default { test: { fsModuleCache: false, projects: ["domain", "acceptance"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared*.test.ts"] } })) } };\n',
+  );
+  return root;
+};
+
 const testCommand = (root: string, ...arguments_: string[]) =>
   run(
     root,
@@ -475,29 +497,32 @@ describe("development test runner exact selection", () => {
     expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
   });
 
-  it("keeps both single- and multi-project files in one exact selection", async () => {
-    const root = await fixture();
-    await writeFile(
-      join(root, "src/shared.test.ts"),
-      'import { it } from "vitest"; import { writeFileSync } from "node:fs"; it("records the project", () => writeFileSync(`selected-${process.env.REA_TEST_PROJECT}.txt`, "ran"));\n',
-    );
-    await writeFile(
-      join(root, "vitest.config.mjs"),
-      'export default { test: { fsModuleCache: false, projects: ["domain", "evaluation"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared.test.ts"] } })) } };\n',
-    );
-    const result = await testCommand(
-      root,
-      "focused",
-      "src/value.test.ts",
-      "src/shared.test.ts",
-    );
-    expect(result.stdout).toContain("3 passed");
-    expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
-    for (const name of ["domain", "evaluation"])
-      expect(await readFile(join(root, `selected-${name}.txt`), "utf8")).toBe(
-        "ran",
-      );
-  });
+  it.each([
+    ["focused", "src/sharedCli.test.ts", null],
+    ["ci-selected", "src/sharedMcp.test.ts", null],
+    ["ci-selected", "src/sharedCli.test.ts", ["inspect-example"]],
+  ] as const)(
+    "keeps all selected projects and scopes built CLI metadata for %s %s",
+    async (mode, shared, expected) => {
+      const root = await multiProjectFixture(shared);
+      const files = ["src/value.test.ts", shared];
+      const result =
+        mode === "focused"
+          ? await testCommand(root, mode, ...files)
+          : await run(
+              root,
+              process.execPath,
+              ["scripts/run-exact-tests.mjs", mode, ...files],
+              { ...process.env, NO_COLOR: "1" },
+            );
+      expect(result.stdout).toContain("3 passed");
+      expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
+      const metadata = async (name: string): Promise<unknown> =>
+        JSON.parse(await readFile(join(root, `selected-${name}.json`), "utf8"));
+      expect(await metadata("domain")).toBeNull();
+      expect(await metadata("acceptance")).toEqual(expected);
+    },
+  );
 
   it("fails an exact file with no tests even when another selected file passes", async () => {
     const root = await fixture();

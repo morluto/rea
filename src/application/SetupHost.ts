@@ -18,10 +18,8 @@ import {
   currentClientRegistrationCommand,
   defaultClientRegistrationBlocker,
 } from "./ClientRegistrationIdentity.js";
-import {
-  SUPPORTED_NODE_VERSION_PROSE,
-  supportsNodeVersion,
-} from "../domain/runtimeVersion.js";
+import { supportsNodeVersion } from "../domain/runtimeSupport.js";
+import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import {
   runDoctor,
   systemDoctorHost,
