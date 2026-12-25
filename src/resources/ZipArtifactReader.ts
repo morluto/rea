@@ -766,6 +766,7 @@ const windowsFolderPath = (
   const segments = path.split("/");
   if (directory) segments.pop();
   return (directory && entry.uncompressedSize > 0) ||
+    absoluteArtifactPathBasename(path) !== undefined ||
     segments.some((segment) => ["", ".", ".."].includes(segment))
     ? undefined
     : { path, directory, prefixed: path !== separated };

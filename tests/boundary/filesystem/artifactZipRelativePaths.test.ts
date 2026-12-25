@@ -284,6 +284,7 @@ it.each([
   { name: "a/b\\c.txt", host: FAT_HOST, file: "mixed.zip" },
   { name: "..\\escape.txt", host: FAT_HOST, file: "traversal.zip" },
   { name: "a\\.", host: FAT_HOST, file: "dot.zip" },
+  { name: ".\\\\C:\\x.txt", host: FAT_HOST, file: "drive.zip" },
   { name: "\\root.txt", host: FAT_HOST, file: "root.zip" },
 ])("keeps the backslash in $name of $file", async ({ name, host, file }) => {
   const { members, limitations } = await memberPaths(

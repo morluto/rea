@@ -152,7 +152,7 @@ archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
 the ustar magic are unsupported.
 
 Unsafe member paths are handled as they are for ZIP. An absolute path, a
-`..` component or a NUL refuses inventory with a path error, and
+`..` component, a member name that ends in `/.` or a NUL refuses inventory with a path error, and
 extraction never writes outside its fresh output root.
 
 ## Resource bounds

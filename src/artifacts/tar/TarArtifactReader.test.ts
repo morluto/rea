@@ -258,6 +258,7 @@ describe.each([
     const result = await read(
       build([
         { name: ".//", type: "5" },
+        { name: "./.", type: "5" },
         { name: "src/./", type: "5" },
         { name: "src/./a.txt", data: "a" },
         { name: "src//sub/", type: "5" },
@@ -1336,6 +1337,30 @@ describe("tar header edge cases", () => {
       }).rejects.toMatchObject({
         reason: "limit",
         boundary: "memory",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("charges recorded names that shrink to short paths to the retained metadata allowance", async () => {
+    const metadataBytes = 64 * 1024;
+    const members = Array.from({ length: 10 }, (_, index) => [
+      gnuLongNameMember(`a/${"./".repeat(5_000)}${String(index)}`),
+      { name: "short", dialect: "gnu" as const },
+    ]).flat();
+    const reader = new TarArtifactReader(
+      await write("redundant-segments-budget.tar", tarFixture(members)),
+      undefined,
+      undefined,
+      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
+    );
+    try {
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
         readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
       });
     } finally {
