@@ -1097,8 +1097,10 @@ two endpoints separately. For example, `morphs/1.start.svg` and
 `morphs/1.end.svg` show the first morph at ratios 0 and 65535. Both
 carry the same character ID. Check `morph_endpoint` to tell them apart.
 REA applies the shared style changes to each endpoint's geometry and
-uses its own bounds, line widths and colors. It exports solid fills and
-strokes. It does not interpolate intermediate frames.
+uses its own bounds, line widths and colors. Each SVG keeps its endpoint's
+matrix, stop positions and colors for [linear and radial gradients](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=151).
+Both tags support gradient fills. Tag 84 also supports gradient strokes.
+REA does not interpolate intermediate frames.
 
 If either endpoint cannot be converted, `morphs/1.bin` holds the complete
 tag payload. Morph numbering is independent of the static shapes above.
