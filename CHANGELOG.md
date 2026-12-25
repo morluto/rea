@@ -3177,6 +3177,8 @@
 
 - Infer a P/Invoke match for 32-bit x86 PE exports decorated as `_Name@N` with any argument size, for `stdcall` and default (`winapi`) imports. When several decorated names match, `verify_managed_native_boundaries` says so. Thanks @mvanhorn.
 
+- Suggest a recovery tool pack that keeps the families already loaded on an MCP connection instead of always naming the first pack that contains the missing family. [#24464](https://github.com/morluto/rea/issues/24464).
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights

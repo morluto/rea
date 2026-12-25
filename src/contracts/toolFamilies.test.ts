@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   MCP_TOOL_PACKS,
+  toolPackForFamilies,
   toolPackForFamily,
   toolPackFamilies,
 } from "./mcpToolPacks.js";
@@ -55,6 +56,16 @@ describe("tool families", () => {
         family,
       );
     }
+  });
+
+  it("keeps advertised families when recommending a recovery pack", () => {
+    expect(toolPackForFamilies(["javascript-runtime"], "session")).toBe("web");
+    expect(toolPackForFamilies(["android", "adb", "apktool"], "managed")).toBe(
+      "all",
+    );
+    expect(toolPackForFamilies(["session"], "managed")).toBe("dotnet");
+    expect(toolPackForFamilies([], "native")).toBe("all");
+    expect(toolPackForFamilies(["browser", "electron"], "session")).toBe("web");
   });
 
   it("declares exactly one definition per published id", () => {

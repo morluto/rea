@@ -1,5 +1,6 @@
 import {
   isToolFamilyAdvertised,
+  TOOL_FAMILY_IDS,
   type ToolFamilyId,
 } from "../contracts/toolFamilyIds.js";
 import type { AnalysisSettings } from "../application/AnalysisSettings.js";
@@ -254,6 +255,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           }
         },
         delivery: () => this.delivery,
+        advertisedFamilies: () => this.advertisedToolFamilyIds(),
         disabledReason: (name) => this.disabledToolReason(name),
       },
     );
@@ -557,6 +559,14 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return this.toolScope?.families;
   }
 
+  private advertisedToolFamilyIds(): readonly ToolFamilyId[] {
+    const families = this.advertisedToolFamilies;
+    if (families === undefined) return [];
+    return [...families].filter((id): id is ToolFamilyId =>
+      TOOL_FAMILY_IDS.some((known) => known === id),
+    );
+  }
+
   advertisesTool(name: string): boolean {
     return isToolFamilyAdvertised(
       this.advertisedToolFamilies,
@@ -632,6 +642,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
+          advertisedFamilies: () => this.advertisedToolFamilyIds(),
           disabledReason: (name) => this.disabledToolReason(name),
         },
       ),

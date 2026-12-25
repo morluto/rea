@@ -13,8 +13,25 @@ it.each([
   const advertised = vi.fn(() => ({ tools: [], discoveryAvailable: false }));
   const disabledReason = vi.fn(() => undefined);
   expect(
-    mcpToolLookupRefusal("alpha", error, { advertised, disabledReason }),
+    mcpToolLookupRefusal("alpha", error, {
+      advertised,
+      advertisedFamilies: () => [],
+      disabledReason,
+    }),
   ).toBeUndefined();
   expect(advertised).not.toHaveBeenCalled();
   expect(disabledReason).not.toHaveBeenCalled();
+});
+
+it("recommends a recovery pack that keeps the connection's advertised families", () => {
+  const error = {
+    code: ProtocolErrorCode.InvalidParams,
+    message: "Tool binary_session disabled",
+  };
+  const detail = mcpToolLookupRefusal("binary_session", error, {
+    advertised: () => ({ tools: [], discoveryAvailable: false }),
+    advertisedFamilies: () => ["javascript-runtime"],
+    disabledReason: () => ({ kind: "excluded", family: "session" }),
+  });
+  expect(detail).toContain("--tool-pack web");
 });

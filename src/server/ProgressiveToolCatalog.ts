@@ -33,6 +33,7 @@ import {
 interface CatalogHost {
   readonly batchChanges: (change: () => void) => void;
   readonly delivery: () => ToolResultDelivery;
+  readonly advertisedFamilies: McpToolLookup["advertisedFamilies"];
   readonly disabledReason: McpToolLookup["disabledReason"];
 }
 
@@ -139,7 +140,10 @@ export class ProgressiveToolCatalog {
     const guidance = [];
     if (unknown)
       guidance.push("Search with query to find exact in-scope names.");
-    if (first !== undefined) guidance.push(excludedFamilyRecovery(first, rest));
+    if (first !== undefined)
+      guidance.push(
+        excludedFamilyRecovery(first, rest, this.host.advertisedFamilies()),
+      );
     return err(
       new AnalysisInputError(
         DISCOVER_TOOLS.name,

@@ -129,6 +129,25 @@ it("distinguishes excluded families from unknown names without loading part of a
   );
 });
 
+it("recommends a recovery pack that keeps the advertised families for direct and discovery refusals", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "javascript-runtime",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const direct = await call("binary_session", {});
+  expect(direct.isError).toBe(true);
+  const [content] = direct.content;
+  if (content?.type !== "text") throw new Error("Expected an error body");
+  expect(content.text).toContain("--tool-pack web");
+  expect(content.text).not.toContain("--tool-pack android");
+
+  const discovery = parseMcpToolError(
+    await call("discover_tools", { names: ["binary_session"] }),
+  ).error;
+  expect(discovery.remediation.action).toContain("--tool-pack web");
+  expect(discovery.remediation.action).not.toContain("--tool-pack android");
+});
+
 it.each([
   {
     provider: "ghidra",
