@@ -20,7 +20,6 @@ import { connectBudgetedLayout } from "./budgetedLayout.js";
 
 const BUDGET = MINIMUM_AGENT_RESULT_BUDGET_BYTES;
 
-/** A failure whose message and reported limits have the generated sizes. */
 interface FailureShape {
   readonly messageLength: number;
   readonly rows: number;
@@ -42,7 +41,6 @@ const failureOf = ({ messageLength, rows }: FailureShape) =>
 
 type Received = { readonly error: Record<string, unknown> };
 
-/** Both client projections of one error reply, which must agree. */
 const received = (result: CallToolResult): Received => {
   expect(result.isError).toBe(true);
   const structured = structuredOnlyProjection(result);
@@ -77,7 +75,6 @@ const connect = async () => {
   };
 };
 
-/** Every page of the retained failure Evidence the delivery names. */
 const pageRetained = async (
   client: Awaited<ReturnType<typeof connect>>["client"],
   next: {
@@ -101,6 +98,8 @@ const pageRetained = async (
       readonly text: string;
       readonly coverage: { readonly next_offset: number | null };
     };
+    if (coverage.next_offset !== null)
+      expect(coverage.next_offset).toBeGreaterThan(offset);
     pages.push(text);
     offset = coverage.next_offset;
   }
@@ -119,8 +118,6 @@ it("summarizes an over-budget failure within the budget and keeps every fact ret
     BUDGET,
   );
   expect(analysisErrorProjectionSchema.parse(summary.error)).toBeDefined();
-  // Code, category, retry and recovery facts are whole; only the oversized
-  // detail field is left out, by name.
   const { details: summaryDetails, ...summaryFacts } = summary.error as {
     readonly details: Record<string, unknown>;
   };
@@ -154,14 +151,12 @@ it("summarizes an over-budget failure within the budget and keeps every fact ret
       },
     },
   });
-  // The retained mcp_tool_error Evidence pages back the complete failure.
   const retained = JSON.parse(await pageRetained(client, delivery.next)) as {
     readonly operation: string;
     readonly normalized_result: unknown;
   };
   expect(retained.operation).toBe("mcp_tool_error");
   expect(retained.normalized_result).toEqual(complete);
-  // Clients that read resources can fetch it in one read.
   const link = (reply.content as { type: string; uri?: string }[]).find(
     (block) => block.type === "resource_link",
   );
@@ -181,7 +176,6 @@ fcIt.prop(
 )(
   "every error reply fits the agent result budget or names its retained failure",
   async (shape) => {
-    // One session serves every generated failure.
     connection ??= connect();
     const { fail } = await connection;
     const complete = received(await fail(shape, "complete"));
@@ -193,7 +187,6 @@ fcIt.prop(
       BUDGET,
     );
     if (Buffer.byteLength(JSON.stringify(complete)) <= BUDGET) {
-      // A failure that fits is delivered exactly as it is.
       expect(reply).toEqual(complete);
     } else {
       expect(delivery?.evidence_id).toMatch(/^ev_/u);
@@ -216,25 +209,46 @@ it("delivers a failure under the budget unchanged and lets detail complete opt o
   expect(Buffer.byteLength(JSON.stringify(explicit))).toBeGreaterThan(BUDGET);
 });
 
-it("summarizes an over-budget input refusal the same way", async () => {
-  const { client, target } = await connect();
-  // Every unknown argument is reported by name, so the refusal outgrows
-  // the budget before any handler runs.
-  const unknown = Object.fromEntries(
-    Array.from({ length: 300 }, (_, index) => [
-      `unknown_argument_${String(index).padStart(4, "0")}`,
-      index,
-    ]),
-  );
-  const reply = received(
-    (await client.callTool({
-      name: "inspect_binary_layout",
-      arguments: { ...target, ...unknown },
-    })) as CallToolResult,
-  );
-  expect(reply.error).toMatchObject({ code: "invalid_request" });
-  expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThanOrEqual(BUDGET);
-  expect(
-    (reply.error.details as Record<string, unknown>)[FAILURE_DELIVERY],
-  ).toMatchObject({ retained: "session", evidence_id: expect.any(String) });
-});
+it.each(["inspect_binary_layout", "read_bytes"])(
+  "summarizes an over-budget %s input refusal and pages the complete error",
+  async (name) => {
+    const { client, target } = await connect();
+    const unknown = Object.fromEntries(
+      Array.from({ length: 96 }, (_, index) => [
+        `unknown_argument_${String(index).padStart(4, "0")}`,
+        index,
+      ]),
+    );
+    const reply = received(
+      (await client.callTool({
+        name,
+        arguments: {
+          ...(name === "read_bytes" ? { address: "0x0", length: 1 } : target),
+          ...unknown,
+        },
+      })) as CallToolResult,
+    );
+    expect(reply.error).toMatchObject({ code: "invalid_request" });
+    expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThanOrEqual(
+      BUDGET,
+    );
+    const delivery = (reply.error.details as Record<string, unknown>)[
+      FAILURE_DELIVERY
+    ] as { readonly next: Parameters<typeof pageRetained>[1] };
+    expect(delivery).toMatchObject({
+      retained: "session",
+      evidence_id: expect.any(String),
+      next: { operation: "inspect_analysis_view" },
+    });
+    const stored = JSON.parse(await pageRetained(client, delivery.next)) as {
+      readonly normalized_result: Received;
+    };
+    expect(stored.normalized_result.error).toMatchObject({
+      code: "invalid_request",
+      details: { operation: name },
+    });
+    const report = JSON.stringify(stored.normalized_result);
+    expect(report).toContain("unknown_argument_0000");
+    expect(report).toContain("unknown_argument_0095");
+  },
+);

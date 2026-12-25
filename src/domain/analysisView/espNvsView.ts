@@ -88,13 +88,15 @@ export const projectEspNvsView = createReportProjector(
         "Encrypted NVS entries (XTS-AES with nvs_keys) cannot be decrypted without key material; their pages decode with every item header unreadable.",
       ],
     };
-    if (view.kind === "summary")
+    if (view.kind === "summary") {
+      const entryCount = r.entries.length + r.coverage.omitted_entries;
       return completeSummaryView(
         shared,
         view,
-        { ...context, namespaces: r.namespaces },
-        r.entries.length,
+        { ...context, entry_count: entryCount, namespaces: r.namespaces },
+        entryCount,
       );
+    }
 
     if (view.namespace !== undefined && view.collection !== "entries")
       return invalidAnalysisView(

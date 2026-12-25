@@ -31,7 +31,6 @@ type Projection = Pick<
 const validateHarDocument = (raw: unknown) =>
   createHarValidator()(projectHar(raw, [], "validation").reported);
 
-/** Decode a retained HAR, validating a disposable projection of source facts. */
 export const decodeHarCapture = (
   text: string,
   sensitiveValues: readonly string[],
@@ -44,6 +43,10 @@ export const decodeHarCapture = (
   const adaptedIpv6Entries = new Set(ipv6Adaptation?.entries);
   const emptyAddressAdaptation = adaptations.emptyServerAddress;
   const emptyAddressEntries = new Set(emptyAddressAdaptation?.entries);
+  const emptyExpiryAdaptation = adaptations.emptyCookieExpiry;
+  const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
+  const nullStringAdaptation = adaptations.nullStrings;
+  const nullStringEntries = new Set(nullStringAdaptation?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -72,7 +75,6 @@ export const decodeHarCapture = (
     "container",
   );
   const records = entries.map((entry, ordinal): WebNetworkCaptureRecord => {
-    // Validate each original record even when a structural ancestor excludes it.
     const projected = projectRecordedHarEntry(entry, sensitiveValues);
     const projection: Projection = recordsExcluded
       ? {
@@ -94,6 +96,16 @@ export const decodeHarCapture = (
         ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
               `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress, which its HAR writer emits when a request has no remote address. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
+          ? [
+              `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(nullStringAdaptation !== undefined && nullStringEntries.has(ordinal)
+          ? [
+              `This capture declares ${nullStringAdaptation.producer} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
@@ -122,13 +134,11 @@ export const decodeHarCapture = (
   };
 };
 
-/** Project producer-owned HAR entry facts without pretending another format is a HAR document. */
 export const projectRecordedHarEntry = (
   value: unknown,
   sensitiveValues: readonly string[],
 ): Projection => projectHar(value, sensitiveValues, "entry");
 
-/** Relative HTTP paths belong only to entries, never similarly named container extensions. */
 const projectHar = (
   value: unknown,
   sensitiveValues: readonly string[],
@@ -327,10 +337,6 @@ const projectHar = (
   };
 };
 
-/**
- * A JSON number lexeme as the validation copy carries it: its nearest double, unless rounding or
- * overflow erased a fractional part, so the schema's `integer` checks the lexeme, not the double.
- */
 const validationNumber = (literal: string): number => {
   const nearest = Number(literal);
   if (integerLexeme(literal)) return nearest;
@@ -338,7 +344,6 @@ const validationNumber = (literal: string): number => {
   return literal.startsWith("-") ? -0.5 : 0.5;
 };
 
-/** Whether a JSON number lexeme denotes an integer, decided from its digits and exponent. */
 const integerLexeme = (literal: string): boolean => {
   const match = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(literal);
   if (match === null) return false;
@@ -358,7 +363,5 @@ const decodeHarBase64 = (value: string, pointer: string) => {
       "HAR content declares base64 but its text is not valid canonical base64 (ASCII whitespace is allowed).",
       pointer,
     );
-  // The validated spelling has canonical padding and pad bits. Reuse it for
-  // the sidecar instead of allocating another full-size encoding of the bytes.
   return { bytes: Buffer.from(compact, "base64"), contentBase64: compact };
 };

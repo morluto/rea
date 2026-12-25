@@ -31,10 +31,7 @@ import {
 } from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
-import {
-  retainAnalysisResultSources,
-  type AnalysisResultWithSources,
-} from "./investigation/recordEvidenceSources.js";
+import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   createInvestigationEvidenceClosureChecker,
   collectInvestigationEvidenceClosure,
@@ -58,7 +55,10 @@ import {
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { stat } from "node:fs/promises";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import {
   requestsStandaloneDecompile,
   requiresNativeSourceAdmissionBeforeReplay,
@@ -81,8 +81,8 @@ import { cancelledBy, CallerAbort } from "../domain/analysisErrorCore.js";
 import type { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
   directAnalysisCleanupFailure,
-  projectDirectAnalysisFailure,
-  projectInvocationFailure,
+  directAnalysisFailure,
+  type DirectAnalysisResult,
   managedAnalysisCleanupFailure,
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
@@ -91,8 +91,6 @@ import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { BUNDLE_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
 import { classifyBinaryTargetFilesystemFailure } from "../domain/binaryTargetFilesystemFailure.js";
 
-// These one-shot CLI questions require native utilities, not a deep engine.
-// Runtime observation retains the ordinary session and authority checks.
 const NATIVE_INSPECTION_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_macho",
   "inspect_signature",
@@ -104,14 +102,6 @@ const NATIVE_INSPECTION_OPERATIONS: ReadonlySet<string> = new Set([
 const ARTIFACT_ANALYSIS_OPERATION_SET: ReadonlySet<string> = new Set(
   ARTIFACT_ANALYSIS_OPERATIONS,
 );
-/**
- * Open one binary, execute one tool, and always release provider resources.
- * Unlike MCP mode, every CLI invocation is intentionally isolated and does not
- * retain a target, provider session or runtime setting for a subsequent
- * command. Failures are projected for that invocation lifetime, so they never
- * offer same-session reuse or runtime updates; a new invocation's launch
- * environment or arguments carry any changed limit.
- */
 export const runDirectAnalysis = async (
   dependencies: DirectAnalysisDependencies,
   path: string,
@@ -123,17 +113,17 @@ export const runDirectAnalysis = async (
     readonly signal?: AbortSignal;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
     readonly includeEvidenceSources?: boolean;
-    /** Receives a long workflow's own waiting reports; provider reads stay silent. */
     readonly progress?: ProgressReporter;
   } = {},
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(options.signal, async (signal) => {
     const { admitOneShotOperation } =
       await import("./oneShotOperationInput.js");
     const admitted = admitOneShotOperation(tool, arguments_, signal);
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -158,24 +148,23 @@ export const runDirectAnalysis = async (
     );
   });
 
-/** How the caller asks an artifact target to be read. */
 export interface ArtifactTargetSelection {
   readonly loadSelection?: NativeLoadSelection;
   readonly espFlash?: EspFlashSelection;
 }
 
-/** The caller's target interpretation, forwarded unchanged to every open. */
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
 }) => ({
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
+  ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
 });
 
-/** Execute one provider-native semantic operation with atomic provenance. */
 export const runProviderAnalysis = async (
   dependencies: DirectAnalysisDependencies,
   ...[path, tool, arguments_, logger = silentLogger, signal, selection]:
@@ -194,9 +183,8 @@ export const runProviderAnalysis = async (
         signal: AbortSignal | undefined,
         selection: ArtifactTargetSelection,
       ]
-): Promise<Result<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(signal, async (operationSignal) => {
-    // Preserve the selected path and original arguments as request facts.
     const evidenceParameters = { ...arguments_, input_path: path };
     if (isManagedToolName(tool)) {
       const evidence = await managedCallerEvidence(
@@ -206,11 +194,10 @@ export const runProviderAnalysis = async (
         arguments_,
         operationSignal,
       );
-      // Completed Evidence already carries the caller's path.
-      return evidence.ok ? evidence : err(cliError(evidence.error, path));
+      return evidence.ok
+        ? evidence
+        : directAnalysisFailure(evidence.error, path);
     }
-    // Inspection already has its canonical contract here. Loading the global
-    // admission table would also evaluate the native and composed contracts.
     const admitted =
       tool === "inspect_artifact"
         ? admitSelectedAnalysisInput(
@@ -224,7 +211,7 @@ export const runProviderAnalysis = async (
             arguments_,
             operationSignal,
           );
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -245,10 +232,6 @@ export const runProviderAnalysis = async (
     );
   });
 
-/**
- * Run one managed operation on a caller-selected path, keeping its typed
- * failure so a composed command can retain earlier Evidence beside it.
- */
 export const runManagedProviderEvidence = (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -266,7 +249,6 @@ export const runManagedProviderEvidence = (
     ),
   );
 
-/** Managed Evidence bound to the caller's path and its request facts. */
 const managedCallerEvidence = async (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -274,7 +256,6 @@ const managedCallerEvidence = async (
   arguments_: Readonly<Record<string, JsonValue>>,
   operationSignal: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  // Preserve the selected path and original arguments as request facts.
   const original = await runManagedProviderAnalysis(
     dependencies,
     path,
@@ -296,7 +277,6 @@ const managedCallerEvidence = async (
   return ok(evidence);
 };
 
-/** Execute managed metadata inspection in an isolated managed-only session. */
 export const runManagedProviderExecution = async (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -332,7 +312,6 @@ export const runManagedProviderExecution = async (
     );
   });
 
-/** Preserve typed managed Evidence before selecting its CLI delivery. */
 const runManagedProviderAnalysis = async (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -377,9 +356,10 @@ const runAnalysis = async (
     readonly progress?: ProgressReporter;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
   },
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> => {
+): Promise<DirectAnalysisResult<Evidence>> => {
   const { logger, signal, snapshotPath } = options;
   const evidenceParameters = options.evidenceParameters ?? arguments_;
   let session: BinarySession;
@@ -387,7 +367,7 @@ const runAnalysis = async (
     session = await options.createSession();
   } else {
     const config = dependencies.readConfiguration();
-    if (!config.ok) return err(cliError(config.error));
+    if (!config.ok) return config;
     session = await (
       tool === "inspect_native_dispatch_metadata" && snapshotPath === undefined
         ? dependencies.createNativeDispatchBinarySession
@@ -413,7 +393,6 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
-    // A directory is inventoried as a tree, not opened as a session target.
     const directory =
       tool === "inspect_artifact" &&
       dependencies.inspectArtifactDirectory !== undefined
@@ -495,8 +474,6 @@ const runAnalysis = async (
       const bindingProfile =
         route.profile ?? nativeDispatchBindingProfile(route, tool);
       const evidenceProfile = analysisProfileForRoute(route, tool);
-      // A parsed Windows path does not prove Ghidra's native snapshot owner
-      // admitted the selected source; CLI replay must wait for that client.
       if (
         bindingProfile !== undefined &&
         evidenceProfile !== undefined &&
@@ -580,9 +557,6 @@ const runAnalysis = async (
     }
     const { cachePolicy } = executed.value;
     const evidence = withEvidenceCallerInputPath(executed.value.evidence, path);
-    // Provider execution may have already recorded the same semantic Evidence
-    // without this invocation's request path. Import replaces that metadata
-    // while retaining the authenticated result and snapshot binding.
     const captured = captureSources(evidence);
     if (!captured.ok)
       return err(captured.error.retainPartialObservation(evidence));
@@ -623,7 +597,7 @@ const runAnalysis = async (
       }
     }
     if (!SNAPSHOT_UNWRITTEN_TOOLS.has(tool) && snapshotPath !== undefined) {
-      const snapshot = session.exportAnalysisSnapshot();
+      const snapshot = session.exportAnalysisSnapshot("immutable");
       if (!snapshot.ok)
         return err(snapshot.error.retainPartialObservation(evidence));
       const written = await session.writeAnalysisSnapshot(
@@ -686,23 +660,21 @@ const runAnalysis = async (
       analysis_snapshot: { ...publishedSnapshot },
     });
   if (outcome.cleanupError !== undefined) {
-    // A committed snapshot remains published even when final close fails.
     if (result.ok && publishedSnapshot !== undefined)
       outcome.cleanupError.retainDiagnostics({
         analysis_snapshot: { ...publishedSnapshot },
       });
     return {
-      ...err(directAnalysisCleanupFailure(result, outcome.cleanupError, path)),
+      ...directAnalysisCleanupFailure(result, outcome.cleanupError, path),
       ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     };
   }
   return {
-    ...(result.ok ? ok(result.value) : err(cliError(result.error, path))),
+    ...(result.ok ? result : directAnalysisFailure(result.error, path)),
     ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
   };
 };
 
-/** Preserve an earlier failure and a cancellation observed during final cleanup. */
 const retainFinalCancellation = (
   failure: AnalysisError,
   tool: string,
@@ -712,16 +684,11 @@ const retainFinalCancellation = (
     ? analysisErrorWithCancellation(failure, cancelledBy(tool, signal))
     : failure;
 
-/** Composed commands whose one-shot call never writes the snapshot file. */
 const SNAPSHOT_UNWRITTEN_TOOLS: ReadonlySet<string> = new Set([
   "decompile_all",
   "trace_native_ui_action",
 ]);
 
-/**
- * A composed answer is rebuilt, not re-observed: its source reads that the
- * snapshot holds can still replay without starting the provider.
- */
 const workflowSnapshotNotSavedLimitation = (reason: string): string =>
   `Not saved for snapshot replay as a composed answer: ${reason}. The snapshot records this Evidence and the source reads it can replay; repeating the call composes the answer again, starting the provider only for reads the snapshot lacks.`;
 
@@ -754,7 +721,6 @@ const executeAnalysisTool = async (input: {
       input.openedTarget,
       {
         signal,
-        // The session reports when a saved one-shot answer cannot replay.
         ...(input.saveSnapshot
           ? { snapshotContext: "one-shot-target" as const }
           : {}),
@@ -807,7 +773,6 @@ const executeAnalysisTool = async (input: {
       result,
     );
     if (!result.ok) return result;
-    // Mirrors the workflow snapshot record DirectAnalysis keeps afterwards.
     const workflowReplayRefusal = !input.saveSnapshot
       ? undefined
       : SNAPSHOT_UNWRITTEN_TOOLS.has(tool)
@@ -842,7 +807,6 @@ const executeAnalysisTool = async (input: {
         : { cachePolicy: result.value.cachePolicy }),
     });
   }
-  // A saved one-shot snapshot binds every read to this call's own target.
   const executionOptions = {
     signal,
     ...(input.saveSnapshot
@@ -886,8 +850,6 @@ const withProcessCancellation = async <Value>(
     controller.abort(CallerAbort.forProcessSignal("SIGINT"));
   const terminate = (): void =>
     controller.abort(CallerAbort.forProcessSignal("SIGTERM"));
-  // Package runners can forward a terminal interrupt after REA already received
-  // it directly. Keep both guards installed until provider cleanup has settled.
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
   try {
@@ -905,6 +867,7 @@ const prepareSnapshot = async (options: {
   >;
   readonly path: string;
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;
@@ -949,7 +912,9 @@ const inspectBundleResourceInput = async (
   try {
     return ok((await stat(callerPath)).isDirectory());
   } catch (cause: unknown) {
-    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause);
+    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause, {
+      windowsDrivePath: windowsShellDrivePath(path),
+    });
     if (failure !== undefined) return err(failure);
     throw cause;
   }
@@ -1003,13 +968,3 @@ const isWorkflowEvidenceTool = (
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";
-
-const cliError = (
-  error: AnalysisError,
-  callerInputPath?: string,
-): JsonValue => ({
-  error: "Analysis failed",
-  ...(callerInputPath === undefined
-    ? projectInvocationFailure(error)
-    : projectDirectAnalysisFailure(error, callerInputPath)),
-});

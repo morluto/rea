@@ -55,3 +55,35 @@ it("continues retained managed assembly references with long names", () => {
     ),
   ).toEqual(expected);
 });
+
+it("retains a single large assembly name from the PE string heap and resumes at the next reference", () => {
+  const names = [
+    "Assembly." + "界".repeat(Math.ceil(ANALYSIS_VIEW_PAGE_BYTES / 3)),
+    "Tail",
+  ];
+  const image = buildManagedPeFixture({ references: names });
+  const report = inspectManagedArtifactBytes(
+    image,
+    managedPeFixtureTarget(image),
+  );
+  const parent = {
+    evidenceId: `ev_${"a".repeat(64)}`,
+    predicateType: "rea.analysis",
+    operation: "inspect_managed_artifact",
+    normalizedResult: report,
+    limitations: [],
+  };
+  for (const [offset, name] of names.entries()) {
+    const result = projectAnalysisView(parent, {
+      kind: "managed",
+      collection: "references",
+      offset,
+      limit: 2,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      item: [{ name }],
+      coverage: { total: 2, next_offset: offset === 0 ? 1 : null },
+    });
+  }
+});

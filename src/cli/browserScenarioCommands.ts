@@ -1,3 +1,4 @@
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import { captureBrowserScenario } from "../application/BrowserScenarioCaptureService.js";
@@ -27,7 +28,6 @@ const document =
   "Inline browser scenario JSON, JSON file path, or '-' for stdin";
 const callerPaths = [["browser", "executable_path"]] as const;
 
-/** Register controlled browser execution and offline validation commands. */
 export const registerBrowserScenarioCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -57,8 +57,7 @@ export const registerBrowserScenarioCommands = (
         spelled,
         "Browser scenario capture failed",
       );
-      if (!scenario.ok) return scenario.error;
-      // Load Playwright only for this command, not during CLI startup.
+      if (!scenario.ok) return cliFailureOutcome(scenario.error);
       const provider =
         options.createProvider === undefined
           ? await import("../composition/browserScenario.js").then(
@@ -80,7 +79,10 @@ export const registerBrowserScenarioCommands = (
         { failureProjection: "initial" },
       );
       if (!result.ok)
-        return { error: "Browser scenario capture failed", ...result.error };
+        return cliFailureOutcome({
+          error: "Browser scenario capture failed",
+          ...result.error,
+        });
       return publishCliAnalysisEvidence(result, {
         operation,
         signal,
@@ -90,8 +92,6 @@ export const registerBrowserScenarioCommands = (
       });
     },
   );
-  // Validation admits the capture document without provider or environment
-  // access.
   registerContractDocumentCommand(
     cli,
     logger,
@@ -113,20 +113,16 @@ export const registerBrowserScenarioCommands = (
         spelled,
         "Browser scenario validation failed",
       );
-      if (!scenario.ok) return scenario.error;
-      return {
+      if (!scenario.ok) return cliFailureOutcome(scenario.error);
+      return new CliOutcome({
         valid: true,
         actions: scenario.value.actions.length,
         secrets: scenario.value.secrets.length,
-      };
+      });
     },
   );
 };
 
-/**
- * Both commands report the canonical scenario parser's field diagnostics,
- * citing the document as the caller spelled it.
- */
 const parseBrowserScenario = (
   input: unknown,
   spelled: unknown,

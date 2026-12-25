@@ -1,9 +1,9 @@
 import { z } from "zod";
+import { isRecord } from "../kernel/isRecord.js";
 
 import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
-/** CLI label and input diagnostics surrounding the strict canonical error projection. */
 export const analysisCliErrorEnvelopeSchema = z
   .object({
     error: z.string().min(1),
@@ -30,28 +30,27 @@ export const analysisCliErrorEnvelopeSchema = z
     }
   });
 
-/** The fields a CLI error envelope adds around its canonical projection. */
 export interface CliErrorEnvelopeFields {
   readonly error: string;
   readonly input_path?: string;
   readonly input_reason?: "invalid-json" | "read-failed" | "too-large";
 }
 
-/**
- * A CLI error envelope split into the fields the command added and the
- * canonical projection they surround; undefined for any other value.
- */
-export const splitCliErrorEnvelope = (
+export const readCliErrorDocument = (
   value: unknown,
 ):
   | {
-      readonly envelope: CliErrorEnvelopeFields;
+      readonly envelope?: CliErrorEnvelopeFields;
       readonly projection: AnalysisErrorProjection;
     }
   | undefined => {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.error !== "string")
+    return analysisErrorProjectionSchema.safeParse(value).success
+      ? { projection: value as AnalysisErrorProjection }
+      : undefined;
   if (!analysisCliErrorEnvelopeSchema.safeParse(value).success)
     return undefined;
-  // The original value, not the parsed copy, keeps the caller's own facts.
   const {
     error,
     input_path: inputPath,

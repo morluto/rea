@@ -1,7 +1,8 @@
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
-import { isAbsolute } from "node:path";
+import { isAbsolute, posix } from "node:path";
 import type { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
@@ -17,7 +18,10 @@ import {
 import { hashReadableToCompletion } from "../ArtifactHash.js";
 import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
 import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
 
 import type {
@@ -31,6 +35,8 @@ import type {
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
+
+const INVENTORY_ROWS_PER_TURN = 256;
 
 interface ExpectedFile {
   readonly path: string;
@@ -56,6 +62,8 @@ interface ReadContext {
   readonly signal: AbortSignal | undefined;
   readonly asarHeaderAdmission: AsarHeaderAdmission | undefined;
   readonly selectedPaths: ReadonlyMap<string, number> | undefined;
+  readonly moduleTypeManifestPaths: ReadonlySet<string>;
+  readonly moduleTypeManifests: JavaScriptArtifactFile[];
   readonly verifiedAsarReaders: ReadonlySet<AsarArtifactReader>;
   textBytes: number;
   invalidUtf8: number;
@@ -67,7 +75,6 @@ interface ReadTextInput {
   readonly expected: ExpectedFile;
 }
 
-/** Verify inventoried entries; acquire text only inside the caller's scope. */
 export const readJavaScriptArtifactFiles = async (
   reader: ArtifactReader,
   snapshot: ArtifactInventorySnapshot,
@@ -76,7 +83,7 @@ export const readJavaScriptArtifactFiles = async (
   sourcePaths?: readonly string[],
   asarHeaderAdmission?: AsarHeaderAdmission,
 ): Promise<JavaScriptArtifactFileSet> => {
-  const inventory = expectedInventory(snapshot);
+  const inventory = await expectedInventory(snapshot, signal);
   const expected = inventory.files;
   const selectedPaths =
     sourcePaths === undefined
@@ -169,11 +176,17 @@ export const readJavaScriptArtifactFiles = async (
     signal,
     asarHeaderAdmission,
     selectedPaths,
+    moduleTypeManifestPaths: unselectedModuleTypeManifests(
+      selectedPaths,
+      inventory,
+    ),
+    moduleTypeManifests: [],
     verifiedAsarReaders,
     textBytes: 0,
     invalidUtf8: 0,
   };
   await visitReader(reader, "", snapshot.manifest.root_sha256, context);
+  assertReconstructionActive(signal);
   const files = context.files.sort((left, right) => {
     const leftPriority = selectedPaths?.get(left.path) ?? Infinity;
     const rightPriority = selectedPaths?.get(right.path) ?? Infinity;
@@ -211,7 +224,42 @@ export const readJavaScriptArtifactFiles = async (
             ).length,
           },
         }),
+    ...(context.moduleTypeManifests.length === 0
+      ? {}
+      : { module_type_manifests: context.moduleTypeManifests }),
   };
+};
+
+const unselectedModuleTypeManifests = (
+  selectedPaths: ReadonlyMap<string, number> | undefined,
+  inventory: {
+    readonly files: ReadonlyMap<string, ExpectedFile>;
+    readonly unavailableFiles: ReadonlySet<string>;
+    readonly containers: ReadonlyMap<string, ExpectedContainer>;
+  },
+): ReadonlySet<string> => {
+  const manifests = new Set<string>();
+  for (const path of selectedPaths?.keys() ?? []) {
+    if (inventory.files.get(path)?.kind !== "javascript") continue;
+    for (
+      let directory = posix.dirname(path);
+      posix.basename(directory) !== "node_modules";
+      directory = posix.dirname(directory)
+    ) {
+      const manifest = posix.join(directory, "package.json");
+      if (inventory.files.has(manifest)) {
+        if (selectedPaths?.has(manifest) !== true) manifests.add(manifest);
+        break;
+      }
+      if (
+        directory === "." ||
+        inventory.unavailableFiles.has(manifest) ||
+        inventory.containers.has(directory)
+      )
+        break;
+    }
+  }
+  return manifests;
 };
 
 const visitReader = async (
@@ -252,19 +300,18 @@ const visitReader = async (
       const path = normalizeArtifactPath(
         frame.prefix === "" ? entry.path : `${frame.prefix}/${entry.path}`,
       );
-      const nestedAsar = isFilesystemAsar(entry, path);
+      const container = isFilesystemAsar(entry, path)
+        ? context.expectedContainers.get(path)
+        : null;
+      if (container === undefined)
+        throw new ArtifactReaderFailure(
+          "integrity",
+          `Nested ASAR was not present in inventory: ${path}`,
+          { integrityCheck: "inventory-node" },
+        );
+      const nestedAsar = container !== null && container.format === "asar";
       context.registry.add(path, nestedAsar ? "directory" : entry.kind);
       if (nestedAsar) {
-        const container = context.expectedContainers.get(path);
-        // Inventory deliberately does not expand unverified or unavailable
-        // nested archives. Keep the same boundary here when reconstruction
-        // reads the active entries again.
-        if (container === undefined)
-          throw new ArtifactReaderFailure(
-            "integrity",
-            `Nested ASAR was not present in inventory: ${path}`,
-            { integrityCheck: "inventory-node" },
-          );
         if (container.hash_status === "mismatched") continue;
         if (container.hash_status === "unavailable") continue;
         if (container.hash_status !== "verified")
@@ -273,9 +320,6 @@ const visitReader = async (
             `Nested ASAR was not integrity-verified: ${path}`,
             { integrityCheck: "inventory-node" },
           );
-        // Inventory expands an ASAR-named file only when its bytes are an
-        // ASAR. One it recorded as ordinary bytes has no members to read.
-        if (container.format !== "asar") continue;
         const inventory = container.inventory;
         if (inventory === null)
           throw new ArtifactReaderFailure(
@@ -301,7 +345,6 @@ const visitReader = async (
           context.signal,
           inventory.bytes,
         );
-        // Safe to mutate local Set initialized in readJavaScriptArtifactFiles.
         (context.verifiedAsarReaders as Set<AsarArtifactReader>).add(nested);
         stack.push({
           reader: nested,
@@ -313,12 +356,8 @@ const visitReader = async (
       }
       const expected = context.expected.get(path);
       if (expected === undefined) continue;
-      const text = await readText(context, {
-        reader: frame.reader,
-        entry,
-        expected,
-      });
-      context.files.push({
+      const input = { reader: frame.reader, entry, expected };
+      const file = {
         path,
         container_sha256: frame.containerSha256,
         sha256: expected.sha256,
@@ -326,8 +365,18 @@ const visitReader = async (
         inventory_artifact_id: expected.inventoryArtifactId,
         kind: expected.kind,
         unpacked: entry.unpacked,
-        text,
-      });
+      };
+      if (context.moduleTypeManifestPaths.has(path)) {
+        context.moduleTypeManifests.push({
+          ...file,
+          text: await readIncludedText(context, input),
+        });
+        context.files.push({
+          ...file,
+          text: { included: false, reason: "outside-analysis-scope" },
+        });
+      } else
+        context.files.push({ ...file, text: await readText(context, input) });
     }
   } catch (cause: unknown) {
     failure = { cause };
@@ -373,12 +422,14 @@ const readText = async (
   context: ReadContext,
   input: ReadTextInput,
 ): Promise<JavaScriptArtifactFile["text"]> => {
+  if (input.expected.kind === "hermes-bytecode") {
+    await verifyUnselectedOrBinaryEntry(context, input);
+    return { included: false, reason: "not-applicable" };
+  }
   if (
     context.selectedPaths !== undefined &&
     !context.selectedPaths.has(input.expected.path)
   ) {
-    // Keep the inventory/acquisition identity check without allocating or
-    // decoding an unrelated source's text.
     await verifyUnselectedOrBinaryEntry(context, input);
     return { included: false, reason: "outside-analysis-scope" };
   }
@@ -386,6 +437,15 @@ const readText = async (
     await verifyUnselectedOrBinaryEntry(context, input);
     return { included: false, reason: "not-applicable" };
   }
+  const text = await readIncludedText(context, input);
+  if (!text.included) context.invalidUtf8 += 1;
+  return text;
+};
+
+const readIncludedText = async (
+  context: ReadContext,
+  input: ReadTextInput,
+): Promise<JavaScriptArtifactFile["text"]> => {
   const bytes = await readAll(
     await input.reader.open(input.entry, context.signal),
     context.signal,
@@ -409,9 +469,7 @@ const readText = async (
       ),
     };
   } catch (cause: unknown) {
-    // Non-UTF8 bytes are counted; the fixed reason preserves the schema.
     void cause;
-    context.invalidUtf8 += 1;
     return { included: false, reason: "invalid-utf8" };
   }
 };
@@ -456,26 +514,45 @@ const verifyEntryBytes = async (
   assertReconstructionActive(signal);
 };
 
-const expectedInventory = (
+const checkpointInventoryIndex = async (
+  signal?: AbortSignal,
+): Promise<void> => {
+  assertReconstructionActive(signal);
+  await setImmediate();
+  assertReconstructionActive(signal);
+};
+
+const expectedInventory = async (
   snapshot: ArtifactInventorySnapshot,
-): {
+  signal?: AbortSignal,
+): Promise<{
   readonly files: ReadonlyMap<string, ExpectedFile>;
   readonly containers: ReadonlyMap<string, ExpectedContainer>;
   readonly unavailableFiles: ReadonlySet<string>;
   readonly ambiguousPath: string | undefined;
-} => {
-  const nodes = new Map(snapshot.nodes.map((node) => [node.artifact_id, node]));
+}> => {
+  // Scoped analysis still validates the entire inventory. Avoid materializing
+  // a second array and an entry tuple per node while building this index.
+  const nodes = new Map<string, (typeof snapshot.nodes)[number]>();
+  let processed = 0;
+  for (const node of snapshot.nodes) {
+    if (processed++ % INVENTORY_ROWS_PER_TURN === 0)
+      await checkpointInventoryIndex(signal);
+    nodes.set(node.artifact_id, node);
+  }
   const files = new Map<string, ExpectedFile>();
   const containers = new Map<string, ExpectedContainer>();
   const unavailableFiles = new Set<string>();
   const seenPaths = new Map<string, boolean>();
   let ambiguousPath: string | undefined;
   for (const occurrence of snapshot.occurrences) {
+    if (processed++ % INVENTORY_ROWS_PER_TURN === 0)
+      await checkpointInventoryIndex(signal);
     if (occurrence.logical_path === ".") continue;
     const isNestedAsar =
       occurrence.entry_kind === "file" &&
       occurrence.logical_path.toLowerCase().endsWith(".asar");
-    const kind = relevantKind(occurrence.logical_path);
+    const kind = relevantOccurrenceKind(occurrence);
     if (
       occurrence.entry_kind === "file" &&
       (isNestedAsar || kind !== undefined)
@@ -483,9 +560,6 @@ const expectedInventory = (
       const available = occurrence.artifact_id !== null;
       const priorAvailable = seenPaths.get(occurrence.logical_path);
       if (priorAvailable !== undefined) {
-        // Unavailable siblings cannot bind content to the wrong occurrence.
-        // Keep them as unknown; any available sibling makes the shared path
-        // ambiguous for acquisition, regardless of encounter order.
         if (priorAvailable || available)
           ambiguousPath ??= occurrence.logical_path;
         continue;
@@ -534,10 +608,10 @@ const expectedInventory = (
       kind,
     });
   }
+  await checkpointInventoryIndex(signal);
   return { files, containers, unavailableFiles, ambiguousPath };
 };
 
-/** Canonical snapshot arrays are already ordered by code-point identity. */
 const lowerBound = <T>(
   rows: readonly T[],
   key: string,
@@ -575,11 +649,11 @@ const createUnanalyzedArtifactLookup = (
   };
   const isOpaque = (occurrence: ArtifactOccurrence): boolean =>
     occurrence.entry_kind === "file" &&
-    relevantKind(occurrence.logical_path) === undefined;
+    relevantOccurrenceKind(occurrence) === undefined;
   const isUnavailableRelevant = (occurrence: ArtifactOccurrence): boolean =>
     occurrence.entry_kind === "file" &&
     occurrence.artifact_id === null &&
-    relevantKind(occurrence.logical_path) !== undefined;
+    relevantOccurrenceKind(occurrence) !== undefined;
   function* filesBelow(path: string): Iterable<ArtifactOccurrence> {
     const prefix = `${path}/`;
     for (
@@ -607,7 +681,10 @@ const createUnanalyzedArtifactLookup = (
       );
       const occurrence = snapshot.occurrences[index];
       const next = snapshot.occurrences[index + 1];
-      const kind = relevantKind(path);
+      const kind =
+        occurrence?.logical_path === path
+          ? relevantOccurrenceKind(occurrence)
+          : undefined;
       if (
         occurrence?.logical_path === path &&
         next?.logical_path === path &&
@@ -718,6 +795,17 @@ const assertExpectedFilesWereVisited = (
       );
 };
 
+/**
+ * Inventory's content format outranks the path suffix: Hermes bytecode is
+ * relevant under any name and is never read as source text.
+ */
+const relevantOccurrenceKind = (
+  occurrence: ArtifactOccurrence,
+): JavaScriptArtifactFileKind | undefined =>
+  occurrence.artifact_format === "hermes-bytecode"
+    ? "hermes-bytecode"
+    : relevantKind(occurrence.logical_path);
+
 const relevantKind = (path: string): JavaScriptArtifactFileKind | undefined => {
   const lower = path.toLowerCase();
   if (lower === "package.json" || lower.endsWith("/package.json"))
@@ -735,9 +823,8 @@ const isFilesystemAsar = (entry: ArtifactEntry, path: string): boolean =>
   path.toLowerCase().endsWith(".asar") &&
   isAbsolute(entry.adapterKey);
 
-/** Stop reconstruction at the current stage with the original caller reason. */
 export const assertReconstructionActive = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "JavaScript artifact reconstruction cancelled",

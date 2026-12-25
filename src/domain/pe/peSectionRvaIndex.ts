@@ -12,7 +12,6 @@ interface RvaSectionMatch<T> {
   readonly nextStart: number;
 }
 
-/** Index declared virtual extents. Consumers still own their file-backing rules. */
 export const indexPeSectionRvas = <T>(
   ranges: RvaSection<T>[],
 ): ((rva: number) => RvaSectionMatch<T>) => {
@@ -20,9 +19,6 @@ export const indexPeSectionRvas = <T>(
     .filter(({ start, end }) => start < end)
     .sort((a, b) => a.start - b.start);
 
-  // At any query start, only sections beginning at or before it can own it.
-  // The two greatest endpoints in that prefix identify both ownership and
-  // ambiguity, including when one long section contains many expired sections.
   const prefixes: {
     readonly farthest: RvaSection<T>;
     readonly secondEnd: number;

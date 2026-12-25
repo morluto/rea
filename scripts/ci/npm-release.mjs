@@ -13,12 +13,10 @@ const windowMinutes = 75;
 const windowMs = windowMinutes * 60_000;
 const intervalMs = 30_000;
 
-/** Read-only callers derive the channel through the canonical SemVer owner. */
 export async function readNpmRelease(version, request = fetch) {
   return readQualifiedNpmRelease(version, releaseNpmTag(version), request);
 }
 
-/** REA update follows stable latest even when the candidate is published on next. */
 export function stableUpdateVersion(
   version,
   published,
@@ -52,7 +50,6 @@ export function stableUpdateVersion(
   return stable;
 }
 
-/** Retry only confirmed absence during the existing registry propagation window. */
 export async function waitForNpmRelease(
   version,
   lookup = (candidate, signal) =>

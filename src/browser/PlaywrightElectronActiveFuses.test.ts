@@ -97,10 +97,8 @@ describe("Electron inspect argument preflight", () => {
     await mkdir(join(appBundle, "Contents", "MacOS"), { recursive: true });
     await mkdir(frameworkDir, { recursive: true });
 
-    // Launcher binary has no sentinel:
     await writeFile(launcherBinary, Buffer.from("dummy launcher binary"));
 
-    // Framework binary has the disabled fuse wire:
     const frameworkBinary = join(frameworkDir, "Electron Framework");
     await writeFile(frameworkBinary, thinFuseImage(OBSIDIAN_FUSE_BYTES).bytes);
 
@@ -116,7 +114,6 @@ describe("Electron inspect argument preflight", () => {
   it("evaluates matching architecture slice in universal Mach-O binary", async () => {
     const root = await createTestTempDirectory("rea-fuse-preflight-");
     const binaryPath = join(root, "universal-app");
-    // universalFuseImage has left (x86_64) disabled, right (arm64) enabled
     const image = universalFuseImage();
     await writeFile(binaryPath, image.bytes);
 

@@ -16,7 +16,7 @@ import { readFile, writeFile, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
@@ -41,7 +41,6 @@ if (!isAbsolute(process.env.REA_SIGROK_COMMAND ?? ""))
   );
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
-// Read host limits before acquiring the root so a failure cannot leak it.
 const verifyAddressSpace = await captureAddressSpaceVerifier(
   process.env.REA_SIGROK_COMMAND,
   process.env.REA_SIGROK_PRLIMIT_COMMAND,
@@ -62,7 +61,6 @@ const environment = {
 const client = completeEvidenceClient(
   new Client({ name: "signal-recording-verifier", version: "1" }),
 );
-// Real sigrok refusals of an unknown decoder ID must name the caller's field.
 const assertRejectedSelector = (
   response,
   operation,
@@ -79,22 +77,15 @@ const assertRejectedSelector = (
   assert.equal(error.details.captured_output.exit_code, expectedExitCode);
   return error;
 };
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
-// The MCP server child reads files under the root until it has exited.
+let transport;
 root.releaseAfter(() => client.close());
-root.releaseAfter(() => transport.close());
+root.releaseAfter(() => transport?.close());
 root.releaseAfter(() => commands.close());
 let verifier;
 root.releaseAfter(async () => {
   verifier = await completeVerifierRun(run);
   assertVerifierCleanupComplete(verifier.process_lineage);
 });
-// Independently synthesize 9600-baud 8N1 samples at 1 MHz.
 const uartRecording = (bytes) => {
   const lines = [
     "$timescale 1 us $end",
@@ -152,6 +143,14 @@ const discoveryMeasurements = [];
 
 await withVerifierFixture(root, async () => {
   await writeFile(path, source);
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await client.connect(transport);
   const advertised = (await client.listTools()).tools.find(
     ({ name }) => name === "decode_signal_recording",
@@ -310,7 +309,6 @@ await withVerifierFixture(root, async () => {
   ).stdout;
   const catalogHeading = "Supported protocol decoders:\n";
   assert.ok(nativeCatalogText.includes(catalogHeading));
-  // Independent native-output oracle, without importing the production parser.
   const nativeCatalog = nativeCatalogText
     .split(catalogHeading)[1]
     .trim()
@@ -379,7 +377,6 @@ await withVerifierFixture(root, async () => {
       matching: matched.length,
       returned: page.length,
       has_more: offset + page.length < matched.length,
-      // Verified selections fit one page; the page budget is covered by boundary tests.
       record_budget_reached: false,
     });
     const flags = Object.entries(input).flatMap(([key, value]) =>

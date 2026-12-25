@@ -58,8 +58,6 @@ it.each(["clean", "file", "directory", "cache", "symlink", "failed-test"])(
     const workspaceModule = pathToFileURL(
       join(process.cwd(), "tests/support/workspace/workspaceFixture.ts"),
     ).href;
-    // The real shared factory produces the fixture. A stand-in runner controls
-    // its cleanup outcome and a foreign cache without running a nested suite.
     await writeFile(
       join(root, "node_modules/vitest/vitest.mjs"),
       `import { mkdir, symlink, writeFile } from "node:fs/promises";

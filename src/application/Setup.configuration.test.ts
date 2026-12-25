@@ -20,9 +20,11 @@ import {
   supportedClients,
   type SetupClient,
 } from "./SupportedClients.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  setupClientAt,
+  supportedClientRegistrationProfile,
+} from "../../tests/fixtures/clientRegistrationProfile.js";
 
-// Host joins keep containment checks meaningful on POSIX test hosts too.
 const PROFILE = String.raw`C:\Users\a`;
 const ROAMING = join(PROFILE, "AppData", "Roaming");
 const LOCAL = join(PROFILE, "AppData", "Local");
@@ -37,7 +39,6 @@ const PRIVATE_CONFIG = join(
 );
 const APPDATA_CONFIG = join(ROAMING, "Claude", "claude_desktop_config.json");
 
-/** Claude Desktop as setup resolves it from its MSIX package storage. */
 const msixClaudeDesktop = (
   processView: MsixPackageView["processView"],
 ): SetupClient => ({
@@ -179,11 +180,10 @@ describe("setup workflow", () => {
   it("writes the same Kiro agent configuration that setup shows for approval", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    const client: SetupClient = {
-      name: "kiro",
-      registrationProfile: supportedClientRegistrationProfile("kiro"),
-      configPath: "/fixture/home/.kiro/settings/mcp.json",
-    };
+    const client: SetupClient = setupClientAt(
+      "kiro",
+      "/fixture/home/.kiro/settings/mcp.json",
+    );
     const agentPath = "/fixture/home/.kiro/agents/review.json";
     host.clients = [client];
     host.clientInspections.set("kiro", {
@@ -384,7 +384,6 @@ describe("configured Linux Hopper selection", () => {
     host.hopperLauncherConfigured = configured;
     const initial = await host.initialSetupState();
     expect(initial.providerConfigured).toBe(true);
-    // A linker failure ends discovery before version and demo probes run.
     const doctor: DoctorReport = {
       ...(await host.doctor()),
       healthy: linkerOk,
@@ -450,13 +449,7 @@ describe("configured Linux Hopper selection", () => {
 it("offers shared skill intent when the detected personal copy is current", async () => {
   const host = new FakeSetupHost();
   host.hopper = "/Applications/Hopper";
-  host.clients = [
-    {
-      name: "claude_code",
-      registrationProfile: supportedClientRegistrationProfile("claude_code"),
-      configPath: "/claude.json",
-    },
-  ];
+  host.clients = [setupClientAt("claude_code", "/claude.json")];
   host.skillNeedsInstall = (clients) => Promise.resolve(clients.length === 0);
   const result = await runSetup(
     { ...options(false), structured: false },
@@ -541,13 +534,7 @@ describe("setup workflow action selection", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     host.productRegistrations = [
       {
         client: "codex",
@@ -573,13 +560,7 @@ describe("setup workflow action selection", () => {
     const host = new FakeSetupHost("win32");
     host.scopedDoctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "C:\\config\\codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "C:\\config\\codex.toml")];
 
     const result = await runSetup(
       { ...options(true), clientIds: ["codex"], installSkill: false },
@@ -632,13 +613,11 @@ describe("setup configuration failure recovery", () => {
     host.clients = [
       {
         name: "internal_client_key",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/agent.json",
       },
     ];
     host.clientResults.set("internal_client_key", { status: "failed", reason });
-    // Exercise registration recovery without selecting a synthetic skill client.
     const result = await runSetup(
       {
         ...options(true),
@@ -711,7 +690,6 @@ describe("MSIX Claude Desktop setup", () => {
   });
 
   it("names the files to edit by hand when the process view is unknown", () => {
-    // The package reads its private copy, so a manual setup edit belongs there.
     const client = msixClaudeDesktop("unknown");
     expect(registrationWriteBlocker(client, "setup")).toContain(
       `Add REA's entry to ${PRIVATE_CONFIG} by hand`,
@@ -887,8 +865,6 @@ describe("setup tool family scope", () => {
       host,
     );
 
-    // The advertised family scope is a registration setting, not provider
-    // discovery; it must not suppress the Hopper installation offer.
     expect(result.plannedActions.map(({ kind }) => kind)).toContain(
       "install_hopper",
     );

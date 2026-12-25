@@ -1,5 +1,4 @@
 import { asRecord } from "../../kernel/isRecord.js";
-/** Parsed declarations borrow source strings; they do not decode bodies or normalize media types. */
 export type RecordedRequestBody =
   | { readonly kind: "request-unavailable" }
   | {
@@ -19,7 +18,6 @@ export type RecordedRequestBody =
           };
     };
 
-/** Read HAR request body declarations once without turning omission or null into absence. */
 export const readRecordedRequestBody = (
   reported: unknown,
 ): RecordedRequestBody => {

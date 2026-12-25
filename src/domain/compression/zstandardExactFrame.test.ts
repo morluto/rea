@@ -59,7 +59,6 @@ it("yields again after the last frame-by-frame decode before success", async () 
 });
 
 it("observes cancellation while admitting a multi-block frame", async () => {
-  // A windowed frame of 33 one-byte raw blocks reaches a pause during framing.
   const first = Buffer.concat([
     Buffer.from("28b52ffd0050", "hex"),
     repeat(Buffer.of(0x08, 0, 0, 0x61), 32),
@@ -179,8 +178,6 @@ describe("exact Zstandard frames", () => {
       decodeZstandardFramesCooperative(input, options, async () => {}),
     ).resolves.toMatchObject(expected);
 
-    // Frame-boundary EOF and 1-3 byte magic prefixes report inputExhausted: true;
-    // definite 1-3 byte non-magic suffixes report inputExhausted: false.
     for (const tail of [
       Buffer.alloc(0),
       Buffer.of(0x28),
@@ -222,7 +219,6 @@ describe("exact Zstandard frames", () => {
         decodeZstandardFramesCooperative(sample, options, async () => {}),
       ).resolves.toMatchObject(expectedComplete);
     }
-    // At the maxFrames cap in prefix mode, distinguish a partial magic prefix from non-magic trailing bytes.
     const oneFrameOptions = {
       mode: "prefix",
       allowance: allowance(1, "runtime"),

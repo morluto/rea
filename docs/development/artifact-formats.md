@@ -45,7 +45,6 @@ Enforced by `tsc`:
 - `src/resources/ArtifactReader.ts`: the reader `format` union.
 - `src/artifacts/artifactFormats.ts`: the `container(...)` descriptor, with a
   `readerLimitation` that says what is and is not read.
-- `src/domain/artifactFormatRecognition.ts`: the recognized-format union.
 - `src/domain/targetFormats.ts`: the target format kind, usually `archive`.
 - `src/application/binary/TargetFormatVocabularies.test.ts`: the vocabulary
   row. `TargetFixtures` needs a row for every target format, and the typecheck
@@ -64,7 +63,8 @@ Enforced by `npm run lint`:
 Not enforced:
 
 - `src/domain/artifactFormatRecognition.ts`: a recognizer in
-  `ARTIFACT_FORMAT_RECOGNIZERS`. Without it the format is never recognized.
+  `ARTIFACT_FORMAT_RECOGNIZERS`. Its return type adds the format to the
+  recognized-format union. Without a recognizer the format is never recognized.
 - `src/domain/analysisView/artifactInventoryView.ts`: the formats whose summary
   includes hash status counts.
 - `scripts/ci/scopes.mjs`: globs for the new reader, parser and guide.
@@ -132,11 +132,13 @@ A fixed ceiling needs a registry entry with its class and reason in
 
 ## Check
 
+Use the parser and reader test paths for your format. This example uses the
+bFLT tests.
+
 ```sh
-npx tsc --noEmit -p tsconfig.json
 npm run check:fast
 npx oxfmt --check .
-npm run test:local -- src/domain/<format>.test.ts src/artifacts/<Format>ArtifactReader.test.ts src/domain/artifactFormatRecognition.test.ts src/application/binary/TargetFormatVocabularies.test.ts
+npm run test:local -- src/domain/bfltExecutable.test.ts src/artifacts/BfltArtifactReader.test.ts src/domain/artifactFormatRecognition.test.ts src/application/binary/TargetFormatVocabularies.test.ts
 npm run test:focused -- tests/boundary/providers/native/artifactProvider.standaloneFormats.test.ts tests/conformance/artifactComparisonDocs.test.ts
 npm run docs:check
 ```

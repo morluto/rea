@@ -1,10 +1,8 @@
 import { openProcDescriptorFixture } from "./procDescriptor.fixture.js";
-// Regression for a child moving groups during the production probe cleanup.
 import { afterEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
-// The system ownership host is composed from HOST_PLATFORM; select Linux there.
 vi.mock("../platform/HostPlatform.js", () => ({
   HOST_PLATFORM: Object.freeze({
     platform: "linux",
@@ -79,8 +77,6 @@ it("runs the production private-display timeout cleanup through the Linux host",
     if ((pid === 100 && !rootLive) || (pid === 101 && !childLive))
       throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
     if (match[2] === "environ") {
-      // A same-generation child moves after the native relation snapshot,
-      // during the identity/token/identity bracket used by the real host.
       if (pid === 101) moved = true;
       return pid === process.pid
         ? "FOREIGN=value\0"
@@ -133,8 +129,6 @@ it("runs the production private-display timeout cleanup through the Linux host",
   expect(signals).toEqual([]);
   expect(childLive).toBe(true);
   expect(moved).toBe(true);
-  // The launcher may exit while cleanup is pending. Retry the same lease,
-  // which must retain the moved child instead of treating the empty root as released.
   rootLive = false;
   helper.signalCode = "SIGKILL";
   helper.stdout.end();
@@ -147,7 +141,6 @@ it("runs the production private-display timeout cleanup through the Linux host",
   expect(signals).toEqual([101]);
   expect(childLive).toBe(false);
 
-  // The same safety applies to callers which use the optional implicit owner.
   rootLive = true;
   childLive = true;
   moved = false;

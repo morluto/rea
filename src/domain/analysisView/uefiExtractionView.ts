@@ -40,10 +40,8 @@ const sourceIndex = {
 };
 const offset = z.int().nonnegative().default(0);
 
-/** Published files shown inline with a summary before paging is needed. */
 export const UEFI_EXTRACTION_PREVIEW_FILES = 8;
 
-/** Retained extraction facts selected by collection, exact filters and stable pages. */
 export const uefiExtractionViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -95,7 +93,6 @@ export const uefiExtractionViewItemsSchema = z.union([
   z.array(gapRecord.extend(sourceIndex)),
 ]);
 
-/** Fixed-size extraction facts shared by summaries and pages. */
 export const uefiExtractionPageContextSchema = extraction
   .pick({
     parser: true,
@@ -128,7 +125,6 @@ type PageContext = z.output<typeof uefiExtractionPageContextSchema>;
 type Summary = z.output<typeof uefiExtractionSummarySchema>;
 type ExtractedFile = UefiExtractResult["files"][number];
 
-/** Counts and the size order derived once per retained report. */
 interface ExtractionIndex {
   readonly context: PageContext;
   bySize?: readonly number[];
@@ -171,7 +167,6 @@ const extractionSummary = (
   return index.summary;
 };
 
-/** Undefined when no filter is set, so unfiltered pages slice directly. */
 const fileFilter = (view: FilesView) =>
   view.media_types === undefined &&
   view.sources === undefined &&
@@ -180,7 +175,6 @@ const fileFilter = (view: FilesView) =>
   view.ffs_type_names === undefined
     ? undefined
     : (file: ExtractedFile): boolean => {
-        // Older Evidence omits the owner; an unrecorded owner matches no owner filter.
         const owner = file.ffs_file ?? null;
         return (
           matchesName(view.media_types, file.media_type) &&
@@ -221,8 +215,6 @@ const selectedRows = <
       if (selected.ok)
         return { ...context, ...selectedViewPage(view.offset, selected.value) };
 
-      // Measure the requested row with its context before dropping repeated
-      // diagnostics. Only an oversized row needs the transport fallback.
       pageContext = {
         ...context,
         uefi_extraction: { ...context.uefi_extraction, diagnostics: "" },
@@ -247,7 +239,6 @@ const selectedRows = <
     case "files": {
       const matches = fileFilter(view);
       if (view.order !== "size-desc") return page(r.files, indexedRow, matches);
-      // Equal sizes keep publication order; the page offset counts only matches.
       const order = (index.bySize ??= r.files
         .map((_, i) => i)
         .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
@@ -270,7 +261,6 @@ const selectedRows = <
   }
 };
 
-/** Page a retained extraction manifest without repeating the extraction. */
 export const projectUefiExtractionView = createReportProjector(
   extraction,
   ["summary", "uefi-extraction"],

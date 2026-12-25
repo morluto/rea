@@ -46,15 +46,12 @@ import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../domain/investigationProvi
 
 const OPERATION = "analyze_javascript_application" as const;
 
-/** Execution options plus the composition root's environment for admission settings. */
 export interface JavaScriptApplicationOptions extends ExecutionOptions {
-  /** Composition-bound source analyzer; application never constructs one. */
   readonly sourceAnalysis: JavaScriptSourceAnalysisFactory;
   readonly settings?: AnalysisSettingsReader;
   readonly environment?: Readonly<Record<string, string | undefined>>;
 }
 
-/** Statically analyze one local JavaScript/Electron application. */
 export const analyzeJavaScriptApplication = async (
   rawInput: unknown,
   scope: ArtifactResourceScope,
@@ -68,13 +65,11 @@ export const analyzeJavaScriptApplication = async (
   return analyzeJavaScriptApplicationValidated(parsed.data, scope, options);
 };
 
-/** Analyze input already parsed by a trusted adapter boundary. */
 export const analyzeJavaScriptApplicationValidated = async (
   input: z.output<typeof analyzeJavaScriptApplicationInputSchema>,
   scope: ArtifactResourceScope,
   options: JavaScriptApplicationOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  // An invalid setting is refused before analysis, never replaced by the default.
   const asarHeaderAdmission = parseAsarHeaderAdmission(
     options.environment?.[ASAR_HEADER_ADMISSION_SETTING],
   );
@@ -192,17 +187,11 @@ export const analyzeJavaScriptApplicationValidated = async (
           ).retainPartialObservation(evidence),
         );
       } catch (completionCause: unknown) {
-        // A validation or Evidence failure while finishing the partial result
-        // remains the primary failure instead of being hidden by cancellation.
         cause = completionCause;
       }
     }
-    // Preserve execution constraints and their completed partial Evidence.
     if (cause instanceof AnalysisError) return err(cause);
     if (cause instanceof ArtifactReaderFailure) {
-      // The directory reader reports an opendir refused for descriptor
-      // exhaustion as I/O; it clears when descriptors are released. The
-      // reader's cleanup leases stay bound to the reported failure.
       const pressure =
         cause.reason === "io" && cause.cleanup === undefined
           ? hostDescriptorPressure(OPERATION, cause.cause, {

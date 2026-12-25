@@ -1,42 +1,40 @@
-// GDB resolves its built-in aliases before abbreviations, so `p` is print, never
-// python. Of the prefixes of the commands classified below, only these four
-// name another command (checked against GDB 18.1).
 const GDB_BUILTIN_ALIASES: ReadonlyMap<string, string> = new Map([
   ["d", "delete"],
   ["p", "print"],
+  ["pi", "python-interactive"],
   ["s", "step"],
   ["t", "thread"],
+  ["w", "with"],
 ]);
 
-/** The first console word, lowercased, with GDB's built-in aliases resolved. */
-const gdbCommandWord = (command: string): string | undefined => {
-  const word = /^\s*([^\s;]+)/u.exec(command)?.[1]?.toLowerCase();
-  return word === undefined
-    ? undefined
-    : (GDB_BUILTIN_ALIASES.get(word) ?? word);
+const gdbCommandWord = (
+  command: string,
+): { readonly word: string; readonly rest: string } | undefined => {
+  const match = /^\s*([\w.-]+)/u.exec(command);
+  if (match?.[1] === undefined) return undefined;
+  const word = match[1].toLowerCase();
+  return {
+    word: GDB_BUILTIN_ALIASES.get(word) ?? word,
+    rest: command.slice(match[0].length),
+  };
 };
 
-/** Classify one-shot GDB commands that can invalidate the configured output sink. */
 export const gdbOneShotCommandMayInvalidateDetachProof = (
   command: string,
 ): boolean => {
   if (commandMayChangeInferiorOutput(command)) return true;
-  const firstToken = gdbCommandWord(command);
+  const firstToken = gdbCommandWord(command)?.word;
   if (
     firstToken !== undefined &&
     (["source", "define", "alias"].some((name) =>
       name.startsWith(firstToken),
     ) ||
-      firstToken === "py" ||
-      "python".startsWith(firstToken))
+      "python-interactive".startsWith(firstToken))
   )
     return true;
-  // One-shot execution cannot establish which shell/GDB context interprets
-  // redirections, nor safely track multiline command definitions.
   return /[<>]{1,2}|&>|[\r\n;]/u.test(command);
 };
 
-/** Classify GDB commands that can invalidate the configured output sink. */
 export const commandMayChangeInferiorOutput = (command: string): boolean => {
   // These exact read-only TTY inspections ("show inferior-tty", "help
   // inferior-tty", MI "-inferior-tty-show") cannot reconfigure the output
@@ -48,10 +46,14 @@ export const commandMayChangeInferiorOutput = (command: string): boolean => {
     /^[ \t]*-inferior-tty-show[ \t]*$/iu.test(command)
   )
     return false;
-  const setting = /^\s*(?:set|with)\s+(\S+)/iu.exec(command)?.[1];
+  const parsed = gdbCommandWord(command);
+  const firstToken = parsed?.word;
+  const setting =
+    firstToken === "set" || firstToken === "with"
+      ? /^\s+(\S+)/u.exec(parsed?.rest ?? "")?.[1]
+      : undefined;
   const maySetInferiorTty =
     setting !== undefined && "inferior-tty".startsWith(setting.toLowerCase());
-  const firstToken = gdbCommandWord(command);
   const mayBeTtyCommand =
     firstToken !== undefined && "tty".startsWith(firstToken);
   const mayDefineAlias =
@@ -59,15 +61,17 @@ export const commandMayChangeInferiorOutput = (command: string): boolean => {
   const mayRunWithOutputRedirection =
     firstToken !== undefined &&
     ["run", "start", "starti"].some((name) => name.startsWith(firstToken)) &&
-    /[<>]{1,2}|&>/u.test(command.slice(firstToken.length));
+    /[<>]{1,2}|&>/u.test(parsed?.rest ?? "");
   return (
     maySetInferiorTty ||
     mayBeTtyCommand ||
     mayDefineAlias ||
     /\binferior-tty\b/iu.test(command) ||
-    /^\s*(?:wit(?:h)?(?:\s|$)|tty(?:\s|$)|source\b|py\w*|define\b)/iu.test(
-      command,
-    ) ||
+    /^\s*(?:source|define)\b/iu.test(command) ||
+    (firstToken !== undefined &&
+      (firstToken === "wit" ||
+        firstToken === "with" ||
+        firstToken.startsWith("py"))) ||
     mayRunWithOutputRedirection
   );
 };

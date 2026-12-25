@@ -426,8 +426,6 @@ describe("Windows read-only process sampling", () => {
             };
           }
           if (calls === 2) {
-            // Intermediate probe takes longer than remaining duration_ms, so loop exits
-            // after this sample with modules_available: false.
             fakeTime = 520;
             return {
               ok: true,
@@ -450,7 +448,6 @@ describe("Windows read-only process sampling", () => {
           return {
             ok: true,
             result: makeSnapshot({
-              // Lower memory on module-only probe must NOT replace the 180 MiB peak sample.
               memory: {
                 private_usage_bytes: 30_000_000,
                 working_set_bytes: 35_000_000,
@@ -487,7 +484,6 @@ describe("Windows read-only process sampling", () => {
       }),
     ]);
 
-    // A non-exit error on the final module probe must fail with partialObservation.
     let errTime = 0;
     let errCalls = 0;
     const failedFinalMod = await sampleWindowsProcess(
@@ -669,6 +665,9 @@ describe("Windows read-only process sampling", () => {
 
   it("stops waiting immediately on abort when a worker probe hangs and preserves the abort reason", async () => {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { phase: "stalled-backing-file-hash" };
     let cleaned = false;
     let markStarted: (() => void) | undefined;
@@ -939,9 +938,16 @@ describe("Windows read-only process sampling", () => {
   it("executes end-to-end through NativeWindowsProvider with an owned worker", async () => {
     let cleaned = 0;
     const requests: Array<Record<string, unknown>> = [];
+    const authority = authorityWith({
+      processSample: true,
+      protocolStdin: true,
+    });
+    const addonPaths: string[] = [];
     const launcher: WindowsProcessSampleWorkerLauncher = () => ({
       resourceId: "windows-process-sample-worker:2003",
       request: async (payload) => {
+        addonPaths.push(payload.addonPath);
+        expect(payload.addonIdentity).toEqual(authority.imageIdentity);
         requests.push({ ...payload.request });
         return JSON.stringify({
           ok: true,
@@ -956,11 +962,7 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () =>
-        authorityWith({
-          processSample: true,
-          protocolStdin: true,
-        }),
+      () => authority,
       launcher,
     );
     const client = provider.createClient(peTarget);
@@ -971,6 +973,7 @@ describe("Windows read-only process sampling", () => {
       });
       expect(res.ok).toBe(true);
       if (!res.ok) return;
+      expect(addonPaths).toEqual([authority.imagePath]);
       expect(res.value.provider.id).toBe("native-windows");
       expect(res.value.result).toMatchObject({
         target_sha256: peTarget.sha256,
@@ -1015,7 +1018,6 @@ describe("Windows read-only process sampling", () => {
         probe: async () => {
           calls += 1;
           if (calls === 1) {
-            // Setup + SHA-256 takes 1000 ms (> duration_ms of 250 ms).
             fakeTime += 1000;
             return {
               ok: true,
@@ -1100,9 +1102,7 @@ describe("Windows read-only process sampling", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    // Initial was truncated -> cannot claim b.dll was newly loaded.
     expect(res.value.modules.loaded_during_sampling).toEqual([]);
-    // Final was complete -> can truthfully report a.dll unloaded.
     expect(res.value.modules.unloaded_during_sampling).toEqual([
       expect.objectContaining({ path: "C:\\Program Files\\Demo\\a.dll" }),
     ]);
@@ -1165,7 +1165,6 @@ describe("Windows read-only process sampling", () => {
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("close", (code) => resolve(code));
-      // Send a bad JSON payload while intentionally keeping stdin open.
       child.stdin.write("{not-json\n");
     });
     expect(exitCode).toBe(1);

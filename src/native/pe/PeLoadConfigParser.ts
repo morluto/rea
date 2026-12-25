@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -51,10 +52,8 @@ import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const PE_TLS_DIRECTORY = 9;
 const PE_LOAD_CONFIG_DIRECTORY = 10;
-/** Callback slots decoded between event-loop yields and cancellation checks. */
 const ENTRIES_PER_YIELD = 1024;
 
-/** Derived locations may be unmapped; ambiguous mappings remain malformed. */
 const optionalFileOffset = (lookup: () => number): number | null => {
   try {
     return lookup();
@@ -65,26 +64,17 @@ const optionalFileOffset = (lookup: () => number): number | null => {
   }
 };
 
-/** The parser-owned allowances an image can exhaust. */
 export const PE_LOAD_CONFIG_LIMITS = ["callbacks"] as const;
 export type PeLoadConfigLimit = (typeof PE_LOAD_CONFIG_LIMITS)[number];
 
-const hex = (value: bigint | number): string => `0x${value.toString(16)}`;
-
 type DirectorySpan = PeLoadConfigTls["directory"];
 
-/** One run of RVAs with a constant set of owning sections. */
 interface SectionSegment {
   readonly start: number;
   readonly owners: number;
   readonly name: string | null;
 }
 
-/**
- * Build the RVA-to-section lookup once per image. Section spans are split
- * into disjoint segments so each lookup is a binary search; an RVA owned by
- * more than one section still fails as ambiguous.
- */
 const sectionIndex = (
   sections: PeImage["sections"],
 ): ((rva: number) => SectionSegment | null) => {
@@ -136,7 +126,6 @@ const MAX_LOAD_CONFIG_READ_BYTES = 512;
 
 type PeRangeReader = (offset: number, length: number) => Promise<Buffer>;
 
-/** Read PE TLS and load configuration from a range reader and a pre-parsed image. */
 export const parsePeLoadConfigFromReader = async (
   readBytes: PeRangeReader,
   image: PeImage,
@@ -148,7 +137,6 @@ export const parsePeLoadConfigFromReader = async (
   const bits = image.bits;
   const base = image.image_base;
   const pointerWidth = bits === 64 ? 8 : 4;
-  // Build section and mapping indices only when directory 9 or 10 exists and needs them.
   let mappingIndex: FileMappingIndex | undefined;
   const getLookup = (): FileMappingIndex =>
     (mappingIndex ??= createFileMappingIndex(
@@ -160,11 +148,6 @@ export const parsePeLoadConfigFromReader = async (
     (cachedSections ??= sectionIndex(image.sections))(rva);
 
   const headerAnomalies: PeHeaderAnomaly[] = [...image.pe_header_anomalies];
-  /**
-   * `loaderBytes` is the structure the loader reads at the RVA whatever the
-   * declared Size; it is set only for directories whose Size the loader
-   * ignores (TLS).
-   */
   const dataDirectory = (
     index: number,
     loaderBytes?: { readonly name: string; readonly bytes: number },
@@ -172,7 +155,6 @@ export const parsePeLoadConfigFromReader = async (
     const entry = image.pe_data_directories[index];
     if (entry === undefined) return null;
     const { address: rva, size } = entry;
-    // The loader treats a zero RVA as no directory, whatever Size says.
     if (rva === 0) return null;
     const short =
       rva !== 0 && loaderBytes !== undefined && size < loaderBytes.bytes;
@@ -287,10 +269,6 @@ export const parsePeLoadConfigFromReader = async (
   };
 };
 
-/**
- * Read one PE TLS directory and load configuration from a verified
- * random-access handle without buffering the full PE image in memory.
- */
 export const parsePeLoadConfigFromHandle = async (
   handle: StableArtifactHandle,
   artifact: PeLoadConfig["artifact"],
@@ -329,7 +307,6 @@ const readTls = async ({
   readonly signal: AbortSignal | undefined;
 }): Promise<PeLoadConfigTls | null> => {
   if (directory === null) return null;
-  // The directory owner mapped the whole structure; the loader ignores Size.
   const structBytes = TLS_STRUCT_BYTES[bits];
   const tlsReader = new BinaryReader(
     await readBytes(directory.file_offset, structBytes),
@@ -366,7 +343,6 @@ const readTls = async ({
     if (startRva !== null && last !== null && last <= 0xffffffff) {
       const firstSection = sectionAt(startRva);
       const lastSection = sectionAt(last);
-      // A single segment establishes the same unambiguous owner throughout.
       rawSection =
         firstSection === lastSection ? (firstSection?.name ?? null) : null;
     }
@@ -394,8 +370,6 @@ const readTls = async ({
         );
         const prefix = mapping.prefix(slot, slots * pointerWidth);
         const wholeSlots = Math.floor((prefix?.size ?? 0) / pointerWidth);
-        // A window never crosses an unmapped or ambiguous range. Resolve the
-        // first unavailable slot exactly so its failure retains precedence.
         windowOffset =
           prefix !== null && wholeSlots > 0
             ? prefix.offset
@@ -471,9 +445,6 @@ const readLoadConfig = async ({
       "malformed",
       `Load configuration Size ${String(size)} is shorter than its Size field`,
     );
-  // x86 images declare a 64-byte data directory for compatibility while the
-  // structure's own Size gives its real length; the loader reads Size bytes.
-  // Accept the larger Size only when those bytes are file-backed in one run.
   if (
     size > directory.size &&
     structOffset(directory.rva, size) !== directory.file_offset

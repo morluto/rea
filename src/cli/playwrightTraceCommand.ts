@@ -13,7 +13,6 @@ import {
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Standard one-shot publication keeps complete inventory Evidence for later offline pages. */
 export const registerPlaywrightTraceCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -43,7 +42,6 @@ export const registerPlaywrightTraceCommand = (
     ),
   );
 
-/** One-shot trace inventory that owns the archive it opens. */
 const createPlaywrightTraceService = (
   environment: Readonly<Record<string, string | undefined>>,
 ) =>

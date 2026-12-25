@@ -27,7 +27,6 @@ import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
 const page = analysisViewPageFields("interface-builder");
 
-/** Original decoded rows; graph rows can be narrowed to one decoded document. */
 export const interfaceBuilderViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -56,14 +55,12 @@ export const interfaceBuilderViewItemsSchema = z.union([
   z.array(nativeInvestigationCoverageSchema),
 ]);
 
-/** The decoder's own truncation, independent of page exhaustion. */
 export const interfaceBuilderViewContextSchema = z.strictObject({
   source_truncated: z.boolean(),
 });
 
 const countsSchema = z.record(z.string(), z.int().positive());
 
-/** Every decoded document with graph counts; rows and evidence stay retained. */
 export const interfaceBuilderSummarySchema = z.strictObject({
   target_sha256: z
     .string()
@@ -87,7 +84,6 @@ const tally = (values: readonly string[]): Record<string, number> =>
   Object.fromEntries(sortedCountEntries(countValues(values)));
 
 type InterfaceBuilderReport = z.output<typeof interfaceBuilderAnalysisSchema>;
-/** Every decoded document with graph tallies; rows stay in the retained parent. */
 const summarizeInterfaceBuilder = (
   report: InterfaceBuilderReport,
   limitationCount: number,
@@ -116,7 +112,6 @@ const summarizeInterfaceBuilder = (
   };
 };
 
-/** Project retained decode_interface_builder Evidence without reopening archives. */
 export const projectInterfaceBuilderView = createReportProjector(
   interfaceBuilderAnalysisSchema,
   ["summary", "interface-builder"],

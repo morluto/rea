@@ -10,21 +10,18 @@ import type {
   ProviderProcessSupervisor,
 } from "../process/ProviderProcess.js";
 
-/** Output facts retained by the shared owned-command provider boundary. */
 export interface OwnedCommandOutput {
   readonly stdout: string;
   readonly stderr: string;
   readonly outputTruncated: boolean;
   readonly stdoutInvalidUtf8: boolean;
   readonly stderrInvalidUtf8: boolean;
-  /** Bytes retained in the diagnostic text, not the full observed stream. */
   readonly stdoutBytes: number;
   readonly stderrBytes: number;
   readonly code: number | null;
   readonly signal: string | null;
 }
 
-/** Read one process snapshot once at the provider boundary. */
 export const ownedCommandOutputFromSnapshot = (
   snapshot: ProviderProcessSnapshot,
 ): OwnedCommandOutput => {
@@ -44,7 +41,7 @@ export const ownedCommandOutputFromSnapshot = (
 
 export type RetainedCleanupOwner = Pick<ProviderProcessSupervisor, "stop">;
 
-export interface OwnedCommandOutputFailureOptions extends Omit<
+interface OwnedCommandOutputFailureOptions extends Omit<
   OwnedCommandOutput,
   "code"
 > {
@@ -56,7 +53,6 @@ export interface OwnedCommandOutputFailureOptions extends Omit<
   readonly launchFailure?: boolean;
 }
 
-/** A provider-facing failure that retains output and unresolved cleanup. */
 export class OwnedCommandOutputFailure extends Error {
   readonly stdout: string;
   readonly stderr: string;
@@ -92,7 +88,7 @@ export class OwnedCommandOutputFailure extends Error {
   }
 }
 
-export interface OwnedCommandOutputRunnerOptions {
+interface OwnedCommandOutputRunnerOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal | undefined;
   readonly timeout: number;
@@ -105,11 +101,28 @@ export type OwnedCommandOutputRunner = (
   options: OwnedCommandOutputRunnerOptions,
 ) => Promise<OwnedCommandOutput>;
 
-/**
- * Run one provider command through the shared owned-process primitive.
- * Provider/application adapters decide how the returned failure is projected;
- * this boundary only preserves lifecycle and capture facts.
- */
+const failureCode = (
+  failure: OwnedCommandFailure,
+  exitCode: number | null,
+): number | string | null => {
+  switch (failure.reason) {
+    case "cancelled":
+      return "ABORT_ERR";
+    case "timeout":
+      return "ETIMEDOUT";
+    case "output-limit":
+      return "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+    case "process": {
+      if (failure.snapshot !== null) return exitCode;
+      const code =
+        failure.cause instanceof Error
+          ? Reflect.get(failure.cause, "code")
+          : undefined;
+      return typeof code === "string" ? code : "ERR_PROVIDER_LAUNCH";
+    }
+  }
+};
+
 export const createOwnedCommandOutputRunner =
   (
     runOwned: typeof runOwnedCommand,
@@ -139,69 +152,40 @@ export const createOwnedCommandOutputRunner =
         { signal: options.signal },
       );
       const output = ownedCommandOutputFromSnapshot(snapshot);
-      if (output.signal !== null)
-        throw new OwnedCommandOutputFailure({
-          ...output,
-          code: output.code,
-          signal: output.signal,
-        });
-      if (output.code !== 0)
-        throw new OwnedCommandOutputFailure({
-          ...output,
-          code: output.code,
-          signal: null,
-        });
+      if (output.signal !== null || output.code !== 0)
+        throw new OwnedCommandOutputFailure(output);
       return output;
     } catch (cause) {
       if (!(cause instanceof OwnedCommandFailure)) throw cause;
-      if (cause.cleanupOwner !== undefined && cause.cleanupFailure !== null)
-        onCleanupOwner(cause.cleanupOwner, {
-          reason: cause.cleanupFailure,
-          resources: cause.resources,
-        });
+      const cleanup =
+        cause.cleanupFailure === null
+          ? undefined
+          : { reason: cause.cleanupFailure, resources: cause.resources };
+      if (cause.cleanupOwner !== undefined && cleanup !== undefined)
+        onCleanupOwner(cause.cleanupOwner, cleanup);
       const output =
         cause.snapshot === null
-          ? undefined
+          ? {
+              stdout: "",
+              stderr: "",
+              signal: null,
+              code: null,
+              outputTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+              stdoutBytes: 0,
+              stderrBytes: 0,
+            }
           : ownedCommandOutputFromSnapshot(cause.snapshot);
-      const launchErrorCode =
-        cause.cause instanceof Error
-          ? Reflect.get(cause.cause, "code")
-          : undefined;
-      const code =
-        cause.reason === "cancelled"
-          ? "ABORT_ERR"
-          : cause.reason === "timeout"
-            ? "ETIMEDOUT"
-            : cause.reason === "output-limit"
-              ? "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
-              : output === undefined
-                ? typeof launchErrorCode === "string"
-                  ? launchErrorCode
-                  : "ERR_PROVIDER_LAUNCH"
-                : output.code;
       throw new OwnedCommandOutputFailure({
-        stdout: output?.stdout ?? "",
-        stderr: output?.stderr ?? "",
-        code,
-        signal: output?.signal ?? null,
-        outputTruncated: output?.outputTruncated === true,
-        stdoutInvalidUtf8: output?.stdoutInvalidUtf8 === true,
-        stderrInvalidUtf8: output?.stderrInvalidUtf8 === true,
-        stdoutBytes: output?.stdoutBytes ?? 0,
-        stderrBytes: output?.stderrBytes ?? 0,
-        ...(cause.collectionFailure ? { collectionFailure: true } : {}),
-        ...(cause.cleanupFailure === null
-          ? {}
-          : {
-              cleanup: {
-                reason: cause.cleanupFailure,
-                resources: cause.resources,
-              },
-            }),
+        ...output,
+        code: failureCode(cause, output.code),
+        collectionFailure: cause.collectionFailure,
+        ...(cleanup === undefined ? {} : { cleanup }),
         ...(cause.cleanupOwner === undefined
           ? {}
           : { cleanupOwner: cause.cleanupOwner }),
-        launchFailure: cause.reason === "process" && output === undefined,
+        launchFailure: cause.reason === "process" && cause.snapshot === null,
         cause,
       });
     }

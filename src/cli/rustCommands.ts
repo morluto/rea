@@ -9,7 +9,6 @@ import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
 
-/** Resolve caller paths and inspect embedded Rust dependencies through the shared workflow. */
 export const registerRustCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -39,7 +38,7 @@ export const registerRustCommands = (
         architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
         detail: {
           description:
-            "Default complete; a view selects compact delivery with --evidence_output",
+            "Omit for automatic delivery within the agent result budget. Use complete for full inline Evidence. Summary and views require --evidence_output.",
         },
         view: {
           description:

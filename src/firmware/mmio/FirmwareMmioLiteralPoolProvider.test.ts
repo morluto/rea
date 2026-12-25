@@ -25,7 +25,6 @@ const DEFAULTS = {
   max_file_bytes: FIRMWARE_MMIO_BUDGETS.max_file_bytes.default_value,
 } as const;
 
-/** Thumb-2 LDR.W R0,[PC,#imm12] loads with a peripheral pool word every 2 KiB. */
 const thumb2LiteralLoads = (loadCount: number): Buffer => {
   const poolOff = loadCount * 4;
   const image = Buffer.alloc(poolOff + 4, 0x00);
@@ -196,8 +195,6 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
       required_value: 21 * 20,
     });
 
-    // Four 200-element clusters report the complete measured requirement (1600), which succeeds on retry;
-    // early XML node-limit stops omit required_value when the unparsed remainder is unknown.
     const fourClustersXml = `<device><peripherals>${Array.from(
       { length: 4 },
       (_, i) =>
@@ -326,7 +323,6 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
   it("cancels promptly on 16384 repeated 1 MiB SVD peripheral attributions without string-hash stalls", async () => {
     const dir = await createTestTempDirectory("rea-literal-pools-svd-cancel-");
     const provider = new FirmwareMmioProvider();
-    // 16384 Thumb-2 LDR.W literal loads (4 bytes each) and their pool words.
     const image = thumb2LiteralLoads(16_384);
     const binPath = join(dir, "many_svd_loads.bin");
     await writeFile(binPath, image);
@@ -380,8 +376,6 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
       parameter: "max_representation_bytes",
       effective_value: DEFAULTS.max_representation_bytes,
     });
-    // Measuring the name once per peripheral keeps refusal well under the
-    // seconds that per-access byte counting and key copying of 16 GiB took.
     expect(elapsedMs).toBeLessThan(3000);
   });
 });

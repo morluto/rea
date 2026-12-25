@@ -5,7 +5,6 @@ const provenance = { path: "/fixture/app", sha256: "a".repeat(64) };
 const BASE = 0x100000000n;
 const TYPES = 0x200;
 
-/** One-segment arm64 image whose `__swift5_types` lists `descriptors`. */
 const nominalImage = (
   build: (image: {
     u32(at: number, value: number): void;
@@ -47,7 +46,6 @@ const nominalImage = (
 
 const MODULE = 0x300;
 
-/** Context descriptor: flags, parent, name and optional accessor. */
 const context = (
   image: Parameters<Parameters<typeof nominalImage>[0]>[0],
   at: number,
@@ -70,7 +68,6 @@ const declarationsImage = () =>
     context(image, MODULE, 0, null, { at: 0x700, value: "ReaMod" });
     context(image, 0x320, 0x51, MODULE, { at: 0x710, value: "Outer" }, 0x900);
     context(image, 0x340, 0x52, 0x320, { at: 0x720, value: "Inner" }, 0x910);
-    // Class with the IsActor kind-specific flag and no vtable.
     context(
       image,
       0x360,
@@ -79,12 +76,9 @@ const declarationsImage = () =>
       { at: 0x730, value: "Act" },
       0x920,
     );
-    // Generic struct with a null (ABI-nullable) accessor.
     context(image, 0x380, 0xd1, MODULE, { at: 0x740, value: "Box" });
-    // Private class inside an anonymous context.
     context(image, 0x3c0, 0x42, MODULE);
     context(image, 0x3a0, 0x50, 0x3c0, { at: 0x750, value: "Hidden" }, 0x930);
-    // Struct declared in an extension of a type named by a mangled name.
     context(image, 0x400, 0x41, MODULE, { at: 0x760, value: "Si" });
     context(
       image,
@@ -94,11 +88,8 @@ const declarationsImage = () =>
       { at: 0x770, value: "ExtNested" },
       0x940,
     );
-    // Struct without a parent module.
     context(image, 0x420, 0x51, null, { at: 0x780, value: "Orphan" }, 0x950);
-    // Protocol descriptor listed as a type.
     context(image, 0x440, 0x03, MODULE, { at: 0x790, value: "Proto" });
-    // Two structs that name each other as parents.
     context(image, 0x460, 0x51, 0x480, { at: 0x7a0, value: "LoopA" }, 0x960);
     context(image, 0x480, 0x51, 0x460, { at: 0x7b0, value: "LoopB" }, 0x970);
     return [0x320, 0x340, 0x360, 0x380, 0x3a0, 0x3e0, 0x420, 0x440, 0x460];
@@ -121,7 +112,6 @@ const expectedDeclaration = (
   status: "decoded",
 });
 
-/** Projection of `declarationsImage` declarations in record order. */
 const EXPECTED_DECLARATIONS = [
   expectedDeclaration("struct", "Outer", hex(0x900)),
   {
@@ -197,7 +187,6 @@ describe("Swift nominal type declarations", () => {
         `unsupported_type_descriptor_kind at ${hex(TYPES + 28)}`,
       ),
     });
-    // Neither class declares a vtable, so the vtable facet stays complete.
     expect(
       result.coverage.find(
         ({ facet }) => facet === "swift_class_vtable_descriptors",
@@ -216,7 +205,6 @@ describe("Swift nominal type declarations", () => {
         (pointer) => pointer.field.address === hex(field),
       ).length;
 
-    // Module name, Outer's name and Outer's parent are each shared.
     expect(reads(MODULE + 8)).toBe(1);
     expect(reads(0x320 + 8)).toBe(1);
     expect(reads(0x320 + 4)).toBe(1);
@@ -243,7 +231,6 @@ describe("Swift nominal type declarations", () => {
     const bytes = nominalImage((image) => {
       context(image, MODULE, 0, null, { at: 0x700, value: "ReaMod" });
       context(image, 0x320, 0x51, null, { at: 0x710, value: "Viaslot" }, 0x900);
-      // Indirectable parent: odd displacement to a slot holding the module.
       image.rel(0x324, 0x601);
       return [0x320];
     });
@@ -266,7 +253,6 @@ describe("Swift nominal type declarations", () => {
 
   it("keeps vtable coverage partial when a type record cannot be read", () => {
     const bytes = nominalImage(() => [0x320]);
-    // Point the only record outside the image.
     bytes.writeInt32LE(0x10000, TYPES);
     const result = decodeAppleDispatchMetadata(bytes, 1000, provenance);
 
@@ -284,7 +270,6 @@ describe("Swift nominal type declarations", () => {
   });
 });
 
-/** `count` structs, each nested in the previous one, in the given record order. */
 const nestedChainImage = (
   count: number,
   order: "parent-first" | "child-first",
@@ -326,7 +311,6 @@ describe("Swift nominal type declaration bounds", () => {
     const parentFirst = project("parent-first");
 
     expect(project("child-first")).toEqual(parentFirst);
-    // The module and 31 nested types fill the 32-context bound.
     expect(parentFirst[30]).toMatchObject({
       status: "decoded",
       qualified_name: Array.from(
@@ -371,7 +355,6 @@ describe("Swift nominal type declaration bounds", () => {
     const result = decodeAppleDispatchMetadata(
       nominalImage((image) => {
         context(image, MODULE, 0, null, { at: 0x700, value: "ReaMod" });
-        // Class with a one-slot vtable at descriptor + 44.
         context(image, 0x320, 0x80000050, MODULE, { at: 0x710, value: "C" });
         image.u32(0x320 + 28, 1);
         image.u32(0x320 + 48, 1);

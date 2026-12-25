@@ -156,15 +156,6 @@ it.each([
   },
 );
 
-/**
- * Node's `EventEmitter` validates argument 1 with `checkListener` before it
- * registers or removes anything, so a call that passes no listener throws and
- * produces no event operation. Only that class is bound by the rule: an
- * EventEmitter-style API may define a one-argument form, such as Socket.IO's
- * `socket.off("x")`, which removes every listener for the event. A receiver that
- * is not proven to be Node's class therefore keeps its operation as an
- * unresolved candidate, as it did before the missing argument was considered.
- */
 describe("missing listener argument", () => {
   it.each([
     ["a named import", 'import { EventEmitter } from "node:events";'],

@@ -8,7 +8,6 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { JavaScriptSemanticQueryInput } from "./javascriptSemanticQuerySchemas.js";
 import { semanticCallLiteralValues } from "./javascriptSemanticCallLiterals.js";
 
-/** Derive the stable identity for one graph-bound query. */
 export const javaScriptSemanticQueryIdentifier = (
   graph: JavaScriptSemanticGraph,
   input: JavaScriptSemanticQueryInput,
@@ -34,7 +33,6 @@ export const javaScriptSemanticQueryIdentifier = (
   )}`;
 };
 
-/** Resolve deterministic seed candidates without applying traversal limits. */
 export const resolveJavaScriptSemanticQuerySeeds = (
   graph: JavaScriptSemanticGraph,
   input: JavaScriptSemanticQueryInput,
@@ -137,9 +135,6 @@ const seedMatches = (
       return node.properties.name === seed.name;
     if (node.kind !== "expression") return false;
     const path = node.properties.property_path;
-    // Older retained graphs did not record slot resolution. Their existing
-    // source-bound unknown establishes an unresolved access without guessing
-    // from an absent or resource-omitted relation.
     const slotless =
       node.properties.property_slot_resolution === "unresolved" ||
       (node.properties.property_slot_resolution === undefined &&

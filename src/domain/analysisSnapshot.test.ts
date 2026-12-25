@@ -5,10 +5,12 @@ import {
   analysisSnapshotSchema,
   type AnalysisSnapshotEntry,
   analysisQueryId,
+  evidenceMatchesEntry,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
   snapshotBinding,
   snapshotEvidenceForQuery,
+  sameSnapshotTarget,
   snapshotTarget,
   snapshotMatchesTarget,
 } from "./analysisSnapshot.js";
@@ -18,7 +20,11 @@ import {
   ANALYSIS_SNAPSHOT_TARGET,
 } from "./analysisSnapshot.fixture.js";
 import { createAnalysisProfile } from "./analysisProfile.js";
-import { createEvidence, evidenceSubject } from "./evidence.js";
+import {
+  createEvidence,
+  evidenceSubject,
+  immutableEvidence,
+} from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import {
   createEvidenceBundle,
@@ -178,8 +184,6 @@ describe("analysis snapshot target identity", () => {
     };
     const snapshot = snapshotTarget(target);
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    // A load based at its caller-selected entry selects its entry only, as
-    // before separate bases and variants existed.
     expect(snapshot).toStrictEqual({
       kind: "executable",
       identity: {
@@ -198,7 +202,6 @@ describe("analysis snapshot target identity", () => {
         entrySource: { kind: "caller" },
       },
     };
-    // Another spelling of the same entry is the same load.
     expect(
       snapshotMatchesTarget(snapshot, {
         ...target,
@@ -220,7 +223,6 @@ describe("analysis snapshot target identity", () => {
       kind: "entry-point",
       entry_point: target.rawLoad.entryPoint,
     });
-    // A raw target without its entry selection is not one REA can open.
     expect(
       analysisSnapshotSchema.safeParse({
         ...parsed,
@@ -233,6 +235,24 @@ describe("analysis snapshot target identity", () => {
     expect(snapshotTarget(ANALYSIS_SNAPSHOT_TARGET).identity.selection).toBe(
       null,
     );
+  });
+
+  it("refuses a snapshot target whose kind its format cannot have", () => {
+    const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
+    const snapshot = {
+      target,
+      binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+      entries: [],
+      workflow_entries: [],
+      evidence_bundle: createEvidenceBundle([]),
+    };
+    expect(analysisSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(
+      analysisSnapshotSchema.safeParse({
+        ...snapshot,
+        target: { ...target, kind: "archive" },
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -311,24 +331,196 @@ describe("analysis snapshot M-profile raw identity", () => {
   });
 });
 
-it("refuses a snapshot target whose kind its format cannot have", () => {
-  const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
-  const snapshot = {
-    target,
-    binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
-    entries: [],
-    workflow_entries: [],
-    evidence_bundle: createEvidenceBundle([]),
-  };
-  expect(analysisSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  // Query IDs commit to the kind: such a header would import entries that no
-  // lookup or export of the executable can reach.
-  expect(
-    analysisSnapshotSchema.safeParse({
-      ...snapshot,
-      target: { ...target, kind: "archive" },
-    }).success,
-  ).toBe(false);
+describe("analysis snapshot dSYM companion identity", () => {
+  it("hashes a bare target exactly like snapshots written before companions", () => {
+    const base = {
+      kind: "executable",
+      identity: {
+        kind: "file",
+        sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+        format: "mach-o",
+        architecture: "arm64",
+        selection: null,
+      },
+    } as const;
+    const legacyShape = {
+      ...base,
+    } as unknown as Parameters<typeof analysisQueryId>[0];
+    const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
+    const parsedShape = analysisSnapshotSchema.parse({
+      target: legacyShape,
+      binding,
+      entries: [],
+      workflow_entries: [],
+      evidence_bundle: createEvidenceBundle([]),
+    });
+    expect(parsedShape.target).not.toHaveProperty("debug_companion");
+    expect(
+      analysisQueryId(parsedShape.target, binding, "list_procedures", {}),
+    ).toBe(analysisQueryId(legacyShape, binding, "list_procedures", {}));
+    const withCompanion = {
+      ...base,
+      debug_companion: {
+        source_path: "/fixture/pair.dSYM",
+        uuid: "A1B2C3D4-E5F6-0789-ABCD-EF0123456789",
+        member_sha256: "a".repeat(64),
+      },
+    };
+    expect(
+      analysisQueryId(withCompanion, binding, "list_procedures", {}),
+    ).not.toBe(analysisQueryId(legacyShape, binding, "list_procedures", {}));
+    expect(sameSnapshotTarget(parsedShape.target, withCompanion)).toBe(false);
+    expect(sameSnapshotTarget(withCompanion, withCompanion)).toBe(true);
+  });
+
+  it("partitions session and snapshot identity by the selected dSYM", () => {
+    const base: BinaryTarget = {
+      path: "/fixture/pair",
+      sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+      kind: "executable",
+      format: "mach-o",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+    };
+    const companion = {
+      sourcePath: "/fixture/pair.dSYM",
+      memberPath: "/fixture/pair.dSYM/Contents/Resources/DWARF/pair",
+      memberSha256: "a".repeat(64),
+      memberSizeBytes: 4096,
+      uuid: "A1B2C3D4-E5F6-0789-ABCD-EF0123456789",
+    };
+    const withCompanion = { ...base, debugCompanion: companion };
+    expect(
+      snapshotMatchesTarget(snapshotTarget(withCompanion), {
+        ...base,
+        debugCompanion: { ...companion, sourcePath: "/elsewhere/pair.dSYM" },
+      }),
+    ).toBe(false);
+    expect(snapshotMatchesTarget(snapshotTarget(base), base)).toBe(true);
+    expect(
+      snapshotMatchesTarget(snapshotTarget(withCompanion), withCompanion),
+    ).toBe(true);
+    expect(snapshotMatchesTarget(snapshotTarget(withCompanion), base)).toBe(
+      false,
+    );
+    expect(snapshotMatchesTarget(snapshotTarget(base), withCompanion)).toBe(
+      false,
+    );
+    expect(
+      snapshotMatchesTarget(snapshotTarget(withCompanion), {
+        ...base,
+        debugCompanion: {
+          ...companion,
+          uuid: "99999999-9999-9999-9999-999999999999",
+        },
+      }),
+    ).toBe(false);
+    const legacy = snapshotTarget(base);
+    delete (legacy as Record<string, unknown>).debug_companion;
+    expect(snapshotMatchesTarget(legacy, base)).toBe(true);
+    expect(snapshotMatchesTarget(legacy, withCompanion)).toBe(false);
+  });
+});
+
+describe("analysis snapshot debug_companion schema contract", () => {
+  it("restricts persisted non-null debug_companion commitments to Mach-O targets with validated fields", () => {
+    const { snapshot } = snapshotWithHistoricalEvidence();
+    const validCompanion = {
+      source_path: "/fixture/pair.dSYM",
+      uuid: "A1B2C3D4-E5F6-0789-ABCD-EF0123456789",
+      member_sha256: "a".repeat(64),
+    };
+    const machoTarget = {
+      kind: "executable",
+      identity: {
+        kind: "file",
+        sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+        format: "mach-o",
+        architecture: "arm64",
+        selection: null,
+      },
+      debug_companion: validCompanion,
+    };
+    expect(
+      analysisSnapshotSchema.safeParse({ ...snapshot, target: machoTarget })
+        .success,
+    ).toBe(true);
+    expect(
+      analysisSnapshotSchema.safeParse({
+        ...snapshot,
+        target: {
+          ...machoTarget,
+          identity: {
+            ...machoTarget.identity,
+            format: "mach-o-universal",
+            selection: {
+              kind: "universal-slice",
+              offset: 0,
+              size: 4096,
+              cpu_type: null,
+              cpu_subtype: null,
+            },
+          },
+        },
+      }).success,
+    ).toBe(true);
+
+    for (const nonMachoTarget of [
+      {
+        ...machoTarget,
+        identity: { ...machoTarget.identity, format: "elf" },
+      },
+      {
+        ...machoTarget,
+        identity: { ...machoTarget.identity, format: "pe" },
+      },
+      {
+        kind: "executable",
+        identity: {
+          kind: "file",
+          sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+          format: "raw-binary",
+          architecture: "arm64",
+          selection: { kind: "entry-point", entry_point: "0x1000" },
+        },
+        debug_companion: validCompanion,
+      },
+      {
+        kind: "artifact",
+        identity: {
+          kind: "file",
+          sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+          format: "plist",
+          architecture: null,
+          selection: null,
+        },
+        debug_companion: validCompanion,
+      },
+    ]) {
+      expect(
+        analysisSnapshotSchema.safeParse({
+          ...snapshot,
+          target: nonMachoTarget,
+        }).success,
+      ).toBe(false);
+    }
+
+    for (const badCompanion of [
+      { ...validCompanion, source_path: "" },
+      { ...validCompanion, source_path: "/fixture/bad\u0000.dSYM" },
+      { ...validCompanion, uuid: validCompanion.uuid.toLowerCase() },
+      { ...validCompanion, uuid: "not-a-uuid" },
+      { ...validCompanion, member_sha256: "not-a-sha256" },
+      { ...validCompanion, extra: true },
+    ]) {
+      expect(
+        analysisSnapshotSchema.safeParse({
+          ...snapshot,
+          target: { ...machoTarget, debug_companion: badCompanion },
+        }).success,
+      ).toBe(false);
+    }
+  });
 });
 
 describe("analysis snapshot nested subject contract", () => {
@@ -856,6 +1048,47 @@ describe("analysis snapshot Evidence binding", () => {
 });
 
 describe("analysis snapshot payload ownership", () => {
+  it("borrows authenticated bundle data and detaches public snapshot exports", () => {
+    const { snapshot } = snapshotWithHistoricalEvidence();
+    const bundle = createImmutableEvidenceBundle(
+      snapshot.evidence_bundle.records,
+    );
+    const input = { ...snapshot, evidence_bundle: bundle };
+    expect(immutableAnalysisSnapshot(input).evidence_bundle).toBe(bundle);
+
+    const detached = parseAnalysisSnapshot(input).evidence_bundle;
+    expect(detached).toEqual(bundle);
+    const record = detached.records[0]!;
+    const originalResult = bundle.records[0]?.normalized_result;
+    record.normalized_result = { modified: true };
+    expect(bundle.records[0]?.normalized_result).toBe(originalResult);
+
+    const forged = Object.freeze({ ...bundle, records: detached.records });
+    expect(() =>
+      immutableAnalysisSnapshot({ ...input, evidence_bundle: forged }),
+    ).toThrow("Evidence semantic identifier does not match its record");
+  });
+
+  it("tracks changes on mutable copies independently of the sealed content proof", () => {
+    const { snapshot, current } = snapshotWithHistoricalEvidence();
+    const restored = immutableAnalysisSnapshot(snapshot);
+    const entry = restored.entries[0];
+    if (entry === undefined) throw new Error("Missing restored entry");
+    const evidence = immutableEvidence(current);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+
+    const editableEntry = structuredClone(entry);
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(true);
+    editableEntry.execution.limitations.push("changed");
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(false);
+
+    const editableEvidence = structuredClone({ ...evidence });
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(true);
+    editableEvidence.normalized_result = { summary: "edited" };
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(false);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+  });
+
   it.each(["provider", "workflow"] as const)(
     "shares authenticated %s payloads only in immutable snapshots",
     (kind) => {

@@ -1,10 +1,11 @@
+import { throwIfCancelled } from "../domain/throwIfCancelled.js";
+import { addAbortListener } from "node:events";
 import { createRequire } from "node:module";
 import { crc32 } from "node:zlib";
 
 import {
   AnalysisCancelledError,
   cancelledBy,
-  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { readUint32At } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -19,12 +20,6 @@ const XZ_MIN_BLOCK_SIZE = 8;
 const XZ_FILTER_LZMA2 = 0x21;
 const XZ_STREAM_INPUT_CHUNK_BYTES = 64 * 1024;
 
-/**
- * Fixed XZ LZMA2 dictionary allowance: 128 MiB, matching the Zstandard window
- * ceiling. Covers standard `xz -0`..`xz -9` presets (up to 64 MiB) while
- * refusing pathological 256 MiB–4 GiB dictionary declarations before the
- * native decoder allocates working memory.
- */
 export const XZ_DICTIONARY_MAX_BYTES = 128 * 1024 * 1024;
 
 type XzApi = {
@@ -75,15 +70,10 @@ export const loadXzBinding = (): XzBinding => {
   return loaded;
 };
 
-/** Substitute the native binding in tests; pass undefined to restore. */
 export const replaceXzBindingForTests = (
   binding: XzBinding | undefined,
 ): void => {
   override = binding;
-};
-
-const throwIfAborted = (signal: AbortSignal | undefined): void => {
-  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
 };
 
 export const hasXzMagic = (bytes: Uint8Array, offset = 0): boolean => {
@@ -109,7 +99,6 @@ const readMbInt = (
   return null;
 };
 
-/** Decode an LZMA2 filter properties byte into dictionary bytes (XZ spec §5.3.1). */
 export const lzma2DictionaryBytes = (props: number): number | null => {
   if (!Number.isInteger(props) || props < 0 || props > 40) return null;
   if (props === 40) return 0xffffffff;
@@ -132,11 +121,6 @@ const checkSizeForFlags = (flagsByte1: number): number | null => {
   }
 };
 
-/**
- * Walk LZMA2 chunk headers from `start` within `[start, end)` to establish the
- * exact Compressed Data byte length (including the `0x00` end-of-payload
- * marker) and chunk-declared uncompressed byte count without decompressing.
- */
 const scanLzma2Block = (
   bytes: Uint8Array,
   start: number,
@@ -182,11 +166,6 @@ const scanLzma2Block = (
   return null;
 };
 
-/**
- * End of the stream before trailing Stream Padding. The xz format allows zero
- * padding in 4-byte groups after the footer; a ragged zero tail stays in place
- * so the footer check rejects it.
- */
 const xzStreamEnd = (
   bytes: Uint8Array,
   from: number = bytes.length,
@@ -218,11 +197,6 @@ interface XzPreflight {
   readonly maxDictionaryBytes: number;
 }
 
-/**
- * Validate every stream header, footer, index, and block header in an `.xz`
- * byte buffer before any bytes reach the native decoder. Verifies CRCs,
- * declared uncompressed sizes, and every LZMA2 dictionary size property byte.
- */
 const inspectXzStreams = (
   bytes: Uint8Array,
   maxUncompressed?: number,
@@ -273,9 +247,6 @@ const inspectXzStreams = (
     const records = readMbInt(index, 1, indexBodyEnd);
     if (records === null) return err({ kind: "malformed" });
 
-    // Reject impossible record counts upfront before scanning: each block
-    // occupies at least XZ_MIN_BLOCK_SIZE bytes before the index and each
-    // index record occupies at least 2 bytes.
     const availableBlockBytes = indexStart - XZ_HEADER_SIZE;
     const maxPossibleBlocks = Math.min(
       Math.floor(availableBlockBytes / XZ_MIN_BLOCK_SIZE),
@@ -327,9 +298,6 @@ const inspectXzStreams = (
     )
       return err({ kind: "malformed" });
 
-    // Walk actual XZ blocks sequentially from the stream header by framing each
-    // block's LZMA2 payload, verifying every block boundary against the index
-    // so a forged index record cannot span two blocks and hide the second.
     let blockOffset = streamHeaderStart + XZ_HEADER_SIZE;
     let recordCursor = records.next;
     let scannedUncompressed = 0;
@@ -460,7 +428,6 @@ const inspectXzStreams = (
   });
 };
 
-/** Uncompressed size from a completed xz stream index, or null when absent/invalid. */
 export const xzUncompressedSize = (bytes: Uint8Array): number | null => {
   const preflight = inspectXzStreams(bytes);
   return preflight.ok ? preflight.value.declaredUncompressed : null;
@@ -494,30 +461,26 @@ export const decodeXz = async (
   limit: number,
   signal?: AbortSignal,
 ): Promise<Result<Uint8Array, XzDecodeFailure>> => {
-  throwIfAborted(signal);
+  throwIfCancelled(OPERATION, signal);
   const binding = loadXzBinding();
   if (binding.status === "unavailable") return err({ kind: "unavailable" });
-  // Validate stream framing, CRCs, LZMA2 dictionary size, and index-declared
-  // uncompressed size before any bytes reach the native decoder.
   const preflight = inspectXzStreams(bytes, limit);
   if (!preflight.ok) return preflight;
 
-  // Stream-decode with a hard chunk-by-chunk output cap so a spoofed index
-  // cannot cause unbounded output allocation.
   const reader = binding.api
     .decompressStream(chunkedReadableStream(bytes))
     .getReader();
   const onAbort = (): void => {
     void reader.cancel().catch(() => {});
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     for (;;) {
-      throwIfAborted(signal);
+      throwIfCancelled(OPERATION, signal);
       const { done, value } = await reader.read();
-      throwIfAborted(signal);
+      throwIfCancelled(OPERATION, signal);
       if (done) break;
       if (value.length === 0) continue;
       total += value.length;
@@ -536,7 +499,7 @@ export const decodeXz = async (
       return err({ kind: "truncated" });
     return err({ kind: "malformed", cause });
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     reader.releaseLock();
   }
 };

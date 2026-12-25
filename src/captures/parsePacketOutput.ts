@@ -5,11 +5,6 @@ import { readTsharkJsonPackets } from "../domain/pcap/tsharkJsonPackets.js";
 
 const packetsSchema = z.array(packetFieldsSchema);
 
-/**
- * Why selected-field output cannot be reported; the provider attaches output.
- * `expansion` is the caller-adjustable decoding budget, every other refusal is
- * the producer's output.
- */
 export type PacketOutputFailure =
   | {
       readonly kind: "output";
@@ -18,19 +13,11 @@ export type PacketOutputFailure =
     }
   | { readonly kind: "expansion" };
 
-/** The bounds one selected-field read is admitted under. */
 export interface PacketOutputBudget {
-  /** The producer output budget that already bounded `text`. */
   readonly outputBytes: number;
-  /** The `capture.packet_json_expansion_bytes` budget. */
   readonly expansionBytes: number;
 }
 
-/**
- * Read selected `-e` fields from `tshark -T json`. The expansion estimate is
- * charged before parsing. The read is not signal-aware: the producer already
- * finished, so a late abort keeps complete Evidence.
- */
 export const parsePacketOutput = async (
   text: string,
   packetLimit: number | null,
@@ -59,7 +46,6 @@ export const parsePacketOutput = async (
       case "malformed-packet":
         return err({ kind: "output", reason: `TShark ${read.error.reason}.` });
       case "cancelled":
-        // No signal is passed, so the reader cannot report cancellation.
         throw new Error("Packet output read observed no signal.");
     }
   const parsed = packetsSchema.safeParse(read.value);

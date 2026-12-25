@@ -21,7 +21,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_kernel_build_config";
 const MARKER_BYTES = KERNEL_BUILD_CONFIG_MARKER_BYTES;
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class KernelBuildConfigService extends BinaryDiagnosticService<KernelBuildConfigPort> {
   inspect(
     rawInput: unknown,
@@ -72,6 +71,7 @@ const valueAgrees = (entry: KernelBuildConfigEntry): boolean => {
   if (entry.kind === "y" || entry.kind === "m")
     return entry.value === entry.kind;
   if (entry.kind === "not_set") return entry.value === null;
+  if (entry.kind === "empty") return entry.value === "";
   if (entry.kind === "number")
     return entry.value !== null && KERNEL_BUILD_CONFIG_NUMBER.test(entry.value);
   return entry.value !== null;
@@ -219,7 +219,6 @@ const searchedAgrees = (report: KernelBuildConfig): boolean => {
     if (report.banner.status === "unknown") return false;
     if (report.config.status === "present" || report.config.status === "absent")
       return report.coverage.status === "complete";
-    // A cut or budget-stopped config is a known gap; a malformed one is unreadable.
     if (report.coverage.examined_entries !== 0) return false;
     if (report.config.status === "incomplete")
       return report.coverage.status === "partial";

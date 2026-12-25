@@ -32,15 +32,8 @@ import { createOperationProgress } from "./operationProgress.js";
 
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 
-/** A provider operation a tool contract names. */
 export type ProviderOperation = Exclude<AnalysisOperation, "health">;
 
-/**
- * How one family's provider operations run: the target their observations
- * are about when the provider names none, the recovery admission a completed
- * analysis passes, and the family's own routing of the admitted analysis and
- * of execution parameters.
- */
 export interface ProviderOperationOptions {
   readonly activeTarget: (() => BinaryTarget | undefined) | undefined;
   readonly admitRecovery?: RecoveryAdmission | undefined;
@@ -55,7 +48,6 @@ export interface ProviderOperationOptions {
     | undefined;
 }
 
-/** The shared logging, recording and admission a provider operation runs under. */
 export interface ProviderOperationDependencies {
   readonly logger: Logger;
   readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
@@ -63,14 +55,6 @@ export interface ProviderOperationDependencies {
   readonly withAdmittedAnalysis: WithAdmittedAnalysis;
 }
 
-/**
- * Run one provider operation on the analysis admission grants and deliver its
- * observation as atomic Evidence: the session's reusable record when it
- * already holds the same observation, else a new record admitted against the
- * completed analysis. A `detail: "summary"` request is refused before analysis
- * when nothing retains the complete Evidence, and never reaches the provider
- * of a contract that declares a retained summary.
- */
 export const createProviderOperationToolHandler =
   (
     server: EvidenceMcpServer,
@@ -107,7 +91,7 @@ export const createProviderOperationToolHandler =
             mcpProgressReporter(context),
             contract.name,
           );
-          await progress.start();
+          await progress.start(context.mcpReq.signal);
           const providerParameters =
             contract.retainedSummary === undefined
               ? parameters
@@ -118,8 +102,6 @@ export const createProviderOperationToolHandler =
           const executionOptions = {
             signal: context.mcpReq.signal,
             progress,
-            // A direct tool call reads the session's own target, so a
-            // single-Program provider can replay it without a document.
             snapshotContext: "session-target" as const,
             isOperationAdvertised: (advertised: AnalysisOperation) =>
               server.advertisesTool(advertised),
@@ -142,20 +124,19 @@ export const createProviderOperationToolHandler =
           );
           if (!execution.ok) {
             const primary = primaryAnalysisError(execution.error);
-            // A verified Android super slot can exceed the MCP frame size.
             const retainPartialInventory =
               operation === "inspect_artifact" &&
               primary instanceof ArtifactOperationError &&
               primary.readerLimit?.parameter ===
                 "artifact_limits.android_super_image.record_count";
             return progress.complete(
-              retainPartialInventory
+              await (retainPartialInventory
                 ? server.delivery.toPartialErrorToolResult(
                     execution.error,
                     contract.returnsTargetContent,
                     dependencies.recordEvidence,
                   )
-                : server.delivery.toCallToolResult(execution, contract),
+                : server.delivery.toCallToolResult(execution, contract)),
             );
           }
           const sourceEvidence = execution.value.sourceEvidence ?? [];
@@ -165,7 +146,7 @@ export const createProviderOperationToolHandler =
           );
           if (!sourceRecorded.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(sourceRecorded, contract),
+              await server.delivery.toCallToolResult(sourceRecorded, contract),
             );
           const evidenceParameters =
             contract.retainedSummary?.evidenceParameters === "omit-detail"
@@ -183,18 +164,18 @@ export const createProviderOperationToolHandler =
           );
           if (!evidence.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(evidence, contract),
+              await server.delivery.toCallToolResult(evidence, contract),
             );
           const projected =
             delivery?.projectEvidence(resolved, evidence.value) ??
             ok(evidence.value);
           if (!projected.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(projected, contract),
+              await server.delivery.toCallToolResult(projected, contract),
             );
           const recorded = dependencies.recordEvidence?.(projected.value);
           return progress.complete(
-            server.delivery.toEvidenceToolResult(
+            await server.delivery.toSummarizableEvidenceToolResult(
               projected.value,
               contract,
               recorded,

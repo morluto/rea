@@ -352,14 +352,12 @@ describe("Hopper retry and guidance by provider state", () => {
       retry_class: "same_call",
       details: { retry_action: "retry" },
     });
-    // An exited launch has no continuing caller to steer.
     expect(released.message).toBe(
       analysisErrorUserMessage(
         new HopperProcessError(9, { providerState: "exited", stage: "launch" }),
         "invocation",
       ),
     );
-    // A reported setup failure needs the setup changed first.
     expect(projectAnalysisError(new HopperProcessError(82))).toMatchObject({
       retryable: false,
       retry_class: "change_first",
@@ -402,8 +400,6 @@ describe("analysis error projection: operational diagnostics", () => {
       requestId: 4,
     });
     const exited = projectAnalysisError(exitedError);
-    // The same call does not relaunch the exited bridge; the caller restarts
-    // the owned provider first.
     expect(exited).toMatchObject({
       code: "provider_unavailable",
       retryable: false,
@@ -645,16 +641,37 @@ describe("analysis error projection: Hopper caller lifetime", () => {
 });
 
 describe("Hopper error catalogue", () => {
+  it("reports how to recover from an unreadable Hopper reply", () => {
+    const error = new HopperProtocolError("unreadable reply");
+    expect(projectAnalysisError(error)).toMatchObject({
+      code: "unreadable_output",
+      retry_class: "never",
+      remediation: {
+        action:
+          "Review the reported details and any captured provider output. Correct the cause before retrying.",
+      },
+    });
+  });
+
   it("lets an unsent cancellation repeat, but not one Hopper may still apply", () => {
     expect(projectAnalysisError(new HopperCancelledError())).toMatchObject({
       retryable: true,
       retry_class: "same_call",
+      remediation: { action: "Start the analysis again when ready." },
     });
-    expect(
-      projectAnalysisError(
-        new HopperCancelledError(undefined, { requestSent: true }),
-      ),
-    ).toMatchObject({ retryable: false, retry_class: "unknown_outcome" });
+
+    const sent = new HopperCancelledError(undefined, { requestSent: true });
+    expect(projectAnalysisError(sent)).toMatchObject({
+      retryable: false,
+      retry_class: "unknown_outcome",
+      remediation: {
+        action:
+          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      },
+    });
+    expect(projectAnalysisError(sent, "invocation").remediation.action).toBe(
+      "Read the current state before repeating the operation; Hopper may already have applied it.",
+    );
   });
 
   it("asks for changed launch arguments before retrying an unencodable launch", () => {
@@ -674,7 +691,6 @@ describe("Hopper error catalogue", () => {
       retry_class: "change_first",
       details: { retry_action: "unknown" },
     });
-    // A launch that failed for no declared reason may still succeed unchanged.
     expect(projectAnalysisError(new HopperStartError())).toMatchObject({
       retryable: true,
       retry_class: "same_call",

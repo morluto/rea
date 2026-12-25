@@ -20,14 +20,22 @@ it("loads the isolated coordinator without loading its worker's JavaScript parse
           },
         });
         const { IsolatedWebBundleAnalyzer } = await import(process.argv[1]);
+        const coordinatorParserLoaded = parserLoaded;
+        const { analyzeParsedJavaScriptStaticSourceSteps } = await import(process.argv[2]);
         hook.deregister();
         process.stdout.write(JSON.stringify({
           coordinatorLoaded: typeof IsolatedWebBundleAnalyzer === "function",
-          parserLoaded,
+          parserLoaded: coordinatorParserLoaded,
+          analyzerLoaded: typeof analyzeParsedJavaScriptStaticSourceSteps === "function",
+          parserLoadedAfterAnalyzer: parserLoaded,
         }));
       `,
       new URL(
         "../../../dist/browser/IsolatedWebBundleAnalyzer.js",
+        import.meta.url,
+      ).href,
+      new URL(
+        "../../../dist/domain/javascript/javascriptStaticAnalysis.js",
         import.meta.url,
       ).href,
     ],
@@ -36,5 +44,7 @@ it("loads the isolated coordinator without loading its worker's JavaScript parse
   expect(JSON.parse(stdout)).toEqual({
     coordinatorLoaded: true,
     parserLoaded: false,
+    analyzerLoaded: true,
+    parserLoadedAfterAnalyzer: true,
   });
 });

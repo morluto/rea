@@ -1173,8 +1173,6 @@ it.each([
 ])(
   "retains the possible inherited alias through a decorated abstract %s field",
   (_name, field) => {
-    // An emit that erases the field lets this write reach Base.slot. The
-    // analysis must still invalidate shared even if another emit shadows it.
     const setup = `
       function dec(...args: unknown[]) {}
       const shared = { mode: "initial" };

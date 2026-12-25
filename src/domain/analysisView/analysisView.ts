@@ -1,10 +1,15 @@
+import { projectNativeByteReadView } from "./nativeByteReadView.js";
+import { projectArtifactComparisonView } from "./artifactComparisonView.js";
+import { projectBundleComparisonView } from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
+import { projectNetTraceView } from "./netTraceView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
 import { projectWebPageView } from "./webPageView.js";
 import { projectWebExecutionView } from "./webExecutionView.js";
+import { projectJvmSourceView } from "./jvmSourceView.js";
 import { projectApktoolResourcesView } from "./apktoolResourcesView.js";
 import { projectAndroidReferencesView } from "./androidReferencesView.js";
 import { projectArtifactExtractionView } from "./artifactExtractionView.js";
@@ -16,9 +21,7 @@ import {
 import {
   eachOf,
   isRetainedViewOperation,
-  RETAINED_VIEW_OPERATIONS,
   type RetainedViewOperationName,
-  type RetainedViewParentEvidence,
 } from "./retainedViewOperations.js";
 import { projectNativeObservationView } from "./nativeObservationView.js";
 import { projectRecordedArrayView } from "./recordedArrayView.js";
@@ -34,11 +37,14 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
+import { fileStringsSchema } from "../native/fileStrings.js";
+import { projectFileStringsView } from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
+import { projectPythonWheelView } from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
@@ -67,20 +73,13 @@ import { projectRustBinaryView } from "./rustBinaryView.js";
 import { projectCycloneDxView } from "./cyclonedxView.js";
 import { projectNativeFunctionMatchingView } from "./nativeFunctionMatchingView.js";
 import { projectNativeInventoryView } from "./nativeInventoryView.js";
-import { ANALYSIS_EVIDENCE_PREDICATE } from "../evidence.js";
-import { NATIVE_FUNCTION_MATCHING_PREDICATE } from "../native/functionMatching.js";
 import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
 import { projectDesktopApplicationView } from "./desktopApplicationView.js";
 
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import {
-  INSPECT_ANALYSIS_VIEW_OPERATION,
-  analysisViewInputError,
-} from "./analysisViewErrors.js";
-import { digestCanonicalValue } from "../canonicalDigest.js";
-import { prefixedDigestSchema } from "../digests.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "./analysisViewErrors.js";
 import { err, ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { safeParseOwnedBinaryLayout } from "../native/binaryLayout.js";
@@ -108,7 +107,6 @@ import { projectWebNetworkCaptureView } from "./webNetworkCaptureView.js";
 import type { WebNetworkApiSurfaceAccumulator } from "./WebNetworkApiSurfaceAccumulator.js";
 import type { EnvironmentManifestAccumulator } from "./EnvironmentManifestAccumulator.js";
 import type { EnvironmentStateAccumulator } from "./EnvironmentStateAccumulator.js";
-import { admitAnalysisViewData } from "./analysisViewDataAdmission.js";
 import {
   createEnvironmentManifestAccumulator,
   projectEnvironmentManifestView,
@@ -134,23 +132,18 @@ import {
   type UnsignedAnalysisView,
 } from "./analysisViewResult.js";
 
-/** Attach the content digest that must change when projected bytes change. */
-export const sealAnalysisView = (
-  projection: UnsignedAnalysisView,
-): AnalysisViewResult =>
-  analysisViewResultSchema.parse({
-    ...projection,
-    view_digest: digestCanonicalValue(projection, "Analysis view"),
-  });
+import {
+  createAnalysisViewProjection,
+  sealViewWith,
+  type AnalysisViewProjection,
+} from "./analysisViewProjection.js";
 
-const parentEvidenceIdSchema = prefixedDigestSchema("ev");
+export const sealAnalysisView = sealViewWith(analysisViewResultSchema);
 
 const safeParseJavaScriptParent = (
   input: unknown,
 ): z.ZodSafeParseResult<JavaScriptApplicationAnalysisResult> => {
   try {
-    // The format owner authenticates imported results completely before reuse;
-    // mutable or merely frozen inputs still receive canonical validation.
     const steps = parseOwnedJavaScriptApplicationAnalysisSteps(input);
     let step = steps.next();
     while (!step.done) step = steps.next();
@@ -164,10 +157,6 @@ const safeParseJavaScriptParent = (
   }
 };
 
-/**
- * Every parent reads as an exact Evidence JSON page, so a parent without a
- * projector for the requested view refuses the view kind, not the record.
- */
 const unsupportedParent = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -178,12 +167,11 @@ const unsupportedParent = (
       conformsToInputContract: true,
       userMessage: `Parent Evidence operation ${JSON.stringify(parent.operation)} does not support the ${JSON.stringify(view.kind)} analysis view.`,
       remediationAction:
-        'To read this record, retry with view {"kind": "evidence-json"} and follow coverage.next_offset; the pages joined in offset order are the complete record. For a summary receipt, use its normalized_result.parent_evidence_id.',
+        'Retry with view {"kind": "evidence-json"}. For a retained-evidence source, set top-level "retain_page": false on every request to read without storing page copies. Follow coverage.next_offset and join the pages in offset order for the complete record. For a view record, use its normalized_result.parent_evidence_id.',
     },
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
 
-/** Named source owners for views that need no extra decoder or accumulator. */
 type RetainedViewProjector = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -204,14 +192,11 @@ const parsed = <Value>(
   };
 };
 
-/**
- * One projector for each operation in RETAINED_VIEW_OPERATIONS: a missing or
- * unregistered operation fails typecheck.
- */
 const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
+  inspect_file_strings: parsed(fileStringsSchema, projectFileStringsView),
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,
@@ -224,7 +209,9 @@ const retainedViewProjectors: {
   inspect_web_network_capture: projectWebNetworkCaptureView,
   inspect_pcap_capture: projectPcapCaptureView,
   inspect_evtx_archive: projectEvtxArchiveView,
+  inspect_nettrace: projectNetTraceView,
   procedure_pseudo_code: projectProcedurePseudocodeView,
+  read_bytes: projectNativeByteReadView,
   inspect_native_instruction: projectNativeInstructionReferencesView,
   trace_feature: projectNativeFeatureTraceView,
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, projectNativeObservationView),
@@ -247,6 +234,7 @@ const retainedViewProjectors: {
   inspect_deb_package: projectDebPackageView,
   inspect_sqlite_database: projectSqliteDatabaseView,
   inspect_nuget_nupkg: projectNugetNupkgView,
+  inspect_python_wheel: projectPythonWheelView,
   inspect_vsix_package: projectVsixPackageView,
   inspect_baml: projectBamlDocumentView,
   inspect_uniffi_library: projectUniffiLibraryView,
@@ -277,6 +265,8 @@ const retainedViewProjectors: {
   inspect_model_artifact: projectModelArtifactView,
   inspect_gpu_code_objects: projectGpuCodeObjectsView,
   match_native_functions: projectNativeFunctionMatchingView,
+  compare_artifacts: projectArtifactComparisonView,
+  compare_bundles: projectBundleComparisonView,
   cluster_artifacts: projectArtifactFamilyClusteringView,
   compare_source_to_bundle: projectSourceToBundleView,
   inspect_api_contract: projectApiContractView,
@@ -290,38 +280,21 @@ const retainedViewProjectors: {
   inspect_web_page: projectWebPageView,
   observe_web_execution: projectWebExecutionView,
   decode_android_resources: projectApktoolResourcesView,
+  decompile_jvm_artifact: projectJvmSourceView,
   trace_android_references: projectAndroidReferencesView,
   extract_artifact: projectArtifactExtractionView,
   trace_web_source_location: projectWebSourceLocationView,
 };
 
-const parentEvidencePredicates = {
-  analysis: ANALYSIS_EVIDENCE_PREDICATE,
-  "function-matching": NATIVE_FUNCTION_MATCHING_PREDICATE,
-  any: undefined,
-} as const satisfies Record<RetainedViewParentEvidence, string | undefined>;
-
-/** Budgets retained across source admission and the selected grouping projection. */
 export interface AnalysisViewAccumulators {
   readonly apiSurface?: WebNetworkApiSurfaceAccumulator | undefined;
   readonly manifest?: EnvironmentManifestAccumulator | undefined;
   readonly state?: EnvironmentStateAccumulator | undefined;
 }
 
-/** Prepare one view's source admission and projection under the same owned budget. */
 export const prepareAnalysisViewProjection = (
   view: AnalysisViewRequest,
-): {
-  admitInlineEvidence(value: unknown): Result<void, AnalysisError>;
-  /**
-   * `evidenceJsonPageBytes` bounds an evidence-json page whose `limit` is
-   * omitted, in escaped UTF-8 bytes of its text; other views ignore it.
-   */
-  project(
-    parent: AnalysisViewParent,
-    evidenceJsonPageBytes: number,
-  ): Result<AnalysisViewResult, AnalysisError>;
-} => {
+): AnalysisViewProjection => {
   const accumulators: AnalysisViewAccumulators = {
     apiSurface:
       view.kind === "api-surface"
@@ -336,66 +309,34 @@ export const prepareAnalysisViewProjection = (
         ? createEnvironmentStateAccumulator(view)
         : undefined,
   };
-  const accumulator =
-    accumulators.apiSurface ?? accumulators.manifest ?? accumulators.state;
-  return {
-    admitInlineEvidence: (value) =>
-      accumulator === undefined
-        ? admitAnalysisViewData(value, true)
-        : accumulator.admitInlineEvidence(value),
-    project: (parent, evidenceJsonPageBytes) =>
-      projectAnalysisView(parent, view, accumulators, evidenceJsonPageBytes),
-  };
+  return prepareSelectedView(view, accumulators);
 };
 
-/** Project one selected view from authenticated parent analysis Evidence. */
+const prepareSelectedView = (
+  view: AnalysisViewRequest,
+  accumulators: AnalysisViewAccumulators,
+): AnalysisViewProjection => {
+  const accumulator =
+    accumulators.apiSurface ?? accumulators.manifest ?? accumulators.state;
+  return createAnalysisViewProjection(
+    (parent, bytes) =>
+      projectSelectedAnalysisView(parent, view, accumulators, bytes),
+    sealAnalysisView,
+    accumulator === undefined
+      ? undefined
+      : (value) => accumulator.admitInlineEvidence(value),
+  );
+};
+
 export const projectAnalysisView = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
   accumulators: AnalysisViewAccumulators = {},
-  /**
-   * Text bytes of an evidence-json page with `limit` omitted. The delivering
-   * application sizes it to the agent result budget beside the page's view
-   * Evidence; without it, a page holds one character.
-   */
   evidenceJsonPageBytes = 1,
 ): Result<AnalysisViewResult, AnalysisError> => {
-  if (!parentEvidenceIdSchema.safeParse(parent.evidenceId).success)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source"],
-          reason: "invalid_format",
-          message: "Parent Evidence ID is not a digest-backed identifier.",
-        },
-      ]),
-    );
-  const expectedPredicate = isRetainedViewOperation(parent.operation)
-    ? parentEvidencePredicates[
-        RETAINED_VIEW_OPERATIONS[parent.operation].parentEvidence
-      ]
-    : undefined;
-  if (
-    expectedPredicate !== undefined &&
-    parent.predicateType !== expectedPredicate
-  )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "predicate_type"],
-          reason: "invalid_value",
-          expected: expectedPredicate,
-          message: `${parent.operation} requires ${expectedPredicate} Evidence; received ${parent.predicateType}.`,
-        },
-      ]),
-    );
-  const projected = projectSelectedAnalysisView(
-    parent,
-    view,
-    accumulators,
-    evidenceJsonPageBytes,
-  );
-  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+  const prepared = prepareSelectedView(view, accumulators);
+  const projected = prepared.project(parent, evidenceJsonPageBytes);
+  return projected.ok ? ok(prepared.seal(projected.value)) : projected;
 };
 
 const projectSelectedAnalysisView = (

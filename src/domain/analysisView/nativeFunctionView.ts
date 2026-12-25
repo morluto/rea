@@ -3,7 +3,7 @@ import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedTextItemView } from "./analysisViewText.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
@@ -82,7 +82,6 @@ const nativeRows = (
 type FacetAvailability = NonNullable<FunctionDossier["facet_availability"]>;
 type FacetAvailabilityKey = keyof FacetAvailability;
 
-/** Row facets whose provider availability is declared under another key. */
 const facetAvailabilityKeys: Readonly<
   Partial<Record<string, FacetAvailabilityKey>>
 > = {
@@ -101,7 +100,6 @@ const facetAvailability = (
     facetAvailabilityKeys[facet] ?? (facet as FacetAvailabilityKey)
   ];
 
-/** Reasons the provider declared row facets unavailable; empty rows there are not observations. */
 const unavailableFacetUnknowns = (dossier: FunctionDossier): string[] => {
   const availability = dossier.facet_availability;
   if (availability === undefined) return [];
@@ -110,24 +108,20 @@ const unavailableFacetUnknowns = (dossier: FunctionDossier): string[] => {
   );
 };
 
-/** Optional dossier records; the native facet path reports them "not recorded" when omitted. */
 const optionalFacets = [
   "unresolved_calls",
   "swift_string_literals",
   "swift_string_literal_omissions",
 ] as const;
 
-/** Omitted optional records are unknown, not empty, so the summary names them. */
 const unrecordedFacetUnknowns = (dossier: FunctionDossier): string[] =>
   optionalFacets.flatMap((facet) =>
     dossier[facet] === undefined ? [`${facet} not recorded`] : [],
   );
 
-/** Compact dossier summary: identity, pseudocode size, facet counts and value-flow availability. */
 const summarizeDossier = (dossier: FunctionDossier) => {
   const sourceFlow = dossier.native_value_flow;
   const flow = sourceFlow?.available ? sourceFlow : undefined;
-  // A count is unknown, not zero, when the provider declared its facet unavailable.
   const count = (facet: Parameters<typeof nativeRows>[1]): number | null =>
     facetAvailability(dossier, facet)?.available === false
       ? null
@@ -145,8 +139,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     },
     value_flow: {
       available: flow !== undefined,
-      // Unavailable value-flow examined nothing: whether it would be
-      // truncated is unknown, not false.
       truncated: flow === undefined ? null : flow.truncated,
     },
     facet_availability: dossier.facet_availability ?? null,
@@ -158,7 +150,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
       callees: count("callees"),
       incoming_references: count("incoming_references"),
       outgoing_references: count("outgoing_references"),
-      // An omitted optional record is unknown, not zero.
       unresolved_calls: dossier.unresolved_calls?.length ?? null,
       referenced_strings: count("referenced_strings"),
       referenced_names: count("referenced_names"),
@@ -168,8 +159,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
       prototype_conflicts: dossier.native_api?.available
         ? (dossier.native_api.prototype_conflicts?.length ?? null)
         : null,
-      // Value-flow rows are unknown, not zero, when value flow was not recorded
-      // or the provider declared it unavailable; parentFields names which.
       value_flow_operations: flow?.operations.length ?? null,
       value_flow_def_use: flow?.def_use.length ?? null,
       value_flow_effects: flow?.effects.length ?? null,
@@ -227,7 +216,6 @@ const nativeRowPage = (
   });
 };
 
-/** Project bounded native function facets from complete retained Evidence without reanalysis. */
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
   dossier: FunctionDossier,
@@ -284,19 +272,16 @@ export const projectNativeFunctionView = (
       );
     return facetPage(valueFlowStatus(flow));
   }
-  if (view.facet === "pseudocode") {
-    const page = analysisTextPage(dossier.pseudocode, view.offset, view.limit);
-    return page.ok
-      ? ok({ kind: "native" as const, view, ...page.value, ...common })
-      : page;
-  }
+  if (view.facet === "pseudocode")
+    return byteBoundedTextItemView(dossier.pseudocode, {
+      kind: "native" as const,
+      view,
+      ...common,
+    });
   const rows = nativeRows(dossier, view.facet);
   if (rows === undefined)
     return facetPage({
       available: false,
-      // Only value-flow facets inherit the value-flow failure reason; an
-      // older dossier simply has no unresolved_calls record, and a target
-      // whose provider does not decode Swift literals has no such record.
       reason:
         view.facet.startsWith("value_flow_") && flow?.available === false
           ? flow.reason

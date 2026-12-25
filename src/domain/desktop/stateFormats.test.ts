@@ -237,7 +237,6 @@ describe("detectStateFormat with a DOCTYPE", () => {
         '<!DOCTYPE state SYSTEM "state[1].dtd"><state/>',
       ),
     ).toBe("xml");
-    // A DOCTYPE that can declare entities, or text that is not well formed, stays text.
     expect(
       detectStateFormat(
         "/h/Documents/lesson_plots.fkt",
@@ -352,7 +351,6 @@ it("keeps maximum-depth views encodable inside captured ZIP-member Evidence", ()
   if (!json.ok) throw new Error(json.error);
   expect(xml).toMatchObject({ truncated: false });
   for (const view of [xml, json.value]) {
-    // The real enclosing shape: complete Evidence -> captured path/version -> ZIP entry -> member view.
     const wrapped = {
       normalized_result: {
         paths: [{ versions: [{ view: { entries: [{ view }] } }] }],

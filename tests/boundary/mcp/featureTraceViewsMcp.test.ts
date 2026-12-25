@@ -3,8 +3,7 @@ import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -20,6 +19,7 @@ import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
 import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
+import * as analysisViewService from "../../../src/application/analysisView/AnalysisViewService.js";
 import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -29,6 +29,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -38,7 +39,6 @@ type Row = Record<string, unknown>;
 
 const CHANNELS = ["save-0", "save-1", "save-2"];
 
-/** A small Electron application whose IPC handlers reach storage and network endpoints. */
 const writeApplication = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-feature-trace-view-");
   await Promise.all([
@@ -69,7 +69,6 @@ contextBridge.exposeInMainWorld("api",{${CHANNELS.map(
       ).join(",")}});`,
     ),
     writeFile(join(root, "index.html"), "<!doctype html><html></html>\n"),
-    // Distinct opaque addon bytes give two content-identified native handoffs.
     writeFile(join(root, "audio.node"), Buffer.from("rea-audio-addon")),
     writeFile(join(root, "crypto.node"), Buffer.from("rea-crypto-addon")),
   ]);
@@ -126,7 +125,6 @@ it.each(["compact"] as const)(
   async (profile) => {
     const harness = await connect(profile);
     const { client, session, inputs, call } = harness;
-    // Select first: the view call alone must retain the complete parent.
     const summary = await call("trace_application_feature", {
       ...inputs,
       view: { kind: "summary" },
@@ -201,7 +199,6 @@ it.each(["compact"] as const)(
       items: endpointPaths.slice(0, 2),
       coverage: { total: endpointPaths.length, next_offset: 2 },
     });
-    // The advertised page contract binds each collection to its own rows.
     const mixed = {
       ...jsonObjectSchema.parse(selected.evidence.normalized_result),
       items: graph.edges.slice(0, 1),
@@ -217,7 +214,6 @@ it.each(["compact"] as const)(
   },
 );
 
-/** Page the retained parent through inspect_analysis_view without re-running the trace. */
 const assertRetainedTracePages = async (
   { call, reply }: Harness,
   parentId: string,
@@ -233,7 +229,6 @@ const assertRetainedTracePages = async (
     if (page.kind !== "feature-trace") throw new Error("Expected trace page");
     return page;
   };
-  // Successive small pages reproduce each complete collection in retained order.
   const collect = async (selection: Record<string, unknown>) => {
     const rows: Row[] = [];
     let offset: number | null = 0;
@@ -326,7 +321,6 @@ const assertRetainedTracePages = async (
       trace_coverage: full.coverage,
     });
 
-  // Views owned by other parents, and unknown filter values, are rejected rather than reinterpreted.
   for (const selection of [
     { kind: "page", collection: "modules", offset: 0, limit: 1 },
     {
@@ -377,18 +371,14 @@ it("refuses a selected view before tracing when the server retains no Evidence",
     throw new Error("No deep provider");
   });
   const server = createServer({ kind: "fixed", analysis: session });
-  const client = new Client(
-    { name: "feature-trace-fixed", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "feature-trace-fixed",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const refused = await client.callTool({
     name: "trace_application_feature",
     arguments: {
@@ -454,7 +444,6 @@ it("recovers an oversized completed trace through its retained paths page", asyn
     coverage: { total: full.paths.length, exhausted: true },
   });
   expect(bytes(first.result)).toBeLessThan(budget);
-  // A selected initial view also fits where the complete reply cannot.
   const summary = await call("trace_application_feature", {
     ...inputs,
     view: { kind: "summary" },
@@ -483,7 +472,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
   const reference = z
     .object({ kind: z.literal("retained-evidence"), evidence_id: z.string() })
     .parse(limits.evidence_reference);
-  // The reference names the retained trace, not the page record that did not fit.
   const parent = parseEvidence(session.evidenceById(reference.evidence_id));
   expect(parent.operation).toBe("trace_application_feature");
   const nodes = traced(parent).graph!.nodes;
@@ -497,7 +485,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
     source: reference,
     view: { ...selection, offset: 0, limit: 32 },
   });
-  // The retained parent pages the same selection once the page fits.
   const page = await reply(continuation.name, {
     ...continuation.arguments,
     view: { ...continuation.arguments.view, limit: 2 },
@@ -521,13 +508,20 @@ it("commits no session facts when cancelled after the trace completes", async ()
     JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
   );
   if (!traceExecution.ok) throw traceExecution.error;
-  const before = session.exportEvidenceBundle();
-  for (const view of [undefined, { kind: "summary" } as const]) {
-    const cancelled = new AbortController();
-    cancelled.abort(new Error("client cancelled"));
-    // Cancellation can only arrive between completion and commit through this
-    // staging step, which the public workflow cannot schedule deterministically.
-    const delivered = await deliverApplicationExecution(
+  const inspectView = analysisViewService.inspectAnalysisViewValidated;
+  const projector = vi.spyOn(
+    analysisViewService,
+    "inspectAnalysisViewValidated",
+  );
+  onTestFinished(async () => {
+    projector.mockRestore();
+    await session.close();
+  });
+  const deliver = (
+    view: { readonly kind: "summary" } | undefined,
+    signal: AbortSignal,
+  ) =>
+    deliverApplicationExecution(
       createToolResultDelivery(undefined),
       {
         evidenceById: (id) => session.evidenceById(id),
@@ -536,14 +530,48 @@ it("commits no session facts when cancelled after the trace completes", async ()
       toolContract("trace_application_feature"),
       settledExecution(traceExecution.value),
       view,
-      cancelled.signal,
+      signal,
     );
-    // Same contract as compare_source_to_bundle: a cancelled request leaves the session unchanged.
+  const before = session.exportEvidenceBundle();
+  for (const [view, queued] of [
+    [undefined, false],
+    [{ kind: "summary" }, false],
+    [{ kind: "summary" }, true],
+  ] as const) {
+    const cancelled = new AbortController();
+    const abort = () => cancelled.abort(new Error("client cancelled"));
+    if (queued) setImmediate(abort);
+    else abort();
+    const delivered = await deliver(view, cancelled.signal);
     expect(parseMcpToolError(delivered)).toMatchObject({
       error: { code: "cancelled" },
     });
     expect(session.exportEvidenceBundle()).toEqual(before);
+    expect(projector).not.toHaveBeenCalled();
   }
+  const duringProjection = new AbortController();
+  projector.mockImplementationOnce((...args) => {
+    const result = inspectView(...args);
+    setImmediate(() => duringProjection.abort(new Error("client cancelled")));
+    return result;
+  });
+  const interrupted = await deliver(
+    { kind: "summary" },
+    duringProjection.signal,
+  );
+  expect(parseMcpToolError(interrupted)).toMatchObject({
+    error: { code: "cancelled" },
+  });
+  expect(session.exportEvidenceBundle()).toEqual(before);
+  expect(projector).toHaveBeenCalledOnce();
+
+  projector.mockClear();
+  const active = await deliver(
+    { kind: "summary" },
+    new AbortController().signal,
+  );
+  expect(active.isError).not.toBe(true);
+  expect(projector).toHaveBeenCalledOnce();
 });
 
 it.each(["ordinary", "oversized-singleton"] as const)(

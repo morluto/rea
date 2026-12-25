@@ -50,12 +50,10 @@ const inspectEvidence = (target: EvidenceSubjectInput) =>
     parameters: {},
     result: null,
   });
-/** Matches a ZodError whose only issue has this path and code. */
 const issueAt = (path: readonly (string | number)[], code: string) =>
   expect.objectContaining({
     issues: [expect.objectContaining({ path, code })],
   });
-/** Matches a root union refusal with one branch failing only at this path and code. */
 const unionBranchAt = (path: readonly (string | number)[], code: string) =>
   expect.objectContaining({
     issues: [
@@ -125,7 +123,6 @@ describe("subject target identity", () => {
       "name",
     ]);
     const serialized = JSON.parse(JSON.stringify(record));
-    // A record that still declares the removed duplicate members is refused.
     expect(() =>
       parseEvidence({
         ...serialized,
@@ -148,7 +145,6 @@ describe("subject target identity", () => {
         identity: { ...record.subject.identity, ...identity },
       },
     });
-    // The schema has no ID check, so only the format-owned declaration can refuse it.
     expect(
       evidenceSchema.safeParse(
         forged({
@@ -535,13 +531,11 @@ it("retains the recording session's provider selection without changing semantic
 
   expect(attributed.provider_selection).toEqual(selection);
   expect(original.provider_selection).toBeUndefined();
-  // Selection provenance describes the session, not the observation.
   expect(attributed.evidence_id).toBe(original.evidence_id);
   expect(attributed.normalized_result).toEqual(original.normalized_result);
   expect(attributed.raw_result).toEqual(original.raw_result);
   expect(Object.isFrozen(attributed)).toBe(true);
   expect(withEvidenceProviderSelection(attributed, selection)).toBe(attributed);
-  // Older records carry no provenance and still authenticate.
   expect(parseEvidence(JSON.parse(JSON.stringify(original)))).toEqual(original);
   expect(parseEvidence(JSON.parse(JSON.stringify(attributed)))).toEqual(
     attributed,
@@ -565,8 +559,6 @@ it("refuses provider selection provenance that names no single provider", () => 
     target_support: "supported" as const,
     rejection_codes: [],
   });
-  // Without a separate selected-provider id, a reader can only name the
-  // recording session's provider when exactly one candidate claims it.
   for (const candidates of [
     [candidate("ghidra", false), candidate("ida", false)],
     [candidate("ghidra", true), candidate("ida", true)],
@@ -596,9 +588,6 @@ it("refuses a selected provider the registry could never have bound", () => {
     ...status,
     rejection_codes: [],
   });
-  // Every registry path binds a provider only after both checks succeeded, so
-  // an imported bundle naming a selected unavailable or unsupported candidate
-  // would re-export a selection that never occurred.
   for (const status of [
     { availability: "unavailable", target_support: "supported" },
     { availability: "unknown", target_support: "supported" },
@@ -1000,7 +989,6 @@ it("binds an explicit unknown-subject reason into the semantic Evidence identity
   });
   expect(evidenceFileTarget(explicit)).toBeUndefined();
   expect(evidenceSubjectDisplay(explicit)).toBeUndefined();
-  // The closed reason replaces the generic missing-subject limitation.
   expect(explicit.limitations).toEqual([]);
   expect(defaulted.limitations).toEqual([]);
   expect(explicit.evidence_id).not.toBe(defaulted.evidence_id);

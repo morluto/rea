@@ -1,3 +1,4 @@
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
@@ -20,7 +21,9 @@ import { silentLogger } from "../../../src/logger.js";
 const registry = () => {
   const failure = {
     ok: false as const,
-    error: { code: "invalid_request", message: "Admitted target control" },
+    error: new AnalysisInputError("inspect", {
+      userMessage: "Admitted target control",
+    }),
   };
   const identity = { id: "stub", name: "Stub provider", version: null };
   const adbExecute = vi.fn(async () =>
@@ -58,10 +61,6 @@ const registry = () => {
   return { cli, serve, adbExecute, apktoolExecute, runDirectAnalysis };
 };
 
-/**
- * ADB local-path arguments (#9714). `before` holds the argv up to the
- * value under test; `after` holds the argv that follows it.
- */
 const adbLocalPathCases: readonly {
   readonly label: string;
   readonly field: string;
@@ -225,10 +224,6 @@ it("admits --table with --column and --row-limit to runtime validation", async (
     await createTestTempDirectory("rea-sqlite-admission-"),
     "missing.db",
   );
-  // The SQLite worker only runs from the built CLI, so this boundary test
-  // proves admission with a missing snapshot: CLI validation passes and the
-  // runtime refuses the absent file instead of the option combination. The
-  // end-to-end read is covered by tests/acceptance/sqliteDatabaseCli.test.ts.
   expect(
     await serve([
       "inspect-sqlite-database",

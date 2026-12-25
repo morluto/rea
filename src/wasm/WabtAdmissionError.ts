@@ -34,7 +34,6 @@ const WABT_ADMISSION_CODES = [
 
 export type WabtAdmissionCode = (typeof WABT_ADMISSION_CODES)[number];
 
-/** WABT output or tool-profile admission failure. `code` is the stable identity. */
 export class WabtAdmissionError extends AdmissionError<WabtAdmissionCode> {
   readonly _tag = "WabtAdmissionError";
   override name = this._tag;

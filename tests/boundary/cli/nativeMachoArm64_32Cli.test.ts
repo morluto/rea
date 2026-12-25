@@ -29,7 +29,6 @@ describe.skipIf(process.platform !== "darwin")(
         const directory = await createTestTempDirectory(
           "rea-native-cli-arm64-32-",
         );
-        // A header-free source keeps the object independent of SDK slices.
         const source = join(directory, "watch.c");
         await writeFile(source, "int rea_watch_value(void) { return 42; }\n");
         const object = join(directory, "watch.o");
@@ -64,8 +63,6 @@ describe.skipIf(process.platform !== "darwin")(
                 .items.map(({ name }) => name),
             ).toEqual(["arm64_32"]);
         }
-        // 32-bit dispatch metadata is unsupported, and no deep-analysis
-        // provider admits arm64_32, so the fallback is a typed refusal.
         const dispatch = await cli.run({
           arguments: ["inspect-native-dispatch-metadata", object, "--json"],
           environment,
@@ -73,6 +70,11 @@ describe.skipIf(process.platform !== "darwin")(
         expect(dispatch.json).toMatchObject({
           code: "capability_unavailable",
           retryable: false,
+          remediation: {
+            action: expect.stringContaining(
+              "No other available provider has confirmed support",
+            ),
+          },
           details: { selection_reason: "target_unsupported" },
         });
       },
