@@ -1790,7 +1790,7 @@ const spanned = branchRow(range(3, 2, 5, null), "binary-expr", [
 it.each([
   [
     "open, finite and wide ranges",
-    144,
+    151,
     [
       open,
       finite,
@@ -1803,6 +1803,7 @@ it.each([
       range(207, 0, 207, 100),
       range(208, 0, 208, -1),
       range(307, 99, 406, null),
+      range(307, 99, 406, Infinity),
       range(407, 0, 407, null),
       range(408, 100, 408, null),
       range(409, 0, 509, null),
@@ -1866,7 +1867,7 @@ it.each([
   ],
   [
     "binary branches and their operands",
-    430,
+    572,
     [],
     [],
     [
@@ -1876,6 +1877,10 @@ it.each([
       { ...spanned, loc: range(3, 2, 5, 9) },
       { ...spanned, loc: range(3, 2, 6, null) },
       { ...spanned, loc: { ...spanned.loc, skip: true } },
+      {
+        ...spanned,
+        loc: { ...spanned.loc, start: { ...spanned.loc.start, skip: true } },
+      },
       { ...spanned, line: 4 },
       { ...spanned, skip: true },
       { ...spanned, type: "cond-expr" },
