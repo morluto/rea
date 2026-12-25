@@ -336,6 +336,12 @@ const projectInterruptibleAnalysisView = async (
     (view.order_by !== undefined ||
       view.path_globs !== undefined ||
       view.artifact_kinds !== undefined);
+  const filteredExtractionArtifacts =
+    view.kind === "artifact-extraction" &&
+    view.collection === "artifacts" &&
+    (view.relative_paths !== undefined ||
+      view.path_globs !== undefined ||
+      view.artifact_ids !== undefined);
   if (
     signal === undefined ||
     (view.kind !== "evidence-json" &&
@@ -343,7 +349,8 @@ const projectInterruptibleAnalysisView = async (
       view.kind !== "javascript-fact-groups" &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
-      !scannedInventoryOccurrences)
+      !scannedInventoryOccurrences &&
+      !filteredExtractionArtifacts)
   )
     return projectReadyAnalysisView(input, lookup, budgetBytes);
   const projection = prepareAnalysisViewProjection(view);
