@@ -119,7 +119,10 @@ and serialized report JSON (4 MiB). These limits count the stated resources.
 They do not measure total process memory or MCP response delivery.
 
 Coverage counts work actually examined. Declared table sizes and unvisited
-tails do not become examined records. A budget stop yields partial output.
+tails do not become examined records. A budget stop yields partial output
+when the report fits. If even the required summary cannot fit, the parser
+returns `resource_constraint` with the fixed report allowance in bytes.
+Waiting for another analysis or increasing the MCP reply size cannot raise it.
 If discovery stops before it proves a unique System.Object root, zero
 recovered tables leaves their presence unknown. Snapshot I/O honors
 cancellation. The bounded synchronous parse checks cancellation before and
