@@ -1896,6 +1896,27 @@ it.each([
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
   [
+    "scripts/lib/verifier-mcp-owner.mjs",
+    {
+      code: true,
+      runtime: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      package: true,
+      browser: false,
+    },
+  ],
+  [
+    "scripts/lib/elf-section-name-fixtures.mjs",
+    {
+      binary_layout: true,
+      evm: false,
+      ghidra_bridge: false,
+      package: false,
+    },
+  ],
+  [
     "src/browser/execution/evaluate.ts",
     {
       code: true,
