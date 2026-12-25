@@ -9,19 +9,28 @@ type Clip = NonNullable<SwfScriptMetadata["clip"]>;
 
 const fixedFilterBytes = [23, 9, 15, 27, undefined, undefined, 80];
 
-const afterFilters = (reader: BinaryReader, start: number) => {
+export const afterFilters = (bytes: Buffer, start: number) => {
   let at = start;
-  const count = reader.u8(at++);
+  const count = bytes[at++];
+  if (count === undefined) return -1;
   for (let i = 0; i < count; i++) {
-    const type = reader.u8(at++);
-    if (type === 4 || type === 7) at += 20 + 5 * reader.u8(at);
-    else if (type === 5) at += 15 + 4 * reader.u8(at) * reader.u8(at + 1);
-    else {
+    const type = bytes[at++];
+    if (type === undefined) return -1;
+    if (type === 4 || type === 7) {
+      const colors = bytes[at];
+      if (colors === undefined) return -1;
+      at += 20 + 5 * colors;
+    } else if (type === 5) {
+      const columns = bytes[at];
+      const rows = bytes[at + 1];
+      if (columns === undefined || rows === undefined) return -1;
+      at += 15 + 4 * columns * rows;
+    } else {
       const size = fixedFilterBytes[type];
       if (size === undefined) return -1;
       at += size;
     }
-    if (at > reader.bytes.length) return -1;
+    if (at > bytes.length) return -1;
   }
   return at;
 };
@@ -48,7 +57,7 @@ const actionsOffset = (
   }
   if (flags & 64) at += 2;
   if (extra & 1) {
-    at = afterFilters(reader, at);
+    at = afterFilters(reader.bytes, at);
     if (at < 0) return -1;
   }
   if (extra & 2 && reader.u8(at++) > 14) return -1;
