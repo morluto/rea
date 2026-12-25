@@ -177,6 +177,13 @@ export class InvestigationRecords
     return this.#evidence.listUnknownsPage(query);
   }
 
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>> {
+    return this.#evidence.listUnknownsPageForRequest(query, signal);
+  }
+
   listUnresolvedUnknownIds(prefix: string): string[] {
     return this.#evidence.listUnresolvedUnknownIds(prefix);
   }

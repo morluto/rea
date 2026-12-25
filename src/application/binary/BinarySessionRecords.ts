@@ -563,6 +563,13 @@ export abstract class BinarySessionRecords {
     return this.#records.listUnknownsPage(query);
   }
 
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>> {
+    return this.#records.listUnknownsPageForRequest(query, signal);
+  }
+
   listUnresolvedUnknownIds(prefix: string): string[] {
     return this.#records.listUnresolvedUnknownIds(prefix);
   }
