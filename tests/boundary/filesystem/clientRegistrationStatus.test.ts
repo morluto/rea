@@ -34,6 +34,7 @@ import { err } from "../../../src/domain/result.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { ownedPackageRegistration } from "../../fixtures/ownedPackageRegistration.js";
 
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => {
@@ -83,6 +84,42 @@ it("reports a malformed private Claude server table with the resolved project an
   expect(status?.scope).toBeUndefined();
   expect(await readFile(configPath, "utf8")).toBe(original);
 });
+
+it.each([true, false])(
+  "reports the correct recovery for a stale local Claude Code registration with REA disabled=%s",
+  async (disabled) => {
+    const home = await createTestTempDirectory("rea-claude-local-recovery-");
+    const directory = claudeCodeProjectKey(
+      await realpath(home),
+      HOST_PLATFORM.platform,
+    );
+    const configPath = join(home, ".claude.json");
+    const original = JSON.stringify({
+      projects: {
+        [directory]: {
+          disabledMcpServers: disabled ? ["rea", "peer"] : ["peer"],
+          mcpServers: { rea: ownedPackageRegistration },
+        },
+      },
+    });
+    await writeFile(configPath, original);
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: HOST_PLATFORM.platform,
+      claudeProjectDirectory: home,
+      selectedClientIds: ["claude_code"],
+      systemPaths: { claudeCodeManagedDirectory: join(home, "managed") },
+    });
+    const status = statuses.find(({ client }) => client === "claude_code");
+    expect(status).toMatchObject({
+      state: "stale",
+      scope: "local",
+      project_directory: directory,
+      remediation: expect.stringContaining(disabled ? "/mcp" : "--scope local"),
+    });
+    if (disabled) expect(status?.remediation).not.toContain("--scope local");
+    expect(await readFile(configPath, "utf8")).toBe(original);
+  },
+);
 
 describe("client registration status", () => {
   it("scopes each missing registration repair to its own client", async () => {

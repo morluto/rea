@@ -291,47 +291,150 @@ describe("uninstall backups after edits made since setup", () => {
   );
 });
 
-it("local uninstall preserves malformed project policy while removing an owned registration", async () => {
-  const root = await createTestTempDirectory("rea-claude-owned-local-");
+it("refuses setup for an explicitly disabled Claude Code project before writing", async () => {
+  const root = await createTestTempDirectory("rea-claude-disabled-setup-");
   const configPath = join(root, ".claude.json");
   const key = "/selected/project";
-  await writeFile(
+  const original = JSON.stringify({
+    projects: {
+      [key]: {
+        disabledMcpServers: ["rea", "peer"],
+        mcpServers: {
+          rea: ownedPackageRegistration,
+          peer: { command: "peer" },
+        },
+      },
+    },
+  });
+  await writeFile(configPath, original);
+  const client = {
+    name: "claude_code",
+    format: "claude_code",
+    registrationProfile: supportedClientRegistrationProfile("claude_code"),
     configPath,
-    JSON.stringify({
-      projects: {
-        [key]: {
-          disabledMcpServers: null,
-          mcpServers: {
-            rea: ownedPackageRegistration,
-            peer: { command: "peer" },
-          },
-        },
-      },
-    }),
-  );
-  const host = systemUninstallHost(root, undefined, {});
+    claudeProject: { directory: key, mode: "local" },
+  } as const;
+  const write = vi.spyOn(ClientConfigurationPublication, "write");
   try {
-    expect(
-      await host.removeClient({
-        name: "claude_code",
-        format: "claude_code",
-        registrationProfile: supportedClientRegistrationProfile("claude_code"),
-        configPath,
-        claudeProject: { directory: key, mode: "local" },
-      }),
-    ).toMatchObject({ status: "removed" });
-    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-      projects: {
-        [key]: {
-          disabledMcpServers: null,
-          mcpServers: { peer: { command: "peer" } },
-        },
-      },
+    const inspection = await inspectClientConfiguration(
+      client,
+      {},
+      ownedPackageCommand,
+    );
+    const setup = await configureClientConfiguration(
+      client,
+      {},
+      ownedPackageCommand,
+    );
+
+    expect.soft(inspection).toMatchObject({
+      status: "invalid",
+      remediation: expect.stringContaining("/mcp"),
     });
+    expect.soft(setup).toMatchObject({
+      status: "failed",
+      detail: expect.stringContaining("/mcp"),
+    });
+    expect(write).not.toHaveBeenCalled();
+    await expect(readFile(`${configPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readFile(configPath, "utf8")).toBe(original);
   } finally {
-    await host.close?.();
+    write.mockRestore();
   }
 });
+
+it.each(["user", "local"] as const)(
+  "repairs a stale Claude Code %s registration without changing project activation",
+  async (scope) => {
+    const root = await createTestTempDirectory("rea-claude-stale-repair-");
+    const configPath = join(root, ".claude.json");
+    const key = "/selected/project";
+    const disabledMcpServers = scope === "user" ? ["rea", "peer"] : ["peer"];
+    const stale = {
+      ...ownedPackageRegistration,
+      env: { REA_LOG_LEVEL: "warn" },
+    };
+    const original = {
+      mcpServers: { rea: stale },
+      projects: { [key]: { disabledMcpServers, mcpServers: { rea: stale } } },
+    };
+    await writeFile(configPath, JSON.stringify(original));
+    const client = {
+      name: "claude_code",
+      format: "claude_code",
+      registrationProfile: supportedClientRegistrationProfile("claude_code"),
+      configPath,
+      ...(scope === "local"
+        ? { claudeProject: { directory: key, mode: "local" as const } }
+        : {}),
+    } as const;
+    const updated = { REA_LOG_LEVEL: "info" };
+    expect(
+      await configureClientConfiguration(client, updated, ownedPackageCommand),
+    ).toMatchObject({ status: "configured" });
+    const repaired = JSON.parse(await readFile(configPath, "utf8"));
+    const local = repaired.projects[key];
+    expect(local.disabledMcpServers).toEqual(disabledMcpServers);
+    if (scope === "local") {
+      expect(local.mcpServers.rea.env).toMatchObject(updated);
+      expect(repaired.mcpServers).toEqual(original.mcpServers);
+    } else {
+      expect(repaired.mcpServers.rea.env).toMatchObject(updated);
+      expect(local).toEqual(original.projects[key]);
+    }
+  },
+);
+
+it.each([
+  { label: "malformed", disabledMcpServers: null },
+  { label: "disabled", disabledMcpServers: ["rea", "peer"] },
+])(
+  "local uninstall preserves $label project policy while removing an owned registration",
+  async ({ disabledMcpServers }) => {
+    const root = await createTestTempDirectory("rea-claude-owned-local-");
+    const configPath = join(root, ".claude.json");
+    const key = "/selected/project";
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        projects: {
+          [key]: {
+            disabledMcpServers,
+            mcpServers: {
+              rea: ownedPackageRegistration,
+              peer: { command: "peer" },
+            },
+          },
+        },
+      }),
+    );
+    const host = systemUninstallHost(root, undefined, {});
+    try {
+      expect(
+        await host.removeClient({
+          name: "claude_code",
+          format: "claude_code",
+          registrationProfile:
+            supportedClientRegistrationProfile("claude_code"),
+          configPath,
+          claudeProject: { directory: key, mode: "local" },
+        }),
+      ).toMatchObject({ status: "removed" });
+      expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
+        projects: {
+          [key]: {
+            disabledMcpServers,
+            mcpServers: { peer: { command: "peer" } },
+          },
+        },
+      });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
 
 it("default uninstall removes only user-scope registrations from a Claude profile", async () => {
   const root = await createTestTempDirectory("rea-claude-user-uninstall-");

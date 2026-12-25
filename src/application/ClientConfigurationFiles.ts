@@ -11,6 +11,7 @@ import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import {
   MUSE_SETTINGS_SCHEMA_VERSION,
+  claudeCodeProjectReenableGuidance,
   clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
@@ -477,6 +478,9 @@ export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
 ): Result<ClientConfigurationDocument, ConfigurationError> => {
+  const claudeBlock = claudeCodeProjectReenableGuidance(parsed);
+  if (claudeBlock !== undefined)
+    return err(new ConfigurationError(claudeBlock));
   if (
     parsed.dialect === "muse" &&
     !Object.hasOwn(parsed.document, "schema_version")

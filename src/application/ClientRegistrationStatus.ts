@@ -28,6 +28,7 @@ import {
 
 export type { ClientRegistrationScope };
 import {
+  claudeCodeProjectReenableGuidance,
   effectiveClientServer,
   clientConfigurationHasRequiredVersion,
   type ClientConfigurationDocument,
@@ -743,6 +744,7 @@ export const readClientRegistrationInspections = async (
             ? nativeApplicability.error.cause.message
             : undefined) ??
           policyBlock ??
+          claudeCodeProjectReenableGuidance(parsed) ??
           (packageReference !== undefined &&
           (packageVersionDrift || launcherRegistrationScope === "project")
             ? packageLauncherRemediation(

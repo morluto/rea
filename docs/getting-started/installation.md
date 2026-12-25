@@ -353,7 +353,9 @@ recovery, check the named files and backups before retrying.
 For a private Claude Code registration, run `rea setup --client claude_code
 --scope local` in the project. Add `--project DIR` to select another project.
 Setup shows the selected project and Claude profile before writing. It leaves
-personal skills and provider installations alone.
+personal skills and provider installations alone. If you have disabled REA in
+the project, open that project in Claude Code and use `/mcp` to re-enable REA
+before running setup.
 
 `rea doctor --client claude_code` reports the registration for the current
 project. Use `--project DIR` to inspect another project. To remove only the
