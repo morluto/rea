@@ -413,7 +413,9 @@ cannot be reconstructed, the reader withholds the entire listing.
 
 A `swap` exchanges the two top values on the stack. When two calls or
 getters supply those values, the listing saves their results in evaluation
-order before using them in reverse order. If a branch or an earlier
+order before using them in reverse order. When a value precedes a scope
+search, the listing can save the value and then look up the receiver
+for an immediate write to the same property. If a branch or an earlier
 operand prevents a safe rewrite, the method stays unsupported.
 
 Each entry in `methods` gives a method index and its code range in the
