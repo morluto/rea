@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   controlledCleanup,
   phaseGate,
@@ -133,6 +133,46 @@ it.each(["search", "read"] as const)(
     }
   },
 );
+
+it("reports cancellation after a completed guidance read finishes closing", async () => {
+  const resources = new ArtifactResourceScope();
+  const finalClose = phaseGate();
+  const controller = new AbortController();
+  const reason = new Error("cancel while closing the guidance request");
+  const pending = searchGuidanceWithReader(
+    { query: "needle" },
+    async (path, child) => {
+      if (path === MANAGED_SKILL_FILES[0]) {
+        const close = child.close.bind(child);
+        vi.spyOn(child, "close").mockImplementationOnce(async () => {
+          await finalClose.hold();
+          await close();
+        });
+      }
+      return content(path);
+    },
+    resources,
+    controller.signal,
+  );
+  try {
+    await finalClose.reached(pending, "final guidance close");
+    controller.abort(reason);
+    finalClose.release();
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        operation: "search_guidance",
+        cause: reason,
+      },
+    });
+    expect(resources.hasPending).toBe(false);
+  } finally {
+    finalClose.release();
+    await Promise.allSettled([pending]);
+    await resources.close();
+  }
+});
 
 it("retains a failed child while another admitted request reaches later reads", async () => {
   const resources = new ArtifactResourceScope();

@@ -28,12 +28,12 @@ import {
   searchGuidanceInputSchema,
   searchGuidanceOutputSchema,
 } from "../contracts/guidanceContracts.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  type AnalysisCancelledError,
   AnalysisInputError,
   cancelledBy,
-  isAborted,
 } from "../domain/analysisErrorCore.js";
+import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { isAbortOf } from "../process/SignalAbort.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -343,10 +343,7 @@ type GuidanceReader = (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ) => Promise<string>;
-type GuidanceResult<Value> = Result<
-  Value,
-  AnalysisInputError | AnalysisCancelledError | ProviderCleanupError
->;
+type GuidanceResult<Value> = Result<Value, AnalysisError>;
 
 const runGuidanceOperation = async <Value>(
   resources: ArtifactResourceScope,
@@ -354,36 +351,50 @@ const runGuidanceOperation = async <Value>(
   signal: AbortSignal | undefined,
   operation: (child: ArtifactResourceScope) => Promise<GuidanceResult<Value>>,
 ): Promise<GuidanceResult<Value>> => {
-  try {
-    const result = await resources.run(async () => {
-      signal?.throwIfAborted();
-      const child = new ArtifactResourceScope();
+  let defect: { readonly cause: unknown } | undefined;
+  const finalized = await runOwned(
+    async () => {
       try {
-        return await operation(child);
-      } finally {
-        if (child.hasPending)
-          resources.retain({
-            kind: "lease",
-            resource: "managed guidance operation",
-            lease: new AnalysisCleanupLease(() => child.close(), {
-              get cleanupResources() {
-                return child.cleanupResources;
-              },
-            }),
-          });
-        else await child.close();
+        return await resources.run(async () => {
+          signal?.throwIfAborted();
+          const child = new ArtifactResourceScope();
+          try {
+            return await operation(child);
+          } finally {
+            if (child.hasPending)
+              resources.retain({
+                kind: "lease",
+                resource: "managed guidance operation",
+                lease: new AnalysisCleanupLease(() => child.close(), {
+                  get cleanupResources() {
+                    return child.cleanupResources;
+                  },
+                }),
+              });
+            else await child.close();
+          }
+        });
+      } catch (cause: unknown) {
+        if (
+          cause instanceof ArtifactReaderFailure &&
+          cause.cleanup !== undefined
+        )
+          return err(guidanceCleanupFailure(cause, resources, operationName));
+        if (isAbortOf(cause, signal))
+          return err(cancelledBy(operationName, signal));
+        defect = { cause };
+        throw cause;
       }
-    });
-    return result.ok && isAborted(signal)
-      ? err(cancelledBy(operationName, signal))
-      : result;
-  } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
-      return err(guidanceCleanupFailure(cause, resources, operationName));
-    if (isAbortOf(cause, signal))
-      return err(cancelledBy(operationName, signal));
-    throw cause;
-  }
+    },
+    {
+      providerId: "rea",
+      operation: operationName,
+      signal,
+      diagnostics: () => undefined,
+    },
+  );
+  if (defect !== undefined) throw defect.cause;
+  return finalizedResult(finalized);
 };
 
 export const searchGuidanceWithReader = (
