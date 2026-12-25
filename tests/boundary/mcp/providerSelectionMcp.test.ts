@@ -6,6 +6,7 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { realpath, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

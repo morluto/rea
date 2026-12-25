@@ -832,13 +832,14 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A `lookupswitch` can produce a `switch` when each arm returns, throws
-or jumps to the same instruction after the last arm. A jump appears as
+A `lookupswitch` can produce a `switch` when an arm returns, throws,
+falls through or jumps to a shared exit after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
 continues at that instruction once, so a fallback return or a shared
 call stays outside the switch. The last arm can end there after a
-statement without a jump if its operand stack is empty. Earlier arms
-cannot fall through to another label. An arm can contain
+statement without a jump if its operand stack is empty. Earlier arms can
+fall through to the next label after a statement when the stack is empty
+and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that

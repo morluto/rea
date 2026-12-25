@@ -464,6 +464,7 @@ export interface AnalysisInputIssue {
     | "invalid_value"
     | "invalid_format";
   readonly message?: string;
+  readonly argumentRemediation?: string;
   readonly expected?: JsonValue;
   readonly observed?: JsonValue;
   readonly minimum?: number;
