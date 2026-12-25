@@ -107,7 +107,9 @@ type DynamicTableFailure<E> =
     }
   | { readonly kind: "visitor"; readonly error: E };
 
-export const walkElfDynamicTable = <E>(
+const DYNAMIC_TABLE_CHECKPOINT_ROWS = 4096;
+
+export function* walkElfDynamicTableSteps<E>(
   bytes: Uint8Array,
   {
     bits,
@@ -115,20 +117,27 @@ export const walkElfDynamicTable = <E>(
   }: { readonly bits: 32 | 64; readonly littleEndian: boolean },
   singletonTags: ReadonlySet<bigint>,
   visit: (row: DynamicRow) => Result<void, E> | void,
-): Result<
-  {
-    readonly terminatorOffset: number | null;
-    readonly trailingBytes: number;
-  },
-  DynamicTableFailure<E>
-> => {
+): Generator<
+  undefined,
+  Result<
+    {
+      readonly terminatorOffset: number | null;
+      readonly trailingBytes: number;
+    },
+    DynamicTableFailure<E>
+  >,
+  void
+> {
   const { width, completeBytes, trailingBytes } = elfDynamicTableGeometry(
     bytes.byteLength,
     bits,
   );
   const reader = dynamicReader(bytes, littleEndian);
   const firstOffsets = new Map<bigint, number>();
+  let row = 0;
   for (let offset = 0; offset < completeBytes; offset += width) {
+    if (row > 0 && row % DYNAMIC_TABLE_CHECKPOINT_ROWS === 0) yield;
+    row += 1;
     const { tag, value } = readDynamicWords(reader, offset, bits);
     if (tag === 0n) return ok({ terminatorOffset: offset, trailingBytes });
     const singleton = singletonTags.has(tag);
@@ -143,4 +152,22 @@ export const walkElfDynamicTable = <E>(
       return err({ kind: "visitor", error: visited.error });
   }
   return ok({ terminatorOffset: null, trailingBytes });
+}
+
+export const walkElfDynamicTable = <E>(
+  bytes: Uint8Array,
+  options: { readonly bits: 32 | 64; readonly littleEndian: boolean },
+  singletonTags: ReadonlySet<bigint>,
+  visit: (row: DynamicRow) => Result<void, E> | void,
+): Result<
+  {
+    readonly terminatorOffset: number | null;
+    readonly trailingBytes: number;
+  },
+  DynamicTableFailure<E>
+> => {
+  const steps = walkElfDynamicTableSteps(bytes, options, singletonTags, visit);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
