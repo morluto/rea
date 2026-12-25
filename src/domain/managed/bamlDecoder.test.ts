@@ -570,6 +570,26 @@ it("counts nested key arguments against max_text_bytes", () => {
   });
 });
 
+it("counts nested key property elements against max_text_bytes", () => {
+  const depth = 200;
+  const start = [
+    baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+    baml.complexStart(TARGET_ASSEMBLY),
+  ];
+  const end = [baml.complexEnd(), baml.elementEnd()];
+  const repeat = (records: Buffer[]) =>
+    Array.from({ length: depth }, () => records).flat();
+  const document = bamlDocument(
+    targetAssemblyInfo,
+    ...repeat(start),
+    ...repeat(end),
+  );
+  expect(decode(document).elements).toHaveLength(depth);
+  expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
+    kind: "limit",
+  });
+});
+
 it("counts keys recorded inside dictionary values against max_text_bytes", () => {
   const style = knownType("System.Windows.Style");
   const document = bamlDocument(
