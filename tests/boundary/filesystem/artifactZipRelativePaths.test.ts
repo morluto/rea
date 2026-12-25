@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
@@ -180,7 +181,7 @@ const BACKSLASH_LIMITATION =
   "ZIP member name(s) written for a FAT host use backslashes as folder separators, as Windows PowerShell 5.1 does; their logical paths use forward slashes and each occurrence's source_path keeps the recorded name.";
 
 it("reads backslashes in names from a FAT host as folder separators", async () => {
-  const names = ["plain.txt", ".hidden\\x.txt", "sub\\中文.txt", "empty\\"];
+  const names = ["plain.txt", ".hidden\\x.txt", "中文\\x.txt", "empty\\"];
   const { members, limitations } = await memberPaths(await writeHostZip(names));
   expect(members).toHaveLength(names.length);
   expect(members).toEqual(
@@ -196,7 +197,7 @@ it("reads backslashes in names from a FAT host as folder separators", async () =
         entry_kind: "file",
       },
       {
-        logical_path: "sub/中文.txt",
+        logical_path: "中文/x.txt",
         source_path: names[2],
         entry_kind: "file",
       },
@@ -237,11 +238,57 @@ it.each([
   expect(limitations).toEqual([]);
 });
 
-const writeRawNameZip = async (name: Buffer, utf8Flag: boolean) => {
+it("reports an absolute FAT name as recorded", async () => {
+  const name = "C:\\x\\y.txt";
+  await expect(memberPaths(await writeHostZip([name]))).rejects.toThrow(
+    JSON.stringify(name),
+  );
+});
+
+it("counts only the prefix of a name that keeps its backslash", async () => {
+  const { members, limitations } = await memberPaths(
+    await writeHostZip(["./a\\b.txt"]),
+  );
+  expect(members).toEqual([
+    {
+      logical_path: "a\\b.txt",
+      source_path: "./a\\b.txt",
+      entry_kind: "file",
+    },
+  ]);
+  expect(limitations).toEqual([expect.stringMatching(/^1 ZIP .* prefix/u)]);
+});
+
+it("refuses a backslash name that needs a folder where a member is a file", async () => {
+  await expect(
+    memberPaths(await writeHostZip(["sub", "sub\\x.txt"])),
+  ).rejects.toThrow('Artifact prefix conflict: "sub/x.txt"');
+});
+
+it("keeps recorded names for readers that look members up by exact name", async () => {
+  const path = await writeHostZip(["c\\D.java", ".\\a\\b.txt"]);
+  const reader = new ZipArtifactReader(path, "zip");
+  try {
+    const paths: string[] = [];
+    for await (const entry of reader.entries()) paths.push(entry.path);
+    expect(paths).toEqual(["c\\D.java", ".\\a\\b.txt"]);
+  } finally {
+    await reader.close();
+  }
+});
+
+const writeRawNameZip = async (
+  name: Buffer,
+  utf8Flag: boolean,
+  extraField = new Map<number, Uint8Array>(),
+) => {
   const path = await writeHostZip([]);
   const placeholder = "_".repeat(name.length);
   const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add(placeholder, new TextReader("retained bytes"), FAT_HOST);
+  await writer.add(placeholder, new TextReader("retained bytes"), {
+    ...FAT_HOST,
+    extraField,
+  });
   const archive = Buffer.from(await writer.close());
   await writeFile(
     path,
@@ -269,3 +316,20 @@ it.each([
     ]);
   },
 );
+
+it("separates a multibyte name that has a valid Unicode Path field", async () => {
+  const raw = Buffer.from([0xd6, 0xd0, 0x5c, 0x78]);
+  const unicodePath = Buffer.concat([
+    Buffer.from([1, 0, 0, 0, 0]),
+    Buffer.from("中\\x"),
+  ]);
+  unicodePath.writeUInt32LE(crc32(raw), 1);
+  const path = await writeRawNameZip(
+    raw,
+    false,
+    new Map([[0x7075, unicodePath]]),
+  );
+  expect((await memberPaths(path)).members).toEqual([
+    { logical_path: "中/x", source_path: "中\\x", entry_kind: "file" },
+  ]);
+});

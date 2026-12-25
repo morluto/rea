@@ -39,6 +39,7 @@ import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 import {
+  absoluteArtifactPathBasename,
   currentDirectoryPrefixLimitation,
   withoutCurrentDirectoryPrefix,
 } from "./ArtifactPaths.js";
@@ -347,6 +348,7 @@ export class ZipArtifactReader implements ArtifactReader {
     private readonly expandedBytes?: number,
     memberCount?: number,
     private readonly integrity: ArtifactIntegrityPolicyName = "fail",
+    private readonly memberNames: ZipMemberNames = "recorded",
   ) {
     this.format = format;
     this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
@@ -404,7 +406,12 @@ export class ZipArtifactReader implements ArtifactReader {
             declaredEntries,
           );
         records.push(zipListingRecord(entry));
-        const metadata = projectZipEntry(entry, index++, this.format);
+        const metadata = projectZipEntry(
+          entry,
+          index++,
+          this.format,
+          this.memberNames,
+        );
         const stored = metadata && this.#entries.get(metadata.adapterKey);
         const candidate =
           this.format === "jar" && isJarManifestName(entry.rawFilename)
@@ -413,10 +420,11 @@ export class ZipArtifactReader implements ArtifactReader {
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
         const { path, sourcePath } = metadata;
-        if (sourcePath !== undefined && /^\.[\\/]/u.test(sourcePath))
-          prefixedMembers += 1;
-        if (sourcePath?.includes("\\") === true && !path.includes("\\"))
-          backslashMembers += 1;
+        if (sourcePath !== undefined) {
+          if (/^\.[\\/]/u.test(sourcePath)) prefixedMembers += 1;
+          if (sourcePath.includes("\\") && !path.includes("\\"))
+            backslashMembers += 1;
+        }
         if (
           metadata.kind === "file" &&
           !metadata.encrypted &&
@@ -741,6 +749,8 @@ export const zipReaderListingCoverage = async (
   };
 };
 
+type ZipMemberNames = "recorded" | "windows-folders";
+
 const ZIP_FAT_HOST = 0;
 
 const backslashSeparatorLimitation = (members: number): string =>
@@ -753,16 +763,12 @@ const mayContainMultibyteBackslash = (entry: Entry): boolean =>
     (byte, index, bytes) => byte === 0x5c && (bytes[index - 1] ?? 0) >= 0x80,
   );
 
-const zipSeparatorPath = (
-  entry: Entry,
-  name: string,
-  format: ZipPackageFormat,
-): string => {
+const windowsFolderPath = (entry: Entry, name: string): string => {
   if (
-    format !== "zip" ||
     entry.versionMadeBy >>> 8 !== ZIP_FAT_HOST ||
     !name.includes("\\") ||
     name.includes("/") ||
+    absoluteArtifactPathBasename(name) !== undefined ||
     mayContainMultibyteBackslash(entry)
   )
     return name;
@@ -780,9 +786,13 @@ const projectZipEntry = (
   entry: Entry,
   index: number,
   format: ZipPackageFormat,
+  memberNames: ZipMemberNames,
 ): ArtifactEntry | undefined => {
   const sourcePath = zipEntryPath(entry);
-  const separatorPath = zipSeparatorPath(entry, sourcePath, format);
+  const separatorPath =
+    memberNames === "windows-folders"
+      ? windowsFolderPath(entry, sourcePath)
+      : sourcePath;
   const kind = entry.symlink
     ? "symlink"
     : entry.directory || separatorPath.endsWith("/")

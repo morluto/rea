@@ -239,13 +239,16 @@ aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
 Windows PowerShell 5.1 (`Compress-Archive`) writes ZIP folder separators as
-backslashes. In a `zip` whose member record names a FAT host, a member name
-that has backslashes and no `/` is read with `/`, so `sub\x.txt` becomes
-`sub/x.txt`. A limitation counts those names, and `source_path` keeps the
-recorded one. REA keeps the backslash in names from other hosts, in application
-packages and JVM archives, in a name that would then be absolute or contain an
-empty, `.` or `..` part, in a nonempty member whose name ends with one, and in a
-name without a declared encoding when the byte can end a multibyte character.
+backslashes. When REA inspects or extracts a `zip` whose member record names a
+FAT host, a member name that has backslashes and no `/` is read with `/`, so
+`sub\x.txt` becomes `sub/x.txt`. A limitation counts those names, and
+`source_path` keeps the recorded one. If the resulting path needs a folder where
+another member is a file, the archive is refused, as it is for names with `/`.
+REA keeps the backslash in names from other hosts, in JARs, APKs and other
+formats with their own package reader, in an absolute name, in one that would
+then contain an empty, `.` or `..` part, in a nonempty member whose name ends
+with one, and in a name without a declared encoding when the byte can end a
+multibyte character.
 Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
 unclaimed prefix, including an inert launch script. The prefix remains part of
 the root identity and unaccounted-byte coverage; it is never executed. Zip64

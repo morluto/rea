@@ -233,6 +233,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.zip.member_count,
         options.integrity,
+        id === "zip" ? "windows-folders" : "recorded",
       ),
   );
 
