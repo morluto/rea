@@ -189,6 +189,10 @@ export abstract class BinarySessionRecords {
     return this.#records.immutableEvidenceBundle();
   }
 
+  snapshotEvidenceBundle(operation: string, signal?: AbortSignal) {
+    return this.#records.snapshotEvidenceBundle(operation, signal);
+  }
+
   readAnalysisSnapshot(path: string, signal?: AbortSignal) {
     return readSnapshotFile(path, signal, this.fileResources);
   }

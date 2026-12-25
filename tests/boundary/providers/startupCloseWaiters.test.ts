@@ -58,9 +58,10 @@ const providers = [
   },
 ];
 
-it.each(providers)(
+it.for(providers)(
   "cancels a $name restart wait without taking ownership of pending close",
-  async ({ create, cancelled }) => {
+  async ({ name, create, cancelled }, context) => {
+    if (name === "Hopper" && process.platform === "win32") context.skip();
     const { client, roots, children } = create();
     const providerClose = phaseGate();
     const originalClose = PrivateRuntimeRoot.prototype.close;

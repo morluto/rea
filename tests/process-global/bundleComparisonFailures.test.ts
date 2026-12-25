@@ -472,13 +472,14 @@ it.each(["compare", "summary", "records", "links"] as const)(
       setImmediate(() => process.emit("SIGINT"));
     };
     const compare = bundleComparison.compareBundles;
+    const compareSteps = bundleComparison.compareImmutableBundleSteps;
     const inspect = bundleInspection.inspectEvidenceBundle;
     const hook =
       projection === "compare"
         ? vi
-            .spyOn(bundleComparison, "compareBundles")
-            .mockImplementation((...args) => {
-              const result = compare(...args);
+            .spyOn(bundleComparison, "compareImmutableBundleSteps")
+            .mockImplementation(function* (...args) {
+              const result = yield* compareSteps(...args);
               queueInterrupt();
               return result;
             })

@@ -28,7 +28,15 @@ import {
   searchGuidanceInputSchema,
   searchGuidanceOutputSchema,
 } from "../contracts/guidanceContracts.js";
-import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  type AnalysisCancelledError,
+  AnalysisInputError,
+  cancelledBy,
+} from "../domain/analysisErrorCore.js";
+import { finalizedResult, runOwned } from "../providers/runOwned.js";
+import { isAbortOf } from "../process/SignalAbort.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   bindRegularFileCleanup,
@@ -132,28 +140,41 @@ const indexSectionsByGuide = (
 const readPackagedGuide = (
   relativePath: string,
   resources: ArtifactResourceScope,
+  signal?: AbortSignal,
 ): Promise<string> =>
   readSkillFile(
     fileURLToPath(new URL(`${SKILL_ROOT}${relativePath}`, import.meta.url)),
     resources,
     MAX_GUIDE_FILE_BYTES,
+    signal,
   );
+
+type GuidanceInterruption = AnalysisCancelledError | ProviderCleanupError;
 
 type GuidanceBundleRead =
   | { readonly kind: "available"; readonly bundle: GuidanceBundle }
   | { readonly kind: "unavailable"; readonly message: string }
-  | { readonly kind: "cleanup"; readonly error: ProviderCleanupError };
+  | {
+      readonly kind: "failed";
+      readonly error: GuidanceInterruption;
+    };
 
 const unavailableBundle = (message: string): GuidanceBundleRead => ({
   kind: "unavailable",
   message,
 });
 
-const guidanceCleanupFailure = (
+const guidanceInterruption = (
   cause: unknown,
   resources: ArtifactResourceScope,
   operation: string,
-): ProviderCleanupError => {
+  signal: AbortSignal | undefined,
+): GuidanceInterruption | undefined => {
+  if (isAbortOf(cause, signal)) return cancelledBy(operation, signal);
+  const cleanupFailed =
+    cause instanceof RetainedRegularFileCleanupFailure ||
+    (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined);
+  if (!cleanupFailed) return;
   const observation = ArtifactReaderFailure.cleanupObservation(
     cause,
     resources.cleanupResources,
@@ -178,9 +199,11 @@ const readBundle = async (
   readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
   operation: string,
+  signal: AbortSignal | undefined,
 ): Promise<GuidanceBundleRead> => {
   const preReadStamps =
     readGuide === readPackagedGuide ? await statPackagedGuides() : undefined;
+  signal?.throwIfAborted();
   if (
     preReadStamps !== undefined &&
     cachedPackagedBundle !== undefined &&
@@ -191,7 +214,9 @@ const readBundle = async (
   let bundleBytes = 0;
   try {
     for (const relativePath of MANAGED_SKILL_FILES) {
-      const content = await readGuide(relativePath, resources);
+      signal?.throwIfAborted();
+      const content = await readGuide(relativePath, resources, signal);
+      signal?.throwIfAborted();
       bundleBytes += Buffer.byteLength(content, "utf8");
       if (bundleBytes > MAX_GUIDE_BUNDLE_BYTES)
         return unavailableBundle(
@@ -200,20 +225,18 @@ const readBundle = async (
       files.set(relativePath, content.replaceAll("\r\n", "\n"));
     }
   } catch (cause: unknown) {
-    return cause instanceof RetainedRegularFileCleanupFailure ||
-      (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
-      ? {
-          kind: "cleanup",
-          error: guidanceCleanupFailure(cause, resources, operation),
-        }
-      : cause instanceof SkillFileTooLargeError
-        ? unavailableBundle(
-            "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
-          )
-        : unavailableBundle(
-            "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
-          );
+    const error = guidanceInterruption(cause, resources, operation, signal);
+    if (error !== undefined) return { kind: "failed", error };
+    return cause instanceof SkillFileTooLargeError
+      ? unavailableBundle(
+          "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
+        )
+      : unavailableBundle(
+          "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
+        );
   }
+  if (signal !== undefined) await dispatchQueuedInterrupts();
+  signal?.throwIfAborted();
   const digest = sha256Hex(
     [...files]
       .map(([path, content]) => `${path}\0${sha256Hex(content)}\n`)
@@ -239,6 +262,7 @@ const readBundle = async (
   };
   if (preReadStamps !== undefined) {
     const postReadStamps = await statPackagedGuides();
+    signal?.throwIfAborted();
     if (
       postReadStamps !== undefined &&
       sameGuideStamps(preReadStamps, postReadStamps)
@@ -322,59 +346,80 @@ const sectionLocator = (
 type GuidanceReader = (
   relativePath: string,
   resources: ArtifactResourceScope,
+  signal?: AbortSignal,
 ) => Promise<string>;
-type GuidanceResult<Value> = Result<
-  Value,
-  AnalysisInputError | ProviderCleanupError
->;
+type GuidanceResult<Value> = Result<Value, AnalysisError>;
 
 const runGuidanceOperation = async <Value>(
   resources: ArtifactResourceScope,
   operationName: string,
+  signal: AbortSignal | undefined,
   operation: (child: ArtifactResourceScope) => Promise<GuidanceResult<Value>>,
 ): Promise<GuidanceResult<Value>> => {
-  try {
-    return await resources.run(async () => {
-      const child = new ArtifactResourceScope();
+  let defect: { readonly cause: unknown } | undefined;
+  const finalized = await runOwned(
+    async () => {
       try {
-        return await operation(child);
-      } finally {
-        if (child.hasPending)
-          resources.retain({
-            kind: "lease",
-            resource: "managed guidance operation",
-            lease: new AnalysisCleanupLease(() => child.close(), {
-              get cleanupResources() {
-                return child.cleanupResources;
-              },
-            }),
-          });
-        else await child.close();
+        return await resources.run(async () => {
+          signal?.throwIfAborted();
+          const child = new ArtifactResourceScope();
+          try {
+            return await operation(child);
+          } finally {
+            if (child.hasPending)
+              resources.retain({
+                kind: "lease",
+                resource: "managed guidance operation",
+                lease: new AnalysisCleanupLease(() => child.close(), {
+                  get cleanupResources() {
+                    return child.cleanupResources;
+                  },
+                }),
+              });
+            else await child.close();
+          }
+        });
+      } catch (cause: unknown) {
+        const error = guidanceInterruption(
+          cause,
+          resources,
+          operationName,
+          signal,
+        );
+        if (error !== undefined) return err(error);
+        defect = { cause };
+        throw cause;
       }
-    });
-  } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
-      return err(guidanceCleanupFailure(cause, resources, operationName));
-    throw cause;
-  }
+    },
+    {
+      providerId: "rea",
+      operation: operationName,
+      signal,
+      diagnostics: () => undefined,
+    },
+  );
+  if (defect !== undefined) throw defect.cause;
+  return finalizedResult(finalized);
 };
 
 export const searchGuidanceWithReader = (
   input: unknown,
   readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
+  signal?: AbortSignal,
 ): Promise<GuidanceResult<SearchGuidanceOutput>> =>
-  runGuidanceOperation(resources, "search_guidance", (child) =>
-    searchGuidanceInScope(input, readGuide, child),
+  runGuidanceOperation(resources, "search_guidance", signal, (child) =>
+    searchGuidanceInScope(input, readGuide, child, signal),
   );
 
 export const readGuidanceSectionWithReader = (
   input: unknown,
   readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
+  signal?: AbortSignal,
 ): Promise<GuidanceResult<ReadGuidanceSectionOutput>> =>
-  runGuidanceOperation(resources, "read_guidance_section", (child) =>
-    readGuidanceSectionInScope(input, readGuide, child),
+  runGuidanceOperation(resources, "read_guidance_section", signal, (child) =>
+    readGuidanceSectionInScope(input, readGuide, child, signal),
   );
 
 const invalidInput = (
@@ -388,17 +433,16 @@ const invalidInput = (
 export const searchGuidance = async (
   input: unknown,
   resources: ArtifactResourceScope,
-): Promise<
-  Result<SearchGuidanceOutput, AnalysisInputError | ProviderCleanupError>
-> => searchGuidanceWithReader(input, readPackagedGuide, resources);
+  signal?: AbortSignal,
+): Promise<GuidanceResult<SearchGuidanceOutput>> =>
+  searchGuidanceWithReader(input, readPackagedGuide, resources, signal);
 
 const searchGuidanceInScope = async (
   input: unknown,
   readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
-): Promise<
-  Result<SearchGuidanceOutput, AnalysisInputError | ProviderCleanupError>
-> => {
+  signal: AbortSignal | undefined,
+): Promise<GuidanceResult<SearchGuidanceOutput>> => {
   const parsed = searchGuidanceInputSchema.safeParse(input);
   if (!parsed.success)
     return invalidInput(
@@ -420,8 +464,13 @@ const searchGuidanceInScope = async (
   const queryDigest = sha256Hex(parsed.data.query);
   if (cursor !== undefined && cursor.query !== queryDigest)
     return invalidCursor("The continuation token belongs to a different query");
-  const loaded = await readBundle(readGuide, resources, "search_guidance");
-  if (loaded.kind === "cleanup") return err(loaded.error);
+  const loaded = await readBundle(
+    readGuide,
+    resources,
+    "search_guidance",
+    signal,
+  );
+  if (loaded.kind === "failed") return err(loaded.error);
   if (loaded.kind === "unavailable")
     return searchGuidanceResult({
       status: "bundle_unavailable",
@@ -649,17 +698,16 @@ const presentMatch = (
 export const readGuidanceSection = async (
   input: unknown,
   resources: ArtifactResourceScope,
-): Promise<
-  Result<ReadGuidanceSectionOutput, AnalysisInputError | ProviderCleanupError>
-> => readGuidanceSectionWithReader(input, readPackagedGuide, resources);
+  signal?: AbortSignal,
+): Promise<GuidanceResult<ReadGuidanceSectionOutput>> =>
+  readGuidanceSectionWithReader(input, readPackagedGuide, resources, signal);
 
 const readGuidanceSectionInScope = async (
   input: unknown,
   readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
-): Promise<
-  Result<ReadGuidanceSectionOutput, AnalysisInputError | ProviderCleanupError>
-> => {
+  signal: AbortSignal | undefined,
+): Promise<GuidanceResult<ReadGuidanceSectionOutput>> => {
   const parsed = readGuidanceSectionInputSchema.safeParse(input);
   if (!parsed.success)
     return invalidInput(
@@ -681,8 +729,9 @@ const readGuidanceSectionInScope = async (
     readGuide,
     resources,
     "read_guidance_section",
+    signal,
   );
-  if (loaded.kind === "cleanup") return err(loaded.error);
+  if (loaded.kind === "failed") return err(loaded.error);
   if (loaded.kind === "unavailable")
     return readGuidanceSectionResult({
       status: "bundle_unavailable",

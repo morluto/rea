@@ -1203,6 +1203,7 @@ it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async 
     "lint:comments",
     "test:ci:merge",
     "test:ci:shard:run",
+    "test:fast",
     "verify:package",
   ]) {
     expect(scripts[command]).toBeTruthy();

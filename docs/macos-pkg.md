@@ -126,8 +126,9 @@ Check whether inspection reached inventory. For example, if `installer.pkg`
 contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
 `target_unavailable` before opening the package. With all four bytes of
 `xar!`, the same command returns an inventory whose root
-`format_metadata.refusals` includes `truncated-header`. The XAR header
-requires at least 28 bytes.
+`format_metadata.refusals` includes `truncated-header`. For this four-byte
+file, the refusal reports `offset` 0, `extent.availableBytes` 4 and
+`extent.requiredBytes` 28. Coverage stays unknown.
 
 The inventory reader itself also recognizes a `.pkg` file containing only
 `x`, `xa`, or `xar`. It preserves those bytes in `format_metadata.xar.magic`

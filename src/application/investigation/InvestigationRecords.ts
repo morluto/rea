@@ -111,6 +111,10 @@ export class InvestigationRecords
     return this.#evidence.immutableBundle();
   }
 
+  snapshotEvidenceBundle(operation: string, signal?: AbortSignal) {
+    return this.#evidence.snapshotBundle(operation, signal);
+  }
+
   mergeEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportDelta, AnalysisError> {

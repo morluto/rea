@@ -51,11 +51,25 @@ describe("tool families", () => {
       expect(new Set(families).size).toBe(families.length);
     }
     for (const family of TOOL_FAMILY_IDS) {
-      expect(toolPackFamilies(toolPackForFamily(family)).split(",")).toContain(
-        family,
-      );
+      for (const selected of TOOL_FAMILY_IDS) {
+        if (selected === family) continue;
+        const pack = toolPackForFamily(family, new Set([selected]));
+        expect(toolPackFamilies(pack).split(",")).toEqual(
+          expect.arrayContaining([selected, family]),
+        );
+      }
     }
   });
+
+  it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
+    "recovers the $id pack when its session family was omitted",
+    ({ id, families }) => {
+      const selected = new Set(
+        families.filter((family) => family !== "session"),
+      );
+      expect(toolPackForFamily("session", selected)).toBe(id);
+    },
+  );
 
   it("declares exactly one definition per published id", () => {
     expect(TOOL_FAMILY_DEFINITIONS.map(({ id }) => id)).toEqual([

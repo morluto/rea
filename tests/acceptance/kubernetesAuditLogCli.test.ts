@@ -80,7 +80,12 @@ test("recognizes audit fields after a long first property in file and directory 
   const shadowed = workspace.path("shadowed.data");
   const requestObject = { body: "x".repeat(10 * 1024) };
   const identity = { auditID: "recorded", stage: "ResponseComplete" };
-  await writeFile(path, `${JSON.stringify({ requestObject, ...identity })}\n`);
+  const event = JSON.stringify({
+    userAgent: "xxNRO0" + requestObject.body,
+    ...identity,
+  });
+  expect(event.slice(16, 20)).toBe("NRO0");
+  await writeFile(path, `${event}\n`);
   await writeFile(
     unrelated,
     `${JSON.stringify({ requestObject, payload: identity })}\n`,

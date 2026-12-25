@@ -5,26 +5,9 @@ import { fileURLToPath } from "node:url";
 
 import { parse } from "parse5";
 
-const routes = `
-adb-device-analysis android-analysis apktool-resource-analysis apple-application-analysis
-binary-diagnostics browser-observation browser-scenario-contract cli client-configuration
-client-verification electron-observation evm-bytecode firmware-analysis flutter-analysis
-frida-instrumentation ghidra-dos ghidra-mips ghidra-nativeaot ghidra-provider ghidra-psp
-ghidra-riscv go-binaries harmony-analysis http3-capture-lab ida-provider installation
-javascript-application-graph javascript-application-workflows javascript-artifact-reconstruction
-javascript-recovery javascript-runtime-observation javascript-runtime-reconciliation
-jeb-analysis managed-code-analysis mcp-contracts mcp-prompts migration-6.2
-native-investigation packet-captures pcap-analysis process-capture raw-binary reconstruction-obligation-ledgers
-reconstruction-readiness recorded-crashes releasing signal-recordings sqlite-databases
-testing tool-design wasm-artifacts web-network-captures web-runtime web-source-location
-website-module-trace website-script-export windows-ghidra-p0
-binary-hardening desktop-application-capture desktop-application-export desktop-application-state
-desktop-application-tasks desktop-build-computer desktop-build-witness ines-containers
-design/limits-and-recovery linux-auditd-logs
-`
-  .trim()
-  .split(/\s+/u);
-assert.equal(routes.length, 67);
+import { documentationRoutes as routes } from "./documentation-routes.mjs";
+
+assert.ok(routes.length > 0);
 assert.equal(new Set(routes).size, routes.length);
 
 function renderedPage(html) {

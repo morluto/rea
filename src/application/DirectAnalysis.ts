@@ -11,6 +11,7 @@ import {
   selectedArtifactDirectory,
 } from "./artifacts/ArtifactPathInspection.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../domain/rawBinary.js";
@@ -115,6 +116,7 @@ export const runDirectAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
     readonly includeEvidenceSources?: boolean;
     readonly progress?: ProgressReporter;
   } = {},
@@ -151,18 +153,23 @@ export const runDirectAnalysis = async (
 export interface ArtifactTargetSelection {
   readonly loadSelection?: NativeLoadSelection;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }
 
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }) => ({
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
   ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
+  ...(options.functionBounds === undefined
+    ? {}
+    : { functionBounds: options.functionBounds }),
 });
 
 export const runProviderAnalysis = async (
@@ -358,6 +365,7 @@ const runAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
   },
 ): Promise<DirectAnalysisResult<Evidence>> => {
   const { logger, signal, snapshotPath } = options;
@@ -869,6 +877,7 @@ const prepareSnapshot = async (options: {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;
 }): Promise<

@@ -34,7 +34,6 @@ import {
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
-import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -69,8 +68,10 @@ export const currentMcpRequestSignal = (): AbortSignal | undefined =>
 interface InFlightMcpRequest {
   readonly id: RequestId;
   toolRequest?: McpToolRequest;
-  tracksToolList: boolean;
-  toolListCursor?: string;
+  toolList?: {
+    readonly cursor: string | undefined;
+    readonly cancellation: AbortController;
+  };
   completion?: AbortController;
   replySettling: boolean;
 }
@@ -133,10 +134,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
   private readonly inFlight = new Map<RequestId, InFlightMcpRequest>();
   private closing = false;
 
-  private get recordEvidence(): EvidenceWriter["recordEvidence"] | undefined {
-    return this.currentEvidenceWriter();
-  }
-
   private get delivery(): ToolResultDelivery {
     return this.currentDelivery();
   }
@@ -184,7 +181,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
     const owner: InFlightMcpRequest = {
       id: message.id,
-      tracksToolList: false,
       replySettling: false,
     };
     this.inFlight.set(message.id, owner);
@@ -245,10 +241,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       return;
     }
     if (message.method === "tools/list") {
-      owner.tracksToolList = true;
       const params = message.params;
-      if (isRecord(params) && typeof params.cursor === "string")
-        owner.toolListCursor = params.cursor;
+      owner.toolList = {
+        cursor:
+          isRecord(params) && typeof params.cursor === "string"
+            ? params.cursor
+            : undefined,
+        cancellation: new AbortController(),
+      };
       return;
     }
     if (message.method === "completion/complete")
@@ -276,16 +276,22 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       "request-cancelled",
       message.params?.["reason"],
     );
-    owner.toolRequest?.cancel(cancellation);
-    owner.completion?.abort(cancellation);
+    this.cancelRequest(owner, cancellation);
     if (!owner.replySettling) this.inFlight.delete(id);
   }
 
+  private cancelRequest(
+    owner: InFlightMcpRequest,
+    reason: CallerAbort | OwnerCancellation,
+  ): void {
+    owner.toolRequest?.cancel(reason);
+    owner.toolList?.cancellation.abort(reason);
+    owner.completion?.abort(reason);
+  }
+
   private cancelAll(reason: CallerAbort | OwnerCancellation): void {
-    for (const owner of this.inFlight.values()) {
-      owner.toolRequest?.cancel(reason);
-      owner.completion?.abort(reason);
-    }
+    for (const owner of this.inFlight.values())
+      this.cancelRequest(owner, reason);
     this.inFlight.clear();
   }
 
@@ -337,10 +343,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         : undefined;
     const tool = owner?.toolRequest?.tool;
     const request = this.toolRequestForReply(id, owner);
-    const toolList =
-      owner?.tracksToolList === true
-        ? { cursor: owner.toolListCursor }
-        : undefined;
+    const toolList = owner?.toolList;
     request?.beginPublication();
     try {
       const publish = async (): Promise<void> => {
@@ -356,6 +359,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               }
             : message;
         const recovered = await this.recoverProtocolError(reply, tool, request);
+        if (
+          (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
+        )
+          return;
         const advertised =
           toolList !== undefined && id !== undefined
             ? presentOutputSchemasForToolsList(
@@ -567,28 +574,32 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const originalError = isStructured
       ? analysisErrorProjectionSchema.safeParse(structured?.["error"])
       : undefined;
+    const preview =
+      diagnostic === undefined
+        ? undefined
+        : {
+            diagnostic_preview: diagnostic.slice(0, 256),
+            diagnostic_truncated: diagnostic.length > 256,
+          };
     const evidence = failureEvidence(
       "mcp",
       operation,
-      diagnostic === undefined
+      preview === undefined
         ? retainedResult
         : {
             boundary:
               inputDiagnostic === undefined
                 ? "sdk-input-validation"
                 : "mcp-input-validation",
-            diagnostic_preview: diagnostic.slice(0, 256),
-            diagnostic_truncated: diagnostic.length > 256,
+            ...preview,
           },
       originalResult,
     );
-    const recorded = this.recordEvidence?.(evidence);
-    const retained = recorded !== undefined && recorded.ok;
-    const nextStep = retained
-      ? "Export the retained original error through export_evidence_bundle to a caller-selected path. The connection remains usable."
-      : encoded.constraint === "string-length"
-        ? "The original error could not be retained by this server, and repeating the unchanged call fails the same way. Narrow the request so its failure reports less."
-        : "The original error could not be retained by this server. Restart REA with a larger REA_MCP_MAX_RESPONSE_BYTES and a matching client receive buffer, then retry.";
+    const { nextStep, limits } = this.delivery.recoverErrorOverflow(
+      evidence,
+      this.currentEvidenceWriter(),
+      encoded.constraint,
+    );
     const projected = mcpResponseOverflowProjection({
       completed: false,
       constraint: encoded.constraint,
@@ -612,27 +623,8 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         result_budget_bytes: budget,
         response_bytes_at_least: encoded.bytesAtLeast,
         constraint: encoded.constraint,
-        ...(diagnostic === undefined
-          ? {}
-          : {
-              diagnostic_preview: diagnostic.slice(0, 256),
-              diagnostic_truncated: diagnostic.length > 256,
-            }),
-        ...(retained
-          ? {
-              evidence_reference: {
-                kind: "retained-evidence",
-                evidence_id: evidence.evidence_id,
-              },
-            }
-          : { retention: recorded === undefined ? "unavailable" : "failed" }),
-        ...(recorded !== undefined && !recorded.ok
-          ? {
-              retention_error: projectAnalysisErrorWithoutPartialObservation(
-                recorded.error,
-              ),
-            }
-          : {}),
+        ...preview,
+        ...limits,
       },
       targetContent,
     );
