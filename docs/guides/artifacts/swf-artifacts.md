@@ -922,6 +922,13 @@ and string, trait and object references. A `byte-array` value is hexadecimal.
 An externalizable class needs an application-specific decoder. The reader
 omits the preview when it encounters one.
 
+[AMF3 vectors and dictionaries](https://rtmp.veriskope.com/pdf/amf3-file-format-spec.pdf#page=12)
+store their element or pair count in `value`. A vector keeps its `fixed`
+flag. An object vector also keeps the declared `type_name`. A dictionary
+keeps its `weak_keys` flag. To read dictionary pair zero, select its direct
+children with `key` 0 and 1. Each subsequent pair uses the next two
+positions. Keys can themselves be objects or references.
+
 REA only reads packet data. It never visits a target URI or interprets XML.
 A packet can contain up to 4,096 values with up to 32 levels below the
 root. Packets and their combined JSON previews must fit a separate

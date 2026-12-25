@@ -37,7 +37,10 @@ import {
   JavaScriptJsonDocuments,
   type JavaScriptJsonDocumentFacts,
 } from "./JavaScriptJsonDocuments.js";
-import { assertJavaScriptAnalysisActive } from "./JavaScriptAnalysisControl.js";
+import {
+  assertJavaScriptAnalysisActive,
+  completeJavaScriptAnalysisSteps,
+} from "./JavaScriptAnalysisControl.js";
 import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactReferences.js";
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type {
@@ -95,9 +98,9 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
 }> => {
   const state = emptyArtifactAnalysis();
   const sourceIndices: number[] = [];
-  const packageTypeFor = createJavaScriptPackageTypeLookup(
-    fileSet,
-    state.jsonDocuments,
+  const packageTypeFor = await completeJavaScriptAnalysisSteps(
+    createJavaScriptPackageTypeLookupSteps(fileSet, state.jsonDocuments),
+    signal,
   );
   let interruption: AnalysisError | null = null;
   const selectedFileCount =
@@ -122,8 +125,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       analysisStarted = true;
       if (file.kind !== "javascript" || !file.text.included) {
         assertJavaScriptAnalysisActive(signal);
-        analyzeArtifactMetadata(file, state, signal);
-        assertJavaScriptAnalysisActive(signal);
+        await analyzeArtifactMetadata(file, state, signal);
         continue;
       }
       const admittedProjection: {
@@ -416,11 +418,11 @@ const finalizeArtifactAnalysis = (
   };
 };
 
-const analyzeArtifactMetadata = (
+const analyzeArtifactMetadata = async (
   file: JavaScriptArtifactFile,
   state: MutableArtifactAnalysis,
   signal: AbortSignal | undefined,
-): void => {
+): Promise<void> => {
   addStructuredObservations(file, state);
   if (file.kind === "html" && file.text.included) {
     const html = parseHtmlScripts(file.path, file.text.value);
@@ -428,8 +430,11 @@ const analyzeArtifactMetadata = (
     if (html.inlineScripts !== null)
       state.htmlInlineScripts.push(html.inlineScripts);
   }
-  if (file.kind === "source-map")
-    state.sourceMaps.push(parseSourceMap(file, signal));
+  if (file.kind === "source-map") {
+    const sourceMap = await parseSourceMap(file, signal);
+    assertJavaScriptAnalysisActive(signal);
+    state.sourceMaps.push(sourceMap);
+  }
   state.files.push({ file, javascript: null, semantic: null });
 };
 
@@ -471,28 +476,29 @@ const addStructuredObservations = (
   if (json.status === "invalid") state.parseFailures += 1;
 };
 
-export const createJavaScriptPackageTypeLookup = (
+export type JavaScriptPackageTypeLookup = (
+  file: JavaScriptArtifactFile,
+) => JavaScriptPackageType;
+
+export function* createJavaScriptPackageTypeLookupSteps(
   fileSet: JavaScriptArtifactFileSet,
   jsonDocuments: JavaScriptJsonDocuments,
-): ((file: JavaScriptArtifactFile) => JavaScriptPackageType) => {
+): Generator<void, JavaScriptPackageTypeLookup, void> {
   const manifests = new Map<string, JavaScriptArtifactFile>();
-  for (const file of [
-    ...fileSet.files,
-    ...(fileSet.module_type_manifests ?? []),
-  ])
-    if (posix.basename(file.path) === "package.json")
-      manifests.set(
-        `${file.container_sha256}:${posix.dirname(file.path)}`,
-        file,
-      );
-  const unavailableManifests = new Set(
-    fileSet.unavailable_relevant_files
-      .filter(({ path }) => posix.basename(path) === "package.json")
-      .map(
-        ({ path, container_sha256 }) =>
-          `${container_sha256}:${posix.dirname(path)}`,
-      ),
-  );
+  for (const files of [fileSet.files, fileSet.module_type_manifests ?? []]) {
+    for (const file of files) {
+      const { path } = file;
+      if (posix.basename(path) === "package.json")
+        manifests.set(`${file.container_sha256}:${posix.dirname(path)}`, file);
+      yield;
+    }
+  }
+  const unavailableManifests = new Set<string>();
+  for (const { path, container_sha256 } of fileSet.unavailable_relevant_files) {
+    if (posix.basename(path) === "package.json")
+      unavailableManifests.add(`${container_sha256}:${posix.dirname(path)}`);
+    yield;
+  }
   return (file) => {
     for (
       let directory = posix.dirname(file.path);
@@ -516,7 +522,7 @@ export const createJavaScriptPackageTypeLookup = (
     }
     return "unknown";
   };
-};
+}
 
 const parsePackage = (
   file: JavaScriptArtifactFile,
@@ -622,10 +628,10 @@ const parseHtmlScripts = (
   };
 };
 
-const parseSourceMap = (
+const parseSourceMap = async (
   file: JavaScriptArtifactFile,
   signal: AbortSignal | undefined,
-): JavaScriptSourceMapObservation => {
+): Promise<JavaScriptSourceMapObservation> => {
   if (!file.text.included)
     return invalidSourceMap(
       file,
@@ -634,7 +640,10 @@ const parseSourceMap = (
   const observed = inspectLocalSourceMapDeclarations(file.text.value, {
     check: () => assertJavaScriptAnalysisActive(signal),
   });
-  const sources = collectSourceMapOriginals(file, observed.declarations);
+  const sources = await completeJavaScriptAnalysisSteps(
+    collectSourceMapOriginalSteps(file.path, observed.declarations),
+    signal,
+  );
   const limitations = [
     ...observed.limitations,
     ...observed.invalid_sections.map(
@@ -664,25 +673,27 @@ const parseSourceMap = (
   };
 };
 
-const collectSourceMapOriginals = (
-  file: JavaScriptArtifactFile,
+function* collectSourceMapOriginalSteps(
+  mapPath: string,
   declarations: readonly LocalSourceMapDeclaration[],
-): JavaScriptSourceMapOriginal[] =>
-  declarations.map(
-    (
-      { sectionPath, sourceIndex, source, root, content },
+): Generator<void, JavaScriptSourceMapOriginal[]> {
+  const originals: JavaScriptSourceMapOriginal[] = [];
+  for (const [
+    declaration_index,
+    { sectionPath, sourceIndex, source, root, content },
+  ] of declarations.entries()) {
+    originals.push({
+      source_index: sourceIndex,
       declaration_index,
-    ) => {
-      return {
-        source_index: sourceIndex,
-        declaration_index,
-        reference: resolveJavaScriptSourceMapReference(source, root, file.path),
-        content,
-        content_sha256: content === null ? null : sha256Hex(content),
-        section_path: sectionPath,
-      };
-    },
-  );
+      reference: resolveJavaScriptSourceMapReference(source, root, mapPath),
+      content,
+      content_sha256: content === null ? null : sha256Hex(content),
+      section_path: sectionPath,
+    });
+    yield;
+  }
+  return originals;
+}
 
 export const htmlInlineScriptLimitation = ({
   path,

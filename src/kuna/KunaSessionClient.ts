@@ -332,6 +332,7 @@ export class KunaSessionClient implements AnalysisClient {
             operation,
             parsed.error.issues,
             parameters,
+            { schema: analysisSearchQuerySchema },
           ),
         );
       search = parsed.data;
