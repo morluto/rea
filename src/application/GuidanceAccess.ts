@@ -30,6 +30,7 @@ import {
 } from "../contracts/guidanceContracts.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
+  type AnalysisCancelledError,
   AnalysisInputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
@@ -148,21 +149,32 @@ const readPackagedGuide = (
     signal,
   );
 
+type GuidanceInterruption = AnalysisCancelledError | ProviderCleanupError;
+
 type GuidanceBundleRead =
   | { readonly kind: "available"; readonly bundle: GuidanceBundle }
   | { readonly kind: "unavailable"; readonly message: string }
-  | { readonly kind: "cleanup"; readonly error: ProviderCleanupError };
+  | {
+      readonly kind: "failed";
+      readonly error: GuidanceInterruption;
+    };
 
 const unavailableBundle = (message: string): GuidanceBundleRead => ({
   kind: "unavailable",
   message,
 });
 
-const guidanceCleanupFailure = (
+const guidanceInterruption = (
   cause: unknown,
   resources: ArtifactResourceScope,
   operation: string,
-): ProviderCleanupError => {
+  signal: AbortSignal | undefined,
+): GuidanceInterruption | undefined => {
+  if (isAbortOf(cause, signal)) return cancelledBy(operation, signal);
+  const cleanupFailed =
+    cause instanceof RetainedRegularFileCleanupFailure ||
+    (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined);
+  if (!cleanupFailed) return;
   const observation = ArtifactReaderFailure.cleanupObservation(
     cause,
     resources.cleanupResources,
@@ -213,15 +225,8 @@ const readBundle = async (
       files.set(relativePath, content.replaceAll("\r\n", "\n"));
     }
   } catch (cause: unknown) {
-    if (
-      cause instanceof RetainedRegularFileCleanupFailure ||
-      (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
-    )
-      return {
-        kind: "cleanup",
-        error: guidanceCleanupFailure(cause, resources, operation),
-      };
-    if (isAbortOf(cause, signal)) throw cause;
+    const error = guidanceInterruption(cause, resources, operation, signal);
+    if (error !== undefined) return { kind: "failed", error };
     return cause instanceof SkillFileTooLargeError
       ? unavailableBundle(
           "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
@@ -375,13 +380,13 @@ const runGuidanceOperation = async <Value>(
           }
         });
       } catch (cause: unknown) {
-        if (
-          cause instanceof ArtifactReaderFailure &&
-          cause.cleanup !== undefined
-        )
-          return err(guidanceCleanupFailure(cause, resources, operationName));
-        if (isAbortOf(cause, signal))
-          return err(cancelledBy(operationName, signal));
+        const error = guidanceInterruption(
+          cause,
+          resources,
+          operationName,
+          signal,
+        );
+        if (error !== undefined) return err(error);
         defect = { cause };
         throw cause;
       }
@@ -465,7 +470,7 @@ const searchGuidanceInScope = async (
     "search_guidance",
     signal,
   );
-  if (loaded.kind === "cleanup") return err(loaded.error);
+  if (loaded.kind === "failed") return err(loaded.error);
   if (loaded.kind === "unavailable")
     return searchGuidanceResult({
       status: "bundle_unavailable",
@@ -726,7 +731,7 @@ const readGuidanceSectionInScope = async (
     "read_guidance_section",
     signal,
   );
-  if (loaded.kind === "cleanup") return err(loaded.error);
+  if (loaded.kind === "failed") return err(loaded.error);
   if (loaded.kind === "unavailable")
     return readGuidanceSectionResult({
       status: "bundle_unavailable",

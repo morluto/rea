@@ -4,7 +4,11 @@ import {
   phaseGate,
   settledCause,
 } from "../../tests/support/lifecycleHarness.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import {
+  ArtifactResourceScope,
+  ArtifactReaderFailure,
+  AnalysisCleanupLease,
+} from "../resources/index.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { RetainedRegularFileCleanupFailure } from "../process/RegularFileRead.js";
 import { MANAGED_SKILL_FILES } from "./SetupSkill.js";
@@ -12,6 +16,36 @@ import {
   readGuidanceSectionWithReader,
   searchGuidanceWithReader,
 } from "./GuidanceAccess.js";
+
+const foreignCleanup = () =>
+  new ArtifactReaderFailure("unavailable", "unrelated operation", {
+    cleanup: { reason: "previous close failed", resources: ["unrelated file"] },
+    cleanupLeases: [
+      new AnalysisCleanupLease(async () => undefined, ["unrelated file"]),
+    ],
+  });
+
+it("keeps an earlier cleanup failure opaque when guidance is cancelled before admission", async () => {
+  const reason = foreignCleanup();
+  const reader = vi.fn(async () => "");
+  const resources = new ArtifactResourceScope();
+  try {
+    const result = await searchGuidanceWithReader(
+      { query: "needle" },
+      reader,
+      resources,
+      AbortSignal.abort(reason),
+    );
+    expect(reader).not.toHaveBeenCalled();
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(resources.hasPending).toBe(false);
+  } finally {
+    await resources.close();
+  }
+});
 
 const content = (path: string) =>
   path === MANAGED_SKILL_FILES[0] ? "# needle\nInstructions\n" : "# Other\n";
@@ -78,7 +112,7 @@ it.each(["search", "read"] as const)(
     const resources = new ArtifactResourceScope();
     const secondRead = phaseGate();
     const controller = new AbortController();
-    const reason = new Error("stop reading the guidance bundle");
+    const reason = foreignCleanup();
     const paths: string[] = [];
     const initial = await searchGuidanceWithReader(
       { query: "needle" },
@@ -115,6 +149,7 @@ it.each(["search", "read"] as const)(
           operation:
             action === "search" ? "search_guidance" : "read_guidance_section",
           cause: reason,
+          cleanupIncomplete: false,
         },
       });
       expect(paths).toEqual(MANAGED_SKILL_FILES.slice(0, 2));
