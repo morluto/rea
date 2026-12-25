@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stop preparing filtered MCP extraction pages when the request is cancelled. The recorded extraction remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning filtered MCP inventory pages when the request is cancelled. The source Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding large MCP error replies when the client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
