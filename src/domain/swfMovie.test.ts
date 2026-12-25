@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { embeddedImages } from "../../tests/fixtures/swfImage.js";
-import { swfShape, gradientShape } from "../../tests/fixtures/swfShape.js";
+import {
+  swfShape,
+  gradientShape,
+  layeredShape,
+} from "../../tests/fixtures/swfShape.js";
 
 import {
   traceAbc,
@@ -697,6 +701,72 @@ it("spends SVG bytes only on gradients with visible paths", () => {
     ["svg", "svg"],
   );
   expect(result.value.shapes.map((shape) => shape.bytes)).toEqual(previews);
+});
+
+it.each([22, 32, 83] as const)(
+  "keeps each layer's fills below its strokes for shape tag %i",
+  (code) => {
+    const result = decode(swfMovie([layeredShape(code)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe("svg");
+    const paths = shape.bytes.toString().split("<path ").slice(1);
+    expect(paths).toHaveLength(4);
+    expect(paths[0]).toContain('fill="#ff0000"');
+    expect(paths[1]).toContain('stroke="#101820"');
+    expect(paths[2]).toContain('fill="#008000"');
+    expect(paths[2]).toContain("L500 0");
+    expect(paths[3]).toContain('fill="#0000ff"');
+    expect(paths[3]).toContain("M500 0");
+  },
+);
+it("remaps the active style index and keeps gradient IDs distinct across layers", () => {
+  const result = decode(
+    swfMovie([layeredShape(32, { gradients: true, retain: true })]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const svg = result.value.shapes[0]!.bytes.toString();
+  expect(svg.match(/id="fill\d+"/g)).toEqual([
+    'id="fill1"',
+    'id="fill2"',
+    'id="fill3"',
+  ]);
+  expect(svg.match(/url\(#fill\d+\)/g)).toEqual([
+    "url(#fill1)",
+    "url(#fill2)",
+    "url(#fill3)",
+  ]);
+});
+it.each([
+  [2, {}, "unsupported"],
+  [22, { invalid: true }, "malformed"],
+  [32, { cut: true }, "malformed"],
+] as const)(
+  "keeps raw bytes for invalid style replacement %#",
+  (code, options, reason) => {
+    const tag = layeredShape(code, options);
+    const result = decode(swfMovie([tag]));
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe(reason);
+    expect(
+      shape.bytes.equals(
+        tag.subarray((tag.readUInt16LE(0) & 63) === 63 ? 6 : 2),
+      ),
+    ).toBe(true);
+  },
+);
+it("restores the output allowance if the second drawing layer does not fit", () => {
+  const movie = swfMovie([layeredShape(32), swfShape(32)]);
+  const ref = decode(movie);
+  if (!ref.ok) throw new Error(ref.error.message);
+  const allowance = ref.value.shapes[0]!.bytes.length - 1;
+  const result = decode(movie, movie.length, allowance);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes.map((s) => s.metadata.conversion)).toEqual([
+    "limited",
+    "svg",
+  ]);
 });
 
 it("leaves the SVG allowance intact when gradient stops do not fit", () => {
