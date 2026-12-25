@@ -18,7 +18,6 @@ export const NDS_UNREADABLE_AREA_BYTES = 0x3000;
 const HEADER_CRC_OFFSET = 0x15e;
 const LOGO_OFFSET = 0xc0;
 const LOGO_CRC_OFFSET = 0x15c;
-export const NDS_RECOGNITION_BYTES = HEADER_CRC_OFFSET + 2;
 export const NDS_LOGO_CRC = 0xcf56;
 const NDS_CAPACITY_UNIT = 128 * 1024;
 export const NDS_BANNER_MAX_BYTES = 0x23c0;
@@ -85,7 +84,7 @@ export const hasNdsHeader = (prefix: Uint8Array): boolean => {
   if (ndsCrc16(prefix.subarray(LOGO_OFFSET, LOGO_CRC_OFFSET)) === NDS_LOGO_CRC)
     return true;
   return (
-    prefix.length >= NDS_RECOGNITION_BYTES &&
+    prefix.length >= HEADER_CRC_OFFSET + 2 &&
     ndsCrc16(prefix.subarray(0, HEADER_CRC_OFFSET)) ===
       readUint16At(prefix, HEADER_CRC_OFFSET, true)
   );
