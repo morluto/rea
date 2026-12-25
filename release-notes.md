@@ -1126,6 +1126,7 @@
 * **evidence:** preserve recovery options when a reader rejects a bundle ([#22969](https://github.com/morluto/rea/issues/22969)) ([f888533](https://github.com/morluto/rea/commit/f888533623329134ff14836de1232a3818de5fba))
 * **evidence:** retain sources before cancelled comparisons ([#24590](https://github.com/morluto/rea/issues/24590)) ([e0c1300](https://github.com/morluto/rea/commit/e0c1300d9f893a0ed4a3e9440cc0e51b0fdbdffd))
 * **evidence:** stop cancelled bundle comparison hashing ([#24509](https://github.com/morluto/rea/issues/24509)) ([f11e2a7](https://github.com/morluto/rea/commit/f11e2a72ca4c0cb090feb7c3f72d0b910fcdcd19))
+* **evidence:** stop cancelled retained snapshots ([#24694](https://github.com/morluto/rea/issues/24694)) ([466fb9b](https://github.com/morluto/rea/commit/466fb9b2e06d2456e6b5e5df3758f9e3be9cf2f9))
 * **evidence:** stop retained link inspection on cancellation ([#24392](https://github.com/morluto/rea/issues/24392)) ([a9e291c](https://github.com/morluto/rea/commit/a9e291c9ec76a76abe04ed9bded1585c8dd21f7b))
 * **evm:** bound retained interface function pages by bytes ([#19089](https://github.com/morluto/rea/issues/19089)) ([4764adb](https://github.com/morluto/rea/commit/4764adb798e986f5f7a67a9cb9ad5ba8ce2dd126))
 * **evm:** qualify Solidity source-map attribution ([#24231](https://github.com/morluto/rea/issues/24231)) ([2ceb624](https://github.com/morluto/rea/commit/2ceb624a11d3309066d21154829f4047b80281b0))
