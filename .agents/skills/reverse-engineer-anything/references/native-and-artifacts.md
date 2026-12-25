@@ -853,8 +853,9 @@ than additional context/page calls; count the completed task and discovery.
 
 ## Static memory and original file bytes
 
-For Ghidra, `read_bytes` reads initialized analysis memory, including loader
-fixups; it does not read a running process. Check `returned_bytes` and `complete`
+For Ghidra and Kuna, `read_bytes` reads initialized analysis memory, including
+loader fixups; it does not read a running process. Kuna lists each fixup's
+original file bytes in `raw_result.bytes`. Check `returned_bytes` and `complete`
 before decoding a table. An incomplete read is missing coverage, not a zero-filled
 tail. Use `list_segments` to inspect the selected block's initialization and address-space
 facts, and retain unavailable facts as unknown.
