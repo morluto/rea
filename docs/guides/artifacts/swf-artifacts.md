@@ -305,11 +305,18 @@ For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
 
 SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
-a value after an unconditional store in the same action list. A startup
+a value after a store in the same action list. A startup
 script can save a value in `register0` without sharing that binding with a
 nested function or another script. A generated name can also be a property
 on the timeline. REA skips the listing if a member access would collide
 with the name or if a computed timeline key could refer to it.
+
+A class initializer can assign its constructor to a register and a member
+in one expression, such as `(_global)["Board"] = (register0 = function() {});`.
+The receiver and key are evaluated before the constructor. A direct
+function call such as `ASSetPropFlags(register1, null, 1);` can use a
+previously saved prototype. If a guard skips the assignment, REA does
+not assume the new register has a value after the guard.
 
 The reader declines untracked reads, writes to preloaded values and name
 collisions. It also stops when name-based access to a
@@ -832,13 +839,14 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A `lookupswitch` can produce a `switch` when each arm returns, throws
-or jumps to the same instruction after the last arm. A jump appears as
+A `lookupswitch` can produce a `switch` when an arm returns, throws,
+falls through or jumps to a shared exit after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
 continues at that instruction once, so a fallback return or a shared
 call stays outside the switch. The last arm can end there after a
-statement without a jump if its operand stack is empty. Earlier arms
-cannot fall through to another label. An arm can contain
+statement without a jump if its operand stack is empty. Earlier arms can
+fall through to the next label after a statement when the stack is empty
+and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
