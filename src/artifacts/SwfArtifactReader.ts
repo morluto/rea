@@ -22,7 +22,12 @@ const movieRegions = (movie: SwfMovie) => {
     {
       metadata,
       bytes,
-    }: SwfMovie["scripts" | "binaryData" | "sounds" | "shapes"][number],
+    }: SwfMovie[
+      | "scripts"
+      | "binaryData"
+      | "sounds"
+      | "shapes"
+      | "images"][number],
     derived = false,
   ) => ({
     path,
@@ -51,6 +56,15 @@ const movieRegions = (movie: SwfMovie) => {
         `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
         entry,
         entry.metadata.wave_rate_hz !== undefined,
+      ),
+    ),
+    ...movie.images.map((entry, index) =>
+      region(
+        "images/" +
+          String(index + 1) +
+          "." +
+          (entry.metadata.image_format ?? "bin"),
+        entry,
       ),
     ),
     ...movie.shapes.map((entry, index) => {

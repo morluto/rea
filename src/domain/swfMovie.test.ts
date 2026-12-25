@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { embeddedImages } from "../../tests/fixtures/swfImage.js";
 import { swfShape } from "../../tests/fixtures/swfShape.js";
 
 import {
@@ -308,6 +309,111 @@ describe("SWF tag stream", () => {
   it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
   });
+});
+
+it.each(["FWS", "CWS"])(
+  "reads embedded images in definition order from %s",
+  (signature) => {
+    const images = embeddedImages();
+    const tags = Object.values(images).map((image, index) =>
+      swfTag(21, Buffer.concat([Buffer.of(22 + index, 0), image])),
+    );
+    const result = decode(swfMovie(tags, signature));
+    if (!result.ok) throw new Error(result.error.message);
+    let at = TAGS_OFFSET;
+    expect(result.value.images).toHaveLength(3);
+    for (const [i, entry] of result.value.images.entries()) {
+      const bytes = Object.values(images)[i]!;
+      const tag = tags[i]!;
+      expect(entry.metadata).toMatchObject({
+        kind: "swf-image",
+        tag_code: 21,
+        character_id: 22 + i,
+        image_format: Object.keys(images)[i],
+        width: 3,
+        height: 2,
+        normalized_tag_offset: at,
+        normalized_payload_offset: at + tag.length - bytes.length,
+        conversion: "embedded",
+      });
+      expect(entry.bytes.equals(bytes)).toBe(true);
+      at += tag.length;
+    }
+  },
+);
+
+it("keeps a standalone JPEG after the legacy end and start markers", () => {
+  const { jpeg } = embeddedImages();
+  const tag = swfTag(
+    21,
+    Buffer.concat([Buffer.of(22, 0, 255, 217, 255, 216), jpeg]),
+  );
+  const bytes = swfMovie([tag]);
+  bytes[3] = 7;
+  const result = decode(bytes);
+  if (!result.ok) throw new Error(result.error.message);
+  const { metadata, bytes: content } = result.value.images[0]!;
+  expect(content.equals(jpeg)).toBe(true);
+  expect(metadata.normalized_payload_offset).toBe(
+    TAGS_OFFSET + tag.length - jpeg.length,
+  );
+  const declaration = formatMetadataDeclaration(metadata);
+  expect(declaration).toEqual(
+    formatMetadataDeclaration({
+      ...metadata,
+      normalized_tag_offset: 99,
+      normalized_payload_offset: 105,
+    }),
+  );
+  expect(declaration).not.toEqual(
+    formatMetadataDeclaration({ ...metadata, character_id: 88 }),
+  );
+});
+
+it("keeps malformed or unknown image records and subsequent scripts intact", () => {
+  const { jpeg, png, gif } = embeddedImages();
+  const size = Buffer.from(jpeg);
+  size.writeUInt16BE(0xffff, 4);
+  const id = Buffer.of(12, 0);
+  const bad = [
+    Buffer.of(12),
+    Buffer.concat([Buffer.of(0, 0), jpeg]),
+    Buffer.concat([id, Buffer.of(1, 2, 3)]),
+    ...[
+      size,
+      jpeg.subarray(0, -1),
+      png.subarray(0, -1),
+      gif.subarray(0, -1),
+    ].map((buffer) => Buffer.concat([id, buffer])),
+  ];
+  const result = decode(
+    swfMovie([...bad.map((b) => swfTag(21, b)), swfTag(12, Buffer.of(7, 0))]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images.map((i) => i.metadata.conversion)).toEqual([
+    "malformed",
+    "malformed",
+    "unsupported",
+    "malformed",
+    "malformed",
+    "malformed",
+    "malformed",
+  ]);
+  for (const [i, { bytes, metadata }] of result.value.images.entries()) {
+    expect(bytes.equals(bad[i]!)).toBe(true);
+    expect(metadata.image_format).toBeNull();
+  }
+  expect(result.value.scripts[0]?.metadata.reconstruction).toMatchObject({
+    source: "stop();",
+  });
+});
+
+it("leaves compressed image data byte-for-byte even with no expansion allowance", () => {
+  const { png } = embeddedImages();
+  const file = swfMovie([swfTag(21, Buffer.concat([Buffer.of(8, 0), png]))]);
+  const result = decode(file, file.length, 0);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images[0]?.bytes.equals(png)).toBe(true);
 });
 
 it.each([2, 22, 32, 83] as const)(
