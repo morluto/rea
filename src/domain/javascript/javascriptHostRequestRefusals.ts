@@ -41,7 +41,8 @@ const carriesCredentials = (url: string): boolean => {
   if (scheme !== null) return hasUrlCredentials(URL.parse(parsedText));
   return (
     hasUrlCredentials(URL.parse(parsedText, "https://base.invalid/")) &&
-    hasUrlCredentials(URL.parse(parsedText, "extension://base.invalid/"))
+    hasUrlCredentials(URL.parse(parsedText, "extension://base.invalid/")) &&
+    URL.parse(parsedText, "file:///base/") === null
   );
 };
 

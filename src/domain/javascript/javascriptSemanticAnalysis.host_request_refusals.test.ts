@@ -195,6 +195,7 @@ it.each([
 it.each([
   ["mixed slashes", "/\\fixture-user@api.example.test/x"],
   ["an extra slash", "///fixture-user@api.example.test/x"],
+  ["a file-base path", String.raw`//\fixture-user@api.example.test/x`],
 ] as const)("retains the fetch and response consumer for %s", (_name, url) => {
   const { requestOperations } = analyzeJavaScriptSemantics(`
     async function load() {
