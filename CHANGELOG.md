@@ -970,6 +970,8 @@
 
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
+- Run packaged Windows, binary-layout, EVM and Ghidra checks when their shared MCP verifier helper changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
 
 - Count type-wrapped authored budget refusals in the fixed-ceiling CI guard. [#21504](https://github.com/morluto/rea/pull/21504). Thanks @XiaoBinGan.

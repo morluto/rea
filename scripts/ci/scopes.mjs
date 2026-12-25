@@ -61,6 +61,7 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/selected-project-coverage.c",
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
+const VERIFIER_MCP_OWNER = "scripts/lib/verifier-mcp-owner.mjs";
 const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
@@ -357,6 +358,7 @@ const PATH_SCOPES = {
     "scripts/ci/npm-release-state.*",
     "scripts/verify-release-artifact.mjs",
     "scripts/lib/release-package-canary.mjs",
+    VERIFIER_MCP_OWNER,
     "scripts/lib/verify-package-core.*",
     "tests/boundary/mcp/packageCatalogVerification.test.ts",
     "scripts/verify-published-package.mjs",
@@ -637,6 +639,7 @@ const PATH_SCOPES = {
     "src/resources/ArtifactReader.ts",
     "src/domain/analysisError*.ts",
     "scripts/verify-binary-layout.mjs",
+    VERIFIER_MCP_OWNER,
     "scripts/lib/elf-section-name-fixtures.mjs",
     "scripts/lib/large-result-mcp.mjs",
     "scripts/fixtures/binary-layout*",
@@ -664,6 +667,7 @@ const PATH_SCOPES = {
     "src/resources/readStableArtifact*.ts",
     "src/resources/ArtifactReader.ts",
     "scripts/verify-evm-interface.mjs",
+    VERIFIER_MCP_OWNER,
     "scripts/verify-solidity-metadata.mjs",
     "scripts/verify-solidity-source-map.mjs",
     "scripts/fixtures/evm-interface.sol",
@@ -867,6 +871,7 @@ const PATH_SCOPES = {
   ghidra_bridge: [
     ...GHIDRA_ARM_INPUTS,
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
+    VERIFIER_MCP_OWNER,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
     "src/ghidra/GhidraJavaProperties.ts",
