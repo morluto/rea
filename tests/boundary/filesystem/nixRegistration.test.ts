@@ -8,6 +8,8 @@ import {
 const fixture = vi.hoisted(() => ({
   files: new Map<string, string>(),
   links: new Map<string, string>(),
+  scripts: new Map<string, string>(),
+  reads: new Set<string>(),
 }));
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -21,13 +23,18 @@ vi.mock("node:fs", async (importOriginal) => {
     },
     readFileSync: (...args: Parameters<typeof original.readFileSync>) =>
       fixture.files.get(String(args[0])) ?? original.readFileSync(...args),
-    readlinkSync: (...args: Parameters<typeof original.readlinkSync>) =>
-      fixture.links.get(String(args[0])) ?? original.readlinkSync(...args),
+    readlinkSync: (...args: Parameters<typeof original.readlinkSync>) => {
+      fixture.reads.add(String(args[0]));
+      return (
+        fixture.links.get(String(args[0])) ?? original.readlinkSync(...args)
+      );
+    },
     realpathSync: Object.assign(
       (...args: Parameters<typeof original.realpathSync>) =>
         fixture.links.get(String(args[0])) ?? original.realpathSync(...args),
       {
         native: (...args: Parameters<typeof original.realpathSync.native>) =>
+          fixture.scripts.get(String(args[0])) ??
           fixture.links.get(String(args[0])) ??
           original.realpathSync.native(...args),
       },
@@ -107,6 +114,7 @@ it("follows a symlinked launcher to the Nix profile it selects", () => {
   fixture.links.set(profileLauncher, script);
   fixture.links.set(dirname(alias), dirname(alias));
   fixture.links.set(alias, profileLauncher);
+  fixture.scripts.set(alias, script);
   fixture.links.set(packageRoot + "/bin/rea", script);
   fixture.files.set(
     packageRoot + "/lib/node_modules/rea-agents/package.json",
@@ -130,6 +138,7 @@ it("follows a relative launcher link from its real directory", () => {
   fixture.links.set(profileLauncher, script);
   fixture.links.set(dirname(alias), physicalBin);
   fixture.links.set(join(physicalBin, "rea"), "../../../.nix-profile/bin/rea");
+  fixture.scripts.set(alias, script);
   fixture.links.set(packageRoot + "/bin/rea", script);
   fixture.files.set(
     packageRoot + "/lib/node_modules/rea-agents/package.json",
@@ -190,9 +199,48 @@ it("stops a directory link cycle before reaching an unrelated launcher", () => {
   fixture.links.set(root, root);
   fixture.links.set(root + "/links", root + "/more");
   fixture.links.set(root + "/more", root + "/links");
+  const packageRoot = store + "-rea-agents-7.3.0";
+  const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
+  fixture.files.set(script, `#!${node}\n`);
+  fixture.files.set(
+    packageRoot + "/lib/node_modules/rea-agents/package.json",
+    JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+  );
   for (const dir of ["links", "more"])
-    fixture.links.set(root + "/" + dir + "/rea", store + "-other/entry");
+    fixture.links.set(root + "/" + dir + "/rea", script);
   expect(
     nixRegistrationLauncher(root + "/links/rea", node, "linux"),
   ).toBeUndefined();
+});
+
+it("does not read links for a non-REA command in a Nix runtime", () => {
+  const path = "/profiles/other/tool";
+  fixture.scripts.set(path, store + "-other/bin/tool");
+  fixture.links.set(dirname(path), "/profiles/other");
+  fixture.reads.clear();
+  expect(nixRegistrationLauncher(path, node, "linux")).toBeUndefined();
+  expect([...fixture.reads]).toEqual([]);
+});
+
+it("declines a file alias if its target selects a different REA installation", () => {
+  const profile = "/profiles/alternate";
+  const path = "/profiles/shared/selected";
+  const command = profile + "/bin/rea";
+  const scripts = ["7.2.1", "7.2.2"].map((version) => {
+    const root =
+      store + "-rea-agents-" + version + "/lib/node_modules/rea-agents";
+    const script = root + "/scripts/rea.mjs";
+    fixture.files.set(script, `#!${node}\n`);
+    fixture.files.set(
+      root + "/package.json",
+      JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+    );
+    return script;
+  });
+  fixture.links.set(dirname(path), dirname(path));
+  fixture.links.set(profile, store + "-profile");
+  fixture.links.set(path, command);
+  fixture.scripts.set(path, scripts[0]!);
+  fixture.scripts.set(command, scripts[1]!);
+  expect(nixRegistrationLauncher(path, node, "linux")).toBeUndefined();
 });
