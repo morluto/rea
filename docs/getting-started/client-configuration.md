@@ -79,6 +79,13 @@ the client's configured command or reproduce the client's environment. If doctor
 passes but the client disconnects, inspect the client's startup error and registered
 launcher; see [verification scope](../development/client-verification.md#launch-environment-verification).
 
+If doctor stops while reading the tool list, check whether you set
+`REA_MCP_TOOLS_LIST_PAGE_BYTES` in that terminal. A small page can leave too
+little room for one tool or force the list to span more pages than doctor can
+read. If you lowered the setting, remove that override to restore the default,
+then run `rea mcp doctor --json` again. You can ask your agent to do this.
+Changing the page size keeps the same tools.
+
 `rea doctor` has the same limit for provider checks, and reports a provider setting
 the registration's file does not carry as a
 [non-blocking unknown](installation.md#check-readiness-for-your-task).

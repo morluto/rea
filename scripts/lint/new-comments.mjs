@@ -1,8 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname } from "node:path";
-import { parse } from "@babel/parser";
-import { Parser } from "yaml";
 import { fixtureComments } from "./fixture-comments.mjs";
 import { gitRepository } from "../ci/git-repository.mjs";
 import { COMPLETENESS_ENUM_MARKERS } from "../verify/completeness-enum-guard.mjs";
@@ -374,7 +372,10 @@ async function comments(path, language, source) {
   if (["assembly", "smali", "proguard", "wat"].includes(language))
     return fixtureComments(language, source);
   if (language === "html") return htmlComments(path, source);
-  if (language === "yaml") return yamlComments([...new Parser().parse(source)]);
+  if (language === "yaml") {
+    const { Parser } = require("yaml");
+    return yamlComments([...new Parser().parse(source)]);
+  }
   if (language !== "javascript") {
     const { getSingletonHighlighter } = await import("shiki");
     const highlighter = await getSingletonHighlighter({
@@ -388,6 +389,7 @@ async function comments(path, language, source) {
       language === "make" ? highlighter.getLanguage("shellscript") : undefined,
     );
   }
+  const { parse } = require("@babel/parser");
   return parse(source, {
     sourceFilename: path,
     sourceType: "unambiguous",

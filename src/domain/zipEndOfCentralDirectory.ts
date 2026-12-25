@@ -139,6 +139,15 @@ export const zipEndUsesSingleVolume = (
   return allowed.includes(disk) && allowed.includes(directoryDisk);
 };
 
+export const zipEndHasClassicDirectoryFields = (
+  end: ZipEndOfCentralDirectory,
+): boolean =>
+  zipEndUsesSingleVolume(end) &&
+  end.entriesOnDisk === end.totalEntries &&
+  end.totalEntries !== ZIP_CLASSIC_DIRECTORY_LIMITS.count &&
+  end.directorySize !== ZIP_CLASSIC_DIRECTORY_LIMITS.size &&
+  end.directoryOffset !== ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
+
 export const zip64LocatorUsesSingleVolume = ({
   disk,
   totalDisks,

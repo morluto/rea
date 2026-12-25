@@ -476,7 +476,10 @@ export const createJavaScriptPackageTypeLookup = (
   jsonDocuments: JavaScriptJsonDocuments,
 ): ((file: JavaScriptArtifactFile) => JavaScriptPackageType) => {
   const manifests = new Map<string, JavaScriptArtifactFile>();
-  for (const file of fileSet.files)
+  for (const file of [
+    ...fileSet.files,
+    ...(fileSet.module_type_manifests ?? []),
+  ])
     if (posix.basename(file.path) === "package.json")
       manifests.set(
         `${file.container_sha256}:${posix.dirname(file.path)}`,

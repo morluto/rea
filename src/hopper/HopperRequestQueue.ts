@@ -17,7 +17,7 @@ import {
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
 import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { ProviderRequestCallerState } from "../domain/providerOperationHealth.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { err, type Result } from "../domain/result.js";
@@ -41,14 +41,6 @@ type HopperCallerState = "waiting" | "settled" | HopperAbandonment["kind"];
 type HopperAbandonment =
   | { readonly kind: "cancelled" }
   | { readonly kind: "timed_out"; readonly timeoutMs: number };
-
-export interface HopperRequestActivity {
-  readonly requestId: number;
-  readonly operation: string;
-  readonly elapsedMs: number;
-  readonly callerState: ProviderRequestCallerState;
-  readonly queuedRequests: number;
-}
 
 type RequestSender = (
   request: {
@@ -210,7 +202,7 @@ export class HopperRequestQueue {
       );
   }
 
-  activity(): HopperRequestActivity | null {
+  activity(): BridgeRequestActivity | null {
     const active = this.#active;
     if (
       active === undefined ||

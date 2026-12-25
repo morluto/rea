@@ -381,13 +381,18 @@ export class ZipArtifactReader implements ArtifactReader {
             this.expandedBytes ??
               artifactExpansionBudgetBytes(this.#source.size),
           ));
-          if (!budget.tryCharge(metadata.declaredSize))
+          if (!budget.tryCharge(metadata.declaredSize)) {
+            const declared =
+              BigInt(budget.used) + BigInt(metadata.declaredSize);
             throw artifactReaderLimitFailure(
               "artifact_limits.expanded_bytes",
               budget.maximum,
               "bytes",
-              BigInt(budget.used) + BigInt(metadata.declaredSize),
+              records.length === declaredEntries
+                ? declared
+                : { lowerBound: declared },
             );
+          }
         }
         if (
           stored !== undefined &&

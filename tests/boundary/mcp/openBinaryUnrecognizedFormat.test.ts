@@ -1,16 +1,18 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 it("reports an unrecognized file's leading bytes and the tools that accept any file", async () => {
   const root = await createTestTempDirectory("rea-open-unrecognized-");
   const path = join(root, "image.bin");
   const content = "plain text, not an executable\n";
   await writeFile(path, content);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   for (const name of ["open_binary", "inspect_artifact"]) {
     const refused = parseMcpToolError(await call(name, { path }));
@@ -53,7 +55,7 @@ it.each([
     const path = join(root, "cut.bin");
     const bytes = Buffer.from(hex, "hex");
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
 
     for (const name of ["open_binary", "inspect_artifact"]) {
       const refused = parseMcpToolError(await call(name, { path }));

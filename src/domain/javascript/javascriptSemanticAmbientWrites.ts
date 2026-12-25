@@ -65,6 +65,7 @@ import { isIntrinsicTypedArrayConstruction } from "./javascriptSemanticTypedArra
 
 const NATIVE_STATIC_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   [
+    ["Array", new Set(["from", "isArray", "of"])],
     [
       "Object",
       new Set([
@@ -159,11 +160,12 @@ export const retainSemanticAmbientEffect = (
   kind: "write" | "escape",
   path: AmbientPath,
   node: t.Node | undefined,
+  receiverEscape?: true,
 ): boolean => {
   const selected = kind === "escape" ? [...path, null] : path;
   const byNode = retainedAmbientEffects.get(state) ?? new Map();
   const keys = byNode.get(node) ?? new Set<string>();
-  const key = JSON.stringify([kind, selected]);
+  const key = JSON.stringify([kind, selected, receiverEscape]);
   if (keys.has(key)) return false;
   keys.add(key);
   byNode.set(node, keys);
@@ -173,7 +175,11 @@ export const retainSemanticAmbientEffect = (
     state.ambientWriteEffects.push({ path: selected, node });
   } else {
     state.ambientEscapes.retain(selected);
-    state.ambientEscapeEffects.push({ path: selected, node });
+    state.ambientEscapeEffects.push({
+      path: selected,
+      node,
+      ...(receiverEscape === undefined ? {} : { receiverEscape }),
+    });
   }
   return true;
 };
@@ -1322,6 +1328,7 @@ export function* indexJavaScriptAmbientWritesSteps(
     node: t.Node;
     target: t.Node;
     browserReceiver: boolean;
+    receiverEscape?: true;
     projection?: AmbientProjection;
   }[] = [];
   const prototypeInspections: {
@@ -1426,8 +1433,17 @@ export function* indexJavaScriptAmbientWritesSteps(
     },
     (node, invocation) => {
       observeOpaqueInvocation?.(node);
-      const retainEscape = (target: t.Node, browserReceiver = false) => {
-        escapes.push({ target, node, browserReceiver });
+      const retainEscape = (
+        target: t.Node,
+        browserReceiver = false,
+        receiverEscape?: true,
+      ) => {
+        escapes.push({
+          target,
+          node,
+          browserReceiver,
+          ...(receiverEscape === undefined ? {} : { receiverEscape }),
+        });
       };
       const arguments_ = t.isTaggedTemplateExpression(node)
         ? node.quasi.expressions
@@ -1475,7 +1491,7 @@ export function* indexJavaScriptAmbientWritesSteps(
         else {
           if (browserMethod !== undefined)
             browserReceiverMethods.add(browserMethod);
-          retainEscape(callee.object, browserMethod !== undefined);
+          retainEscape(callee.object, browserMethod !== undefined, true);
         }
       }
     },
@@ -1600,7 +1616,12 @@ export function* indexJavaScriptAmbientWritesSteps(
   for (const { node, target, method } of staticReceivers) {
     yield;
     if (ambientPathMayObserveAt(state, node, ["global", ...method], "contents"))
-      retainEscapeEffect({ node, target, browserReceiver: false });
+      retainEscapeEffect({
+        node,
+        target,
+        browserReceiver: false,
+        receiverEscape: true,
+      });
     else state.retainedGlobalCallReceivers.add(target);
   }
   const firstInspectionPass =
@@ -1653,7 +1674,13 @@ export function* indexJavaScriptAmbientWritesSteps(
     return changed;
   }
   function retainEscapeEffect(
-    { node, target, browserReceiver, projection }: (typeof escapes)[number],
+    {
+      node,
+      target,
+      browserReceiver,
+      projection,
+      receiverEscape,
+    }: (typeof escapes)[number],
     trackPrototypeInspectionEffects = false,
   ): boolean {
     const resolved = ambientWrites(
@@ -1688,7 +1715,13 @@ export function* indexJavaScriptAmbientWritesSteps(
     for (const path of paths) {
       if (browserReceiver && path.length === 1 && path[0] === "global")
         continue;
-      const retained = retainSemanticAmbientEffect(state, "escape", path, node);
+      const retained = retainSemanticAmbientEffect(
+        state,
+        "escape",
+        path,
+        node,
+        receiverEscape,
+      );
       changed ||=
         retained &&
         trackPrototypeInspectionEffects &&

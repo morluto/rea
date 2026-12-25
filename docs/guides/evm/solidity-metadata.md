@@ -38,3 +38,72 @@ verify source code, compilation, deployment or who produced either file.
 
 `max_file_bytes` (default 4 MiB) and `max_metadata_bytes` (default 16 MiB)
 apply to the next call.
+
+## Map bytecode PCs to source
+
+`map_solidity_source` (CLI `map-solidity-source`) turns byte program counters
+(PCs) into Solidity source positions. It reads the source map in a local solc
+Standard JSON output file and runs offline: it does not compile, execute, or
+fetch sources.
+
+```bash
+rea map-solidity-source /absolute/path/output.json contracts/Vault.sol Vault deployed \
+  --pcs 0 --pcs 412 \
+  --sources '[{"name":"contracts/Vault.sol","path":"/project/contracts/Vault.sol"}]' \
+  --json
+```
+
+Compile with `metadata`, `evm.bytecode` and `evm.deployedBytecode` in
+`outputSelection`. For a Hardhat or Foundry build-info file, save its `output`
+object as a separate file first.
+
+`creation` and `deployed` have different maps, bytecode and generated sources,
+so choose the one your PCs come from. PCs refer to the bytecode in the file. A
+deployed contract can differ from it, and no on-chain code is compared.
+
+### Status of each PC
+
+| `status`                | Meaning                                                   |
+| ----------------------- | --------------------------------------------------------- |
+| `mapped`                | The compiler attributed the instruction to a source       |
+| `compiler_internal`     | The compiler recorded no source for the instruction       |
+| `truncated_instruction` | The bytecode ends inside this PUSH, so no source is shown |
+| `not_instruction_start` | The PC is inside PUSH data; see `instruction.start_pc`    |
+| `beyond_map`            | Data after the mapped code, such as the metadata          |
+| `out_of_range`          | The PC is past the end of the bytecode                    |
+| `unknown_source_id`     | The source ID is not in the file                          |
+| `invalid_entry`         | The source map entry is malformed                         |
+| `association_mismatch`  | The map has more entries than the code has instructions   |
+
+`span` holds byte offsets into the UTF-8 source, not character offsets.
+`source.kind` is `original` or `generated` (compiler-written Yul). If
+`generated_sources` is `not_reported`, the output has no generated-source list:
+recompile with `evm.bytecode.generatedSources` and
+`evm.deployedBytecode.generatedSources`. Older compilers do not emit one. A file
+in which two sources share an ID is refused, because a position could belong to
+either.
+
+### Lines and snippets
+
+Supply source files with `sources` to get lines and snippets. Use an absolute
+path for each file. REA compares each file with the literal content or IPFS
+hash in the compiler metadata:
+
+- `verified`: the bytes match.
+- `mismatch`: the file differs, so no line or snippet is shown.
+- `unverified`: no comparison was possible; `reason` says why.
+
+Generated sources need no file because the compiler output contains their text.
+`source.span_status` explains a missing snippet.
+
+These are compiler attributions, not runtime observations. Optimized and viaIR
+maps can be coarse, and viaIR output can report a modifier depth of 0 even where
+a modifier applies.
+
+`max_artifact_bytes` (default 64 MiB), `max_source_bytes` (default 4 MiB per
+file) and `max_snippet_bytes` (default 240) apply to the next call.
+
+If the compiler output would not fit in REA's memory, the tool stops before
+parsing it and reports the estimated and available bytes. Compile with a
+narrower `outputSelection`, or restart REA with a larger
+`--max-old-space-size`.

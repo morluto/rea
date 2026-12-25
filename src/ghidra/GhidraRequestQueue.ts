@@ -1,4 +1,5 @@
 import { addAbortListener } from "node:events";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -38,7 +39,15 @@ interface QueuedRequest {
 
 export class GhidraRequestQueue {
   readonly #queue: QueuedRequest[] = [];
-  #active = false;
+  #executing = false;
+  #admitted:
+    | {
+        readonly requestId: number;
+        readonly operation: string;
+        readonly startedAt: number;
+        readonly signal: AbortSignal | undefined;
+      }
+    | undefined;
   #closedFailure: GhidraSessionError | undefined;
 
   constructor(
@@ -75,6 +84,18 @@ export class GhidraRequestQueue {
     });
   }
 
+  activity(): BridgeRequestActivity | null {
+    if (this.#admitted === undefined) return null;
+    const { requestId, operation, startedAt, signal } = this.#admitted;
+    return {
+      requestId,
+      operation,
+      elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      callerState: signal?.aborted === true ? "cancelled" : "waiting",
+      queuedRequests: this.#queue.length,
+    };
+  }
+
   failQueued(failure: GhidraSessionError): void {
     this.#closedFailure = failure;
     for (const entry of this.#queue.splice(0)) {
@@ -88,7 +109,7 @@ export class GhidraRequestQueue {
   }
 
   #drain(): void {
-    if (this.#active) return;
+    if (this.#executing) return;
     const entry = this.#queue.shift();
     if (entry === undefined) return;
     this.#release(entry);
@@ -97,11 +118,11 @@ export class GhidraRequestQueue {
       this.#drain();
       return;
     }
-    this.#active = true;
+    this.#executing = true;
     void this.#executeEntry(entry)
       .then(entry.resolve)
       .finally(() => {
-        this.#active = false;
+        this.#executing = false;
         if (this.#closedFailure === undefined) this.#drain();
       });
   }
@@ -168,17 +189,24 @@ export class GhidraRequestQueue {
     try {
       let result: GhidraQueuedRequestResult;
       try {
-        result = await this.execute(
-          entry.method,
-          entry.parameters,
-          interruption === undefined
-            ? entry.options
+        result = await this.execute(entry.method, entry.parameters, {
+          ...entry.options,
+          ...(interruption === undefined
+            ? {}
             : {
-                ...entry.options,
                 signal: interruption.abandon.signal,
                 interrupt: interruption.interrupt.signal,
-              },
-        );
+              }),
+          onAdmitted: (requestId) => {
+            this.#admitted = {
+              requestId,
+              operation: entry.method,
+              startedAt: performance.now(),
+              signal,
+            };
+            entry.options.onAdmitted?.(requestId);
+          },
+        });
       } catch (cause: unknown) {
         result = err(
           cause instanceof GhidraSessionError
@@ -223,6 +251,7 @@ export class GhidraRequestQueue {
           : primary.withCleanupFailure(cleanup.value.error),
       );
     } finally {
+      this.#admitted = undefined;
       clearTimeout(grace);
       listener?.[Symbol.dispose]();
     }
