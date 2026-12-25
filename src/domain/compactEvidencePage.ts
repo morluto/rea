@@ -1,12 +1,17 @@
 import { z } from "zod";
+import { sha256Hex } from "../kernel/sha256Hex.js";
+import { JSON_STRING_CHUNK_CODE_UNITS } from "./jsonStringByteLength.js";
+import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
+import { equalJsonText } from "./jsonSerialization.js";
 import {
+  EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL,
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
 } from "./evidenceRecordSummary.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import { createJsonValueByteSizer } from "./jsonValueByteLength.js";
 
 const summaryRow = evidenceBundleSummarySchema.shape.records.element;
 const linkRow = evidenceLinkInspectionSchema.shape.rows.element;
@@ -35,56 +40,67 @@ export const compactEvidenceLinkInspectionSchema = evidenceLinkInspectionSchema
     rows.every(({ group }) => group < groups.length),
   );
 
-const groupRows = <Row extends { evidence_id: string }>(
-  rows: readonly Row[],
-) => {
+function* groupRows<
+  Row extends { evidence_id: string } & Record<string, JsonValue>,
+>(rows: readonly Row[], kind: string, compactKind: string) {
   if (rows.length < 2) return;
+  const measure = createJsonValueByteSizer();
+  let repeatedBytes = 0;
+  let groupingBytes =
+    measure({ kind: compactKind, groups: [] }) - measure({ kind });
   const indexes = new Map<string, number>();
   const groups: Omit<Row, "evidence_id">[] = [];
-  const references = rows.map(({ evidence_id, ...fields }) => {
-    const key = JSON.stringify(fields);
+  const references: z.infer<typeof referenceSchema>[] = [];
+  for (const { evidence_id, ...fields } of rows) {
+    let bytes = measure(fields, JSON_STRING_CHUNK_CODE_UNITS);
+    let key: string;
+    if (bytes <= JSON_STRING_CHUNK_CODE_UNITS) {
+      key = sha256Hex(JSON.stringify(fields));
+    } else {
+      const streamed = { bytes: 0 };
+      key = yield* canonicalJsonDigestSteps(fields, streamed);
+      bytes = streamed.bytes;
+    }
     let group = indexes.get(key);
     if (group === undefined) {
       group = groups.length;
       groups.push(fields);
       indexes.set(key, group);
+      if (group > 0) groupingBytes++;
+    } else {
+      if (!equalJsonText(fields, groups[group])) return;
+      repeatedBytes += bytes;
     }
-    return { evidence_id, group };
-  });
-  return groups.length === rows.length ? undefined : { groups, references };
-};
+    groupingBytes += measure({ group });
+    references.push({ evidence_id, group });
+    if (references.length % EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL === 0)
+      yield;
+  }
+  return repeatedBytes > groupingBytes ? { groups, references } : undefined;
+}
 
-const smallerPage = <Plain extends JsonValue, Compact extends JsonValue>(
-  page: Plain,
-  compact: Compact,
-): Plain | Compact => {
-  const bytes = jsonValueByteLength(page);
-  return jsonValueByteLength(compact, bytes) < bytes ? compact : page;
-};
-
-export const compactEvidencePage = (
-  page: EvidenceBundleSummary | EvidenceLinkInspection,
-):
+export type EvidenceMetadataPage =
   | EvidenceBundleSummary
   | EvidenceLinkInspection
   | z.infer<typeof compactEvidenceBundleSummarySchema>
-  | z.infer<typeof compactEvidenceLinkInspectionSchema> => {
+  | z.infer<typeof compactEvidenceLinkInspectionSchema>;
+
+export function* compactEvidencePageSteps(
+  page: EvidenceBundleSummary | EvidenceLinkInspection,
+): Generator<void, EvidenceMetadataPage> {
   if (page.kind === "evidence-bundle-summary") {
-    const grouped = groupRows(page.records);
+    const kind = compactEvidenceBundleSummarySchema.shape.kind.value;
+    const grouped = yield* groupRows(page.records, page.kind, kind);
     if (!grouped) return page;
-    return smallerPage(page, {
+    return {
       ...page,
-      kind: "evidence-bundle-summary-compact" as const,
+      kind,
       groups: grouped.groups,
       records: grouped.references,
-    });
+    };
   }
-  const grouped = groupRows(page.rows);
+  const kind = compactEvidenceLinkInspectionSchema.shape.kind.value;
+  const grouped = yield* groupRows(page.rows, page.kind, kind);
   if (!grouped) return page;
-  return smallerPage(page, {
-    ...page,
-    kind: "evidence-link-inspection-compact" as const,
-    groups: grouped.groups,
-    rows: grouped.references,
-  });
-};
+  return { ...page, kind, groups: grouped.groups, rows: grouped.references };
+}

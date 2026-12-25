@@ -3,7 +3,6 @@ import { matchNativeFunctionsInputSchema } from "./native/functionMatchingContra
 import { z } from "zod";
 
 import { artifactFamilyClusteringInputSchema } from "./artifactFamilyClusteringContracts.js";
-import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
   callPathRequestSchema,

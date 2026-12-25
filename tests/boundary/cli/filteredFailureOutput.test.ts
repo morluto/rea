@@ -8,7 +8,7 @@ import { parse as parseYaml } from "yaml";
 import { expect, it } from "vitest";
 
 import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
-import { CliOutcome, logProjected } from "../../../src/cliLogging.js";
+import { CliOutcome, logCliResult } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const runCli = async (arguments_: readonly string[]) => {
@@ -18,13 +18,9 @@ const runCli = async (arguments_: readonly string[]) => {
   registerCliCommand(cli, "trace-application-feature", {
     args: z.object({ path: z.string() }),
     run: ({ args }) =>
-      logProjected(silentLogger, "trace-application-feature", async () => {
-        const input = await parseCliJsonInput(
-          args.path,
-          "trace-application-feature",
-        );
-        return input.ok ? input.value : input.error;
-      }),
+      logCliResult(silentLogger, "trace-application-feature", undefined, () =>
+        parseCliJsonInput(args.path, "trace-application-feature"),
+      ),
   });
   let fallback = "";
   await cli.serve([...arguments_], {

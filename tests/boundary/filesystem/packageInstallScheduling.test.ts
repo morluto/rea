@@ -43,11 +43,15 @@ it.each([
       environment,
       commands: {
         async execNpm(args: string[], { env }: { env: NodeJS.ProcessEnv }) {
+          const macRepack = runner === macOS && args[0] === "pack";
+          const npmWorkers =
+            args[0] === "install" ? workers : environment.UV_THREADPOOL_SIZE;
           expect(env).toEqual({
             ...environment,
-            NODE_OPTIONS: nodeOptions,
-            UV_THREADPOOL_SIZE:
-              args[0] === "install" ? workers : environment.UV_THREADPOOL_SIZE,
+            NODE_OPTIONS: macRepack
+              ? ["--max-semi-space-size=8", inherited].filter(Boolean).join(" ")
+              : nodeOptions,
+            UV_THREADPOOL_SIZE: macRepack ? "1" : npmWorkers,
           });
           if (args[0] === "install") {
             const optionalFree = args.includes("--omit=optional");

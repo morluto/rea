@@ -1,10 +1,10 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const provider = { id: "fixed-fixture", name: "Fixed fixture", version: "1" };
 
@@ -50,16 +50,12 @@ it.each([false, true])(
           ),
       },
     });
-    const client = new Client(
-      { name: "procedure-completion", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "procedure-completion",
+      version: "1",
+    });
 
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const listed = await client.callTool({
         name: "list_procedures",
         arguments: {},
@@ -102,18 +98,11 @@ it("evaluates later alias rows before the MCP completion limit is applied", asyn
       execute: async () => ok(createAnalysisExecution(rows, provider)),
     },
   });
-  const client = new Client(
-    {
-      name: "large-completion-inventory",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "large-completion-inventory",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     expect(await completeProcedure(client, "name_")).toEqual({
       values: Array.from(
         { length: 100 },

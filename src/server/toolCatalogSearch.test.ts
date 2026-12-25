@@ -98,6 +98,16 @@ describe("rankCatalogToolMatches", () => {
     ).toEqual(["zebra_decompile", "alpha_pseudo"]);
   });
 
+  it("compares names case-insensitively and returns the registered spelling", () => {
+    const tools = [
+      createSearchableCatalogTool("alpha_helper", "Decompile a saved result."),
+      createSearchableCatalogTool("zebraDecompile", undefined),
+    ];
+    expect(rankCatalogToolMatches(tools, ["decompile"], "all")).toEqual([
+      "zebraDecompile",
+      "alpha_helper",
+    ]);
+  });
   it("ranks any-word fallback by matched word count, then name matches, then alphabetical", () => {
     expect(
       rankCatalogToolMatches(
@@ -116,6 +126,25 @@ describe("rankCatalogToolMatches", () => {
 });
 
 describe("suggestAdvertisedTools", () => {
+  it("keeps only exact advertised spellings before splitting a name into words", () => {
+    const tools = [
+      { name: "trace_feature" },
+      { name: "trace_application_feature" },
+      { name: "trace_feature" },
+      { name: "Trace-Feature" },
+    ];
+    expect(suggestAdvertisedTools("  TRACE-FEATURE ", tools)).toEqual([
+      "Trace-Feature",
+      "trace_feature",
+    ]);
+    expect(suggestAdvertisedTools("trace-feature", tools, 1)).toEqual([
+      "Trace-Feature",
+    ]);
+    expect(suggestAdvertisedTools("TRACE_FEATURE", tools)).toEqual([
+      "trace_feature",
+    ]);
+  });
+
   it("splits unknown names on underscores, hyphens, and whitespace without edit-distance guessing", () => {
     expect(suggestAdvertisedTools("open-binary", SAMPLE_CATALOG)).toEqual([
       "open_binary",

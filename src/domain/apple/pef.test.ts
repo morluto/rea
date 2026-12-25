@@ -396,6 +396,18 @@ describe("apple PEF domain parser", () => {
     );
   });
 
+  it("reports the file offset and byte bounds of a truncated loader header", async () => {
+    const container = applePefContainer({
+      sections: [{ sectionKind: 4, shareKind: 4, data: Buffer.alloc(20) }],
+    });
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+    expect(result.limitations).toContain(
+      `PEF loader section 0 at file offset ${result.facts.sections[0]?.container_offset} is truncated before the 56-byte loader header: 20 byte(s) are available and 56 byte(s) are required.`,
+    );
+  });
+
   it("ends loader string names at the next loader table", async () => {
     const loaderContainer = (loader: Buffer): Buffer =>
       applePefContainer({

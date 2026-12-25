@@ -1,8 +1,14 @@
 import { expect, it } from "vitest";
 import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRuleTester } from "../support/createRuleTester.js";
-import rule from "../../scripts/lint/rules/typed-resource-refusal.mjs";
+import { createRule } from "../../scripts/lint/rules/typed-resource-refusal.mjs";
+
+const fixture = "src/lint-fixture.ts";
+const rule = createRule({ [fixture]: 1 });
+const baselinedFile = fileURLToPath(
+  new URL(`../../${fixture}`, import.meta.url),
+);
 
 const construct = (options: string) =>
   `new AnalysisResourceConstraintError("op", "memory", "reason", null${options});`;
@@ -11,7 +17,7 @@ createRuleTester().run("typed-resource-refusal", rule, {
   valid: [
     {
       code: construct(""),
-      filename: resolve("src/model/ModelArtifactProvider.ts"),
+      filename: baselinedFile,
     },
     construct(', fixedAllowanceOptions("The allowance", "count")'),
     construct(
@@ -20,18 +26,19 @@ createRuleTester().run("typed-resource-refusal", rule, {
     construct(", { limit: analysisSettingLimit(setting, value, source) }"),
     construct(', { remediationAction: "Raise the setting." }'),
     construct(", { retryable: true, measuredExhaustion: true }"),
+    construct(", { cause, hostCapacity }"),
     construct(", recovery"),
     'new AnalysisInputError("op", { cause });',
   ],
   invalid: [
     {
       code: construct("") + construct(""),
-      filename: resolve("src/model/ModelArtifactProvider.ts"),
+      filename: baselinedFile,
       errors: [{ messageId: "untyped" }, { messageId: "untyped" }],
     },
     {
       code: "const value = 1;",
-      filename: resolve("src/model/ModelArtifactProvider.ts"),
+      filename: baselinedFile,
       errors: [{ messageId: "stale", data: { allowed: "1", actual: "0" } }],
     },
     { code: construct(""), errors: [{ messageId: "untyped" }] },

@@ -1,3 +1,4 @@
+import { CliOutcome, cliFailureOutcome } from "../../../src/cliLogging.js";
 import { registerContractDocumentCommand } from "../../../src/cli/contractDocumentCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import {
@@ -37,7 +38,7 @@ it("keeps a branch-only default out of the branch the caller selects", async () 
     },
     async (input) => {
       received.push(input);
-      return {};
+      return new CliOutcome({});
     },
   );
   const registered = cliCommand(cli, "branch-probe")?.definition;
@@ -74,7 +75,9 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
       const admitted = admittedContractInput(context);
       expect(admittedContractInput(context)).toBe(admitted);
       received.push(admitted.ok ? admitted.value : "refused");
-      return admitted.ok ? {} : { refused: admitted.error.issues.length };
+      return admitted.ok
+        ? new CliOutcome({})
+        : cliFailureOutcome({ refused: admitted.error.issues.length });
     },
   );
   registerContractCommand(
@@ -82,7 +85,7 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
     pino({ enabled: false }),
     { name: "unread_probe", inputSchema },
     { command: "unread-probe", description: "Unread probe" },
-    async () => ({}),
+    async () => new CliOutcome({}),
   );
   const command = (name: string) => {
     const registered = cliCommand(cli, name)?.definition;
@@ -95,11 +98,14 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
   const unreadProbe = command("unread-probe");
   const exitCode = process.exitCode;
   try {
+    process.exitCode = 0;
     await admittedProbe({ name: "ok" });
+    expect(process.exitCode).toBe(0);
     expect(wholeParses).toBe(1);
     await expect(admittedProbe({ name: "blocked" })).resolves.toEqual({
       refused: 1,
     });
+    expect(process.exitCode).toBe(1);
     expect(wholeParses).toBe(2);
     await unreadProbe({ name: "ok" });
     expect(wholeParses).toBe(2);
@@ -138,7 +144,9 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
       const admitted = admittedContractInput(context);
       expect(admittedContractInput(context)).toBe(admitted);
       received.push(admitted.ok ? admitted.value : "refused");
-      return admitted.ok ? {} : { refused: admitted.error.issues.length };
+      return admitted.ok
+        ? new CliOutcome({})
+        : cliFailureOutcome({ refused: admitted.error.issues.length });
     },
   );
   registerContractDocumentCommand(
@@ -150,7 +158,7 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
       description: "Unread document probe",
       document: "Probe",
     },
-    async () => ({}),
+    async () => new CliOutcome({}),
   );
   const command = (name: string) => {
     const registered = cliCommand(cli, name)?.definition;
@@ -167,11 +175,14 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
   const unreadProbe = command("unread-document-probe");
   const exitCode = process.exitCode;
   try {
+    process.exitCode = 0;
     await documentProbe({ name: "ok" });
+    expect(process.exitCode).toBe(0);
     expect(wholeParses).toBe(1);
     await expect(documentProbe({ name: "blocked" })).resolves.toEqual({
       refused: 1,
     });
+    expect(process.exitCode).toBe(1);
     expect(wholeParses).toBe(2);
     await unreadProbe({ name: "ok" });
     expect(wholeParses).toBe(2);

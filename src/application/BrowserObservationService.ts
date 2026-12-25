@@ -47,6 +47,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { createBrowserEvidence } from "./BrowserEvidence.js";
 import {
   admitBrowserCaptureComparison,
@@ -147,9 +148,11 @@ export const discoverWebMcpTools =
 export const compareWebCaptureEvidence = (
   request: unknown,
   lookup?: EvidenceLookup,
+  options?: ExecutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> =>
-  compareResolvedWebCaptures(() =>
-    admitBrowserCaptureComparison(request, lookup),
+  compareResolvedWebCaptures(
+    () => admitBrowserCaptureComparison(request, lookup),
+    options,
   );
 
 export const compareParsedWebCaptureEvidence = (
@@ -162,25 +165,30 @@ export const compareParsedWebCaptureEvidence = (
 
 const compareResolvedWebCaptures = async (
   resolve: () => Result<ResolvedBrowserCaptureComparison, AnalysisError>,
+  options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
+  const operation = "compare_web_captures";
+  const { signal } = options;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
   const resolved = resolve();
   if (!resolved.ok) return resolved;
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return err(cancelledBy(operation, signal));
+  }
   const { input, sources } = resolved.value;
   try {
     return browserEvidence(
-      "compare_web_captures",
+      operation,
       input,
       compareBrowserCaptures(input),
       CDP_BROWSER_PROVIDER_IDENTITY,
-      {},
+      options,
       sources,
     );
   } catch (cause) {
     return err(
-      classifyProviderFailure(
-        cause,
-        comparisonFailureDialect("compare_web_captures"),
-      ),
+      classifyProviderFailure(cause, comparisonFailureDialect(operation)),
     );
   }
 };

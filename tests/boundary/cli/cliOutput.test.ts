@@ -499,17 +499,30 @@ describe("CLI output valued-flag parsing", () => {
   workspaceCliTest(
     "preserves complete JSON errors when native builtin flags follow unusual arguments",
     async ({ cli }) => {
-      for (const arguments_ of [
-        ["providers", "--", "--json", "--token-limit", "5"],
-        ["providers", "--format=json", "--token-limit=5"],
-      ]) {
+      const result = await cli.run({
+        arguments: ["providers", "--format=json", "--token-limit=5"],
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).not.toContain("[truncated:");
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+      });
+    },
+  );
+
+  workspaceCliTest(
+    "reads no output controls after a bare separator",
+    async ({ cli }) => {
+      for (const [arguments_, json] of [
+        [["providers", "--json", "--", "--format", "yaml"], true],
+        [["providers", "--json", "--", "--token-limit"], true],
+        [["providers", "--", "--json", "--token-limit", "5"], false],
+      ] as const) {
         const result = await cli.run({ arguments: arguments_ });
         expect(result.exitCode).toBe(1);
-        expect(result.stdout).not.toContain("[truncated:");
-        expect(JSON.parse(result.stdout)).toMatchObject({
-          ok: false,
-          error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
-        });
+        expect(result.stdout).toContain("Unknown flag: --");
+        expect(result.stdout.startsWith("{")).toBe(json);
       }
     },
   );

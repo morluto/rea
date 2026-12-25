@@ -206,7 +206,7 @@ const linkInfoSchema = z.strictObject({
 const uuidV1DerivedSchema = z.strictObject({
   evidence_kind: z.literal("derived"),
   version: z.literal(1),
-  mac: macSchema,
+  mac: macSchema.nullable(),
   timestamp_iso8601: z.string().nullable(),
   timestamp_100ns: decimalUint64,
 });

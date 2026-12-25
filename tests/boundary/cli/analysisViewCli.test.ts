@@ -821,7 +821,7 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(0);
-    const expected = inspectEvidenceBundle(bundle, options);
+    const expected = await inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
     const summary = evidenceBundleSummarySchema.parse(result.json);
@@ -904,7 +904,7 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(0);
-    const expected = inspectEvidenceBundle(bundle, options);
+    const expected = await inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
     expect(result.json).toMatchObject({

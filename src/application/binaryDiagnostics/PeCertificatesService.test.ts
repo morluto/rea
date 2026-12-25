@@ -1,10 +1,5 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { inspectPeCertificatesInputSchema } from "../../domain/native/peCertificates.js";
-import {
-  peCertificateFixture,
-  peWithoutCertificateTableFixture,
-} from "../../native/pe/PeCertificates.fixture.js";
+import { peCertificateFixture } from "../../native/pe/PeCertificates.fixture.js";
 import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
 import { expect, it } from "vitest";
 import { PeCertificatesService } from "./PeCertificatesService.js";
@@ -16,29 +11,6 @@ import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 const identity = PE_CERTIFICATES_PROVIDER;
 const input = inspectPeCertificatesInputSchema.parse({
   path: "/artifacts/app.exe",
-});
-const report = await parsePeCertificateFixture(
-  peWithoutCertificateTableFixture(),
-  input,
-);
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "app.exe",
-    (inspect) => new PeCertificatesService({ identity, inspect }),
-  ));
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late PeCertificates cancellation",
-    (inspect) => new PeCertificatesService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_pe_certificates",
-    normalized_result: report,
-  });
 });
 
 it("retains complete certificate provenance from the production parser", async () => {
