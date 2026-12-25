@@ -189,7 +189,7 @@
 
 - Read [ActionScript 3 property enumeration](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) when a method saves the result of `hasnext2` in a local variable before reading the updated object or index. Follow keys and values stored in new locals inside the loop body.
 
-- Keep the namespace and member name visible in [ActionScript 3 interface calls](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods), including lookups on Haxe maps. Distinguish private fields by their namespace pool entries, even when the namespace strings match.
+- Keep the namespace and member name visible in [ActionScript 3 interface calls](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods), including lookups on Haxe maps. Distinguish private fields by their namespace pool entries, even when the namespace strings match. Preserve the value before a scope lookup in assignments to those fields.
 
 - Follow parameters and initial values captured by closures, including strings, numbers, Booleans, nulls, empty collections and calculated values. [Source positions](https://github.com/morluto/rea/pull/23839) and [local debug records](https://github.com/morluto/rea/pull/23768) can appear during closure setup, class export and exception handling. Thanks @XiaoBinGan.
 

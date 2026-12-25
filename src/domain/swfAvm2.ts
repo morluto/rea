@@ -397,7 +397,7 @@ export const inferAvm2 = (
             branches.startSwitch(input);
             break;
           case 0x2b:
-            locals.swap(branches.active);
+            locals.swap(branches.active, input.reader.bytes[input.offset]);
             break;
           case 0x2c: {
             const literal = source.string(input.index(pools.strings, false));
