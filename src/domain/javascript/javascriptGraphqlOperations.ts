@@ -151,7 +151,6 @@ const graphqlOperationFromText = (
     if (selection === undefined || !startsGraphqlSelection(lexer))
       return undefined;
 
-    // Validate the real header even when an interpolated selection tail is unavailable.
     const [definition] = parse(`${text.slice(0, selection)}{ _ }`, {
       noLocation: true,
     }).definitions;
