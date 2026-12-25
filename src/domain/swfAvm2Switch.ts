@@ -236,6 +236,14 @@ export class Avm2Switch {
     const length = input.reader.bytes.length;
     if (next === undefined) {
       if (
+        this.#deadExit?.target === input.offset &&
+        input.offset + 4 === this.bounds.guardEnd &&
+        input.reader.bytes[input.offset] === 0x10
+      ) {
+        this.#finish();
+        return "resume";
+      }
+      if (
         this.#deadExit &&
         this.#deadExit.target !== this.bounds.guardEnd &&
         !(
