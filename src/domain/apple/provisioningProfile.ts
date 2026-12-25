@@ -161,6 +161,7 @@ const signedSliceSchema = z.strictObject({
   source: z.enum(["der", "xml"]).nullable(),
   forms_agree: z.boolean().nullable(),
   reason: z.string().nullable(),
+  entitlements: entitlementsSchema.nullable().optional(),
 });
 export type SignedEntitlementSlice = z.infer<typeof signedSliceSchema>;
 
@@ -213,6 +214,12 @@ export const DOCUMENTED_PROVISIONING_KEYS: ReadonlySet<string> = new Set([
   "DER-Encoded-Profile",
 ]);
 
+export const stringValues = (value: unknown): string[] | null =>
+  Array.isArray(value) &&
+  value.every((entry): entry is string => typeof entry === "string")
+    ? value
+    : null;
+
 export const provisioningDistribution = (
   payload: ProvisioningPayload,
 ): ProvisioningProfileFacts["distribution"] => {
@@ -225,7 +232,7 @@ export const provisioningDistribution = (
       kind: "developer-id-or-enterprise",
       basis: ["ProvisionsAllDevices"],
     };
-  if (allDevices === undefined && Array.isArray(devices))
+  if (allDevices === undefined && stringValues(devices) !== null)
     return { kind: "development-or-ad-hoc", basis: ["ProvisionedDevices"] };
   return {
     kind: "unknown",

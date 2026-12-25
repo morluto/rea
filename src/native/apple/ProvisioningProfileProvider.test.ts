@@ -130,6 +130,10 @@ describe("profile files", () => {
       "<key>ProvisionsAllDevices</key><false/>",
       { kind: "unknown", basis: ["ProvisionsAllDevices"] },
     ],
+    [
+      "<key>ProvisionedDevices</key><array><integer>7</integer></array>",
+      { kind: "unknown", basis: ["ProvisionedDevices"] },
+    ],
   ])("classifies %j", async (devices, distribution) => {
     const report = await reportOf({
       path: await profileFile(cmsMessage(profilePlist({ devices }))),
@@ -227,6 +231,24 @@ describe("profile files", () => {
     const failure = await failureOf({ path: await profileFile(bytes) });
     expect(failure).toMatchObject({ failure: { kind } });
     expect(failure.message).toMatch(message);
+  });
+
+  it("names the decoder allowance a profile exhausts", async () => {
+    const failure = await failureOf({
+      path: await profileFile(
+        cmsMessage(
+          profilePlist({
+            extra: `<key>Big</key><array>${"<true/>".repeat(140_000)}</array>`,
+          }),
+        ),
+      ),
+      max_profile_bytes: 16 * 1024 * 1024,
+    });
+    expect(failure).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      retryable: false,
+      fixedAllowance: { limit: 64 * 1024 * 1024 },
+    });
   });
 
   it("reports the budget a larger profile needs", async () => {
@@ -328,6 +350,11 @@ describe("app bundles", () => {
       }),
       /extends beyond its slice/u,
     ],
+    [
+      "missing an entitlement value",
+      signedMacho({ xml: plist("<key>hidden</key>") }),
+      /Missing value for key/u,
+    ],
     ["not Mach-O", Buffer.from("#!/bin/sh\n"), /not a Mach-O/u],
     [
       "mixed",
@@ -357,6 +384,96 @@ describe("app bundles", () => {
       });
     },
   );
+
+  it("shows what each architecture claims when they differ", async () => {
+    const report = await reportOf({
+      path: await macApp(
+        universalMacho([
+          {
+            bytes: signedMacho({ xml: APP_ENTITLEMENTS }),
+            cpuType: 0x0100000c,
+            cpuSubtype: 0,
+          },
+          {
+            bytes: signedMacho({
+              der: derEntitlements({ hidden: true }),
+              cpuType: 0x01000007,
+            }),
+            cpuType: 0x01000007,
+            cpuSubtype: 0,
+          },
+        ]).bytes,
+      ),
+    });
+    expect(report.entitlement_comparison).toMatchObject({
+      status: "unknown",
+      signed: null,
+      slices: [
+        {
+          architecture: "arm64",
+          entitlements: { "keychain-access-groups": ["ABCDE12345.shared"] },
+        },
+        { architecture: "x86_64", entitlements: { hidden: true } },
+      ],
+    });
+  });
+
+  it("refuses a slice whose header is for another architecture", async () => {
+    const { bytes } = universalMacho([
+      {
+        bytes: signedMacho({ xml: APP_ENTITLEMENTS }),
+        cpuType: 0x0100000c,
+        cpuSubtype: 0,
+        tableCpuType: 0x01000007,
+      },
+    ]);
+    const report = await reportOf({ path: await macApp(bytes) });
+    expect(report.entitlement_comparison).toMatchObject({
+      status: "unknown",
+      slices: [
+        {
+          architecture: "x86_64",
+          status: "unreadable",
+          reason: expect.stringContaining("disagrees with its Mach-O header"),
+        },
+      ],
+    });
+  });
+
+  it("does not settle a comparison on a key that is declared twice", async () => {
+    const repeated = plist("<key>hidden</key><false/><key>hidden</key><true/>");
+    const signedTwice = await reportOf({
+      path: await macApp(signedMacho({ xml: repeated })),
+    });
+    expect(signedTwice.entitlement_comparison).toMatchObject({
+      status: "unknown",
+      reason: expect.stringContaining("more than once"),
+      signed: { hidden: true },
+      claims: [],
+      slices: [{ status: "read", reason: expect.stringContaining('"hidden"') }],
+    });
+    const withDer = await reportOf({
+      path: await macApp(
+        signedMacho({ xml: repeated, der: derEntitlements({ hidden: true }) }),
+      ),
+    });
+    expect(withDer.entitlement_comparison).toMatchObject({
+      status: "compared",
+      slices: [{ source: "der", forms_agree: null }],
+      claims: [{ key: "hidden", result: "not-in-allowlist" }],
+    });
+    const allowedTwice = await reportOf({
+      path: await macApp(
+        signedMacho({ xml: APP_ENTITLEMENTS }),
+        cmsMessage(profilePlist({ extra: "<key>Entitlements</key><dict/>" })),
+      ),
+    });
+    expect(allowedTwice.entitlement_comparison).toMatchObject({
+      status: "unknown",
+      reason: expect.stringContaining("allowlist is ambiguous"),
+      claims: [],
+    });
+  });
 
   it("does not compare when DER-Encoded-Profile cannot be decoded", async () => {
     const report = await reportOf({
@@ -433,6 +550,28 @@ describe("IPAs", () => {
         reason: expect.stringContaining("Fixture"),
       },
       other_profiles: [`${app}/embedded.mobileprovision`],
+    });
+  });
+
+  it("keeps the profile when Info.plist is damaged", async () => {
+    const path = join(
+      await files({
+        "a.ipa": await zipWith([
+          { name: `${app}/Info.plist`, data: plist("<key>A</key>") },
+          {
+            name: `${app}/embedded.mobileprovision`,
+            data: cmsMessage(profilePlist()),
+          },
+        ]),
+      }),
+      "a.ipa",
+    );
+    expect(await reportOf({ path })).toMatchObject({
+      profile: { distribution: { kind: "development-or-ad-hoc" } },
+      entitlement_comparison: {
+        status: "unknown",
+        reason: expect.stringContaining("Missing value for key"),
+      },
     });
   });
 

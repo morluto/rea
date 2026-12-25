@@ -11,13 +11,18 @@ import type {
 export interface SignedEntitlements {
   readonly slice: SignedEntitlementSlice;
   readonly entitlements: Entitlements | null;
+  readonly ambiguous: boolean;
 }
 
 const signedByEverySlice = (
   slices: readonly SignedEntitlements[],
 ):
   | { readonly entitlements: Entitlements }
-  | { readonly entitlements: null; readonly reason: string } => {
+  | {
+      readonly entitlements: null;
+      readonly reason: string;
+      readonly differ?: true;
+    } => {
   const unread = slices.find(({ slice }) => slice.status === "unreadable");
   if (unread !== undefined)
     return {
@@ -41,6 +46,7 @@ const signedByEverySlice = (
   )
     return {
       entitlements: null,
+      differ: true,
       reason:
         "The executable's slices are not signed with the same entitlements.",
     };
@@ -52,6 +58,7 @@ export const compareSignedEntitlements = (
   allowlist: {
     readonly source: "der" | "plist";
     readonly entitlements: Entitlements;
+    readonly ambiguous: boolean;
   } | null,
   platform: "macos" | "other",
   profilePresent: boolean,
@@ -60,7 +67,11 @@ export const compareSignedEntitlements = (
   const facts = {
     allowlist_source: allowlist?.source ?? null,
     signed: signed.entitlements,
-    slices: slices.map(({ slice }) => slice),
+    slices: slices.map(({ slice, entitlements }) =>
+      signed.entitlements === null && signed.differ === true
+        ? { ...slice, entitlements }
+        : slice,
+    ),
   };
   const unknown = (reason: string): EntitlementComparison => ({
     status: "unknown",
@@ -75,6 +86,15 @@ export const compareSignedEntitlements = (
       profilePresent
         ? "The profile's entitlement allowlist could not be read."
         : "The bundle has no embedded profile to compare with.",
+    );
+  const repeated = slices.find(({ ambiguous }) => ambiguous);
+  if (repeated !== undefined)
+    return unknown(
+      `The ${repeated.slice.architecture} slice's entitlements declare a key more than once, so what the app claims is ambiguous.`,
+    );
+  if (allowlist.ambiguous)
+    return unknown(
+      "The profile's property list declares a key more than once, so its entitlement allowlist is ambiguous.",
     );
   return {
     status: "compared",
