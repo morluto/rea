@@ -1,4 +1,4 @@
-import { BinaryReader } from "../domain/binaryContainer.js";
+import { createBinaryReaderCache } from "../domain/binaryContainer.js";
 import { Buffer } from "node:buffer";
 import { byteToHex } from "../kernel/byteToHex.js";
 import {
@@ -22,7 +22,6 @@ const STATE_BIT_NAMES: readonly (readonly [number, string])[] = [
   [0x20, "header-invalid"],
 ];
 
-/** Normalized FFS file header observation before section walking. */
 export interface FfsFileHeader {
   readonly absoluteBase: number;
   readonly localBase: number;
@@ -60,22 +59,8 @@ interface UnconfirmedFfsState {
   readonly rawState: number;
 }
 
-/**
- * Parse one FFS header at a local position; null when framing is unconfirmed.
- * Checksum findings are observations on the header,
- * not rejections — invalid files stay in the inventory with their notes.
- */
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const ffsFileReaders = new WeakMap<Buffer, BinaryReader>();
-
-function ffsFileReader(buffer: Buffer): BinaryReader {
-  let reader = ffsFileReaders.get(buffer);
-  if (reader === undefined) {
-    reader = new BinaryReader(buffer, true, "FFS file");
-    ffsFileReaders.set(buffer, reader);
-  }
-  return reader;
-}
+const ffsFileReader = createBinaryReaderCache(true, "FFS file");
 
 export function parseFfsFileHeader(
   region: ScanRegion,
@@ -115,8 +100,6 @@ function observeFfsFileHeader(
   const stateFlags = STATE_BIT_NAMES.filter(
     ([bit]) => (normalizedState & bit) !== 0,
   ).map(([, name]) => name);
-  // PI state is the highest set bit. An incomplete or invalid header supplies
-  // only its fixed extent; the stored size cannot consume the next file.
   const state = stateFlags.at(-1);
   if (state === undefined) return { kind: "unconfirmed-state", rawState };
   const unusableState =
@@ -198,10 +181,6 @@ function observeFfsFileHeader(
   };
 }
 
-/**
- * Header checksum: sum of all header bytes with the State byte and the
- * IntegrityCheck.File byte set to zero must reach zero (mod 256).
- */
 function verifyFfsHeaderChecksum(
   buffer: Buffer,
   localBase: number,
@@ -221,7 +200,6 @@ function verifyFfsHeaderChecksum(
   return total === 0;
 }
 
-/** Check the file's fixed integrity marker or its declared body checksum. */
 export function checkFfsFileIntegrity(
   region: ScanRegion,
   header: FfsFileHeader,
@@ -268,7 +246,6 @@ export interface FfsPaddingRange {
   readonly length: number;
 }
 
-/** Identify a bounded FFS alignment span whose bytes differ from erase polarity. */
 export function unexpectedFfsPadding(
   region: ScanRegion,
   start: number,
@@ -307,7 +284,6 @@ type FfsHeaderRead =
       readonly padding: FfsPaddingRange | null;
     };
 
-/** Read a file and its alignment within a region starting at the volume base. */
 export function readFfsHeader(
   region: ScanRegion,
   local: number,

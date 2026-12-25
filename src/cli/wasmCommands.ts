@@ -1,5 +1,5 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
 import { wasmArtifactModule } from "../composition/wasm.js";
 import { COMPARE_WASM_INTERFACES_CONTRACT } from "../contracts/wasm/wasmComparisonContracts.js";
@@ -12,7 +12,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Resolve all caller-selected artifact paths through the shared workflow. */
 export const registerWasmCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -43,7 +42,7 @@ export const registerWasmCommands = (
             ? { ok: true, value: result.value.evidence }
             : result;
         },
-      ).then(projectCliAnalysisResult),
+      ).then(cliOutcomeFromProjection),
   );
   const service = wasmArtifactModule.create(environment);
   registerContractCommand(
@@ -51,7 +50,6 @@ export const registerWasmCommands = (
     logger,
     wasmArtifactModule.contract,
     {
-      command: wasmArtifactModule.cliCommand,
       description: "Inspect an explicit local WASM artifact with WABT",
       positionals: ["path"],
       callerPaths: ["path", "glue_paths", "candidate_paths"],

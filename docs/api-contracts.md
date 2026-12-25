@@ -1,18 +1,56 @@
 # Offline API contract inventory
 
 `inspect_api_contract` / `rea inspect-api-contract` supports local OpenAPI JSON
-and GraphQL SDL (`format: "graphql-sdl"`). Neither profile contacts endpoints.
+(`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
+and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
+
+For YAML input, pass `--contract-format openapi-yaml` on the CLI or
+`format: "openapi-yaml"` in MCP. The filename extension does not select
+the parser. The CLI's `--format` option controls output, so you can read a
+YAML specification and return JSON:
+
+```sh
+rea inspect-api-contract ./openapi.yaml --contract-format openapi-yaml --detail complete --json
+```
 
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
-3.0, 3.1 or 3.2 JSON document. It inventories inline operation slots under
-`paths`; the facts describe declarations, not implemented, reachable or
-authorized runtime behavior. YAML, AsyncAPI, callbacks/webhooks, schema graphs,
-contract diffs and traffic correlation are outside this version.
+3.0, 3.1 or 3.2 JSON document; `openapi-yaml` reads the same declarations from
+an equivalent YAML document. Both inventory operations declared under `paths`,
+including those reached through same-document Path Item references. These facts
+describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
+diffs and traffic correlation are outside this version.
 
-The OpenAPI importer never resolves references, opens sibling documents, evaluates
-examples or contacts declared servers. OpenAPI 3.2 `query` and
+YAML is composed into a JSON-compatible shape before inventory. Anchors,
+aliases and recognised tags are interpreted during composition. Comments
+leave the declarations unchanged but contribute to the artifact digest.
+
+For example, inspect a YAML document declaring `GET /notes` with
+`operationId: listNotes`, then add a comment above the document and
+inspect the same path again.
+
+```sh
+rea inspect-api-contract spec.yaml --contract-format openapi-yaml --detail complete --json
+```
+
+The `contract_id` and `operation_id` change. Filtering the new inventory
+by the earlier `operation_ids` value returns no rows. Use the earlier
+`operation_key` in the `operation_keys` filter to locate the same method
+and path, then compare `declared_id` and the other reported fields.
+
+A local tag the parser cannot resolve (for example `!custom`) is refused
+with an `AnalysisInputError` instead of being inventoried: the tag may define
+the value's meaning, so composing the document without it would report facts
+the author did not write. Remove the tag or use a recognised one to inventory
+the document.
+Unlike JSON, a repeated mapping key is rejected instead of resolving
+last-value-wins: YAML composition cannot express which declaration the author
+meant. `source_coverage.duplicate_json_members` records `last-value-wins` for
+JSON and `rejected` for YAML.
+
+The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
+remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
 `additionalOperations` follow the [Path Item contract](https://spec.openapis.org/oas/v3.2.1.html#path-item-object),
 including case-sensitive additional HTTP method spelling.
 
@@ -37,17 +75,23 @@ returns selected facts immediately, taking precedence over `detail`:
 `paths`, `declared_ids` and `states` filters. Filters combine by intersection;
 empty arrays select nothing. `fields` chooses columns; identity, source pointer,
 state and unknown reason remain. The other collections are
-`path-item-references` (optional `reference_ids`) and `diagnostics` (optional
-`codes`), also with fields and offset/limit. The default page contains 64 rows.
+`path-item-references` (optional `reference_ids` and `states`; select
+`["unresolved","malformed"]` to skip resolved references) and `diagnostics`
+(optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
-Query a retained result with `inspect_analysis_view`, using the same view and
-`source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
-parent ID from `normalized_result.parent_evidence_id`, not the summary's own ID.
+Query a retained result with `inspect_analysis_view`. Set
+`source.kind` to `retained-evidence` and `source.evidence_id` to the summary's
+own ID or its `normalized_result.parent_evidence_id`. Both select the complete
+result for typed views. The `evidence-json` view reads the exact record named
+by the supplied ID.
 These pages use immutable retained facts without rereading the specification.
 Complete Evidence remains available through `get_evidence_bundle`.
 
-CLI defaults to complete Evidence. For a selected answer, save that complete
-Evidence in an absent bundle path:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` if a script reads `normalized_result.operations`
+directly. To select a page and save the full inventory, use a new bundle path:
 
 ```sh
 rea inspect-api-contract ./openapi.json --detail summary \
@@ -57,9 +101,42 @@ rea inspect-api-contract ./openapi.json --detail summary \
 
 Later `rea inspect-analysis-view` can read that bundle through an exact
 `evidence-file` source selection, even after the original specification is
-unavailable. Publication never overwrites an existing file. CLI preserves its
+unavailable. The CLI bundle contains the complete contract, so selecting
+`summary.evidence_id` returns `invalid_request` on `source.evidence_id`.
+If you saved the CLI reply as `reply.json`, use the parent ID to read
+the GET operations again.
+
+```sh
+rea inspect-analysis-view "$(jq -c '{
+  source: {kind: "evidence-file", path: .evidence_bundle.path,
+           evidence_id: .summary.normalized_result.parent_evidence_id},
+  view: {kind: "api-contract", collection: "operations", methods: ["GET"], limit: 20}
+}' reply.json)" --json
+```
+
+Publication never overwrites an existing file. CLI preserves its
 original path spelling in `caller_input_path`; analysis locations and MCP inputs
 use absolute filesystem paths.
+
+### Select one path when several share an operation
+
+Suppose `/first` and `/second` both reference `#/components/pathItems/Shared`
+and its GET operation declares `operationId: listItems`. Filtering by
+`declared_ids` alone returns two rows. Both have the same `source_pointer`
+of `/components/pathItems/Shared/get`, but their paths, operation keys
+and operation IDs differ.
+
+To select the declaration as used at `/second`, combine the declared ID
+and path in the same view. Choose a fresh bundle path.
+
+```sh
+rea inspect-api-contract ./openapi.json --detail summary \
+  --view '{"kind":"api-contract","collection":"operations","declared_ids":["listItems"],"paths":["/second"]}' \
+  --evidence_output ./second.evidence.json --json
+```
+
+The view now has one match. Deduplicating by source pointer would lose
+one of the two paths from the inventory.
 
 ## Identity, provenance and coverage
 
@@ -70,13 +147,14 @@ of revisions; they do not establish equivalence across unrelated APIs, renamed
 path templates or runtime handlers. Declared IDs are not assumed unique.
 The artifact includes the verified byte length, SHA-256 and selected path.
 
-Malformed siblings retain useful declarations plus diagnostics. A Path Item
-`$ref`, including a local fragment, remains unresolved; adjacent inline slots
-are unknown because referenced fields may overlap. Missing or malformed paths
-are explicit, and missing required OpenAPI 3.0 paths does not become a complete
-empty inventory. `source_coverage` is limited to inline paths and records that
-reference resolution and full schema validation were not performed. Page
-exhaustion describes the selected rows and never upgrades source coverage.
+Malformed siblings retain usable declarations and diagnostics. Resolved Path Item
+references include the immediate target pointer. Each operation uses the endpoint
+path and the pointer of its actual declaration. Missing targets, cycles,
+conflicting fields and external references leave adjacent inline slots unknown.
+Missing and malformed paths are explicit, including the required OpenAPI 3.0
+`paths` field. Source coverage describes this operation inventory and records
+that full schema validation was skipped. Page exhaustion describes selected rows
+only.
 
 Structured transport userinfo credentials are excluded from reference URIs;
 `credential_redacted` reports that change, and an ambiguous credential span leaves
@@ -119,7 +197,11 @@ Evidence is attached.
 
 The file-byte allowance and conservative expanded-facts allowance are each
 32 MiB resource policies, not OpenAPI format limits. `max_file_bytes` can lower
-the input allowance. Native JSON parsing additionally checks available heap
+the input allowance. `max_alias_expansions` bounds YAML alias expansion for an
+OpenAPI YAML document (default 100, up to 1,000,000); a document that shares an
+anchor across more nodes than the budget admits is refused with `details.limit`
+naming the parameter, so raise it rather than editing the anchors. Native JSON
+parsing additionally checks available heap
 against the shared representation-expansion estimate before decoding. The
 shared JSON nesting limit is 1,000, including uninterpreted schema regions.
 Capacity refusals are typed; reply paging does not increase parser allowances.
@@ -138,8 +220,8 @@ one local document containing operations and fragments. Both MCP paths are
 absolute; CLI accepts relative spellings:
 
 ```sh
-rea inspect-api-contract ./schema.graphql --contractFormat graphql-sdl \
-  --operationsPath ./queries.graphql --detail summary \
+rea inspect-api-contract ./schema.graphql --contract-format graphql-sdl \
+  --operations-path ./queries.graphql --detail summary \
   --view '{"kind":"graphql-contract","collection":"references","limit":20}' \
   --evidence_output ./graphql.evidence.json --json
 ```
@@ -149,7 +231,10 @@ and `diagnostics`. Each supports `fields`, `offset` and `limit` (default 64).
 Exact batch filters include type/field/definition/reference IDs, type names,
 `field_keys` such as `Query.viewer`, owning type names, binding/spread states
 and diagnostic codes. Filters intersect; an empty array selects nothing.
-Identity, source and applicable uncertainty fields always remain. Retained pages
+Identity, source and applicable uncertainty fields always remain. Pages may
+contain fewer rows than the requested limit to fit the view byte allowance.
+Follow `coverage.next_offset` to continue. If one row exceeds the allowance,
+select fewer fields or export the complete Evidence. Retained pages
 and bundle-based queries use the same `graphql-contract` views without rereading
 SDL or rebuilding its schema model.
 
@@ -162,6 +247,38 @@ reason. Rejected schema construction keeps declarations but cannot supply truste
 bindings. Missing or duplicate fragment names remain explicit. Fragments are
 visited once in their declared type scope and linked by spread edges; cycles
 are never recursively expanded.
+
+### Find references to an aliased GraphQL field
+
+`field_keys` filters the `fields` collection. Passing it to `references`
+returns `invalid_request`. To find uses of `User.name`, first run the
+command above with this view and a fresh bundle path.
+
+```json
+{
+  "kind": "graphql-contract",
+  "collection": "fields",
+  "field_keys": ["User.name"]
+}
+```
+
+Copy the matching `field_id` from `summary.normalized_result.items` and
+the `parent_evidence_id` from `summary.normalized_result`. Substitute them
+for `FIELD_ID` and `PARENT_ID` below, using the same bundle.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"./graphql.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"graphql-contract","collection":"references","schema_field_ids":["FIELD_ID"]}
+}' --json
+```
+
+For a query selecting `viewer { label: name }` where `viewer` returns
+`User`, the resolved row has `field_name: "name"` and `response_key: "label"`.
+The alias changes the response key while the reference still points to
+the same SDL declaration.
+
+### GraphQL coverage and limits
 
 The versioned `graphql-sdl-field-bindings-v1` profile records the GraphQL library
 version. It performs syntax parsing and schema construction for field resolution;

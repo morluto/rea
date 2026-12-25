@@ -1,3 +1,4 @@
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { managedMemberInspectionSchema } from "../managed/managedArtifact.js";
 import { unresolvedDefinitionSchema } from "../managed/managedUnresolvedDefinitions.js";
@@ -15,11 +16,7 @@ const rows = {
   user_strings: member.user_strings.unwrap().shape.literals.element,
   unresolved_definitions: unresolvedDefinitionSchema,
 };
-const pageRequest = {
-  kind: z.literal("managed-members"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const pageRequest = analysisViewPageFields("managed-members");
 const namedRequest = {
   ...pageRequest,
   names: z
@@ -47,50 +44,32 @@ const fieldsOf = <S extends z.ZodEnum>(schema: S) =>
       "Project columns; source_index, row tokens and source offsets always remain. Omit for original full rows.",
     );
 
-/** Filters precede paging; omitted fields preserve the existing full rows. */
+const requestFor = <
+  Collection extends string,
+  Shape extends z.ZodRawShape,
+  Fields extends z.ZodEnum,
+>(
+  collection: Collection,
+  base: Shape,
+  fields: Fields,
+) =>
+  z.strictObject({
+    ...base,
+    collection: z.literal(collection),
+    fields: fieldsOf(fields),
+  });
+
 export const managedMembersViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("types"),
-      fields: fieldsOf(rows.types.keyof()),
-    }),
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("exported_types"),
-      fields: fieldsOf(rows.exported_types.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("fields"),
-      fields: fieldsOf(rows.fields.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("methods"),
-      fields: fieldsOf(rows.methods.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("member_refs"),
-      fields: fieldsOf(rows.member_refs.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("call_edges"),
-      fields: fieldsOf(rows.call_edges.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("field_accesses"),
-      fields: fieldsOf(rows.field_accesses.keyof()),
-    }),
-    z.strictObject({
-      ...pageRequest,
-      collection: z.literal("user_strings"),
-      fields: fieldsOf(rows.user_strings.keyof()),
-    }),
+    requestFor("types", namedRequest, rows.types.keyof()),
+    requestFor("exported_types", namedRequest, rows.exported_types.keyof()),
+    requestFor("fields", declaredRequest, rows.fields.keyof()),
+    requestFor("methods", declaredRequest, rows.methods.keyof()),
+    requestFor("member_refs", declaredRequest, rows.member_refs.keyof()),
+    requestFor("call_edges", declaredRequest, rows.call_edges.keyof()),
+    requestFor("field_accesses", declaredRequest, rows.field_accesses.keyof()),
+    requestFor("user_strings", pageRequest, rows.user_strings.keyof()),
     z.strictObject({
       ...pageRequest,
       collection: z.literal("unresolved_definitions"),
@@ -98,8 +77,6 @@ export const managedMembersViewRequestSchema = z.discriminatedUnion(
   ],
 );
 
-// Filtered/projected rows always carry this coordinate. Historical unfiltered
-// pages keep their original full-row shape without it.
 const sourceIndex = { source_index: z.int().nonnegative().exactOptional() };
 const rowsOf = <C extends string, S extends z.ZodObject>(
   collection: C,
@@ -112,32 +89,17 @@ const rowsOf = <C extends string, S extends z.ZodObject>(
     unresolved_filter_rows: z.int().nonnegative().exactOptional(),
   });
 
+const tokenRow = { token: true, row_offset: true } as const;
+const declaredRow = { ...tokenRow, declaring_type_token: true } as const;
+
 export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
-  rowsOf(
-    "types",
-    rows.types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "exported_types",
-    rows.exported_types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "fields",
-    rows.fields
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
-  rowsOf(
-    "methods",
-    rows.methods
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
+  rowsOf("types", rows.types.partial().required(tokenRow)),
+  rowsOf("exported_types", rows.exported_types.partial().required(tokenRow)),
+  rowsOf("fields", rows.fields.partial().required(declaredRow)),
+  rowsOf("methods", rows.methods.partial().required(declaredRow)),
   rowsOf(
     "member_refs",
-    rows.member_refs
-      .partial()
-      .required({ token: true, row_offset: true, parent_token: true }),
+    rows.member_refs.partial().required({ ...tokenRow, parent_token: true }),
   ),
   rowsOf(
     "call_edges",
@@ -171,7 +133,6 @@ export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
 
 const nullableCount = z.int().nonnegative().nullable();
 
-/** Keep identity, selection and coverage; member collections remain retained. */
 export const managedMemberSummarySchema = z.strictObject({
   signature_resolution: member.signature_resolution,
   nesting_read: member.nesting_read,

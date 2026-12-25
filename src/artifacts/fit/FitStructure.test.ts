@@ -48,7 +48,6 @@ const shared = (properties: Record<string, Buffer>): FitFixtureImage => ({
   properties,
 });
 
-/** A FIT whose single image node carries exactly these properties. */
 const singleImage = (properties: Record<string, Buffer>): Buffer =>
   devicetreeFixture({
     name: "",
@@ -248,7 +247,7 @@ describe("FIT image data ranges", () => {
         fitFixture({ images: [kernel(), shared(properties)], mode: "offset" }),
       ),
     ).toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringContaining(message),
     });
   });
@@ -271,7 +270,7 @@ describe("FIT image data ranges", () => {
         }),
       ),
     ).toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringMatching(
         /\/images\/chained.*image-data.*\/images\/shared/iu,
       ),
@@ -290,7 +289,7 @@ describe("FIT image data ranges", () => {
         }),
       ),
     ).toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringMatching(
         /overlaps.*\/images\/shared.*devicetree/iu,
       ),
@@ -323,7 +322,7 @@ describe("FIT image data ranges", () => {
     ],
   ])("fails %s", (_name, file, message) => {
     expect(failureOf(file)).toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringContaining(message),
     });
   });
@@ -480,6 +479,21 @@ describe("FIT configurations", () => {
 });
 
 describe("FIT fixed limits", () => {
+  it("reports the devicetree decoded-representation limit as memory", () => {
+    expect(
+      failureOf(
+        devicetreeFixture({
+          name: "",
+          properties: { compatible: Buffer.alloc(6 * 1024 * 1024) },
+        }),
+      ),
+    ).toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+      parserLimit: { name: "max_decoded_bytes" },
+    });
+  });
+
   it("fails more images than the fixed allowance", () => {
     const make = (count: number) =>
       fitFixture({
@@ -568,7 +582,7 @@ describe("FIT fixed limits", () => {
 
   it("fails a structure without /images", () => {
     expect(failureOf(devicetreeFixture())).toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringMatching(/\/images.*missing/iu),
     });
   });
@@ -664,7 +678,7 @@ it("fails an image node that repeats a property name", () => {
     ],
   });
   expect(failureOf(file)).toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringMatching(/duplicate.*property/iu),
   });
 });

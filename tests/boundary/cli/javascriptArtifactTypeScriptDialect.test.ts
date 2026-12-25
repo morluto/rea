@@ -9,8 +9,6 @@ import {
 } from "../../fixtures/javascriptArtifactTypeScriptDialect.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// These complementary rows cover both CLI adapters and carrier formats; both
-// adapters enter the same JavaScript application workflow.
 for (const { command, format } of [
   { command: "analyze-javascript-application", format: "asar" },
   { command: "analyze", format: "directory" },

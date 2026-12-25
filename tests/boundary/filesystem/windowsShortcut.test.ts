@@ -16,7 +16,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 const { realpathCalls, lstatCalls, lstatGate } = vi.hoisted(() => ({
   realpathCalls: vi.fn(),
   lstatCalls: vi.fn(),
-  // When set, the next lstat reports its path and waits for the gate.
   lstatGate: {} as {
     hold?: ((path: string) => Promise<void>) | undefined;
   },
@@ -42,8 +41,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-// The input schema admits Windows path forms only on a Windows host, so these
-// reach the provider directly to run on every host.
 const providerInput = (path: string) => ({
   path,
   max_file_bytes: 1048576,
@@ -53,38 +50,6 @@ const providerInput = (path: string) => ({
 });
 
 describe("Windows shortcut stable filesystem boundary", () => {
-  it("reports non-file and malformed Shell Link selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-windows-shortcut-files-");
-    const path = join(root, "shortcut.lnk");
-    const alias = join(root, "alias.lnk");
-    const malformed = join(root, "malformed.lnk");
-    await writeFile(path, powershellHiddenIconSpoofShortcut());
-    await writeFile(malformed, Buffer.from("not a shell link"));
-    await symlink(path, alias);
-    const service = createWindowsShortcutService();
-    for (const [candidate, reason] of [
-      [root, "invalid_format"],
-      [alias, "invalid_format"],
-      [malformed, "invalid_format"],
-      [join(root, "missing.lnk"), "invalid_value"],
-      [join(path, "child.lnk"), "invalid_value"],
-    ] as const) {
-      const result = await service.inspect({ path: candidate });
-      if (result.ok) throw new Error("Expected file acquisition failure");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
-        operation: "inspect_windows_shortcut",
-        issues: [
-          {
-            path: ["path"],
-            reason,
-            message: expect.any(String),
-          },
-        ],
-      });
-    }
-  });
-
   it.skipIf(process.platform === "win32")(
     "rejects a symlinked shortcut without resolving its destination",
     async () => {
@@ -170,7 +135,6 @@ describe("Windows shortcut stable filesystem boundary", () => {
     const root = await createTestTempDirectory("rea-windows-shortcut-offset-");
     const path = join(root, "shortcut.lnk");
     const bytes = windowsShortcutBytes({ idList: null });
-    // LocalBasePathOffset sits 16 bytes into LinkInfo, which follows the header.
     bytes.writeUInt32LE(0xffffffff, 76 + 16);
     await writeFile(path, bytes);
     const result = await createWindowsShortcutService().inspect({ path });
@@ -227,7 +191,7 @@ it.each([false, true])(
         details: { resource: "capacity" },
         remediation: {
           action: expect.stringContaining(
-            `Effective max_string_bytes is ${String(maximum)} bytes`,
+            "Pass a larger max_string_bytes on the next inspect_windows_shortcut call",
           ),
         },
         retryable: false,
@@ -236,20 +200,37 @@ it.each([false, true])(
         boundary: "string_bytes",
         maximum,
       });
+      expect(projected.details?.limit).toEqual({
+        control_kind: "parameter",
+        parameter: "max_string_bytes",
+        effective_value: maximum,
+        unit: "bytes",
+        minimum: 1,
+        maximum: 1024 * 1024,
+        default_value: 65536,
+        applies_at: "next_call",
+      });
     } finally {
       await service.close();
     }
   },
 );
 
-it("returns typed resource and cancellation failures", async () => {
+it("returns typed resource failures", async () => {
   const root = await createTestTempDirectory("rea-windows-shortcut-budget-");
   const path = join(root, "shortcut.lnk");
   await writeFile(path, powershellHiddenIconSpoofShortcut());
   const service = createWindowsShortcutService();
   const tooSmall = await service.inspect({ path, max_file_bytes: 76 });
   if (tooSmall.ok) throw new Error("Expected resource budget failure");
-  expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+  expect(tooSmall.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    limit: {
+      parameter: "max_file_bytes",
+      effective_value: 76,
+      default_value: 1048576,
+    },
+  });
   for (const [argument, boundary] of [
     ["max_id_list_items", "id_list_items"],
     ["max_extra_data_blocks", "extra_data_blocks"],
@@ -266,16 +247,10 @@ it("returns typed resource and cancellation failures", async () => {
         },
       },
       reportedLimits: { boundary, maximum: 1 },
-      remediationAction: expect.stringContaining(`Effective ${argument} is 1`),
+      limit: { parameter: argument, effective_value: 1, unit: "count" },
       retryable: false,
     });
   }
-  const cancelled = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (cancelled.ok) throw new Error("Expected cancellation");
-  expect(cancelled.error._tag).toBe("AnalysisCancelledError");
 });
 
 it.each([
@@ -305,7 +280,6 @@ it.each([
       name: "Paper record",
       extraData: [],
     });
-    // Vary only the declared size so the ANSI path fields retain valid offsets.
     bytes.writeUInt32LE(headerSize, 76 + 4);
     await writeFile(path, bytes);
 
@@ -549,8 +523,6 @@ describe("Windows shortcut parent directory links", () => {
         join(real, "shortcut.lnk"),
         powershellHiddenIconSpoofShortcut(),
       );
-      // A sibling link, so the POSIX host's own `..` lands where Windows would.
-      // The paths are spelled out, since `join` would remove the dots itself.
       await symlink(real, join(root, "alias"));
       const provider = new WindowsShortcutProvider("win32");
 

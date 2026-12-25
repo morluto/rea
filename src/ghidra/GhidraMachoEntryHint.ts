@@ -1,7 +1,10 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { decodeMachoFixedName } from "../domain/apple/appleMachoNames.js";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
-import { MAX_LOAD_COMMAND_BYTES } from "../domain/apple/machoLoadCommandReader.js";
-import { readMachoLoadCommandTableHeader } from "../domain/apple/machoLoadCommands.js";
+import {
+  MAX_LOAD_COMMAND_BYTES,
+  readBoundedMachoLoadCommandTableHeader,
+} from "../domain/apple/machoLoadCommands.js";
 import {
   admitMachoSegmentCommand,
   machoSegmentHeaderSize,
@@ -12,20 +15,16 @@ const MH_EXECUTE = 2;
 const MACHO_HEADER_BYTES = 32;
 const MAX_HINT_RECORDS = 65_536;
 
-/** Positional read that may return fewer bytes at the end of the file. */
 export type GhidraSnapshotRangeReader = (
   position: number,
   length: number,
 ) => Promise<Uint8Array>;
 
-/** Whether a procedure selector asks for the C `main` symbol. */
 export const isGhidraMainSelector = (procedure: unknown): boolean => {
   if (typeof procedure !== "string") return false;
   const name = procedure.trim().toLowerCase();
   return name === "main" || name === "_main";
 };
-
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
 
 const readExactly = async (
   read: GhidraSnapshotRangeReader,
@@ -36,10 +35,6 @@ const readExactly = async (
   return bytes.byteLength === length ? bytes : undefined;
 };
 
-/**
- * Artifact-derived candidate for Ghidra's LC_MAIN lookup. The caller must
- * confirm the exact procedure in the loaded program before advising a retry.
- */
 export const ghidraMachoMainEntryCandidate = async (
   read: GhidraSnapshotRangeReader,
   fileSize: number,
@@ -52,13 +47,8 @@ export const ghidraMachoMainEntryCandidate = async (
     Math.min(MACHO_HEADER_BYTES, fileSize),
   );
   if (header === undefined) return undefined;
-  const table = readMachoLoadCommandTableHeader(header, fileSize);
-  if (
-    !table.ok ||
-    table.value === null ||
-    table.value.commandBytes > MAX_LOAD_COMMAND_BYTES
-  )
-    return undefined;
+  const table = readBoundedMachoLoadCommandTableHeader(header, fileSize);
+  if (!table.ok || table.value === null) return undefined;
   const commands = await readExactly(
     read,
     0,
@@ -73,6 +63,8 @@ export const ghidraMachoMainEntryCandidate = async (
       fileSize,
       MAX_LOAD_COMMAND_BYTES,
       MAX_HINT_RECORDS,
+      undefined,
+      table.value,
     );
   } catch (cause: unknown) {
     if (parseFailureFromCause(cause) !== undefined) return undefined;
@@ -117,7 +109,6 @@ export const ghidraMachoMainEntryCandidate = async (
     parsed.header.wide ? 64 : 32,
     fileSize,
   );
-  // Ghidra uses __TEXT.vmaddr + entryoff. Require the file mapping to agree.
   if (
     !admitted.ok ||
     admitted.value.unmapped ||

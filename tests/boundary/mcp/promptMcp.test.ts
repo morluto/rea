@@ -53,7 +53,13 @@ import { createServer } from "../../../src/server/createServer.js";
 import { registerGuidedPrompts } from "../../../src/server/registerPrompts.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  availableFixtureProvider,
+  createFixtureProviderIdentity,
+  supportedFixtureTarget,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import { serveStreamableHttp } from "../../../src/server/http/serveStreamableHttp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
@@ -117,7 +123,6 @@ it("retains rejected MCP and failed session closes while releasing independent p
       serverClose.mockRestore();
     },
     () => closePromptResources(),
-    // Exact owners remain available even when testing a registry-dropping mutation.
     () =>
       closeVerifierResources([
         () => client.close(),
@@ -397,7 +402,6 @@ describe("guided prompt family scope", () => {
     const tools = new Set(
       (await client.listTools()).tools.map(({ name }) => name),
     );
-    // The narrowed scope really does disable the workflows' broader tools.
     expect(tools.has("open_binary")).toBe(true);
     expect(tools.has("analyze_function")).toBe(false);
     expect(tools.has("analyze_javascript_application")).toBe(false);
@@ -446,7 +450,9 @@ it("preserves caller-selected paths and verbatim crash signals", async () => {
   const directory = await createTestTempDirectory("rea-prompt-exact-context-");
   const targetPath = join(directory, "target with trailing space ");
   await writeFile(targetPath, "owned prompt target", "utf8");
-  await expect(readFile(targetPath.trim(), "utf8")).rejects.toThrow();
+  await expect(readFile(targetPath.trim(), "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   const session = fixtureSession();
   const client = await connect(createServer({ kind: "session", session }));
   retainPromptResources(session);
@@ -509,6 +515,7 @@ describe("guided prompt completion registry", () => {
     const client = await connect(createServer({ kind: "session", session }));
     retainPromptResources(session);
 
+    const bundle = vi.spyOn(session, "immutableEvidenceBundle");
     const result = await client.complete({
       ref: { type: "ref/prompt", name: "verify_reconstruction" },
       argument: { name: "comparison_evidence_id", value: "ＥＶ_" },
@@ -518,6 +525,36 @@ describe("guided prompt completion registry", () => {
       total: 150,
       hasMore: true,
     });
+    const newlyRetained = createEvidence(
+      unknownTarget("not-observed"),
+      fixtureProvider,
+      {
+        operation: "fixture-completion-after-write",
+        parameters: {},
+        result: true,
+        confidence: "derived",
+        authority: "analyst-inference",
+      },
+    );
+    expect(session.recordEvidence(newlyRetained).ok).toBe(true);
+    const records = vi.spyOn(session, "recordsForAnalysis");
+    expect(
+      (
+        await client.complete({
+          ref: { type: "ref/prompt", name: "verify_reconstruction" },
+          argument: {
+            name: "comparison_evidence_id",
+            value: newlyRetained.evidence_id.toUpperCase(),
+          },
+        })
+      ).completion,
+    ).toEqual({
+      values: [newlyRetained.evidence_id],
+      total: 1,
+      hasMore: false,
+    });
+    expect(records).not.toHaveBeenCalled();
+    expect(bundle).not.toHaveBeenCalled();
   });
 
   it("emits prompts/list_changed and scopes the updated prompt", async () => {
@@ -651,7 +688,10 @@ it("guided prompt completion avoids cold startup and cancels warm lookup on clos
   );
   await cancellation.start.reached(cancelled, "prompt completion start");
   controller.abort();
-  await expect(cancelled).rejects.toThrow();
+  await expect(cancelled).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   await cancellation.aborted;
 
   const lifecycle = fixture.holdCompletion();
@@ -760,6 +800,87 @@ it.each(["replacement", "shutdown"])(
 );
 
 describe("guided prompt completion lifecycle", () => {
+  it("cancels a procedure completion after the provider returns its inventory", async () => {
+    const controller = new AbortController();
+    const readLastName = vi.fn(() => "last-procedure");
+    const inventory = ok({
+      ...createAnalysisExecution([], createFixtureProviderIdentity()),
+      result: [
+        ...Array.from({ length: 5_999 }, (_, index) => ({
+          address: `0x${index.toString(16)}`,
+          value: `procedure-${index}`,
+        })),
+        {
+          address: "0xffff",
+          get value() {
+            return readLastName();
+          },
+        },
+      ],
+    });
+    let cancellation: NodeJS.Immediate | undefined;
+    const server = new EvidenceMcpServer(
+      { name: "procedure-completion-cancellation", version: "1" },
+      {},
+      undefined,
+      createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
+    );
+    server.enableRequestTracking();
+    registerGuidedPrompts(server, {
+      execute() {
+        if (cancellation === undefined)
+          cancellation = setImmediate(() => controller.abort());
+        return Promise.resolve(inventory);
+      },
+    });
+    const client = new Client(
+      { name: "procedure-completion-client", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    retainPromptResources(client, server);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const clientSend = vi.spyOn(clientTransport, "send");
+    const serverSend = vi.spyOn(serverTransport, "send");
+
+    try {
+      await expect(
+        client.complete(
+          {
+            ref: { type: "ref/prompt", name: "investigate_feature" },
+            argument: { name: "procedure", value: "last-procedure" },
+          },
+          { signal: controller.signal },
+        ),
+      ).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
+      const request = clientSend.mock.calls[0]?.[0];
+      expect(request).toMatchObject({ method: "completion/complete" });
+      expect(await server.drainRequests()).toBe(true);
+      expect(readLastName).not.toHaveBeenCalled();
+      expect(
+        serverSend.mock.calls.some(
+          ([message]) =>
+            request !== undefined &&
+            "id" in request &&
+            "id" in message &&
+            "result" in message &&
+            message.id === request.id,
+        ),
+      ).toBe(false);
+      expect(await complete(client, "procedure", "last-procedure")).toEqual([
+        "last-procedure",
+      ]);
+      expect(readLastName).toHaveBeenCalled();
+    } finally {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+    }
+  });
+
   it("survives a cancelled completion and ignores its late result", async () => {
     let calls = 0;
     const completionStart = phaseGate();
@@ -804,7 +925,10 @@ describe("guided prompt completion lifecycle", () => {
     await withVerifierCleanup(async () => {
       await completionStart.reached(pending, "prompt completion start");
       controller.abort();
-      await expect(pending).rejects.toThrow();
+      await expect(pending).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
       completionStart.release();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1001,18 +1125,8 @@ const deepProvider = (
     promptCapability(identity, "list_documents"),
     promptCapability(identity, "list_procedures"),
   ],
-  inspectAvailability: () => ({
-    status: "available",
-    code: null,
-    reason: null,
-    diagnostics: {},
-  }),
-  inspectTargetSupport: () => ({
-    status: "supported",
-    code: null,
-    reason: null,
-    diagnostics: {},
-  }),
+  inspectAvailability: availableFixtureProvider,
+  inspectTargetSupport: supportedFixtureTarget,
   resolveAnalysisProfile: async () =>
     ok({ profile: createAnalysisProfile(identity, { fixture: true }) }),
   createClient: options.createClient,
@@ -1027,15 +1141,7 @@ const promptCapability = (
   available: true,
   reason: null,
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 

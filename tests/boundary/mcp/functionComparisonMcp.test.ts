@@ -2,6 +2,7 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
+import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import { functionSnapshotFixture } from "../../../src/domain/functionDossierEvidence.fixture.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,75 @@ import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { reconstructionVerificationResultSchema } from "../../../src/domain/reconstructionVerificationSchemas.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
+import { functionCfgDossier } from "../../fixtures/functionCfgDossier.js";
+
+it.each([
+  { entryOffset: 0n, status: "unchanged" },
+  { entryOffset: 0x10n, status: "changed" },
+  { entryOffset: 1n, status: "unknown" },
+])(
+  "compares retained CFG entry blocks through MCP: $status",
+  async ({ entryOffset, status }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Retained CFG comparison must not launch a provider");
+    });
+    const { client } = await createApplicationMcpHarness({ session });
+    const source = (side: "1" | "2", offset: bigint) => {
+      const value = functionCfgDossier(
+        side === "1" ? 0x1000n : 0x2000n,
+        offset,
+      );
+      return createEvidence(
+        {
+          path: `/fixture/cfg-${side}.elf`,
+          sha256: side.repeat(64),
+          format: "elf",
+        },
+        FUNCTION_COMPARISON_EXAMPLE.left.provider,
+        {
+          operation: "analyze_function",
+          parameters: { procedure: value.procedure.address },
+          result: value,
+          confidence: "derived",
+          relationshipCoverage: { status: "complete" },
+        },
+      );
+    };
+    const left = source("1", 0n);
+    const right = source("2", entryOffset);
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right },
+    });
+    expect(
+      response.isError,
+      JSON.stringify(response.structuredContent),
+    ).not.toBe(true);
+    const comparison = parseEvidence(response.structuredContent);
+    expect(comparison.normalized_result).toMatchObject({
+      status,
+      dimensions: expect.arrayContaining([
+        expect.objectContaining({
+          dimension: "cfg",
+          status,
+          left_count: 3,
+          right_count: 3,
+        }),
+      ]),
+    });
+    expect(comparison.evidence_links).toEqual(
+      expect.arrayContaining([left.evidence_id, right.evidence_id]),
+    );
+    for (const original of [left, right])
+      expect(
+        session
+          .exportEvidenceBundle()
+          .records.find(
+            ({ evidence_id }) => evidence_id === original.evidence_id,
+          ),
+      ).toEqual(original);
+  },
+);
 
 it.each([
   { leftSpace: "ram", rightSpace: "ram" },
@@ -288,10 +358,24 @@ describe("function comparison MCP integration", () => {
       },
     });
     expect(result.isError).not.toBe(true);
+    const leftId = FUNCTION_COMPARISON_EXAMPLE.left.evidence_id;
+    const rightId = FUNCTION_COMPARISON_EXAMPLE.right.evidence_id;
     expect(result.structuredContent).toMatchObject({
-      normalized_result: { status: expect.any(String) },
+      parameters: { left_evidence_id: leftId, right_evidence_id: rightId },
+      normalized_result: {
+        status: "changed",
+        summary: { unchanged: 7, changed: 1, unknown: 0 },
+      },
       evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
     });
+    expect(result.structuredContent).toMatchObject({
+      normalized_result: {
+        dimensions: Array.from({ length: 8 }, () =>
+          expect.objectContaining({ evidence_links: [leftId, rightId] }),
+        ),
+      },
+    });
+    const comparison = parseEvidence(result.structuredContent);
     const unknowns = await client.callTool({
       name: "list_unknowns",
       arguments: { domain: "function-comparison" },
@@ -301,6 +385,13 @@ describe("function comparison MCP integration", () => {
         items: [
           expect.objectContaining({
             domain: "function-comparison",
+            status: "contradicted",
+            comparison_conclusion_scope: {
+              comparison_evidence_id: comparison.evidence_id,
+              dimensions: ["calls", "pseudocode"],
+            },
+            supporting_evidence_ids: [leftId, comparison.evidence_id],
+            contradicting_evidence_ids: [rightId],
             recommended_probes: [
               expect.objectContaining({
                 rationale:
@@ -315,7 +406,6 @@ describe("function comparison MCP integration", () => {
 });
 
 describe("function comparison input-kind diagnostics", () => {
-  // Each mismatch is checked once; alternating sides covers both labels.
   it.each([
     { side: "left", mismatch: "operation" },
     { side: "right", mismatch: "predicate" },
@@ -550,6 +640,210 @@ it.each([
     await harness.client.ping();
   },
 );
+
+describe("opt-in function comparison normalized views", () => {
+  const relocationPair = () => {
+    const left = FUNCTION_COMPARISON_EXAMPLE.left;
+    const captured = left.normalized_result as {
+      procedure: Record<string, unknown>;
+    } & Record<string, unknown>;
+    return [
+      left,
+      createEvidence(
+        {
+          path: "/tmp/function-relocated",
+          sha256: "3".repeat(64),
+          format: "mach-o",
+        },
+        left.provider,
+        {
+          operation: left.operation,
+          parameters: left.parameters,
+          result: {
+            ...captured,
+            procedure: {
+              ...captured.procedure,
+              address: "0x2000",
+              name: "FUN_00401100",
+            },
+            basic_blocks: [{ start: "0x2000", end: "0x2001", successors: [] }],
+          },
+          confidence: left.confidence,
+          authority: left.authority,
+        },
+      ),
+    ] as const;
+  };
+
+  it("keeps the exact contract when the caller does not opt in", async () => {
+    const [left, right] = relocationPair();
+    const { client } = await createApplicationMcpHarness();
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right },
+    });
+    const evidence = parseEvidence(response.structuredContent);
+    expect(evidence.normalized_result).not.toHaveProperty("normalized_views");
+    expect(evidence.parameters).not.toHaveProperty("include_normalized_views");
+  });
+
+  it("returns labelled views that cite both Evidence records when requested", async () => {
+    const [left, right] = relocationPair();
+    const { client } = await createApplicationMcpHarness();
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right, include_normalized_views: true },
+    });
+    expect(response.isError).not.toBe(true);
+    const exact = client.callTool({
+      name: "compare_functions",
+      arguments: { left, right },
+    });
+    const evidence = parseEvidence(response.structuredContent);
+    const exactResult = sessionOutputSchemas.compare_functions.parse(
+      (await exact).structuredContent,
+    ).normalized_result;
+    expect(evidence.parameters).toMatchObject({
+      left_evidence_id: left.evidence_id,
+      right_evidence_id: right.evidence_id,
+      include_normalized_views: true,
+    });
+    expect(evidence.parameters).not.toHaveProperty(
+      "max_named_symbol_code_units",
+    );
+    expect(evidence.normalized_result).toMatchObject({
+      normalized_views: {
+        policy: "rea-address-normalized-text-v1",
+        views: [
+          {
+            dimension: "pseudocode_normalized",
+            evidence_links: [left.evidence_id, right.evidence_id],
+          },
+          {
+            dimension: "assembly_normalized",
+            evidence_links: [left.evidence_id, right.evidence_id],
+          },
+        ],
+      },
+    });
+    expect(
+      (evidence.normalized_result as { dimensions: unknown }).dimensions,
+    ).toEqual(exactResult.dimensions);
+  });
+
+  it("records a caller-set named-symbol allowance and requires the views for it", async () => {
+    const [left, right] = relocationPair();
+    const { client } = await createApplicationMcpHarness();
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: {
+        left,
+        right,
+        include_normalized_views: true,
+        max_named_symbol_code_units: 2_000_000,
+      },
+    });
+    expect(
+      response.isError,
+      JSON.stringify(response.structuredContent),
+    ).not.toBe(true);
+    expect(parseEvidence(response.structuredContent).parameters).toMatchObject({
+      include_normalized_views: true,
+      max_named_symbol_code_units: 2_000_000,
+    });
+    const withoutViews = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right, max_named_symbol_code_units: 2_000_000 },
+    });
+    expect(withoutViews.isError).toBe(true);
+    expect(JSON.stringify(withoutViews.content)).toContain(
+      "set include_normalized_views to true",
+    );
+  });
+
+  it("returns the same views for retained session references", async () => {
+    const [left, right] = relocationPair();
+    const { client, session } = await createApplicationMcpHarness();
+    for (const evidence of [left, right]) {
+      const recorded = session.recordEvidence(evidence);
+      if (!recorded.ok) throw recorded.error;
+    }
+    const compare = async (inputs: object) => {
+      const response = await client.callTool({
+        name: "compare_functions",
+        arguments: { ...inputs, include_normalized_views: true },
+      });
+      expect(
+        response.isError,
+        JSON.stringify(response.structuredContent),
+      ).not.toBe(true);
+      return parseEvidence(response.structuredContent);
+    };
+    const retained = await compare({
+      left: { kind: "retained-evidence", evidence_id: left.evidence_id },
+      right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+    });
+    const inline = await compare({ left, right });
+    expect(retained.parameters).toMatchObject({
+      left_evidence_id: left.evidence_id,
+      right_evidence_id: right.evidence_id,
+      include_normalized_views: true,
+    });
+    expect(retained.normalized_result).toHaveProperty("normalized_views");
+    expect(retained.normalized_result).toEqual(inline.normalized_result);
+  });
+});
+
+describe("opt-in normalized view line-diff allowances", () => {
+  it("records caller-set line-diff allowances and refuses them without the views or out of range", async () => {
+    const { left, right } = FUNCTION_COMPARISON_EXAMPLE;
+    const { client } = await createApplicationMcpHarness();
+    const allowances = {
+      max_normalized_diff_edits: 20_000,
+      normalized_diff_timeout_ms: 250,
+    };
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right, include_normalized_views: true, ...allowances },
+    });
+    expect(
+      response.isError,
+      JSON.stringify(response.structuredContent),
+    ).not.toBe(true);
+    expect(parseEvidence(response.structuredContent).parameters).toMatchObject({
+      include_normalized_views: true,
+      ...allowances,
+    });
+    const defaults = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right, include_normalized_views: true },
+    });
+    const defaultParameters = parseEvidence(
+      defaults.structuredContent,
+    ).parameters;
+    for (const [parameter, value] of Object.entries(allowances)) {
+      expect(defaultParameters).not.toHaveProperty(parameter);
+      const withoutViews = await client.callTool({
+        name: "compare_functions",
+        arguments: { left, right, [parameter]: value },
+      });
+      expect(withoutViews.isError, parameter).toBe(true);
+      expect(JSON.stringify(withoutViews.content)).toContain(
+        `${parameter} bounds the normalized views; set include_normalized_views to true`,
+      );
+      const outOfRange = await client.callTool({
+        name: "compare_functions",
+        arguments: {
+          left,
+          right,
+          include_normalized_views: true,
+          [parameter]: 0,
+        },
+      });
+      expect(outOfRange.isError, parameter).toBe(true);
+    }
+  });
+});
 
 it("advertises Swift literal coverage as a pair through the MCP SDK", async () => {
   const harness = await createApplicationMcpHarness();

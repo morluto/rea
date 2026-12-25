@@ -156,7 +156,6 @@ const nestedInspection = (
     ),
   };
 };
-// Historical Evidence has neither nesting facts nor declared-name digests.
 const compare = (
   left: ReturnType<typeof nestedInspection>,
   right: ReturnType<typeof nestedInspection>,
@@ -350,8 +349,6 @@ describe("managed member comparison of nested types", () => {
   });
 
   it("pairs members of same-named nested types by their enclosing types", () => {
-    // Moving each Inner under the other top-level type turns Fixture.A+Inner
-    // from TypeDef 4 on the left into TypeDef 5 on the right.
     expect(pairs(compare(original, swapped))).toEqual({
       methods: [
         ["0x06000001", "0x06000002", "changed", "exact-il-signature", "exact"],
@@ -366,8 +363,6 @@ describe("managed member comparison of nested types", () => {
   });
 
   it("reports bodies swapped between same-named nested types as changed", () => {
-    // Give each Inner.M its own CIL, then swap the bodies between A and B.
-    // Fixture.A+Inner.M is MethodDef 1 on the left and MethodDef 2 on the right.
     const comparison = compare(original, swapped, {
       left: withCilDigests({
         "0x06000001": "a".repeat(64),
@@ -409,7 +404,6 @@ describe("managed member comparison of nested types", () => {
 
 describe("managed nested type names", () => {
   it("keeps a top-level name containing the separator apart from nesting", () => {
-    // Produce the literal plus sign in PE metadata, which C# identifiers disallow.
     const literal = nestedInspection({
       literalTopLevelName: "Fixture.A+Inner",
     });
@@ -421,7 +415,6 @@ describe("managed nested type names", () => {
       enclosing_type_token: null,
     });
 
-    // Joined names would make both sides' Fixture.A+Inner one ambiguous group.
     expect(pairs(spelled).methods).toEqual([
       ["0x06000001", "0x06000001", "unknown", "exact-il-signature", "exact"],
       ["0x06000003", "0x06000003", "unknown", "exact-il-signature", "exact"],
@@ -430,7 +423,6 @@ describe("managed nested type names", () => {
   });
 
   it("warns of an undecoded counterpart only for the same enclosing type", () => {
-    // Keep only Fixture.B+Inner.M on the right, with an undecoded signature.
     const comparison = compare(original, original, {
       right: (inspection) => ({
         ...inspection,
@@ -675,7 +667,6 @@ describe("managed member comparison path workflow", () => {
   });
 });
 
-/** Each typed failure the composed command's managed runner returned. */
 const observedComparison = () => {
   const runner = createDirectAnalysis({}).runManagedProviderEvidence;
   const targets: string[] = [];
@@ -689,7 +680,6 @@ const observedComparison = () => {
   return { compare, targets, failures };
 };
 
-/** Close owners a failed test left open, before its directory is removed. */
 const releaseOwners = async (
   owners: Iterable<OwnedFileHandle>,
 ): Promise<void> => {
@@ -697,7 +687,6 @@ const releaseOwners = async (
     if (owner.handle.fd >= 0) await owner.close().catch(() => undefined);
 };
 
-/** Release every file owner a typed cleanup failure retained. */
 const releaseRetainedOwners = async (cause: unknown): Promise<void> => {
   if (cause instanceof RetainedRegularFileCleanupFailure)
     await cause.cleanupLease.release();
@@ -790,7 +779,6 @@ it.each(["left", "right"] as const)(
 );
 
 describe("compare-managed-members source failures", () => {
-  // Root and Windows can still read a 0o000 file.
   const deniesUnreadableFiles =
     process.platform !== "win32" && process.getuid?.() !== 0;
   it.each([

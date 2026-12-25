@@ -211,13 +211,21 @@ describe("external DEX method-reference projection", () => {
     async ({ changed }) => {
       await expect(
         analyze(summary, { ...xrefs, ...changed } as typeof xrefs),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({
+        _tag: "AnalysisOutputError",
+        operation: "trace_android_references",
+        reason: "JADX references are incomplete or refer to another target",
+      });
     },
   );
 
   it("does not accept reference-only metadata as an APK class definition", async () => {
     await expect(
       analyze(summary, xrefs, "inspect_android_class"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "AnalysisOutputError",
+      operation: "inspect_android_class",
+      reason: "External prototypes are not an APK class definition",
+    });
   });
 });

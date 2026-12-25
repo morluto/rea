@@ -1,9 +1,9 @@
+import { stringValue } from "./javascriptAstValues.js";
 import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
   failedJavaScriptStaticAnalysis,
   detectVendors,
   registrationKey,
-  stringValue,
 } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptMemberMutationAllowance } from "./javascriptSemanticWorkAllowance.js";
 import {
@@ -11,6 +11,7 @@ import {
   type JavaScriptSemanticPrecisionInput,
 } from "./javascriptSemanticPrecision.js";
 import { createXhrOpenRequestQuery } from "./javascriptNetworkRequests.js";
+import { createWorkletModuleLoadQuery } from "./javascriptWorkletModuleLoads.js";
 import { uniqueSortedBy } from "../canonicalOrdering.js";
 import * as t from "@babel/types";
 import { JavaScriptRouteScan } from "./javascriptRouteScan.js";
@@ -40,7 +41,10 @@ import {
   semanticPrecisionControls,
   semanticResourceLimitReason,
 } from "./javascriptSemanticResourceLimits.js";
-import { createStaticPathIntrinsicQuery } from "./javascriptStaticPathIntrinsics.js";
+import {
+  createNodeBuiltinExportQuery,
+  createStaticPathIntrinsicQuery,
+} from "./javascriptStaticPathIntrinsics.js";
 import { createSemanticExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
 import { finishElectronBrowserWindowsSteps } from "./electronStaticAnalysisBrowser.js";
 import {
@@ -51,6 +55,8 @@ import {
   finishModuleRequireCalls,
   finishSqliteStorageCalls,
   inspectCall,
+  inspectClientSdkNode,
+  finishClientSdkScanSteps,
   inspectRpcNode,
   finishRpcScanSteps,
   indexVitePreloadDependencyTable,
@@ -72,6 +78,7 @@ import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.
 import {
   indexJavaScriptElectronIdentitySteps,
   indexJavaScriptBindingsWithReceiversSteps,
+  type JavaScriptReceiverIndex,
 } from "./javascriptSemanticAnalysis.js";
 import {
   commonJsWrapperRedeclarationCount,
@@ -80,6 +87,7 @@ import {
   type ParsedJavaScriptSource,
 } from "./javascriptSourceParser.js";
 
+import { createJavaScriptClientSdkScan } from "./javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascriptRpcEndpoints.js";
 import {
   hasUncertainTypeOnlyModuleSideEffect,
@@ -92,12 +100,6 @@ import {
   type JavaScriptStaticCoverage,
 } from "./javascriptStaticCoverage.js";
 
-/**
- * Syntax-level facts for a parsed source whose member-mutation phase was
- * refused. Every finding that reads mutation facts is unexamined, so its
- * absence here is not evidence of absence; parser, comment and text facts
- * remain, marked with the refused phase.
- */
 export const memberMutationRefusedJavaScriptStaticAnalysis = (
   source: string,
   file: ParsedJavaScriptSource,
@@ -155,21 +157,22 @@ export const memberMutationRefusedJavaScriptStaticAnalysis = (
   };
 };
 
-/** Static analysis that yields during its source traversal; results are unchanged. */
 export function* analyzeParsedJavaScriptStaticSourceSteps(
   source: string,
   file: ParsedJavaScriptSource,
   precision?: JavaScriptSemanticPrecisionInput,
   memberMutationAllowance?: JavaScriptMemberMutationAllowance,
+  lexicalIndex?: JavaScriptReceiverIndex,
 ): Generator<void, JavaScriptStaticAnalysis> {
   const accumulator = createJavaScriptAnalysisAccumulator(source.length);
-  // One definitions pass serves receiver classification and binding lookup.
-  const index = yield* indexJavaScriptBindingsWithReceiversSteps(
-    file.program,
-    undefined,
-    precision,
-    memberMutationAllowance,
-  );
+  const index =
+    lexicalIndex ??
+    (yield* indexJavaScriptBindingsWithReceiversSteps(
+      file.program,
+      undefined,
+      precision,
+      memberMutationAllowance,
+    ));
   const { bindings, receivers } = index;
   yield* index.indexAmbientWritesSteps();
   if (hasPossibleCommonJsDelegateWrite(bindings))
@@ -178,9 +181,12 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     file.program,
     bindings,
   );
+  const nodeBuiltinExport = createNodeBuiltinExportQuery(index);
   const findings: JavaScriptFindingContext = {
     xhrOpenRequest: createXhrOpenRequestQuery(index),
-    pathIntrinsics: createStaticPathIntrinsicQuery(index),
+    workletModuleLoad: createWorkletModuleLoadQuery(index),
+    pathIntrinsics: createStaticPathIntrinsicQuery(index, nodeBuiltinExport),
+    nodeBuiltinExport,
     browserWindowReceiver: (node, site, suffix) =>
       resolveElectronBrowserWindowReceiver(node, site, suffix, findings, index),
     rendererLoad: (callee, site) =>
@@ -196,10 +202,12 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     electronCandidateBindings: electronIdentity.candidateBindings,
     electronExportIntact: electronIdentity.intactExport,
     electronInvocationPath: electronIdentity.invocationPath,
+    electronBoundCallable: electronIdentity.boundCallable,
     electronAppPathChangePossible: electronIdentity.mayChangeAppPath,
     electronCandidateAppPathChangePossible:
       electronIdentity.candidateMayChangeAppPath,
     rpcScan: createJavaScriptRpcScan(source, receivers.rpcClientRoots, index),
+    clientSdkScan: createJavaScriptClientSdkScan(source, index),
     expressionShapes: createSemanticExpressionShapeResolver(bindings),
   };
   const routeScan = yield* JavaScriptRouteScan.createSteps(
@@ -250,7 +258,6 @@ function* traverseStaticSourceSteps(
   routeScan: JavaScriptRouteScan,
 ): Generator<void, void> {
   yield* traverseJavaScriptAstSteps(file, {
-    // Code that never runs under the bundler convention yields no findings.
     skip: (node) => findings.accumulator.unusedFactoryDefaults.has(node),
     enter: (node, parent) => {
       findings.accumulator.visitedNodes += 1;
@@ -261,6 +268,7 @@ function* traverseStaticSourceSteps(
     },
   });
   yield* finishRpcScanSteps(findings);
+  yield* finishClientSdkScanSteps(findings);
 }
 
 const finalizeStaticAnalysis = (
@@ -274,7 +282,7 @@ const finalizeStaticAnalysis = (
   const wrapperRedeclarations = commonJsWrapperRedeclarationCount(file.errors);
   const typeOnlySideEffect = hasUncertainTypeOnlyModuleSideEffect(file.program);
   const electronObserved = referencesElectronModule(accumulator.references);
-  const resourceLimits = [...bindings.valueResourceLimits].sort();
+  const resourceLimits = [...bindings.observations.valueResourceLimits].sort();
   const controls = semanticPrecisionControls(
     resourceLimits,
     accumulator.electronCallPathLimits ?? [],
@@ -303,7 +311,7 @@ const finalizeStaticAnalysis = (
         ...(accumulator.unknownFindings > 0
           ? ["dynamic-findings" as const]
           : []),
-        ...(bindings.returnedReferenceWidenings.size > 0
+        ...(bindings.observations.returnedReferenceWidenings.size > 0
           ? ["returned-reference-widening" as const]
           : []),
         ...(typeOnlySideEffect
@@ -332,10 +340,10 @@ const finalizeStaticAnalysis = (
   };
   const limitations = [
     ...(loaderCondition === undefined ? [] : [loaderCondition]),
-    ...(bindings.valueResourceLimits.has("alias-selections")
+    ...(bindings.observations.valueResourceLimits.has("alias-selections")
       ? [semanticResourceLimitReason("alias-selections", bindings.precision)]
       : []),
-    ...(bindings.returnedReferenceWidenings.size > 0
+    ...(bindings.observations.returnedReferenceWidenings.size > 0
       ? [RETURNED_REFERENCE_WIDENING_LIMITATION]
       : []),
     ...(accumulator.electronCallPaths?.length
@@ -401,6 +409,17 @@ const finalizeStaticAnalysis = (
     ),
     source_map_urls: accumulator.sourceMaps,
     vendors: detectVendors(source),
+    ...(accumulator.sdkClients.length > 0
+      ? { sdk_clients: accumulator.sdkClients }
+      : {}),
+    ...(accumulator.deferredSdkCalls.length > 0
+      ? {
+          deferred_sdk_calls: finalizeLocatedFindings(
+            accumulator.deferredSdkCalls,
+            accumulator.moduleRangeIndex,
+          ),
+        }
+      : {}),
     electron: {
       ...(accumulator.appPathChanges.length > 0
         ? {
@@ -500,4 +519,5 @@ const inspectNode = (
       specifier: stringValue(node.source),
     });
   inspectRpcNode(node, findings);
+  inspectClientSdkNode(node, findings);
 };

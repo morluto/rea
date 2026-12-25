@@ -1,8 +1,8 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import type { InferiorDispositionState } from "../../../src/domain/debuggerSessionErrors.js";
 import { createEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
@@ -20,24 +20,20 @@ import {
 } from "../../fixtures/debuggerMcp.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
 type RecordEvidence = BinarySession["recordEvidence"];
 
-/**
- * The debugger operations each lifecycle regression drives, independent of
- * the debugger's own manager or bridge shape.
- */
 interface Operations {
   readonly start: () => Promise<Result<unknown, AnalysisError>>;
   readonly execute: () => Promise<Result<Evidence, AnalysisError>>;
   readonly close: () => Promise<
-    Result<{ readonly target_state: "unknown" }, AnalysisError>
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
   >;
   readonly retryCleanup: () => Promise<Result<null, AnalysisError>>;
 }
@@ -47,7 +43,6 @@ interface ToolCall {
   readonly arguments: Readonly<Record<string, JsonValue>>;
 }
 
-/** One debugger family bound on the external-mutation kind. */
 interface Debugger {
   readonly name: string;
   readonly evidence: () => Evidence;
@@ -56,11 +51,8 @@ interface Debugger {
     session: ExternalMutationAdmission,
     recordEvidence: RecordEvidence,
   ) => EvidenceMcpServer;
-  /** The command that observes through the owned debugger. */
   readonly command: ToolCall;
-  /** The next mutation the cleanup retry gates, and the operation it runs. */
   readonly next: { readonly call: ToolCall; readonly runs: keyof Operations };
-  /** The owned close, when the debugger owns a closable session. */
   readonly close?: ToolCall;
 }
 
@@ -110,8 +102,7 @@ const RIZIN: Debugger = {
         execute: async () => {
           const executed = await operations.execute();
           return executed.ok
-            ? // The tools deliver only the Evidence.
-              ok({ result: null as never, evidence: executed.value })
+            ? ok({ result: null as never, evidence: executed.value })
             : executed;
         },
         status: () => undefined,
@@ -174,8 +165,7 @@ const GDB: Debugger = {
         execute: async () => {
           const executed = await operations.execute();
           return executed.ok
-            ? // The tools deliver only the Evidence.
-              ok({ result: null as never, evidence: executed.value })
+            ? ok({ result: null as never, evidence: executed.value })
             : executed;
         },
         status: () => undefined,
@@ -239,10 +229,6 @@ const CUTTER: Debugger = {
   },
 };
 
-/**
- * A failed detach that stays owned until `release()`; the session reads its
- * completion from the claim, as it does from the debugger managers.
- */
 const ownedDetachFailure = (operation: string) => {
   let released = false;
   const error = new AnalysisOutputError(operation, "fixture detach failed", {
@@ -263,7 +249,6 @@ const ownedDetachFailure = (operation: string) => {
 describe.each([RIZIN, GDB, CUTTER])(
   "$name under external-mutation admission",
   (debuggerTools) => {
-    /** Bind the debugger's tools under a real session's admission. */
     const connect = async (
       overrides: Partial<Operations>,
       session = createTestBinarySession(() => {
@@ -280,19 +265,15 @@ describe.each([RIZIN, GDB, CUTTER])(
       const server = debuggerTools.serve(operations, session, (evidence) =>
         session.recordEvidence(evidence),
       );
-      const client = new Client(
-        { name: "debugger-lifecycle", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
+      const client = await linkFixtureClient(server, {
+        name: "debugger-lifecycle",
+        version: "1",
+      });
       onTestFinished(async () => {
         await client.close();
         await server.close();
         await session.close();
       });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       return { client, session };
     };
 
@@ -320,8 +301,6 @@ describe.each([RIZIN, GDB, CUTTER])(
       const nextCalls = next.mock.calls.length;
       const refused = await client.callTool(debuggerTools.next.call);
       expect(refused.isError).toBe(true);
-      // The retry ran and failed, so the cleanup stays owned and the next
-      // mutation waits.
       expect(retryCleanup).toHaveBeenCalledOnce();
       expect(next).toHaveBeenCalledTimes(nextCalls);
 
@@ -338,8 +317,6 @@ describe.each([RIZIN, GDB, CUTTER])(
     });
 
     it("keeps a completed command's Evidence when cancellation arrives during final cleanup", async () => {
-      // A bound analysis target whose provider close (the retirement after
-      // the command) is held, so cancellation lands during final cleanup.
       const [target] = await createBinarySessionTargets();
       const retiring = phaseGate();
       onTestFinished(() => retiring.release());
@@ -376,8 +353,6 @@ describe.each([RIZIN, GDB, CUTTER])(
       retiring.release();
       expect(await command).toBeInstanceOf(Error);
 
-      // The SDK suppresses replies to cancelled calls. Observe the canonical
-      // server result so client rejection alone cannot satisfy the test.
       await waitFor(() =>
         expect(session.hasEvidence(completed.evidence_id)).toBe(true),
       );
@@ -385,7 +360,7 @@ describe.each([RIZIN, GDB, CUTTER])(
       const delivery = partial.mock.results[0];
       if (delivery?.type !== "return")
         throw new Error("Missing server cancellation result");
-      expect(parseMcpToolError(delivery.value)).toMatchObject({
+      expect(parseMcpToolError(await delivery.value)).toMatchObject({
         error: {
           code: "cancelled",
           details: {
@@ -412,17 +387,29 @@ describe.each([RIZIN, GDB, CUTTER])(
         const retryCleanup = vi.fn<Operations["retryCleanup"]>(async () =>
           err(detach.error),
         );
-        const { client } = await connect({ close, retryCleanup });
+        const execute = vi.fn<Operations["execute"]>(async () =>
+          ok(debuggerTools.evidence()),
+        );
+        const { client } = await connect({ close, retryCleanup, execute });
 
         expect((await client.callTool(closeCall)).isError).toBe(true);
-        // Another command is refused while the failed close stays owned.
         const command = await client.callTool(debuggerTools.command);
-        expect(command.isError).toBe(true);
+        expect(parseMcpToolError(command)).toMatchObject({
+          error: {
+            code: "cleanup_incomplete",
+            details: {
+              operation: closeCall.name,
+              cleanup: "incomplete",
+              resources: [SESSION_ID],
+              cleanup_reason: "fixture detach failed",
+            },
+          },
+        });
         expect(retryCleanup).toHaveBeenCalledOnce();
+        expect(execute).not.toHaveBeenCalled();
 
         const retried = await client.callTool(closeCall);
         expect(retried.isError ?? false, JSON.stringify(retried)).toBe(false);
-        // The retried close released its own blocker and was not run again.
         expect(close).toHaveBeenCalledTimes(2);
       },
     );

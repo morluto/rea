@@ -12,9 +12,6 @@ const optionalDurationSchema = {
   anyOf: [durationSchema, { const: -1 }],
 };
 
-// har-schema@2.0.0 omits object types and uses the unknown `min` keyword
-// on duration fields. Own the corrections from HAR 1.2 without changing
-// producer data or mutating the installed schemas.
 const timingsSchema = {
   $id: "timings.json#",
   $schema: "http://json-schema.org/draft-06/schema#",
@@ -40,10 +37,27 @@ interface HarProducerProfile {
   readonly emptyServerAddress?: true;
   readonly unavailableFailedRequestTimings?: true;
   readonly nullPostDataText?: true;
+  readonly emptyCookieExpiry?: true;
+  readonly nullStrings?: true;
 }
 
-// Match exact observed profiles. Chromium DevTools declares WebInspector with
-// the frozen AppleWebKit version from its user agent.
+const OBSERVED_CHARLES_VERSIONS = [
+  "4.0",
+  "4.1.3",
+  "4.2",
+  "4.2.1",
+  "4.2.6",
+  "4.2.7",
+  "4.2.8",
+  "4.5.5",
+  "4.5.6",
+  "4.6.1",
+  "4.6.2",
+  "4.6.3",
+  "4.6.4",
+  "5.2.1",
+];
+
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
     name: "Playwright",
@@ -57,17 +71,39 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     unavailableFailedRequestTimings: true,
   },
   {
+    name: "Playwright",
+    version: "1.65.1",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.65.2",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
     name: "WebInspector",
     version: "537.36",
     label: "Chromium DevTools (WebInspector 537.36)",
     bracketedIpv6: true,
     emptyServerAddress: true,
   },
+  {
+    name: "WebKit Web Inspector",
+    version: "605.1.15",
+    emptyCookieExpiry: true,
+  },
+  { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
   { name: "mitmproxy", version: "12.2.3", nullPostDataText: true },
   { name: "mitmproxy", version: "12.3.1", nullPostDataText: true },
+  ...OBSERVED_CHARLES_VERSIONS.map((version): HarProducerProfile => ({
+    name: "Charles Proxy",
+    version,
+    nullStrings: true,
+  })),
 ];
 
-/** Validation changes tied to observed spelling and the declared producer. */
 interface HarEntryAdaptation {
   readonly producer: string;
   readonly entries: readonly number[];
@@ -77,6 +113,8 @@ interface HarProducerAdaptations {
   readonly bracketedIpv6: HarEntryAdaptation | null;
   readonly emptyServerAddress: HarEntryAdaptation | null;
   readonly failedRequests: HarEntryAdaptation | null;
+  readonly emptyCookieExpiry: HarEntryAdaptation | null;
+  readonly nullStrings?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -128,7 +166,6 @@ const compileHarValidator = (): ValidateFunction => {
   return validate;
 };
 
-/** Validate with pinned HAR 1.2 draft-06 schemas and the owned schema corrections. */
 export const createHarValidator = (): ((
   value: unknown,
 ) => HarProducerAdaptations) => {
@@ -137,8 +174,6 @@ export const createHarValidator = (): ((
     const adaptations = allowObservedProducerRepresentations(value);
     if (!validate(value)) {
       const error = validate.errors?.[0];
-      // AJV messages name the violated constraint, such as the missing
-      // property, without restating any captured value.
       throw new CaptureFormatError(
         "malformed",
         error === undefined
@@ -208,16 +243,65 @@ const adaptServerIpAddress = (
       sets.adaptedEntries.push(ordinal);
     }
   } else if (profile.emptyServerAddress && address === "") {
-    // DevTools writes request.remoteAddress(), which stays "" when a request
-    // has no remote endpoint (a failed connection, an aborted or internally
-    // redirected request). serverIPAddress is optional, so only the
-    // validation copy omits that empty value.
     delete candidate.serverIPAddress;
     sets.emptyAddressEntries.push(ordinal);
   }
 };
 
-/** Adapt only observed producer representations in the disposable validation copy. */
+const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
+  const response = candidate.response;
+  if (!captureObject(response) || !Array.isArray(response.cookies))
+    return false;
+  let adapted = false;
+  for (const cookie of response.cookies as readonly unknown[]) {
+    if (!captureObject(cookie) || cookie.expires !== "") continue;
+    delete cookie.expires;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const replaceNullStrings = (
+  owner: unknown,
+  fields: readonly string[],
+): boolean => {
+  if (!captureObject(owner)) return false;
+  let adapted = false;
+  for (const field of fields) {
+    if (owner[field] !== null) continue;
+    owner[field] = "";
+    adapted = true;
+  }
+  return adapted;
+};
+
+const omitNullCookieStrings = (cookies: unknown): boolean => {
+  if (!Array.isArray(cookies)) return false;
+  let adapted = false;
+  for (const cookie of cookies as readonly unknown[]) {
+    if (!captureObject(cookie)) continue;
+    for (const field of ["domain", "comment"]) {
+      if (cookie[field] !== null) continue;
+      delete cookie[field];
+      adapted = true;
+    }
+  }
+  return adapted;
+};
+
+const adaptNullStrings = (candidate: Record<string, unknown>): boolean => {
+  const { request, response } = candidate;
+  const adapted = [
+    captureObject(request) &&
+      replaceNullStrings(request.postData, ["mimeType"]),
+    replaceNullStrings(response, ["statusText", "redirectURL"]),
+    captureObject(response) &&
+      replaceNullStrings(response.content, ["mimeType"]),
+    captureObject(response) && omitNullCookieStrings(response.cookies),
+  ];
+  return adapted.includes(true);
+};
+
 const allowObservedProducerRepresentations = (
   value: unknown,
 ): HarProducerAdaptations => {
@@ -225,6 +309,7 @@ const allowObservedProducerRepresentations = (
     bracketedIpv6: null,
     emptyServerAddress: null,
     failedRequests: null,
+    emptyCookieExpiry: null,
   };
   if (!captureObject(value) || !captureObject(value.log)) return none;
   const log = value.log;
@@ -235,17 +320,20 @@ const allowObservedProducerRepresentations = (
   const failedRequests: number[] = [];
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
+  const emptyExpiryEntries: number[] = [];
+  const nullStringEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
     const candidate: unknown = entries[ordinal];
     if (!captureObject(candidate)) continue;
-    // Playwright leaves required durations at -1 when a request fails before
-    // response timing is available. Adapt only this observed sentinel in the
-    // disposable validation copy; the recorded values remain unchanged.
     if (profile.unavailableFailedRequestTimings)
       adaptFailedTiming(candidate, ordinal, failedRequests);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
+    if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
+      emptyExpiryEntries.push(ordinal);
+    if (profile.nullStrings && adaptNullStrings(candidate))
+      nullStringEntries.push(ordinal);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
@@ -266,6 +354,13 @@ const allowObservedProducerRepresentations = (
       failedRequests.length === 0
         ? null
         : { producer, entries: failedRequests },
+    emptyCookieExpiry:
+      emptyExpiryEntries.length === 0
+        ? null
+        : { producer, entries: emptyExpiryEntries },
+    ...(nullStringEntries.length === 0
+      ? {}
+      : { nullStrings: { producer, entries: nullStringEntries } }),
   };
 };
 

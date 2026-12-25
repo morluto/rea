@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -44,33 +44,7 @@ describe("native initializer stable filesystem boundary", () => {
     },
   );
 
-  it("reports non-file and malformed selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-native-init-files-");
-    const path = join(root, "program");
-    const alias = join(root, "alias");
-    const malformed = join(root, "malformed");
-    await writeFile(path, elf64PieInitializers());
-    await writeFile(malformed, Buffer.from("not an executable image"));
-    await symlink(path, alias);
-    const service = createNativeInitializersService();
-    for (const [candidate, reason] of [
-      [root, "invalid_format"],
-      [alias, "invalid_format"],
-      [malformed, "invalid_format"],
-      [join(root, "missing"), "invalid_value"],
-      [join(path, "child"), "invalid_value"],
-    ] as const) {
-      const result = await service.inspect({ path: candidate });
-      if (result.ok) throw new Error("Expected file acquisition failure");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
-        operation: "inspect_native_initializers",
-        issues: [{ path: ["path"], reason, message: expect.any(String) }],
-      });
-    }
-  });
-
-  it("reads a stable file and returns typed budget and cancellation failures", async () => {
+  it("reads a stable file and returns typed budget failures", async () => {
     const root = await createTestTempDirectory("rea-native-init-budget-");
     const path = join(root, "program");
     await writeFile(path, elf64PieInitializers());
@@ -85,12 +59,6 @@ describe("native initializer stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 });
 

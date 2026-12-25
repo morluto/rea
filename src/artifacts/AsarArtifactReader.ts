@@ -1,6 +1,10 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
-import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
+import {
+  DEFAULT_ASAR_HEADER_ADMISSION,
+  type AsarHeaderAdmission,
+} from "../config/asarHeaderAdmission.js";
 import { artifactIntegrityDetails } from "../domain/artifactIntegrity.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -25,21 +29,27 @@ import { Readable } from "node:stream";
 import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
+  artifactFormatFailure,
+  malformedArtifact,
+  truncatedArtifact,
   copyArtifactEntry,
   sameArtifactEntry,
   type ArtifactEntry,
   type ArtifactReader,
+  type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
   readArtifactFileChunks,
   assertArtifactSelectedSource,
   admitAsarHeader,
   readAsarHeader,
+  asarHeaderSlack,
   type AsarHeaderExtents,
 } from "../resources/index.js";
 import {
   readValidatedAsarEntry,
   readValidatedAsarRange,
 } from "./AsarEntryStream.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import {
@@ -48,16 +58,10 @@ import {
   asarFailure,
 } from "./AsarFailure.js";
 import { readAsarListing, type AsarListedEntry } from "./AsarListing.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 
 const SNAPSHOT_CHUNK_BYTES = 256 * 1024;
 
-/**
- * Electron ASAR reader with strict header decoding and range-streamed member reads.
- *
- * An entry marked `unpacked` is metadata, not an integrity exemption: Electron
- * stores its bytes beside the archive in `<archive>.unpacked`, and callers must
- * hash those companion bytes against the archive's declared integrity value.
- */
 export class AsarArtifactReader implements ArtifactReader {
   readonly format = "asar" as const;
   #extents: AsarHeaderExtents | undefined;
@@ -88,6 +92,8 @@ export class AsarArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const generation = this.#snapshotGeneration;
     let paths: readonly AsarListedEntry[];
+    let extents: AsarHeaderExtents | undefined;
+    let firstNonzeroPadding: number | undefined;
     try {
       await this.prepareContainer(undefined, signal);
       paths = await this.#withSnapshotOperation(async () => {
@@ -95,11 +101,13 @@ export class AsarArtifactReader implements ArtifactReader {
         this.#resetArchiveState();
         this.#entries.clear();
         const admitted = await this.#admitHeader(snapshotPath, signal);
-        this.#extents = {
+        extents = {
           archiveBytes: admitted.archiveBytes,
           headerBytes: admitted.headerBytes,
           jsonBytes: admitted.jsonBytes,
         };
+        this.#extents = extents;
+        firstNonzeroPadding = admitted.firstNonzeroPadding;
         assertAsarReadActive(signal);
         try {
           return await readAsarListing(
@@ -108,13 +116,18 @@ export class AsarArtifactReader implements ArtifactReader {
             this.options.headerAdmission?.listing,
           );
         } catch (cause: unknown) {
-          // Listing names members relative to this archive; keep which archive.
-          if (
-            cause instanceof ArtifactReaderFailure &&
-            (cause.reason === "format" || cause.reason === "path")
-          )
+          if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+          if (cause.parseFailure !== undefined)
+            throw artifactFormatFailure(
+              {
+                ...cause.parseFailure,
+                detail: `${cause.parseFailure.detail} in ${this.path}`,
+              },
+              { cause },
+            );
+          if (cause.reason === "path")
             throw new ArtifactReaderFailure(
-              cause.reason,
+              "path",
               `${cause.message} in ${this.path}`,
               { cause },
             );
@@ -122,7 +135,6 @@ export class AsarArtifactReader implements ArtifactReader {
         }
       }, signal);
     } catch (cause: unknown) {
-      // A typed analysis failure already owns its public classification.
       if (cause instanceof AnalysisError) throw cause;
       throw asarFailure(this.path, "inventory", cause);
     }
@@ -156,8 +168,7 @@ export class AsarArtifactReader implements ArtifactReader {
       yield entry;
     }
     this.#assertInventoryActive(generation, signal);
-    // The listing names every member record the header declares.
-    options?.onCoverage?.({ status: "complete", limitations: [] });
+    options?.onCoverage?.(asarCoverage(paths, extents, firstNonzeroPadding));
   }
 
   #assertInventoryActive(generation: number, signal?: AbortSignal): void {
@@ -174,22 +185,23 @@ export class AsarArtifactReader implements ArtifactReader {
     let admission:
       | {
           readonly ok: true;
-          readonly value: Awaited<ReturnType<typeof admitAsarHeader>> & {
-            readonly header: unknown;
-          };
+          readonly value: AsarHeaderExtents &
+            Awaited<ReturnType<typeof readAsarHeader>>;
         }
       | { readonly ok: false; readonly cause: unknown };
     try {
-      const extents = await admitAsarHeader(
-        headerHandle,
-        signal,
-        this.options.headerAdmission,
-      );
+      const extents =
+        this.#reusableAdmittedExtents() ??
+        (await admitAsarHeader(
+          headerHandle,
+          signal,
+          this.options.headerAdmission,
+        ));
       admission = {
         ok: true,
         value: {
           ...extents,
-          header: await readAsarHeader(headerHandle, extents, signal),
+          ...(await readAsarHeader(headerHandle, extents, signal)),
         },
       };
     } catch (cause: unknown) {
@@ -225,7 +237,7 @@ export class AsarArtifactReader implements ArtifactReader {
     const state = this.#entries.get(entry.adapterKey);
     if (state === undefined && entry.kind !== "file")
       throw new ArtifactReaderFailure(
-        "format",
+        "path",
         "ASAR entry is not a regular file",
       );
     if (state === undefined)
@@ -251,12 +263,10 @@ export class AsarArtifactReader implements ArtifactReader {
   ): Promise<Readable> {
     const { facts, entry: producedEntry } = state;
     const archiveSize = this.#extents?.archiveBytes;
-    const headerSize = this.#extents?.headerBytes;
-    const offset = facts.packedOffset;
     const start =
-      offset === undefined || headerSize === undefined
+      this.#extents === undefined
         ? undefined
-        : 8 + headerSize + offset;
+        : packedStart(facts, this.#extents);
     if (facts.size === null)
       throw new ArtifactEntryContentUnavailable(
         `ASAR entry declares no readable size: ${producedEntry.path}`,
@@ -272,13 +282,23 @@ export class AsarArtifactReader implements ArtifactReader {
     if (
       archiveSize === undefined ||
       start === undefined ||
-      !Number.isSafeInteger(start) ||
-      start > archiveSize ||
-      facts.size > archiveSize - start
+      !Number.isSafeInteger(start)
     )
-      throw new ArtifactReaderFailure(
-        "format",
+      throw malformedArtifact(
+        "asar",
+        `ASAR entry declares an invalid offset: ${producedEntry.path}`,
+        { field: "offset" },
+      );
+    if (start > archiveSize || facts.size > archiveSize - start)
+      throw truncatedArtifact(
+        "asar",
         `ASAR entry range is outside its container: ${producedEntry.path}`,
+        {
+          offset: start,
+          field: "offset",
+          availableBytes: Math.max(0, archiveSize - start),
+          requiredBytes: facts.size,
+        },
       );
     const snapshotPath = this.#snapshotPath();
     if (facts.size === 0) return Readable.from([]);
@@ -336,7 +356,6 @@ export class AsarArtifactReader implements ArtifactReader {
     }
   }
 
-  /** Capture once per reader lifetime; bind all interpretation to these exact bytes. */
   async prepareContainer(
     expectedSha256?: string,
     signal?: AbortSignal,
@@ -361,7 +380,6 @@ export class AsarArtifactReader implements ArtifactReader {
     }, signal);
   }
 
-  /** Read the same captured container that supplies headers and packed members. */
   async openContainer(signal?: AbortSignal): Promise<Readable> {
     await this.prepareContainer(undefined, signal);
     return this.#withSnapshotOperation(async () => {
@@ -552,7 +570,9 @@ export class AsarArtifactReader implements ArtifactReader {
       release = resolve;
     });
     try {
-      await waitForOperation(previous, signal);
+      const outcome = await waitForAbortable(previous, signal);
+      if (outcome instanceof AbortedWait)
+        throw asarCancellationFailure(outcome.carried);
     } catch (cause: unknown) {
       void previous.then(release, release);
       throw cause;
@@ -566,8 +586,6 @@ export class AsarArtifactReader implements ArtifactReader {
   }
 
   #snapshotPath(): string {
-    // Preparation captured a snapshot; only a close queued between preparation
-    // and this operation removes it, as `#assertInventoryActive` reports.
     if (this.#snapshot === undefined)
       throw new ArtifactReaderFailure(
         "unavailable",
@@ -580,12 +598,9 @@ export class AsarArtifactReader implements ArtifactReader {
     return [];
   }
 
-  /** A selected companion cannot silently migrate to another packed target. */
   async #validateSelectedArchive(): Promise<void> {
     const selected = this.options.selectedPath;
     if (selected === undefined) return;
-    // The packed pathname is fixed for this reader; member checks only need
-    // to re-observe the caller's independently selected alias.
     this.#selectedCanonicalSource ??= await realpath(this.path);
     await assertArtifactSelectedSource(this.#selectedCanonicalSource, selected);
   }
@@ -594,9 +609,6 @@ export class AsarArtifactReader implements ArtifactReader {
     entry: ArtifactEntry,
     signal?: AbortSignal,
   ): Promise<Readable> {
-    // Header names retain UTF-16 identity; filesystem encoding may replace
-    // unpaired surrogates and select a different companion. Packed members
-    // need no filesystem name and remain readable under their original names.
     if (!localPathStringSchema.safeParse(entry.adapterKey).success)
       throw new ArtifactEntryContentUnavailable(
         `ASAR unpacked member path cannot be represented without replacement: ${JSON.stringify(entry.path)}`,
@@ -800,13 +812,104 @@ export class AsarArtifactReader implements ArtifactReader {
     });
   }
 
+  #reusableAdmittedExtents(): AsarHeaderExtents | undefined {
+    const admitted = this.options.admittedExtents;
+    if (admitted === undefined || this.options.openFile !== undefined)
+      return undefined;
+    const effective =
+      this.options.headerAdmission ?? DEFAULT_ASAR_HEADER_ADMISSION;
+    if (
+      admitted.headerAdmission.maximumBytes !== effective.maximumBytes ||
+      this.#snapshot?.bytes !== admitted.extents.archiveBytes
+    )
+      return undefined;
+    return admitted.extents;
+  }
+
   #resetArchiveState(): void {
     this.#extents = undefined;
   }
 }
 
+export interface AsarAdmission {
+  readonly kind: "asar";
+  readonly source: StableRegularFileDescriptor;
+  readonly extents: AsarHeaderExtents;
+  readonly headerAdmission: AsarHeaderAdmission;
+}
+
+type AsarFileFacts = Extract<AsarListedEntry, { readonly kind: "file" }>;
+
+const packedStart = (
+  facts: AsarFileFacts,
+  extents: AsarHeaderExtents,
+): number | undefined =>
+  facts.packedOffset === undefined
+    ? undefined
+    : 8 + extents.headerBytes + facts.packedOffset;
+
+const asarCoverage = (
+  listed: readonly AsarListedEntry[],
+  extents: AsarHeaderExtents | undefined,
+  firstNonzeroPadding: number | undefined,
+): ArtifactReaderTraversal => {
+  if (extents === undefined)
+    return {
+      status: "unknown",
+      limitations: ["ASAR header extents were not established."],
+    };
+  const dataStart = 8 + extents.headerBytes;
+  const members: { offset: number; size: number }[] = [];
+  let unreadableMembers = 0;
+  for (const facts of listed) {
+    if (facts.kind !== "file" || facts.unpacked) continue;
+    const offset = packedStart(facts, extents);
+    if (
+      facts.size === null ||
+      offset === undefined ||
+      !Number.isSafeInteger(offset) ||
+      offset > extents.archiveBytes ||
+      facts.size > extents.archiveBytes - offset
+    )
+      unreadableMembers += 1;
+    else members.push({ offset, size: facts.size });
+  }
+  const unaccounted = unaccountedBytes(
+    dataStart,
+    extents.archiveBytes,
+    members,
+  );
+  const headerSlack = asarHeaderSlack(extents);
+  const limitations = [
+    ...(firstNonzeroPadding === undefined
+      ? []
+      : [
+          `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(firstNonzeroPadding)}.`,
+        ]),
+    ...(headerSlack === null
+      ? []
+      : [
+          `${String(headerSlack.bytes)} byte(s) in the ASAR header pickle, the first at offset ${String(headerSlack.offset)}, follow the JSON header and its 4-byte alignment padding and were not examined.`,
+        ]),
+    ...(unaccounted.firstOffset === null
+      ? []
+      : [
+          `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
+        ]),
+    ...(unreadableMembers === 0
+      ? []
+      : [
+          `${String(unreadableMembers)} packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.`,
+        ]),
+  ];
+  return {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  };
+};
+
 type AsarEntryState = {
-  readonly facts: Extract<AsarListedEntry, { readonly kind: "file" }>;
+  readonly facts: AsarFileFacts;
   readonly entry: ArtifactEntry;
 };
 type SharedAsarFileHandle = Pick<FileHandle, "fd" | "read" | "close"> & {
@@ -822,12 +925,13 @@ type OwnedAsarHandle = {
   readonly streams: Set<Readable>;
 };
 export type AsarArtifactReaderOptions = {
-  /** Header/index admission resolved by the caller's composition root; default otherwise. */
   readonly headerAdmission?: AsarHeaderAdmission;
-  /** Companion selected by the caller archive spelling, independently of packed identity. */
   readonly selectedPath?: string;
-  /** Pre-opened source descriptor admitted during classification to avoid re-opening. */
   readonly admitted?: StableRegularFileDescriptor;
+  readonly admittedExtents?: {
+    readonly extents: AsarHeaderExtents;
+    readonly headerAdmission: AsarHeaderAdmission;
+  };
   readonly openFile?: OpenAsarFile;
   readonly openUnpackedFile?: OpenAsarFile;
   readonly removeSnapshot?: (path: string) => Promise<void>;
@@ -862,7 +966,7 @@ const asarUnpackedEntryFailure = (
   cause: unknown,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  if (entry.unpacked && isMissingFile(cause))
+  if (entry.unpacked && reportedSystemCode(cause) === "ENOENT")
     return new ArtifactEntryContentUnavailable(
       `ASAR unpacked entry bytes are unavailable: ${entry.path}`,
       "ASAR unpacked companion bytes were unavailable; no content hash or child artifact was produced.",
@@ -871,36 +975,3 @@ const asarUnpackedEntryFailure = (
     );
   return asarFailure(archivePath, `read ${entry.path}`, cause);
 };
-
-const waitForOperation = async (
-  operation: Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> => {
-  if (signal === undefined) return operation;
-  assertAsarReadActive(signal);
-  await new Promise<void>((resolve, reject) => {
-    const removeAbortListener = (): void =>
-      signal.removeEventListener("abort", onAbort);
-    const onAbort = (): void => {
-      removeAbortListener();
-      reject(asarCancellationFailure(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    operation.then(
-      () => {
-        removeAbortListener();
-        resolve();
-      },
-      (cause: unknown) => {
-        removeAbortListener();
-        reject(cause);
-      },
-    );
-  });
-};
-
-const isMissingFile = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";

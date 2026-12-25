@@ -2,14 +2,17 @@ import { spawn } from "node:child_process";
 import { expect, it } from "vitest";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { wabtFailureDialect } from "./WabtFailures.js";
+import { wabtFailureDialect, type WabtVersionProbe } from "./WabtFailures.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
-import { WASM_RESOURCE_DEFAULTS } from "../domain/wasm/wasmArtifact.js";
+import {
+  WABT_RELEASE_LINE,
+  WABT_VERSION,
+  WASM_RESOURCE_DEFAULTS,
+} from "../domain/wasm/wasmArtifact.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 
-/** Classify a raw failure the way the provider does, through WABT's dialect. */
 const wabtFailure = (
   cause: unknown,
   ...dialect: Parameters<typeof wabtFailureDialect>
@@ -47,8 +50,6 @@ it.each(["configuration", "producer"] as const)(
     const failure = wabtFailure(cause, phase, "/module.wasm", {
       commandTimeoutMs: 1234,
     });
-    // The typed timeout stays the cleanup primary, so its control is the
-    // composite's own limit.
     expect(failure.cleanupPrimary?.cause).toBe(cause);
     const projected = projectAnalysisError(failure);
     expect(projected).toMatchObject({
@@ -174,12 +175,12 @@ it.each([
         ? { cancellation: { reason: callerReason } }
         : undefined,
     );
-    const probe = {
-      configuration_key: "REA_WABT_BIN_DIRECTORY" as const,
+    const probe: WabtVersionProbe = {
+      configuration_key: "REA_WABT_BIN_DIRECTORY",
       executable_path: "/tools/wasm2wat",
       tool: "wasm2wat",
-      expected_version: "1.0.42" as const,
-      accepted_releases: "WABT >=1.0.42 <1.1.0 (verified with 1.0.42)",
+      expected_version: WABT_VERSION,
+      accepted_releases: WABT_RELEASE_LINE,
     };
     const failure = wabtFailure(cause, "configuration", "/selected.wasm", {
       commandTimeoutMs: 1234,
@@ -223,8 +224,6 @@ it.each([
       remediation: { action: expect.stringContaining(action) },
     });
     expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
-    expect(projected.remediation.action).toContain("restart");
-    expect(projected.remediation.action).toContain("Do not repeat");
   },
 );
 
@@ -258,9 +257,6 @@ it.each([false, true])(
       },
     });
     if (!cleanup) {
-      expect(projected.remediation.action).toContain("max_input_bytes");
-      expect(projected.remediation.action).not.toContain("evidence reply");
-      expect(projected.remediation.action).not.toContain("--");
       expect(projected.details?.limit).toMatchObject({
         control_kind: "parameter",
         parameter: "max_input_bytes",

@@ -2,14 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
 
-/** A flowchart as Dia saves it: boxes by id in one layer, each with its geometry and text, and a connector. */
 const flowchart = (
   checked: { text: string; corner: string; width: string },
   { reopened = false } = {},
 ) => {
   const box = (id: string, text: string, corner: string, width: string) =>
     `<dia:object type="Flowchart - Box" version="0" id="${id}"><dia:attribute name="obj_pos"><dia:point val="${corner}"/></dia:attribute><dia:attribute name="obj_bb"><dia:rectangle val="${corner};12.5,8.15"/></dia:attribute><dia:attribute name="elem_width"><dia:real val="${width}"/></dia:attribute><dia:attribute name="text"><dia:composite type="text"><dia:attribute name="string"><dia:string>${text}</dia:string></dia:attribute></dia:composite></dia:attribute></dia:object>`;
-  // Dia adds an empty layer of the same name each time it reopens and saves a diagram.
   const empty = reopened
     ? '<dia:layer name="Background" visible="true" connectable="false"/>'
     : "";

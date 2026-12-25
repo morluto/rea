@@ -21,7 +21,6 @@ interface RecordedCall {
   readonly origin: unknown;
 }
 
-/** Port that knows `main` (0x1000, calling 0x2000) and rejects `nosuch`. */
 const recordingPort = () => {
   const calls: RecordedCall[] = [];
   const sentParameters: Readonly<Record<string, JsonValue>>[] = [];
@@ -170,6 +169,7 @@ describe("trace path completion and cancellation", () => {
               relationshipCoverage: {
                 status: "unknown",
                 reason: "the provider cannot confirm graph coverage",
+                limited_directions: ["callees"],
               },
             }),
           );

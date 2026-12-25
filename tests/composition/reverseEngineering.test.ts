@@ -3,13 +3,17 @@ import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { digestFile } from "../../src/application/reverse/ReverseEngineeringService.js";
 import { ok } from "../../src/domain/result.js";
-import { TestReverseEngineeringService as ReverseEngineeringService } from "../support/reverseEngineeringService.js";
+import {
+  findsNoExecutable,
+  TestReverseEngineeringService as ReverseEngineeringService,
+} from "../support/reverseEngineeringService.js";
+import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import {
   fixtureCommandRepair,
   ownedFailure,
@@ -142,7 +146,7 @@ describe("reverse engineering command services", () => {
         env: expect.objectContaining({ DEBUGINFOD_URLS: "" }),
       },
     ]);
-    expect(result.value.raw_result).toMatchObject({
+    expect(result.value.normalized_result).toMatchObject({
       stdout: "DWARF output\n",
       stderr: "diagnostic\n",
       exit_code: 0,
@@ -175,7 +179,7 @@ describe("reverse engineering command services", () => {
     });
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.value.raw_result).toMatchObject({
+      expect(result.value.normalized_result).toMatchObject({
         stdout: "captured partial output",
         exit_code: null,
         output_truncated: true,
@@ -235,7 +239,7 @@ it.each([
         ...(symbol === undefined ? {} : { symbol }),
       });
       expect(result.value.parameters.command_arguments).toEqual(calls[0]);
-      expect(result.value.raw_result).toMatchObject({
+      expect(result.value.normalized_result).toMatchObject({
         stdout: "captured stdout",
         stderr: "captured stderr",
         exit_code: 0,
@@ -264,9 +268,12 @@ it("uses one selected environment snapshot for provider selection and execution"
   };
   const calls: { command: string; env: NodeJS.ProcessEnv | undefined }[] = [];
   const service = createReverseEngineeringService(selectedEnvironment, {
-    runOwned: async (spawn) => {
-      calls.push({ command: spawn.command, env: spawn.env });
-      return ownedOutput("headers");
+    processes: {
+      lookup: findsNoExecutable,
+      runOwned: async (spawn) => {
+        calls.push({ command: spawn.command, env: spawn.env });
+        return ownedOutput("headers");
+      },
     },
   });
   selectedEnvironment.REA_RIZIN_COMMAND = "/changed/rizin";
@@ -317,7 +324,7 @@ it("marks signal-terminated provider commands as unknown completion", async () =
   });
   expect(signaled.ok).toBe(true);
   if (signaled.ok) {
-    expect(signaled.value.raw_result).toMatchObject({
+    expect(signaled.value.normalized_result).toMatchObject({
       stdout: "partial output",
       exit_code: null,
       signal: "SIGKILL",
@@ -331,7 +338,7 @@ it("marks signal-terminated provider commands as unknown completion", async () =
   });
   expect(ordinaryExit.ok).toBe(true);
   if (ordinaryExit.ok) {
-    expect(ordinaryExit.value.raw_result).toMatchObject({
+    expect(ordinaryExit.value.normalized_result).toMatchObject({
       stdout: "ordinary partial output",
       exit_code: 2,
       signal: null,
@@ -390,7 +397,7 @@ describe("Rizin command service", () => {
         args: ["-N", "-q", "-e", "scr.color=0", "-c", command, lookupPath],
       },
     ]);
-    expect(result.value.raw_result).toMatchObject({
+    expect(result.value.normalized_result).toMatchObject({
       stdout: "\u001b[31mpartial data\u001b[0m\n",
       stderr: "command error",
       exit_code: 2,
@@ -470,7 +477,7 @@ describe("Rizin command service", () => {
     expect(fileIdentity(result.value.subject).sha256).toBe(
       createHash("sha256").update("before").digest("hex"),
     );
-    expect(result.value.raw_result).toMatchObject({
+    expect(result.value.normalized_result).toMatchObject({
       artifact_sha256_after: createHash("sha256").update("after").digest("hex"),
       artifact_changed: true,
     });
@@ -498,7 +505,7 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
     path,
     command: "pi 1",
     asm_arch: "arm",
-    asm_bits: 16,
+    asm_bits: 16 as const,
     asm_cpu: "cortexm",
     base_address: "0x08000000",
   };
@@ -523,7 +530,6 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
     "pi 1",
     path,
   ];
-  // The command is the last launch; a provider probe may precede it.
   expect(calls.at(-1)).toEqual(argv);
   expect(result.value.parameters).toMatchObject({
     ...input,
@@ -532,7 +538,6 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
   expect(result.value.limitations).toEqual(
     expect.arrayContaining([...rizinCommandLimitations(input)]),
   );
-  // Command validity stays unverified independently of decoder/map inputs.
   expect(rizinCommandLimitations(input)).toHaveLength(4);
   expect(
     rizinCommandLimitations({ path, command: "pi 1", asm_bits: 16 }),
@@ -561,7 +566,7 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
   ).toHaveLength(1);
 });
 
-it("checks only the spelling and range of decoder and map inputs", async () => {
+it("checks the spelling of decoder and map inputs and the declared Rizin widths", async () => {
   const directory = await createTestTempDirectory("rea-rizin-load-input-");
   const path = join(directory, "image.bin");
   await writeFile(path, "image");
@@ -573,14 +578,14 @@ it("checks only the spelling and range of decoder and map inputs", async () => {
     },
   });
 
-  // Rizin's own names: digits first, dotted plugins, '+', '-' and case.
   for (const [selection, flags] of [
     [{ asm_arch: "6502", asm_bits: 8 }, ["-a", "6502", "-b", "8"]],
     [{ asm_arch: "x86.nasm", asm_bits: 64 }, ["-a", "x86.nasm", "-b", "64"]],
     [{ asm_cpu: "c55x+" }, ["-e", "asm.cpu=c55x+"]],
     [{ asm_cpu: "c166-generic" }, ["-e", "asm.cpu=c166-generic"]],
     [{ asm_cpu: "ATxmega128a4u" }, ["-e", "asm.cpu=ATxmega128a4u"]],
-    [{ asm_bits: 1 }, ["-b", "1"]],
+    [{ asm_arch: "i4004", asm_bits: 4 }, ["-a", "i4004", "-b", "4"]],
+    [{ asm_bits: 32 }, ["-b", "32"]],
     [{ base_address: "0x0" }, ["-n", "-m", "0x0"]],
     [
       { base_address: "0xFFFFFFFFFFFFFFFF" },
@@ -614,6 +619,9 @@ it("checks only the spelling and range of decoder and map inputs", async () => {
     ["asm_cpu", "?"],
     ["asm_cpu", "cortex=m"],
     ["asm_bits", 0],
+    ["asm_bits", 1],
+    ["asm_bits", 17],
+    ["asm_bits", 48],
     ["asm_bits", 65],
     ["asm_bits", 16.5],
     ["asm_bits", "16"],
@@ -667,20 +675,20 @@ it("retains partial Evidence when a provider command times out", async () => {
     );
     expect(result.error.partialObservation).toMatchObject({
       operation: "execute_rizin_command",
-      raw_result: {
+      normalized_result: {
         stdout: "captured before timeout",
         stderr: "still running",
         completion_status: "unknown",
         signal: "SIGTERM",
         artifact_sha256_after: expect.any(String),
       },
+      raw_result: null,
     });
     expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
       "captured before timeout",
     );
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("command_timeout_ms");
-    // The deadline names the provider whose command it bounded.
     expect(projected.message).toContain("rizin command");
     expect(projected.message).not.toContain("objdump");
     expect(projected.message).toContain("120000 ms");
@@ -723,20 +731,16 @@ it("shares one preflight deadline across stat and digest", async () => {
       typeof import("node:fs").createReadStream
     >;
   };
-  // The 150 ms stat and the stalled digest share one 200 ms deadline on a
-  // fake clock: the digest must time out at 200 ms, not 150 + 200 ms.
   vi.useFakeTimers();
   onTestFinished(() => {
     vi.useRealTimers();
   });
   let outcome: unknown;
-  void digestFile(
-    "/tmp/rea-preflight-deadline",
-    undefined,
+  void digestFile("/tmp/rea-preflight-deadline", {
     stat,
-    200,
+    timeoutMs: 200,
     open,
-  ).then(
+  }).then(
     () => {
       outcome = "digested";
     },
@@ -750,11 +754,210 @@ it("shares one preflight deadline across stat and digest", async () => {
   expect(outcome).toMatchObject({ code: "ETIMEDOUT" });
 });
 
+const joinClose = async (stream: Readable): Promise<void> => {
+  if (stream.closed) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      new Promise<void>((resolve) => stream.once("close", () => resolve())),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("the stalled stream did not close")),
+          1_000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const stalledOpen = () => {
+  let held: (() => void) | undefined;
+  const stream = new Readable({
+    construct(callback) {
+      held = callback;
+    },
+    read() {},
+  });
+  const answer = (): void => {
+    const callback = held;
+    held = undefined;
+    callback?.();
+  };
+  const release = async (): Promise<void> => {
+    answer();
+    stream.destroy();
+    await joinClose(stream);
+  };
+  return { stream, answer, release };
+};
+
+const stalledRead = () => {
+  let held: (() => void) | undefined;
+  const stream = new Readable({
+    read() {},
+    destroy(error, callback) {
+      held = () => callback(error);
+    },
+  });
+  queueMicrotask(() => stream.emit("open", 3));
+  const answer = (): void => {
+    const callback = held;
+    held = undefined;
+    callback?.();
+  };
+  const release = async (): Promise<void> => {
+    stream.destroy();
+    answer();
+    await joinClose(stream);
+  };
+  return { stream, answer, release };
+};
+
+const stalledClose = () => {
+  let held: (() => void) | undefined;
+  const stream = new Readable({
+    read() {
+      this.push(Buffer.from("x"));
+      this.push(null);
+    },
+    destroy(error, callback) {
+      held = () => callback(error);
+    },
+  });
+  const answer = (): void => {
+    const callback = held;
+    held = undefined;
+    callback?.();
+  };
+  const release = async (): Promise<void> => {
+    stream.destroy();
+    answer();
+    await joinClose(stream);
+  };
+  return { stream, answer, release };
+};
+
+it.each(["deadline", "cancellation"] as const)(
+  "ends a digest on its %s while the file's open is still pending",
+  async (interruption) => {
+    const controller = new AbortController();
+    const stat = async (): Promise<Stats> => ({ isFile: () => true }) as Stats;
+    let stalled: ReturnType<typeof stalledOpen> | undefined;
+    const open = () => {
+      stalled = stalledOpen();
+      return stalled.stream as unknown as ReturnType<
+        typeof import("node:fs").createReadStream
+      >;
+    };
+    try {
+      const digest = digestFile("/tmp/rea-stalled-open", {
+        signal: controller.signal,
+        stat,
+        timeoutMs: interruption === "deadline" ? 50 : 10_000,
+        open,
+      }).catch((cause: unknown) => cause);
+      if (interruption === "cancellation")
+        setTimeout(() => controller.abort("stop the digest"), 20);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const failure = await Promise.race([
+        digest,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve("still waiting"), 1_000);
+        }),
+      ]);
+      clearTimeout(timer);
+      expect(failure).toMatchObject(
+        interruption === "deadline"
+          ? { code: "ETIMEDOUT" }
+          : { _tag: "AnalysisCancelledError", cause: "stop the digest" },
+      );
+      expect(stalled?.stream.destroyed).toBe(true);
+    } finally {
+      await stalled?.release();
+    }
+  },
+);
+
+it.each([
+  ["open", stalledOpen],
+  ["read", stalledRead],
+  ["close", stalledClose],
+] as const)(
+  "ends a hash at its deadline on a stalled %s, and a later hash of the path starts its own read",
+  async (operation, stall) => {
+    const stat = async (): Promise<Stats> => ({ isFile: () => true }) as Stats;
+    let stalled: ReturnType<typeof stall> | undefined;
+    const opened: Readable[] = [];
+    const open = () => {
+      const stream =
+        opened.length === 0
+          ? (stalled = stall()).stream
+          : Readable.from([Buffer.from("x")]);
+      opened.push(stream);
+      return stream as unknown as ReturnType<
+        typeof import("node:fs").createReadStream
+      >;
+    };
+    const path = `/tmp/rea-unreturned-${operation}`;
+    try {
+      await expect(
+        digestFile(path, { stat, timeoutMs: 50, open }),
+      ).rejects.toMatchObject({ code: "ETIMEDOUT" });
+      expect(stalled?.stream.destroyed).toBe(true);
+      await expect(
+        digestFile(path, { stat, timeoutMs: 1_000, open }),
+      ).resolves.toBe(createHash("sha256").update("x").digest("hex"));
+      expect(opened).toHaveLength(2);
+    } finally {
+      await stalled?.release();
+    }
+  },
+);
+
+it("lets hashes of the same path read at the same time", async () => {
+  const stat = async (): Promise<Stats> => ({ isFile: () => true }) as Stats;
+  const opened: Readable[] = [];
+  let acknowledge: (() => void) | undefined;
+  const bothOpened = new Promise<void>((resolve) => {
+    acknowledge = resolve;
+  });
+  const open = () => {
+    const stream = new Readable({ read() {} });
+    opened.push(stream);
+    if (opened.length === 2) acknowledge?.();
+    return stream as unknown as ReturnType<
+      typeof import("node:fs").createReadStream
+    >;
+  };
+  const path = "/tmp/rea-concurrent-digest";
+  const digests = Promise.allSettled([
+    digestFile(path, { stat, timeoutMs: 1_000, open }),
+    digestFile(path, { stat, timeoutMs: 1_000, open }),
+  ]);
+  try {
+    await awaitAcknowledgement(bothOpened, digests, "the second hash's open");
+    for (const stream of opened) {
+      stream.push("x");
+      stream.push(null);
+    }
+    const expected = createHash("sha256").update("x").digest("hex");
+    expect(await digests).toEqual([
+      { status: "fulfilled", value: expected },
+      { status: "fulfilled", value: expected },
+    ]);
+  } finally {
+    for (const stream of opened) stream.destroy(new Error("test finished"));
+    await digests;
+  }
+});
+
 it("retains an explicit null reason when digest admission is already cancelled", async () => {
   const controller = new AbortController();
   controller.abort(null);
   await expect(
-    digestFile("/tmp/rea-cancelled-digest", controller.signal),
+    digestFile("/tmp/rea-cancelled-digest", { signal: controller.signal }),
   ).rejects.toMatchObject({
     _tag: "AnalysisCancelledError",
     cause: null,
@@ -772,13 +975,12 @@ it("retains an object reason when cancellation interrupts an active digest strea
       typeof import("node:fs").createReadStream
     >;
   };
-  const failure: unknown = await digestFile(
-    "/tmp/rea-cancelled-stream",
-    controller.signal,
+  const failure: unknown = await digestFile("/tmp/rea-cancelled-stream", {
+    signal: controller.signal,
     stat,
-    1_000,
+    timeoutMs: 1_000,
     open,
-  ).catch((cause: unknown) => cause);
+  }).catch((cause: unknown) => cause);
   expect(failure).toBeInstanceOf(AnalysisCancelledError);
   if (!(failure instanceof AnalysisCancelledError))
     throw new Error("Expected digest cancellation");
@@ -930,12 +1132,13 @@ it("preserves provider facts when cancellation interrupts the post-run digest", 
       signal: null,
     });
     expect(result.error.partialObservation).toMatchObject({
-      raw_result: {
+      normalized_result: {
         stdout: "�",
         exit_code: null,
         completion_status: "unknown",
         artifact_sha256_after: null,
       },
+      raw_result: null,
       limitations: expect.arrayContaining([
         expect.stringContaining("cancellation interrupted the digest"),
       ]),

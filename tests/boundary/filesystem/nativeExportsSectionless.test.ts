@@ -16,7 +16,6 @@ describe("sectionless ELF export filesystem boundary", () => {
     const malformedPath = join(root, "libmalformed.so");
     const bytes = elfDynamicExportsImage({ hash: "both" });
     const malformed = Buffer.from(bytes);
-    // SysV nchain disagrees with the complete GNU bucket/chain inventory.
     malformed.writeUInt32LE(2, 0x304);
     await writeFile(path, bytes);
     await writeFile(malformedPath, malformed);
@@ -26,9 +25,9 @@ describe("sectionless ELF export filesystem boundary", () => {
       expect(rejected).toMatchObject({
         ok: false,
         error: {
-          _tag: "AnalysisInputError",
+          _tag: "AnalysisTargetFailureError",
           operation: "inspect_native_exports",
-          issues: [{ path: ["path"], reason: "invalid_format" }],
+          path: malformedPath,
         },
       });
 

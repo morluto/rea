@@ -1,14 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  chmod,
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
@@ -28,8 +19,6 @@ const runVerifier = async (
   await mkdir(join(root, "dist", "application", "adb"), { recursive: true });
   await mkdir(join(root, "dist", "composition"), { recursive: true });
   await copyScriptsWithImports(["scripts/verify-adb.mjs"], root);
-  // The simulated device directory stands in for /data/local/tmp; the fake
-  // adb client records its argv and removes only the named probe.
   const device = join(root, "device");
   await mkdir(device);
   const adb = join(root, "adb");
@@ -138,7 +127,6 @@ export class AdbDeviceAnalysisService {
   };
 };
 
-// The fake adb client is a POSIX shell script.
 const posix = it.skipIf(process.platform === "win32");
 
 posix(

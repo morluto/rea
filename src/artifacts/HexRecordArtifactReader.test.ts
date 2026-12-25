@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
-import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import {
+  artifactPreparationRecoveryCases,
+  expectPreAdmissionCancellation,
+} from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
-import { stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
@@ -19,16 +22,16 @@ import {
   SREC_S19,
   intelHexInterleavedRuns,
   intelHexRecord,
+  srecRecord,
 } from "../domain/firmware/hexRecords.fixture.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
-const writeImage = async (name: string, text: string): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-hex-records-");
-  const path = join(directory, name);
-  await writeFile(path, text);
-  return path;
-};
+const writeImage = (name: string, text: string): Promise<string> =>
+  createTestTempFile("rea-hex-records-", name, text);
 
 const firstRegion = async (reader: HexRecordArtifactReader) => {
   for await (const entry of reader.entries()) return entry;
@@ -85,6 +88,54 @@ it("reports unknown coverage and termination facts as limitations", async () => 
   );
 });
 
+it.each([
+  [5, false],
+  [6, false],
+  [5, true],
+] as const)(
+  "retains data after an S%i count (later final count: %s)",
+  async (type, finalCount) => {
+    const text = SREC_S19.replace(
+      "S5030002FA",
+      [
+        srecRecord(type, 2, []),
+        srecRecord(1, 0x20, [0x2a]),
+        ...(finalCount ? [srecRecord(type, 3, [])] : []),
+      ].join("\n"),
+    );
+    const path = await writeImage("count.s19", text);
+    const result = await scanCanonicalArtifactInventory(path);
+    const warning = expect.stringMatching(
+      /line 4.*count covers 2 of 3 data records/iu,
+    );
+    if (finalCount) expect(result.limitations).not.toContainEqual(warning);
+    else expect(result.limitations).toContainEqual(warning);
+    expect(result.coverage.status).toBe("complete");
+
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const extracted = await extractArtifact({
+        inputPath: path,
+        inputFormat: "srec",
+        outputRoot: join(dirname(path), "out"),
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+      const bytes = await readFile(
+        join(extracted.output_root, "0x00000000-0x00000020.bin"),
+      );
+      const expected = Buffer.from([
+        ...Array.from({ length: 32 }, (_, index) => index),
+        0x2a,
+      ]);
+      expect(bytes.equals(expected)).toBe(true);
+    } finally {
+      await resourceScope.close();
+    }
+  },
+);
+
 it("refuses one over-limit physical run even when all addresses could merge", async () => {
   await expect(
     scanCanonicalArtifactInventory(
@@ -96,6 +147,17 @@ it("refuses one over-limit physical run even when all addresses could merge", as
     message: expect.stringContaining(
       "more than 65536 address-discontiguous record runs",
     ),
+  });
+});
+
+it("reports a final Intel HEX record cut before its fixed header as truncated", async () => {
+  const path = await writeImage(
+    "cut.hex",
+    `${intelHexRecord(0, 0, [0])}\n:02000004`,
+  );
+  await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+    reason: "truncated",
+    message: expect.stringMatching(/line 2.*record holds 4 bytes.*need 5/iu),
   });
 });
 
@@ -172,7 +234,6 @@ it("binds the carrier digest, rejects forged entries and detects same-size sourc
     expect(replacement).not.toBe(INTEL_HEX_I32_GAP);
     const { size } = await stat(path);
     await writeFile(path, replacement);
-    // Stabilize the distinct timestamp even on a coarse-resolution volume.
     await utimes(path, 1_000_000_000, 1_000_000_000);
     expect((await stat(path)).size).toBe(size);
     await expect(reader.open(entry)).rejects.toMatchObject({
@@ -284,16 +345,7 @@ it("honors cancellation before admitting a file with the exact reason", async ()
     await writeImage("cancel.hex", INTEL_HEX_I32_GAP),
     "intel-hex",
   );
-  const controller = new AbortController();
-  const reason = { stage: "before admission" };
-  controller.abort(reason);
-  try {
-    await expect(
-      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    await reader.close();
-  }
+  await expectPreAdmissionCancellation(reader);
 });
 
 it.each(["cancel", "close"] as const)(
@@ -450,4 +502,28 @@ artifactPreparationRecoveryCases({
   image: () => Buffer.from(INTEL_HEX_I32_GAP),
   createReader: (path, admitted) =>
     new HexRecordArtifactReader(path, "intel-hex", admitted),
+});
+
+it("retires an unread region when another subscriber stops the abort event", async () => {
+  const path = await writeImage("image.hex", INTEL_HEX_I32_GAP);
+  const reader = new HexRecordArtifactReader(path, "intel-hex");
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  try {
+    const output = await reader.open(
+      await firstRegion(reader),
+      controller.signal,
+    );
+    const reason = new Error("stop unread region");
+    controller.abort(reason);
+    expect(output.destroyed).toBe(true);
+    expect(output.errored).toMatchObject({
+      reason: "cancelled",
+      cause: reason,
+    });
+  } finally {
+    await reader.close();
+  }
 });

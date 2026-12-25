@@ -44,6 +44,7 @@ def probe(path, socket_path, mode):
 
     listening = threading.Event()
     first_client_prepared = threading.Event()
+    accepted = threading.Semaphore(0)
 
     class ProbeListener(socket.socket):
         def listen(self, backlog):
@@ -51,6 +52,11 @@ def probe(path, socket_path, mode):
             listening.set()
             if mode != "initial-expiry":
                 assert first_client_prepared.wait(2), f"{mode}: probe did not prepare the first client"
+
+        def accept(self):
+            pair = super().accept()
+            accepted.release()
+            return pair
 
     bridge["socket"] = SimpleNamespace(
         socket=ProbeListener, AF_UNIX=socket.AF_UNIX,
@@ -83,10 +89,7 @@ def probe(path, socket_path, mode):
                 return value
 
     def queue_successor(method):
-        # Queue the reconnect and its first request before the current
-        # connection ends, as for the first client. The bridge's reconnect and
-        # unauthenticated-idle budgets then start with the request waiting,
-        # so a stalled probe cannot let them expire before it reconnects.
+        assert accepted.acquire(timeout=2), f"{mode}: bridge did not accept the current client"
         successor, successor_file = connect()
         send(successor_file, method)
         return successor, successor_file
@@ -102,23 +105,15 @@ def probe(path, socket_path, mode):
     if mode == "initial-expiry":
         return finish(0)
 
-    # The first accept budget starts only after the fixture has queued its
-    # first connection. The shipped bridge still owns all accept/read deadlines.
     client, file = connect()
     if mode == "silent-expiry":
         first_client_prepared.set()
-        # connect() can finish while the peer is still in the listen backlog.
-        # Observe the bridge expiring the silent connection before waiting
-        # for its separate reconnect grace period to release the listener.
         with client, file:
             client.settimeout(5)
             assert file.read(1) == b"", "Silent bridge connection did not close without a reply"
             return finish(0)
     send(file, "health", "foreign-token" if mode == "unauthorized" else "owned-token")
     first_client_prepared.set()
-    # A rejected connection keeps the bridge's unauthenticated-idle budget, so
-    # it can expire while the probe reads the rejection. Queue its successor
-    # first, so that expiry and the reconnect budget both find it waiting.
     rejected_successor = queue_successor("health") if mode == "unauthorized" else None
     if mode == "lost-reply":
         assert entered.wait(2)

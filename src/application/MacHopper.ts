@@ -1,3 +1,4 @@
+import { pathExists } from "../filesystem/pathExists.js";
 import { execFile } from "node:child_process";
 import {
   access,
@@ -44,12 +45,17 @@ import {
 } from "../domain/macosVersion.js";
 
 const execFileAsync = promisify(execFile);
+const MACOS_TOOLS = {
+  hdiutil: "/usr/bin/hdiutil",
+  codesign: "/usr/bin/codesign",
+  ditto: "/usr/bin/ditto",
+  open: "/usr/bin/open",
+} as const;
 const HOPPER_PUBLISHER_REQUIREMENT = macDeveloperIdRequirement(
   HOPPER_PUBLISHER.bundleIdentifier,
   HOPPER_PUBLISHER.teamIdentifier,
 );
 
-/** Outcome of reading a mounted bundle's signature and publisher identity. */
 export type MacHopperBundleVerification =
   | "verified"
   | "invalid_signature"
@@ -81,7 +87,6 @@ export type MacHopperBundleInstallResult =
       readonly cleanupFailure?: string;
     };
 
-/** Filesystem effects for one installer-owned bundle replacement transaction. */
 export interface MacHopperBundleInstallOperations {
   createStagingRoot(parent: string): Promise<string>;
   copyBundle(source: string, stage: string): Promise<void>;
@@ -91,21 +96,19 @@ export interface MacHopperBundleInstallOperations {
   removeStagingRoot(path: string): Promise<void>;
 }
 
-/** Stable effects and checks disclosed before macOS Hopper setup. */
 export const macHopperInstallDisclosure = {
   detail:
     "Download the official Hopper package, verify it, and install it. Before the download, and again from the signed app before copying, setup compares the release's minimum macOS version with this Mac's and stops if this Mac is older. Hopper may show its demo or license prompt when first opened.",
   networkOrigins: [HOPPER_RELEASES_URL, HOPPER_DOWNLOAD_PREFIX] as const,
   commands: [
-    "hdiutil attach -readonly -nobrowse -mountpoint <private-mount> <verified-hopper.dmg>",
-    "codesign --verify --deep --strict <mounted-hopper.app>",
-    `codesign --verify --strict '-R${HOPPER_PUBLISHER_REQUIREMENT}' <mounted-hopper.app>`,
-    "ditto <mounted-hopper.app> <user-Applications-stage>",
-    "open <installed-hopper.app>",
+    `${MACOS_TOOLS.hdiutil} attach -readonly -nobrowse -mountpoint <private-mount> <verified-hopper.dmg>`,
+    `${MACOS_TOOLS.codesign} --verify --deep --strict <mounted-hopper.app>`,
+    `${MACOS_TOOLS.codesign} --verify --strict '-R${HOPPER_PUBLISHER_REQUIREMENT}' <mounted-hopper.app>`,
+    `${MACOS_TOOLS.ditto} <mounted-hopper.app> <user-Applications-stage>`,
+    `${MACOS_TOOLS.open} <installed-hopper.app>`,
   ] as const,
 };
 
-/** Result of installing the official Hopper macOS application. */
 export type MacHopperInstallResult =
   | {
       readonly status: "installed";
@@ -117,12 +120,10 @@ export type MacHopperInstallResult =
       readonly status: "failed";
       readonly reason: MacHopperInstallFailureReason;
       readonly diagnostic?: string;
-      /** The vendor request (feed or package) whose transport failure stopped setup. */
       readonly download?: HopperRequestFailure;
       readonly cleanupFailure?: string;
     };
 
-/** External effects used by the bounded macOS Hopper installer. */
 export interface MacHopperInstallHost {
   download(
     url: string,
@@ -135,9 +136,7 @@ export interface MacHopperInstallHost {
   unmount(mountPath: string): Promise<void>;
   appBundle(mountPath: string): Promise<string | undefined>;
   validBundle(appPath: string): Promise<MacHopperBundleVerification>;
-  /** This Mac's version, read through the probe setup planning used. */
   macosVersion(): Promise<string | undefined>;
-  /** The mounted app's declared LSMinimumSystemVersion; undefined when it declares none. */
   minimumSystemVersion(appPath: string): Promise<string | undefined>;
   destinationExists(path: string): Promise<boolean>;
   installBundle(
@@ -147,7 +146,6 @@ export interface MacHopperInstallHost {
   ): Promise<MacHopperBundleInstallResult>;
   openApplication(path: string): Promise<void>;
   cleanup(path: string): Promise<void>;
-  /** Retain the cleanup capability until the owning setup host retries it. */
   retainCleanup?(
     cleanup: () => Promise<void>,
     resources: readonly string[],
@@ -155,16 +153,9 @@ export interface MacHopperInstallHost {
   destination(): string;
 }
 
-/**
- * Download, verify, and install Hopper into the current user's Applications
- * directory. The selected release's own macOS minimum gates installation: the
- * feed's `deployment_target` before the package is downloaded, and the signed
- * app's `LSMinimumSystemVersion` before it is copied.
- */
 export const installMacHopper = async (
   options: {
     readonly replaceExisting?: boolean;
-    /** Stops downloads and the steps after them; a started copy finishes. */
     readonly signal?: AbortSignal;
   },
   host: MacHopperInstallHost,
@@ -172,7 +163,6 @@ export const installMacHopper = async (
   const cancellation =
     options.signal === undefined ? {} : { signal: options.signal };
   const hostVersion = await host.macosVersion();
-  // Without a comparable host version no declared minimum can be checked.
   if (hostVersion === undefined || macosMajorVersion(hostVersion) === undefined)
     return { status: "failed", reason: "unsupported_host" };
   let temporary: string | undefined;
@@ -198,7 +188,6 @@ export const installMacHopper = async (
       if (!parsed.ok) return { status: "failed", reason: "release_metadata" };
       const release = parsed.value;
       const releaseMinimum = macHopperReleaseMinimumSystemVersion(release);
-      // An unrecognized feed value defers to the signed app checked below.
       if (
         releaseMinimum !== undefined &&
         macosVersionMeetsMinimum(hostVersion, releaseMinimum) === false
@@ -248,7 +237,6 @@ export const installMacHopper = async (
         return { status: "failed", reason: "bundle" };
       if (verification === "unverified_publisher")
         return { status: "failed", reason: "publisher_verification_failed" };
-      // An app that declares no minimum is accepted, as macOS does.
       const appMinimum = await host.minimumSystemVersion(source);
       if (appMinimum !== undefined) {
         const compatible = macosVersionMeetsMinimum(hostVersion, appMinimum);
@@ -348,7 +336,6 @@ export const installMacHopper = async (
     : { ...result, cleanupFailure: retainedCleanupFailure };
 };
 
-/** Replace a bundle through a fresh same-volume root owned by this transaction. */
 export const installMacHopperBundle = async (
   source: string,
   destination: string,
@@ -453,7 +440,6 @@ export const installMacHopperBundle = async (
   }
 };
 
-/** Compose installer paths and subprocesses from one selected caller context. */
 export const systemMacHopperInstallHost = (
   homeDirectory: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -469,7 +455,7 @@ export const systemMacHopperInstallHost = (
     writePackage: (path, bytes) => writeFile(path, bytes, { mode: 0o600 }),
     async mount(packagePath, mountPath) {
       await execFileAsync(
-        "hdiutil",
+        MACOS_TOOLS.hdiutil,
         [
           "attach",
           "-readonly",
@@ -483,9 +469,13 @@ export const systemMacHopperInstallHost = (
       return true;
     },
     async unmount(mountPath) {
-      await execFileAsync("hdiutil", ["detach", mountPath, "-force"], {
-        env: environment,
-      });
+      await execFileAsync(
+        MACOS_TOOLS.hdiutil,
+        ["detach", mountPath, "-force"],
+        {
+          env: environment,
+        },
+      );
     },
     async appBundle(mountPath) {
       const entries = await readdir(mountPath, { withFileTypes: true });
@@ -497,7 +487,7 @@ export const systemMacHopperInstallHost = (
     async validBundle(appPath) {
       if (
         !(await commandSucceeds(
-          "codesign",
+          MACOS_TOOLS.codesign,
           ["--verify", "--deep", "--strict", appPath],
           environment,
         ))
@@ -505,7 +495,7 @@ export const systemMacHopperInstallHost = (
         return "invalid_signature";
       if (
         !(await commandSucceeds(
-          "codesign",
+          MACOS_TOOLS.codesign,
           [
             "--verify",
             "--strict",
@@ -541,15 +531,7 @@ export const systemMacHopperInstallHost = (
         );
       return declared.data.LSMinimumSystemVersion;
     },
-    async destinationExists(path) {
-      try {
-        await access(path);
-        return true;
-      } catch (cause: unknown) {
-        if (isMissingPath(cause)) return false;
-        throw cause;
-      }
-    },
+    destinationExists: pathExists,
     installBundle: (source, destination, replaceExisting) =>
       installMacHopperBundle(
         source,
@@ -563,7 +545,7 @@ export const systemMacHopperInstallHost = (
             );
           },
           copyBundle: async (bundle, staged) => {
-            await execFileAsync("ditto", [bundle, staged], {
+            await execFileAsync(MACOS_TOOLS.ditto, [bundle, staged], {
               env: environment,
             });
           },
@@ -575,7 +557,7 @@ export const systemMacHopperInstallHost = (
         (cleanup, resources) => pendingCleanup.set(cleanup, resources),
       ),
     async openApplication(path) {
-      await execFileAsync("open", [path], { env: environment });
+      await execFileAsync(MACOS_TOOLS.open, [path], { env: environment });
     },
     cleanup: (path) => rm(path, { recursive: true, force: true }),
     retainCleanup: (cleanup, resources) =>
@@ -601,7 +583,6 @@ export const systemMacHopperInstallHost = (
   };
 };
 
-/** Installer detail naming the declared minimum this Mac's version does not meet. */
 const macHopperHostVersionDetail = (
   refusal: (
     | { readonly source: "release_feed"; readonly packageUrl: string }
@@ -612,7 +593,6 @@ const macHopperHostVersionDetail = (
     ? `The current Hopper release (${refusal.packageUrl}) declares deployment_target ${refusal.minimumVersion}; this Mac runs macOS ${refusal.hostVersion}. The package was not downloaded.`
     : `The signed Hopper application declares LSMinimumSystemVersion ${refusal.minimumVersion}; this Mac runs macOS ${refusal.hostVersion}. Nothing was copied.`;
 
-/** Installer detail for a signed-app minimum REA cannot compare with this Mac's version. */
 const macHopperIncomparableMinimumDetail = (
   declared: string,
   hostVersion: string,
@@ -653,17 +633,3 @@ const failureMessage = (cause: unknown): string =>
         .filter((value) => value !== "")
         .join(": ")
     : String(cause);
-const isMissingPath = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";
-const pathExists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch (cause: unknown) {
-    if (isMissingPath(cause)) return false;
-    throw cause;
-  }
-};

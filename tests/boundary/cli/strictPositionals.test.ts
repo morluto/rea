@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { EVIDENCE_FORMAT_REVISION } from "../../../src/domain/evidenceFormat.js";
@@ -5,25 +6,14 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { expect, it } from "vitest";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
 import { createCli } from "../../../src/cli.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 type CliInstance = ReturnType<typeof createCommandCli>;
-const serve = async (cli: CliInstance, argv: string[]) => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv, "--json"], {
-    env: {},
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: (code) => {
-      exitCode = code;
-    },
-  });
-  return { stdout, exitCode };
-};
+const serve = (cli: CliInstance, argv: string[]) =>
+  serveInProcessCli(cli, [...argv, "--json"]);
 
 it("rejects surplus public CLI inputs before importing and retains the one-path control", async () => {
   const directory = await createTestTempDirectory(
@@ -91,7 +81,7 @@ it("keeps parser-owned aliases, option values and optional arguments without rer
     alias: { selectedValue: "s", enabled: "e" },
     run: ({ args, options }) => {
       runs++;
-      return { args, options };
+      return new CliOutcome({ args, options });
     },
   });
   const valid = await serve(cli, [
@@ -140,11 +130,11 @@ it("enforces a scalar's arity and preserves declared variadic inputs", async () 
   const cli = createCommandCli();
   registerCliCommand(cli, "scalar", {
     args: z.object({ value: z.string() }),
-    run: ({ args }) => args,
+    run: ({ args }) => new CliOutcome(args),
   });
   registerCliCommand(cli, "many", {
     args: z.object({ values: z.array(z.string()) }),
-    run: ({ args }) => args,
+    run: ({ args }) => new CliOutcome(args),
   });
   expect((await serve(cli, ["scalar", "one"])).exitCode).toBe(0);
   expect((await serve(cli, ["scalar", "one", "extra"])).exitCode).toBe(1);
@@ -167,7 +157,7 @@ it("preserves counted aliases and negated booleans while checking the positional
     alias: { verbosity: "v" },
     run: ({ args, options }) => {
       runs++;
-      return { args, options };
+      return new CliOutcome({ args, options });
     },
   });
   const valid = await serve(cli, ["capture", "one", "--no-enabled", "-vvv"]);
@@ -202,31 +192,34 @@ it("validates every dry-run literal before lossy coercion while retaining bare a
     }),
     run: ({ options }) => {
       runs++;
-      return options;
+      return new CliOutcome(options);
     },
   });
   for (const literal of ["", "abc", "1", "True", "ab\ncd"]) {
     const result = await serve(cli, [
       "setup",
       `--dry-run=${literal}`,
-      "--dryRun=false",
+      "--dry-run=false",
     ]);
     expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({ code: "PARSE_ERROR" });
+    expect(JSON.parse(result.stdout)).toEqual({
+      code: "PARSE_ERROR",
+      message: "Invalid --dry-run value; use true or false.",
+      retryable: false,
+    });
   }
   expect({ runs, defaults }).toEqual({ runs: 0, defaults: 0 });
   for (const [tokens, expected] of [
     [["--dry-run"], true],
-    [["--dryRun=true"], true],
     [["--dry-run=false"], false],
     [["--no-dry-run"], false],
-    [["--no-dryRun", "--dry-run"], true],
+    [["--no-dry-run", "--dry-run"], true],
   ] as const) {
     const result = await serve(cli, ["setup", ...tokens]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ dryRun: expected });
   }
-  expect({ runs, defaults }).toEqual({ runs: 5, defaults: 5 });
+  expect({ runs, defaults }).toEqual({ runs: 4, defaults: 4 });
 });
 
 it("keeps flag-shaped option data untouched while validating only bound dry-run values", async () => {
@@ -237,11 +230,11 @@ it("keeps flag-shaped option data untouched while validating only bound dry-run 
       selected: z.string(),
     }),
     alias: { selected: "s" },
-    run: ({ options }) => options,
+    run: ({ options }) => new CliOutcome(options),
   });
   registerCliCommand(cli, "text", {
     options: z.object({ dryRun: z.string() }),
-    run: ({ options }) => options,
+    run: ({ options }) => new CliOutcome(options),
   });
   for (const value of ["--dry-run=abc", "--dry-run", "--no-dryRun"]) {
     const result = await serve(cli, ["setup", "-s", value, "--dry-run=true"]);
@@ -266,7 +259,7 @@ it("validates dry-run on variadic commands without losing their declared tail", 
     options: z.object({ dryRun: z.boolean().default(false) }),
     run: ({ args, options }) => {
       runs++;
-      return { args, options };
+      return new CliOutcome({ args, options });
     },
   });
   const rejected = await serve(cli, ["many", "one", "two", "--dry-run=abc"]);

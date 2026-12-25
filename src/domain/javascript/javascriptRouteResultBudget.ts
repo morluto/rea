@@ -2,12 +2,6 @@ import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JavaScriptRouteSourceFacts } from "./javascriptRouteFacts.js";
 
-/**
- * Admit this optional facet inside the enclosing result's actual remaining
- * serialized bytes. The serialization owner supplies the space after all
- * existing facts and this member's key/colon/comma; no worker protocol lives here.
- * Omission means even a capacity envelope cannot fit, never an empty measurement.
- */
 export const fitJavaScriptRouteSourceFacts = (
   facts: JavaScriptRouteSourceFacts,
   availableBytes: number,
@@ -44,7 +38,6 @@ export const fitJavaScriptRouteSourceFacts = (
       bytes += added;
     }
   };
-  // Preserve uncertainty before route candidates when a prefix must be returned.
   append(facts.unresolved, result.unresolved);
   append(facts.candidates, result.candidates);
   return result;

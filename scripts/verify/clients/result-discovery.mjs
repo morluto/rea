@@ -1,4 +1,3 @@
-/** Find a result through native JSON containers without hiding assertion faults. */
 export const findClientResult = (value, matches, decodeText = JSON.parse) => {
   if (typeof value === "string") {
     let decoded;
@@ -20,9 +19,17 @@ export const findClientResult = (value, matches, decodeText = JSON.parse) => {
   return undefined;
 };
 
-/** Empty graphs remain candidates: the assertion owner must reject bad fixtures. */
 export const isClientJavaScriptEvidence = (value) =>
   value !== null &&
   typeof value === "object" &&
   typeof value.evidence_id === "string" &&
   Array.isArray(value.normalized_result?.graph?.nodes);
+
+export const containsText = (value, text) => {
+  if (typeof value === "string") return value.includes(text);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).some((item) => containsText(item, text))
+  );
+};

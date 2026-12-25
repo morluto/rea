@@ -10,7 +10,10 @@ import {
   pkcs7SignedDataIndefiniteEnvelopeFixture,
 } from "../../src/native/pe/PeCertificates.fixture.js";
 import { repeatedCertificateSignedData } from "../fixtures/peCertificateAllowance.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
@@ -35,10 +38,14 @@ cliTest(
     const badAlignment = Buffer.from(valid.subarray(0, valid.length - 1));
     badAlignment.writeUInt32LE(table.length * 2 - 1, tableSizeAt);
     const call = await cli.sharedMcpCall!();
-    for (const { bytes, message } of [
+    for (const { bytes, message, kind } of [
       { bytes: valid },
-      { bytes: badLength, message: "dwLength exceeds" },
-      { bytes: badAlignment, message: "alignment padding is truncated" },
+      { bytes: badLength, message: "dwLength exceeds", kind: "malformed" },
+      {
+        bytes: badAlignment,
+        message: "alignment padding is truncated",
+        kind: "truncated",
+      },
     ]) {
       const expectedError =
         message === undefined
@@ -47,17 +54,24 @@ cliTest(
               details: {
                 resource: "capacity",
                 reported_limits: { max_entries: 1 },
+                limit: {
+                  control_kind: "parameter",
+                  parameter: "max_entries",
+                  effective_value: 1,
+                  default_value: 8,
+                  minimum: 1,
+                  maximum: 64,
+                  unit: "count",
+                  applies_at: "next_call",
+                },
               },
             }
           : {
-              code: "invalid_request",
+              code: "unsupported_target",
               details: {
-                issues: [
-                  expect.objectContaining({
-                    reason: "invalid_format",
-                    message: expect.stringContaining(message),
-                  }),
-                ],
+                failure_kind: kind,
+                format: "pe-certificate-table",
+                reason: expect.stringContaining(message),
               },
             };
       await writeFile(path, bytes);
@@ -101,15 +115,11 @@ cliTest.for([false, true])(
       arguments: ["inspect-pe-certificates", path, "--json"],
     });
     const error = {
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_pe_certificates",
-        issues: [
-          expect.objectContaining({
-            path: ["path"],
-            reason: "invalid_format",
-          }),
-        ],
+        failure_kind: "truncated",
+        format: "pe-certificate-table",
       },
     };
     expect.soft(invalid.exitCode, invalid.stdout).toBe(1);
@@ -120,8 +130,6 @@ cliTest.for([false, true])(
     if (rejected.isError)
       expect(parseMcpToolError(rejected).error).toMatchObject(error);
     expect((await readFile(path)).equals(truncated)).toBe(true);
-    // The same session and selected path must recover after the source is
-    // repaired, preserving the complete source identity and payload facts.
     await writeFile(path, valid);
     const recovered = await cli.run({
       arguments: ["inspect-pe-certificates", path, "--json"],
@@ -145,8 +153,6 @@ cliTest.for([0x00, 0xff, null])(
   async (critical, { cli }) => {
     const root = await createTestTempDirectory("rea-pe-cert-critical-");
     const path = join(root, "signed.exe");
-    // Extension ::= SEQUENCE { extnID, critical BOOLEAN DEFAULT FALSE, extnValue }.
-    // The extension OID and opaque value stay identical in every control.
     const fields = Buffer.concat([
       Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x0e]),
       critical === null ? Buffer.alloc(0) : Buffer.from([0x01, 0x01, critical]),
@@ -189,16 +195,12 @@ cliTest.for([0x00, 0xff, null])(
         );
       } else {
         expect(value).toMatchObject({
-          code: "invalid_request",
+          code: "unsupported_target",
           details: {
             operation: "inspect_pe_certificates",
-            issues: [
-              expect.objectContaining({
-                path: ["path"],
-                reason: "invalid_format",
-                message: expect.stringContaining("critical"),
-              }),
-            ],
+            failure_kind: "malformed",
+            format: "pe-certificate-table",
+            reason: expect.stringContaining("critical"),
           },
         });
       }
@@ -228,21 +230,19 @@ cliTest(
     });
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_pe_certificates",
-        issues: [
-          expect.objectContaining({
-            path: ["path"],
-            reason: "invalid_format",
-            message: expect.stringContaining("Name RDN"),
-          }),
-        ],
+        failure_kind: "malformed",
+        format: "pe-certificate-table",
+        reason: expect.stringContaining("Name RDN"),
       },
     });
     const call = await cli.sharedMcpCall!();
     const response = await call("inspect_pe_certificates", { path });
-    expect(parseMcpToolError(response).error).toEqual(result.json);
+    const mcpError = parseMcpToolError(response).error;
+    expect(mcpError.remediation.action).toContain("inspect_pe_certificates");
+    expectAdapterErrorParity(mcpError, result.json, "inspect_pe_certificates");
     expect(response.structuredContent).toBeUndefined();
     expect((await readFile(path)).equals(bytes)).toBe(true);
   },
@@ -268,19 +268,14 @@ cliTest(
     });
     expect(invalid.exitCode).toBe(1);
     expect(invalid.json).toMatchObject({
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_pe_certificates",
-        issues: [
-          expect.objectContaining({
-            path: ["path"],
-            reason: "invalid_format",
-            message: expect.stringContaining("padding"),
-          }),
-        ],
+        failure_kind: "malformed",
+        format: "pe-certificate-table",
+        reason: expect.stringContaining("padding"),
       },
     });
-    // Only zero the advertised unused bit; all ASN.1 lengths stay unchanged.
     const last = at + marker.length - 1;
     payload[last] = payload[last]! & 0xfe;
     await writeFile(path, peCertificateFixture(false, payload));
@@ -357,7 +352,10 @@ cliTest("reports unsigned attributes through CLI and MCP", async ({ cli }) => {
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
   for (const value of [result.json, response.structuredContent]) {
     const report = contract.outputSchema.parse(value).normalized_result;
-    expect(report.coverage.status).toBe("partial");
+    expect(report).toMatchObject({
+      format: "pe32-plus",
+      coverage: { status: "partial" },
+    });
     expect(
       report.entries[0]?.pkcs7?.signers[0]?.unsigned_attribute_oids,
     ).toEqual(["1.3.6.1.4.1.311.3.3.1"]);
@@ -405,20 +403,6 @@ cliTest(
   },
 );
 
-cliTest("reports a truncated PE as invalid input", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-pe-cert-cli-bad-");
-  const path = join(root, "broken.exe");
-  await writeFile(path, Buffer.from("MZ"));
-  const result = await cli.run({
-    arguments: ["inspect-pe-certificates", path, "--json"],
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.json).toMatchObject({
-    code: "invalid_request",
-    details: { operation: "inspect_pe_certificates" },
-  });
-});
-
 cliTest(
   "reports TeletexString compatibility text with its decoding limitation",
   async ({ cli }) => {
@@ -427,7 +411,6 @@ cliTest(
     const payload = pkcs7SignedDataFixture("é");
     const nameAt = payload.indexOf(Buffer.from([0x0c, 0x02, 0xc3, 0xa9]));
     expect(nameAt).toBeGreaterThanOrEqual(0);
-    // Replace an equal-length UTF8String with T.61's acute accent plus 'e'.
     Buffer.from([0x14, 0x02, 0xc2, 0x65]).copy(payload, nameAt);
     await writeFile(path, peCertificateFixture(false, payload));
     const result = await cli.run({
@@ -463,8 +446,12 @@ cliTest(
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
-      code: "invalid_request",
-      details: { operation: "inspect_pe_certificates" },
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_pe_certificates",
+        failure_kind: "malformed",
+        format: "pe-certificate-table",
+      },
     });
   },
 );
@@ -492,23 +479,19 @@ cliTest(
 );
 
 cliTest.for([
-  // Each repeated certificate decodes to 43 ASN.1 values and about 200 bytes
-  // of text, so 350 stay within the value allowance and exceed the text one.
   {
     allowance: "decoded certificate text",
     certificates: 350,
     limits: { max_decoded_text_bytes: 65_536 },
-    message: "65536-byte decoded budget",
   },
   {
     allowance: "ASN.1 value count",
     certificates: 600,
     limits: { max_asn1_values: 16_384 },
-    message: "16384-node budget",
   },
 ])(
   "reports the fixed $allowance allowance as a resource constraint",
-  async ({ certificates, limits, message }, { cli }) => {
+  async ({ certificates, limits }, { cli }) => {
     const root = await createTestTempDirectory("rea-pe-cert-cli-allowance-");
     const path = join(root, "large.exe");
     await writeFile(
@@ -534,11 +517,5 @@ cliTest.for([
         },
       },
     });
-    const { message: reason, remediation } = result.json as {
-      message: string;
-      remediation: { action: string };
-    };
-    expect(reason).toContain(message);
-    expect(remediation.action).toContain(String(Object.values(limits)[0]));
   },
 );

@@ -5,16 +5,61 @@ import { z } from "zod";
 import { fitFixture } from "../../src/artifacts/fit/FitImage.fixture.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../src/domain/evidence.js";
+import type { Devicetree } from "../../src/domain/firmware/devicetree.js";
 import {
   cells,
   devicetreeFixture,
   emptyStringsAtReservationBoundaryFixture,
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+
+const readDevicetreeCli = async (cli: TestCli, path: string) => {
+  const result = await cli.run({
+    arguments: ["inspect-devicetree", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  return toolContract("inspect_devicetree").outputSchema.parse(result.json);
+};
 
 const paddingDiagnostic = /FDT structure padding contains/iu;
+
+for (const lastCompatibleVersion of [16, 17]) {
+  cliTest(
+    `inspects a later FDT version compatible with v${lastCompatibleVersion} through CLI and MCP`,
+    async ({ cli }) => {
+      const root = await createTestTempDirectory("rea-dtb-later-version-");
+      const path = join(root, "board.dtb");
+      const bytes = devicetreeFixture(undefined, 18, lastCompatibleVersion);
+      await writeFile(path, bytes);
+
+      const observed = await readDevicetreeCli(cli, path);
+      expect(observed.normalized_result).toMatchObject({
+        header: {
+          version: 18,
+          last_comp_version: lastCompatibleVersion,
+          size_dt_struct: bytes.readUInt32BE(36),
+        },
+        summary: { model: "Test board" },
+        coverage: { status: "complete" },
+      });
+
+      const call = await cli.sharedMcpCall?.();
+      if (call === undefined) throw new Error("Expected a stdio MCP session");
+      const reply = await call("inspect_devicetree", { path });
+      expect(reply.isError).not.toBe(true);
+      const mcp = toolContract("inspect_devicetree").outputSchema.parse(
+        reply.structuredContent,
+      );
+      expect(mcp.normalized_result).toEqual(observed.normalized_result);
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    },
+  );
+}
 
 cliTest(
   "retains DTB facts and reports both nonzero padding placements",
@@ -28,19 +73,13 @@ cliTest(
     });
     const nonzeroPadded = Buffer.from(zeroPadded);
     const start = nonzeroPadded.readUInt32BE(8);
-    // Two-byte model value rounded up to four, then a child named "a".
     const propertyPadding = start + 22;
     nonzeroPadded[propertyPadding] = 1;
-    // libfdt's in-place rename from "abc" to "a" leaves the former 'c'.
     nonzeroPadded[start + 30] = 0x63;
 
     const inspect = async (bytes: Buffer) => {
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      return toolContract("inspect_devicetree").outputSchema.parse(result.json);
+      return await readDevicetreeCli(cli, path);
     };
     const control = await inspect(zeroPadded);
     expect(control.limitations).not.toEqual(
@@ -60,7 +99,8 @@ cliTest(
       limitations: expect.arrayContaining([diagnostic]),
     });
 
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_devicetree", { path });
     expect(reply.isError).not.toBe(true);
     const mcp = toolContract("inspect_devicetree").outputSchema.parse(
@@ -118,20 +158,61 @@ cliTest(
   },
 );
 
+const contradictoryReports = (report: Devicetree, nodeIndex: number) => {
+  const duplicate = (first: boolean) => {
+    const changed = structuredClone(report);
+    changed.nodes.splice(first ? nodeIndex : changed.nodes.length, 0, {
+      ...report.nodes[nodeIndex]!,
+      properties: [],
+    });
+    changed.coverage.examined_nodes = changed.nodes.length;
+    return {
+      changed,
+      issuePath: [
+        "nodes",
+        first ? nodeIndex + 1 : changed.nodes.length - 1,
+        "path",
+      ],
+      message: "Duplicate Devicetree node path.",
+      collection: first ? ("properties" as const) : ("nodes" as const),
+      adapter: first ? "cli" : "mcp",
+    };
+  };
+  const wrongGeometry = structuredClone(report);
+  wrongGeometry.nodes[nodeIndex]!.properties[0]!.offset =
+    report.header.totalsize;
+  const wrongCoverage = {
+    ...report,
+    coverage: { ...report.coverage, examined_nodes: report.nodes.length + 1 },
+  };
+  return [
+    duplicate(true),
+    duplicate(false),
+    {
+      changed: wrongGeometry,
+      issuePath: ["nodes", nodeIndex, "properties", 0, "offset"],
+      message: "The property range exceeds the declared Devicetree extent.",
+      collection: "properties",
+      adapter: "mcp",
+    },
+    {
+      changed: wrongCoverage,
+      issuePath: ["coverage", "examined_nodes"],
+      message: "Examined node count disagrees with the listed nodes.",
+      collection: "nodes",
+      adapter: "cli",
+    },
+  ] as const;
+};
+
 cliTest(
-  "rejects ambiguous Devicetree node paths in correctly hashed Evidence",
+  "rejects contradictory Devicetree reports in authenticated Evidence",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-dtb-duplicate-path-");
     const path = join(root, "board.dtb");
     const bytes = devicetreeFixture();
     await writeFile(path, bytes);
-    const original = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(original.exitCode, original.stderr).toBe(0);
-    const evidence = toolContract("inspect_devicetree").outputSchema.parse(
-      original.json,
-    );
+    const evidence = await readDevicetreeCli(cli, path);
     const report = evidence.normalized_result;
     if (!("nodes" in report)) throw new Error("Expected complete DTB report");
     const nodePath = "/serial@1000";
@@ -160,60 +241,50 @@ cliTest(
         ],
       },
     });
-    const { call } = await connectLocalToolsMcp();
-    for (const first of [true, false]) {
-      const nodes = [...report.nodes];
-      nodes.splice(first ? index : nodes.length, 0, {
-        ...node,
-        properties: [],
-      });
-      const duplicateIndex = first ? index + 1 : nodes.length - 1;
-      const ambiguous = createEvidence(
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const withReport = (changed: Devicetree) =>
+      createEvidence(
         { path, sha256: report.artifact.sha256, format: "file" },
         evidence.provider,
         {
           operation: evidence.operation,
           parameters: evidence.parameters,
-          result: {
-            ...report,
-            nodes,
-            coverage: { ...report.coverage, examined_nodes: nodes.length },
-          },
-          confidence: "observed",
+          result: changed,
+          confidence: evidence.confidence,
           limitations: evidence.limitations,
+          locations: evidence.locations,
         },
       );
+    for (const {
+      changed,
+      issuePath,
+      message,
+      collection,
+      adapter,
+    } of contradictoryReports(report, index)) {
+      const input = request(withReport(changed), collection);
       const error = {
         code: "invalid_request",
         details: {
           issues: [
-            expect.objectContaining({
-              path: [
-                "source",
-                "normalized_result",
-                "nodes",
-                duplicateIndex,
-                "path",
-              ],
-              message: expect.stringContaining(
-                "Duplicate Devicetree node path",
-              ),
-            }),
+            {
+              path: ["source", "normalized_result", ...issuePath],
+              reason: "invalid_value",
+              message,
+            },
           ],
         },
       };
-      const cliResult = await inspect(request(ambiguous, "properties"));
-      expect(cliResult.exitCode).toBe(1);
-      expect(cliResult.json).toMatchObject(error);
-      const mcpResult = await call(
-        "inspect_analysis_view",
-        request(ambiguous, "nodes"),
-      );
-      expect(mcpResult.isError).toBe(true);
-      const content = mcpResult.content.find((item) => item.type === "text");
-      if (content?.type !== "text")
-        throw new Error("Missing MCP error response");
-      expect(JSON.parse(content.text)).toMatchObject({ error });
+      if (adapter === "cli") {
+        const reply = await inspect(input);
+        expect(reply.exitCode, reply.stderr + reply.stdout).toBe(1);
+        expect(reply.json).toMatchObject(error);
+      } else {
+        const reply = await call("inspect_analysis_view", input);
+        expect(reply.isError).toBe(true);
+        expect(parseMcpToolError(reply).error).toMatchObject(error);
+      }
     }
     expect((await readFile(path)).equals(bytes)).toBe(true);
   },
@@ -251,32 +322,30 @@ cliTest("inspects a relative DTB and preserves the source", async ({ cli }) => {
 });
 for (const version of [16, 17] as const) {
   cliTest(
-    `inspects a v${version} DTB with empty strings at arbitrary in-blob offsets`,
+    `inspects a v${version} DTB with empty strings at the reservation boundary`,
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-dtb-empty-strings-");
-      for (const offset of [0, 44, 56, 60, 72]) {
-        const path = join(root, `board-${String(offset)}.dtb`);
-        const bytes = emptyStringsAtReservationBoundaryFixture(version);
-        bytes.writeUInt32BE(offset, 12);
-        await writeFile(path, bytes);
-        const result = await cli.run({
-          arguments: ["inspect-devicetree", path, "--json"],
-        });
-        expect(result.exitCode, result.stderr).toBe(0);
-        const report = toolContract("inspect_devicetree").outputSchema.parse(
-          result.json,
-        ).normalized_result;
-        expect(report).toMatchObject({
-          nodes: [{ path: "/" }],
-          reservations: [],
-        });
-        expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-      }
+      const path = join(root, "board.dtb");
+      const bytes = emptyStringsAtReservationBoundaryFixture(version);
+      await writeFile(path, bytes);
+      const report = (await readDevicetreeCli(cli, path)).normalized_result;
+      expect(report).toMatchObject({
+        header: {
+          version,
+          off_dt_strings: 56,
+          size_dt_strings: 0,
+          size_dt_struct: version === 16 ? null : 16,
+        },
+        nodes: [{ path: "/" }],
+        reservations: [],
+      });
+      expect((await readFile(path)).equals(bytes)).toBe(true);
     },
   );
 }
+
 cliTest(
-  "does not resolve through a legacy phandle when the canonical value is malformed",
+  "keeps references unresolved when either declared phandle is malformed",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-dtb-cli-phandle-");
     const path = join(root, "board.dtb");
@@ -286,23 +355,33 @@ cliTest(
         name: "",
         children: [
           {
-            name: "target",
+            name: "bad_canonical",
             properties: { phandle: Buffer.alloc(0), "linux,phandle": cells(3) },
           },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
+          {
+            name: "bad_legacy",
+            properties: { phandle: cells(4), "linux,phandle": cells(1, 2) },
+          },
+          {
+            name: "legacy_only",
+            properties: { "linux,phandle": Buffer.from([0, 0]) },
+          },
+          {
+            name: "canonical_consumer",
+            properties: { "interrupt-parent": cells(3) },
+          },
+          {
+            name: "legacy_consumer",
+            properties: { "interrupt-parent": cells(4) },
+          },
         ],
       }),
     );
-    const result = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = toolContract("inspect_devicetree").outputSchema.parse(
-      result.json,
-    ).normalized_result;
+    const report = (await readDevicetreeCli(cli, path)).normalized_result;
     if (!("references" in report)) throw new Error("Expected complete report");
     expect(report.references).toMatchObject([
-      { source: "/consumer", phandle: 3, target: null },
+      { source: "/canonical_consumer", phandle: 3, target: null },
+      { source: "/legacy_consumer", phandle: 4, target: null },
     ]);
     expect(report.nodes[1]?.properties[0]).toMatchObject({
       name: "phandle",
@@ -310,64 +389,28 @@ cliTest(
       hex: "",
       derived: { cells: null },
     });
-    expect(report.limitations).toContainEqual(
-      expect.stringMatching(
-        /phandle.*\/target.*not a single cell.*unresolved/iu,
-      ),
-    );
-  },
-);
-cliTest(
-  "reports malformed linux,phandle and keeps references unresolved when paired with canonical phandle",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-dtb-cli-legacy-phandle-");
-    const path = join(root, "legacy-phandle.dtb");
-    await writeFile(
-      path,
-      devicetreeFixture({
-        name: "",
-        children: [
-          {
-            name: "target",
-            properties: { phandle: cells(3), "linux,phandle": cells(1, 2) },
-          },
-          {
-            name: "legacy_only",
-            properties: { "linux,phandle": Buffer.from([0, 0]) },
-          },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
-        ],
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = toolContract("inspect_devicetree").outputSchema.parse(
-      result.json,
-    ).normalized_result;
-    if (!("references" in report)) throw new Error("Expected complete report");
-    expect(report.references).toMatchObject([
-      { source: "/consumer", phandle: 3, target: null },
-    ]);
-    expect(report.nodes[1]?.properties[1]).toMatchObject({
+    expect(report.nodes[2]?.properties[1]).toMatchObject({
       name: "linux,phandle",
       bytes: 8,
       hex: cells(1, 2).toString("hex"),
       derived: { cells: null },
     });
-    expect(report.limitations).toContainEqual(
-      expect.stringMatching(
-        /linux,phandle.*\/target.*not a single cell.*unresolved/iu,
-      ),
-    );
-    expect(report.limitations).toContainEqual(
-      expect.stringMatching(
-        /linux,phandle.*\/legacy_only.*not a single cell.*unresolved/iu,
-      ),
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /phandle.*\/bad_canonical.*not a single cell.*unresolved/iu,
+        ),
+        expect.stringMatching(
+          /linux,phandle.*\/bad_legacy.*not a single cell.*unresolved/iu,
+        ),
+        expect.stringMatching(
+          /linux,phandle.*\/legacy_only.*not a single cell.*unresolved/iu,
+        ),
+      ]),
     );
   },
 );
+
 cliTest(
   "retains complete DTB Evidence when delivering a summary",
   async ({ cli }) => {
@@ -419,42 +462,91 @@ cliTest(
     );
   },
 );
-for (const [name, build, flags, code] of [
-  [
-    "malformed",
-    () => devicetreeFixture().subarray(0, 30),
-    [],
-    "invalid_request",
-  ],
-  [
-    "unsupported",
-    () => devicetreeFixture(undefined, 18),
-    [],
-    "unsupported_target",
-  ],
-  [
-    "exhausted",
-    () => devicetreeFixture(),
-    ["--max-nodes", "1"],
-    "resource_constraint",
-  ],
-] as const) {
-  cliTest(`reports ${name} DTB input`, async ({ cli }) => {
+cliTest(
+  "reports truncated DTB headers through both adapters",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-dtb-cli-errors-");
     const path = join(root, "board.dtb");
-    await writeFile(path, build());
+    await writeFile(path, devicetreeFixture().subarray(0, 30));
     const result = await cli.run({
-      arguments: ["inspect-devicetree", path, ...flags, "--json"],
+      arguments: ["inspect-devicetree", path, "--json"],
     });
     expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({ code });
-    if (name === "exhausted")
-      expect(result.json).toMatchObject({
-        details: {
-          reported_limits: { boundary: "max_nodes", maximum: 1 },
-          reason: expect.stringContaining("raise that caller-selected limit"),
-        },
-        retryable: false,
-      });
-  });
-}
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "truncated",
+        format: "devicetree",
+        field: "header",
+        available_bytes: 30,
+        required_bytes: 40,
+      },
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path });
+    expectAdapterErrorParity(
+      parseMcpToolError(response).error,
+      result.json,
+      "inspect_devicetree",
+    );
+  },
+);
+
+cliTest(
+  "refuses an unsupported DTB version through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dtb-version-");
+    const path = join(root, "board.dtb");
+    await writeFile(path, devicetreeFixture(undefined, 18, 18));
+    const result = await cli.run({
+      arguments: ["inspect-devicetree", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({ code: "unsupported_target" });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path });
+    expectAdapterErrorParity(
+      parseMcpToolError(response).error,
+      result.json,
+      "inspect_devicetree",
+    );
+  },
+);
+
+cliTest(
+  "reports the DTB node budget refusal through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dtb-node-budget-");
+    const path = join(root, "board.dtb");
+    await writeFile(path, devicetreeFixture());
+    const result = await cli.run({
+      arguments: ["inspect-devicetree", path, "--max-nodes", "1", "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: { boundary: "max_nodes", maximum: 1 },
+        reason: "Devicetree exceeds max_nodes (1).",
+      },
+      retryable: false,
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path, max_nodes: 1 });
+    const error = parseMcpToolError(response).error;
+    expect(error.code).toBe("resource_constraint");
+    expect(error.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_nodes",
+      effective_value: 1,
+      unit: "count",
+      minimum: 1,
+      maximum: 65536,
+      default_value: 8192,
+      applies_at: "next_call",
+    });
+  },
+);

@@ -12,6 +12,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import type { EvidenceWriter } from "../../../src/application/investigation/InvestigationRecordPort.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
@@ -22,8 +23,11 @@ import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import * as toolResultEncoding from "../../../src/server/toolResultEncoding.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
+const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE, {
+  [AGENT_RESULT_BUDGET_ENVIRONMENT]: "unbudgeted",
+});
 const UNTRUSTED_TARGET_CONTENT = {
   provenance: { untrusted_content: true, source: "analysis_target" },
 };
@@ -129,8 +133,6 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
         expect(parseMcpToolError(result)).toMatchObject({
           error: { code: "resource_constraint" },
         });
-        // Delivery can try a compact projection before transport sees the error.
-        // Count only encodings of the original diagnostic.
         const initial = encode.mock.calls[0]![0];
         expect(initial).toMatchObject({ error: { code: "invalid_request" } });
         const original = encode.mock.calls.filter(([value]) =>
@@ -146,8 +148,6 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
   },
 );
 
-// The delivered error carries its JSON once, as text, so only a diagnostic
-// larger than the whole budget is oversized.
 const oversizedFailure = () =>
   failureWithName(STDIO_DEFAULT_MAX_BUFFER_SIZE + 64 * 1024);
 
@@ -173,16 +173,11 @@ const exerciseDeliveryFailure = async (
       content: [{ type: "text", text: "still connected" }],
     }),
   );
-  const client = new Client(
-    { name: "oversized-error-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "oversized-error-client",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-
     const failure = await client.callTool({
       name: "large_failure",
       arguments: {},
@@ -241,6 +236,7 @@ const exerciseDeliveryFailure = async (
       type: "text",
       text: "still connected",
     });
+    return reportedLimits;
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
@@ -261,15 +257,19 @@ it("keeps the SDK connection usable when oversized-error retention is unavailabl
 
 it("retains the complete oversized diagnostic before removing its private structured carrier", async () => {
   const retained: Evidence[] = [];
-  await exerciseDeliveryFailure((evidence) => {
+  const reportedLimits = await exerciseDeliveryFailure((evidence) => {
     retained.push(evidence);
     return ok("added");
   }, "retained");
   expect(retained).toHaveLength(1);
+  expect(reportedLimits.evidence_reference).toEqual({
+    kind: "retained-evidence",
+    evidence_id: retained[0]?.evidence_id,
+  });
   expect(retained[0]?.normalized_result).toEqual(
-    oversizedFailure().structuredContent,
+    (await oversizedFailure()).structuredContent,
   );
-  expect(retained[0]?.raw_result).toEqual(oversizedFailure());
+  expect(retained[0]?.raw_result).toEqual(await oversizedFailure());
 });
 
 it("retains an oversized failed-open receipt with its original error", async () => {
@@ -312,15 +312,11 @@ it("retains an oversized failed-open receipt with its original error", async () 
       false,
     ),
   );
-  const client = new Client(
-    { name: "oversized-open-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "oversized-open-client",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const response = await client.callTool({
       name: "open_failure",
       arguments: {},
@@ -381,15 +377,11 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
     { inputSchema: z.object({ required: z.string() }) },
     async (): Promise<CallToolResult> => ({ content: [] }),
   );
-  const client = new Client(
-    { name: "oversized-target-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "oversized-target-client",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const failure = await client.callTool({
       name: "procedure_pseudo_code",
       arguments: {},
@@ -402,8 +394,6 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
     expect(retained[0]?.raw_result).toMatchObject({
       _meta: UNTRUSTED_TARGET_CONTENT,
     });
-    // SDK-built input validation errors bypass ToolResultDelivery; the
-    // transport still marks them for target-content tools only.
     const invalidTarget = await client.callTool({
       name: "list_strings",
       arguments: {},
@@ -421,14 +411,12 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
   }
 });
 
-// The delivered error wire omits only the private structured carrier; its
-// `isError` flag and any provenance marker count against the result budget.
-const deliveredErrorBytes = (
+const deliveredErrorBytes = async (
   nameBytes: number,
   targetContent: boolean,
   selectedDelivery = delivery,
 ) => {
-  const { structuredContent: _carrier, ...wire } = failureWithName(
+  const { structuredContent: _carrier, ...wire } = await failureWithName(
     nameBytes,
     targetContent,
     selectedDelivery,
@@ -442,9 +430,9 @@ it.each([false, true])(
     const boundaryDelivery = createToolResultDelivery(4096);
     const fittingName =
       boundaryDelivery.resultBudgetBytes -
-      deliveredErrorBytes(0, targetContent, boundaryDelivery);
+      (await deliveredErrorBytes(0, targetContent, boundaryDelivery));
     expect(
-      deliveredErrorBytes(fittingName, targetContent, boundaryDelivery),
+      await deliveredErrorBytes(fittingName, targetContent, boundaryDelivery),
     ).toBe(boundaryDelivery.resultBudgetBytes);
     const toolName = targetContent ? "procedure_pseudo_code" : "record_unknown";
     const retained: Evidence[] = [];
@@ -466,15 +454,11 @@ it.each([false, true])(
       async () =>
         failureWithName(fittingName + 1, targetContent, boundaryDelivery),
     );
-    const client = new Client(
-      { name: "error-budget-client", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "error-budget-client",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const fitting = await client.callTool({
         name: toolName,
         arguments: {},
@@ -489,7 +473,7 @@ it.each([false, true])(
         targetContent ? UNTRUSTED_TARGET_CONTENT : undefined,
       );
       expect(parseMcpToolError(fitting)).toEqual(
-        failureWithName(fittingName, targetContent, boundaryDelivery)
+        (await failureWithName(fittingName, targetContent, boundaryDelivery))
           .structuredContent,
       );
       const over = await client.callTool({

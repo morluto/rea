@@ -1,5 +1,4 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,7 +15,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
   expect(parseMcpToolError(response).error).toMatchObject({
@@ -25,7 +24,11 @@ const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
       resources: [owned],
       partial_observation: {
         evidence: {
-          normalized_result: { items: [{ status: "ok" }], total: 1 },
+          normalized_result: {
+            items: [{ status: "ok" }],
+            total: 2,
+            remaining: 1,
+          },
         },
       },
       secondary_failures: expect.arrayContaining([
@@ -33,7 +36,8 @@ const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
           code: "resource_constraint",
           category: "resource_constraint",
           message: expect.any(String),
-          retryable: true,
+          retryable: false,
+          retry_class: "change_first",
           remediation: expect.any(Object),
           details: expect.objectContaining({ operation: "record_evidence" }),
         },
@@ -117,14 +121,11 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
       ),
   );
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "batch-owned-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "batch-owned-cleanup",
+    version: "1",
+  });
   try {
-    await server.connect(st);
-    await client.connect(ct);
     const call = (name: string, args: Record<string, unknown> = {}) =>
       client.callTool({ name, arguments: args }, { timeout: 120000 });
     expect(
@@ -153,7 +154,10 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     try {
       await finalCleanup.reached(cancelledClose, "final cleanup");
       controller.abort();
-      await expect(cancelledClose).rejects.toThrow();
+      await expect(cancelledClose).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
     } finally {
       controller.abort();
       finalCleanup.release();
@@ -165,7 +169,7 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     expect(pending).toBe(false);
     expect(failure.cleanupIncomplete).toBe(false);
     expect(closes).toBe(3);
-    await expect(access(owned)).rejects.toThrow();
+    await expect(access(owned)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     allow = true;
     finalCleanup.release();

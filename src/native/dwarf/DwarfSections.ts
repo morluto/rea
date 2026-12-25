@@ -10,9 +10,13 @@ import {
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { peSubjectArchitecture } from "../../domain/peMachine.js";
 import {
+  claimsElfImage,
   BinaryFormatFailure,
   BinaryReader,
+  exactBinaryNumber,
   BinaryResourceFailure,
+  DEFAULT_NATIVE_STRUCTURE_BYTES,
+  nativeStructureFailure,
   type ImageSection,
 } from "../../domain/binaryContainer.js";
 import {
@@ -23,30 +27,33 @@ import {
 } from "../../domain/native/elfCompressedSection.js";
 import type { ZstandardFramePause } from "../../domain/compression/zstandardExactFrame.js";
 import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandardFrameAllowance.js";
-import { readMachoImage } from "../../domain/apple/machoImage.js";
+import { readMachoImageFromReader } from "../../domain/apple/machoImage.js";
 import {
-  readElfDirectoryFromBuffer,
-  readElfDirectoryFromBufferCooperative,
+  readElfDirectoryFromReader,
   readPeSectionDirectory,
-  type NativeSection,
   type NativeSectionDirectory,
 } from "../../domain/native/nativeSectionDirectory.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
+import {
+  loadElfDebugRelocations,
+  type DwarfFieldRelocator,
+} from "./ElfDebugRelocations.js";
 
 const SHF_COMPRESSED = 0x800n;
 const ET_REL = 1;
-/** SHT_RELA, SHT_REL, SHT_CREL, and the earlier LLVM CREL encoding. */
-const ELF_RELOCATION_TYPES = new Set([4, 9, 20, 0x40000014]);
 const ROLES = new Set<string>(DWARF_SECTION_ROLES);
 const SHT_NOBITS = 8;
 const MACHO_DWARF_SEGMENT = "__DWARF,";
 const MACHO_ZERO_FILL_TYPES = new Set([0x1, 0xc, 0x12]);
 const SPLIT_DEBUG_INFO = ".debug_info.dwo";
-const MAX_PE_SECTION_NAME_BYTES = 65536;
-const MAX_PE_DECODED_NAME_BYTES = 16 * 1024 * 1024;
+const TYPE_UNIT_SECTIONS = new Set([".debug_types", ".debug_types.dwo"]);
+export const DWARF_RETAINED_SECTIONS_LIMIT = "retained-dwarf-section-bytes";
 const DUPLICATE_SECTION =
   "Duplicate section; the first file-backed copy was read";
 
-/** A debug section's decompressed size exceeds the fixed allowance. */
 export class DwarfSectionAllowanceFailure extends ParseFailureError<"limit"> {
   constructor(
     readonly section: string,
@@ -67,12 +74,15 @@ export class DwarfSectionAllowanceFailure extends ParseFailureError<"limit"> {
   }
 }
 
-export interface LocatedDwarfSection {
+interface DwarfSectionLocation {
   readonly name: string;
   readonly role: DwarfSectionRole;
   readonly offset: number;
   readonly size: number;
   readonly compression: "none" | "zlib" | "zstd";
+}
+
+export interface LocatedDwarfSection extends DwarfSectionLocation {
   readonly uncompressed_size: number;
   readonly bytes: Buffer;
 }
@@ -82,38 +92,35 @@ export interface DwarfSectionOmission {
   readonly reason: string;
 }
 
-/** What this file establishes about `.debug_info`. */
 export type DebugInfoAvailability =
-  /** Read. `unreadCopies` counts further `.debug_info` sections left unread. */
   | { readonly state: "read"; readonly unreadCopies: number }
-  /** No section in this file claims the role. */
   | { readonly state: "absent" }
-  /** The section is declared and stores no bytes (`SHT_NOBITS`, zero fill). */
   | { readonly state: "no_contents" }
-  /** The section stores bytes that were not decoded. Its units are unknown. */
   | { readonly state: "unreadable"; readonly reason: string };
 
-/** Slice-relative debug sections. The caller adds a universal-slice file offset. */
-export interface LocatedDwarfImage {
+interface DwarfImageMetadata {
   readonly format: "elf" | "pe" | "macho";
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
   readonly machine: number | null;
+  readonly unreadTypeUnitSections: readonly string[];
   readonly architecture: BinaryArchitecture | null;
+  readonly gnuDebugLink: boolean;
+  readonly unappliedDebugRelocations: readonly string[];
+  readonly relocateDebugField?: DwarfFieldRelocator;
+}
+
+export interface LocatedDwarfImage extends DwarfImageMetadata {
   readonly sections: readonly LocatedDwarfSection[];
   readonly omissions: readonly DwarfSectionOmission[];
-  readonly gnuDebugLink: boolean;
   readonly debugInfo: DebugInfoAvailability;
   readonly info: Buffer | null;
   readonly abbrev: Buffer | null;
   readonly str: Buffer | null;
   readonly lineStr: Buffer | null;
   readonly strOffsets: Buffer | null;
-  /** Null when `.debug_info` is absent or compressed. */
   readonly infoFileOffset: number | null;
   readonly infoCompressed: boolean;
-  /** Names of sections relocating DWARF on an ET_REL image; not applied. */
-  readonly unappliedDebugRelocations: readonly string[];
 }
 
 interface UnreadSection {
@@ -121,41 +128,73 @@ interface UnreadSection {
   readonly reason: string;
 }
 
-interface Candidate {
-  readonly name: string;
-  readonly role: DwarfSectionRole;
-  readonly offset: number;
-  readonly size: number;
+interface Candidate extends DwarfSectionLocation {
   readonly unread: UnreadSection | null;
   readonly body: Buffer;
-  readonly compression: "none" | "zlib" | "zstd";
   readonly uncompressedSize: number;
 }
 
-/** Select DWARF sections from one thin ELF, PE, or Mach-O image. */
-export const locateDwarfSections = async (
-  bytes: Buffer,
+const readSourceSlice = (
+  source: ByteSource,
+  offset: number,
+  length: number,
+): Promise<Buffer> => {
+  if (offset < 0) return Promise.resolve(Buffer.alloc(0));
+  return readByteSourceSlice(source, offset, length);
+};
+
+const storedDwarfSections = (source: ByteSource) => {
+  const admitted: { readonly offset: number; readonly bytes: Buffer }[] = [];
+  let retained = 0;
+  return async (offset: number, size: number): Promise<Buffer> => {
+    const cached = admitted.find(
+      ({ offset: start, bytes }) =>
+        offset >= start && offset + size <= start + bytes.length,
+    );
+    if (cached !== undefined) {
+      const start = offset - cached.offset;
+      return cached.bytes.subarray(start, start + size);
+    }
+    if (offset + size <= (source.prefix?.length ?? 0))
+      return readSourceSlice(source, offset, size);
+    if (size > source.size - retained)
+      throw new BinaryResourceFailure(
+        "structure",
+        source.size,
+        "Retained file-backed DWARF sections would exceed the admitted image size.",
+        DWARF_RETAINED_SECTIONS_LIMIT,
+        "bytes",
+      );
+    const bytes = await readSourceSlice(source, offset, size);
+    retained += bytes.length;
+    admitted.push({ offset, bytes });
+    return bytes;
+  };
+};
+
+export const locateDwarfSectionsFromHandle = async (
+  source: ByteSource,
   maximumDecodedBytes = MAX_DWARF_DECOMPRESSED_SECTION_BYTES,
   pause?: ZstandardFramePause,
+  structureBytes = DEFAULT_NATIVE_STRUCTURE_BYTES,
 ): Promise<LocatedDwarfImage> => {
-  const budget: InflateBudget = { allowance: maximumDecodedBytes, used: 0 };
+  const budget: InflateBudget = {
+    allowance: maximumDecodedBytes,
+    used: 0,
+    structureBytes,
+  };
+  const magic = await readSourceSlice(source, 0, Math.min(4, source.size));
+  if (claimsElfImage(magic, source.size))
+    return finish(await locateElf(source, budget, pause));
+  if (hasDosMzMagic(magic)) return finish(await locatePe(source, budget));
   if (
-    bytes.length >= 4 &&
-    bytes[0] === 0x7f &&
-    bytes[1] === 0x45 &&
-    bytes[2] === 0x4c &&
-    bytes[3] === 0x46
-  )
-    return finish(await locateElf(bytes, budget, pause));
-  if (hasDosMzMagic(bytes)) return finish(locatePe(bytes, budget));
-  if (
-    bytes.length >= 4 &&
+    magic.length >= 4 &&
     isMachoMagic(
-      ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>>
+      ((magic[0]! << 24) | (magic[1]! << 16) | (magic[2]! << 8) | magic[3]!) >>>
         0,
     )
   )
-    return finish(locateMacho(bytes, budget));
+    return finish(await locateMacho(source, budget));
   throw new BinaryFormatFailure(
     "unsupported",
     "File is not an ELF, PE, or Mach-O image",
@@ -171,7 +210,6 @@ const isMachoMagic = (magic: number): boolean =>
 const roleOf = (normalized: string): DwarfSectionRole | null =>
   ROLES.has(normalized) ? (normalized as DwarfSectionRole) : null;
 
-/** ELF and PE spell DWARF sections `.debug_*` or legacy `.zdebug_*`. */
 const objectSectionRole = (stored: string): DwarfSectionRole | null =>
   roleOf(normalizeObjectSectionName(stored));
 
@@ -180,7 +218,12 @@ const normalizeObjectSectionName = (stored: string): string =>
     ? `.debug_${stored.slice(".zdebug_".length)}`
     : stored;
 
-/** Mach-O caps section names at 16 bytes, so two compressed names are cut short. */
+const holdsTypeUnits = (stored: string): boolean =>
+  TYPE_UNIT_SECTIONS.has(normalizeObjectSectionName(stored));
+
+const machoHoldsTypeUnits = (stored: string): boolean =>
+  stored === "__debug_types" || stored === "__zdebug_types";
+
 const machoSectionRole = (stored: string): DwarfSectionRole | null => {
   if (stored === "__debug_str_offs" || stored === "__zdebug_str_off")
     return ".debug_str_offsets";
@@ -236,10 +279,6 @@ const storedCandidate = (
   uncompressedSize: size,
 });
 
-/**
- * A section that stores no bytes satisfies nothing: a `.debug_info` with an
- * empty body is no contents, so a later populated copy is still selectable.
- */
 const settle = (
   candidate: Candidate,
   satisfied: Set<DwarfSectionRole>,
@@ -279,8 +318,6 @@ const admitDecoded = (
       decoded.offset,
     );
   if (decoded.state === "malformed") {
-    // The owner charges the larger of declared output and compressed input
-    // read on failure. Rejected headers never inflate and charge 0.
     budget.used += decoded.inflatedBytes;
     return unread(name, role, "unreadable", decoded.message);
   }
@@ -308,32 +345,19 @@ const fits = (offset: bigint, size: bigint, fileBytes: number): boolean =>
   offset <= BigInt(fileBytes) &&
   size <= BigInt(fileBytes) - offset;
 
-const asNumber = (value: bigint): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new BinaryFormatFailure(
-      "malformed",
-      "Section offset exceeds exact host precision",
-    );
-  return Number(value);
-};
+const asNumber = (value: bigint): number =>
+  exactBinaryNumber(value, "Section offset");
 
-interface ImageIdentity {
-  readonly format: "elf" | "pe" | "macho";
-  readonly bits: 32 | 64;
-  readonly byte_order: "little" | "big";
-  readonly machine: number | null;
-  readonly architecture: BinaryArchitecture | null;
+interface ImageIdentity extends DwarfImageMetadata {
   readonly candidates: readonly Candidate[];
-  readonly gnuDebugLink: boolean;
-  readonly unappliedDebugRelocations: readonly string[];
 }
 
 interface InflateBudget {
   readonly allowance: number;
   used: number;
+  readonly structureBytes: number;
 }
 
-/** One row per name and reason, so repeated sections cannot grow the report. */
 const groupOmissions = (
   omitted: readonly DwarfSectionOmission[],
 ): DwarfSectionOmission[] => {
@@ -409,12 +433,15 @@ const finish = (image: ImageIdentity): LocatedDwarfImage => {
     chosen.set(role, section);
     sections.push(section);
   }
+  for (const name of image.unreadTypeUnitSections)
+    omitted.push({ name, reason: "Type units in this section are not read" });
   const info = chosen.get(".debug_info");
   return {
     format: image.format,
     bits: image.bits,
     byte_order: image.byte_order,
     machine: image.machine,
+    unreadTypeUnitSections: image.unreadTypeUnitSections,
     architecture: image.architecture,
     sections,
     omissions: groupOmissions(omitted),
@@ -429,31 +456,34 @@ const finish = (image: ImageIdentity): LocatedDwarfImage => {
       info === undefined || info.compression !== "none" ? null : info.offset,
     infoCompressed: info !== undefined && info.compression !== "none",
     unappliedDebugRelocations: image.unappliedDebugRelocations,
+    ...(image.relocateDebugField === undefined
+      ? {}
+      : { relocateDebugField: image.relocateDebugField }),
   };
 };
 
 const locateElf = async (
-  bytes: Buffer,
+  source: ByteSource,
   budget: InflateBudget,
   pause?: ZstandardFramePause,
 ): Promise<ImageIdentity> => {
-  const directory =
-    pause === undefined
-      ? readElfDirectoryFromBuffer(bytes, "inspect_dwarf_units")
-      : await readElfDirectoryFromBufferCooperative(
-          bytes,
-          pause,
-          "inspect_dwarf_units",
-        );
+  const directory = await readElfDirectoryFromReader(
+    source,
+    pause ?? (() => Promise.resolve()),
+    "inspect_dwarf_units",
+    { structureBytes: budget.structureBytes },
+  );
   if (directory.section_names_limitation !== undefined)
     throw new BinaryFormatFailure(
       "unsupported",
       directory.section_names_limitation,
     );
+  const unreadTypeUnitSections: string[] = [];
   let gnuDebugLink = false;
   const candidates: Candidate[] = [];
-  const relocations = new Set<string>();
+  const chosen = new Map<DwarfSectionRole, number>();
   const satisfied = new Set<DwarfSectionRole>();
+  const readStored = storedDwarfSections(source);
   for (const section of directory.sections) {
     if (section.name_state !== "known" || section.name === null)
       throw new BinaryFormatFailure(
@@ -461,15 +491,6 @@ const locateElf = async (
         "ELF section names are incomplete",
       );
     if (section.name === ".gnu_debuglink") gnuDebugLink = true;
-    const relocationTarget = directory.sections[section.info];
-    if (
-      directory.elf_type === ET_REL &&
-      ELF_RELOCATION_TYPES.has(section.type) &&
-      relocationTarget?.name_state === "known" &&
-      relocationTarget.name !== null &&
-      normalizeObjectSectionName(relocationTarget.name).startsWith(".debug_")
-    )
-      relocations.add(section.name);
     if (normalizeObjectSectionName(section.name) === SPLIT_DEBUG_INFO) {
       candidates.push(
         unread(
@@ -481,6 +502,12 @@ const locateElf = async (
       );
       continue;
     }
+    if (
+      holdsTypeUnits(section.name) &&
+      section.type !== SHT_NOBITS &&
+      section.size > 0n
+    )
+      unreadTypeUnitSections.push(section.name);
     const role = objectSectionRole(section.name);
     if (role === null) continue;
     const name = section.name;
@@ -490,7 +517,7 @@ const locateElf = async (
       );
       continue;
     }
-    if (!fits(section.offset, section.size, bytes.length)) {
+    if (!fits(section.offset, section.size, source.size)) {
       candidates.push(outsideFile(name, role));
       continue;
     }
@@ -500,15 +527,17 @@ const locateElf = async (
     }
     const offset = asNumber(section.offset);
     const size = asNumber(section.size);
-    const stored = bytes.subarray(offset, offset + size);
     const gnuZlib = name.startsWith(".zdebug_");
     const compressed = (section.flags & SHF_COMPRESSED) !== 0n;
     if (!compressed && !gnuZlib) {
+      const stored = await readStored(offset, size);
       candidates.push(
         settle(storedCandidate(name, role, offset, size, stored), satisfied),
       );
+      if (satisfied.has(role)) chosen.set(role, section.index);
       continue;
     }
+    const stored = await readSourceSlice(source, offset, size);
     const decoded = compressed
       ? pause === undefined
         ? decodeElfCompressedSection(
@@ -547,34 +576,54 @@ const locateElf = async (
       } is unsupported`,
     );
     candidates.push(settle(candidate, satisfied));
+    if (satisfied.has(role)) chosen.set(role, section.index);
   }
+  const relocations =
+    directory.elf_type === ET_REL
+      ? await loadElfDebugRelocations({
+          directory,
+          machine: directory.machine,
+          fileBytes: source.size,
+          chosen,
+          normalizeName: normalizeObjectSectionName,
+          read: readStored,
+          pause: pause ?? (() => Promise.resolve()),
+        })
+      : null;
   return {
     format: "elf",
     bits: directory.bits,
     byte_order: directory.little ? "little" : "big",
     machine: directory.machine,
+    unreadTypeUnitSections,
     architecture: elfArchitecture(directory.machine) ?? null,
     candidates,
     gnuDebugLink,
-    unappliedDebugRelocations: [...relocations],
+    unappliedDebugRelocations: relocations?.unapplied ?? [],
+    ...(relocations === null
+      ? {}
+      : { relocateDebugField: relocations.relocate }),
   };
 };
 
-const adoptStored = (
+const adoptStored = async (
   name: string,
   role: DwarfSectionRole,
   offset: number,
   size: number,
-  stored: Buffer,
+  source: ByteSource,
+  readStored: ReturnType<typeof storedDwarfSections>,
   budget: InflateBudget,
   satisfied: Set<DwarfSectionRole>,
   subject: string,
-): Candidate => {
+): Promise<Candidate> => {
   if (satisfied.has(role))
     return unread(name, role, "duplicate", DUPLICATE_SECTION);
   if (!gnuZdebugName(name)) {
+    const stored = await readStored(offset, size);
     return settle(storedCandidate(name, role, offset, size, stored), satisfied);
   }
+  const stored = await readSourceSlice(source, offset, size);
   const candidate = admitDecoded(
     name,
     role,
@@ -587,29 +636,37 @@ const adoptStored = (
   return settle(candidate, satisfied);
 };
 
-const locatePe = (bytes: Buffer, budget: InflateBudget): ImageIdentity => {
-  const directory = readPeDirectory(bytes);
-  const names = peSectionNames(bytes, directory);
+const locatePe = async (
+  source: ByteSource,
+  budget: InflateBudget,
+): Promise<ImageIdentity> => {
+  const directory = await readPeDirectory(source, budget.structureBytes);
+  const names = await peSectionNames(source, directory, budget.structureBytes);
+  const unreadTypeUnitSections: string[] = [];
   const candidates: Candidate[] = [];
   const satisfied = new Set<DwarfSectionRole>();
+  const readStored = storedDwarfSections(source);
   for (const section of directory.sections) {
     const name = names.get(section.index);
     if (name === undefined) continue;
+    if (holdsTypeUnits(name) && section.size > 0n)
+      unreadTypeUnitSections.push(name);
     const role = objectSectionRole(name);
     if (role === null) continue;
-    if (!fits(section.offset, section.size, bytes.length)) {
+    if (!fits(section.offset, section.size, source.size)) {
       candidates.push(outsideFile(name, role));
       continue;
     }
     const offset = asNumber(section.offset);
     const size = asNumber(section.size);
     candidates.push(
-      adoptStored(
+      await adoptStored(
         name,
         role,
         offset,
         size,
-        bytes.subarray(offset, offset + size),
+        source,
+        readStored,
         budget,
         satisfied,
         `PE ${name} section`,
@@ -629,24 +686,25 @@ const locatePe = (bytes: Buffer, budget: InflateBudget): ImageIdentity => {
     candidates,
     gnuDebugLink: [...names.values()].includes(".gnu_debuglink"),
     unappliedDebugRelocations: [],
+    unreadTypeUnitSections,
   };
 };
 
-const readPeDirectory = (bytes: Buffer) => {
-  const steps = readPeSectionDirectory(bytes.length);
+const readPeDirectory = async (source: ByteSource, structureBytes: number) => {
+  const steps = readPeSectionDirectory(source.size, structureBytes);
   let next = steps.next();
   while (!next.done) {
     const { offset, size } = next.value;
-    next = steps.next(bytes.subarray(offset, offset + size));
+    next = steps.next(await readSourceSlice(source, offset, size));
   }
   return next.value;
 };
 
-/** Resolve COFF `/decimal` and GNU `//base64` names. Unresolved names hide `.debug_info`. */
-const peSectionNames = (
-  bytes: Buffer,
+const peSectionNames = async (
+  source: ByteSource,
   directory: NativeSectionDirectory,
-): ReadonlyMap<number, string> => {
+  structureBytes: number,
+): Promise<ReadonlyMap<number, string>> => {
   const { sections } = directory;
   const names = new Map<number, string>();
   const decodedNames = new Map<number, string>();
@@ -663,27 +721,23 @@ const peSectionNames = (
       );
     const { offset: symbolOffset, count: symbolCount } =
       directory.pe_symbol_table;
-    // PE/COFF: PointerToSymbolTable == 0 means no COFF symbol or string table is present.
     const table =
-      symbolOffset === 0 || symbolOffset > bytes.length
+      symbolOffset === 0 || symbolOffset > source.size
         ? null
         : symbolOffset + symbolCount * 18;
-    if (
-      table === null ||
-      symbolCount > bytes.length ||
-      table > bytes.length - 4
-    )
+    if (table === null || symbolCount > source.size || table > source.size - 4)
       throw new BinaryFormatFailure(
         "malformed",
         "PE long section name string table is unavailable",
       );
-    const tableSize = new BinaryReader(bytes, true, "pe").u32(table);
-    if (tableSize < 4 || tableSize > bytes.length - table)
+    const sizeHeader = await readSourceSlice(source, table, 4);
+    const tableSize = new BinaryReader(sizeHeader, true, "pe").u32(0);
+    if (tableSize < 4 || tableSize > source.size - table)
       throw new BinaryFormatFailure(
         "malformed",
         "PE long section name string table is truncated",
       );
-    strings = bytes.subarray(table, table + tableSize);
+    strings = await readSourceSlice(source, table, tableSize);
   }
   for (const section of sections) {
     const raw = section.name ?? "";
@@ -714,25 +768,16 @@ const peSectionNames = (
       names.set(section.index, cached);
       continue;
     }
-    // Reserve two bytes per character before allocating a JavaScript string.
     const remainingCharacters = Math.floor(
-      (MAX_PE_DECODED_NAME_BYTES - decodedNameBytes) / 2,
+      (structureBytes - decodedNameBytes) / 2,
     );
-    const maximumCharacters = Math.min(
-      MAX_PE_SECTION_NAME_BYTES,
-      remainingCharacters,
-    );
-    const end = Math.min(strings.length, at + maximumCharacters + 1);
+    const end = Math.min(strings.length, at + remainingCharacters + 1);
     const relativeNul = strings.subarray(at, end).indexOf(0);
-    if (relativeNul < 0 && end - at > maximumCharacters)
-      throw new BinaryResourceFailure(
-        "structure",
-        remainingCharacters < MAX_PE_SECTION_NAME_BYTES
-          ? MAX_PE_DECODED_NAME_BYTES
-          : MAX_PE_SECTION_NAME_BYTES,
-        remainingCharacters < MAX_PE_SECTION_NAME_BYTES
-          ? "Decoded PE section names exceed the 16 MiB structural budget"
-          : "PE section name exceeds the 65536-byte decoding allowance",
+    if (relativeNul < 0 && end - at > remainingCharacters)
+      throw nativeStructureFailure(
+        "Decoded PE section names",
+        decodedNameBytes + (end - at) * 2,
+        structureBytes,
       );
     const nul = relativeNul < 0 ? -1 : at + relativeNul;
     if (nul < 0)
@@ -748,35 +793,47 @@ const peSectionNames = (
   return names;
 };
 
-const locateMacho = (bytes: Buffer, budget: InflateBudget): ImageIdentity => {
-  const image = readMachoImage(bytes);
+const locateMacho = async (
+  source: ByteSource,
+  budget: InflateBudget,
+): Promise<ImageIdentity> => {
+  const image = await readMachoImageFromReader(source, budget.structureBytes);
+  const unreadTypeUnitSections: string[] = [];
   const candidates: Candidate[] = [];
   const satisfied = new Set<DwarfSectionRole>();
+  const readStored = storedDwarfSections(source);
   for (const section of image.sections) {
     if (section.format !== "macho") continue;
     if (!section.name.startsWith(MACHO_DWARF_SEGMENT)) continue;
-    const role = machoSectionRole(section.section_name);
-    if (role === null) continue;
     const name = section.section_name;
+    if (
+      machoHoldsTypeUnits(name) &&
+      !MACHO_ZERO_FILL_TYPES.has(section.type) &&
+      section.declared_range.size > 0n
+    )
+      unreadTypeUnitSections.push(name);
+    const role = machoSectionRole(name);
+    if (role === null) continue;
     if (MACHO_ZERO_FILL_TYPES.has(section.type)) {
       candidates.push(
         unread(name, role, "no_contents", `${name} is not file-backed`),
       );
       continue;
     }
-    if (!machoReadable(section, bytes.length)) {
+    if (!machoReadable(section, source.size)) {
       candidates.push(outsideFile(name, role));
       continue;
     }
     const offset = Number(section.declared_range.offset);
     const size = Number(section.declared_range.size);
     candidates.push(
-      adoptStored(
+      await adoptStored(
         name,
         role,
         offset,
         size,
-        bytes.subarray(offset, offset + size),
+        source,
+        readStored,
         budget,
         satisfied,
         `Mach-O ${name} section`,
@@ -792,6 +849,7 @@ const locateMacho = (bytes: Buffer, budget: InflateBudget): ImageIdentity => {
     candidates,
     gnuDebugLink: false,
     unappliedDebugRelocations: [],
+    unreadTypeUnitSections,
   };
 };
 

@@ -1,8 +1,19 @@
-import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  RawBinaryLoad,
+} from "../../domain/binaryTargetTypes.js";
 
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
+import {
+  isLegacyRawLoad,
+  rawLoadAddressFields,
+} from "../../domain/rawBinary.js";
 
-/** Preserve the admitted target interpretation in public lifecycle results. */
+const rawLoadSummary = (load: RawBinaryLoad) => ({
+  entry_point: load.entryPoint,
+  ...(isLegacyRawLoad(load) ? {} : rawLoadAddressFields(load)),
+});
+
 export const binaryTargetSummary = (target: BinaryTarget) =>
   liveBinaryTargetSummarySchema.parse({
     path: target.path,
@@ -13,9 +24,11 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
     kind: target.kind,
     sha256: target.sha256,
     architecture: target.architecture ?? null,
-    ...(target.format === "raw-binary" || target.format === "gamecube-dol"
-      ? { entry_point: target.entryPoint }
-      : {}),
+    ...(target.format === "raw-binary"
+      ? rawLoadSummary(target.rawLoad)
+      : target.format === "gamecube-dol"
+        ? { entry_point: target.entryPoint }
+        : {}),
     ...(target.format === "esp-flash-image"
       ? {
           flash_offset: target.espFlash.flashOffset,

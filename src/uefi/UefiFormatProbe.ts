@@ -1,46 +1,42 @@
 import type { FileHandle } from "node:fs/promises";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { recognizesArtifactPrefix } from "../domain/artifactFormatRecognition.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { imageRegion, type ScanRegion } from "./UefiBytes.js";
 import { scanFirmwareVolumes } from "./FirmwareVolume.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 
-/** Signature hits evaluate a bounded candidate set so one bogus `_FVH` cannot
- * deny a real volume that follows it in the same window. */
 const PROBE_CANDIDATE_BUDGET = 64;
-/** PI volume placement; unaligned signature hits stay format-inconclusive. */
 const VOLUME_ALIGNMENT_BYTES = 16;
 
-/**
- * Admit one volume whose header passes the full header plausibility checks
- * (checksum, block-map terminator, mapped extent) and declares the FFS2
- * or FFS3 file system. Rejected signature hits stay inconclusive so plain
- * bytes containing `_FVH` cannot claim the format.
- */
 export function admitUefiFlashImage(
   buffer: Buffer,
   signatureEnd = buffer.length,
+  observedToFileEnd = true,
 ): boolean {
   const region: ScanRegion = imageRegion(buffer, 0, buffer.length);
   const scan = scanFirmwareVolumes(region, PROBE_CANDIDATE_BUDGET, {
     signatureEnd,
   });
-  return scan.volumes.some(
-    ({ header }) =>
-      header.checksumValid &&
-      header.absoluteBase % VOLUME_ALIGNMENT_BYTES === 0 &&
-      header.fileSystem !== "unsupported",
+  return (
+    scan.volumes.some(
+      ({ header }) => header.absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+    ) ||
+    (observedToFileEnd &&
+      scan.rejected.some(
+        ({ absoluteBase, truncation }) =>
+          truncation !== undefined &&
+          absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+      ))
   );
 }
 
-/** Known file facts a caller already read before probing for a PI flash image. */
 export interface UefiFlashProbeKnownInput {
   readonly fileSize?: number;
   readonly prefix?: Buffer;
 }
 
-/** Extend previously observed bytes without allocating a second tail buffer. */
 const extendPrefix = async (
   handle: FileHandle,
   prefix: Buffer,
@@ -65,6 +61,8 @@ const extendPrefix = async (
  * cheaply; only files that actually carry the signature cost a bounded
  * whole-image read. Images whose first volume lies beyond the prefix stay
  * unrecognized — an honest admission gap, noted in the probe contract.
+ * A prefix the shared recognizer table claims, such as an ISO 9660
+ * descriptor set, outranks the probe in every route that calls it.
  */
 export async function probeUefiFlashImage(
   handle: FileHandle,
@@ -72,8 +70,7 @@ export async function probeUefiFlashImage(
   known?: UefiFlashProbeKnownInput,
 ): Promise<boolean> {
   const throwIfCancelled = (): void => {
-    if (signal?.aborted === true)
-      throw cancelledBy("resolve_binary_target", signal);
+    if (isAborted(signal)) throw cancelledBy("resolve_binary_target", signal);
   };
   throwIfCancelled();
   const size = known?.fileSize ?? (await handle.stat()).size;
@@ -96,7 +93,11 @@ export async function probeUefiFlashImage(
     prefix = await readFileHandleRange(handle, 0, probeBytes, throwIfCancelled);
   }
   throwIfCancelled();
-  if (claimsExecutableHeader(prefix, size) || !prefix.includes("_FVH", "ascii"))
+  if (
+    claimsExecutableHeader(prefix, size) ||
+    !prefix.includes("_FVH", "ascii") ||
+    recognizesArtifactPrefix(prefix, size)
+  )
     return false;
 
   const readLimit = Math.min(UEFI_FIRMWARE_LIMITS.inputBytes, size);
@@ -105,5 +106,5 @@ export async function probeUefiFlashImage(
       ? prefix
       : await extendPrefix(handle, prefix, readLimit, throwIfCancelled);
   throwIfCancelled();
-  return admitUefiFlashImage(observed, prefix.length);
+  return admitUefiFlashImage(observed, prefix.length, observed.length === size);
 }

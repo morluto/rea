@@ -12,21 +12,30 @@ import { RECORDED_CATALOG_DIGEST_PROFILES } from "../contracts/catalog/recordedC
 import { DeferredEvidenceMcpServer } from "../server/DeferredEvidenceMcpServer.js";
 import { ToolResultDelivery } from "../server/ToolResultDelivery.js";
 import { createLogger } from "../logger.js";
+import { toolFamilyScope } from "../contracts/toolFamilyIds.js";
 import { reportMcpShutdownFailure } from "./shutdown.js";
 import type { McpServerHandle, RuntimeDependencies } from "./types.js";
-import { SERVER_START_FAILED } from "./messages.js";
+import { SERVER_START_FAILED } from "../server/serverStartFailure.js";
 import { reportMcpTransportError } from "./reportMcpTransportError.js";
 import { OwnedMcpServers } from "./OwnedMcpServers.js";
-import { COMPACT_INPUT_SCHEMA_PRESENTATION } from "../contracts/mcpSchemaPresentation.js";
+import {
+  COMPACT_INPUT_SCHEMA_PRESENTATION,
+  type McpOutputSchemaProfile,
+} from "../contracts/mcpSchemaPresentation.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Verify the build-owned artifact before trusting its exact typed projection. */
+const deferredCatalogDigests = (
+  catalog: RecordedMcpCatalog,
+  profile: McpOutputSchemaProfile | undefined,
+): RecordedMcpCatalog["identity"]["digests"] =>
+  RECORDED_CATALOG_DIGEST_PROFILES?.[profile ?? "off"] ??
+  catalog.identity.digests;
+
 const readCatalog = (): RecordedMcpCatalog => {
   const bytes = readFileSync(new URL("../mcp-catalog.json", import.meta.url));
   if (sha256Hex(bytes) !== RECORDED_MCP_CATALOG_SHA256)
     throw new Error(SERVER_START_FAILED);
-  // The digest binds these bytes to the same compiled producer and SDK converter.
   const catalog: unknown = JSON.parse(bytes.toString("utf8"));
   if (
     typeof catalog !== "object" ||
@@ -43,6 +52,7 @@ const initializeRuntime = async (
   context: McpRequestContext,
   config: AppConfig,
   startedAt: string,
+  signal: AbortSignal,
 ): Promise<void> => {
   let shutdown: (() => Promise<void>) | undefined;
   let closeSession: (() => Promise<void>) | undefined;
@@ -70,11 +80,11 @@ const initializeRuntime = async (
     import("./eagerRuntime.js"),
     import("../server/createServer.js"),
   ]);
+  if (signal.aborted) return;
   const result = await runEager(
     {
       ...dependencies,
-      // The outer SDK transport already owns and frames this stream. Eager
-      // materialization owns providers only, never another copy of raw input.
+      startupSignal: signal,
       stdin: undefined,
       registerShutdown: () => () => undefined,
       captureShutdown: (close) => {
@@ -107,32 +117,32 @@ const initializeRuntime = async (
         server.materialize(() => {
           if (factory(context) !== server) throw new Error(SERVER_START_FAILED);
         });
-        // The outer SDK closes the protocol. The eager registry owns only the
-        // materialized server's hooks through closeServer.
         return { close: async () => {} };
       },
     },
     config,
   );
+  if (result === 0 && signal.aborted && shutdown !== undefined) return;
   if (result !== 0 || shutdown === undefined)
     throw new Error(SERVER_START_FAILED);
 };
 
-/** Own every SDK-created server, including discarded discovery instances. */
 export const runDeferred = async (
   dependencies: RuntimeDependencies,
   config: AppConfig,
 ): Promise<number> => {
+  const toolFamilies = toolFamilyScope(config.mcpToolFamilies);
+  let firstCatalog: RecordedMcpCatalog | undefined = readCatalog();
+  if (
+    config.mcpOutputSchemaProfile === "compact" &&
+    firstCatalog.compactOutputSchemas === undefined
+  ) {
+    const { runEager } = await import("./eagerRuntime.js");
+    return runEager(dependencies, config);
+  }
   const serverLogger = createLogger("mcp", config.logLevel).child({
     layer: "server",
   });
-  // `main.ts` defers only the default output profile, which omits output
-  // schemas from listings. Canonical result validation loads on first use.
-  let firstCatalog: RecordedMcpCatalog | undefined = readCatalog();
-  const toolFamilies =
-    config.mcpToolFamilies === undefined
-      ? undefined
-      : new Set(config.mcpToolFamilies);
   const servers = new OwnedMcpServers<DeferredEvidenceMcpServer>();
   let handle: McpServerHandle | undefined;
   let attempt: Promise<void> | undefined;
@@ -146,7 +156,6 @@ export const runDeferred = async (
     closing = true;
     attempt ??= Promise.resolve()
       .then(async () => {
-        // A transport published after shutdown begins is still ours to close.
         await serving;
         const ownedHandle = handle;
         const handleResults = Promise.allSettled(
@@ -160,8 +169,6 @@ export const runDeferred = async (
                   }),
               ],
         );
-        // Servers published before the serving handle settles join this owner;
-        // closeAll seals further publication before taking its snapshot.
         const [handles, instances] = await Promise.all([
           handleResults,
           servers.closeAll(),
@@ -185,7 +192,6 @@ export const runDeferred = async (
     );
   };
   try {
-    // Keep cleanup reachable even if serve creates a server and then throws.
     unregister = dependencies.registerShutdown(requestClose);
     dependencies.captureShutdown?.(close);
     try {
@@ -200,26 +206,30 @@ export const runDeferred = async (
               new ToolResultDelivery(
                 config.mcpMaxResponseBytes ?? STDIO_DEFAULT_MAX_BUFFER_SIZE,
               ),
-              (target) =>
+              (target, signal) =>
                 initializeRuntime(
                   target,
                   dependencies,
                   context,
                   config,
                   startedAt,
+                  signal,
                 ).catch((cause) => {
                   dependencies.setExitCode(1);
                   throw cause;
                 }),
               {
                 maximumInputElements: config.mcpMaxInputElements,
+                toolsListPageBudget: config.mcpToolsListPageBudget,
                 compactPresentation: COMPACT_INPUT_SCHEMA_PRESENTATION,
+                outputProfile: config.mcpOutputSchemaProfile,
                 toolFamilies,
                 identity: {
                   ...catalog.identity,
-                  digests:
-                    RECORDED_CATALOG_DIGEST_PROFILES?.off ??
-                    catalog.identity.digests,
+                  digests: deferredCatalogDigests(
+                    catalog,
+                    config.mcpOutputSchemaProfile,
+                  ),
                 },
               },
             );

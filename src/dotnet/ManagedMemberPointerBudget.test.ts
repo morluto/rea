@@ -19,11 +19,8 @@ const pointerFixture = () => {
     pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
     pe.cli.metadata.size,
   );
-  // A fresh owner lets the test set exact remaining capacity independently of
-  // the metadata version/string admission already exercised by the parser.
   const budget = new ManagedDecodeBudget();
   attachManagedDecodeBudget(layout, budget);
-  // Two MethodDef rows and the zero sentinel need three uint32 slots.
   return { bytes, layout, budget, indexBytes: 3 * 4 + 256 };
 };
 
@@ -37,7 +34,6 @@ it.each([
     budget.reserve(budget.maximumBytes - indexBytes + shortfall, null);
     const lookup = () => memberListRowLookup(bytes, layout, 6);
     let allocations = 0;
-    // Forward static width facts too so invalid allocation setup cannot pass as refusal.
     vi.stubGlobal(
       "Uint32Array",
       new Proxy(Uint32Array, {

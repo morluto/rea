@@ -79,14 +79,13 @@ cliTest(
 );
 
 cliTest(
-  "attributes malformed managed comparison input to its selected argument and retains completed peer Evidence",
+  "names the malformed managed comparison input by its path and retains completed peer Evidence",
   async ({ cli }) => {
     const directory = await createTestTempDirectory(
       "rea-managed-malformed-cli-",
     );
     const good = join(directory, "good.dll");
     const peer = join(directory, "peer.dll");
-    const bad = join(directory, "bad.dll");
     const bytes = buildManagedPeFixture();
     const candidate = Buffer.concat([
       buildManagedPeFixture({ methodName: "Renamed" }),
@@ -96,7 +95,6 @@ cliTest(
     malformed.writeUInt16LE(0, malformed.readUInt32LE(0x3c) + 6);
     await writeFile(good, bytes);
     await writeFile(peer, candidate);
-    await writeFile(bad, malformed);
     const leftSource = {
       argument: "left",
       observation: {
@@ -156,6 +154,7 @@ cliTest(
     });
     expect(refused.exitCode, refused.stderr).toBe(1);
     expect(refused.json).toMatchObject({
+      error: "Analysis failed",
       code: "resource_constraint",
       details: {
         operation: "inspect_managed_members",
@@ -168,34 +167,40 @@ cliTest(
         },
       },
     });
-    expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--max-snapshot-bytes");
+    expect(refused.json).toMatchObject({
+      remediation: {
+        action: expect.stringContaining(
+          "--max-snapshot-bytes on the next rea compare-managed-members run",
+        ),
+      },
+    });
 
     for (const field of ["leftPath", "rightPath"] as const) {
+      const side = join(directory, `${field}.dll`);
+      await writeFile(side, malformed);
       const result = await cli.run({
         arguments: [
           "compare-managed-members",
-          field === "leftPath" ? bad : good,
-          field === "rightPath" ? bad : good,
+          field === "leftPath" ? side : good,
+          field === "rightPath" ? side : good,
           "--json",
         ],
       });
       expect(result.exitCode, result.stderr).toBe(1);
       expect(result.json).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
+        code: "unsupported_target",
+        category: "unsupported_target",
         retryable: false,
         details: {
-          issues: [
-            {
-              path: [field],
-              reason: "invalid_format",
-              message: `Selected artifact ${bad}: PE section count must be positive`,
-            },
-          ],
+          operation: "inspect_managed_members",
+          path: side,
+          failure_kind: "malformed",
+          format: "pe-cli",
+          reason: "PE section count must be positive",
         },
       });
+      expect(result.json).not.toHaveProperty("details.issues");
+      expect(result.json).not.toHaveProperty("recovery");
       if (field === "rightPath")
         expect(result.json).toMatchObject({
           details: {
@@ -206,24 +211,6 @@ cliTest(
         expect(result.json).not.toHaveProperty("details.argument_observations");
       expect(result.json).not.toHaveProperty("details.partial_observation");
     }
-
-    const inspection = await cli.run({
-      arguments: ["inspect-managed-members", bad, "--json"],
-    });
-    expect(inspection.exitCode, inspection.stderr).toBe(1);
-    expect(inspection.json).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: `Selected artifact ${bad}: PE section count must be positive`,
-          },
-        ],
-      },
-    });
   },
 );
 
@@ -277,8 +264,6 @@ cliTest(
         arguments: ["compare-managed-members", path, peerPath, "--json"],
       });
       expect(compared.exitCode, compared.stderr).toBe(0);
-      // Identical bytes under separate paths provide distinct authenticated
-      // observations, as each comparison's Evidence inputs must differ.
       const mcpCompared = await call("compare_managed_members", {
         left: cliEvidence,
         right: mcpEvidence,
@@ -361,9 +346,6 @@ cliTest(
       expect.objectContaining({
         code: "resource-limit",
         scope: "metadata.representation",
-        // The fixture sits within a few hundred bytes of the 64 MiB budget, so
-        // whether a decoding row or the final projection is refused (and so
-        // the offset) follows the recovery envelope's size, not this workflow.
         limit: expect.objectContaining({
           parameter: "max_metadata_representation_bytes",
         }),
@@ -381,8 +363,6 @@ cliTest(
     });
     expect(whole.exitCode, whole.stderr).toBe(0);
     const envelope = whole.json as { data: unknown; meta: unknown };
-    // The source inspection option that raises the recorded budget is named
-    // by the comparison command, outside the record.
     expect(envelope.meta).toMatchObject({
       cli_controls: {
         max_metadata_representation_bytes:
@@ -504,6 +484,7 @@ it("retains the left Evidence when the right target's cleanup fails", async () =
   try {
     const result = await managedComparisonCommand()(leftPath, rightPath);
     expect(result).toMatchObject({
+      error: "Analysis failed",
       code: "cleanup_incomplete",
       details: {
         resources: [rightPath],
@@ -536,6 +517,7 @@ it("retains both sources' Evidence when interrupted as the last target settles",
       return evidence;
     })(leftPath, rightPath);
     expect(result).toMatchObject({
+      error: "Analysis failed",
       code: "cancelled",
       details: {
         argument_observations: [
@@ -571,8 +553,6 @@ it("retains the comparison and both sources' Evidence when interrupted as the co
     .spyOn(managedMemberComparisonResultSchema, "parse")
     .mockImplementation((...args) => {
       const parsed = parse(...args);
-      // An OS interrupt is delivered on a later turn, after the synchronous
-      // comparison has settled.
       setImmediate(() => process.emit("SIGINT"));
       return parsed;
     });

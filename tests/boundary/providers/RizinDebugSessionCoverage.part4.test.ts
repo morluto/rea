@@ -7,6 +7,7 @@ import {
   createRizinCoverageHarness,
   createInjectedProcess,
   incompleteStop,
+  rizinCommandLoop,
 } from "./RizinDebugSessionCoverage.fixtures.js";
 
 const { cleanup, makeProvider, start, startInjected } =
@@ -68,7 +69,10 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -180,13 +184,12 @@ it.skipIf(process.platform === "win32").each([
     };
     expect(result.value.evidence).toMatchObject({
       normalized_result: expected,
-      raw_result: expected,
+      raw_result: null,
     });
     expect(result.value.result.output_invalid_utf8).toBe(
       "invalidUtf8" in flags ? true : undefined,
     );
 
-    // Exercise unsolicited frames too, without relying on child scheduling.
     injected.control.output(bytes);
     injected.control.output(Buffer.from([0]));
     const status = manager.status(started.value.session_id);
@@ -291,19 +294,8 @@ it.skipIf(process.platform === "win32")(
   "preserves truncated output when cleanup cannot be confirmed",
   async () => {
     const provider = await makeProvider(
-      `process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf("\\n");
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    if (line === "many") process.stdout.write(Array.from({ length: 4100 }, (_, i) => "frame" + i + "\\0").join(""));
-    else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
-  }
-});`,
+      rizinCommandLoop(`if (line === "many") process.stdout.write(Array.from({ length: 4100 }, (_, i) => "frame" + i + "\\0").join(""));
+else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");`),
     );
     const { manager, sessionId } = await start(
       provider,

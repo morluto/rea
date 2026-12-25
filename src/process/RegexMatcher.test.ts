@@ -1,7 +1,8 @@
+import { getEventListeners } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   DEFAULT_REGEX_MATCHING_DEADLINE,
@@ -12,8 +13,10 @@ import {
   regexWorkerHeapRequestRecovery,
   DEFAULT_REGEX_WORKER_HEAP_REQUEST,
 } from "../config/regexWorkerHeapRequest.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
+  invalidRegexPatternError,
   matchRegexValues,
   execArgvFromCommandLine,
   readLaunchExecArgv,
@@ -394,8 +397,6 @@ it("describes the effective heap and the configurable matching deadline", () => 
       "update_analysis_settings",
     ])
       expect(limitation).toContain(fact);
-    // Providers repeat this text per search operation; bounds and recovery
-    // stay with the errors below instead of every capability entry.
     expect(limitation).not.toContain(
       regexMatchingDeadlineRecovery(DEFAULT_REGEX_MATCHING_DEADLINE),
     );
@@ -547,6 +548,48 @@ it.each([
   },
 );
 
+it("returns the structured deadline when a real worker pattern does not finish, then matches again", async () => {
+  const first = await matchRegexValues({
+    operation: "search_strings",
+    pattern: "storage",
+    caseSensitive: true,
+    values: ["storage/read", "other"],
+  });
+  expect(first).toEqual({ ok: true, value: [0] });
+  const stuck = await matchRegexValues({
+    operation: "search_strings",
+    pattern: "^(a+)+$",
+    caseSensitive: true,
+    values: [`${"a".repeat(40)}b`],
+    deadline: { deadlineMs: 50, source: "runtime" },
+  });
+  if (stuck.ok) throw new Error("expected the real worker to hit its deadline");
+  expect(projectAnalysisError(stuck.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      operation: "search_strings",
+      resource: "cpu",
+      reported_limits: {
+        matching_deadline_ms: 50,
+        matching_deadline_source: "runtime",
+      },
+      limit: {
+        setting: "regex.matching_deadline_ms",
+        effective_value: 50,
+        source: "runtime",
+        unit: "ms",
+      },
+    },
+  });
+  const after = await matchRegexValues({
+    operation: "search_strings",
+    pattern: "storage",
+    caseSensitive: true,
+    values: ["storage/read"],
+  });
+  expect(after).toEqual({ ok: true, value: [0] });
+});
+
 it("validates patterns even when the worker has no candidate values", async () => {
   const invalid = await matchRegexValues({
     operation: "search_procedures",
@@ -619,4 +662,99 @@ it("matches across mixed ASCII, Unicode, and oversized single-item chunk boundar
     ok: true,
     value: Array.from({ length: 4_200 }, (_, i) => i),
   });
+});
+
+it("defaults invalidRegexPatternError issue path to pattern and accepts a custom path", () => {
+  const defaultIssue = invalidRegexPatternError(
+    "search_strings",
+    "Unterminated character class",
+  );
+  expect(defaultIssue.issues).toEqual([
+    {
+      path: ["pattern"],
+      reason: "invalid_format",
+      message: "Unterminated character class",
+    },
+  ]);
+
+  const customIssue = invalidRegexPatternError(
+    "search_instructions",
+    "Unclosed character class at index 0",
+    { path: ["mnemonic"] },
+  );
+  expect(customIssue.issues).toEqual([
+    {
+      path: ["mnemonic"],
+      reason: "invalid_format",
+      message: "Unclosed character class at index 0",
+    },
+  ]);
+});
+
+it("disposes queued regex worker abort listeners on cancellation and on worker grant", async () => {
+  const realAny = AbortSignal.any.bind(AbortSignal);
+  let cancelledQueueSignal: AbortSignal | undefined;
+  let grantedQueueSignal: AbortSignal | undefined;
+  const anySpy = vi.spyOn(AbortSignal, "any").mockImplementation((signals) => {
+    const composite = realAny(signals);
+    if (cancelledQueueSignal === undefined) cancelledQueueSignal = composite;
+    else if (grantedQueueSignal === undefined) grantedQueueSignal = composite;
+    return composite;
+  });
+  const activeRuns = Array.from({ length: 4 }, () =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "^(a+)+$",
+      caseSensitive: true,
+      values: [`${"a".repeat(40)}b`],
+      deadline: { deadlineMs: 400, source: "runtime" },
+    }).then(() => "active-settled" as const),
+  );
+  const cancelController = new AbortController();
+  const grantController = new AbortController();
+  const reason = { caller: "cancelled while queued" };
+  const queuedRuns: Promise<unknown>[] = [];
+  try {
+    const queuedCancelled = matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal: cancelController.signal,
+    });
+    queuedRuns.push(queuedCancelled);
+    const queuedGranted = matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal: grantController.signal,
+    });
+    queuedRuns.push(queuedGranted);
+    anySpy.mockRestore();
+    expect(cancelledQueueSignal).toBeDefined();
+    expect(grantedQueueSignal).toBeDefined();
+    expect(getEventListeners(cancelledQueueSignal!, "abort")).toHaveLength(1);
+    expect(getEventListeners(grantedQueueSignal!, "abort")).toHaveLength(1);
+
+    cancelController.abort(reason);
+    const settled = await Promise.race([queuedCancelled, ...activeRuns]);
+    expect(settled).not.toBe("active-settled");
+    const cancelResult = await queuedCancelled;
+    expect(cancelResult.ok).toBe(false);
+    if (!cancelResult.ok) {
+      expect(cancelResult.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(cancelResult.error.cause).toBe(reason);
+    }
+    expect(getEventListeners(cancelledQueueSignal!, "abort")).toEqual([]);
+
+    const grantResult = await queuedGranted;
+    expect(grantResult).toEqual({ ok: true, value: [0] });
+    expect(getEventListeners(grantedQueueSignal!, "abort")).toEqual([]);
+  } finally {
+    anySpy.mockRestore();
+    cancelController.abort(reason);
+    grantController.abort();
+    await Promise.allSettled([...activeRuns, ...queuedRuns]);
+  }
 });

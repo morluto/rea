@@ -1,6 +1,5 @@
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
-/** Real ZIP entries whose Unix external attributes declare symlinks. */
 export const zipSymlinkMetadataFixture = async (): Promise<Buffer> => {
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     versionMadeBy: 3 << 8,

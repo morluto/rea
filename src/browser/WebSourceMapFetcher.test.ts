@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 
@@ -5,6 +6,11 @@ import { expect, it, vi } from "vitest";
 
 import { fetchWebSourceMaps } from "./WebSourceMapFetcher.js";
 import { analyzeWebBundleInputSchema } from "../domain/webBundleAnalysis.js";
+import {
+  AnalysisError,
+  primaryAnalysisError,
+} from "../domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { fetchWebSourceMapsOk } from "../../tests/fixtures/fetchWebSourceMapsOk.js";
 import {
   phaseArrival,
@@ -28,6 +34,422 @@ const approvedInput = {
   ...input,
   allowed_origins: [new URL(request.fetchUrl).origin],
 };
+
+it("pipelines the next fetch against decode but admits in request order", async () => {
+  const mapText = (name: string) =>
+    JSON.stringify({
+      version: 3,
+      sources: [`${name}.js`],
+      names: [],
+      mappings: "AAAA",
+    });
+  let active = 0;
+  let maxActive = 0;
+  const started: number[] = [];
+  const firstGate = phaseGate();
+  const requests = [0, 1, 2, 3, 4, 5].map((index) => ({
+    ...request,
+    scriptKey: `scr_${String(index + 1).repeat(64)}`,
+    declaredUrl: `https://app.example.test/map${index}.js.map`,
+    fetchUrl: `https://app.example.test/map${index}.js.map`,
+  }));
+  const pending = fetchWebSourceMaps(requests, approvedInput, undefined, {
+    fetch: async (url) => {
+      const index = Number(/map(\d)/.exec(String(url))?.[1] ?? 0);
+      started.push(index);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      if (index === 0) await firstGate.hold();
+      active -= 1;
+      return new Response(mapText(`map${index}`), { status: 200 });
+    },
+  });
+  try {
+    await firstGate.reached(pending, "first source map fetch");
+    expect(started).toEqual([0]);
+  } finally {
+    firstGate.release();
+    await Promise.allSettled([pending]);
+  }
+  const result = await pending;
+  if (!result.ok) throw result.error;
+  expect(maxActive).toBe(1);
+  expect(started).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(result.value.items.map((item) => item.status)).toEqual([
+    "included",
+    "included",
+    "included",
+    "included",
+    "included",
+    "included",
+  ]);
+  expect(
+    result.value.items.map((item) =>
+      item.status === "included"
+        ? item.original_sources.map(({ source }) => source)
+        : [],
+    ),
+  ).toEqual([
+    ["https://app.example.test/map0.js"],
+    ["https://app.example.test/map1.js"],
+    ["https://app.example.test/map2.js"],
+    ["https://app.example.test/map3.js"],
+    ["https://app.example.test/map4.js"],
+    ["https://app.example.test/map5.js"],
+  ]);
+});
+
+const nestedCauses = (error: unknown): unknown[] => {
+  if (error instanceof AggregateError)
+    return [error, ...error.errors.flatMap(nestedCauses)];
+  if (!(error instanceof AnalysisError)) return [error];
+  return [
+    error.cause,
+    ...nestedCauses(error.cause),
+    ...error.secondaryFailures.flatMap((failure) => nestedCauses(failure)),
+  ];
+};
+
+const lookaheadRequests = [0, 1].map((index) => ({
+  ...request,
+  scriptKey: `scr_${String(index + 1).repeat(64)}`,
+  declaredUrl: `https://app.example.test/map${index}.js.map`,
+  fetchUrl: `https://app.example.test/map${index}.js.map`,
+}));
+
+const smallMap = JSON.stringify({
+  version: 3,
+  sources: ["map0.js"],
+  names: [],
+  mappings: "AAAA",
+});
+
+it("releases an unused prefetch when cancellation stops admission at the first map", async () => {
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled during first map");
+  const requests = lookaheadRequests;
+  const result = await fetchWebSourceMaps(
+    requests,
+    approvedInput,
+    controller.signal,
+    {
+      fetch: async (url) => {
+        const index = Number(/map(\d)/.exec(String(url))?.[1] ?? 0);
+        if (index === 1) controller.abort(reason);
+        return new Response(index === 0 ? smallMap : "", { status: 200 });
+      },
+    },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+    cleanupIncomplete: false,
+    cleanupResources: [],
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cancelled",
+    category: "cancelled",
+    details: {
+      cleanup: "complete",
+      partial_observation: {
+        kind: "web-source-map-fetch",
+        source_maps: { requested: 2, processed: 0 },
+      },
+    },
+  });
+});
+
+it("keeps an unused prefetch owned until its cancellation releases", async () => {
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled during first map");
+  const cleanup = phaseGate();
+  const requests = lookaheadRequests;
+  const siblingUrl = requests[1]!.fetchUrl;
+  const pending = fetchWebSourceMaps(
+    requests,
+    approvedInput,
+    controller.signal,
+    {
+      fetch: async (url) => {
+        const index = Number(/map(\d)/.exec(String(url))?.[1] ?? 0);
+        if (index === 0) return new Response(smallMap, { status: 200 });
+        controller.abort(reason);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            cancel: () => cleanup.hold(),
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  );
+  try {
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toEqual([siblingUrl]);
+    expect(primaryAnalysisError(result.error).cause).toBe(reason);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cleanup_incomplete",
+      category: "cancelled",
+      details: {
+        cleanup: "incomplete",
+        resources: [siblingUrl],
+      },
+    });
+    cleanup.release();
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+    expect(result.error.cleanupResources).toEqual([]);
+    expect(primaryAnalysisError(result.error).cause).toBe(reason);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cancelled",
+      category: "cancelled",
+      details: { cleanup: "complete" },
+    });
+  } finally {
+    cleanup.release();
+    await pending;
+  }
+});
+
+it("keeps an included map when an unadmitted sibling cleanup fails", async () => {
+  const physical = new Error("sibling response cancellation failed");
+  const requests = lookaheadRequests;
+  const siblingUrl = requests[1]!.fetchUrl;
+  const fatMap = JSON.stringify({
+    version: 3,
+    sources: ["map0.js"],
+    sourcesContent: ["x".repeat(15000)],
+    names: [],
+    mappings: "AAAA",
+  });
+  const result = await fetchWebSourceMaps(
+    requests,
+    { ...approvedInput, source_map_limits: { output_bytes: 32400 } },
+    undefined,
+    {
+      fetch: async (url) => {
+        const index = Number(/map(\d)/.exec(String(url))?.[1] ?? 0);
+        if (index === 0) return new Response(fatMap, { status: 200 });
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              throw physical;
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  );
+  if (result.ok) throw new Error("Expected sibling cleanup to stay owned");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupResources).toEqual([siblingUrl]);
+  expect(nestedCauses(result.error)).toContain(physical);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cleanup_incomplete",
+    details: {
+      cleanup: "incomplete",
+      resources: [siblingUrl],
+      partial_observation: {
+        kind: "web-source-map-fetch",
+        source_maps: {
+          status: "partial",
+          requested: 2,
+          processed: 1,
+          items: [{ status: "included" }],
+        },
+      },
+    },
+  });
+});
+
+it("returns cancellation when the caller aborts during unused response release", async () => {
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled during unused response release");
+  const requests = lookaheadRequests;
+  const fatMap = JSON.stringify({
+    version: 3,
+    sources: ["map0.js"],
+    sourcesContent: ["x".repeat(15000)],
+    names: [],
+    mappings: "AAAA",
+  });
+  const result = await fetchWebSourceMaps(
+    requests,
+    { ...approvedInput, source_map_limits: { output_bytes: 32400 } },
+    controller.signal,
+    {
+      fetch: async (url) => {
+        const index = Number(/map(\d)/.exec(String(url))?.[1] ?? 0);
+        if (index === 0) return new Response(fatMap, { status: 200 });
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              controller.abort(reason);
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(result.error.cleanupResources).toEqual([]);
+  expect(primaryAnalysisError(result.error).cause).toBe(reason);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cancelled",
+    category: "cancelled",
+    details: {
+      cleanup: "complete",
+      partial_observation: {
+        kind: "web-source-map-fetch",
+        source_maps: {
+          status: "partial",
+          requested: 2,
+          processed: 1,
+          items: [{ status: "included" }],
+        },
+      },
+    },
+  });
+});
+
+it("keeps only the failed owner when redirect cleanup succeeds and an unused prefetch fails", async () => {
+  const physical = new Error("unused prefetch cancellation failed");
+  const requests = lookaheadRequests;
+  const siblingUrl = requests[1]!.fetchUrl;
+  const redirectUrl = "https://app.example.test/map0-final.js.map";
+  let redirectReleases = 0;
+  const fatMap = JSON.stringify({
+    version: 3,
+    sources: ["map0.js"],
+    sourcesContent: ["x".repeat(15000)],
+    names: [],
+    mappings: "AAAA",
+  });
+  const result = await fetchWebSourceMaps(
+    requests,
+    { ...approvedInput, source_map_limits: { output_bytes: 32400 } },
+    undefined,
+    {
+      fetch: async (url) => {
+        const href = String(url);
+        if (href === requests[0]!.fetchUrl)
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              cancel() {
+                redirectReleases += 1;
+              },
+            }),
+            { status: 302, headers: { location: redirectUrl } },
+          );
+        if (href === redirectUrl) return new Response(fatMap, { status: 200 });
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              throw physical;
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  );
+  if (result.ok) throw new Error("Expected the failed prefetch to stay owned");
+  expect(redirectReleases).toBe(1);
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupResources).toEqual([siblingUrl]);
+  expect(result.error.cleanupResources).not.toContain(redirectUrl);
+  expect(nestedCauses(result.error)).toContain(physical);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cleanup_incomplete",
+    details: {
+      cleanup: "incomplete",
+      resources: [siblingUrl],
+      partial_observation: {
+        kind: "web-source-map-fetch",
+        source_maps: {
+          status: "partial",
+          requested: 2,
+          processed: 1,
+          items: [{ status: "included", effective_url: redirectUrl }],
+        },
+      },
+    },
+  });
+});
+
+it("merges sibling cleanup when cancellation ends admission at the first map", async () => {
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled during first map");
+  const physical = new Error("sibling response cancellation failed");
+  const requests = [0, 1].map((index) => ({
+    ...request,
+    scriptKey: `scr_${String(index + 1).repeat(64)}`,
+    declaredUrl: `https://app.example.test/map${index}.js.map`,
+    fetchUrl: `https://app.example.test/map${index}.js.map`,
+  }));
+  const siblingUrl = requests[1]!.fetchUrl;
+  const mapText = JSON.stringify({
+    version: 3,
+    sources: ["map0.js"],
+    names: [],
+    mappings: "AAAA",
+  });
+  const result = await fetchWebSourceMaps(
+    requests,
+    approvedInput,
+    controller.signal,
+    {
+      fetch: async (url) => {
+        const index = Number(/map(\d)/.exec(String(url))?.[1] ?? 0);
+        if (index === 0) return new Response(mapText, { status: 200 });
+        controller.abort(reason);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              throw physical;
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupResources).toEqual([siblingUrl]);
+  expect(primaryAnalysisError(result.error).cause).toBe(reason);
+  expect(nestedCauses(result.error)).toContain(physical);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cleanup_incomplete",
+    category: "cancelled",
+    details: {
+      cleanup: "incomplete",
+      resources: [siblingUrl],
+      partial_observation: {
+        kind: "web-source-map-fetch",
+        source_maps: { requested: 2, processed: 0 },
+      },
+      diagnostics: {
+        primary_error: {
+          code: "cancelled",
+          details: { operation: "analyze_web_bundle", cleanup: "complete" },
+        },
+        cleanup_error: {
+          code: "cleanup_incomplete",
+          details: {
+            resources: [siblingUrl],
+            cleanup: "incomplete",
+          },
+        },
+      },
+    },
+  });
+});
 
 it("checks cancellation before returning an empty source-map selection", async () => {
   const controller = new AbortController();
@@ -85,6 +507,9 @@ it("cancels a response body that arrives after its fetch host aborts synchronous
 
 it("retains cleanup when a response arrives after fetch cancellation", async () => {
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = new Error("caller cancelled during fetch");
   const fetching = phaseGate<void, Response>();
   const [body, sibling] = new ReadableStream<Uint8Array>({
@@ -364,7 +789,16 @@ it.each([
         source_map_limits: { fetch_bytes: 1 },
       },
       controller.signal,
-      { fetch: async () => new Response(body) },
+      {
+        fetch: async (_url, options) => {
+          options?.signal?.addEventListener(
+            "abort",
+            (event) => event.stopImmediatePropagation(),
+            { once: true },
+          );
+          return new Response(body);
+        },
+      },
     );
     try {
       await reading;
@@ -952,3 +1386,182 @@ it.each([
     });
   },
 );
+
+it("cancels a stalled source-map request when the fetch host stops abort propagation", async () => {
+  const controller = new AbortController();
+  const fetching = phaseGate<void, Response>();
+  const reason = new Error("stop before headers");
+  let cancellationReason: unknown;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      cancel(cause) {
+        cancellationReason = cause;
+      },
+    }),
+  );
+  const pending = fetchWebSourceMaps(
+    [request],
+    approvedInput,
+    controller.signal,
+    {
+      fetch: (_url, options) => {
+        options?.signal?.addEventListener(
+          "abort",
+          (event) => event.stopImmediatePropagation(),
+          { once: true },
+        );
+        return fetching.hold();
+      },
+    },
+  );
+  try {
+    await fetching.reached(pending, "waiting for source-map headers");
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation before headers");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    fetching.release(response);
+    await expect.poll(() => cancellationReason).toBe(reason);
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+  } finally {
+    fetching.release(response);
+    await pending;
+  }
+});
+
+it("decodes inline data: source maps locally without fetching", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    file: "c.js",
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+    sourcesContent: ["// original src/c.ts"],
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const percent = `data:application/json,${encodeURIComponent(mapText)}`;
+  let fetches = 0;
+  const result = await fetchWebSourceMaps(
+    [
+      {
+        ...request,
+        declaredUrl: inline,
+        fetchUrl: inline,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"2".repeat(64)}`,
+        declaredUrl: percent,
+        fetchUrl: percent,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"3".repeat(64)}`,
+        declaredUrl: "data:application/json;base64,%%%",
+        fetchUrl: "data:application/json;base64,%%%",
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+    ],
+    approvedInput,
+    undefined,
+    {
+      fetch: async () => {
+        fetches += 1;
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!result.ok) throw result.error;
+  expect(fetches).toBe(0);
+  expect(result.value).toMatchObject({ requested: 3, processed: 3 });
+  for (const item of result.value.items.slice(0, 2))
+    expect(item).toMatchObject({
+      status: "included",
+      declared_url: "data:",
+      effective_url: null,
+      original_sources: [{ source: "https://app.example.test/js/src/c.ts" }],
+      mappings: [
+        {
+          generated_line: 1,
+          generated_column: 0,
+          source: "https://app.example.test/js/src/c.ts",
+          original_line: 1,
+          original_column: 0,
+        },
+      ],
+    });
+  expect(result.value.items[2]).toMatchObject({
+    status: "fetch_failed",
+    declared_url: "data:",
+    effective_url: null,
+  });
+});
+
+it("keeps inline deadline and byte-limit failures local to their maps", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const inlineRequest = {
+    ...request,
+    declaredUrl: inline,
+    fetchUrl: inline,
+    scriptUrl: "https://app.example.test/js/c.js",
+  };
+  const limited = await fetchWebSourceMaps(
+    [inlineRequest],
+    { ...approvedInput, source_map_limits: { fetch_bytes: 1 } },
+    undefined,
+    {
+      fetch: async () => {
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!limited.ok) throw limited.error;
+  expect(limited.value.items[0]).toMatchObject({
+    status: "fetch_failed",
+    effective_url: null,
+    limitation: expect.stringContaining("exceeded its retained budget"),
+  });
+
+  const startedAt = performance.now();
+  let calls = 0;
+  const now = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (++calls > 4 ? startedAt + 10_000 : startedAt));
+  try {
+    const expired = await fetchWebSourceMaps(
+      [inlineRequest],
+      { ...approvedInput, source_map_fetch_timeout_ms: 100 },
+      undefined,
+      {
+        fetch: async () => {
+          throw new Error("inline maps must not be fetched");
+        },
+      },
+    );
+    if (!expired.ok) throw expired.error;
+    expect(expired.value.items[0]).toMatchObject({
+      status: "fetch_failed",
+      declared_url: "data:",
+      effective_url: null,
+      response_identity: {
+        sha256: createHash("sha256").update(mapText).digest("hex"),
+        bytes: Buffer.byteLength(mapText),
+        representation: "inline-data-url-bytes",
+      },
+      limitation: expect.stringContaining(
+        "100 ms source_map_fetch_timeout_ms deadline",
+      ),
+    });
+  } finally {
+    now.mockRestore();
+  }
+});

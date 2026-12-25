@@ -12,12 +12,13 @@ import {
   DESKTOP_OPERATION,
   DESKTOP_PROVIDER,
 } from "./DesktopCaptureRefusals.js";
+import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 
 export { change, checkpoint, retained };
 
-/** A synthetic capture of a notes app: a settings key file, a document and a SQLite database. */
+export { fixturePathExists as exists } from "../../../tests/fixtures/temporaryDirectory.js";
+
 export const HOME = "/home/ada";
-/** A retained file's content: text, or bytes such as a zip archive's. */
 type Content = string | Buffer;
 const sha256 = (text: Content) =>
   createHash("sha256").update(text).digest("hex");
@@ -136,7 +137,7 @@ export const capture = (): DesktopApplicationCapture => ({
         [],
         [
           retained(SETTINGS, "[ui]\nwrap=false\n"),
-          retained(DATABASE, "SQLite format 3\0v1"),
+          retained(DATABASE, `${SQLITE_HEADER}v1`),
         ],
       ),
       checkpoint(
@@ -151,14 +152,14 @@ export const capture = (): DesktopApplicationCapture => ({
           change(NOTE, { after: "milk\n" }),
           change(
             DATABASE,
-            { before: "SQLite format 3\0v1", after: "SQLite format 3\0v2" },
+            { before: `${SQLITE_HEADER}v1`, after: `${SQLITE_HEADER}v2` },
             { state: true },
           ),
         ],
         [
           retained(SETTINGS, "[ui]\nwrap=true\n"),
           retained(NOTE, "milk\n"),
-          retained(DATABASE, "SQLite format 3\0v2"),
+          retained(DATABASE, `${SQLITE_HEADER}v2`),
         ],
       ),
     ],
@@ -170,15 +171,9 @@ export const capture = (): DesktopApplicationCapture => ({
   limitations: [],
 });
 
-/** The note as saved before checkpoint `seed`, then as edited and saved before `end`. */
 export const SAVED_NOTE = "milk\n";
 export const EDITED_NOTE = "milk\neggs\n";
 
-/**
- * The app launches, the user saves a new note and takes `seed`, edits and
- * saves it and takes `end`, then stops; the app writes its settings as it
- * exits. Write it with `EDITED_NOTE` as extra content.
- */
 export const seedEndCapture = (): DesktopApplicationCapture => {
   const base = capture();
   const wrap = { before: "[ui]\nwrap=false\n", after: "[ui]\nwrap=true\n" };
@@ -217,15 +212,9 @@ export const seedEndCapture = (): DesktopApplicationCapture => {
   };
 };
 
-/** The note once bread is added after the eggs, and with the eggs then misspelled. */
 export const BREAD_NOTE = "milk\neggs\nbread\n";
 export const NEAR_EGGS_NOTE = "milk\negs\nbread\n";
 
-/**
- * Two tasks in one capture: eggs added by `end`, bread on top by
- * `end-add-bread`, then the eggs misspelled by checkpoint `near`, before the
- * stop. Write it with `EDITED_NOTE`, `BREAD_NOTE` and `NEAR_EGGS_NOTE` as extra content.
- */
 export const severalEndsCapture = (near: string): DesktopApplicationCapture => {
   const base = seedEndCapture();
   const { checkpoints } = base.state;
@@ -264,8 +253,8 @@ export const writeCaptureFolder = async (
     "[ui]\nwrap=false\n",
     "[ui]\nwrap=true\n",
     "milk\n",
-    "SQLite format 3\0v1",
-    "SQLite format 3\0v2",
+    `${SQLITE_HEADER}v1`,
+    `${SQLITE_HEADER}v2`,
     ...extraContent,
   ])
     await writeFile(join(folder, "content", sha256(text)), text);
@@ -285,10 +274,8 @@ export const writeCaptureFolder = async (
   return folder;
 };
 
-/** A SQLite reader that reports one row per retained version's last byte. */
 export const readers: DesktopExportReaders = {
   sqlite: async (database) => {
-    // A staged write-ahead log, when present, decides the version instead.
     const log = await readFile(`${database}-wal`, "latin1").catch(
       () => undefined,
     );

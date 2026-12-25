@@ -128,7 +128,6 @@ it.each(["objectID", "object-id"])(
   (field) => {
     const source = archive({ [field]: uid(8), title: "Parent" });
     source.$objects[2] = { $class: uid(4), [field]: uid(8), title: "Child" };
-    // The authored string also collides with the child's numeric UID spelling.
     source.$objects.push("2");
     const result = buildInterfaceBuilderAnalysis({
       targetSha256: "a".repeat(64),
@@ -201,7 +200,7 @@ it.each([
   uid(-1),
   uid(99),
   uid(0),
-  uid(4), // A class descriptor is not an archived connection endpoint.
+  uid(4),
 ])("does not interpret a non-object-UID connector endpoint: %j", (endpoint) => {
   const source = archive();
   source.$objects[3] = {
@@ -374,6 +373,27 @@ it.each([
   ]);
 });
 
+it("keeps order and omission counts inside a UID-addressed array", () => {
+  const source = archive({}, { root: uid(8) });
+  source.$objects[6] = { $class: uid(7), "NS.objects": { children: [uid(3)] } };
+  source.$objects.push([
+    uid(2),
+    uid(1),
+    uid(2),
+    uid(0),
+    uid(6),
+    uid(99),
+    uid(99),
+  ]);
+  expect(parseInterfaceBuilderRecords(source)).toMatchObject({
+    hierarchy: [
+      { objectID: "2", children: [] },
+      { objectID: "1", children: [] },
+    ],
+    omittedHierarchyReferences: 2,
+  });
+});
+
 it("counts a dangling named root without substituting a valid generic root", () => {
   const parsed = parseInterfaceBuilderRecords(
     archive(
@@ -402,6 +422,8 @@ it.each([
   ["UIImageView", "view"],
   ["NSColorWell", "control"],
   ["NSImage", "resource"],
+  ["UIImageNibPlaceholder", "resource"],
+  ["UIProxyObject", "placeholder"],
 ])("keeps %s UI identity separate from resource names", (className, kind) => {
   expect(
     parseInterfaceBuilderRecords({

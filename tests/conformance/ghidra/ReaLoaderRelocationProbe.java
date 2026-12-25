@@ -20,6 +20,7 @@ import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.mem.MemoryBlockSourceInfo;
 import ghidra.program.model.reloc.Relocation;
 import ghidra.program.model.symbol.Reference;
+import ghidra.program.model.symbol.RefType;
 import ghidra.program.model.symbol.SymbolIterator;
 import java.io.File;
 import java.lang.reflect.Field;
@@ -30,12 +31,8 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.Predicate;
 
-/**
- * Exercises the production loader-relocation boundary on a real imported
- * Linux ELF Ghidra Program. The relocation and instruction reference must
- * come from the importer; the source file and its FileBytes are never changed.
- */
 public final class ReaLoaderRelocationProbe extends GhidraScript {
     private record FileSnapshot(FileBytes source, byte[] original, byte[] modified) {}
 
@@ -97,7 +94,6 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
                 return;
             }
             catch (NoSuchFieldException ignored) {
-                // Continue through HeadlessScript's inherited state.
             }
         }
         throw new IllegalStateException("Missing bridge field: " + name);
@@ -155,30 +151,10 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
         return false;
     }
 
-    private Reference readerReference(Function reader, Address target) {
-        for (Instruction instruction : currentProgram.getListing().getInstructions(reader.getBody(), true)) {
-            for (Reference reference : instruction.getReferencesFrom()) {
-                if (reference.getToAddress().equals(target) && reference.getReferenceType().isRead())
-                    return reference;
-            }
-        }
-        return null;
-    }
-
-    private Reference writerReference(Function writer, Address target) {
-        for (Instruction instruction : currentProgram.getListing().getInstructions(writer.getBody(), true)) {
-            for (Reference reference : instruction.getReferencesFrom()) {
-                if (reference.getToAddress().equals(target) && reference.getReferenceType().isWrite())
-                    return reference;
-            }
-        }
-        return null;
-    }
-
-    private Reference readReference(Function function, Address target) {
+    private Reference referenceTo(Function function, Address target, Predicate<RefType> matches) {
         for (Instruction instruction : currentProgram.getListing().getInstructions(function.getBody(), true)) {
             for (Reference reference : instruction.getReferencesFrom()) {
-                if (reference.getToAddress().equals(target) && reference.getReferenceType().isRead())
+                if (reference.getToAddress().equals(target) && matches.test(reference.getReferenceType()))
                     return reference;
             }
         }
@@ -200,7 +176,6 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
         return true;
     }
 
-    /** The copy destination's file bytes are zero; the loader writes 0x11111111. */
     private static boolean containsFileConstant(String pseudocode) {
         return java.util.regex.Pattern.compile("\\breturn (0|0x0);").matcher(pseudocode).find();
     }
@@ -245,7 +220,6 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
         Function reader = function("rea_loader_reader");
         Function writer = function("rea_loader_writer");
         Function gotCaller = function("rea_loader_got_caller");
-        // The copy-relocation destination Ghidra cannot apply (#4177's shape).
         Address pointer = symbolAddress("rea_external_const");
         Relocation relocation = relocationAt(pointer);
         String elfFileType = currentProgram.getOptions(Program.PROGRAM_INFO)
@@ -260,19 +234,17 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
         require("relocation_not_applied_by_importer",
             relocation.getStatus() != Relocation.Status.APPLIED &&
             relocation.getStatus() != Relocation.Status.APPLIED_OTHER);
-        Reference reference = readerReference(reader, pointer);
+        Reference reference = referenceTo(reader, pointer, RefType::isRead);
         require("reader_references_relocation", reference != null);
-        require("writer_references_relocation", writerReference(writer, pointer) != null);
+        require("writer_references_relocation", referenceTo(writer, pointer, RefType::isWrite) != null);
 
         Relocation functionGotRelocation = relocationForSymbol("rea_external");
         Relocation dataGotRelocation = relocationForSymbol("rea_external_value");
         require("got_function_relocation_present", functionGotRelocation != null);
         require("got_data_relocation_present", dataGotRelocation != null);
         require("got_caller_references_loader_relocation",
-            readReference(gotCaller, functionGotRelocation.getAddress()) != null ||
-            readReference(gotCaller, dataGotRelocation.getAddress()) != null);
-        // An initial-exec TLS slot only the runtime loader fills, in the same
-        // read-only block as the applied GOT entries.
+            referenceTo(gotCaller, functionGotRelocation.getAddress(), RefType::isRead) != null ||
+            referenceTo(gotCaller, dataGotRelocation.getAddress(), RefType::isRead) != null);
         Relocation tlsGotRelocation = relocationForSymbol("rea_external_tls");
         require("got_tls_relocation_present", tlsGotRelocation != null);
         require("got_tls_relocation_not_applied_by_importer",
@@ -294,7 +266,6 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
 
         boolean decompilerAvailable = false;
         String baselinePseudocode = null;
-        // Observed, not required: Ghidra 12.1.4 shows this x86-64 read by name.
         boolean baselineFolds = false;
         String protectedPseudocode = null;
         String baselineGotPseudocode = null;
@@ -381,15 +352,11 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
 
             MemoryBlock functionGotBlock = memory.getBlock(functionGotRelocation.getAddress());
             MemoryBlock dataGotBlock = memory.getBlock(dataGotRelocation.getAddress());
-            // Applied GOT relocations already hold the loader's value; protecting
-            // them would turn external calls into opaque pointer calls. The
-            // unapplied TLS slot in the same block must not change that.
             require("applied_got_relocations_not_volatile",
                 functionGotBlock != null && !functionGotBlock.isVolatile() &&
                 dataGotBlock != null && !dataGotBlock.isVolatile() &&
                 !volatileDataAt(functionGotRelocation.getAddress()) &&
                 !volatileDataAt(dataGotRelocation.getAddress()));
-            // Volatility is set on each unapplied destination's own data item.
             require("destination_data_is_volatile", volatileDataAt(pointer));
             require("got_tls_slot_data_is_volatile",
                 volatileDataAt(tlsGotRelocation.getAddress()));

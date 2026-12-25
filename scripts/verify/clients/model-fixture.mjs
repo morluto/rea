@@ -1,9 +1,23 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createModelFixtureServer } from "./model-fixture-server.mjs";
+import {
+  createModelFixtureServer,
+  readModelFixtureBody,
+} from "./model-fixture-server.mjs";
 
-/** A loopback model fixture exercises real clients without claiming live-provider compatibility. */
+export const toolCallMessage = (id, name, args) => ({
+  role: "assistant",
+  content: null,
+  tool_calls: [
+    {
+      id,
+      type: "function",
+      function: { name, arguments: JSON.stringify(args) },
+    },
+  ],
+});
+
 export const createOpenAiModelFixture = async ({
   directory,
   prefix,
@@ -32,25 +46,15 @@ export const createOpenAiModelFixture = async ({
           );
           return;
         }
-        const chunks = [];
-        let bytes = 0;
-        for await (const chunk of request) {
-          bytes += chunk.length;
-          assert(
-            bytes <= 10 * 1024 * 1024,
-            "Local model fixture exceeded its 10 MiB request resource budget",
-          );
-          chunks.push(chunk);
-        }
-        const rawBody = Buffer.concat(chunks).toString("utf8");
-        const body = rawBody.length === 0 ? null : JSON.parse(rawBody);
+        const body = await readModelFixtureBody(
+          request,
+          "Local model fixture exceeded its 10 MiB request resource budget",
+        );
         await writeFile(
           join(directory, `${prefix}-incoming-${++incoming}.json`),
           JSON.stringify({ method: request.method, path: request.url, body }),
         );
         if (path !== "/v1/chat/completions") {
-          // Hermes probes custom endpoints for Ollama/llama.cpp metadata.
-          // Unsupported HTTP endpoints return 404, as on an OpenAI-only server.
           probes.push({
             method: request.method,
             path: request.url,

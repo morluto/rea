@@ -14,6 +14,7 @@ export const desktopFamilySchema = z.enum([
   "godot",
   "gamemaker",
   "electron",
+  "native",
 ]);
 export const inspectDesktopApplicationInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema,
@@ -40,11 +41,35 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
     z.strictObject({ rva: byteOffset, bytes: byteOffset }),
   ),
   fact(
+    "pe-cli-resources",
+    z.strictObject({ rva: byteOffset, bytes: byteOffset }),
+  ),
+  fact(
+    "uniffi-export-convention",
+    z.strictObject({ namespace: z.string().nullable() }),
+  ),
+  fact(
     "unity-assembly-reference",
     z.strictObject({
       name: z.string(),
       token: z.string(),
       managed_directory: z.string(),
+    }),
+  ),
+  fact(
+    "dotnet-deps-manifest",
+    z.strictObject({
+      runtime_target: z.string().nullable(),
+      targets: z.array(z.string()),
+      assets: z.array(
+        z.strictObject({
+          target: z.string(),
+          library: z.string(),
+          asset_path: z.string(),
+          file_name: z.string(),
+          asset_kind: z.enum(["runtime", "native", "resource"]),
+        }),
+      ),
     }),
   ),
   fact(
@@ -104,6 +129,11 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
     value: z.string(),
   }),
   z.strictObject({
+    kind: z.literal("electron-app-directory-convention"),
+    offset: z.null(),
+    value: z.string(),
+  }),
+  z.strictObject({
     kind: z.literal("unreal-container-convention"),
     offset: byteOffset.nullable(),
     value: z.union([
@@ -158,7 +188,15 @@ export const desktopCandidateSchema = z.strictObject({
 export const desktopComponentSchema = z.strictObject({
   component_id: prefixedDigestSchema("dsm"),
   name: z.string(),
-  category: z.enum(["mod-loader", "protection"]),
+  category: z.enum([
+    "mod-loader",
+    "protection",
+    "ui-framework",
+    "runtime-library",
+    "crash-reporting",
+    "analytics",
+    "auto-update",
+  ]),
   basis_file_ids: z.array(prefixedDigestSchema("dsf")).min(1),
   confidence: z.literal("inferred"),
   runtime_presence: z.literal("unknown"),
@@ -171,11 +209,25 @@ export const desktopProbeSchema = z.strictObject({
     "inspect_il2cpp_metadata",
     "open_binary",
     "analyze_javascript_application",
+    "inspect_pe_imports",
+    "inspect_pe_resources",
+    "inspect_binary_hardening",
+    "inspect_artifact",
+    "inspect_uniffi_library",
+    "recover_protobuf_descriptors",
   ]),
   path: localPathStringSchema,
   file_id: prefixedDigestSchema("dsf"),
   rationale: z.string(),
   confidence: z.literal("inferred"),
+  priority: z.enum(["application", "dependency"]),
+});
+export const desktopDeferredProbeSchema = z.strictObject({
+  operation: desktopProbeSchema.shape.operation,
+  reason: z.enum(["runtime-facade", "satellite-resources"]),
+  count: z.number().int().positive(),
+  example_file_id: prefixedDigestSchema("dsf"),
+  rationale: z.string(),
 });
 export const desktopCoverageSchema = z.strictObject({
   status: z.enum(["complete-within-scan", "partial"]),
@@ -205,6 +257,7 @@ export const desktopApplicationSchema = z.strictObject({
   candidates: z.array(desktopCandidateSchema),
   components: z.array(desktopComponentSchema),
   next_probes: z.array(desktopProbeSchema),
+  deferred_probes: z.array(desktopDeferredProbeSchema),
   coverage: desktopCoverageSchema,
   limitations: z.array(z.string()),
 });

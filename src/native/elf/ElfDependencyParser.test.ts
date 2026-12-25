@@ -1,40 +1,36 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
+import { withElfExtendedNumbering } from "../../../tests/fixtures/elfExtendedNumbering.js";
+import { createDeferred } from "../../../tests/fixtures/binarySession.js";
+import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import {
   inspectElfDependenciesInputSchema,
   elfDependenciesSchema,
-  MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
+  MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
 } from "../../domain/native/elfDependencies.js";
-import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
 import { readElfDependencies } from "../../domain/desktop/elfDependencies.js";
 import { readElfHardening } from "../hardening/ElfHardening.js";
 import { elfDependencyFixture, elfHash } from "./ElfDependencies.fixture.js";
-import {
-  parseElfDependenciesFromHandle,
-  readElfDependenciesSteps,
-} from "./ElfDependencyParser.js";
-
-const parseElfDependencies = (
-  ...arguments_: Parameters<typeof readElfDependenciesSteps>
-) => {
-  const steps = readElfDependenciesSteps(...arguments_);
-  for (let next = steps.next(); ; next = steps.next())
-    if (next.done) return next.value;
-};
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
+import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
+import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
 const artifactPath = "/artifacts/program";
 
-const parse = (
+const parse = async (
   bytes: Buffer,
   extra: {
     readonly max_needed?: number;
     readonly max_versions?: number;
     readonly max_imports?: number;
+    readonly max_dynamic_symbols?: number;
   } = {},
 ) =>
   elfDependenciesSchema.parse(
-    parseElfDependencies(
-      bytes,
+    await parseElfDependenciesFromHandle(
+      elfFixtureByteSource(bytes),
       {
         path: artifactPath,
         sha256: "ab".repeat(32),
@@ -44,8 +40,49 @@ const parse = (
         path: artifactPath,
         ...extra,
       }),
+      async () => {},
     ),
   );
+
+it.each([
+  { bits: 32, little: false, kind: "sections" },
+  { bits: 64, little: true, kind: "sections" },
+  { bits: 32, little: true, kind: "names" },
+  { bits: 64, little: false, kind: "names" },
+  { bits: 32, little: false, kind: "programs" },
+  { bits: 64, little: true, kind: "programs" },
+] as const)(
+  "retains dependency facts with extended $kind numbering in ELF$bits (little=$little)",
+  async ({ bits, little, kind }) => {
+    const original = elfDependencyFixture({ bits, little, omitHash: true });
+    const control = await parse(original);
+    const report = await parse(withElfExtendedNumbering(original, kind));
+    expect({ ...report, artifact: control.artifact }).toEqual(control);
+    expect(report.imports.map(({ name }) => name)).toEqual([
+      "printf",
+      "memcpy",
+      "_ZSt4cout",
+      "abort",
+      "_exit",
+    ]);
+  },
+);
+
+it("rejects an invalid extended program count before returning dependency facts", async () => {
+  const bytes = withElfExtendedNumbering(elfDependencyFixture(), "programs");
+  const sectionZero = Number(bytes.readBigUInt64LE(40));
+  bytes.writeUInt32LE(0xfffe, sectionZero + 44);
+  await expect(parse(bytes)).rejects.toThrow(
+    "invalid ELF extended program count",
+  );
+});
+
+it("rejects truncated extended tables before returning dependency facts", async () => {
+  const bytes = withElfExtendedNumbering(elfDependencyFixture(), "sections");
+  await expect(parse(bytes.subarray(0, -1))).rejects.toThrow(
+    /truncated ELF section header table/u,
+  );
+});
 
 const defaultNeeded = ["libstdc++.so.6", "libm.so.6", "libc.so.6"];
 
@@ -64,7 +101,7 @@ it.each([
         interpreter: null,
         dynamicTailBytes: extra,
       });
-      const report = parse(bytes);
+      const report = await parse(bytes);
       expect(report.needed.map(({ name }) => name)).toEqual(defaultNeeded);
       const desktop = await readElfDependencies(
         async (offset, size) => bytes.subarray(offset, offset + size),
@@ -81,7 +118,6 @@ it.each([
         expect(report.coverage.status).toBe("partial");
         expect(report.issues).toContainEqual({
           code: "malformed_entry",
-          // PT_DYNAMIC is the final payload of the stripped fixture.
           location: `0x${(bytes.length - 1).toString(16)}`,
           message: "ELF PT_DYNAMIC size is not a whole number of entries",
         });
@@ -167,7 +203,7 @@ it.each([
   { stripped: false, unmappedTail: true },
 ])(
   "leaves dynamic strings unknown on a zero-fill overlap (stripped: $stripped, unmapped tail: $unmappedTail)",
-  ({ stripped, unmappedTail }) => {
+  async ({ stripped, unmappedTail }) => {
     const original = elfDependencyFixture({ bits: 64, little: true, stripped });
     const headers = elf64ProgramHeaders(original);
     const tags = elf64DynamicTags(original, headers.programHeaders);
@@ -177,14 +213,14 @@ it.each([
       throw new Error("Expected DT_STRTAB and DT_STRSZ");
     const { bytes, alias } = appendElf64ZeroFill(original, headers);
     if (unmappedTail)
-      // The table starts in the identity mapping, but its section alone describes the tail.
       shortenElf64IdentityLoad(original, bytes, headers, stringAddress + 2n);
     bytes.writeBigUInt64LE(stringAddress + stringSize, alias + 16);
-    expect(parse(bytes).needed.map(({ name }) => name)).toEqual(defaultNeeded);
+    expect((await parse(bytes)).needed.map(({ name }) => name)).toEqual(
+      defaultNeeded,
+    );
 
-    // The initial NUL byte still maps uniquely; a later string byte does not.
     bytes.writeBigUInt64LE(stringAddress + 1n, alias + 16);
-    const report = parse(bytes);
+    const report = await parse(bytes);
     expect(report.needed.map(({ name }) => name)).toEqual([null, null, null]);
     expect(report.coverage.status).toBe("partial");
     expect(report.issues).toContainEqual(
@@ -198,7 +234,7 @@ it.each([
 
 it.each([false, true])(
   "keeps independent dependency names when dynamic symbol bytes disagree (string table gap: %s)",
-  (stringGap) => {
+  async (stringGap) => {
     const original = elfDependencyFixture();
     const headers = elf64ProgramHeaders(original);
     const tags = elf64DynamicTags(original, headers.programHeaders);
@@ -210,24 +246,16 @@ it.each([false, true])(
     if (stringGap)
       shortenElf64IdentityLoad(original, bytes, headers, strtab + 2n);
     bytes.writeBigUInt64LE(BigInt(original.length), alias + 16);
-    expect(parse(bytes).imports.map(({ name }) => name)).toEqual([
-      "printf",
-      "memcpy",
-      "_ZSt4cout",
-      "abort",
-      "_exit",
-    ]);
+    expectImportNames((await parse(bytes)).imports.map(({ name }) => name));
 
-    // The symbol table start stays mapped; a later symbol occupies both kinds of storage.
     bytes.writeBigUInt64LE(symtab + 24n, alias + 16);
-    const report = parse(bytes);
+    const report = await parse(bytes);
     expect(report.needed.map(({ name }) => name)).toEqual(defaultNeeded);
     expect(report.imports).toEqual([]);
     expect(report.coverage.status).toBe("partial");
   },
 );
 
-/** The version_unresolved issue a GNU version table reports at its own offset. */
 const versionTableIssue = (table: {
   readonly location: { readonly offset: number } | null;
 }) => {
@@ -244,8 +272,8 @@ it.each([
   [32, false],
 ] as const)(
   "reports DT_NEEDED, RUNPATH tokens, GNU versions, and imports for ELF%s %s",
-  (bits, little) => {
-    const report = parse(elfDependencyFixture({ bits, little }));
+  async (bits, little) => {
+    const report = await parse(elfDependencyFixture({ bits, little }));
     expect(report).toMatchObject({
       format: bits === 64 ? "elf64" : "elf32",
       byte_order: little ? "little" : "big",
@@ -387,8 +415,11 @@ it.each([
   },
 );
 
-it("keeps duplicate DT_NEEDED names in file order", () => {
-  const report = parse(
+const expectImportNames = (names: readonly (string | null)[]) =>
+  expect(names).toEqual(["printf", "memcpy", "_ZSt4cout", "abort", "_exit"]);
+
+it("keeps duplicate DT_NEEDED names in file order", async () => {
+  const report = await parse(
     elfDependencyFixture({ needed: ["libc.so.6", "libc.so.6", "libm.so.6"] }),
   );
   expect(report.needed.map((entry) => entry.name)).toEqual([
@@ -398,8 +429,8 @@ it("keeps duplicate DT_NEEDED names in file order", () => {
   ]);
 });
 
-it("reports an empty complete inventory when PT_DYNAMIC is absent", () => {
-  const report = parse(
+it("reports an empty complete inventory when PT_DYNAMIC is absent", async () => {
+  const report = await parse(
     elfDependencyFixture({ omitDynamic: true, interpreter: null }),
   );
   expect(report).toMatchObject({
@@ -426,22 +457,16 @@ it("reports an empty complete inventory when PT_DYNAMIC is absent", () => {
   expect(report.limitations[0]).toContain("No PT_DYNAMIC");
 });
 
-it("falls back to PT_DYNAMIC and DT_* virtual addresses when section headers are stripped", () => {
-  const report = parse(elfDependencyFixture({ stripped: true }));
+it("falls back to PT_DYNAMIC and DT_* virtual addresses when section headers are stripped", async () => {
+  const report = await parse(elfDependencyFixture({ stripped: true }));
   expect(report.coverage.status).toBe("complete");
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
   expect(report.dynamic.soname?.name).toBe("libdemo.so.1");
   expect(report.dynamic.runpath?.tokens).toEqual(["$ORIGIN"]);
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
   expect(report.version_requirements.files[0]?.file).toBe("libc.so.6");
 
-  const blocked = parse(
+  const blocked = await parse(
     elfDependencyFixture({ stripped: true, versymZeroFillOffset: 1 }),
   );
   expect(blocked.imports).toEqual(
@@ -462,7 +487,7 @@ it.each([
   { table: "version_definitions", tag: 0x6ffffffcn, leading: 28 },
 ] as const)(
   "keeps only the mapped $table prefix when a later load translates differently",
-  ({ table, tag, leading }) => {
+  async ({ table, tag, leading }) => {
     const original = elfDependencyFixture({
       stripped: true,
       verdef: [
@@ -480,12 +505,11 @@ it.each([
       bytes.writeBigUInt64LE(boundary, alias + field);
     bytes.writeBigUInt64LE(1n, alias + 32);
     bytes.writeBigUInt64LE(boundary, alias + 8);
-    const intact = parse(bytes);
+    const intact = await parse(bytes);
     expect(intact.coverage.status).toBe("complete");
 
-    // Readable bytes in the original file no longer establish this virtual address.
     bytes.writeBigUInt64LE(0n, alias + 8);
-    const blocked = parse(bytes);
+    const blocked = await parse(bytes);
     const expectedTable = intact[table];
     expect(blocked[table]).toMatchObject({
       status: "unreadable",
@@ -517,21 +541,15 @@ it.each([
   },
 );
 
-it("reads a stripped DT_HASH that crosses two adjacent PT_LOAD mappings", () => {
-  const report = parse(
+it("reads a stripped DT_HASH that crosses two adjacent PT_LOAD mappings", async () => {
+  const report = await parse(
     elfDependencyFixture({ stripped: true, splitLoadAtHash: true }),
   );
   expect(report.coverage.status).toBe("complete");
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
 });
 
-it("keeps the symbol section when the dynamic hash count is only file-backed", () => {
+it("keeps the symbol section when the dynamic hash count is only file-backed", async () => {
   const base = elfDependencyFixture({ splitLoadAtHash: true });
   const { programHeaders } = elf64ProgramHeaders(base);
   const tags = elf64DynamicTags(base, programHeaders);
@@ -542,10 +560,9 @@ it("keeps the symbol section when the dynamic hash count is only file-backed", (
   )[1];
   if (hash === undefined || dynsym === undefined || tail === undefined)
     throw new Error("Expected hash and symbol tables in two loads");
-  const original = parse(base);
+  const original = await parse(base);
   for (const start of [hash + 12n, dynsym]) {
     const bytes = Buffer.from(base);
-    // The header maps, but the body has a gap either before or at its last word.
     const skipped = start - bytes.readBigUInt64LE(tail + 8);
     for (const field of [8, 16, 24])
       bytes.writeBigUInt64LE(start, tail + field);
@@ -553,7 +570,7 @@ it("keeps the symbol section when the dynamic hash count is only file-backed", (
     for (const field of [32, 40])
       bytes.writeBigUInt64LE(remaining, tail + field);
     bytes.writeUInt32LE(2, Number(hash) + 4);
-    const report = parse(bytes);
+    const report = await parse(bytes);
     expect(report.imports, `post-gap load at 0x${start.toString(16)}`).toEqual(
       original.imports,
     );
@@ -561,22 +578,33 @@ it("keeps the symbol section when the dynamic hash count is only file-backed", (
   }
 });
 
-it("counts stripped dynsym rows from DT_GNU_HASH when DT_HASH is absent", () => {
-  const report = parse(
+it.each([
+  { machine: 22, little: false },
+  { machine: 0x9026, little: true },
+] as const)(
+  "reads eight-byte DT_HASH entries for 64-bit machine $machine",
+  async ({ machine, little }) => {
+    for (const stripped of [false, true]) {
+      const report = await parse(
+        elfDependencyFixture({ machine, little, stripped }),
+      );
+      expect(report.issues).toEqual([]);
+      expect(report.coverage.status).toBe("complete");
+      expectImportNames(report.imports.map((entry) => entry.name));
+    }
+  },
+);
+
+it("counts stripped dynsym rows from DT_GNU_HASH when DT_HASH is absent", async () => {
+  const report = await parse(
     elfDependencyFixture({ stripped: true, omitHash: true, gnuHash: true }),
   );
   expect(report.coverage.status).toBe("complete");
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
 });
 
-it("reports the symbol count as unavailable when a DT_GNU_HASH bucket precedes its first symbol", () => {
-  const report = parse(
+it("reports the symbol count as unavailable when a DT_GNU_HASH bucket precedes its first symbol", async () => {
+  const report = await parse(
     elfDependencyFixture({
       stripped: true,
       omitHash: true,
@@ -591,8 +619,8 @@ it("reports the symbol count as unavailable when a DT_GNU_HASH bucket precedes i
   ).toBe(true);
 });
 
-it("reports the symbol count as unavailable when every DT_GNU_HASH bucket is empty", () => {
-  const report = parse(
+it("reports the symbol count as unavailable when every DT_GNU_HASH bucket is empty", async () => {
+  const report = await parse(
     elfDependencyFixture({
       stripped: true,
       omitHash: true,
@@ -607,8 +635,8 @@ it("reports the symbol count as unavailable when every DT_GNU_HASH bucket is emp
   ).toBe(true);
 });
 
-it("keeps a complete empty import list when a stripped image has no hash table", () => {
-  const report = parse(
+it("keeps a complete empty import list when a stripped image has no hash table", async () => {
+  const report = await parse(
     elfDependencyFixture({ stripped: true, omitHash: true }),
   );
   expect(report.coverage.status).toBe("partial");
@@ -619,15 +647,15 @@ it("keeps a complete empty import list when a stripped image has no hash table",
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
 });
 
-it("accepts ET_EXEC images as a loadable dynamic-dependency inventory", () => {
-  const report = parse(elfDependencyFixture({ type: 2 }));
+it("accepts ET_EXEC images as a loadable dynamic-dependency inventory", async () => {
+  const report = await parse(elfDependencyFixture({ type: 2 }));
   expect(report.type).toBe(2);
   expect(report.type_name).toBe("executable");
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
 });
 
-it("keeps an unknown versym index explicit and marks coverage partial", () => {
-  const report = parse(
+it("keeps an unknown versym index explicit and marks coverage partial", async () => {
+  const report = await parse(
     elfDependencyFixture({
       imports: [{ name: "mystery", version: 99 }],
     }),
@@ -650,8 +678,8 @@ it("keeps an unknown versym index explicit and marks coverage partial", () => {
   ).toBe(true);
 });
 
-it("reports RPATH entries and ${} search tokens as written", () => {
-  const report = parse(
+it("reports RPATH entries and ${} search tokens as written", async () => {
+  const report = await parse(
     elfDependencyFixture({
       rpath: "$ORIGIN:$LIB:${PLATFORM}/lib:",
       runpath: null,
@@ -665,47 +693,24 @@ it("reports RPATH entries and ${} search tokens as written", () => {
   expect(report.dynamic.runpath).toBeNull();
 });
 
-it("rejects relocatable objects toward inspect_kernel_module", () => {
-  expect(() => parse(elfDependencyFixture({ type: 1 }))).toThrow(
-    BinaryFormatFailure,
-  );
-  try {
-    parse(elfDependencyFixture({ type: 1 }));
-  } catch (cause) {
-    expect(cause).toBeInstanceOf(BinaryFormatFailure);
-    if (cause instanceof BinaryFormatFailure) {
-      expect(cause.kind).toBe("malformed");
-      expect(cause.message).toContain("inspect_kernel_module");
-    }
+it("refuses non-loadable inputs with their corresponding format guidance", async () => {
+  for (const [bytes, kind, detail] of [
+    [elfDependencyFixture({ type: 1 }), "malformed", "inspect_kernel_module"],
+    [elfDependencyFixture({ type: 4 }), "malformed", "inspect_recorded_crash"],
+    [Buffer.from("\x7fEL"), "truncated", "ELF identification is truncated"],
+    [Buffer.from("not an elf"), "unrecognized", "not an ELF image"],
+  ] as const) {
+    const result = parse(bytes);
+    await expect(result).rejects.toBeInstanceOf(BinaryFormatFailure);
+    await expect(result).rejects.toMatchObject({
+      failure: { kind, detail: expect.stringContaining(detail) },
+    });
   }
 });
 
-it("rejects core dumps toward inspect_recorded_crash", () => {
-  try {
-    parse(elfDependencyFixture({ type: 4 }));
-    throw new Error("Expected core-dump rejection");
-  } catch (cause) {
-    expect(cause).toBeInstanceOf(BinaryFormatFailure);
-    if (cause instanceof BinaryFormatFailure) {
-      expect(cause.message).toContain("inspect_recorded_crash");
-    }
-  }
-});
-
-it("rejects a non-ELF buffer before decoding dynamic tags", () => {
-  try {
-    parse(Buffer.from("not an elf"));
-    throw new Error("Expected ELF framing rejection");
-  } catch (cause) {
-    expect(cause).toBeInstanceOf(BinaryFormatFailure);
-    if (cause instanceof BinaryFormatFailure)
-      expect(cause.message).toContain("not an ELF image");
-  }
-});
-
-it("keeps the readable prefix when a GNU version chain ends before its count", () => {
-  const healthy = parse(elfDependencyFixture());
-  const verneed = parse(
+it("keeps the readable prefix when a GNU version chain ends before its count", async () => {
+  const healthy = await parse(elfDependencyFixture());
+  const verneed = await parse(
     elfDependencyFixture({ earlyVersionLinkEnd: "verneed" }),
   );
   expect(verneed.coverage.status).toBe("partial");
@@ -718,8 +723,7 @@ it("keeps the readable prefix when a GNU version chain ends before its count", (
     versionTableIssue(healthy.version_requirements),
   );
 
-  // The file entry whose auxiliary chain ended early stays out of the join.
-  const vernaux = parse(
+  const vernaux = await parse(
     elfDependencyFixture({ earlyVersionLinkEnd: "vernaux" }),
   );
   expect(vernaux.coverage.status).toBe("partial");
@@ -731,9 +735,9 @@ it("keeps the readable prefix when a GNU version chain ends before its count", (
   );
 });
 
-it("reports a dynamic string past the scan limit as a limit, not unterminated", () => {
+it("reports a dynamic string past the scan limit as a limit, not unterminated", async () => {
   const soname = `lib${"s".repeat(70000)}.so`;
-  const report = parse(elfDependencyFixture({ soname }));
+  const report = await parse(elfDependencyFixture({ soname }));
   expect(report.dynamic.soname?.name).toBeNull();
   expect(report.coverage.status).toBe("partial");
   const issue = report.issues.find((entry) => entry.code === "name_unreadable");
@@ -741,8 +745,8 @@ it("reports a dynamic string past the scan limit as a limit, not unterminated", 
   expect(issue?.message).not.toMatch(/unterminated/u);
 });
 
-it("reports GNU version tables with an unsupported revision as unreadable", () => {
-  const verneed = parse(
+it("reports GNU version tables with an unsupported revision as unreadable", async () => {
+  const verneed = await parse(
     elfDependencyFixture({ unsupportedVersionRevision: "verneed" }),
   );
   expect(verneed.coverage.status).toBe("partial");
@@ -757,7 +761,7 @@ it("reports GNU version tables with an unsupported revision as unreadable", () =
     expect.objectContaining({ code: "version_unresolved" }),
   );
 
-  const verdef = parse(
+  const verdef = await parse(
     elfDependencyFixture({ unsupportedVersionRevision: "verdef" }),
   );
   expect(verdef.coverage.status).toBe("partial");
@@ -784,9 +788,11 @@ it.each([
     label: "links past its declared auxiliary count",
     auxiliary: { count: 1, next: 8 },
   },
-])("reports a GNU version definition that $label", ({ auxiliary }) => {
-  const healthy = parse(elfDependencyFixture());
-  const report = parse(elfDependencyFixture({ verdefAuxiliary: auxiliary }));
+])("reports a GNU version definition that $label", async ({ auxiliary }) => {
+  const healthy = await parse(elfDependencyFixture());
+  const report = await parse(
+    elfDependencyFixture({ verdefAuxiliary: auxiliary }),
+  );
   expect(report.coverage.status).toBe("partial");
   expect(report.version_definitions).toMatchObject({
     status: "unreadable",
@@ -798,14 +804,13 @@ it.each([
   );
   expect(unresolved).toHaveLength(1);
   expect(unresolved[0]?.location).toMatch(/^0x[0-9a-f]+$/u);
-  // The malformed definition table leaves the rest of the inventory readable.
   expect(report.needed).toEqual(healthy.needed);
   expect(report.version_requirements).toEqual(healthy.version_requirements);
 });
 
-it("reports a GNU version chain that continues past its declared count", () => {
-  const healthy = parse(elfDependencyFixture());
-  const verneed = parse(
+it("reports a GNU version chain that continues past its declared count", async () => {
+  const healthy = await parse(elfDependencyFixture());
+  const verneed = await parse(
     elfDependencyFixture({ danglingVersionLink: "verneed" }),
   );
   expect(verneed.coverage.status).toBe("partial");
@@ -818,8 +823,7 @@ it("reports a GNU version chain that continues past its declared count", () => {
     versionTableIssue(healthy.version_requirements),
   );
 
-  // The file entry whose auxiliary chain is unfinished stays out of the join.
-  const vernaux = parse(
+  const vernaux = await parse(
     elfDependencyFixture({ danglingVersionLink: "vernaux" }),
   );
   expect(vernaux.coverage.status).toBe("partial");
@@ -831,7 +835,9 @@ it("reports a GNU version chain that continues past its declared count", () => {
     versionTableIssue(healthy.version_requirements),
   );
 
-  const verdef = parse(elfDependencyFixture({ danglingVersionLink: "verdef" }));
+  const verdef = await parse(
+    elfDependencyFixture({ danglingVersionLink: "verdef" }),
+  );
   expect(verdef.coverage.status).toBe("partial");
   expect(verdef.version_definitions.status).toBe("unreadable");
   expect(verdef.version_definitions.names.map((entry) => entry.name)).toEqual([
@@ -847,10 +853,10 @@ it.each([
   [".gnu.version_d", "GNU version definitions"],
 ] as const)(
   "clamps a %s section that declares bytes past the file end",
-  (oversizedSection, label) => {
+  async (oversizedSection, label) => {
     const bytes = elfDependencyFixture({ oversizedSection });
-    const intact = parse(elfDependencyFixture());
-    const report = parse(bytes);
+    const intact = await parse(elfDependencyFixture());
+    const report = await parse(bytes);
     expect(report.coverage.status).toBe("partial");
     expect(report.issues).toContainEqual(
       expect.objectContaining({
@@ -880,16 +886,18 @@ it.each([
 
 it.each([".dynsym", ".gnu.version"])(
   "keeps imports when %s declares bytes past the file end",
-  (oversizedSection) => {
-    const report = parse(elfDependencyFixture({ oversizedSection }));
+  async (oversizedSection) => {
+    const report = await parse(elfDependencyFixture({ oversizedSection }));
     expect(report.coverage.status).toBe("partial");
-    expect(report.imports).toEqual(parse(elfDependencyFixture()).imports);
+    expect(report.imports).toEqual(
+      (await parse(elfDependencyFixture())).imports,
+    );
   },
 );
 
-it("keeps readable facts when the .hash fallback section is past the file end", () => {
-  const intact = parse(elfDependencyFixture());
-  const report = parse(
+it("keeps readable facts when the .hash fallback section is past the file end", async () => {
+  const intact = await parse(elfDependencyFixture());
+  const report = await parse(
     elfDependencyFixture({
       oversizedSection: ".dynsym",
       displacedSection: ".hash",
@@ -915,8 +923,8 @@ it("keeps readable facts when the .hash fallback section is past the file end", 
   );
 });
 
-it("takes the symbol count from GNU hash when .hash is past the file end", () => {
-  const report = parse(
+it("takes the symbol count from GNU hash when .hash is past the file end", async () => {
+  const report = await parse(
     elfDependencyFixture({
       oversizedSection: ".dynsym",
       displacedSection: ".hash",
@@ -926,19 +934,19 @@ it("takes the symbol count from GNU hash when .hash is past the file end", () =>
   );
   expect(report.coverage.status).toBe("partial");
   expect(report.imports).toEqual(
-    parse(elfDependencyFixture({ gnuHash: true })).imports,
+    (await parse(elfDependencyFixture({ gnuHash: true }))).imports,
   );
 });
 
-it("falls back to DT_GNU_HASH when SHT_GNU_HASH is truncated", () => {
-  const intact = parse(
+it("falls back to DT_GNU_HASH when SHT_GNU_HASH is truncated", async () => {
+  const intact = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
       gnuHashSection: true,
     }),
   );
-  const report = parse(
+  const report = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
@@ -954,15 +962,15 @@ it("falls back to DT_GNU_HASH when SHT_GNU_HASH is truncated", () => {
   ).toBe(false);
 });
 
-it("reports .gnu.hash past EOF and falls back to DT_GNU_HASH", () => {
-  const intact = parse(
+it("reports .gnu.hash past EOF and falls back to DT_GNU_HASH", async () => {
+  const intact = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
       gnuHashSection: true,
     }),
   );
-  const withDynamic = parse(
+  const withDynamic = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
@@ -981,7 +989,7 @@ it("reports .gnu.hash past EOF and falls back to DT_GNU_HASH", () => {
     }),
   );
 
-  const withoutDynamic = parse(
+  const withoutDynamic = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
@@ -1008,15 +1016,15 @@ it("reports .gnu.hash past EOF and falls back to DT_GNU_HASH", () => {
   );
 });
 
-it("reads symbol count from an in-file SHT_GNU_HASH section when DT_GNU_HASH is absent", () => {
-  const intact = parse(
+it("reads symbol count from an in-file SHT_GNU_HASH section when DT_GNU_HASH is absent", async () => {
+  const intact = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
       gnuHashSection: true,
     }),
   );
-  const report = parse(
+  const report = await parse(
     elfDependencyFixture({
       omitHash: true,
       gnuHash: true,
@@ -1034,11 +1042,14 @@ it("reads symbol count from an in-file SHT_GNU_HASH section when DT_GNU_HASH is 
 
 it.each([32, 64] as const)(
   "keeps ELF%i imports inside aligned and unaligned short dynamic symbol sections",
-  (bits) => {
-    const prefix = parse(elfDependencyFixture({ bits })).imports.slice(0, 2);
+  async (bits) => {
+    const prefix = (await parse(elfDependencyFixture({ bits }))).imports.slice(
+      0,
+      2,
+    );
     for (const tail of [0, 1]) {
       const sectionBytes = 3 * (bits === 64 ? 24 : 16) + tail;
-      const report = parse(
+      const report = await parse(
         elfDependencyFixture({
           bits,
           sectionSizes: { ".dynsym": sectionBytes },
@@ -1056,7 +1067,7 @@ it.each([32, 64] as const)(
   },
 );
 
-it("keeps DT_HASH authoritative over an aligned extra symbol row", () => {
+it("keeps DT_HASH authoritative over an aligned extra symbol row", async () => {
   const inspect = (symbols: number) => {
     const bytes = elfDependencyFixture({
       sectionSizes: { ".dynsym": symbols * 24 },
@@ -1064,12 +1075,11 @@ it("keeps DT_HASH authoritative over an aligned extra symbol row", () => {
     const { programHeaders } = elf64ProgramHeaders(bytes);
     const strings = elf64DynamicTags(bytes, programHeaders).get(5n);
     if (strings === undefined) throw new Error("Expected DT_STRTAB");
-    // The bytes after .dynsym would look like an undefined symbol if trusted.
     bytes.writeUInt16LE(0, Number(strings) + 6);
     return parse(bytes);
   };
-  const report = inspect(7);
-  expect(report.imports).toEqual(inspect(6).imports);
+  const report = await inspect(7);
+  expect(report.imports).toEqual((await inspect(6)).imports);
   expect(report.coverage.status).toBe("partial");
   expect(report.issues).toContainEqual(
     expect.objectContaining({
@@ -1081,19 +1091,16 @@ it("keeps DT_HASH authoritative over an aligned extra symbol row", () => {
 
 it.each([32, 64] as const)(
   "strides ELF%i symbols by the class width when .dynsym sh_entsize disagrees",
-  (bits) => {
-    // No DT_SYMENT, and a section entry size twice the class width: reading
-    // with the declared width would skip every other symbol and pair the rest
-    // with the wrong version slots.
+  async (bits) => {
     const bytes = elfDependencyFixture({
       bits,
       omitSymentTag: true,
       sectionEntrySizes: { ".dynsym": bits === 64 ? 48 : 32 },
     });
-    const report = parse(bytes);
+    const report = await parse(bytes);
     expect(report.coverage.status).toBe("partial");
     expect(report.imports).toEqual(
-      parse(elfDependencyFixture({ bits })).imports,
+      (await parse(elfDependencyFixture({ bits }))).imports,
     );
     expect(report.issues).toContainEqual(
       expect.objectContaining({
@@ -1107,7 +1114,6 @@ it.each([32, 64] as const)(
 const SHT_DYNSYM = 0xb;
 const SHT_GNU_VERSYM = 0x6fffffff;
 
-/** The file offset of the little-endian fixture's first section of a type. */
 const sectionOffset = (bytes: Buffer, bits: 32 | 64, type: number): number => {
   const wide = bits === 64;
   const shoff = wide
@@ -1127,14 +1133,13 @@ const sectionOffset = (bytes: Buffer, bits: 32 | 64, type: number): number => {
 
 it.each([32, 64] as const)(
   "keeps ELF%i versions for the whole slots of a short .gnu.version table",
-  (bits) => {
-    // Six bytes hold the null slot and the slots of the first two imports.
+  async (bits) => {
     const bytes = elfDependencyFixture({
       bits,
       sectionSizes: { ".gnu.version": 6 },
     });
-    const report = parse(bytes);
-    const complete = parse(elfDependencyFixture({ bits })).imports;
+    const report = await parse(bytes);
+    const complete = (await parse(elfDependencyFixture({ bits }))).imports;
     expect(report.coverage.status).toBe("partial");
     expect(report.imports.slice(0, 2)).toEqual(complete.slice(0, 2));
     expect(report.imports[0]?.version).not.toBeNull();
@@ -1151,8 +1156,8 @@ it.each([32, 64] as const)(
   },
 );
 
-it("keeps readable names and marks truncated dynstr coverage partial", () => {
-  const report = parse(elfDependencyFixture({ truncateDynstr: true }));
+it("keeps readable names and marks truncated dynstr coverage partial", async () => {
+  const report = await parse(elfDependencyFixture({ truncateDynstr: true }));
   expect(report.coverage.status).toBe("partial");
   expect(report.issues.some((issue) => issue.code === "name_unreadable")).toBe(
     true,
@@ -1160,8 +1165,8 @@ it("keeps readable names and marks truncated dynstr coverage partial", () => {
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
 });
 
-it("keeps readable results when an ELF64 name offset exceeds 32 bits", () => {
-  const report = parse(
+it("keeps readable results when an ELF64 name offset exceeds 32 bits", async () => {
+  const report = await parse(
     elfDependencyFixture({ bits: 64, wideNameOffset: 0x100000000 }),
   );
   expect(report.needed[0]).toMatchObject({
@@ -1177,14 +1182,14 @@ it("keeps readable results when an ELF64 name offset exceeds 32 bits", () => {
   );
 });
 
-it("distinguishes SONAME termination at the scan boundary from a bare table end", () => {
+it("distinguishes SONAME termination at the scan boundary from a bare table end", async () => {
   const base = { runpath: null, imports: [], verneed: [], verdef: [] };
-  const terminated = parse(
+  const terminated = await parse(
     elfDependencyFixture({ ...base, soname: "s".repeat(65535) }),
   );
   expect(terminated.dynamic.soname?.name).toHaveLength(65535);
   expect(terminated.coverage.status).toBe("complete");
-  const unterminated = parse(
+  const unterminated = await parse(
     elfDependencyFixture({
       ...base,
       soname: "s".repeat(65536),
@@ -1200,10 +1205,10 @@ it("distinguishes SONAME termination at the scan boundary from a bare table end"
   });
 });
 
-it("rejects duplicate unique dynamic tags", () => {
-  expect(() => parse(elfDependencyFixture({ duplicateSoname: true }))).toThrow(
-    /Duplicate dynamic tag/u,
-  );
+it("rejects duplicate unique dynamic tags", async () => {
+  await expect(
+    parse(elfDependencyFixture({ duplicateSoname: true })),
+  ).rejects.toThrow(/Duplicate dynamic tag/u);
 });
 
 it.each([
@@ -1212,8 +1217,8 @@ it.each([
   ["Undefined dynamic symbols", { max_imports: 2 }, "max_imports"],
 ] as const)(
   "names the caller budget when %s fail",
-  (_entries, budget, parameter) => {
-    expect(() => parse(elfDependencyFixture(), budget)).toThrow(
+  async (_entries, budget, parameter) => {
+    await expect(parse(elfDependencyFixture(), budget)).rejects.toThrow(
       expect.objectContaining({
         failure: expect.objectContaining({
           kind: "limit",
@@ -1225,8 +1230,8 @@ it.each([
   },
 );
 
-it("keeps ELF64 flag bits above the low 32", () => {
-  const report = parse(
+it("keeps ELF64 flag bits above the low 32", async () => {
+  const report = await parse(
     elfDependencyFixture({ flags: 0x100000008, flags1: 0x200000001 }),
   );
   expect(report.dynamic).toMatchObject({
@@ -1235,8 +1240,8 @@ it("keeps ELF64 flag bits above the low 32", () => {
   });
 });
 
-it("refuses a flag word past the safe integer range rather than cutting it", () => {
-  expect(() => parse(elfDependencyFixture({ flags: 2 ** 60 }))).toThrow(
+it("refuses a flag word past the safe integer range rather than cutting it", async () => {
+  await expect(parse(elfDependencyFixture({ flags: 2 ** 60 }))).rejects.toThrow(
     /not representable/u,
   );
 });
@@ -1253,17 +1258,75 @@ const elf64ProgramHeader = (bytes: Buffer, type: number): number => {
 
 const readFromSource = (
   bytes: Buffer,
-  readRange: (offset: number, length: number) => Promise<Buffer> = async (
-    offset,
-    length,
-  ) => bytes.subarray(offset, offset + length),
+  readRange?: PrefixedByteSource["readRange"],
+  onYield: () => Promise<void> = async () => {},
 ) =>
   parseElfDependenciesFromHandle(
-    { size: bytes.length, prefix: bytes.subarray(0, 64), readRange },
+    elfFixtureByteSource(bytes, 64, readRange),
     { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
     inspectElfDependenciesInputSchema.parse({ path: artifactPath }),
-    async () => {},
+    onYield,
   );
+
+it.each(["sections", "programs"] as const)(
+  "bounds extended %s header reads and yields before completing the table",
+  async (kind) => {
+    const bytes = withElfExtendedNumbering(elfDependencyFixture(), kind);
+    const tableOffset = Number(
+      bytes.readBigUInt64LE(kind === "sections" ? 40 : 32),
+    );
+    const reads: number[] = [];
+    let headerBytes = 0;
+    let firstPauseBytes: number | undefined;
+    const report = await readFromSource(
+      bytes,
+      async (offset, length) => {
+        reads.push(length);
+        if (offset >= tableOffset) headerBytes += length;
+        return bytes.subarray(offset, offset + length);
+      },
+      async () => {
+        firstPauseBytes ??= headerBytes;
+      },
+    );
+    expect(report.needed.map(({ name }) => name)).toEqual(defaultNeeded);
+    expect(Math.max(...reads)).toBeLessThanOrEqual(64 * 1024);
+    expect(firstPauseBytes).toBeGreaterThan(0);
+    expect(firstPauseBytes).toBeLessThan(headerBytes);
+    const cancelled = new Error("cancel extended header traversal");
+    await expect(
+      readFromSource(bytes, undefined, async () => {
+        throw cancelled;
+      }),
+    ).rejects.toBe(cancelled);
+  },
+);
+
+it("resolves a dynamic string-table link by its original distant section index", async () => {
+  const original = elfDependencyFixture();
+  const bytes = withElfExtendedNumbering(original, "sections");
+  const table = Number(bytes.readBigUInt64LE(40));
+  const width = bytes.readUInt16LE(58);
+  const count = Number(bytes.readBigUInt64LE(table + 32));
+  const originalCount = original.readUInt16LE(60);
+  let symbols = -1;
+  for (let index = 0; index < originalCount; index += 1)
+    if (bytes.readUInt32LE(table + index * width + 4) === 11) symbols = index;
+  expect(symbols).toBeGreaterThan(0);
+  const symbolHeader = table + symbols * width;
+  const strings = bytes.readUInt32LE(symbolHeader + 40);
+  bytes.copy(
+    bytes,
+    table + (count - 1) * width,
+    table + strings * width,
+    table + (strings + 1) * width,
+  );
+  bytes.fill(0, table + strings * width, table + (strings + 1) * width);
+  bytes.writeUInt32LE(count - 1, symbolHeader + 40);
+  const control = await parse(original);
+  const report = await parse(bytes);
+  expect({ ...report, artifact: control.artifact }).toEqual(control);
+});
 
 it("validates a declared ELF header larger than the fixed prefix against the file", async () => {
   const original = elfDependencyFixture({
@@ -1282,7 +1345,18 @@ it("validates a declared ELF header larger than the fixed prefix against the fil
   bytes.writeBigUInt64LE(BigInt(original.length), 32);
   const report = await readFromSource(bytes);
   expect(report.needed.map(({ name }) => name)).toEqual(defaultNeeded);
-  expect(report).toEqual(parse(bytes));
+  const dynamic = elf64ProgramHeader(bytes, 2);
+  expect(report).toMatchObject({
+    artifact: { bytes: bytes.length },
+    format: "elf64",
+    dynamic: {
+      status: "present",
+      location: {
+        offset: Number(bytes.readBigUInt64LE(dynamic + 8)),
+        bytes: Number(bytes.readBigUInt64LE(dynamic + 32)),
+      },
+    },
+  });
 });
 
 it("reuses the cached string window for adjacent short names", async () => {
@@ -1314,7 +1388,7 @@ it("reuses the cached string window for adjacent short names", async () => {
     return bytes.subarray(offset, offset + length);
   });
   expect(report.needed.map(({ name }) => name)).toEqual(needed);
-  expect(report).toEqual(parse(bytes));
+  expect(report.coverage.examined_needed).toBe(needed.length);
   expect(tableReads).toBeGreaterThan(0);
   expect(tableReads).toBeLessThanOrEqual(4);
 });
@@ -1334,7 +1408,7 @@ it("bounds reads of large dynamic string and interpreter extents", async () => {
     reads.push(length);
     return bytes.subarray(offset, offset + length);
   });
-  expect(report).toEqual(parse(bytes));
+  expect(report.coverage.status).toBe("partial");
   expect(reads).toContain(65536);
   expect(report.needed.map(({ name }) => name)).toEqual(["libshort.so", null]);
   expect(report.interpreter).toMatchObject({
@@ -1345,23 +1419,23 @@ it("bounds reads of large dynamic string and interpreter extents", async () => {
 
 it.each([0x1_0000_0000n, 0x1_0000_0001n])(
   "does not match ELF64 tag %s against a known 32-bit tag",
-  (tag) => {
+  async (tag) => {
     const bytes = elfDependencyFixture({ bits: 64, little: true });
     const program = elf64ProgramHeader(bytes, 2);
     const dynamic = Number(bytes.readBigUInt64LE(program + 8));
     expect(bytes.readBigUInt64LE(dynamic)).toBe(1n);
     bytes.writeBigUInt64LE(tag, dynamic);
-    expect(parse(bytes).needed.map((entry) => entry.name)).toEqual(
+    expect((await parse(bytes)).needed.map((entry) => entry.name)).toEqual(
       defaultNeeded.slice(1),
     );
   },
 );
 
-it("keeps the inventory when PT_INTERP points outside the file", () => {
+it("keeps the inventory when PT_INTERP points outside the file", async () => {
   const bytes = elfDependencyFixture({ bits: 64, little: true });
   const program = elf64ProgramHeader(bytes, 3);
   bytes.writeBigUInt64LE(BigInt(bytes.length + 16), program + 8);
-  const report = parse(bytes);
+  const report = await parse(bytes);
   expect(report.interpreter).toEqual({
     status: "unreadable",
     path: null,
@@ -1377,7 +1451,6 @@ it("keeps the inventory when PT_INTERP points outside the file", () => {
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
 });
 
-/** Point PT_INTERP at appended 0x01 bytes, optionally ending in a NUL. */
 const longInterpreter = (
   length: number,
   terminated: boolean,
@@ -1397,9 +1470,9 @@ it.each([
   ["a terminator past the scan limit", true],
 ] as const)(
   "keeps the inventory when a PT_INTERP path has %s",
-  (_label, terminated) => {
+  async (_label, terminated) => {
     const { bytes, offset } = longInterpreter(65537, terminated);
-    const report = parse(bytes);
+    const report = await parse(bytes);
     expect(report.interpreter).toEqual({
       status: "unreadable",
       path: null,
@@ -1416,9 +1489,9 @@ it.each([
   },
 );
 
-it("reports a PT_INTERP segment that fits the scan limit as unterminated", () => {
+it("reports a PT_INTERP segment that fits the scan limit as unterminated", async () => {
   const { bytes, offset } = longInterpreter(65536, false);
-  const report = parse(bytes);
+  const report = await parse(bytes);
   expect(report.interpreter).toEqual({
     status: "unreadable",
     path: null,
@@ -1433,14 +1506,14 @@ it("reports a PT_INTERP segment that fits the scan limit as unterminated", () =>
   );
 });
 
-it("reports a PT_INTERP path that ends at the last scanned byte", () => {
-  const report = parse(longInterpreter(65536, true).bytes);
+it("reports a PT_INTERP path that ends at the last scanned byte", async () => {
+  const report = await parse(longInterpreter(65536, true).bytes);
   expect(report.interpreter.status).toBe("present");
   expect(report.interpreter.path).toHaveLength(65535);
 });
 
-it("marks an empty PT_INTERP path unreadable with partial coverage", () => {
-  const report = parse(elfDependencyFixture({ interpreter: "" }));
+it("marks an empty PT_INTERP path unreadable with partial coverage", async () => {
+  const report = await parse(elfDependencyFixture({ interpreter: "" }));
   expect(report.interpreter.status).toBe("unreadable");
   expect(report.coverage.status).toBe("partial");
   expect(report.issues).toContainEqual(
@@ -1448,8 +1521,8 @@ it("marks an empty PT_INTERP path unreadable with partial coverage", () => {
   );
 });
 
-it("joins import versions only with one complete owning library and name", () => {
-  const report = parse(
+it("joins import versions only with one complete owning library and name", async () => {
+  const report = await parse(
     elfDependencyFixture({
       verneed: [
         {
@@ -1517,32 +1590,26 @@ it("joins import versions only with one complete owning library and name", () =>
   );
 });
 
-it("charges every retained reference to one repeated dynamic string", () => {
+it("charges every retained reference to one repeated dynamic string", async () => {
   const name = `sym_${"x".repeat(60000)}`;
   const bytes = elfDependencyFixture({
     imports: Array.from({ length: 64 }, () => ({ name })),
     verneed: [],
     verdef: [],
   });
-  let failure: unknown;
-  try {
-    parse(bytes);
-  } catch (cause) {
-    failure = cause;
-  }
-  expect(failure).toBeInstanceOf(ParseFailureError);
-  expect(failure).toMatchObject({
+  const result = parse(bytes);
+  await expect(result).rejects.toBeInstanceOf(ParseFailureError);
+  await expect(result).rejects.toMatchObject({
     failure: {
       kind: "limit",
+      format: "elf-dependencies",
+      detail: expect.stringContaining("fixed by the admitted image length"),
       limit: { name: "retained_text_bytes", maximum: bytes.length },
     },
   });
-  expect((failure as Error).message).toContain(
-    `${String(bytes.length)}-byte budget fixed by the admitted image length`,
-  );
 });
 
-it("keeps DT_STRTAB names when the linked .dynstr section names other bytes", () => {
+it("keeps DT_STRTAB names when the linked .dynstr section names other bytes", async () => {
   const bytes = elfDependencyFixture({});
   const shoff = Number(bytes.readBigUInt64LE(0x28));
   const width = bytes.readUInt16LE(0x3a);
@@ -1554,12 +1621,11 @@ it("keeps DT_STRTAB names when the linked .dynstr section names other bytes", ()
   );
   if (dynsym === undefined) throw new Error("fixture has no .dynsym");
   const dynstr = bytes.readUInt32LE(header(dynsym) + 40);
-  // Point the linked string section at .shstrtab while DT_STRTAB is unchanged.
   bytes.writeBigUInt64LE(
     bytes.readBigUInt64LE(header(names) + 24),
     header(dynstr) + 24,
   );
-  const report = parse(bytes);
+  const report = await parse(bytes);
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
   expect(report.dynamic.soname?.name).toBe("libdemo.so.1");
   expect(report.coverage.status).toBe("partial");
@@ -1571,7 +1637,6 @@ it("keeps DT_STRTAB names when the linked .dynstr section names other bytes", ()
   );
 });
 
-/** Moves every PT_LOAD and address-valued DT_* tag of an ELF64 LE image up by base. */
 const relocateElf64 = (bytes: Buffer, base: bigint): Buffer => {
   const moved = Buffer.from(bytes);
   const addressTags = new Set([
@@ -1608,25 +1673,24 @@ const relocateElf64 = (bytes: Buffer, base: bigint): Buffer => {
   return moved;
 };
 
-it("maps ELF64 table addresses above Number.MAX_SAFE_INTEGER through PT_LOAD", () => {
+it("maps ELF64 table addresses above Number.MAX_SAFE_INTEGER through PT_LOAD", async () => {
   const image = elfDependencyFixture({
     bits: 64,
     little: true,
     stripped: true,
   });
   const high = relocateElf64(image, 0xffffffff00000000n);
-  const report = parse(high);
-  expect(report).toEqual(parse(image));
+  const report = await parse(high);
+  expect(report).toEqual(await parse(image));
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
   expect(report.imports.length).toBeGreaterThan(0);
 });
 
-it("uses the dynamic declaration when two section headers share a dynamic type", () => {
+it("uses the dynamic declaration when two section headers share a dynamic type", async () => {
   const bytes = Buffer.from(elfDependencyFixture({ bits: 64, little: true }));
   const shoff = Number(bytes.readBigUInt64LE(0x28));
   const shentsize = bytes.readUInt16LE(0x3a);
   const shnum = bytes.readUInt16LE(0x3c);
-  // Retype the dynamic string table's header (SHT_STRTAB) as a second SHT_DYNSYM.
   const types = Array.from({ length: shnum }, (_, index) =>
     bytes.readUInt32LE(shoff + index * shentsize + 4),
   );
@@ -1634,7 +1698,7 @@ it("uses the dynamic declaration when two section headers share a dynamic type",
   expect(dynsymCount).toBe(1);
   const strtab = types.indexOf(3);
   bytes.writeUInt32LE(11, shoff + strtab * shentsize + 4);
-  const report = parse(bytes);
+  const report = await parse(bytes);
   expect(report.issues).toContainEqual(
     expect.objectContaining({
       code: "malformed_entry",
@@ -1645,34 +1709,54 @@ it("uses the dynamic declaration when two section headers share a dynamic type",
   expect(report.imports.length).toBeGreaterThan(0);
 });
 
-it("surfaces GNU hash checkpoints to the scheduling owner", () => {
+it("waits for the scheduling owner at GNU hash checkpoints", async () => {
   const bytes = elfDependencyFixture({
     stripped: true,
     omitHash: true,
     gnuHash: true,
   });
-  const steps = readElfDependenciesSteps(
+  const checkpoint = createDeferred<void>();
+  const release = createDeferred<void>();
+  let reads = 0;
+  let checkpoints = 0;
+  const result = readFromSource(
     bytes,
-    {
-      path: artifactPath,
-      sha256: "ab".repeat(32),
-      bytes: bytes.length,
+    async (offset, length) => {
+      reads += 1;
+      return bytes.subarray(offset, offset + length);
     },
-    inspectElfDependenciesInputSchema.parse({ path: artifactPath }),
+    () => {
+      checkpoints += 1;
+      checkpoint.resolve();
+      return release.promise;
+    },
   );
-  expect(steps.next()).toEqual({ done: false, value: undefined });
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  expect(next.value.imports).toHaveLength(5);
+  try {
+    await awaitAcknowledgement(
+      checkpoint.promise,
+      result,
+      "GNU hash checkpoint",
+    );
+    const pausedReads = reads;
+    await expect(Promise.race([result, setImmediate("waiting")])).resolves.toBe(
+      "waiting",
+    );
+    expect(reads).toBe(pausedReads);
+    expect(checkpoints).toBe(1);
+    release.resolve();
+    expect((await result).imports).toHaveLength(5);
+  } finally {
+    release.resolve();
+    await result.catch(() => undefined);
+  }
 });
 
-it("reports the fixed GNU hash allowance before traversing an over-limit table", () => {
+it("binds the GNU hash allowance to max_dynamic_symbols and omits required on a chain lower bound", async () => {
   const bytes = elfDependencyFixture({
     omitHash: true,
     gnuHash: true,
     sectionSizes: { ".dynsym": 1 },
   });
-  // The fixture's PT_LOAD uses identity-mapped virtual addresses.
   const dynamic = sectionOffset(bytes, 64, 6);
   let hash: number | undefined;
   for (let offset = dynamic; offset + 16 <= bytes.length; offset += 16) {
@@ -1685,19 +1769,104 @@ it("reports the fixed GNU hash allowance before traversing an over-limit table",
   }
   if (hash === undefined)
     throw new Error("Fixture has no GNU hash declaration");
-  bytes.writeUInt32LE(MAX_INSPECT_ELF_DEPENDENCY_IMPORTS + 1, hash + 4);
-  expect(() => parse(bytes)).toThrowError(
+  const chainBytes = Buffer.from(bytes);
+  await expect(
+    parse(chainBytes, { max_dynamic_symbols: 2 }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "limit",
+      limit: { name: "gnu_hash_entries", maximum: 2 },
+    },
+  });
+  try {
+    await parse(chainBytes, { max_dynamic_symbols: 2 });
+    throw new Error("Expected GNU hash chain limit");
+  } catch (cause) {
+    expect(cause).toBeInstanceOf(ParseFailureError);
+    expect(
+      (cause as ParseFailureError<"limit">).failure.limit.required,
+    ).toBeUndefined();
+  }
+  const largeDefined = elfDependencyFixture({
+    stripped: true,
+    omitHash: true,
+    gnuHash: true,
+    imports: [{ name: "printf", version: 1 }],
+    definedSymbols: 70_000,
+    verneed: [],
+    verdef: [],
+  });
+  const report = await parse(largeDefined);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.imports.map(({ name }) => name)).toEqual(["printf"]);
+  bytes.writeUInt32LE(MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1, hash + 4);
+  await expect(parse(bytes)).rejects.toThrowError(
     expect.objectContaining({
       failure: expect.objectContaining({
         kind: "limit",
         limit: {
           name: "gnu_hash_entries",
-          maximum: MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
-          required: MAX_INSPECT_ELF_DEPENDENCY_IMPORTS + 1,
+          maximum: 262144,
+          required: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1,
         },
       }),
     }),
   );
+  await expect(
+    parse(bytes, {
+      max_dynamic_symbols: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
+    }),
+  ).rejects.toThrowError(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "limit",
+        limit: {
+          name: "gnu_hash_entries",
+          maximum: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
+          required: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1,
+        },
+      }),
+    }),
+  );
+});
+
+it("yields cooperatively while iterating large .dynsym and DT_NEEDED tables", async () => {
+  const bytes = elfDependencyFixture({
+    imports: Array.from({ length: 4100 }, (_, i) => ({ name: `s${i}` })),
+    verneed: [],
+    verdef: [],
+  });
+  let yields = 0;
+  const report = await readFromSource(bytes, undefined, async () => {
+    yields += 1;
+  });
+  expect(report.imports).toHaveLength(4100);
+  expect(yields).toBeGreaterThanOrEqual(1);
+
+  const neededBytes = elfDependencyFixture({
+    needed: Array.from({ length: 4200 }, () => "libc.so.6"),
+    imports: [],
+    verneed: [],
+    verdef: [],
+  });
+  let neededYields = 0;
+  const neededReport = await parseElfDependenciesFromHandle(
+    elfFixtureByteSource(neededBytes),
+    {
+      path: artifactPath,
+      sha256: "ab".repeat(32),
+      bytes: neededBytes.length,
+    },
+    inspectElfDependenciesInputSchema.parse({
+      path: artifactPath,
+      max_needed: 4200,
+    }),
+    async () => {
+      neededYields += 1;
+    },
+  );
+  expect(neededReport.needed).toHaveLength(4200);
+  expect(neededYields).toBeGreaterThanOrEqual(2);
 });
 
 it.each([
@@ -1706,10 +1875,8 @@ it.each([
   [43, 64],
 ] as const)(
   "does not count SPARC register declarations as imports on machine %s",
-  (machine, bits) => {
-    // JNA's sunos-sparcv9 libjnidispatch.so declares %g2 and %g3 this way:
-    // undefined STT_SPARC_REGISTER (type 13) entries with empty names.
-    const report = parse(
+  async (machine, bits) => {
+    const report = await parse(
       elfDependencyFixture({
         bits,
         little: false,
@@ -1729,8 +1896,8 @@ it.each([
   },
 );
 
-it("keeps processor-specific symbol type 13 as an import outside SPARC", () => {
-  const report = parse(
+it("keeps processor-specific symbol type 13 as an import outside SPARC", async () => {
+  const report = await parse(
     elfDependencyFixture({
       bits: 64,
       little: true,
@@ -1745,4 +1912,129 @@ it("keeps processor-specific symbol type 13 as an import outside SPARC", () => {
     [null, "other"],
   ]);
   expect(report.coverage.status).toBe("partial");
+});
+
+it("marks version tables unreadable and coverage partial when DT_VERNEEDNUM or DT_VERDEFNUM has no table", async () => {
+  const unversionedImports = [{ name: "abort", version: 1 }];
+  const missingVerneed = await parse(
+    elfDependencyFixture({
+      stripped: true,
+      omitVerneedTag: true,
+      verdef: [],
+      imports: unversionedImports,
+    }),
+  );
+  expect(missingVerneed.version_requirements).toEqual({
+    status: "unreadable",
+    location: null,
+    files: [],
+  });
+  expect(missingVerneed.version_definitions).toEqual({
+    status: "absent",
+    location: null,
+    names: [],
+  });
+  expect(missingVerneed.coverage.status).toBe("partial");
+  expect(missingVerneed.issues).toEqual([
+    expect.objectContaining({
+      code: "table_unavailable",
+      location: `0x${missingVerneed.dynamic.location!.offset.toString(16)}`,
+      message: expect.stringContaining("DT_VERNEEDNUM"),
+    }),
+  ]);
+
+  const missingVerdef = await parse(
+    elfDependencyFixture({
+      stripped: true,
+      omitVerdefTag: true,
+      verneed: [],
+      imports: unversionedImports,
+    }),
+  );
+  expect(missingVerdef.version_definitions).toEqual({
+    status: "unreadable",
+    location: null,
+    names: [],
+  });
+  expect(missingVerdef.version_requirements).toEqual({
+    status: "absent",
+    location: null,
+    files: [],
+  });
+  expect(missingVerdef.coverage.status).toBe("partial");
+  expect(missingVerdef.issues).toEqual([
+    expect.objectContaining({
+      code: "table_unavailable",
+      location: `0x${missingVerdef.dynamic.location!.offset.toString(16)}`,
+      message: expect.stringContaining("DT_VERDEFNUM"),
+    }),
+  ]);
+
+  const zeroCounts = await parse(
+    elfDependencyFixture({
+      stripped: true,
+      verneed: [],
+      verdef: [],
+      verneedCount: 0,
+      verdefCount: 0,
+      imports: unversionedImports,
+    }),
+  );
+  expect(zeroCounts.version_requirements.status).toBe("absent");
+  expect(zeroCounts.version_definitions.status).toBe("absent");
+  expect(zeroCounts.issues).toEqual([]);
+  expect(zeroCounts.coverage.status).toBe("complete");
+
+  const sectionBacked = await parse(
+    elfDependencyFixture({
+      stripped: false,
+      omitVerneedTag: true,
+      omitVerdefTag: true,
+      imports: unversionedImports,
+    }),
+  );
+  expect(sectionBacked.version_requirements.status).toBe("present");
+  expect(sectionBacked.version_definitions.status).toBe("present");
+  expect(sectionBacked.issues).toEqual([]);
+  expect(sectionBacked.coverage.status).toBe("complete");
+});
+
+it("marks coverage partial when a hash table declares dynamic symbols without DT_SYMTAB or SHT_DYNSYM", async () => {
+  for (const options of [
+    { stripped: true, omitSymtabTag: true },
+    { stripped: true, omitHash: true, gnuHash: true, omitSymtabTag: true },
+  ]) {
+    const report = await parse(
+      elfDependencyFixture({
+        ...options,
+        imports: [{ name: "abort", version: 1 }],
+      }),
+    );
+    expect(report.imports).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      examined_imports: 0,
+    });
+    expect(report.issues).toEqual([
+      expect.objectContaining({
+        code: "table_unavailable",
+        location: `0x${report.dynamic.location!.offset.toString(16)}`,
+        message:
+          "Dynamic symbol table could not be located from section headers or DT_SYMTAB",
+      }),
+    ]);
+  }
+});
+
+it("refuses an incomplete PT_DYNAMIC source range before decoding dependencies", async () => {
+  const bytes = elfDependencyFixture();
+  const start = Number(bytes.readBigUInt64LE(elf64ProgramHeader(bytes, 2) + 8));
+  await expect(
+    readFromSource(bytes, async (offset, length) =>
+      bytes.subarray(offset, offset + length - (offset === start ? 1 : 0)),
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
 });

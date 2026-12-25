@@ -6,6 +6,10 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
+import {
+  processHasStopped,
+  waitForPosixProcessStopped,
+} from "../../support/process/observePosixProcess.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
@@ -20,7 +24,10 @@ import {
   createRizinTestManager,
   rizinTestInferiorTty,
 } from "./RizinTestInferiorTty.js";
-import { createInjectedProcess } from "./RizinDebugSessionCoverage.fixtures.js";
+import {
+  createInjectedProcess,
+  rizinCommandLoop,
+} from "./RizinDebugSessionCoverage.fixtures.js";
 
 let directory: string | undefined;
 const managers: Array<{ closeAll(): Promise<void> }> = [];
@@ -45,10 +52,13 @@ const startRizinWithProvider = async (
   };
 };
 
-const startRizinWithOwnedStop = async (provider: string) => {
+const startRizinWithOwnedStop = async (
+  provider: string,
+  environment: Readonly<NodeJS.ProcessEnv> = {},
+) => {
   let debuggerProcess: ProviderProcessHandle | undefined;
   const manager = new RizinDebugSessionManager(
-    { ...process.env, REA_RIZIN_COMMAND: provider },
+    { ...process.env, REA_RIZIN_COMMAND: provider, ...environment },
     {
       platform: "linux",
       spawnProcess: async (options) => {
@@ -77,6 +87,13 @@ const startRizinWithOwnedStop = async (provider: string) => {
       await exited;
     },
   };
+};
+
+const writeProvider = async (root: string, script: string): Promise<string> => {
+  const provider = join(root, "fake-rizin.mjs");
+  await writeFile(provider, `#!/usr/bin/env node\n${script}\n`);
+  await chmod(provider, 0o700);
+  return provider;
 };
 
 afterEach(async () => {
@@ -116,28 +133,13 @@ const createInferiorInventoryProvider = async (
   rows: readonly { readonly fd: number; readonly pid: number }[],
 ): Promise<string> => {
   directory = await createTestTempDirectory("rea-rizin-owned-inferior-");
-  const provider = join(directory, "fake-rizin-owned-inferior.mjs");
-  await writeFile(
-    provider,
-    `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line === "olj") process.stdout.write(JSON.stringify(${JSON.stringify(rows.map(({ fd, pid }) => ({ fd, raised: true, uri: `ptrace://${pid}` })))} ) + "\\0");
-    else if (line === "e dbg.exitkills") process.stdout.write("true\\0");
-    else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
-    else process.stdout.write("\\0");
-  }
-});
-`,
+  return writeProvider(
+    directory,
+    rizinCommandLoop(`if (line === "olj") process.stdout.write(JSON.stringify(${JSON.stringify(rows.map(({ fd, pid }) => ({ fd, raised: true, uri: `ptrace://${pid}` })))} ) + "\\0");
+else if (line === "e dbg.exitkills") process.stdout.write("true\\0");
+else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
+else process.stdout.write("\\0");`),
   );
-  await chmod(provider, 0o700);
-  return provider;
 };
 
 it.skipIf(process.platform === "win32")(
@@ -146,7 +148,6 @@ it.skipIf(process.platform === "win32")(
     const rizinSpawn = phaseArrival();
     const manager = new RizinDebugSessionManager(process.env, {
       platform: "linux",
-      // Ownership preparation that only an abort of the start ends.
       spawnProcess: (options) =>
         new Promise<never>((_resolve, reject) => {
           options.signal?.addEventListener(
@@ -284,26 +285,15 @@ it.skipIf(process.platform === "win32")(
   "keeps session UTF-8 status cumulative while command evidence reports only its frames",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-command-utf8-scope-");
-    const provider = join(directory, "fake-rizin-command-utf8-scope.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write(Buffer.from([0xff, 0]));
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line === "invalid-output") process.stdout.write(Buffer.from([0xfe, 0]));
-    else if (!line.startsWith("!echo ")) process.stdout.write("valid output\\0");
-    else process.stdout.write(line.slice(6) + "\\0");
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      `${rizinCommandLoop(
+        `if (line === "invalid-output") process.stdout.write(Buffer.from([0xfe, 0]));
+else if (!line.startsWith("!echo ")) process.stdout.write("valid output\\0");
+else process.stdout.write(line.slice(6) + "\\0");`,
+        `Buffer.from([0xff, 0])`,
+      )}`,
     );
-    await chmod(provider, 0o700);
     const { manager, sessionId } = await startRizinWithProvider(provider);
     if (sessionId === undefined) return;
 
@@ -312,9 +302,7 @@ process.stdin.on("data", (chunk) => {
     expect(firstValid.ok).toBe(true);
     if (firstValid.ok) {
       expect(firstValid.value.result).not.toHaveProperty("output_invalid_utf8");
-      expect(firstValid.value.evidence.raw_result).not.toHaveProperty(
-        "output_invalid_utf8",
-      );
+      expect(firstValid.value.evidence.raw_result).toBeNull();
       expect(firstValid.value.evidence.normalized_result).not.toHaveProperty(
         "output_invalid_utf8",
       );
@@ -327,9 +315,7 @@ process.stdin.on("data", (chunk) => {
     expect(invalid.ok).toBe(true);
     if (invalid.ok) {
       expect(invalid.value.result.output_invalid_utf8).toBe(true);
-      expect(invalid.value.evidence.raw_result).toMatchObject({
-        output_invalid_utf8: true,
-      });
+      expect(invalid.value.evidence.raw_result).toBeNull();
       expect(invalid.value.evidence.normalized_result).toMatchObject({
         output_invalid_utf8: true,
       });
@@ -342,9 +328,7 @@ process.stdin.on("data", (chunk) => {
     expect(laterValid.ok).toBe(true);
     if (laterValid.ok) {
       expect(laterValid.value.result).not.toHaveProperty("output_invalid_utf8");
-      expect(laterValid.value.evidence.raw_result).not.toHaveProperty(
-        "output_invalid_utf8",
-      );
+      expect(laterValid.value.evidence.raw_result).toBeNull();
       expect(laterValid.value.evidence.normalized_result).not.toHaveProperty(
         "output_invalid_utf8",
       );
@@ -419,25 +403,11 @@ it.skipIf(process.platform === "win32")(
   "retains Rizin cleanup when target state is unknown at debugger exit",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-unknown-target-");
-    const provider = join(directory, "fake-rizin-unknown-target.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line === "olj") process.stdout.write("not-json\\0");
-    else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      rizinCommandLoop(`if (line === "olj") process.stdout.write("not-json\\0");
+else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");`),
     );
-    await chmod(provider, 0o700);
     const { manager, sessionId, exitDebugger } =
       await startRizinWithOwnedStop(provider);
     if (sessionId === undefined) return;
@@ -457,26 +427,12 @@ it.skipIf(process.platform === "win32")(
   "preserves command parameters in Rizin observation evidence",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-command-evidence-");
-    const provider = join(directory, "fake-rizin-command-evidence.mjs");
     const inferiorTty = await rizinTestInferiorTty();
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (!line.startsWith("!echo ")) process.stdout.write("command output\\0");
-    else process.stdout.write(line.slice(6) + "\\0");
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      rizinCommandLoop(`if (!line.startsWith("!echo ")) process.stdout.write("command output\\0");
+else process.stdout.write(line.slice(6) + "\\0");`),
     );
-    await chmod(provider, 0o700);
     const manager = createRizinTestManager({ REA_RIZIN_COMMAND: provider });
     managers.push(manager);
     const callerSelectedPath = "./relative/../fixture.bin";
@@ -514,32 +470,18 @@ it.skipIf(process.platform === "win32")(
   "keeps queued Rizin commands serialized when a waiting request is cancelled",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-queue-cancel-");
-    const provider = join(directory, "fake-rizin-queue-cancel.mjs");
     const overlapPath = join(directory, "overlap");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-let firstActive = false;
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line === "first") firstActive = true;
-    if (line === "third" && firstActive) import("node:fs/promises").then((fs) => fs.writeFile(${JSON.stringify(overlapPath)}, "overlap"));
-    if (line.startsWith("!echo ")) {
-      const marker = line.slice(6);
-      if (firstActive) setTimeout(() => { firstActive = false; process.stdout.write(marker + "\\0"); }, 100);
-      else process.stdout.write(marker + "\\0");
-    }
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      `let firstActive = false;
+${rizinCommandLoop(`if (line === "first") firstActive = true;
+if (line === "third" && firstActive) import("node:fs/promises").then((fs) => fs.writeFile(${JSON.stringify(overlapPath)}, "overlap"));
+if (line.startsWith("!echo ")) {
+  const marker = line.slice(6);
+  if (firstActive) setTimeout(() => { firstActive = false; process.stdout.write(marker + "\\0"); }, 100);
+  else process.stdout.write(marker + "\\0");
+}`)}`,
     );
-    await chmod(provider, 0o700);
     const { manager, sessionId } = await startRizinWithProvider(provider);
     if (sessionId === undefined) return;
     const first = manager.execute(sessionId, "first");
@@ -551,7 +493,9 @@ process.stdin.on("data", (chunk) => {
     expect((await second).ok).toBe(false);
     expect((await first).ok).toBe(true);
     expect((await third).ok).toBe(true);
-    await expect(readFile(overlapPath, "utf8")).rejects.toThrow();
+    await expect(readFile(overlapPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -559,28 +503,14 @@ it.skipIf(process.platform === "win32")(
   "preserves a truncated single Rizin frame that exceeds the protocol limit",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-frame-overflow-");
-    const provider = join(directory, "fake-rizin-frame-overflow.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-let sent = false;
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (!line.startsWith("!echo ") && !sent) {
-      sent = true;
-      process.stdout.write("z".repeat(16 * 1024 * 1024 + 32) + "\\0");
-    }
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      `let sent = false;
+${rizinCommandLoop(`if (!line.startsWith("!echo ") && !sent) {
+  sent = true;
+  process.stdout.write("z".repeat(16 * 1024 * 1024 + 32) + "\\0");
+}`)}`,
     );
-    await chmod(provider, 0o700);
     const { manager, sessionId } = await startRizinWithProvider(provider);
     if (sessionId === undefined) return;
 
@@ -609,27 +539,13 @@ it.skipIf(process.platform === "win32")(
   "returns bounded partial Rizin output with unknown completion after overflow",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-output-overflow-");
-    const provider = join(directory, "fake-rizin-output-overflow.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
-    else if (line === "olj") process.stdout.write(JSON.stringify([{ fd: 12, raised: true, uri: "ptrace://" + process.ppid }]) + "\\0");
-    else if (line === "px") process.stdout.write("x".repeat(10 * 1024 * 1024) + "\\0" + "y".repeat(10 * 1024 * 1024) + "\\0");
-    else process.stdout.write("\\0");
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      rizinCommandLoop(`if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
+else if (line === "olj") process.stdout.write(JSON.stringify([{ fd: 12, raised: true, uri: "ptrace://" + process.ppid }]) + "\\0");
+else if (line === "px") process.stdout.write("x".repeat(10 * 1024 * 1024) + "\\0" + "y".repeat(10 * 1024 * 1024) + "\\0");
+else process.stdout.write("\\0");`),
     );
-    await chmod(provider, 0o700);
     const { manager, sessionId } = await startRizinWithProvider(provider);
     if (sessionId === undefined) return;
 
@@ -649,33 +565,151 @@ process.stdin.on("data", (chunk) => {
   },
 );
 
+it.skipIf(process.platform !== "linux")(
+  "terminates the owned Rizin process when a command deadline leaves detach unverifiable",
+  async () => {
+    directory = await createTestTempDirectory("rea-rizin-blocked-timeout-");
+    const pidPath = join(directory, "pid");
+    const provider = await writeProvider(
+      directory,
+      `import { writeFile } from "node:fs/promises";
+await writeFile(${JSON.stringify(pidPath)}, String(process.pid));
+let blocked = false;
+${rizinCommandLoop(`if (blocked) continue;
+if (line === "dc") blocked = true;`)}
+setInterval(() => {}, 1000);`,
+    );
+    const { manager, sessionId } = await startRizinWithOwnedStop(provider, {
+      REA_DEBUGGER_COMMAND_DEADLINE_MS: "50",
+    });
+
+    const result = await manager.execute(sessionId, "dc");
+
+    if (!result.ok) throw result.error;
+    expect(result.value.result).toMatchObject({
+      completion_status: "unknown",
+      output_truncated: true,
+    });
+    expect(result.value.evidence.limitations).toContainEqual(
+      expect.stringMatching(
+        /terminated without a verified inferior detach.*resynchroniz/iu,
+      ),
+    );
+    const pid = Number(await readFile(pidPath, "utf8"));
+    expect(await processHasStopped(pid)).toBe(true);
+    expect(manager.status(sessionId)?.state).toBe("closed");
+    const closed = await manager.close(sessionId);
+    if (!closed.ok) throw closed.error;
+    expect(manager.status(sessionId)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "terminates the owned Rizin process when close starts shortly before a command deadline",
+  async () => {
+    directory = await createTestTempDirectory(
+      "rea-rizin-close-before-timeout-",
+    );
+    const pidPath = join(directory, "pid");
+    const provider = await writeProvider(
+      directory,
+      `import { writeFile } from "node:fs/promises";
+await writeFile(${JSON.stringify(pidPath)}, String(process.pid));
+let blocked = false;
+${rizinCommandLoop(`if (blocked) continue;
+if (line === "dc") blocked = true;`)}
+setInterval(() => {}, 1000);`,
+    );
+    const { manager, sessionId } = await startRizinWithOwnedStop(provider, {
+      REA_DEBUGGER_COMMAND_DEADLINE_MS: "2000",
+    });
+
+    const executed = manager.execute(sessionId, "dc");
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 1500));
+    const closed = await manager.close(sessionId);
+
+    expect(closed.ok).toBe(false);
+    if (!closed.ok) {
+      expect(closed.error.diagnostics?.debugger_cleanup).toBe(
+        "inferior-state-unknown",
+      );
+      expect(closed.error.cleanupIncomplete).toBe(true);
+    }
+    const result = await executed;
+
+    if (!result.ok) throw result.error;
+    expect(result.value.result.completion_status).toBe("unknown");
+    expect(result.value.evidence.limitations).toContainEqual(
+      expect.stringMatching(
+        /terminated without a verified inferior detach.*resynchroniz/iu,
+      ),
+    );
+    if (!closed.ok) expect(closed.error.cleanupIncomplete).toBe(false);
+    const pidText = await readFile(pidPath, "utf8");
+    await waitForPosixProcessStopped(Number(pidText));
+    expect(manager.status(sessionId)).toBeDefined();
+    const retriedClose = await manager.close(sessionId);
+    if (!retriedClose.ok) throw retriedClose.error;
+    expect(manager.status(sessionId)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "detaches normally when command correlation recovers after a deadline",
+  async () => {
+    directory = await createTestTempDirectory("rea-rizin-responsive-timeout-");
+    const pidPath = join(directory, "pid");
+    const provider = await writeProvider(
+      directory,
+      `import { writeFile } from "node:fs/promises";
+await writeFile(${JSON.stringify(pidPath)}, String(process.pid));
+${rizinCommandLoop(`if (line === "slow") continue;
+if (line.startsWith("!echo __REA_COMMAND_COMPLETE_")) continue;
+if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
+else if (line === "olj") process.stdout.write("[]\\0");`)}
+setInterval(() => {}, 1000);`,
+    );
+    const { manager, sessionId } = await startRizinWithOwnedStop(provider, {
+      REA_DEBUGGER_COMMAND_DEADLINE_MS: "50",
+    });
+
+    const result = await manager.execute(sessionId, "slow");
+
+    if (!result.ok) throw result.error;
+    expect(result.value.result).toMatchObject({
+      completion_status: "unknown",
+      output_truncated: true,
+    });
+    expect(result.value.evidence.limitations).toContainEqual(
+      expect.stringMatching(
+        /debugger session was stopped because output correlation/iu,
+      ),
+    );
+    expect(result.value.evidence.limitations.join(" ")).not.toMatch(
+      /terminated without a verified inferior detach/iu,
+    );
+    const pid = Number(await readFile(pidPath, "utf8"));
+    expect(await processHasStopped(pid)).toBe(true);
+    expect(manager.status(sessionId)?.state).toBe("closed");
+    const closed = await manager.close(sessionId);
+    if (!closed.ok) throw closed.error;
+    expect(manager.status(sessionId)).toBeUndefined();
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "cancels a running Rizin command and retains its closed status",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-command-cancel-");
-    const provider = join(directory, "fake-rizin-command-cancel.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stdout.write("\\0");
-let input = "";
-let stalled = false;
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line === "slow") {
-      stalled = true;
-      process.stdout.write(Buffer.from([0xff, 0]));
-    }
-    else if (line.startsWith("!echo ") && !stalled) process.stdout.write(line.slice(6) + "\\n\\0");
-  }
-});
-`,
+    const provider = await writeProvider(
+      directory,
+      `let stalled = false;
+${rizinCommandLoop(`if (line === "slow") {
+  stalled = true;
+  process.stdout.write(Buffer.from([0xff, 0]));
+}
+else if (line.startsWith("!echo ") && !stalled) process.stdout.write(line.slice(6) + "\\n\\0");`)}`,
     );
-    await chmod(provider, 0o700);
     const manager = createRizinTestManager({
       REA_RIZIN_COMMAND: provider,
       REA_DEBUGGER_COMMAND_DEADLINE_MS: "5000",
@@ -725,16 +759,12 @@ it.skipIf(process.platform === "win32")(
   "reports bounded Rizin stderr retention in session status",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-diagnostic-limit-");
-    const provider = join(directory, "fake-rizin-diagnostic-limit.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-process.stderr.write("x".repeat(100000));
+    const provider = await writeProvider(
+      directory,
+      `process.stderr.write("x".repeat(100000));
 process.stdout.write("\\0");
-process.stdin.resume();
-`,
+process.stdin.resume();`,
     );
-    await chmod(provider, 0o700);
     const manager = createRizinTestManager({
       REA_RIZIN_COMMAND: provider,
     });
@@ -801,32 +831,17 @@ it.skipIf(process.platform === "win32")(
   "preserves Rizin process-exit reason and partial command output",
   async () => {
     directory = await createTestTempDirectory("rea-rizin-command-exit-");
-    const provider = join(directory, "fake-rizin-command-exit.mjs");
     const writerPidPath = join(directory, "writer.pid");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node
-import { spawn } from "node:child_process";
+    const provider = await writeProvider(
+      directory,
+      `import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    if (line === "exit-now") {
-      const writer = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
-      writeFileSync(${JSON.stringify(writerPidPath)}, String(writer.pid));
-      process.stdout.write(Buffer.concat([Buffer.from("partial-before-exit\\0second-partial\\0"), Buffer.from([0xff, 0])]), () => process.exit(7));
-    }
-  }
-});
-`,
+${rizinCommandLoop(`if (line === "exit-now") {
+  const writer = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
+  writeFileSync(${JSON.stringify(writerPidPath)}, String(writer.pid));
+  process.stdout.write(Buffer.concat([Buffer.from("partial-before-exit\\0second-partial\\0"), Buffer.from([0xff, 0])]), () => process.exit(7));
+}`)}`,
     );
-    await chmod(provider, 0o700);
     let writerObserved = false;
     const manager = createRizinTestManager(
       { REA_RIZIN_COMMAND: provider },

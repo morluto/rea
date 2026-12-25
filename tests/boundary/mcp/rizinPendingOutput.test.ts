@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { rizinDebugMcpServer } from "../../fixtures/debuggerMcp.js";
 import { expect, it } from "vitest";
 
@@ -10,7 +9,7 @@ import {
   createRizinTestManager,
   rizinTestInferiorTty,
 } from "../providers/RizinTestInferiorTty.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const test = it.skipIf(process.platform === "win32");
 
@@ -44,21 +43,19 @@ test.each([
       },
     });
     const manager = createRizinTestManager(
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
+      {
+        REA_DEBUGGER_COMMAND_DEADLINE_MS: mode === "deadline" ? "100" : "2000",
+      },
       {
         spawnProcess: injected.spawnProcess,
       },
     );
     const server = rizinDebugMcpServer("rizin-partial-test", manager);
-    const client = new Client(
-      { name: "rizin-partial-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "rizin-partial-test",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const startReply = await client.callTool({
         name: "start_rizin_debug_session",
         arguments: {
@@ -82,7 +79,7 @@ test.each([
       };
       expect(reply.structuredContent).toMatchObject({
         normalized_result: expected,
-        raw_result: expected,
+        raw_result: null,
       });
     } finally {
       injected.control.exit();
@@ -211,7 +208,7 @@ test.each([
           output_truncated: true,
           completion_status: "unknown",
         },
-        raw_result: { output: expected, output_truncated: true },
+        raw_result: null,
       });
       if (invalid)
         expect(evidence).toMatchObject({
@@ -289,7 +286,7 @@ test.each(["_", "__REA_", "marker-prefix"])(
       if (!result.ok) throw result.error;
       expect(result.value.evidence).toMatchObject({
         normalized_result: { output: expected, completion_status: "unknown" },
-        raw_result: { output: expected },
+        raw_result: null,
       });
       expect(result.value.evidence.limitations).toContainEqual(
         expect.stringMatching(
@@ -386,7 +383,7 @@ test.each(["cancel", "overflow", "cancel-overflow"] as const)(
           output_truncated: mode.includes("overflow"),
           completion_status: "unknown",
         },
-        raw_result: { output: expected },
+        raw_result: null,
       });
       expect(manager.status(started.value.session_id)?.state).toBe("closed");
     } finally {

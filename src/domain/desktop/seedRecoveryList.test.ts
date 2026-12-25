@@ -8,7 +8,6 @@ const KEPT =
 const RECOVERY =
   '<node oor:name="recovery_item_1" oor:op="replace"><prop oor:name="Title" oor:op="fuse"><value>talk.odp</value></prop></node>';
 
-/** A registry holding `body` between its root's tags. */
 const registry = (body: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry">\n${body}\n</oor:items>\n`;
 

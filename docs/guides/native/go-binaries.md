@@ -25,9 +25,16 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-For build identity and counts, select `detail: "summary"`. MCP retains the same
-complete Evidence and returns `normalized_result.parent_evidence_id`. Read
-selected dependency versions without reopening the file:
+If the MCP session retained the complete Evidence, you can query dependency
+versions without reopening the file. Set `source.evidence_id` in
+`inspect_analysis_view` according to the shape of the `inspect_go_binary`
+reply from that session.
+
+- For complete Evidence, use `evidence_id`.
+- For an explicit `detail: "summary"` request for build identity and counts,
+  use `normalized_result.parent_evidence_id`.
+- If you omit `detail` and the complete result exceeds the agent result budget,
+  use `delivery.evidence_id`. The summary is nested under `summary` in this reply.
 
 ```json
 {
@@ -55,10 +62,29 @@ when collected with `include_string_literals: true`, `string_literals` (exact
 selection, and pagination. Filters intersect; empty filter arrays select no rows
 and `fields: []` returns only row identity. Each row keeps its original `index`,
 scoped to the parent Evidence and collection; duplicate module paths and setting
-keys keep distinct indices. Page offsets count matching records. Exhausting
+keys keep distinct indices. Page offsets count matching records. Pages may
+return fewer rows than `limit` to fit the analysis-view byte budget. Follow
+`coverage.next_offset` with the same filters and limit to continue; a single row
+that exceeds the view budget by itself is returned alone if it fits the
+adapter's response limit. Exhausting
 retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
+
+The dependency `paths` filter matches the original module path. For
+example, suppose the only dependency is `example.com/dependency` at
+`v1.2.3` and the build replaces it with `../dependency`. Compare these
+filters in the view above.
+
+| `paths`                      | `coverage.status` | `page.rows`                                              |
+| ---------------------------- | ----------------- | -------------------------------------------------------- |
+| `["../dependency"]`          | `empty`           | No matches                                               |
+| `["example.com/dependency"]` | `page`            | One row with `replacement.path` equal to `../dependency` |
+
+If you know only the replacement path, omit `paths`, request
+`fields: ["path", "version", "replacement"]` and check `replacement.path`
+on each returned page. The original version describes the dependency
+declaration and does not identify the contents of the local directory.
 
 The same parent projects a CycloneDX 1.6 document with
 `view: { "kind": "cyclonedx" }`. It reads no target bytes. See
@@ -71,7 +97,15 @@ rea inspect-go-binary ./application --detail summary --evidence_output ./go-evid
 ```
 
 `--evidence_output` is required for CLI summary delivery and never overwrites an
-existing file. The default CLI/MCP reply remains complete.
+existing file. `inspect_go_binary` uses the shared
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+for automatic delivery and recovery. Follow `delivery.next` to page a saved
+result; if no copy was saved, rerun with a new `--evidence_output` path from
+`delivery.rerun.retained`. On MCP, follow
+`details.reported_limits.agent_budget.next` when the retained summary is
+withheld; sessions without retention and explicit `detail: "complete"` deliver
+complete Evidence within the transport limit. `detail: "summary"` retains the
+complete result and returns its summary.
 
 [Measured workflows](https://github.com/morluto/rea/blob/42e1a17d6e6c0487f17be0bae248553c4caba7f7/experiments/analysis-efficiency/go-build-views.md) include
 catalog repetition and extra calls. Identity/count questions benefit from a
@@ -90,8 +124,8 @@ container format, architecture, word size and byte order. A recognized
 - `go_version`, preserved as embedded UTF-8 text rather than forced into a
   semantic version, or `null` when the embedded bytes are not UTF-8;
 - `go_version_bytes_base64`, preserving the exact compiler-string bytes;
-- exact file offsets and byte lengths for the header, compiler string and module
-  string;
+- the header's exact file offset, and exact file offsets and byte lengths for the
+  compiler string and module string;
 - `module_text`, the decoded module-information body, or `null` when the complete
   body cannot be represented as UTF-8;
 - `module_bytes_base64`, the original module-string bytes including Go framing;
@@ -122,7 +156,7 @@ module record and no dependency records has an observed empty dependency list.
 When `include_string_literals: true` (CLI `--include-string-literals`, optional
 `max_string_literals` / `--max-string-literals`, default `2000`)
 is selected, `string_literals` reports `evidence_kind: "inferred"` alongside
-deduplicated printable UTF-8 literals referenced by word-aligned two-word
+printable UTF-8 literals referenced by word-aligned two-word
 `(ptr, len)` string headers in non-executable initialized data. Because Go packs
 read-only string data contiguously without NUL terminators, slicing by `(ptr, len)`
 recovers exact literal boundaries instead of concatenated C-string runs. Each
@@ -140,6 +174,20 @@ retained-candidate budget. Their CLI flags use hyphens, for example
 increase those controls for a new inspection of the same complete artifact. Compiler-inlined or
 stack-constructed strings without static headers, unapplied relocation addends
 and Mach-O `LC_DYLD_CHAINED_FIXUPS` pointer encodings are noted in `limitations`.
+
+### Count string locations and references
+
+REA groups headers by the file offset and byte length of the referenced
+slice. Equal text can therefore appear in several rows. For example, suppose
+two headers point to the four bytes `ping` at offset 8192 and a third points
+to another copy at offset 8196. The result has two `items` with the same
+`value` and respective `reference_count` values of 2 and 1.
+
+Check `limits_reached` when `truncated` is true. In this example,
+`--max-string-literals 1` returns one row with `discovered_count: 2`.
+Using `--max-string-candidates 1` instead also returns one row, but
+`discovered_count` is 1 because the second location was excluded during
+discovery. Raise the candidate limit before comparing location counts.
 
 ## Supported boundary
 
@@ -169,8 +217,8 @@ read within individual segments or sections. The historical two-word string
 descriptor follows the
 [Go 1.17.13 reader](https://github.com/golang/go/blob/go1.17.13/src/cmd/go/internal/version/version.go#L212).
 
-A universal (FAT) Mach-O needs `architecture` (`x86`, `x86_64`, `arm`, `arm64`
-or `arm64e`; CLI `--architecture`). REA reads its own FAT table, without `lipo`,
+A universal (FAT) Mach-O needs `architecture` (`x86`, `x86_64`, `arm`, `arm64`,
+`arm64e` or `arm64e.x1`; CLI `--architecture`). REA reads its own FAT table, without `lipo`,
 rejects a table whose slices overlap, and validates the selected slice's range,
 alignment and Mach-O header CPU against the table. The result keeps the
 universal file as `artifact` (its SHA-256 and size), adds `selected_slice` with
@@ -179,14 +227,14 @@ reports every source range as a file offset inside that slice. Without
 `architecture`, or when the file has no slice of that CPU family, the request
 fails on `architecture` and lists the slices present. A CPU family with one
 slice is selected by its family name, so `arm64` also reads a lone `arm64e`
-slice; `arm64e` reads only an `arm64e` slice. When several slices share the
-family, the value must name the slice's subtype, as `lipo -thin` does: `arm64`
-reads the `arm64` (or `arm64v8`) slice, `arm64e` the `arm64e` (or `arm64e.x1`)
-slice, and `x86_64` the canonical `x86_64` slice. Capability bits are ignored
-when subtypes are compared. REA does not choose a slice by preference. When no
-slice or several slices carry the named subtype, the request fails on
-`architecture` and names any other value that selects exactly one verified
-slice; `arm64e` beside `arm64e.x1`, for example, is refused. Other subtypes,
+slice; `arm64e` and `arm64e.x1` each read only a slice of that subtype, as
+`lipo -thin` does. When several slices share the family, the value must name
+the slice's subtype: `arm64` reads the `arm64` (or `arm64v8`) slice,
+`arm64e` the `arm64e` slice, `arm64e.x1` the `arm64e.x1` slice, and `x86_64`
+the canonical `x86_64` slice. Capability bits are ignored when subtypes are
+compared. REA does not choose a slice by preference. When no slice or several
+slices carry the named subtype, the request fails on `architecture` and names
+any other value that selects exactly one verified slice. Other subtypes,
 such as `x86_64h` and the `x86` (i386) and 32-bit `arm` subtypes, have no value
 of their own; they are read only as the only slice of their family.
 `limitations` lists the same-family slices that were not read and the value, if
@@ -194,6 +242,22 @@ any, that selects each. A slice whose Mach-O header does not match its FAT
 declaration, such as a different CPU subtype, is listed as unverified, and no
 value is offered for it. `architecture` on any other image is rejected rather
 than ignored.
+
+A damaged universal file is a target refusal, not a request to correct:
+overlapping slices, a slice range outside the file, or a selected slice whose
+header disagrees with its FAT entry return `unsupported_target` with
+`details.format` `macho`, `details.failure_kind` `malformed` (`truncated`
+when the selected slice ends inside its Mach-O header), and `details.path`
+naming the universal file. A file that ends inside its FAT header or
+architecture table was cut short rather than corrupted: `details.failure_kind` is
+`truncated`, `details.available_bytes` is the file's size and
+`details.required_bytes` is the length that header or table needs, so
+acquire the complete file again. A CAFEBABE file whose architecture count
+reads as a Java class-file version is not read as a truncated
+universal file. A FAT form outside REA's coverage, such as an
+alignment exponent above 52, is `unsupported_target` with `details.failure_kind`
+`unsupported`. The same rules apply to `inspect_rust_binary`,
+`inspect_dwarf_units` and `inspect_native_initializers`.
 
 For ELF images without a named build-info section, discovery checks each
 nonempty writable, non-executable load segment in program-header order. This
@@ -217,9 +281,18 @@ file-backed reads.
 
 `build_info: null` means no recognized record was found in the inspected image.
 It does not prove that the binary is not Go. Stripping, old builds, deliberate
-removal and obfuscation can limit metadata. A malformed supported container or
-recognized build-info record returns an input-format failure. Unsupported
-containers receive a separate unsupported-target failure.
+removal and obfuscation can limit metadata.
+
+When `inspect-go-binary --json` returns `unsupported_target`, check
+`details.failure_kind` and `details.format` before selecting another file.
+
+- Plain text without a recognized image signature returns `unrecognized`
+  with format `native-binary`.
+- An ELF header with an invalid class byte returns `malformed` with format
+  `elf`, even though the reason reads `unsupported ELF class`.
+- A recognized Go build-info section that ends before its 32-byte header
+  is complete returns `truncated`. Compare `details.available_bytes` with
+  `details.required_bytes` and obtain a complete image.
 
 Symlinks and nonregular files are rejected. The shared stable reader detects
 replacement and observed in-place changes during acquisition. Missing files,
@@ -231,7 +304,7 @@ The existing default resource budgets are now explicit per-call controls:
 
 | Parameter                      | Default     | What it admits                                                |
 | ------------------------------ | ----------- | ------------------------------------------------------------- |
-| `max_input_bytes`              | 256 MiB     | Complete stable input file                                    |
+| `max_input_bytes`              | 2 GiB       | Complete stable input file                                    |
 | `max_report_bytes`             | 8 MiB       | Complete normalized metadata representation                   |
 | `max_build_info_bytes`         | 1 MiB       | Aggregate embedded string contents, excluding length prefixes |
 | `max_header_search_bytes`      | 256 MiB     | Cumulative build-info search work                             |
@@ -251,8 +324,9 @@ parameter and effective bytes; increase that parameter on the next call,
 without restarting REA. The original complete artifact and its identity are
 preserved. An unchanged retry cannot increase a deterministic allowance.
 
-The shared native container reader separately bounds structural table decoding
-to 16 MiB. None of these Go controls changes that boundary. Inline strings must
+The shared native container reader separately bounds its ELF directory and
+Mach-O load-command tables with `max_structure_bytes` (default 16 MiB); none of
+the other Go controls changes that boundary. Inline strings must
 also fit their actual mapped source range. Identical search spans with the same
 virtual alignment are searched once; partially overlapping spans consume the
 cumulative search budget. Oversized complete reports fail without partial

@@ -1,11 +1,10 @@
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
+import { structured, text } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
 import { err } from "../../../src/domain/result.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
@@ -38,10 +37,13 @@ import { z } from "zod";
 import { GoBinaryService } from "../../../src/application/go/GoBinaryService.js";
 import { Il2cppMetadataService } from "../../../src/application/il2cpp/Il2cppMetadataService.js";
 import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCaptureService.js";
-import { AnalysisUnsupportedTargetError } from "../../../src/domain/analysisErrorCore.js";
+import { unsupportedTarget } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { JavaScriptRuntimeObservationPort } from "../../../src/ports/javascript/JavaScriptRuntimeObservationPort.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  linkFixtureClient,
+  connectFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<void> }> = [];
 
@@ -81,15 +83,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       { kind: "session", session },
       { sqliteDatabase: new SqliteDatabaseService(provider) },
     );
-    const client = new Client(
-      { name: "sqlite-admission", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "sqlite-admission",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const inspection = client.callTool({
         name: "inspect_sqlite_database",
         arguments: { path: database.path, table: "records", columns: ["id"] },
@@ -112,7 +110,6 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         normalized_result: { rows: { columns: ["id"], returned_rows: 3 } },
       });
       expect(await closing).toMatchObject({ ok: true });
-      // Engine cleanup waits for admission but preserves the completed fact.
       expect(session.evidenceById(evidenceId)?.evidence_id).toBe(evidenceId);
       expect(closed).toBe(true);
     } finally {
@@ -169,18 +166,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       { kind: "session", session },
       { sqliteDatabase: new SqliteDatabaseService(provider) },
     );
-    const client = new Client(
-      {
-        name: "sqlite-retained-observation",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "sqlite-retained-observation",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const result = await client.callTool({
         name: "inspect_sqlite_database",
         arguments: { path: database.path, table: "records", columns: ["id"] },
@@ -356,9 +346,10 @@ it("closes the bound Go, IL2CPP and web-capture services and retries failed shut
     inspect: async ({ path }) => {
       goCalls += 1;
       return err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           path,
+          "fixture",
           "fixture rejection",
         ),
       );
@@ -409,16 +400,12 @@ it("closes the bound Go, IL2CPP and web-capture services and retries failed shut
       },
     },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "bound-service-lifecycle", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const result = await client.callTool({
       name: "inspect_go_binary",
       arguments: { path: "/tmp/go-fixture" },
@@ -542,38 +529,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  const client = new Client(
-    {
-      name: "integration-test",
-      version: "1.0.0",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
-};
-
-const text = (result: CallToolResult): string => {
-  const content = result.content.find((item) => item.type === "text");
-  if (content?.type !== "text") throw new Error("missing text result");
-  return content.text;
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
-};
+const connect = fixedAnalysisMcpConnector(resources, "integration-test");
 
 it("projects remote failures without provider or bridge details", async () => {
   const client = await connect({

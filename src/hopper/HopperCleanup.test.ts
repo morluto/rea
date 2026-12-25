@@ -166,7 +166,6 @@ describe("external Hopper process exit confirmation", () => {
   it.skipIf(process.platform === "win32")(
     "names the failed shutdown request and the live application it retains",
     async () => {
-      // This test process is a live, exactly identified application.
       const identity = await observeProcessStartIdentity(process.pid);
       if (identity?.state !== "readable")
         throw new Error("Expected a readable identity for the test process");
@@ -328,7 +327,6 @@ describe("Hopper shutdown rejection diagnostics", () => {
   });
 });
 
-// The reply lacks analysis_stopped, so it is outside the shutdown contract.
 const offContract = { shutdown: true, document_closed: true };
 it.each([
   {
@@ -410,6 +408,60 @@ it.each([
   },
 );
 
+it("retains a private runtime after failed removal and retries only that cleanup", async () => {
+  const parent = await createTestTempDirectory("rea-hopper-runtime-retry-");
+  const runtimeRoot = await PrivateRuntimeRoot.create({ parent });
+  const close = vi
+    .spyOn(runtimeRoot, "close")
+    .mockRejectedValueOnce(new Error("directory busy"));
+  const resources: HopperOwnedResources = {
+    runtimeRoot,
+    launch: undefined,
+    processSupervisor: undefined,
+    shutdownConfirmed: true,
+    externalApplication: undefined,
+    inspections: new ArtifactResourceScope(),
+  };
+  const request = vi.fn(async () => ok(null));
+  const cleanup = () =>
+    cleanupHopperSession({
+      socket: undefined,
+      resources,
+      activeRequest: null,
+      retainDocument: false,
+      progress: undefined,
+      logger: loggerHarness().logger,
+      onDiagnostic: undefined,
+      request,
+      releaseTransport: () => undefined,
+    });
+  try {
+    expect(await cleanup()).toMatchObject({
+      ok: false,
+      error: {
+        cleanupResources: [runtimeRoot.path],
+        diagnostics: {
+          issues: [{ resource: runtimeRoot.path, reason: "directory busy" }],
+          runtime_root: runtimeRoot.path,
+        },
+      },
+    });
+    expect(resources.runtimeRoot).toBe(runtimeRoot);
+    await expect(access(runtimeRoot.path)).resolves.toBeUndefined();
+    expect(await cleanup()).toEqual(ok(null));
+    expect(resources.runtimeRoot).toBeUndefined();
+    await expect(access(runtimeRoot.path)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await cleanup()).toEqual(ok(null));
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    close.mockRestore();
+    await runtimeRoot.close();
+  }
+});
+
 it("keeps a prepared backing image when native document closure cannot be confirmed", async () => {
   const parent = await createTestTempDirectory("rea-hopper-backing-lifetime-");
   const runtimeRoot = await PrivateRuntimeRoot.create({ parent });
@@ -455,4 +507,57 @@ it("keeps a prepared backing image when native document closure cannot be confir
     await runtimeRoot.close();
     await rm(parent, { recursive: true, force: true });
   }
+});
+
+it("tells an ended invocation that Hopper is still working, and a continuing caller how to retry", async () => {
+  const request = vi.fn(async () => ok({ shutdown: true }));
+  const result = await cleanupHopperSession({
+    socket: new Socket(),
+    resources: {
+      ...externalApplicationResources(),
+      externalApplication: undefined,
+    },
+    activeRequest: {
+      requestId: 7,
+      operation: "procedure_pseudo_code",
+      elapsedMs: 470_000,
+      callerState: "cancelled",
+      queuedRequests: 0,
+    },
+    retainDocument: false,
+    progress: undefined,
+    logger: loggerHarness().logger,
+    onDiagnostic: undefined,
+    request,
+    releaseTransport: () => undefined,
+  });
+  if (result.ok) throw new Error("Expected retained Hopper cleanup");
+
+  expect(request).not.toHaveBeenCalled();
+  const invocation = projectAnalysisError(result.error, "invocation");
+  expect(invocation).toMatchObject({
+    code: "cleanup_incomplete",
+    details: {
+      resources: ["hopper-document"],
+      diagnostics: {
+        active_request: {
+          operation: "procedure_pseudo_code",
+          elapsed_ms: 470_000,
+          caller_state: "cancelled",
+        },
+      },
+    },
+  });
+  expect(invocation.remediation.action).toContain(
+    "Hopper is still running procedure_pseudo_code",
+  );
+  expect(invocation.remediation.action).toContain(
+    "quit Hopper to stop the work now if it has no other work",
+  );
+  expect(invocation.remediation.action).not.toMatch(
+    /close_binary|MCP|this connection/u,
+  );
+  expect(projectAnalysisError(result.error).remediation.action).toContain(
+    "retry close_binary on this connection",
+  );
 });

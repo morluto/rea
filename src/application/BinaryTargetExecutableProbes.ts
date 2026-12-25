@@ -1,10 +1,11 @@
+import { hasElfMagic } from "../domain/binaryContainer.js";
 import type { FileHandle } from "node:fs/promises";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
   hasJvmClassHeader,
   isJvmClassFile,
   MAX_JVM_CLASS_IDENTITY_BYTES,
-} from "../domain/apple/jvmClassFile.js";
+} from "../domain/java/jvmClassFile.js";
 import {
   classifyFatContainerIdentity,
   readFatContainerHeader,
@@ -13,11 +14,12 @@ import {
   type FatSliceHeaderEvidence,
 } from "../domain/apple/machoContainer.js";
 import {
-  MachoLoadCommandCursor,
   readMachoLoadCommandTableHeader,
-  type MachoLoadCommandTableHeader,
+  validateMachoLoadCommandFraming,
 } from "../domain/apple/machoLoadCommands.js";
 import {
+  MAX_PE_OPTIONAL_HEADER_BYTES,
+  PE_RECORD_HEADER_BYTES,
   parseCodeViewData,
   parseExecutableHeader,
   parseMzExecutableMetadata,
@@ -28,30 +30,31 @@ import {
   type ExecutableMetadata,
 } from "../domain/binaryTarget.js";
 import {
+  isRecordlessLegacyMipsExecHeader,
   PE_CODEVIEW_PREFIX_BYTES,
   type PeCodeViewRecord,
   type UniversalMachOSlice,
 } from "../domain/binaryTargetTypes.js";
 import {
   hasDosMzMagic,
-  mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
   withMzWindowsHeaderSignature,
   type DosMzHeader,
   type MzHeaderEvidence,
   type MzWindowsHeaderObservation,
 } from "../domain/dosMz.js";
-import {
-  validateElfDeclaredRanges,
-  type ElfDeclarationRead,
-} from "../domain/elfDeclaredRanges.js";
+import { validateElfDeclaredRanges } from "../domain/elfDeclaredRanges.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
+import { peOptionalHeaderReadBytes } from "../domain/peOptionalHeader.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { readRiscvIsaDeclaration } from "../domain/riscvIsaDeclaration.js";
+import { readRiscvElfDeclarations } from "../domain/riscvIsaDeclaration.js";
+import { readXtensaElfDeclarations } from "../domain/xtensaElfDeclarations.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
+import { readArmElfCpuArch } from "./ArmElfAttributes.js";
+import { readElfDeclarations } from "./ElfDeclarationReader.js";
 
 export type ExecutableMetadataFailure =
   | string
@@ -67,7 +70,6 @@ export const throwIfTargetResolutionCancelled = (
     throw cancelledBy("resolve_binary_target", signal);
 };
 
-/** Fill one bounded range, honoring cancellation; a short result means end of file. */
 export const readHandleRange = async (
   handle: FileHandle,
   position: number,
@@ -81,7 +83,6 @@ export const readHandleRange = async (
   return bytes;
 };
 
-/** Probe native executable headers (MZ/PE, ELF, thin/FAT Mach-O) over a stable descriptor. */
 export const readExecutableMetadata = async (
   source: StableRegularFileDescriptor,
   hostArchitecture: NodeJS.Architecture,
@@ -90,8 +91,6 @@ export const readExecutableMetadata = async (
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const bytes = await readHandleRange(handle, 0, 4096, signal);
-  // Header commitments such as Mach-O load commands and FAT slices are
-  // checked against the whole file, not the probed prefix.
   const fileSize = initial.size;
   if (hasDosMzMagic(bytes)) {
     let evidence = parseMzHeaderEvidence(bytes, fileSize);
@@ -118,15 +117,6 @@ export const readExecutableMetadata = async (
     }
     const { windowsHeader } = evidence;
     if (windowsHeader.state === "declared") {
-      const limitation = mzWindowsHeaderLayoutLimitation(windowsHeader);
-      if (limitation !== undefined)
-        return err({
-          reason: limitation,
-          diagnostics: {
-            unsupported_layout: true,
-            mz_windows_header: { ...windowsHeader },
-          },
-        });
       return readPeMetadata(handle, windowsHeader.offset, {
         mzPrefix: bytes,
         fileSize,
@@ -134,32 +124,31 @@ export const readExecutableMetadata = async (
         signal,
       });
     }
-    // MZ relocation records may extend past the initial probe; their format
-    // bounds are at most 65535 records inside a 65535-paragraph header.
-    const { relocationTableRead } = evidence;
-    if (relocationTableRead !== undefined) {
-      const observedBytes = await readHandleRange(
-        handle,
-        relocationTableRead.offset,
-        relocationTableRead.byteLength,
-        signal,
-      );
-      evidence = parseMzHeaderEvidence(
-        observedBytes,
-        fileSize,
-        signatureEvidence,
-      );
-      if (evidence.windowsHeader.state === "candidate")
-        return err(
-          unresolvedMzHeaderFailure(evidence.windowsHeader, evidence.dos),
+    if (windowsHeader.state === "candidate") {
+      const { relocationTableRead } = evidence;
+      if (relocationTableRead !== undefined) {
+        const observedBytes = await readHandleRange(
+          handle,
+          relocationTableRead.offset,
+          relocationTableRead.byteLength,
+          signal,
         );
-      return parseMzExecutableMetadata(observedBytes, evidence);
-    }
-    if (windowsHeader.state === "candidate")
+        evidence = parseMzHeaderEvidence(
+          observedBytes,
+          fileSize,
+          signatureEvidence,
+        );
+        if (evidence.windowsHeader.state === "candidate")
+          return err(
+            unresolvedMzHeaderFailure(evidence.windowsHeader, evidence.dos),
+          );
+        return parseMzExecutableMetadata(observedBytes, evidence);
+      }
       return err(unresolvedMzHeaderFailure(windowsHeader, evidence.dos));
+    }
     return parseMzExecutableMetadata(bytes, evidence);
   }
-  if (bytes.length >= 4 && bytes.toString("hex", 0, 4) === "7f454c46")
+  if (hasElfMagic(bytes))
     return readElfMetadata(handle, bytes, {
       fileSize,
       hostArchitecture,
@@ -196,6 +185,7 @@ export const readExecutableMetadata = async (
     const identity = classifyFatContainerIdentity(
       header,
       (offset) => sliceHeadersByOffset.get(offset)?.magic,
+      { ignoreAlignmentIssues: true },
     );
     const limitIssue = await readFatJvmIdentityLimitIssue(
       header,
@@ -216,15 +206,19 @@ export const readExecutableMetadata = async (
     parsed.value.format === "mach-o-universal" &&
     fatEvidence !== undefined
   ) {
-    for (const slice of fatEvidence.header.slices) {
-      const framed = await readMachoSliceCommandFrames(handle, slice, signal);
-      if (!framed.ok) return framed;
-    }
+    const framed = await readMachoSliceCommandFrames(
+      handle,
+      parsed.value.universalSlice,
+      signal,
+    );
+    if (!framed.ok) return framed;
   }
   return parsed;
 };
 
-/** ELF structure and family declarations share one descriptor before provider selection. */
+const ET_EXEC = 2;
+const ET_DYN = 3;
+
 const readElfMetadata = async (
   handle: FileHandle,
   bytes: Buffer,
@@ -237,35 +231,91 @@ const readElfMetadata = async (
   const { fileSize, hostArchitecture, signal } = options;
   const parsed = parseExecutableHeader(bytes, hostArchitecture, fileSize);
   if (!parsed.ok || parsed.value.format !== "elf") return parsed;
+  const isMips32 =
+    parsed.value.architecture === "mips" && parsed.value.mips.elfClass === 32;
   const ranges = await readElfDeclarations(
     handle,
     bytes,
-    validateElfDeclaredRanges(bytes, fileSize),
-    signal,
+    validateElfDeclaredRanges(bytes, fileSize, {
+      sectionRanges: isMips32 ? "observe" : "strict",
+    }),
+    () => throwIfTargetResolutionCancelled(signal),
   );
   if (!ranges.ok) return ranges;
+  if (parsed.value.architecture === "xtensa")
+    return ok({
+      ...parsed.value,
+      xtensa: {
+        ...parsed.value.xtensa,
+        ...(await readElfDeclarations(
+          handle,
+          bytes,
+          readXtensaElfDeclarations(bytes, fileSize),
+          () => throwIfTargetResolutionCancelled(signal),
+        )),
+      },
+    });
   if (parsed.value.architecture === "riscv")
     return ok({
       ...parsed.value,
       riscv: {
         ...parsed.value.riscv,
         ...(ranges.value.hasInterpreter ? { hasInterpreter: true } : {}),
-        isa: await readElfDeclarations(
+        ...(await readElfDeclarations(
           handle,
           bytes,
-          readRiscvIsaDeclaration(bytes, fileSize),
-          signal,
-        ),
+          readRiscvElfDeclarations(bytes, fileSize, {
+            sectionOverlap:
+              parsed.value.riscv.type === ET_EXEC ||
+              parsed.value.riscv.type === ET_DYN,
+          }),
+          () => throwIfTargetResolutionCancelled(signal),
+        )),
       },
     });
-  if (parsed.value.architecture !== "mips" || parsed.value.mips.elfClass !== 32)
-    return parsed;
+  if (parsed.value.architecture === "arm") {
+    if (
+      parsed.value.arm.elfClass !== 32 ||
+      parsed.value.arm.byteOrder !== "little"
+    )
+      return parsed;
+    const attributes = await readArmElfCpuArch(handle, parsed.value.arm, () =>
+      throwIfTargetResolutionCancelled(signal),
+    );
+    if (!attributes.ok) return attributes;
+    return ok({
+      ...parsed.value,
+      arm: {
+        ...parsed.value.arm,
+        ...(ranges.value.hasInterpreter ? { hasInterpreter: true } : {}),
+        cpuArch: attributes.value.cpuArch,
+        cpuArchProfile: attributes.value.cpuArchProfile,
+        ...(attributes.value.extensions.length === 0
+          ? {}
+          : { extensions: attributes.value.extensions }),
+        ...(attributes.value.limitations.length === 0
+          ? {}
+          : { limitations: attributes.value.limitations }),
+      },
+    });
+  }
+  if (!isMips32) return parsed;
+  const { sectionTruncation } = ranges.value;
+  if (sectionTruncation?.kind === "truncated_section_payload")
+    return err(sectionTruncation.reason);
   const declarations = await readMipsElfMetadata(
     handle,
     parsed.value.mips,
     () => throwIfTargetResolutionCancelled(signal),
   );
   if (!declarations.ok) return declarations;
+  if (sectionTruncation !== undefined) {
+    const admitsTruncatedSectionTable =
+      sectionTruncation.kind === "truncated_section_table" &&
+      isRecordlessLegacyMipsExecHeader(parsed.value.mips) &&
+      declarations.value.abiFlags === null;
+    if (!admitsTruncatedSectionTable) return err(sectionTruncation.reason);
+  }
   return ok({
     ...parsed.value,
     mips: {
@@ -281,47 +331,6 @@ const readElfMetadata = async (
         : { limitations: declarations.value.limitations }),
     },
   });
-};
-
-/**
- * Satisfy one ELF declaration reader from the admitted descriptor. Every
- * request is at most one 64 KiB chunk, and the reader consumes each chunk
- * before its next request reuses the window.
- */
-const readElfDeclarations = async <T>(
-  handle: FileHandle,
-  prefix: Buffer,
-  steps: Generator<ElfDeclarationRead, T, Buffer>,
-  signal?: AbortSignal,
-): Promise<T> => {
-  let next = steps.next();
-  let window: Buffer | undefined;
-  while (!next.done) {
-    throwIfTargetResolutionCancelled(signal);
-    const { offset, size } = next.value;
-    let bytes: Buffer;
-    if (offset + size <= prefix.length)
-      bytes = prefix.subarray(offset, offset + size);
-    else {
-      window ??= Buffer.allocUnsafe(64 * 1024);
-      bytes = window.subarray(0, size);
-      let length = 0;
-      while (length < size) {
-        const read = await handle.read(
-          bytes,
-          length,
-          size - length,
-          offset + length,
-        );
-        throwIfTargetResolutionCancelled(signal);
-        if (read.bytesRead === 0) break;
-        length += read.bytesRead;
-      }
-      bytes = bytes.subarray(0, length);
-    }
-    next = steps.next(bytes);
-  }
-  return next.value;
 };
 
 const unresolvedMzHeaderFailure = (
@@ -353,7 +362,6 @@ const unresolvedMzHeaderFailure = (
   };
 };
 
-/** Establish a complete thin-command framing proof before provider admission. */
 const readThinMachoMetadata = async (
   handle: FileHandle,
   prefix: Buffer,
@@ -372,52 +380,15 @@ const readThinMachoMetadata = async (
     input.fileSize,
   );
   if (!parsed.ok) return parsed;
-  const framed = await readMachoCommandFrames(handle, table.value, {
+  const framed = await validateMachoLoadCommandFraming(table.value, {
     prefix,
     fileSize: input.fileSize,
-    signal: input.signal,
+    readWindow: (offset, length) =>
+      readHandleRange(handle, offset, length, input.signal),
   });
   return framed.ok ? parsed : framed;
 };
 
-/** Walk thin command headers through one probe window, skipping payload bytes. */
-const readMachoCommandFrames = async (
-  handle: FileHandle,
-  table: MachoLoadCommandTableHeader,
-  input: {
-    readonly prefix: Buffer;
-    readonly fileSize: number;
-    readonly fileOffset?: number | undefined;
-    readonly signal?: AbortSignal | undefined;
-  },
-): Promise<Result<null, string>> => {
-  const commands = new MachoLoadCommandCursor(table);
-  let window = input.prefix;
-  let windowOffset = 0;
-  while (commands.nextOffset !== null) {
-    const offset = table.headerSize + commands.nextOffset;
-    if (
-      offset + 8 <= input.fileSize &&
-      (offset < windowOffset || offset + 8 > windowOffset + window.length)
-    ) {
-      windowOffset = offset;
-      window = await readHandleRange(
-        handle,
-        (input.fileOffset ?? 0) + offset,
-        Math.min(4096, input.fileSize - offset),
-        input.signal,
-      );
-    }
-    const relative = offset - windowOffset;
-    const frame = commands.read(
-      relative >= 0 ? window.subarray(relative, relative + 8) : Buffer.alloc(0),
-    );
-    if (!frame.ok) return frame;
-  }
-  return commands.finish();
-};
-
-/** Validate declared FAT slices after the canonical table/identity admission succeeds. */
 const readMachoSliceCommandFrames = async (
   handle: FileHandle,
   slice: UniversalMachOSlice,
@@ -433,15 +404,14 @@ const readMachoSliceCommandFrames = async (
   if (!table.ok) return table;
   if (table.value === null)
     return err("FAT slice does not identify a thin Mach-O image");
-  return readMachoCommandFrames(handle, table.value, {
+  return validateMachoLoadCommandFraming(table.value, {
     prefix: bytes,
     fileSize: slice.size,
-    fileOffset: slice.offset,
-    signal,
+    readWindow: (offset, length) =>
+      readHandleRange(handle, slice.offset + offset, length, signal),
   });
 };
 
-/** Read the validated FAT table and bounded thin-header identity prefixes. */
 const readFatSliceHeaderEvidence = async (
   handle: FileHandle,
   prefix: Buffer,
@@ -450,8 +420,6 @@ const readFatSliceHeaderEvidence = async (
 ): Promise<FatSliceHeaderEvidence | undefined> => {
   let header = readFatContainerHeader(prefix, fileSize);
   if (header.state === "needs-data") {
-    // readFatContainerHeader enforces the 128-entry format bound before this
-    // allocation; this is only the table, never a synthesized file image.
     const table = await readHandleRange(
       handle,
       0,
@@ -462,8 +430,10 @@ const readFatSliceHeaderEvidence = async (
   }
   if (header.state !== "parsed") return undefined;
 
-  return readFatSliceHeaders(header, (offset, length) =>
-    readHandleRange(handle, offset, length, signal),
+  return readFatSliceHeaders(
+    header,
+    (offset, length) => readHandleRange(handle, offset, length, signal),
+    { includeMisaligned: true },
   );
 };
 
@@ -498,21 +468,26 @@ const readPeMetadata = async (
   const coff = readPeCoffHeader(fileHeader.subarray(4));
   if (!coff.ok) return err("invalid or truncated PE header");
   const optionalHeaderSize = coff.value.optionalHeaderSize;
-  if (optionalHeaderSize > 4096) return err("invalid PE optional header size");
   const numberOfSections = coff.value.sectionCount;
+  const optionalOffset = offset + PE_RECORD_HEADER_BYTES;
+  const optionalAvailable = Math.max(0, fileSize - optionalOffset);
+  const optionalReadLength = Math.min(
+    peOptionalHeaderReadBytes(optionalHeaderSize, optionalAvailable),
+    MAX_PE_OPTIONAL_HEADER_BYTES,
+  );
   const record = await readHandleRange(
     handle,
     offset,
-    24 + optionalHeaderSize,
+    PE_RECORD_HEADER_BYTES + optionalReadLength,
     signal,
   );
-  if (record.length !== 24 + optionalHeaderSize)
+  if (record.length < PE_RECORD_HEADER_BYTES)
     return err("invalid or truncated PE header");
   const codeView = await readPeCodeView(
     handle,
     offset,
     numberOfSections,
-    record.subarray(24),
+    record.subarray(PE_RECORD_HEADER_BYTES),
     optionalHeaderSize,
     signal,
   );

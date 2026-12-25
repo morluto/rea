@@ -9,7 +9,6 @@ import type { ArtifactResourceScope } from "../../src/resources/ArtifactResource
 import type { JavaScriptArtifactFileSet } from "../../src/domain/javascript/javascriptArtifactFiles.js";
 import { withArtifactResourceScope } from "./artifactInventory.js";
 
-/** Analyze inert fixture sources through the real worker and join its owning scope. */
 const analyzeArtifactFilesInScope = async (
   fileSet: JavaScriptArtifactFileSet,
   scope: ArtifactResourceScope,
@@ -44,7 +43,6 @@ const analyzeArtifactFilesInScope = async (
   return { analysis: outcome.analysis, projection };
 };
 
-/** Reuse a healthy worker across analyses owned by the same test. */
 export const withArtifactFileAnalyzer = <T>(
   operation: (
     analyze: (

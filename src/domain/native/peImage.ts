@@ -2,18 +2,24 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { readPeCoffHeader } from "../peCoffHeader.js";
 import { readPeOptionalHeader } from "../peMachine.js";
 import {
+  observePeHeaderExtent,
   PE_SECTION_HEADER_BYTES,
-  peSectionTableExtent,
   readPeSectionHeader,
 } from "../peSectionHeader.js";
+import {
+  PE_MAX_DATA_DIRECTORIES,
+  peOptionalHeaderReadBytes,
+  requirePeOptionalHeaderExtent,
+} from "../peOptionalHeader.js";
+import type { PeHeaderAnomaly } from "./peHeaderAnomalies.js";
 import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
 import {
   declaredFileRange,
+  requireBinaryTableBudget,
   BinaryFormatFailure,
-  BinaryReader,
   type BinaryContainer,
   type ImageSection,
 } from "../binaryContainer.js";
@@ -39,12 +45,25 @@ const admitPeHeaderEvidence = (
   evidence: ReturnType<typeof parseMzHeaderEvidence>,
   fileSize: number,
 ): number => {
-  if (!evidence.declarations.ok)
-    throw new BinaryFormatFailure("malformed", evidence.declarations.error);
+  if (evidence.magic === "other")
+    throw new BinaryFormatFailure("unrecognized", "Missing DOS MZ signature");
+  if (!evidence.declarations.ok) {
+    const truncation = evidence.headerTruncation;
+    throw truncation === undefined
+      ? new BinaryFormatFailure("malformed", evidence.declarations.error)
+      : new BinaryFormatFailure("truncated", evidence.declarations.error, {
+          offset: truncation.offset,
+          field: truncation.field,
+          extent: {
+            availableBytes: truncation.availableBytes,
+            requiredBytes: truncation.requiredBytes,
+          },
+        });
+  }
   const { windowsHeader } = evidence;
   if (windowsHeader.state === "candidate")
     throw new BinaryFormatFailure(
-      "unsupported",
+      evidence.dos.ok ? "unsupported" : "malformed",
       "MZ Windows new-header candidate is unresolved",
     );
   if (windowsHeader.state !== "declared") {
@@ -73,13 +92,6 @@ const admitPeHeaderEvidence = (
   return pe;
 };
 
-const peHeaderOffset = (reader: BinaryReader): number =>
-  admitPeHeaderEvidence(
-    parseMzHeaderEvidence(reader.bytes),
-    reader.bytes.length,
-  );
-
-/** Declared PE fields retained by their parsing owner for format consumers. */
 export type PeImageSection = Extract<
   ImageSection,
   { readonly format: "pe" }
@@ -98,12 +110,13 @@ export type PeImage = BinaryContainer & {
     BinaryContainer["pe_data_directories"]
   >;
   readonly pe_optional_header_file_offset: number;
+  readonly pe_size_of_headers: number;
+  readonly pe_header_anomalies: readonly PeHeaderAnomaly[];
   readonly dll_characteristics: number;
   readonly dll_characteristics_file_offset: number;
   readonly sections: readonly PeImageSection[];
 };
 
-/** File-backed PE headers and declared section content, excluding raw alignment padding. */
 export const peDeclaredFileMappings = (
   image: PeImage,
 ): readonly FileMapping[] => {
@@ -119,18 +132,66 @@ export const peDeclaredFileMappings = (
   return mappings;
 };
 
+type PeOptionalFacts = Extract<
+  ReturnType<typeof readPeOptionalHeader>,
+  { ok: true }
+>["value"];
+
+const optionalHeaderAnomalies = (
+  facts: PeOptionalFacts,
+  optional: number,
+  optionalSize: number,
+  sectionCount: number,
+  fileSize: number,
+): PeHeaderAnomaly[] => {
+  const anomalies: PeHeaderAnomaly[] = [];
+  const fieldsEnd = facts.directoryOffset + facts.directoryCount * 8;
+  if (optionalSize < fieldsEnd)
+    anomalies.push({
+      code: "optional_header_size_below_fields",
+      message: `SizeOfOptionalHeader ${String(optionalSize)} ends before the ${String(fieldsEnd)} bytes of fixed fields and data directories; they were read at their fixed offsets, and the value only locates the section table.`,
+    });
+  if (facts.declaredDirectoryCount > PE_MAX_DATA_DIRECTORIES)
+    anomalies.push({
+      code: "directory_count_above_maximum",
+      message: `NumberOfRvaAndSizes ${String(facts.declaredDirectoryCount)} exceeds ${String(PE_MAX_DATA_DIRECTORIES)}; only the first ${String(PE_MAX_DATA_DIRECTORIES)} data directories were read.`,
+    });
+  const { sizeOfHeadersState } = observePeHeaderExtent({
+    optionalHeaderOffset: optional,
+    optionalHeaderSize: optionalSize,
+    sectionCount,
+    sizeOfHeaders: facts.sizeOfHeaders,
+    fileSize,
+  });
+  if (sizeOfHeadersState !== "valid")
+    anomalies.push({
+      code: "size_of_headers_inconsistent",
+      message:
+        sizeOfHeadersState === "past-file-end"
+          ? `SizeOfHeaders ${String(facts.sizeOfHeaders)} extends past the ${String(fileSize)}-byte file; only file-backed header bytes are mapped.`
+          : `SizeOfHeaders ${String(facts.sizeOfHeaders)} ends before the section table; headers were read at their declared offsets.`,
+    });
+  return anomalies;
+};
+
 const buildPeImage = (
   fileSize: number,
   optional: number,
+  optionalSize: number,
   machine: number,
   count: number,
-  factsValue: Extract<
-    ReturnType<typeof readPeOptionalHeader>,
-    { ok: true }
-  >["value"],
+  factsValue: PeOptionalFacts,
   sectionTable: Buffer,
+  admission: PeSectionAdmission,
 ): PeImage => {
   const dllCharacteristics = factsValue.dllCharacteristics;
+  const anomalies = optionalHeaderAnomalies(
+    factsValue,
+    optional,
+    optionalSize,
+    count,
+    fileSize,
+  );
   const {
     bits,
     dataDirectories,
@@ -183,8 +244,11 @@ const buildPeImage = (
         "malformed",
         "PE section virtual address overflows its address width",
       );
+    const unread =
+      admission === "headers" &&
+      !declaredFileRange(fileSize, BigInt(offset), BigInt(size)).file_backed;
     const mapping = {
-      ...(size === 0
+      ...(size === 0 || unread
         ? { offset: 0, size: 0 }
         : requireFileRange(
             fileSize,
@@ -194,7 +258,7 @@ const buildPeImage = (
           )),
       address,
     };
-    if (size !== 0) {
+    if (mapping.size !== 0) {
       mappings.push(mapping);
       if ((characteristics & 0x20000000) !== 0)
         executableMappings.push({ ...mapping, size: contentSize });
@@ -214,6 +278,8 @@ const buildPeImage = (
     pe_file_alignment: fileAlignment,
     pe_data_directories: dataDirectories,
     pe_optional_header_file_offset: optional,
+    pe_size_of_headers: sizeOfHeaders,
+    pe_header_anomalies: anomalies,
     dll_characteristics: dllCharacteristics,
     dll_characteristics_file_offset: optional + 70,
     pe_header_mapping: headerMapping,
@@ -232,12 +298,29 @@ const buildPeImage = (
   };
 };
 
-/** Read PE32/PE32+ native image mappings and section facts. */
-export const readPeImage = (bytes: Buffer): PeImage => {
-  const reader = new BinaryReader(bytes, true, "pe");
-  const pe = peHeaderOffset(reader);
+const sectionTableRange = (
+  fileSize: number,
+  optional: number,
+  optionalSize: number,
+  sectionCount: number,
+) =>
+  requireFileRange(
+    fileSize,
+    BigInt(optional + optionalSize),
+    BigInt(sectionCount * PE_SECTION_HEADER_BYTES),
+    "PE sections",
+  );
+
+export type PeSectionAdmission = "mapped" | "headers";
+
+function* readPeImageRecords(
+  pe: number,
+  fileSize: number,
+  sections: PeSectionAdmission,
+  structureBytes?: number,
+): Generator<{ offset: number; size: number }, PeImage, Buffer> {
   const optional = pe + 24;
-  const coff = readPeCoffHeader(bytes.subarray(pe + 4, pe + 24));
+  const coff = readPeCoffHeader(yield { offset: pe + 4, size: 20 });
   if (!coff.ok)
     throw new BinaryFormatFailure(coff.error.kind, coff.error.message);
   const {
@@ -245,50 +328,88 @@ export const readPeImage = (bytes: Buffer): PeImage => {
     sectionCount: count,
     optionalHeaderSize: optionalSize,
   } = coff.value;
-  const optionalBytes = reader.range(
+  const available = requirePeOptionalHeaderExtent(
+    fileSize,
     optional,
     optionalSize,
-    "PE optional header",
   );
+  const optionalRange = {
+    offset: optional,
+    size: peOptionalHeaderReadBytes(optionalSize, available),
+  };
+  requireBinaryTableBudget(
+    BigInt(optionalRange.size),
+    "PE optional header",
+    structureBytes,
+  );
+  const optionalBytes = yield optionalRange;
   const facts = readPeOptionalHeader(optionalBytes, machine);
   if (!facts.ok)
     throw new BinaryFormatFailure(facts.error.kind, facts.error.message);
-  const { sectionTableOffset, sectionTableBytes } = peSectionTableExtent(
+  const sectionRange = sectionTableRange(
+    fileSize,
     optional,
     optionalSize,
     count,
   );
-  const { offset: tableAt, size: tableSize } = reader.fileRange(
-    BigInt(sectionTableOffset),
-    BigInt(sectionTableBytes),
+  requireBinaryTableBudget(
+    BigInt(sectionRange.size),
     "PE sections",
+    structureBytes,
   );
-  const sectionTable = bytes.subarray(tableAt, tableAt + tableSize);
+  const sectionTable = yield sectionRange;
   return buildPeImage(
-    bytes.length,
+    fileSize,
     optional,
+    optionalSize,
     machine,
     count,
     facts.value,
     sectionTable,
+    sections,
   );
+}
+
+export const readPeImage = (
+  bytes: Buffer,
+  sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
+): PeImage => {
+  const pe = admitPeHeaderEvidence(parseMzHeaderEvidence(bytes), bytes.length);
+  const records = readPeImageRecords(
+    pe,
+    bytes.length,
+    sections,
+    structureBytes,
+  );
+  let next = records.next();
+  while (!next.done) {
+    const { offset, size } = next.value;
+    next = records.next(bytes.subarray(offset, offset + size));
+  }
+  return next.value;
 };
 
-/**
- * Read PE32/PE32+ native image mappings and section facts from a random-access
- * reader without buffering the whole PE file in memory.
- */
-export const readPeImageFromReader = async (source: {
+interface PeImageSource {
   readonly size: number;
   readonly prefix: Buffer;
   readonly readRange: (offset: number, length: number) => Promise<Buffer>;
-}): Promise<PeImage> => {
-  const readBytes = (offset: number, length: number): Promise<Buffer> => {
+}
+
+export const peImageRangeReader =
+  (source: PeImageSource) =>
+  (offset: number, length: number): Promise<Buffer> => {
     if (length === 0) return Promise.resolve(Buffer.alloc(0));
     if (offset >= 0 && offset + length <= source.prefix.length)
       return Promise.resolve(source.prefix.subarray(offset, offset + length));
     return source.readRange(offset, length);
   };
+export const readPeImageFromReader = async (
+  source: PeImageSource,
+  sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
+): Promise<PeImage> => {
+  const readBytes = peImageRangeReader(source);
   let evidence = parseMzHeaderEvidence(source.prefix, source.size);
   if (evidence.windowsHeader.state === "signature-needed") {
     const sigOffset = evidence.windowsHeader.offset;
@@ -300,49 +421,13 @@ export const readPeImageFromReader = async (source: {
     });
   }
   const pe = admitPeHeaderEvidence(evidence, source.size);
-  const optional = pe + 24;
-  const coffBytes = await readBytes(pe + 4, 20);
-  const coff = readPeCoffHeader(coffBytes);
-  if (!coff.ok)
-    throw new BinaryFormatFailure(coff.error.kind, coff.error.message);
-  const {
-    machine,
-    sectionCount: count,
-    optionalHeaderSize: optionalSize,
-  } = coff.value;
-  const optionalRange = requireFileRange(
-    source.size,
-    BigInt(optional),
-    BigInt(optionalSize),
-    "PE optional header",
-  );
-  const optionalBytes = await readBytes(
-    optionalRange.offset,
-    optionalRange.size,
-  );
-  const facts = readPeOptionalHeader(optionalBytes, machine);
-  if (!facts.ok)
-    throw new BinaryFormatFailure(facts.error.kind, facts.error.message);
-  const { sectionTableOffset, sectionTableBytes } = peSectionTableExtent(
-    optional,
-    optionalSize,
-    count,
-  );
-  const tableRange = requireFileRange(
-    source.size,
-    BigInt(sectionTableOffset),
-    BigInt(sectionTableBytes),
-    "PE sections",
-  );
-  const sectionTable = await readBytes(tableRange.offset, tableRange.size);
-  return buildPeImage(
-    source.size,
-    optional,
-    machine,
-    count,
-    facts.value,
-    sectionTable,
-  );
+  const records = readPeImageRecords(pe, source.size, sections, structureBytes);
+  let next = records.next();
+  while (!next.done) {
+    const { offset, size } = next.value;
+    next = records.next(await readBytes(offset, size));
+  }
+  return next.value;
 };
 
 const peImageSection = ({

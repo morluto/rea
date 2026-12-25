@@ -11,7 +11,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { SIMULATED_LINUX_X64 } from "../../fixtures/simulatedHost.js";
 
-// The server enables default packet tools only on Linux, where they can run.
 const linux = process.platform === "linux";
 
 const packetCaptureAvailability = async (
@@ -88,7 +87,6 @@ it.runIf(linux)(
 );
 
 it("reports packet tools unavailable when no absolute PATH entry holds TShark", async () => {
-  // Off Linux the host, not the missing tool, keeps packet tools unavailable.
   expect(
     await packetCaptureAvailability({ PATH: "relative-entry" }),
   ).toMatchObject({

@@ -1,7 +1,8 @@
 import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { abortIfNeeded } from "../resources/index.js";
+import { abortIfNeeded, ArtifactReaderFailure } from "../resources/index.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 interface ArtifactRangeCarrier {
   readonly handle: FileHandle;
@@ -9,7 +10,25 @@ interface ArtifactRangeCarrier {
   readonly signal: AbortSignal | undefined;
 }
 
-/** Read exactly one bounded carrier range, returning undefined for a short read. */
+export interface ArtifactCarrierRange {
+  readonly offset: number;
+  readonly length: number;
+}
+
+export const uniqueArtifactRanges = <Range extends ArtifactCarrierRange>(
+  ranges: readonly Range[],
+): Range[] => {
+  const unique: Range[] = [];
+  const seen = new Set<string>();
+  for (const range of ranges) {
+    const key = `${String(range.offset)}:${String(range.length)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(range);
+  }
+  return unique;
+};
+
 export const readArtifactRange = async (
   carrier: ArtifactRangeCarrier,
   offset: number,
@@ -17,10 +36,7 @@ export const readArtifactRange = async (
 ): Promise<Buffer | undefined> => {
   abortIfNeeded(carrier.signal);
   if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
+    !isSafeByteRange(offset, length) ||
     offset > carrier.fileSize ||
     length > carrier.fileSize - offset
   )
@@ -28,13 +44,16 @@ export const readArtifactRange = async (
   const bytes = await readFileHandleRange(carrier.handle, offset, length, () =>
     abortIfNeeded(carrier.signal),
   );
-  // The shared reader reports EOF before a late cancellation. These carrier
-  // readers have always observed cancellation after every read, including EOF.
   abortIfNeeded(carrier.signal);
-  return bytes.length === length ? bytes : undefined;
+  if (bytes.length !== length)
+    throw new ArtifactReaderFailure(
+      "integrity",
+      "Artifact carrier ended before its measured extent",
+      { integrityCheck: "read-coverage" },
+    );
+  return bytes;
 };
 
-/** Hash one carrier range in bounded chunks; undefined means it was truncated. */
 export const hashArtifactRange = async (
   carrier: ArtifactRangeCarrier,
   offset: number,

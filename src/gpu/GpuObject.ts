@@ -1,7 +1,6 @@
 import type { GpuLocation, GpuObject } from "../domain/gpu/gpuCodeObjects.js";
 import type { GpuSource } from "./GpuSource.js";
 import type { AmdGpuTargetIdentity } from "./AmdGpuTarget.js";
-/** Retain an exact decoded-size declaration in the public row when representable. */
 export const recordDeclaredGpuDecodedSize = (
   row: GpuObject,
   size: number | bigint,
@@ -19,6 +18,7 @@ export const recordDeclaredGpuDecodedSize = (
 export type GpuPayloadTarget = {
   readonly value: string | null;
   readonly amdMetadata?: GpuObject["amd_target_metadata"];
+  readonly amdPal?: GpuObject["amd_pal_metadata"];
   readonly cudaHeader?: GpuObject["cuda_target_header"];
   readonly limitation?: string;
 } & (
@@ -26,7 +26,7 @@ export type GpuPayloadTarget = {
   | { readonly scope: "amdgpu"; readonly identity: AmdGpuTargetIdentity | null }
 );
 export const gpuLocation = (
-  source: GpuSource,
+  source: Pick<GpuSource, "containerId">,
   offset: number,
   size: number,
 ): GpuLocation => ({
@@ -36,7 +36,6 @@ export const gpuLocation = (
   section_index: null,
   section_name: null,
 });
-/** Row identity and both encoded/header locations belong to the same coordinate space. */
 export const gpuObject = (
   source: GpuSource,
   input: {
@@ -55,6 +54,7 @@ export const gpuObject = (
     payload_target: null,
     cuda_target_header: null,
     amd_target_metadata: null,
+    amd_pal_metadata: null,
     target_consistency: "unexamined",
     bundle_id: null,
     compression: "none",

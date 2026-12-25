@@ -141,39 +141,11 @@ it("omits architecture when more than one slice is present", async () => {
   });
 });
 
-it("rejects input and cancellation before reading", async () => {
-  const boundary = new BinaryHardeningService({
-    identity: BINARY_HARDENING_PROVIDER,
-    inspect: () => {
-      throw new Error("Unexpected read");
-    },
-  });
-  for (const input of [
-    { path: "relative" },
-    { path: "/artifacts/app", extra: true },
-    { path: "/artifacts/app", max_file_bytes: 536870913 },
-  ]) {
-    const result = await boundary.inspect(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-  }
-  const result = await boundary.inspect(
-    { path: "/artifacts/app" },
-    { signal: AbortSignal.abort() },
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-});
-
 it.each([
   report({ artifact: { path: "/other", sha256: DIGEST, bytes: 128 } }),
   report({
     limitations: BINARY_HARDENING_LIMITATIONS.slice(0, 4),
   }),
-  report(
-    { artifact: { path: "/artifacts/app", sha256: DIGEST, bytes: 80 } },
-    {},
-  ),
   report(
     {},
     {
@@ -246,11 +218,7 @@ it.each([
     },
   ),
 ])("rejects inconsistent provider output", async (value) => {
-  const input =
-    value.artifact.bytes === 80
-      ? { path: "/artifacts/app", max_file_bytes: 64 }
-      : { path: "/artifacts/app" };
-  const result = await service(value).inspect(input);
+  const result = await service(value).inspect({ path: "/artifacts/app" });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
 });

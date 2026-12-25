@@ -1,19 +1,29 @@
 import { err, ok, type Result } from "./result.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
-/** One file-backed virtual range; addresses stay exact until mapped to file offsets. */
 export interface FileMapping {
   readonly address: bigint;
   readonly offset: number;
   readonly size: number;
 }
 
-/** Declared zero-initialized virtual memory with no corresponding file bytes. */
 export interface ZeroFillMapping {
   readonly address: bigint;
   readonly size: bigint;
 }
 
-/** Why a declared virtual span does not establish one contiguous file span. */
+export const lastAtOrBelow = (
+  sorted: readonly bigint[],
+  value: bigint,
+): number => {
+  return (
+    partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle] as bigint) <= value,
+    ) - 1
+  );
+};
+
 export type VirtualFileMappingFailure =
   | {
       readonly reason: "invalid-size" | "ambiguous";
@@ -22,11 +32,9 @@ export type VirtualFileMappingFailure =
   | {
       readonly reason: "unmapped";
       readonly message: string;
-      /** A gap does not erase the zero-initialized ranges within the request. */
       readonly overlapsZeroFill: boolean;
     };
 
-/** Map a physically contiguous virtual span across consistent adjacent ranges. */
 export const resolveMappedFileOffset = (
   mappings: readonly FileMapping[],
   address: bigint,
@@ -93,7 +101,7 @@ export const resolveMappedFileOffset = (
   return ok(found);
 };
 
-const spansOverlap = (
+export const spansOverlap = (
   address: bigint,
   size: bigint,
   otherAddress: bigint,

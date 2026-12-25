@@ -13,17 +13,33 @@ import {
   createRustImage,
   createRustWasmModule,
   createRustImageWithGoSection,
+  createWasmSectionFlood,
   RUSTC_HASH,
   rustDependencyPayload,
 } from "../fixtures/rust/image.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
+// distinct-adapter: CLI checks control spelling and output envelopes. MCP checks advertised inspection hints and retained package pages.
+
+const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
+  const result = await cli.run({
+    arguments: ["inspect-rust-binary", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  return toolContract("inspect_rust_binary").outputSchema.parse(result.json);
+};
+
 const connectLocalToolsMcp = lazyLocalToolsMcp();
+
+const expectedAuditablePackages = () => [
+  { name: "itoa", version: "1.0.18" },
+  { name: "sample", version: "0.1.0", root: true },
+];
 
 cliTest(
   "rejects misaligned 64-bit Mach-O through Rust CLI and stdio MCP",
@@ -31,10 +47,10 @@ cliTest(
     const root = await createTestTempDirectory("rea-rust-macho-alignment-");
     const { client, call } = await connectLocalToolsMcp();
     const expectedFailure = {
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_rust_binary",
-        issues: [{ path: ["path"], reason: "invalid_format" }],
+        failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
       },
     };
 
@@ -63,22 +79,13 @@ cliTest(
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-rust-binary", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        result.json,
-      );
+      const evidence = await inspectRustCliEvidence(cli, path);
       const report = rustBinarySchema.parse(evidence.normalized_result);
       expect(report.auditable_metadata).toMatchObject({
         section_name: section,
         format_version: 1,
         root_package_index: 1,
-        packages: [
-          { name: "itoa", version: "1.0.18" },
-          { name: "sample", version: "0.1.0", root: true },
-        ],
+        packages: expectedAuditablePackages(),
         dependency_edges: [{ from_index: 1, to_index: 0 }],
       });
       if (name === "sample.wasm") {
@@ -150,13 +157,7 @@ cliTest(
         }),
       }),
     );
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     const report = rustBinarySchema.parse(evidence.normalized_result);
     expect(
       report.auditable_metadata?.packages.map(({ name, features }) => [
@@ -198,21 +199,12 @@ cliTest(
               fixture.type,
             ),
       );
-      const result = await cli.run({
-        arguments: ["inspect-rust-binary", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        result.json,
-      );
+      const evidence = await inspectRustCliEvidence(cli, path);
       const report = rustBinarySchema.parse(evidence.normalized_result);
       if (fixture.supported) {
         expect(report.auditable_metadata).toMatchObject({
           section_name: ".dep-v0",
-          packages: [
-            { name: "itoa", version: "1.0.18" },
-            { name: "sample", version: "0.1.0", root: true },
-          ],
+          packages: expectedAuditablePackages(),
           dependency_edges: [{ from_index: 1, to_index: 0 }],
         });
       } else if (fixture.name === "absent") {
@@ -249,14 +241,7 @@ cliTest(
     bytes.writeUInt32LE(0x0200000c, 4);
     await writeFile(path, bytes);
 
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     expect(evidence.subject).toMatchObject({
       identity: { format: "mach-o", architecture: "arm64_32" },
     });
@@ -264,6 +249,7 @@ cliTest(
       architecture: "arm64_32",
       bits: 64,
       auditable_metadata: null,
+      rustc_commit: null,
     });
   },
 );
@@ -280,13 +266,7 @@ cliTest(
       ],
     });
     await writeFile(path, createRustImage({ format: "elf", payload }));
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     const report = rustBinarySchema.parse(evidence.normalized_result);
     expect(report.auditable_metadata?.format_version).toBe(4);
     expect(report.limitations.join("\n")).toContain(
@@ -318,12 +298,12 @@ cliTest(
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
-      code: "invalid_request",
+      code: "unsupported_target",
       details: { operation: "inspect_rust_binary" },
     });
     const response = await call("inspect_rust_binary", { path });
     expect(parseMcpToolError(response).error).toMatchObject({
-      code: "invalid_request",
+      code: "unsupported_target",
       details: { operation: "inspect_rust_binary" },
     });
     await client.ping();
@@ -331,9 +311,9 @@ cliTest(
 );
 
 function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
-  bytes.writeUInt32LE(alignment, 152 + 36); // OptionalHeader.FileAlignment
-  bytes.writeUInt32LE(0, 264 + 8); // .dep-v0 VirtualSize
-  bytes.writeUInt32LE(alignment, 264 + 16); // .dep-v0 SizeOfRawData
+  bytes.writeUInt32LE(alignment, 152 + 36);
+  bytes.writeUInt32LE(0, 264 + 8);
+  bytes.writeUInt32LE(alignment, 264 + 16);
 }
 
 cliTest(
@@ -349,13 +329,7 @@ cliTest(
     padRustPeDependencySection(bytes, alignedSize);
     await writeFile(path, bytes);
 
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     const metadata = rustBinarySchema.parse(
       evidence.normalized_result,
     ).auditable_metadata;
@@ -363,17 +337,12 @@ cliTest(
       file_offset: 1024,
       section_bytes: alignedSize,
       compressed_bytes: compressedBytes,
-      packages: [
-        { name: "itoa", version: "1.0.18" },
-        { name: "sample", version: "0.1.0", root: true },
-      ],
+      packages: expectedAuditablePackages(),
     });
-    // Padding separates the section size from the consumed stream that the
-    // inflate guidance names.
     expect(evidence.limitations).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(
-          /inflated JSON.*64 times the consumed compressed-stream length/iu,
+        expect.stringContaining(
+          "max_dependency_inflate_ratio=64 times the consumed compressed-stream length",
         ),
       ]),
     );
@@ -413,22 +382,58 @@ cliTest(
     padRustPeDependencySection(bytes, alignedSize);
     await writeFile(path, bytes);
 
+    const requiredRatio = Math.ceil(document.length / compressed.length);
+    const limit = {
+      control_kind: "parameter",
+      parameter: "max_dependency_inflate_ratio",
+      effective_value: 64,
+      unit: "count",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default_value: 64,
+      applies_at: "next_call",
+      required_value: requiredRatio,
+    };
+    const refusal = {
+      kind: "adjustable_budget",
+      operation: "inspect_rust_binary",
+      control: "max_dependency_inflate_ratio",
+      effective_value: 64,
+      unit: "count",
+      range: { minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      default_value: 64,
+      required_value: requiredRatio,
+    };
     const expectedFailure = {
       code: "resource_constraint",
       retryable: false,
       details: {
         operation: "inspect_rust_binary",
         resource: "memory",
-        reported_limits: { maximum_bytes: compressed.length * 64 },
+        reported_limits: {
+          boundary: "max_dependency_inflate_ratio",
+          maximum: 64,
+          required: requiredRatio,
+        },
+        limit,
+        refusal,
       },
     };
     const result = await cli.run({
       arguments: ["inspect-rust-binary", path, "--json"],
     });
     expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject(expectedFailure);
+    expect(result.json).toMatchObject({
+      ...expectedFailure,
+      details: {
+        ...expectedFailure.details,
+        limit: { ...limit, cli_flag: "--max-dependency-inflate-ratio" },
+      },
+    });
     const response = await call("inspect_rust_binary", { path });
-    expect(parseMcpToolError(response).error).toMatchObject(expectedFailure);
+    const mcpError = parseMcpToolError(response).error;
+    expect(mcpError).toMatchObject(expectedFailure);
+    expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
     await client.ping();
   },
 );
@@ -507,13 +512,7 @@ cliTest(
     const bytes = createRustImageWithGoSection("elf", "zero-address");
     const path = join(root, "mixed.elf");
     await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     expect(evidence.normalized_result).toMatchObject({
       artifact: {
         path,
@@ -524,10 +523,7 @@ cliTest(
       auditable_metadata: {
         file_offset: 1024,
         root_package_index: 1,
-        packages: [
-          { name: "itoa", version: "1.0.18" },
-          { name: "sample", version: "0.1.0", root: true },
-        ],
+        packages: expectedAuditablePackages(),
         dependency_edges: [{ from_index: 1, to_index: 0 }],
       },
       rustc_commit: {
@@ -543,18 +539,13 @@ cliTest(
     });
     expect(go.exitCode).toBe(1);
     const goFailure = {
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_go_binary",
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: expect.stringContaining(
-              "Virtual address or string range is not file mapped",
-            ),
-          },
-        ],
+        failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
+        reason: expect.stringContaining(
+          "Virtual address or string range is not file mapped",
+        ),
       },
     };
     expect(go.json).toMatchObject(goFailure);
@@ -565,7 +556,7 @@ cliTest(
 );
 
 cliTest(
-  "reports and recovers the recorded compiler-path control without losing dependency facts",
+  "compares compiler-path limits and recovery across Rust CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-rust-cli-controls-");
     const path = join(root, "overflow.elf");
@@ -595,6 +586,25 @@ cliTest(
       };
     };
     const initial = await inspect();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const limited = await call("inspect_rust_binary", { path });
+    expect(limited.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(
+      initial.envelope.data,
+      limited.structuredContent,
+      path,
+    );
+    expect(initial.report.rustc_commit?.coverage).toEqual({
+      status: "partial",
+      reason: "max_rustc_hashes",
+      effective_limit: 64,
+      limit: expect.objectContaining({
+        control_kind: "parameter",
+        parameter: "max_rustc_hashes",
+      }),
+    });
+
     expect(initial.report.rustc_commit?.hashes).toHaveLength(64);
     expect(initial.report.rustc_commit?.coverage?.limit).toMatchObject({
       parameter: "max_rustc_hashes",
@@ -614,6 +624,17 @@ cliTest(
       max_rustc_hashes: 65,
       producer_limits: { input_bytes: 8192, output_bytes: 16384 },
     });
+    const recovered = await call("inspect_rust_binary", {
+      path,
+      max_rustc_hashes: 65,
+      producer_limits: { input_bytes: 8192, output_bytes: 16384 },
+    });
+    expect(recovered.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(
+      selected.envelope.data,
+      recovered.structuredContent,
+      path,
+    );
     expect(selected.report.rustc_commit?.hashes).toHaveLength(65);
     expect(selected.report.rustc_commit?.hashes.slice(0, 64)).toEqual(
       initial.report.rustc_commit?.hashes,
@@ -624,5 +645,89 @@ cliTest(
     expect(selected.report.auditable_metadata).toEqual(
       initial.report.auditable_metadata,
     );
+  },
+);
+
+cliTest(
+  "refuses a WebAssembly section walk past max_wasm_sections on CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-rust-cli-wasm-sections-");
+    const { client, call } = await connectLocalToolsMcp();
+    const path = join(root, "sections.wasm");
+    await writeFile(path, createWasmSectionFlood(8));
+    const result = await cli.run({
+      arguments: [
+        "inspect-rust-binary",
+        path,
+        "--max-wasm-sections",
+        "4",
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    const response = await call("inspect_rust_binary", {
+      path,
+      max_wasm_sections: 4,
+    });
+    const mcpError = parseMcpToolError(response).error;
+    const limit = {
+      control_kind: "parameter",
+      parameter: "max_wasm_sections",
+      effective_value: 4,
+      unit: "count",
+      minimum: 1,
+      maximum: 16_777_216,
+      default_value: 65_536,
+      applies_at: "next_call",
+    };
+    const refusal = {
+      kind: "adjustable_budget",
+      operation: "inspect_rust_binary",
+      control: "max_wasm_sections",
+      effective_value: 4,
+      unit: "count",
+      range: { minimum: 1, maximum: 16_777_216 },
+      default_value: 65_536,
+    };
+    expect(mcpError).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "inspect_rust_binary",
+        resource: "cpu",
+        reported_limits: { boundary: "max_wasm_sections", maximum: 4 },
+        limit,
+        refusal,
+      },
+    });
+    expect(mcpError.details?.limit).not.toHaveProperty("required_value");
+    expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
+    expect(mcpError.remediation.action).toContain("max_wasm_sections");
+    expect(mcpError.remediation.action).not.toContain("--max-wasm-sections");
+    expect(result.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "inspect_rust_binary",
+        resource: "cpu",
+        limit: { ...limit, cli_flag: "--max-wasm-sections" },
+        refusal,
+      },
+    });
+    const cliRecovery = (result.json as { remediation?: { action?: string } })
+      .remediation?.action;
+    expect(cliRecovery).toContain("--max-wasm-sections");
+    expect(cliRecovery).toContain("rea inspect-rust-binary");
+    const admitted = await cli.run({
+      arguments: [
+        "inspect-rust-binary",
+        path,
+        "--max-wasm-sections",
+        "8",
+        "--json",
+      ],
+    });
+    expect(admitted.exitCode, admitted.stderr).toBe(0);
+    await client.ping();
   },
 );

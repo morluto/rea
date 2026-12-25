@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../../tests/fixtures/analysisView.js";
+import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
 import {
   CLEARED_THEN_OMITTED_KEPT_ROWS,
   DEFAULT_THEN_NUMBERED_ROWS,
@@ -24,15 +21,7 @@ import {
   CLEARED_THEN_KEPT_ROWS,
   PUT_CLEARS_ROWS,
 } from "../../../tests/fixtures/environmentStateVariedCalls.js";
-import { environmentStateViewOf } from "../../../tests/fixtures/environmentStateWrites.js";
-
-const planOf = (rows: readonly TimedCaptureRow[], tool: string) => {
-  const plan = environmentStateViewOf(timedCaptureEvidence(rows)).writes.find(
-    (candidate) => candidate.tool === tool,
-  );
-  if (plan === undefined) throw new Error(`No plan for ${tool}`);
-  return plan;
-};
+import { planOf } from "../../../tests/fixtures/environmentStateWrites.js";
 
 describe("writes whose calls send different members", () => {
   it("serves an update a later call sends fewer members to, requiring only those every call sent", () => {
@@ -87,7 +76,6 @@ describe("writes whose calls send different members", () => {
   });
 
   it("serves no update whose clock the read after it spells in another zone, which serving cannot store", () => {
-    // The read spells the answer's instant at the second, but as +00:00: serving would keep the answer's spelling.
     expect(planOf(DONE_ZONE_ROWS, "patch_tasks_by_id")).toMatchObject({
       served: false,
     });
@@ -174,14 +162,12 @@ describe("writes whose calls send different members", () => {
 
 describe("writes replay holds as serving does", () => {
   it("serves no create numbered below a sent value it deleted, as serving counts past it", () => {
-    // Serving keeps the largest order sent, 9, and would number the last create 10.
     expect(planOf(SENT_THEN_DELETED_ROWS, "post_bundles")).toMatchObject({
       served: false,
     });
   });
 
   it("serves no update whose read spells its clock otherwise than the read the plan keeps", () => {
-    // Serving stores every update's clock as the first read spells it, to the millisecond.
     expect(planOf(DONE_MIXED_ROWS, "patch_tasks_by_id")).toMatchObject({
       served: false,
     });

@@ -37,7 +37,6 @@ const ARM64E_X1_WITH_CAPABILITIES = 0x8000000c;
 interface FatFixtureSlice {
   readonly cpuType: number;
   readonly cpuSubtype: number;
-  /** Thin-slice byte order, independent of the container's table byte order. */
   readonly little?: boolean;
 }
 
@@ -46,7 +45,6 @@ interface Fat32Fixture {
   readonly sliceOffsets: readonly number[];
 }
 
-/** Synthesize a FAT32 container whose slices are 4096-aligned thin headers. */
 const buildFat32Container = (
   slices: readonly FatFixtureSlice[],
   options: { readonly littleEndianTable?: boolean } = {},
@@ -61,8 +59,6 @@ const buildFat32Container = (
   const sliceOffsets = slices.map((_slice, index) => unit * (index + 1));
   const lastOffset = sliceOffsets[sliceOffsets.length - 1] ?? unit;
   const container = Buffer.alloc(lastOffset + FAT32_SLICE_SIZE, 0);
-  // The magic VALUE is 0xcafebabe in the table's byte order: little-endian
-  // storage yields the FAT_CIGAM magic a big-endian reader observes.
   writeTableUInt32(container, 0, 0xcafebabe);
   writeTableUInt32(container, 4, slices.length);
   for (const [index, slice] of slices.entries()) {
@@ -96,7 +92,6 @@ const writeFixture = async (
   return path;
 };
 
-/** A universal target whose admission selected FAT entry `admittedIndex`. */
 const fat32Target = (
   path: string,
   fixture: Fat32Fixture,
@@ -171,6 +166,7 @@ it("retains Hopper FAT selection across short header, table and slice reads", as
   });
   expect(actual).toEqual(expected);
   expect(shortReads).toBeGreaterThan(5);
+  expect(handles.length).toBeGreaterThan(0);
   expect(handles.every((handle) => handle.fd === -1)).toBe(true);
 });
 
@@ -206,7 +202,6 @@ it.skipIf(process.platform === "win32")(
 
 it("rejects an ELF target before attempting FAT source preparation", async () => {
   const directory = await createTestTempDirectory("rea-hopper-mips-boundary-");
-  // No file is created: format validation must precede any filesystem lookup.
   const path = join(directory, "mips.elf");
   const result = await resolveHopperMachOImage({
     path,
@@ -228,7 +223,6 @@ it("rejects an ELF target before attempting FAT source preparation", async () =>
 
 it("reads the admitted arm64e slice of an Apple-style FAT32 container", async () => {
   const directory = await createTestTempDirectory("rea-hopper-fat32-arm64e-");
-  // /bin/* system binaries: x86_64, arm64e (cpusubtype 2), arm64e.x1 (subtype 12).
   const fixture = buildFat32Container([
     { cpuType: CPU_TYPES.x86_64, cpuSubtype: 3 },
     { cpuType: CPU_TYPES.arm64, cpuSubtype: ARM64E },
@@ -248,8 +242,6 @@ it("reads the admitted arm64e slice of an Apple-style FAT32 container", async ()
   });
 });
 
-// Target admission owns slice choice (src/domain/binaryTarget.ts). Hopper
-// must analyze the slice the session's Evidence names, never rank again.
 it.each([
   {
     layout: "arm64, arm64e",
@@ -447,7 +439,6 @@ it("retains the caller reason when a FAT copy is cancelled after its final write
   if (prepared.ok) throw new Error("Cancelled FAT copy was accepted");
   expect(prepared.error._tag).toBe("HopperCancelledError");
   expect(prepared.error.cause).toBe(reason);
-  // The private session directory remains the owner of partial output.
   expect(
     Buffer.compare(
       await readFile(destination),
@@ -724,7 +715,6 @@ it("does not launch a thin selection when its admitted source changes before cop
   ).rejects.toMatchObject({
     code: "ENOENT",
   });
-  // The session directory remains the cleanup owner for partial private output.
   await expect(readdir(sessionDirectory)).resolves.toContain("image.macho");
 });
 
@@ -832,3 +822,75 @@ it.each([0, 129])(
     });
   },
 );
+
+it("validates only the selected FAT64 slice's reserved word and thin header while rejecting overlap", async () => {
+  const directory = await createTestTempDirectory("rea-hopper-fat64-isolate-");
+  const entryCount = 2;
+  const unit = 4096;
+  const sliceSize = 64;
+  const container = Buffer.alloc(unit * 2 + sliceSize);
+  container.writeUInt32BE(0xcafebabf, 0);
+  container.writeUInt32BE(entryCount, 4);
+  const entry0 = 8;
+  container.writeUInt32BE(CPU_TYPES.x86_64, entry0);
+  container.writeUInt32BE(3, entry0 + 4);
+  container.writeBigUInt64BE(BigInt(unit), entry0 + 8);
+  container.writeBigUInt64BE(BigInt(sliceSize), entry0 + 16);
+  container.writeUInt32BE(12, entry0 + 24);
+  container.writeUInt32BE(0xdeadbeef, entry0 + 28);
+  container.fill(0xff, unit, unit + 12);
+  const entry1 = 8 + 32;
+  const arm64Offset = unit * 2;
+  container.writeUInt32BE(CPU_TYPES.arm64, entry1);
+  container.writeUInt32BE(ARM64E, entry1 + 4);
+  container.writeBigUInt64BE(BigInt(arm64Offset), entry1 + 8);
+  container.writeBigUInt64BE(BigInt(sliceSize), entry1 + 16);
+  container.writeUInt32BE(12, entry1 + 24);
+  container.writeUInt32BE(0, entry1 + 28);
+  container.writeUInt32BE(0xfeedfacf, arm64Offset);
+  container.writeUInt32BE(CPU_TYPES.arm64, arm64Offset + 4);
+  container.writeUInt32BE(ARM64E, arm64Offset + 8);
+
+  const path = join(directory, "isolated.fat64");
+  await writeFile(path, container);
+  const target = {
+    path,
+    sha256: createHash("sha256").update(container).digest("hex"),
+    kind: "executable" as const,
+    format: "mach-o-universal" as const,
+    architecture: "arm64" as const,
+    availableArchitectures: ["x86_64", "arm64"] as const,
+    universalSlice: { offset: arm64Offset, size: sliceSize },
+  };
+  const resolved = requireResolved(await resolveHopperMachOImage(target));
+  expect(resolved).toMatchObject({
+    method: "fat64_thin_slice",
+    source_offset: arm64Offset,
+    byte_length: sliceSize,
+    cpu_type: CPU_TYPES.arm64,
+    cpu_subtype: ARM64E,
+  });
+
+  const badSelectedReserved = Buffer.from(container);
+  badSelectedReserved.writeUInt32BE(1, entry1 + 28);
+  await writeFile(path, badSelectedReserved);
+  expect(await resolveHopperMachOImage(target)).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "BinaryTargetError",
+      reason: "FAT64 architecture 1 has a nonzero reserved field",
+    },
+  });
+
+  const overlapping = Buffer.from(container);
+  overlapping.writeBigUInt64BE(BigInt(unit + sliceSize), entry0 + 16);
+  overlapping.writeBigUInt64BE(BigInt(unit + 32), entry1 + 8);
+  await writeFile(path, overlapping);
+  expect(await resolveHopperMachOImage(target)).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "BinaryTargetError",
+      reason: "FAT slices overlap",
+    },
+  });
+});

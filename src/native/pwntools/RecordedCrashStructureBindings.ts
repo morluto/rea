@@ -19,8 +19,6 @@ import {
   type RecordedCrashArchitecture,
 } from "../../domain/native/recordedCrash.js";
 
-// Pinned pyelftools 0.33 display projections depend on the machine. Validate
-// them separately from the original numeric p_type identity bound below.
 const baseSegmentKinds = new Map([
   [0, "PT_NULL"],
   [1, "PT_LOAD"],
@@ -92,7 +90,6 @@ const segmentMatches = (
   );
 };
 
-/** Bind coverage-bearing ELF and note headers to the same snapshot as their payloads. */
 export function validateRecordedCrashStructure(
   report: RecordedCrash,
   snapshot: Buffer,

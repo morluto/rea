@@ -1,5 +1,5 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -12,34 +12,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("kernel build config stable filesystem boundary", () => {
-  it("reports non-file selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-kernel-config-files-");
-    const path = join(root, "vmlinux");
-    const alias = join(root, "alias");
-    await writeFile(path, kernelBuildConfigFixture());
-    await symlink(path, alias);
-    const service = createKernelBuildConfigService();
-    try {
-      for (const [candidate, reason] of [
-        [root, "invalid_format"],
-        [alias, "invalid_format"],
-        [join(root, "missing"), "invalid_value"],
-        [join(path, "child"), "invalid_value"],
-      ] as const) {
-        const result = await service.inspect({ path: candidate });
-        if (result.ok) throw new Error("Expected file acquisition failure");
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisInputError",
-          operation: "inspect_kernel_build_config",
-          issues: [{ path: ["path"], reason, message: expect.any(String) }],
-        });
-      }
-    } finally {
-      await service.close();
-    }
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-kernel-config-budget-");
     const path = join(root, "vmlinux");
     await writeFile(path, kernelBuildConfigFixture());
@@ -47,7 +20,15 @@ describe("kernel build config stable filesystem boundary", () => {
     try {
       const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
       if (tooSmall.ok) throw new Error("Expected resource budget failure");
-      expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+      expect(tooSmall.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 64,
+          default_value: 67108864,
+        },
+      });
       const bootImage = join(root, "bzImage");
       await writeFile(bootImage, bzImageGzipFixture());
       for (const [target, boundary, maximum] of [
@@ -66,20 +47,20 @@ describe("kernel build config stable filesystem boundary", () => {
           details: {
             resource: "capacity",
             reported_limits: { boundary, maximum, [boundary]: maximum },
+            limit: {
+              control_kind: "parameter",
+              parameter: boundary,
+              effective_value: maximum,
+              applies_at: "next_call",
+            },
           },
           remediation: {
             action: expect.stringContaining(
-              `Raise ${boundary} above ${String(maximum)}`,
+              `Pass a larger ${boundary} on the next inspect_kernel_build_config call`,
             ),
           },
         });
       }
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }

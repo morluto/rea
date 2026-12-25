@@ -33,11 +33,6 @@ export type ReferenceSourceVcsInfo =
   | { readonly kind: "none"; readonly head: null; readonly dirty: null }
   | { readonly kind: "unknown"; readonly head: null; readonly dirty: null };
 
-/**
- * Read Git metadata for a directory using isomorphic-git.
- *
- * No git subprocess or network is used; only the local `.git` object store is read.
- */
 export const readReferenceSourceVcs = async (
   root: string,
   resources: ArtifactResourceScope,
@@ -74,10 +69,8 @@ const resolveSourceVcs = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ): Promise<ReferenceSourceVcsInfo> => {
-  // isomorphic-git is loaded on first use so CLI and MCP startup skip it.
   const { resolveRef } = await import("isomorphic-git");
   let firstReadFailure: { readonly cause: unknown } | undefined;
-  const probeFailures: ArtifactReaderFailure[] = [];
   const readMetadataBytes = async (path: string): Promise<Buffer> => {
     try {
       return await readRegularFile(path, {
@@ -102,7 +95,6 @@ const resolveSourceVcs = async (
             cause instanceof RegularFileReadFailure
               ? cause.operationCause
               : cause;
-          // The Git directory owner interprets absence of optional metadata.
           if (errorCode(physical) === "ENOENT") throw physical;
           firstReadFailure ??= { cause: physical };
           throw new ArtifactReaderFailure(
@@ -145,52 +137,10 @@ const resolveSourceVcs = async (
   };
   const readMetadataText = async (path: string): Promise<string> =>
     decodeStrictUtf8(await readMetadataBytes(path), "preserve");
-  const throwProbeFailures = (first: ArtifactReaderFailure): never => {
-    // A descriptor close refusal is still owned, but it does not stand in for
-    // a physical read failure from another Git probe.
-    const fallback =
-      probeFailures.find((failure) => failure.reason !== "cancelled") ?? first;
-    const primary =
-      firstReadFailure?.cause ??
-      (fallback.reason === "cancelled"
-        ? fallback
-        : (fallback.cause ?? fallback));
-    const observations = probeFailures.flatMap((failure) =>
-      failure.cleanup === undefined ? [] : [failure.cleanup],
-    );
-    throw new ArtifactReaderFailure(
-      primary instanceof ArtifactReaderFailure && primary.reason === "cancelled"
-        ? "cancelled"
-        : "io",
-      `Git metadata could not be read safely: ${errorMessage(primary)}`,
-      {
-        cause: new AggregateError(
-          [primary, ...probeFailures],
-          "Git metadata reads and cleanup failed",
-          { cause: primary },
-        ),
-        ...(observations.length === 0
-          ? {}
-          : {
-              cleanup: {
-                reason: observations.map(({ reason }) => reason).join("; "),
-                resources: [
-                  ...new Set(
-                    observations.flatMap(({ resources }) => resources),
-                  ),
-                ],
-              },
-            }),
-      },
-    );
-  };
   const referenceFs = {
     ...fs,
     promises: {
       ...fs.promises,
-      // Let isomorphic-git finish probing refs, then report original failures.
-      // A later resolved ref must not discard an earlier physical read or
-      // retained cleanup failure.
       readFile: async (
         path: string | undefined,
         options:
@@ -198,12 +148,9 @@ const resolveSourceVcs = async (
           | { readonly encoding?: BufferEncoding | null }
           | null = null,
       ) => {
-        // The library probes readFile() without a path to detect promise APIs.
-        // Reject that invocation without attributing it to a source read.
         if (path === undefined)
           throw new TypeError("Git metadata path is required");
         try {
-          // Keep filesystem reads and cleanup resources in host spelling.
           const bytes = await readMetadataBytes(path.replaceAll("/", sep));
           const encoding =
             typeof options === "string"
@@ -218,8 +165,10 @@ const resolveSourceVcs = async (
             throw new TypeError("Unsupported Git metadata text encoding");
           return bytes.toString(encoding);
         } catch (cause: unknown) {
-          if (cause instanceof ArtifactReaderFailure) probeFailures.push(cause);
-          else if (errorCode(cause) !== "ENOENT")
+          if (
+            !(cause instanceof ArtifactReaderFailure) &&
+            errorCode(cause) !== "ENOENT"
+          )
             firstReadFailure ??= { cause };
           throw cause;
         }
@@ -234,13 +183,31 @@ const resolveSourceVcs = async (
     try {
       head = await resolveRef({ fs: referenceFs, dir: root, ...options });
     } catch (cause: unknown) {
-      const [first] = probeFailures;
-      if (first !== undefined) throwProbeFailures(first);
-      if (firstReadFailure !== undefined) throw firstReadFailure.cause;
-      throw cause;
+      if (!(cause instanceof ArtifactReaderFailure)) {
+        if (firstReadFailure !== undefined) throw firstReadFailure.cause;
+        throw cause;
+      }
+      const primary =
+        firstReadFailure?.cause ??
+        (cause.reason === "cancelled" ? cause : (cause.cause ?? cause));
+      throw new ArtifactReaderFailure(
+        primary instanceof ArtifactReaderFailure &&
+          primary.reason === "cancelled"
+          ? "cancelled"
+          : "io",
+        `Git metadata could not be read safely: ${errorMessage(primary)}`,
+        {
+          cause: new AggregateError(
+            [primary, cause],
+            "Git metadata reads and cleanup failed",
+            {
+              cause: primary,
+            },
+          ),
+          ...(cause.cleanup === undefined ? {} : { cleanup: cause.cleanup }),
+        },
+      );
     }
-    const [first] = probeFailures;
-    if (first !== undefined) throwProbeFailures(first);
     signal?.throwIfAborted();
     if (firstReadFailure !== undefined) throw firstReadFailure.cause;
     return head;

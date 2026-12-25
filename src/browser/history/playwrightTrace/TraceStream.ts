@@ -1,14 +1,16 @@
+import { stringOrNull as text } from "../../../domain/stringOrNull.js";
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
-import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import { getHeapStatistics } from "node:v8";
-import { LosslessNumber, isSafeNumber } from "lossless-json";
+import { recordedJsonNumber } from "../../../domain/exactJsonNumber.js";
+import { LosslessNumber } from "lossless-json";
 import type {
   ArtifactEntry,
   ArtifactReader,
 } from "../../../resources/index.js";
 import {
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../../../domain/analysisErrorCore.js";
 import {
   isParseLimit,
@@ -16,7 +18,8 @@ import {
 } from "../../../domain/parseFailureAnalysisError.js";
 import {
   PLAYWRIGHT_TRACE_OPERATION,
-  PLAYWRIGHT_TRACE_LIMITS,
+  playwrightTraceLimitRecovery,
+  type PlaywrightTraceLimits,
   type TraceMember,
   type TraceStream,
   type TraceEvent,
@@ -31,7 +34,7 @@ import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,
 } from "../CaptureJson.js";
-import { TraceInventory, traceIdentity } from "./TraceInventory.js";
+import type { TraceInventory } from "./TraceInventory.js";
 import { traceLines, type TraceLineBudget } from "./TraceLines.js";
 import { projectTraceEvent } from "./TraceEventProjection.js";
 
@@ -44,11 +47,8 @@ const RETAINED_TRACE_TYPES: ReadonlySet<string> = new Set([
   "screencast-frame",
 ]);
 
-const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) =>
-  value instanceof LosslessNumber && isSafeNumber(value.value)
-    ? Number(value.value)
-    : null;
+  value instanceof LosslessNumber ? recordedJsonNumber(value.value) : null;
 
 const ensureTraceHeapHeadroom = (
   inputBytes: number,
@@ -65,7 +65,10 @@ const ensureTraceHeapHeadroom = (
     );
 };
 
-const readRecord = (bytes: Buffer): SelectiveCaptureJsonResult => {
+const readRecord = (
+  bytes: Buffer,
+  limits: PlaywrightTraceLimits,
+): SelectiveCaptureJsonResult => {
   ensureTraceHeapHeadroom(bytes.length, 4);
   let value: string;
   try {
@@ -83,7 +86,8 @@ const readRecord = (bytes: Buffer): SelectiveCaptureJsonResult => {
     "Playwright trace",
     RETAINED_TRACE_TYPES,
     {
-      maximumNodes: PLAYWRIGHT_TRACE_LIMITS.factsBytes / 256,
+      maximumNodes: Math.floor(limits.facts_bytes / 256),
+      maximumDepth: limits.nesting_depth,
       beforeMaterialize: () => ensureTraceHeapHeadroom(bytes.length, 64),
     },
   );
@@ -106,7 +110,6 @@ interface TraceStreamInput {
   readonly signal?: AbortSignal;
 }
 
-/** A member's facts remain provisional until its ZIP stream verifies CRC and size. */
 class TraceStreamRead {
   readonly stream: TraceStream;
   readonly pending: TraceEvent[] = [];
@@ -116,7 +119,7 @@ class TraceStreamRead {
   constructor(readonly input: TraceStreamInput) {
     const { member, profileKnown } = input;
     this.stream = {
-      stream_id: traceIdentity("trace_stream", member.member_id),
+      stream_id: prefixedCanonicalId("trace_stream", member.member_id),
       member_id: member.member_id,
       role: member.path.endsWith(".network") ? "network" : "trace",
       version: profileKnown ? 10 : null,
@@ -144,9 +147,10 @@ class TraceStreamRead {
     }
     const version = number(raw.version);
     if (version !== null && version !== 10)
-      throw new AnalysisUnsupportedTargetError(
+      throw unsupportedTarget(
         PLAYWRIGHT_TRACE_OPERATION,
         inventory.artifact.path,
+        "playwright-trace",
         "Only Playwright trace version 10 is supported.",
       );
     if (version !== 10) {
@@ -170,7 +174,7 @@ class TraceStreamRead {
     const { inventory, member } = this.input;
     let parsed: SelectiveCaptureJsonResult;
     try {
-      parsed = readRecord(line.bytes);
+      parsed = readRecord(line.bytes, inventory.limits);
     } catch (cause) {
       if (!(cause instanceof CaptureFormatError)) throw cause;
       if (isParseLimit(cause, CAPTURE_FORMAT)) {
@@ -185,15 +189,9 @@ class TraceStreamRead {
             reportedLimitContext: {
               [nesting ? "nesting_levels" : "parser_nodes"]: maximum,
             },
-            ...fixedAllowanceOptions(
-              nesting
-                ? "The Playwright trace record nesting allowance"
-                : "The Playwright trace record parser allowance",
-              "parser",
-              {
-                limit: maximum,
-                unit: CAPTURE_LIMITS[name].unit,
-              },
+            ...playwrightTraceLimitRecovery(
+              nesting ? "nesting_depth" : "facts_bytes",
+              inventory.limits,
             ),
           },
         );
@@ -202,24 +200,15 @@ class TraceStreamRead {
       this.#headerSeen = true;
       return;
     }
+    const raw = parsed.kind === "skipped" ? undefined : parsed.value;
+    if (this.stream.role === "trace" && !this.#headerSeen) {
+      this.header(raw, line.line);
+      return;
+    }
     if (parsed.kind === "skipped") {
-      if (this.stream.role === "trace" && !this.#headerSeen) {
-        this.#headerSeen = true;
-        this.diagnostic(
-          line.line,
-          "missing-context-header",
-          "A trace member has no initial context-options record; its event version stays unknown.",
-        );
-        return;
-      }
       if (!this.omitted.has(parsed.type))
         inventory.reserve(512 + parsed.type.length * 12);
       this.omitted.set(parsed.type, (this.omitted.get(parsed.type) ?? 0) + 1);
-      return;
-    }
-    const raw = parsed.value;
-    if (this.stream.role === "trace" && !this.#headerSeen) {
-      this.header(raw, line.line);
       return;
     }
     if (!captureObject(raw) || typeof raw.type !== "string") {
@@ -241,16 +230,23 @@ class TraceStreamRead {
     }
     let event: TraceEvent | undefined;
     try {
-      event = projectTraceEvent(raw, {
-        event_id: traceIdentity("trace_event", [member.member_id, line.line]),
-        stream_id: this.stream.stream_id,
-        ordinal: line.line - 1,
-        source: {
-          member_id: member.member_id,
-          line: line.line,
-          record_pointer: raw.type === "resource-snapshot" ? "/snapshot" : "",
+      event = projectTraceEvent(
+        raw,
+        {
+          event_id: prefixedCanonicalId("trace_event", [
+            member.member_id,
+            line.line,
+          ]),
+          stream_id: this.stream.stream_id,
+          ordinal: line.line - 1,
+          source: {
+            member_id: member.member_id,
+            line: line.line,
+            record_pointer: raw.type === "resource-snapshot" ? "/snapshot" : "",
+          },
         },
-      });
+        inventory.limits.nesting_depth,
+      );
     } catch (cause) {
       if (!(cause instanceof CaptureFormatError)) throw cause;
       this.diagnostic(line.line, "malformed-record", cause.message);

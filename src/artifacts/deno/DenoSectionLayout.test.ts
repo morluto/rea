@@ -1,10 +1,7 @@
 import { expect, it } from "vitest";
 
-import {
-  MAX_DENO_REMOTE_BODY_BYTES,
-  MAX_DENO_SPECIFIER_TEXT_BYTES,
-  parseDenoSection,
-} from "./DenoSectionLayout.js";
+import { DEFAULT_DENO_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
+import { parseDenoSection } from "./DenoSectionLayout.js";
 import {
   buildDenoSection,
   defaultDenoMetadata,
@@ -88,7 +85,7 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
     caDataByteLength: 3,
     vfsCaseSensitivity: "insensitive",
   });
-  expect(parsed.npmSnapshotByteLength).toBe(3);
+  expect(parsed.npmSnapshot.length).toBe(3);
   expect(parsed.specifiers).toMatchObject({ count: 1_026, listing: "listed" });
   expect(parsed.redirects).toEqual({
     count: 1_025,
@@ -111,11 +108,70 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
   });
 });
 
-it("rejects a truncated length and a mismatched closing marker as malformed", async () => {
+it("reports a section cut inside a later fixed field as truncated", async () => {
+  const metadataBytes = Buffer.from(
+    JSON.stringify(defaultDenoMetadata()),
+    "utf8",
+  );
+  const section = buildDenoSection({ metadataBytes, specifiers: [] });
+  const cut = 8 + 8 + metadataBytes.length + 8 + 4;
+  await expect(
+    parseDenoSectionBytes(section.subarray(0, cut + 2)),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      offset: cut,
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});
+
+it.each([1, 3, 7])(
+  "reports a section cut inside its opening marker at %s bytes as truncated",
+  async (availableBytes) => {
+    const marker = DENO_FIXTURE_SECTION_MAGIC.subarray(0, availableBytes);
+    await expect(parseDenoSectionBytes(marker)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        offset: 0,
+        extent: {
+          availableBytes,
+          requiredBytes: DENO_FIXTURE_SECTION_MAGIC.length,
+        },
+      },
+    });
+  },
+);
+
+it.each([1, 3, 7])(
+  "reports a section cut inside its closing marker at %s bytes as truncated",
+  async (availableBytes) => {
+    const section = buildDenoSection();
+    const end =
+      section.length - (DENO_FIXTURE_SECTION_MAGIC.length - availableBytes);
+    await expect(
+      parseDenoSectionBytes(section.subarray(0, end)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        offset: end - availableBytes,
+        extent: {
+          availableBytes,
+          requiredBytes: DENO_FIXTURE_SECTION_MAGIC.length,
+        },
+      },
+    });
+  },
+);
+
+it("rejects an overlong payload declaration and a mismatched closing marker as malformed", async () => {
   await expect(
     parseDenoSectionBytes(buildDenoSection({ metadataLength: 1_000_000 })),
   ).rejects.toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringContaining("overruns"),
   });
   await expect(
@@ -123,7 +179,7 @@ it("rejects a truncated length and a mismatched closing marker as malformed", as
       buildDenoSection({ closingMagic: Buffer.from("xxxxxxxx") }),
     ),
   ).rejects.toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringContaining("closing marker"),
   });
 });
@@ -147,7 +203,11 @@ it("refuses metadata JSON above the named allowance before reading it as JSON", 
   bytes.writeBigUInt64LE(BigInt(claimed), DENO_FIXTURE_SECTION_MAGIC.length);
   await expect(parseDenoSectionBytes(bytes)).rejects.toMatchObject({
     reason: "limit",
-    message: expect.stringContaining("metadata JSON"),
+    readerLimit: {
+      parameter: "artifact_limits.deno.metadata_json_bytes",
+      effective_value: 8 * 1024 * 1024,
+      required_value: claimed,
+    },
   });
 });
 
@@ -161,24 +221,28 @@ it("refuses a specifier table above the named record allowance", async () => {
     ),
   ).rejects.toMatchObject({
     reason: "limit",
-    message: expect.stringContaining("specifier"),
+    readerLimit: {
+      parameter: "artifact_limits.deno.table_records",
+      effective_value: 100_000,
+      required_value: 100_001,
+    },
   });
 });
 
 it.each([
   {
     text: "file:///wire-specifier.ts",
-    limit: MAX_DENO_SPECIFIER_TEXT_BYTES,
+    limit: DEFAULT_DENO_READER_LIMITS.specifier_text_bytes,
     field: "specifier text",
   },
   {
     text: "wire-module",
-    limit: MAX_DENO_REMOTE_BODY_BYTES,
+    limit: DEFAULT_DENO_READER_LIMITS.remote_body_bytes,
     field: "remote module",
   },
   {
     text: "wire-transpiled",
-    limit: MAX_DENO_REMOTE_BODY_BYTES,
+    limit: DEFAULT_DENO_READER_LIMITS.remote_body_bytes,
     field: "remote transpiled",
   },
 ])(
@@ -197,11 +261,9 @@ it.each([
     const read = async (offset: number, length: number) =>
       bytes.subarray(offset, offset + length);
     await expect(parseDenoSection(bytes.length, read)).rejects.toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringContaining(`${field} length overruns`),
     });
-    // The same body could fit at this logical section size. The selected
-    // allowance must stop the parser before it tries to read the body.
     await expect(
       parseDenoSection(body + claimed + 64, read),
     ).rejects.toMatchObject({
@@ -232,7 +294,7 @@ it("stops on unrecognized remote flags and duplicate specifier ids", async () =>
       }),
     ),
   ).rejects.toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringContaining("duplicate specifier id"),
   });
 });
@@ -270,7 +332,6 @@ it("keeps decoded specifiers when another remote id is missing", async () => {
   expect(parsed.specifierText.has(2)).toBe(false);
 });
 
-// Empty snapshots and specifier tables leave only their length words before redirect rows.
 const REDIRECT_METADATA = Buffer.from('{"entrypoint_key":"main.ts"}');
 const REDIRECT_ROWS =
   DENO_FIXTURE_SECTION_MAGIC.length + 8 + REDIRECT_METADATA.length + 8 + 4 + 4;
@@ -293,11 +354,11 @@ it.each([false, true])(
       );
     };
     await expect(parseShort(1)).rejects.toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringMatching(/duplicate redirect specifier id 1/iu),
     });
     await expect(parseShort(2)).rejects.toMatchObject({
-      reason: "format",
+      reason: "malformed",
       message: expect.stringMatching(
         physicalEof ? /section read was short/iu : /overruns the section/iu,
       ),
@@ -310,13 +371,17 @@ it("keeps the redirect count allowance and rejects duplicate IDs across batches"
   overCount.writeUInt32LE(100_001, REDIRECT_ROWS - 4);
   await expect(parseDenoSectionBytes(overCount)).rejects.toMatchObject({
     reason: "limit",
-    fixedAllowance: { limit: 100_000, unit: "records" },
+    readerLimit: {
+      parameter: "artifact_limits.deno.table_records",
+      effective_value: 100_000,
+      unit: "count",
+    },
   });
   const sources = Array.from({ length: 1_024 }, (_, index) => index);
   await expect(
     parseDenoSectionBytes(redirectSection([...sources, 0])),
   ).rejects.toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringMatching(/duplicate redirect specifier id 0/iu),
   });
 });

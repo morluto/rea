@@ -3,6 +3,7 @@ import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { parseEnvironment } from "../config/environment.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -19,8 +20,8 @@ import { SUPPORTED_GHIDRA_VERSION } from "./GhidraReleasePolicy.js";
 import { readGhidraLanguageCatalog } from "./GhidraLanguageCatalog.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 
-// Abbreviated from Ghidra 12.1.4 Processors/x86/data/languages/x86.ldefs.
 const X86_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="x86"
@@ -75,8 +76,7 @@ const fixedImportTarget = (
     ? {
         ...executable,
         format,
-        entryPoint: "0x0",
-        entryPointSource: "0x0",
+        rawLoad: rawLoadAtEntry("0x0"),
       }
     : { ...executable, format };
 };
@@ -169,13 +169,15 @@ describe("Ghidra language override configuration", () => {
   it.each(["ARM:BELE:32:v8", "/x86:LE:32:default", "x86:LE:32:default "])(
     "still refuses the malformed language ID %j",
     (languageId) => {
-      const parsed = parseConfig({ REA_GHIDRA_LANGUAGE_ID: languageId });
+      const parsed = parseEnvironment({ REA_GHIDRA_LANGUAGE_ID: languageId });
       expect(parsed.ok).toBe(false);
     },
   );
 
   it("requires a language for a compiler spec, as analyzeHeadless does", () => {
-    const parsed = parseConfig({ REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" });
+    const parsed = parseEnvironment({
+      REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp",
+    });
     if (parsed.ok) throw new Error("Expected a configuration error");
     expect(projectAnalysisError(parsed.error)).toMatchObject({
       code: "configuration_invalid",
@@ -196,7 +198,7 @@ describe("Ghidra language override configuration", () => {
     ["REA_GHIDRA_LANGUAGE_ID", "x86:XE:32:default"],
     ["REA_GHIDRA_COMPILER_SPEC_ID", "borland cpp"],
   ])("rejects malformed %s %j without echoing it", (setting, value) => {
-    const parsed = parseConfig({
+    const parsed = parseEnvironment({
       REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
       [setting]: value,
     });
@@ -306,10 +308,19 @@ describe("Ghidra language catalog", () => {
       if (uncertain.ok) throw new Error("Expected a file size refusal");
       expect(projectAnalysisError(uncertain.error)).toMatchObject({
         code: "resource_constraint",
+        retryable: false,
         details: {
           operation: "resolve_analysis_profile",
           resource: "file-size",
           reported_limits: { boundary: "language_definition_bytes", maximum },
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "resolve_analysis_profile",
+            allowance: "The Ghidra language-definition read allowance",
+            allowance_kind: "input",
+            limit: maximum,
+            unit: "bytes",
+          },
           diagnostics: {
             path,
             setting: "REA_GHIDRA_LANGUAGE_ID",

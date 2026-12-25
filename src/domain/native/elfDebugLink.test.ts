@@ -57,7 +57,6 @@ it("uses the directory of a POSIX image path", () => {
     "/.debug/prog.debug",
     "/usr/lib/debug/prog.debug",
   ]);
-  // A POSIX file name may contain a backslash; it is not a separator here.
   expect(directoryStrings("/opt/a\\b/prog")).toEqual([
     "/opt/a\\b/.debug/prog.debug",
     "/usr/lib/debug/opt/a\\b/prog.debug",
@@ -148,7 +147,9 @@ it("accepts an explicit absence report", () => {
     candidate: null,
     verification: null,
     coverage: { status: "complete", examined_sections: 0 },
+    limitation_codes: ["standing_caveats"],
     limitations: [...ELF_DEBUG_LINK_LIMITATIONS],
   });
   expect(parsed.coverage.status).toBe("complete");
+  expect(parsed.limitation_codes).toEqual(["standing_caveats"]);
 });

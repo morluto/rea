@@ -1,12 +1,10 @@
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { buildManagedPeFixture } from "../../../scripts/fixtures/managed/pe.mjs";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -27,9 +25,7 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
     }),
   );
   const harness = await createApplicationMcpHarness({
-    session: composeBinarySession(new AnalysisProviderRegistry([]), [
-      new ManagedStaticProvider(),
-    ]),
+    session: createManagedStaticTestSession(),
   });
   onTestFinished(harness.close);
   const { client } = harness;

@@ -1,9 +1,4 @@
 ENTRY(rea_entry)
-/*
- * ESP32-C3 address ranges from ESP-IDF v6.1
- * components/soc/esp32c3/include/soc/soc.h. One program header per
- * memory keeps the ELF small; esptool reads sections.
- */
 PHDRS
 {
   drom PT_LOAD;

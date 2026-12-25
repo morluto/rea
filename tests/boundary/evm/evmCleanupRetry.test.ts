@@ -1,8 +1,15 @@
+import { answeringLimiterProbes } from "../../support/evm/answeringLimiterProbes.js";
+import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../../support/process/observePosixProcess.js";
 
 const LIMITS_PATH = "/proc/self/limits";
 const limitReport = [
@@ -203,7 +210,7 @@ it.each([
     const abortReason = { requested: "cancel during root cleanup" };
     const provider = new EvmoleInterfaceProvider(
       { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         const requestPath = spawn.arguments.at(-1);
         if (requestPath === undefined) throw new Error("Request path missing");
         const request = JSON.parse(await readFile(requestPath, "utf8")) as {
@@ -215,20 +222,7 @@ it.each([
         )
           await writeFile(request.reply_path, "malformed worker reply");
         else {
-          const bytes = Buffer.from("60006000f3", "hex");
-          await writeFile(
-            request.reply_path,
-            JSON.stringify({
-              ok: true,
-              version: "0.9.3",
-              bytecode: {
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                bytes: bytes.length,
-                hex: bytes.toString("hex"),
-              },
-              raw: { functions: [] },
-            }),
-          );
+          await writeFile(request.reply_path, emptyEvmoleReplyJson());
         }
         return spawnOwnedProviderProcess({
           ...spawn,
@@ -238,7 +232,7 @@ it.each([
             'process.stderr.write("controlled worker complete")',
           ],
         });
-      },
+      }),
       async () => {
         const runtime = await PrivateRuntimeRoot.create({
           prefix: "rea-evm-cleanup-retry-",
@@ -385,7 +379,7 @@ it("keeps a mixed root and reply-descriptor aggregate pending until both owners 
   let rootCloseAttempts = 0;
   const provider = new EvmoleInterfaceProvider(
     { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-    async (spawn) => {
+    answeringLimiterProbes(async (spawn) => {
       const requestPath = spawn.arguments.at(-1);
       if (requestPath === undefined) throw new Error("Request path missing");
       const request = JSON.parse(await readFile(requestPath, "utf8")) as {
@@ -400,7 +394,7 @@ it("keeps a mixed root and reply-descriptor aggregate pending until both owners 
         command: process.execPath,
         arguments: ["-e", 'process.stderr.write("controlled worker complete")'],
       });
-    },
+    }),
     async () => {
       const root = await PrivateRuntimeRoot.create({
         prefix: "rea-evm-mixed-owners-",
@@ -475,26 +469,13 @@ it("releases a retained process independently while a root cleanup retry remains
   let allowProcessCleanup = false;
   const provider = new EvmoleInterfaceProvider(
     { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-    async (spawn) => {
+    answeringLimiterProbes(async (spawn) => {
       const requestPath = spawn.arguments.at(-1);
       if (requestPath === undefined) throw new Error("Request path missing");
       const request = JSON.parse(await readFile(requestPath, "utf8")) as {
         reply_path: string;
       };
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: "0.9.3",
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw: { functions: [] },
-        }),
-      );
+      await writeFile(request.reply_path, emptyEvmoleReplyJson());
       const launched = await spawnOwnedProviderProcess({
         ...spawn,
         command: process.execPath,
@@ -512,7 +493,7 @@ it("releases a retained process independently while a root cleanup retry remains
           return cleanup();
         },
       };
-    },
+    }),
     async () => {
       const root = await PrivateRuntimeRoot.create({
         prefix: "rea-evm-process-root-retry-",
@@ -587,7 +568,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
   let allowRootClose = false;
   const provider = new EvmoleInterfaceProvider(
     { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-    async (spawn) => {
+    answeringLimiterProbes(async (spawn) => {
       const launched = await spawnOwnedProviderProcess({
         ...spawn,
         command: process.execPath,
@@ -611,7 +592,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
           return cleanup();
         },
       };
-    },
+    }),
     async () => {
       const root = await PrivateRuntimeRoot.create({
         prefix: "rea-evm-cancel-process-",
@@ -643,7 +624,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
     expect(original.cleanupPrimary?.cause).toBe(abortReason);
     if (pid === undefined) throw new Error("Owned worker pid was not captured");
     const ownedPid = pid;
-    expect(() => process.kill(ownedPid, 0)).not.toThrow();
+    await expectProcessRunning(ownedPid);
 
     const firstClose = await provider.close().then(
       () => undefined,
@@ -655,7 +636,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
     });
     expect(cleanupAttempts).toBe(2);
     expect(original.cleanupResources).toEqual([rootPath]);
-    expect(() => process.kill(ownedPid, 0)).toThrow();
+    expect(await processHasStopped(ownedPid)).toBe(true);
 
     await provider.close();
     expect(original.cleanupIncomplete).toBe(false);
@@ -696,7 +677,7 @@ it.each([
     let replyPath = "";
     const provider = new EvmoleInterfaceProvider(
       { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         const request = JSON.parse(
           await readFile(spawn.arguments.at(-1)!, "utf8"),
         ) as { reply_path: string };
@@ -721,10 +702,11 @@ it.each([
         const bytes = Buffer.from("60006000f3", "hex");
         const reply =
           scenario === "refusal"
-            ? { ok: false, reason: "format", message: "invalid carrier" }
+            ? { ok: false, reason: "malformed", message: "invalid carrier" }
             : {
                 ok: true,
-                version: scenario === "wrong-version" ? "0.0.0" : "0.9.3",
+                version:
+                  scenario === "wrong-version" ? "0.0.0" : EVMOLE_VERSION,
                 bytecode: {
                   sha256: createHash("sha256").update(bytes).digest("hex"),
                   bytes: bytes.length,
@@ -739,13 +721,12 @@ it.each([
           replyPath,
           scenario === "malformed-cancel" ? "malformed" : JSON.stringify(reply),
         );
-        // Controlled worker output, with a real owned process and actual reply FD.
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
           arguments: ["-e", ""],
         });
-      },
+      }),
       undefined,
       SIMULATED_LINUX_X64,
     );
@@ -913,7 +894,7 @@ it.each([
       scenario.endsWith("denied") || scenario === "physical-read";
     const provider = new EvmoleInterfaceProvider(
       { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         const request = JSON.parse(
           await readFile(spawn.arguments.at(-1)!, "utf8"),
         ) as { failure_marker_path: string };
@@ -928,7 +909,6 @@ it.each([
             new Error("physical marker EIO"),
             { code: "EIO" },
           );
-        // The inert owned child authors a controlled marker; this does not run EVMole or target bytecode.
         const launched = await spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -955,7 +935,7 @@ it.each([
             return cleanup();
           },
         };
-      },
+      }),
       undefined,
       SIMULATED_LINUX_X64,
     );
@@ -1024,7 +1004,7 @@ it("keeps the selected limiter and child environment together while later inspec
   };
   const provider = new EvmoleInterfaceProvider(
     environment,
-    async (spawn) => {
+    answeringLimiterProbes(async (spawn) => {
       expect(spawn.command).toBe(expectedLimiter);
       return spawnOwnedProviderProcess({
         ...spawn,
@@ -1034,7 +1014,7 @@ it("keeps the selected limiter and child environment together while later inspec
           "process.stdout.write(process.env.REA_ENV_MARKER, () => { process.exitCode = 9; })",
         ],
       });
-    },
+    }),
     undefined,
     SIMULATED_LINUX_X64,
   );
@@ -1069,9 +1049,8 @@ it.each([
     const callerReason = { requested: "stop inspection" };
     const provider = new EvmoleInterfaceProvider(
       { REA_EVM_PRLIMIT_COMMAND: process.execPath },
-      async () => {
+      answeringLimiterProbes(async () => {
         controller.abort(callerReason);
-        // An abort error raised while the caller's signal is also aborted.
         throw thrown === "reasonless"
           ? new DOMException("Aborted elsewhere", "AbortError")
           : Object.assign(new Error("The operation was aborted"), {
@@ -1082,7 +1061,7 @@ it.each([
                   ? callerReason
                   : { requested: "another owner's deadline" },
             });
-      },
+      }),
       undefined,
       SIMULATED_LINUX_X64,
     );

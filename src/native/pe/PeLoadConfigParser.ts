@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -19,11 +20,16 @@ import {
 } from "../../domain/binaryContainer.js";
 import {
   peDeclaredFileMappings,
-  readPeImage,
   readPeImageFromReader,
   type PeImage,
+  peImageRangeReader,
 } from "../../domain/native/peImage.js";
 import { peSectionVirtualExtent } from "../../domain/peSectionHeader.js";
+import { peImageBaseHex } from "../../domain/native/peAddressSpace.js";
+import {
+  peDirectorySizeAnomaly,
+  type PeHeaderAnomaly,
+} from "../../domain/native/peHeaderAnomalies.js";
 import {
   guardFlagRecord,
   loadConfigFieldCovered,
@@ -42,13 +48,12 @@ import {
   type PeLoadConfigRawField,
   type PeLoadConfigTls,
 } from "../../domain/native/peLoadConfig.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const PE_TLS_DIRECTORY = 9;
 const PE_LOAD_CONFIG_DIRECTORY = 10;
-/** Callback slots decoded between event-loop yields and cancellation checks. */
 const ENTRIES_PER_YIELD = 1024;
 
-/** Derived locations may be unmapped; ambiguous mappings remain malformed. */
 const optionalFileOffset = (lookup: () => number): number | null => {
   try {
     return lookup();
@@ -59,26 +64,17 @@ const optionalFileOffset = (lookup: () => number): number | null => {
   }
 };
 
-/** The parser-owned allowances an image can exhaust. */
 export const PE_LOAD_CONFIG_LIMITS = ["callbacks"] as const;
 export type PeLoadConfigLimit = (typeof PE_LOAD_CONFIG_LIMITS)[number];
 
-const hex = (value: bigint | number): string => `0x${value.toString(16)}`;
-
 type DirectorySpan = PeLoadConfigTls["directory"];
 
-/** One run of RVAs with a constant set of owning sections. */
 interface SectionSegment {
   readonly start: number;
   readonly owners: number;
   readonly name: string | null;
 }
 
-/**
- * Build the RVA-to-section lookup once per image. Section spans are split
- * into disjoint segments so each lookup is a binary search; an RVA owned by
- * more than one section still fails as ambiguous.
- */
 const sectionIndex = (
   sections: PeImage["sections"],
 ): ((rva: number) => SectionSegment | null) => {
@@ -110,17 +106,12 @@ const sectionIndex = (
     });
   }
   return (rva) => {
-    let low = 0;
-    let high = segments.length - 1;
-    let found: SectionSegment | undefined;
-    while (low <= high) {
-      const middle = (low + high) >>> 1;
-      const segment = segments[middle]!;
-      if (segment.start <= rva) {
-        found = segment;
-        low = middle + 1;
-      } else high = middle - 1;
-    }
+    const index =
+      partitionPoint(
+        segments.length,
+        (middle) => segments[middle]!.start <= rva,
+      ) - 1;
+    const found = index < 0 ? undefined : segments[index];
     if (found === undefined || found.owners === 0) return null;
     if (found.owners > 1)
       throw new BinaryMappingFailure(
@@ -135,28 +126,7 @@ const MAX_LOAD_CONFIG_READ_BYTES = 512;
 
 type PeRangeReader = (offset: number, length: number) => Promise<Buffer>;
 
-/**
- * Read one PE TLS directory and load configuration from a parsed PE image
- * without executing the image. Yields to the event loop and honors cancellation
- * every `ENTRIES_PER_YIELD` callback slots.
- */
-export const parsePeLoadConfigFromImage = async (
-  bytes: Buffer,
-  image: PeImage,
-  artifact: PeLoadConfig["artifact"],
-  input: InspectPeLoadConfigInput,
-  signal?: AbortSignal,
-): Promise<PeLoadConfig> =>
-  parsePeLoadConfigCore(
-    (offset, length) =>
-      Promise.resolve(bytes.subarray(offset, offset + length)),
-    image,
-    artifact,
-    input,
-    signal,
-  );
-
-const parsePeLoadConfigCore = async (
+export const parsePeLoadConfigFromReader = async (
   readBytes: PeRangeReader,
   image: PeImage,
   artifact: PeLoadConfig["artifact"],
@@ -167,7 +137,6 @@ const parsePeLoadConfigCore = async (
   const bits = image.bits;
   const base = image.image_base;
   const pointerWidth = bits === 64 ? 8 : 4;
-  // Build section and mapping indices only when directory 9 or 10 exists and needs them.
   let mappingIndex: FileMappingIndex | undefined;
   const getLookup = (): FileMappingIndex =>
     (mappingIndex ??= createFileMappingIndex(
@@ -178,25 +147,41 @@ const parsePeLoadConfigCore = async (
   const sectionAt = (rva: number): SectionSegment | null =>
     (cachedSections ??= sectionIndex(image.sections))(rva);
 
-  const dataDirectory = (index: number): DirectorySpan | null => {
+  const headerAnomalies: PeHeaderAnomaly[] = [...image.pe_header_anomalies];
+  const dataDirectory = (
+    index: number,
+    loaderBytes?: { readonly name: string; readonly bytes: number },
+  ): DirectorySpan | null => {
     const entry = image.pe_data_directories[index];
     if (entry === undefined) return null;
     const { address: rva, size } = entry;
-    if (rva === 0 && size === 0) return null;
-    if (rva === 0 || size === 0)
-      throw new BinaryFormatFailure(
-        "malformed",
-        `PE data directory ${String(index)} declares a zero RVA or size while the other field is nonzero`,
+    if (rva === 0) return null;
+    const short =
+      rva !== 0 && loaderBytes !== undefined && size < loaderBytes.bytes;
+    if (short)
+      headerAnomalies.push(
+        peDirectorySizeAnomaly(
+          loaderBytes.name,
+          index,
+          size,
+          loaderBytes.bytes,
+        ),
       );
-    if (!fitsRva(rva, size))
+    else if (size === 0)
       throw new BinaryFormatFailure(
         "malformed",
-        `PE data directory ${String(index)} RVA ${hex(rva)} span of ${String(size)} bytes extends beyond the 32-bit RVA space`,
+        `PE data directory ${String(index)} declares Size 0 at a nonzero RVA`,
+      );
+    const span = short ? loaderBytes.bytes : size;
+    if (!fitsRva(rva, span))
+      throw new BinaryFormatFailure(
+        "malformed",
+        `PE data directory ${String(index)} RVA ${hex(rva)} span of ${String(span)} bytes extends beyond the 32-bit RVA space`,
       );
     return {
       rva,
       size,
-      file_offset: getLookup().offset(base + BigInt(rva), size),
+      file_offset: getLookup().offset(base + BigInt(rva), span),
     };
   };
 
@@ -225,7 +210,10 @@ const parsePeLoadConfigCore = async (
   const tls = await readTls({
     readBytes,
     bits,
-    directory: dataDirectory(PE_TLS_DIRECTORY),
+    directory: dataDirectory(PE_TLS_DIRECTORY, {
+      name: "TLS",
+      bytes: TLS_STRUCT_BYTES[bits],
+    }),
     pointerWidth,
     locate,
     rvaOf,
@@ -272,38 +260,15 @@ const parsePeLoadConfigCore = async (
     machine: image.pe_machine,
     bits,
     architecture: image.architecture,
+    image_base: peImageBaseHex(base),
     tls,
     load_config: loadConfig,
     examined_callbacks: tls?.callbacks.length ?? 0,
+    header_anomalies: headerAnomalies,
     limitations: [...PE_LOAD_CONFIG_LIMITATIONS],
   };
 };
 
-/**
- * Read one PE TLS directory and load configuration without executing the image.
- * Yields to the event loop and honors cancellation every
- * `ENTRIES_PER_YIELD` callback slots.
- */
-export const parsePeLoadConfig = async (
-  bytes: Buffer,
-  artifact: PeLoadConfig["artifact"],
-  input: InspectPeLoadConfigInput,
-  signal?: AbortSignal,
-): Promise<PeLoadConfig> => {
-  assertArtifactReadActive(signal);
-  return parsePeLoadConfigFromImage(
-    bytes,
-    readPeImage(bytes),
-    artifact,
-    input,
-    signal,
-  );
-};
-
-/**
- * Read one PE TLS directory and load configuration from a verified
- * random-access handle without buffering the full PE image in memory.
- */
 export const parsePeLoadConfigFromHandle = async (
   handle: StableArtifactHandle,
   artifact: PeLoadConfig["artifact"],
@@ -312,13 +277,8 @@ export const parsePeLoadConfigFromHandle = async (
 ): Promise<PeLoadConfig> => {
   assertArtifactReadActive(signal);
   const image = await readPeImageFromReader(handle);
-  const readBytes: PeRangeReader = (offset, length) =>
-    length === 0
-      ? Promise.resolve(Buffer.alloc(0))
-      : offset >= 0 && offset + length <= handle.prefix.length
-        ? Promise.resolve(handle.prefix.subarray(offset, offset + length))
-        : handle.readRange(offset, length);
-  return parsePeLoadConfigCore(readBytes, image, artifact, input, signal);
+  const readBytes = peImageRangeReader(handle);
+  return parsePeLoadConfigFromReader(readBytes, image, artifact, input, signal);
 };
 
 const readTls = async ({
@@ -348,11 +308,6 @@ const readTls = async ({
 }): Promise<PeLoadConfigTls | null> => {
   if (directory === null) return null;
   const structBytes = TLS_STRUCT_BYTES[bits];
-  if (directory.size < structBytes)
-    throw new BinaryFormatFailure(
-      "malformed",
-      `TLS directory is ${String(directory.size)} bytes; PE${String(bits)} requires ${String(structBytes)}`,
-    );
   const tlsReader = new BinaryReader(
     await readBytes(directory.file_offset, structBytes),
     true,
@@ -388,7 +343,6 @@ const readTls = async ({
     if (startRva !== null && last !== null && last <= 0xffffffff) {
       const firstSection = sectionAt(startRva);
       const lastSection = sectionAt(last);
-      // A single segment establishes the same unambiguous owner throughout.
       rawSection =
         firstSection === lastSection ? (firstSection?.name ?? null) : null;
     }
@@ -416,8 +370,6 @@ const readTls = async ({
         );
         const prefix = mapping.prefix(slot, slots * pointerWidth);
         const wholeSlots = Math.floor((prefix?.size ?? 0) / pointerWidth);
-        // A window never crosses an unmapped or ambiguous range. Resolve the
-        // first unavailable slot exactly so its failure retains precedence.
         windowOffset =
           prefix !== null && wholeSlots > 0
             ? prefix.offset
@@ -448,6 +400,7 @@ const readTls = async ({
 
   return {
     directory,
+    structure_location: { offset: directory.file_offset, bytes: structBytes },
     start_address_of_raw_data: hex(start),
     end_address_of_raw_data: hex(end),
     raw_data_size: rawSize,
@@ -492,9 +445,6 @@ const readLoadConfig = async ({
       "malformed",
       `Load configuration Size ${String(size)} is shorter than its Size field`,
     );
-  // x86 images declare a 64-byte data directory for compatibility while the
-  // structure's own Size gives its real length; the loader reads Size bytes.
-  // Accept the larger Size only when those bytes are file-backed in one run.
   if (
     size > directory.size &&
     structOffset(directory.rva, size) !== directory.file_offset

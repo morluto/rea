@@ -15,49 +15,32 @@ import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type { ArtifactLimitBoundary } from "../artifactOperationError.js";
 import { BinaryReader } from "../binaryContainer.js";
-import { jsonParts } from "../jsonSerialization.js";
-import type {
-  InspectPeResourcesInput,
-  PeResourceIdentity,
-  PeResources,
+import { jsonByteLength } from "../jsonSerialization.js";
+import {
+  PE_RESOURCE_METADATA_BUDGET,
+  type InspectPeResourcesInput,
+  type PeResourceIdentity,
+  type PeResources,
 } from "../native/peResources.js";
 import { decodeLimit, type LimitRef } from "../parseFailure.js";
 import { peFailure, requirePeExtent } from "./peImageHeaders.js";
-import {
-  readPeResourceLayout,
-  readPeResourceLayoutAt,
-} from "./peResourceLayout.js";
+import { peDirectorySizeAnomaly } from "../native/peHeaderAnomalies.js";
+import { readPeResourceLayoutAt } from "./peResourceLayout.js";
+import type { PrefixedByteSource } from "../byteSource.js";
+import { bufferByteSource } from "../byteSource.js";
 
-/** Random-access byte source for streaming PE resource inventory parsing. */
-export interface PeResourceByteSource {
-  readonly size: number;
-  readonly prefix: Buffer;
-  readonly readRange: (offset: number, length: number) => Promise<Buffer>;
-}
-
-const bufferSource = (bytes: Buffer): PeResourceByteSource => ({
-  size: bytes.length,
-  prefix: bytes,
-  readRange: (offset, length) =>
-    Promise.resolve(bytes.subarray(offset, offset + length)),
-});
-
-type PeResourceLayout = ReturnType<typeof readPeResourceLayout>;
+type PeResourceLayout = Awaited<ReturnType<typeof readPeResourceLayoutAt>>;
 type PeResourceInventory = Omit<PeResources, "artifact">;
 
 type Range = { offset: number; bytes: number };
 type OccupiedRange = Range & {
   kind: "directory" | "name" | "data-entry" | "payload";
 };
-/** Complete PE resource result retained before a refusal. */
-const METADATA_BYTES = 8 * 1024 * 1024;
-/** The fixed allowance for retained resource metadata. */
 const METADATA_LIMIT = "pe_resource_metadata_bytes";
 const limit = (message: string, name: string, maximum: number): never => {
   throw decodeLimit("pe", message, { name, maximum });
 };
 
-/** The bound a PE resource decode limit constrains: retained metadata or directory entries. */
 export const peResourceLimitBoundary = (
   limit: LimitRef,
 ): ArtifactLimitBoundary | undefined =>
@@ -66,44 +49,11 @@ export const peResourceLimitBoundary = (
     : limit.name === PE_RESOURCE_ENTRY_LIMIT
       ? "capacity"
       : undefined;
-/** Count bytes through the canonical bounded JSON writer. */
-const jsonBytes = (value: unknown, maximum: number): number => {
-  let size = 0;
-  for (const part of jsonParts(value)) {
-    size += Buffer.byteLength(part, "utf8");
-    if (size > maximum) return size;
-  }
-  return size;
-};
 const identityKey = (id: PeResourceIdentity): string =>
   id.kind === "id" ? `id:${String(id.id)}` : `name:${id.utf16le_hex}`;
 
-/** Attach the selected carrier identity for the public PE resource report. */
-export const parsePeResources = async (
-  bytes: Buffer,
-  artifact: PeResources["artifact"],
-  input: InspectPeResourcesInput,
-  signal?: AbortSignal,
-): Promise<PeResources> =>
-  boundedResourceResult(
-    {
-      artifact,
-      ...(await parsePeResourceInventory(
-        bufferSource(bytes),
-        input.max_entries,
-        signal,
-        readPeResourceLayout(bytes),
-      )),
-    },
-    signal,
-  );
-
-/**
- * Decode PE resources from a verified random-access source without buffering
- * the full PE image in memory.
- */
 export const parsePeResourcesFromSource = async (
-  source: PeResourceByteSource,
+  source: PrefixedByteSource,
   artifact: PeResources["artifact"],
   input: InspectPeResourcesInput,
   signal?: AbortSignal,
@@ -122,13 +72,14 @@ export const parsePeResourcesFromSource = async (
         input.max_entries,
         signal,
         layout,
+        input.max_metadata_bytes,
       )),
     },
     signal,
+    input.max_metadata_bytes,
   );
 };
 
-/** Decode entries from an admitted layout without requiring a carrier identity. */
 export const readPeResourceEntries = async (
   bytes: Buffer,
   layout: PeResourceLayout,
@@ -137,12 +88,14 @@ export const readPeResourceEntries = async (
 ): Promise<PeResources["resources"]> =>
   boundedResourceResult(
     await parsePeResourceInventory(
-      bufferSource(bytes),
+      bufferByteSource(bytes),
       maxEntries,
       signal,
       layout,
+      PE_RESOURCE_METADATA_BUDGET.default_value,
     ),
     signal,
+    PE_RESOURCE_METADATA_BUDGET.default_value,
   ).resources;
 
 /**
@@ -152,10 +105,11 @@ export const readPeResourceEntries = async (
  * caller's cancellation rethrows `signal.reason`.
  */
 const parsePeResourceInventory = async (
-  source: PeResourceByteSource,
+  source: PrefixedByteSource,
   maxEntries: number,
   signal: AbortSignal | undefined,
   layout: PeResourceLayout,
+  metadataBudget: number,
 ): Promise<PeResourceInventory> => {
   signal?.throwIfAborted();
   const readBytes = (offset: number, length: number): Promise<Buffer> =>
@@ -169,11 +123,11 @@ const parsePeResourceInventory = async (
   let examined = 0;
   let metadataBytes = 0;
   const ensureCapacity = (projectedBytes: number): void => {
-    if (metadataBytes + projectedBytes > METADATA_BYTES)
+    if (metadataBytes + projectedBytes > metadataBudget)
       limit(
-        "PE resource metadata exceeds the 8 MiB complete-result allocation budget.",
+        `PE resource metadata exceeds max_metadata_bytes (${String(metadataBudget)}).`,
         METADATA_LIMIT,
-        METADATA_BYTES,
+        metadataBudget,
       );
   };
   const accountBytes = (projectedBytes: number): void => {
@@ -181,23 +135,21 @@ const parsePeResourceInventory = async (
     metadataBytes += projectedBytes;
   };
   const account = (value: unknown): void => {
-    // Rows are retained in arrays; reserve a separator along with each row.
-    accountBytes(jsonBytes(value, METADATA_BYTES - metadataBytes - 1) + 1);
+    accountBytes(jsonByteLength(value, metadataBudget - metadataBytes - 1) + 1);
   };
   const reserveDecodedName = (utf16Units: number): void => {
-    // A JSON string can need six ASCII bytes per UTF-16 code unit (for example,
-    // a control character encoded as `\\u0000`). The original spelling and
-    // its hex form are both retained in the result.
     const projectedBytes = 10 * utf16Units + 256;
     ensureCapacity(projectedBytes);
   };
   const root = layout.size === 0 ? 0 : layout.map(layout.rva, layout.size);
+  let walked = 0;
   const relative = (at: number, length: number): number => {
     if (!peResourceRangeFits(at, length, layout.size))
       peFailure(
-        "Resource directory offset leaves the declared resource interval.",
+        "Resource directory offset leaves the file-backed resource interval.",
       );
     requirePeExtent(source.size, root + at, length);
+    walked = Math.max(walked, at + length);
     return root + at;
   };
   const recordRange = (
@@ -388,12 +340,19 @@ const parsePeResourceInventory = async (
   return {
     format: layout.format,
     machine: layout.machine,
+    image_base: layout.imageBase,
     directory:
-      layout.size === 0
+      layout.size === 0 || layout.directoryAt === null
         ? null
         : {
             rva: layout.rva,
-            location: { offset: root, bytes: layout.size },
+            location: {
+              offset: root,
+              bytes: Math.max(
+                walked,
+                Math.min(layout.declaredSize, layout.size),
+              ),
+            },
             data_directory_location: { offset: layout.directoryAt, bytes: 8 },
           },
     directories,
@@ -404,6 +363,13 @@ const parsePeResourceInventory = async (
       examined_entries: examined,
       resources: resources.length,
     },
+    header_anomalies:
+      walked > layout.declaredSize
+        ? [
+            ...layout.headerAnomalies,
+            peDirectorySizeAnomaly("resource", 2, layout.declaredSize, walked),
+          ]
+        : [...layout.headerAnomalies],
     limitations: [
       "Static PE32/PE32+ type/name/language resource inventory; payloads other than RT_GROUP_ICON remain opaque.",
       "Icon candidates are resource-table relationships. Language fallback, image decoding and actual shell/window loading are not observed.",
@@ -415,13 +381,14 @@ const parsePeResourceInventory = async (
 const boundedResourceResult = <Report extends PeResourceInventory>(
   report: Report,
   signal: AbortSignal | undefined,
+  metadataBudget: number,
 ): Report => {
   signal?.throwIfAborted();
-  if (jsonBytes(report, METADATA_BYTES) > METADATA_BYTES)
+  if (jsonByteLength(report, metadataBudget) > metadataBudget)
     limit(
-      "PE resource result exceeds the 8 MiB allocation budget.",
+      `PE resource result exceeds max_metadata_bytes (${String(metadataBudget)}).`,
       METADATA_LIMIT,
-      METADATA_BYTES,
+      metadataBudget,
     );
   return report;
 };
@@ -444,13 +411,14 @@ const rejectOverlappingRanges = (ranges: OccupiedRange[]): void => {
   }
 };
 
-const readIconGroups = async (
-  readBytes: (offset: number, length: number) => Promise<Buffer>,
-  resources: PeResources["resources"],
-  account: (value: unknown) => void,
-  ensureCapacity: (projectedBytes: number) => void,
-): Promise<PeResources["icon_groups"]> => {
-  const imagesById = new Map<number, PeResources["resources"]>();
+const indexIconImages = (resources: PeResources["resources"]) => {
+  const imagesById = new Map<
+    number,
+    {
+      readonly indices: number[];
+      readonly byLanguage: Map<string, PeResources["resources"][number]>;
+    }
+  >();
   for (const resource of resources) {
     if (
       resource.type.kind !== "id" ||
@@ -458,11 +426,27 @@ const readIconGroups = async (
       resource.name.kind !== "id"
     )
       continue;
-    const candidates = imagesById.get(resource.name.id) ?? [];
-    candidates.push(resource);
-    imagesById.set(resource.name.id, candidates);
+    let candidates = imagesById.get(resource.name.id);
+    if (candidates === undefined) {
+      candidates = { indices: [], byLanguage: new Map() };
+      imagesById.set(resource.name.id, candidates);
+    }
+    candidates.indices.push(resource.index);
+    const language = identityKey(resource.language);
+    if (!candidates.byLanguage.has(language))
+      candidates.byLanguage.set(language, resource);
   }
+  return imagesById;
+};
+
+const readIconGroups = async (
+  readBytes: (offset: number, length: number) => Promise<Buffer>,
+  resources: PeResources["resources"],
+  account: (value: unknown) => void,
+  ensureCapacity: (projectedBytes: number) => void,
+): Promise<PeResources["icon_groups"]> => {
   const groups: PeResources["icon_groups"] = [];
+  let imagesById: ReturnType<typeof indexIconImages> | undefined;
   for (const group of resources) {
     if (group.type.kind !== "id" || group.type.id !== 14) continue;
     const { offset, bytes: size } = group.payload.location;
@@ -486,18 +470,15 @@ const readIconGroups = async (
       true,
       "pe",
     );
+    const imagesByName = (imagesById ??= indexIconImages(resources));
+    const language = identityKey(group.language);
     const images: PeResources["icon_groups"][number]["images"] = [];
     for (let index = 0; index < count; index++) {
       const at = index * entryBytes;
       const id = reader.u16(at + 12);
-      const candidates = imagesById.get(id) ?? [];
-      const exact = candidates.find(
-        (resource) =>
-          identityKey(resource.language) === identityKey(group.language),
-      );
-      // Indices are uint32 values and each needs at most ten decimal digits
-      // plus a comma. Check the expanded candidate list before allocating it.
-      ensureCapacity(302 + candidates.length * 11);
+      const candidates = imagesByName.get(id);
+      const exact = candidates?.byLanguage.get(language);
+      ensureCapacity(302 + (candidates?.indices.length ?? 0) * 11);
       const declaredBytes = reader.u32(at + 8);
       const image = {
         location: { offset: entriesOffset + at, bytes: entryBytes },
@@ -509,7 +490,7 @@ const readIconGroups = async (
         bit_count: reader.u16(at + 6),
         declared_bytes: declaredBytes,
         resource_id: id,
-        candidate_resource_indices: candidates.map(({ index }) => index),
+        candidate_resource_indices: candidates?.indices.slice() ?? [],
         same_language_resource_index: exact?.index ?? null,
         size_matches:
           exact === undefined

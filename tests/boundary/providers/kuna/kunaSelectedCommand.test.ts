@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect, it as test } from "vitest";
 
 import type { RetainedResourceScope } from "../../../../src/ports/AnalysisProvider.js";
+import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupLease.js";
 import { runKunaCommand } from "../../../../src/kuna/KunaCommand.js";
 import type { KunaInstallation } from "../../../../src/kuna/KunaInstallation.js";
 import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
@@ -53,7 +54,19 @@ const runInstallation = (
     deadline: { setting: "REA_KUNA_TIMEOUT_MS", source: "setting", ms: 5_000 },
     outputBytes: 4096,
     signal: new AbortController().signal,
-    retainFailedFileClose: (owner, path) => resources.retain(owner, path),
+    retainFailedFileClose: (owner, path) => {
+      const lease = new AnalysisCleanupLease(() => owner.close(), [path]);
+      resources.retain(
+        {
+          close: () => lease.release(),
+          get cleanupResources() {
+            return lease.cleanupResources;
+          },
+        },
+        path,
+      );
+      return lease;
+    },
   });
 
 it("uses the selected Kuna launcher and its sibling producer for readiness and commands", async () => {

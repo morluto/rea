@@ -1,7 +1,6 @@
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   assertArtifactReadActive,
-  ArtifactReaderFailure,
   yieldArtifactRead,
 } from "../../resources/index.js";
 import {
@@ -30,20 +29,22 @@ import {
   readElfSymbolFieldsAt,
 } from "../../domain/elfSymbol.js";
 import {
-  readElfGnuHashSymbolCount,
+  elfHashEntryLayout,
+  readElfGnuHashSymbolCountSteps,
   readElfHashSymbolCount,
-  type ElfGnuHashCountWalk,
   type ElfHashCountFailure,
+  type ElfHashEntryLayout,
   type ElfHashWordReader,
 } from "../../domain/elfHashSymbolCount.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
+  BINARY_HARDENING_TABLE_ENTRY_LIMIT,
   type BinaryHardeningImage,
   type BinaryHardeningRow,
   ELF_HARDENING_PROPERTIES,
   MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
   MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES,
-  MAX_BINARY_HARDENING_TABLE_ENTRIES,
+  normalizeBinaryHardeningTableEntryBudget,
 } from "../../domain/native/binaryHardening.js";
 import {
   elfNoteAlignment,
@@ -58,15 +59,21 @@ import {
   observeElfStringTableEntry,
 } from "../../domain/elfStringTable.js";
 import {
+  STREAM_WINDOW_BYTES,
+  HardeningSymbolNameWindow,
+} from "./HardeningSymbolNameWindow.js";
+import {
   type ElfNoteTableWalk,
   type GnuPropertyWord,
-  readGnuPropertyWords,
-  walkElfNoteTables,
+  readGnuPropertyWordsSteps,
 } from "../elf/ElfNoteParser.js";
 import {
-  BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
+  DEFAULT_NATIVE_STRUCTURE_BYTES,
+  nativeStructureFailure,
   BinaryReader,
+  exactBinaryNumber as exact,
 } from "../../domain/binaryContainer.js";
 import {
   ELF_PT_GNU_PROPERTY,
@@ -75,11 +82,17 @@ import {
   ELF_PT_INTERP,
   ELF_PT_NOTE,
   assertElfDeclaredRangesFromBuffer,
+  assertElfDeclaredRangesFromReader,
   readElfDirectoryFromBuffer,
-  readElfDirectoryFromBufferCooperative,
+  readElfDirectoryFromReader,
   type ElfProgramDeclaration,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const ET_EXEC = 2;
 const ET_DYN = 3;
@@ -94,7 +107,6 @@ const DF_1_PIE = 0x08000000n;
 const PF_X = 1;
 const GNU_PROPERTY_AARCH64_FEATURE_1_AND = 0xc0000000;
 const GNU_PROPERTY_X86_FEATURE_1_AND = 0xc0000002;
-/** Tags hardening reads as a single value. Repeating tags such as DT_NEEDED stay. */
 const SINGULAR_DYNAMIC_TAGS = new Set<bigint>([
   DT_HASH,
   DT_STRTAB,
@@ -115,7 +127,6 @@ const EM_ARM = 40;
 const EM_X86_64 = 62;
 const EM_AARCH64 = 183;
 const EM_RISCV = 243;
-/** Linux treats a missing PT_GNU_STACK as read-implies-exec on these machines. */
 const EXECUTABLE_STACK_DEFAULT = new Set([EM_386, EM_PPC, EM_ARM]);
 const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_PPC64,
@@ -124,28 +135,27 @@ const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_RISCV,
 ]);
 
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
-
-const budgetFailure = (count: number, label: string): BinaryResourceFailure =>
+const budgetFailure = (
+  count: number,
+  label: string,
+  maxTableEntries: number,
+): BinaryResourceFailure =>
   new BinaryResourceFailure(
     "structure",
-    MAX_BINARY_HARDENING_TABLE_ENTRIES,
-    `${label} has ${String(count)} entries, above the ${String(MAX_BINARY_HARDENING_TABLE_ENTRIES)}-entry structural budget. This release has no runtime override.`,
-    "structure",
+    maxTableEntries,
+    `${label} has ${String(count)} entries, above the ${String(maxTableEntries)}-entry max_table_entries table allowance.`,
+    BINARY_HARDENING_TABLE_ENTRY_LIMIT,
     "entries",
+    count,
   );
 
-const budget = (count: number, label: string): void => {
-  if (count > MAX_BINARY_HARDENING_TABLE_ENTRIES)
-    throw budgetFailure(count, label);
+const budget = (
+  count: number,
+  label: string,
+  maxTableEntries: number,
+): void => {
+  if (!(count <= maxTableEntries))
+    throw budgetFailure(count, label, maxTableEntries);
 };
 
 type RowInput = {
@@ -178,9 +188,7 @@ type LinkedProperty = "nx" | "relro" | "rpath" | "runpath";
 type SpanProgram = Exclude<ElfProgramDeclaration, { type: 2 }>;
 type FileMapping = {
   readonly offset: number;
-  /** File-backed bytes left in the owning PT_LOAD from this address. */
   readonly backed: bigint;
-  /** Bytes before another PT_LOAD maps the same addresses again. */
   readonly available: bigint;
 };
 type MapVa = (va: bigint, size: bigint) => FileMapping;
@@ -188,42 +196,87 @@ type MapVa = (va: bigint, size: bigint) => FileMapping;
 const isSpan = (program: ElfProgramDeclaration): program is SpanProgram =>
   program.type !== 2;
 
-/** Read ELF hardening from headers, program headers, notes, and dynamic symbols. */
+type HardeningStep = {
+  readonly kind: "read";
+  readonly offset: number;
+  readonly length: number;
+};
+type HardeningStepResult = Buffer;
+
+function* readSlice(
+  offset: number,
+  length: number,
+): Generator<HardeningStep, Buffer, HardeningStepResult> {
+  if (length <= 0) return Buffer.alloc(0);
+  return yield { kind: "read", offset, length };
+}
+
 export const readElfHardening = (
   bytes: Buffer,
   signal?: AbortSignal,
+  structureBytes?: number,
+  maxTableEntries?: number,
 ): BinaryHardeningImage => {
   assertArtifactReadActive(signal);
-  return hardeningFromDirectory(
-    bytes,
-    readElfDirectoryFromBuffer(bytes, OPERATION),
+  const directory = readElfDirectoryFromBuffer(bytes, OPERATION, {
+    structureBytes,
+  });
+  assertElfDeclaredRangesFromBuffer(bytes);
+  const steps = elfHardeningSteps(
+    bytes.length,
+    directory,
     signal,
+    structureBytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
+    normalizeBinaryHardeningTableEntryBudget(maxTableEntries),
   );
+  let next = steps.next();
+  while (!next.done) {
+    const step = next.value;
+    const end = Math.min(bytes.length, step.offset + step.length);
+    next = steps.next(bytes.subarray(step.offset, end));
+  }
+  return next.value;
 };
 
-/** A signal-owning inspection can pause while decoding ELF section names. */
-export const readElfHardeningCooperative = async (
-  bytes: Buffer,
+export const readElfHardeningFromHandle = async (
+  source: ByteSource,
   signal?: AbortSignal,
+  structureBytes?: number,
+  maxTableEntries?: number,
 ): Promise<BinaryHardeningImage> => {
-  if (signal === undefined) return readElfHardening(bytes);
   assertArtifactReadActive(signal);
-  const directory = await readElfDirectoryFromBufferCooperative(
-    bytes,
+  const directory = await readElfDirectoryFromReader(
+    source,
     () => yieldArtifactRead(signal),
     OPERATION,
+    { structureBytes },
   );
   assertArtifactReadActive(signal);
-  return hardeningFromDirectory(bytes, directory, signal);
+  await assertElfDeclaredRangesFromReader(source);
+  assertArtifactReadActive(signal);
+  const steps = elfHardeningSteps(
+    source.size,
+    directory,
+    signal,
+    structureBytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
+    normalizeBinaryHardeningTableEntryBudget(maxTableEntries),
+  );
+  let next = steps.next();
+  while (!next.done) {
+    assertArtifactReadActive(signal);
+    const { offset, length } = next.value;
+    next = steps.next(await readByteSourceSlice(source, offset, length));
+  }
+  return next.value;
 };
 
-const hardeningFromDirectory = (
-  bytes: Buffer,
+function* elfHardeningSteps(
+  fileSize: number,
   directory: ReturnType<typeof readElfDirectoryFromBuffer>,
-  signal?: AbortSignal,
-): BinaryHardeningImage => {
-  // A report needs every declared payload, not only the tables that name them.
-  assertElfDeclaredRangesFromBuffer(bytes);
+  signal: AbortSignal | undefined,
+  structureBytes: number,
+  maxTableEntries: number,
+): Generator<HardeningStep, BinaryHardeningImage, HardeningStepResult> {
   const { bits, little, machine, programs, sections } = directory;
   const headerWidth = bits === 64 ? 56 : 32;
   const propertyAlign = bits === 64 ? 8 : 4;
@@ -254,23 +307,33 @@ const hardeningFromDirectory = (
   if (dynamicPrograms.length > 1)
     malformed("ELF image has more than one PT_DYNAMIC");
   const interp = one(ELF_PT_INTERP, "PT_INTERP");
-  if (interp !== null) admitInterp(bytes, interp);
+  if (interp !== null) yield* admitInterp(interp);
   const stack = one(ELF_PT_GNU_STACK, "PT_GNU_STACK");
   const relro = one(ELF_PT_GNU_RELRO, "PT_GNU_RELRO");
   const propertyProgram = one(ELF_PT_GNU_PROPERTY, "PT_GNU_PROPERTY");
   const dynamic =
     dynamicPrograms[0] === undefined
       ? null
-      : readDynamic(bytes, dynamicPrograms[0], bits, little, mapVa);
+      : yield* readDynamic(
+          fileSize,
+          dynamicPrograms[0],
+          bits,
+          little,
+          mapVa,
+          structureBytes,
+          maxTableEntries,
+        );
   let symbols: SymbolScan;
   try {
-    symbols = readSymbols(
-      bytes,
+    symbols = yield* readSymbols(
+      fileSize,
       sections,
       dynamic,
       little,
       mapVa,
       bits,
+      machine,
+      maxTableEntries,
       signal,
     );
   } catch (cause) {
@@ -283,8 +346,8 @@ const hardeningFromDirectory = (
       ...EMPTY_SYMBOL_MATCHES,
     };
   }
-  const features = readFeatureNotes(
-    bytes,
+  const features = yield* readFeatureNotes(
+    fileSize,
     sections,
     propertyProgram,
     programs.filter(
@@ -294,6 +357,30 @@ const hardeningFromDirectory = (
     propertyAlign,
     signal,
   );
+  const rpathRow =
+    directory.elf_type !== ET_EXEC && directory.elf_type !== ET_DYN
+      ? row({
+          property: "rpath",
+          state: "not_applicable",
+          confidence: "observed",
+          basis: `e_type ${String(directory.elf_type)} is neither ET_EXEC nor ET_DYN, so this linked-image property does not apply.`,
+          location: { offset: 16, bytes: 2 },
+        })
+      : programs.length === 0
+        ? unreadProgramsRow("rpath")
+        : yield* pathRow("rpath", "DT_RPATH", dynamic);
+  const runpathRow =
+    directory.elf_type !== ET_EXEC && directory.elf_type !== ET_DYN
+      ? row({
+          property: "runpath",
+          state: "not_applicable",
+          confidence: "observed",
+          basis: `e_type ${String(directory.elf_type)} is neither ET_EXEC nor ET_DYN, so this linked-image property does not apply.`,
+          location: { offset: 16, bytes: 2 },
+        })
+      : programs.length === 0
+        ? unreadProgramsRow("runpath")
+        : yield* pathRow("runpath", "DT_RUNPATH", dynamic);
   const linkedRow = (
     property: LinkedProperty,
     build: () => BinaryHardeningRow,
@@ -341,8 +428,8 @@ const hardeningFromDirectory = (
       "AArch64 BTI and PAC",
       features,
     ),
-    linkedRow("rpath", () => pathRow("rpath", "DT_RPATH", dynamic)),
-    linkedRow("runpath", () => pathRow("runpath", "DT_RUNPATH", dynamic)),
+    rpathRow,
+    runpathRow,
     strippedRow(sections, bits),
   ];
   if (
@@ -361,15 +448,20 @@ const hardeningFromDirectory = (
     slice: null,
     rows,
   };
-};
+}
 
-/** PIE reads this header's presence, so it must name a loadable path. */
-const admitInterp = (bytes: Buffer, interp: SpanProgram): void => {
+function* admitInterp(
+  interp: SpanProgram,
+): Generator<HardeningStep, void, HardeningStepResult> {
   const end = exact(interp.file_offset + interp.file_size, "PT_INTERP range");
   const start = exact(interp.file_offset, "PT_INTERP range");
-  if (interp.file_size < 2n || bytes[start] === 0 || bytes[end - 1] !== 0)
+  if (interp.file_size < 2n)
     malformed("ELF PT_INTERP is not a nonempty NUL-terminated path");
-};
+  const first = yield* readSlice(start, 1);
+  const last = yield* readSlice(end - 1, 1);
+  if (first[0] === 0 || last[0] !== 0)
+    malformed("ELF PT_INTERP is not a nonempty NUL-terminated path");
+}
 
 const mapVirtualAddress = (
   loads: readonly SpanProgram[],
@@ -396,8 +488,6 @@ const mapVirtualAddress = (
       backed: load.file_size - delta,
     });
   }
-  // Loads with the same address-to-file translation name the same bytes, so
-  // they are one interpretation rather than a conflict.
   const first = matches[0];
   if (
     first === undefined ||
@@ -406,9 +496,6 @@ const mapVirtualAddress = (
     malformed("ELF virtual address does not map through exactly one PT_LOAD");
   const { load: owner, offset, backed } = first;
   const translation = owner.file_offset - owner.virtual_address;
-  // Another PT_LOAD inside the span maps those addresses again. Different file
-  // bytes, or a zero-filled tail of an equivalent load, change their
-  // interpretation, so the whole range must end before that point.
   let available = backed;
   for (const load of loads) {
     if (load === owner || load.memory_size === 0n) continue;
@@ -435,28 +522,32 @@ type DynamicTable = {
   readonly flags: bigint;
   readonly flags1: bigint;
   readonly entries: ReadonlyMap<bigint, DynamicEntry>;
-  readonly strings: Buffer | null;
+  readonly stringSize: number | null;
   readonly stringFileOffset: number | null;
 };
 
-/** Read a PT_DYNAMIC span already admitted by the shared declared-range pass. */
-const readDynamic = (
-  bytes: Buffer,
+function* readDynamic(
+  fileSize: number,
   program: Extract<ElfProgramDeclaration, { type: 2 }>,
   bits: 32 | 64,
   little: boolean,
   mapVa: MapVa,
-): DynamicTable => {
+  structureBytes: number,
+  maxTableEntries: number,
+): Generator<HardeningStep, DynamicTable, HardeningStepResult> {
   const offset = exact(program.offset, "PT_DYNAMIC offset");
   const size = exact(program.size, "PT_DYNAMIC size");
   const { width, trailingBytes } = elfDynamicTableGeometry(size, bits);
   if (trailingBytes !== 0)
     malformed("ELF PT_DYNAMIC size is not a whole number of entries");
+  if (size > structureBytes)
+    throw nativeStructureFailure("The ELF dynamic table", size, structureBytes);
   const count = size / width;
-  budget(count, "ELF dynamic table");
+  budget(count, "ELF dynamic table", maxTableEntries);
   const entries = new Map<bigint, DynamicEntry>();
+  const dynamicSlice = yield* readSlice(offset, size);
   const walked = walkElfDynamicTable<never>(
-    bytes.subarray(offset, offset + size),
+    dynamicSlice,
     { bits, littleEndian: little },
     SINGULAR_DYNAMIC_TAGS,
     ({ tag, value, offset: entryOffset, singleton }) => {
@@ -476,30 +567,28 @@ const readDynamic = (
   const strsz = entries.get(DT_STRSZ);
   if ((strtab === undefined) !== (strsz === undefined))
     malformed("ELF dynamic string table is missing DT_STRTAB or DT_STRSZ");
-  let strings: Buffer | null = null;
+  let stringSize: number | null = null;
   let stringFileOffset: number | null = null;
   if (strtab !== undefined && strsz !== undefined) {
-    const stringSize = exact(strsz.value, "DT_STRSZ");
+    stringSize = exact(strsz.value, "DT_STRSZ");
     stringFileOffset = mapVa(strtab.value, strsz.value).offset;
-    if (stringSize > bytes.length - stringFileOffset)
+    if (stringSize > fileSize - stringFileOffset)
       malformed("ELF dynamic string table extends outside the file");
-    strings = bytes.subarray(stringFileOffset, stringFileOffset + stringSize);
   }
   return {
     flags: entries.get(DT_FLAGS)?.value ?? 0n,
     flags1: entries.get(DT_FLAGS_1)?.value ?? 0n,
     entries,
-    strings,
+    stringSize,
     stringFileOffset,
   };
-};
+}
 
 type SymbolName = {
   readonly name: string;
   readonly offset: number;
   readonly bytes: number;
 };
-/** `unresolved` keeps any hardening signs read so far. A sign among them still counts. */
 type SymbolScan =
   | {
       readonly state: "absent" | "scanned";
@@ -524,22 +613,20 @@ const isStackProtectorSymbol = (name: string): boolean =>
 const isFortifySymbol = (name: string): boolean =>
   name === "__fortify_fail" ||
   name === "__chk_fail" ||
-  (name.startsWith("__") && name.endsWith("_chk"));
+  (name.startsWith("__") &&
+    (name.endsWith("_chk") || name.endsWith("_chkieee128")));
 
-/**
- * The loader reads DT_SYMTAB and DT_STRTAB, so section headers cannot declare
- * imports. An SHT_DYNSYM section only supplies a count DT_HASH and DT_GNU_HASH
- * leave open, and only while it names the same tables.
- */
-const readSymbols = (
-  bytes: Buffer,
+function* readSymbols(
+  fileSize: number,
   sections: readonly NativeSection[],
   dynamic: DynamicTable | null,
   little: boolean,
   mapVa: MapVa,
   bits: 32 | 64,
+  machine: number,
+  maxTableEntries: number,
   signal?: AbortSignal,
-): SymbolScan => {
+): Generator<HardeningStep, SymbolScan, HardeningStepResult> {
   const dynsym = uniqueKeyed(
     keyedBy(sections, ({ type }) => type),
     SHT_DYNSYM,
@@ -560,11 +647,28 @@ const readSymbols = (
   const syment = dynamic.entries.get(DT_SYMENT);
   if (syment !== undefined && syment.value !== BigInt(width))
     malformed("ELF DT_SYMENT does not match the ELF class symbol width");
-  if (dynamic.strings === null || dynamic.stringFileOffset === null)
+  if (dynamic.stringSize === null || dynamic.stringFileOffset === null)
     malformed("ELF DT_SYMTAB is present without a dynamic string table");
   const count =
-    symbolCount(bytes, dynamic, bits, little, mapVa, signal) ??
-    agreeingSectionCount(sections, section, dynamic, symtab, width, mapVa);
+    (yield* symbolCount(
+      fileSize,
+      dynamic,
+      bits,
+      little,
+      machine,
+      mapVa,
+      maxTableEntries,
+      signal,
+    )) ??
+    agreeingSectionCount(
+      sections,
+      section,
+      dynamic,
+      symtab,
+      width,
+      mapVa,
+      maxTableEntries,
+    );
   if (count === null)
     return {
       state: "unresolved",
@@ -573,22 +677,20 @@ const readSymbols = (
         : "Neither DT_HASH nor DT_GNU_HASH is present and no agreeing SHT_DYNSYM section gives the count, so the dynamic symbol table could not be read.",
       ...EMPTY_SYMBOL_MATCHES,
     };
-  budget(count, "ELF dynamic symbol table");
+  budget(count, "ELF dynamic symbol table", maxTableEntries);
   const base = mapVa(symtab.value, BigInt(count * width)).offset;
-  if (count * width > bytes.length - base)
+  if (count * width > fileSize - base)
     malformed("ELF dynamic symbol table extends outside the file");
-  return readSymbolNames(
-    bytes,
+  return yield* readSymbolNames(
     base,
     count,
     bits,
     little,
-    dynamic.strings,
     dynamic.stringFileOffset,
+    dynamic.stringSize,
   );
-};
+}
 
-/** The SHT_DYNSYM count, or null unless it names the dynamic tables' bytes. */
 const agreeingSectionCount = (
   sections: readonly NativeSection[],
   dynsym: NativeSection | undefined,
@@ -596,6 +698,7 @@ const agreeingSectionCount = (
   symtab: DynamicEntry,
   width: number,
   mapVa: MapVa,
+  maxTableEntries: number,
 ): number | null => {
   if (dynsym === undefined) return null;
   const strings = sections[dynsym.link];
@@ -617,7 +720,7 @@ const agreeingSectionCount = (
   if (size % width !== 0)
     malformed("ELF SHT_DYNSYM size is not a whole number of symbols");
   const count = size / width;
-  budget(count, "ELF dynamic symbol table");
+  budget(count, "ELF dynamic symbol table", maxTableEntries);
   return mapVa(symtab.value, dynsym.size).offset ===
     exact(dynsym.offset, "SHT_DYNSYM offset")
     ? count
@@ -626,24 +729,35 @@ const agreeingSectionCount = (
 
 const STB_LOCAL = 0;
 
-const readSymbolNames = (
-  bytes: Buffer,
+function* readSymbolNames(
   offset: number,
   count: number,
   bits: 32 | 64,
   little: boolean,
-  strings: Buffer,
   stringFileOffset: number,
-): SymbolScan => {
+  stringSize: number,
+): Generator<HardeningStep, SymbolScan, HardeningStepResult> {
   const width = elfSymbolSize(bits);
+  const entriesPerChunk = Math.max(1, Math.floor(STREAM_WINDOW_BYTES / width));
+  let symChunk: Buffer = Buffer.alloc(0);
+  let symChunkFirst = 0;
+  let symChunkCount = 0;
+  const stringEnd = stringFileOffset + stringSize;
+  const names = new HardeningSymbolNameWindow();
   let stackProtector: SymbolName | undefined;
   let fortify: SymbolName | undefined;
   let scanned = 0;
   let unterminated = false;
   for (let index = 0; index < count; index += 1) {
+    if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
+      const batch = Math.min(entriesPerChunk, count - index);
+      symChunk = yield* readSlice(offset + index * width, batch * width);
+      symChunkFirst = index;
+      symChunkCount = batch;
+    }
     const symbol = readElfSymbolFieldsAt(
-      bytes,
-      offset + index * width,
+      symChunk,
+      (index - symChunkFirst) * width,
       bits,
       little,
     );
@@ -655,11 +769,19 @@ const readSymbolNames = (
     )
       continue;
     const nameOffset = symbol.name_offset;
-    const observed = observeElfStringTableEntry(
-      strings,
-      nameOffset,
-      MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
-    );
+    if (nameOffset < 0 || nameOffset >= stringSize)
+      malformed("ELF dynamic symbol name offset is outside the string table");
+    const absPos = stringFileOffset + nameOffset;
+    const remaining = stringEnd - absPos;
+    const observed =
+      names.cachedAt(absPos, remaining) ??
+      names.replace(
+        absPos,
+        remaining,
+        yield* readSlice(absPos, names.readLength(remaining)),
+      );
+    if (observed.state === "outside")
+      malformed("ELF dynamic symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)
       return {
@@ -668,19 +790,15 @@ const readSymbolNames = (
         stackProtector,
         fortify,
       };
-    if (observed.state === "outside")
-      malformed("ELF dynamic symbol name offset is outside the string table");
-    // A name past the window is unresolved. Later symbols can still carry the sign.
     if (observed.state === "truncated") {
       unterminated = true;
       continue;
     }
-    // The "__" prefix and "_chk" suffix can overlap in "__chk".
     if (
       (stackProtector === undefined || fortify === undefined) &&
       observed.contentBytes >= 5 &&
-      strings[nameOffset] === 0x5f &&
-      strings[nameOffset + 1] === 0x5f
+      observed.bytes[0] === 0x5f &&
+      observed.bytes[1] === 0x5f
     ) {
       const name = elfStringTableText(observed) ?? "";
       if (stackProtector === undefined && isStackProtectorSymbol(name))
@@ -705,106 +823,185 @@ const readSymbolNames = (
         fortify,
       }
     : { state: "scanned", stackProtector, fortify };
+}
+
+const admitHashCount = (
+  counted: Result<number | null, ElfHashCountFailure>,
+  maxTableEntries: number,
+): number | null => {
+  if (counted.ok) return counted.value;
+  if (counted.error.kind === "budget")
+    throw budgetFailure(
+      counted.error.count,
+      `ELF ${counted.error.label}`,
+      maxTableEntries,
+    );
+  return malformed(`ELF ${counted.error.message}`);
 };
 
-const hashWords = (
-  reader: BinaryReader,
+function* readHashCount(
+  fileSize: number,
   va: bigint,
+  entry: ElfHashEntryLayout,
   mapVa: MapVa,
-): ElfHashWordReader => {
+  maxTableEntries: number,
+): Generator<HardeningStep, number | null, HardeningStepResult> {
   const mapping = mapVa(va, 4n);
-  return (relative) => {
-    // Hash readers may jump over bloom filters or chains. Validate the whole
-    // prefix, including skipped bytes, in the same file-backed mapping.
+  const headerBytes = 2 * entry.bytes;
+  const headerLen = Math.min(
+    headerBytes,
+    Math.max(0, fileSize - mapping.offset),
+    Number(
+      mapping.available < BigInt(headerBytes)
+        ? mapping.available
+        : BigInt(headerBytes),
+    ),
+  );
+  const headerBuf = yield* readSlice(mapping.offset, headerLen);
+  const headerReader = new BinaryReader(headerBuf, entry.little, "elf");
+  const readWord: ElfHashWordReader = (relative) => {
     const end = BigInt(relative + 4);
     if (end > mapping.backed) return err("is not file-backed in its PT_LOAD");
     if (end > mapping.available) return err("crosses another PT_LOAD mapping");
     const at = mapping.offset + relative;
-    if (at > reader.bytes.length - 4) return err("extends outside the file");
-    return ok(reader.u32(at));
+    if (at > fileSize - 4) return err("extends outside the file");
+    if (relative + 4 <= headerBuf.length) return ok(headerReader.u32(relative));
+    return ok(0);
   };
-};
+  return admitHashCount(
+    readElfHashSymbolCount(readWord, maxTableEntries, entry),
+    maxTableEntries,
+  );
+}
 
-const finishGnuHashCount = (
-  walk: ElfGnuHashCountWalk,
-  signal: AbortSignal | undefined,
-): Result<number | null, ElfHashCountFailure> => {
-  for (let step = walk.next(); ; step = walk.next()) {
-    if (step.done === true) return step.value;
-    assertArtifactReadActive(signal);
-  }
-};
-
-const admitHashCount = (
-  counted: Result<number | null, ElfHashCountFailure>,
-): number | null => {
-  if (counted.ok) return counted.value;
-  if (counted.error.kind === "budget")
-    throw budgetFailure(counted.error.count, `ELF ${counted.error.label}`);
-  return malformed(`ELF ${counted.error.message}`);
-};
-
-const symbolCount = (
-  bytes: Buffer,
-  dynamic: DynamicTable,
+function* readGnuHashCount(
+  fileSize: number,
+  va: bigint,
   bits: 32 | 64,
   little: boolean,
   mapVa: MapVa,
+  maxTableEntries: number,
   signal?: AbortSignal,
-): number | null => {
+): Generator<HardeningStep, number | null, HardeningStepResult> {
+  const mapping = mapVa(va, 4n);
+  const wordBytes = bits === 64 ? 8 : 4;
+  const maxAvail = Math.min(
+    fileSize - mapping.offset,
+    mapping.available > BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number.MAX_SAFE_INTEGER
+      : Number(mapping.available),
+  );
+  let winStart = 0;
+  let winBuf: Buffer = Buffer.alloc(0);
+  let winReader = new BinaryReader(winBuf, little, "elf");
+  const steps = readElfGnuHashSymbolCountSteps(wordBytes, maxTableEntries);
+  let next = steps.next();
+  while (!next.done) {
+    const step = next.value;
+    if (step === undefined) {
+      assertArtifactReadActive(signal);
+      next = steps.next(ok(0));
+      continue;
+    }
+    const boundsOnly = typeof step === "object";
+    const relative = boundsOnly ? step.offset : step;
+    const end = BigInt(relative + 4);
+    if (end > mapping.backed) {
+      next = steps.next(err("is not file-backed in its PT_LOAD"));
+      continue;
+    }
+    if (end > mapping.available) {
+      next = steps.next(err("crosses another PT_LOAD mapping"));
+      continue;
+    }
+    const at = mapping.offset + relative;
+    if (relative < 0 || at > fileSize - 4) {
+      next = steps.next(err("extends outside the file"));
+      continue;
+    }
+    if (boundsOnly) {
+      next = steps.next(ok(0));
+      continue;
+    }
+    if (
+      winBuf.length === 0 ||
+      relative < winStart ||
+      relative + 4 > winStart + winBuf.length
+    ) {
+      const windowSize = relative < 16 ? 16 : STREAM_WINDOW_BYTES;
+      const readLen = Math.min(windowSize, Math.max(0, maxAvail - relative));
+      if (readLen < 4) {
+        next = steps.next(err("extends outside the file"));
+        continue;
+      }
+      winBuf = yield* readSlice(mapping.offset + relative, readLen);
+      winStart = relative;
+      winReader = new BinaryReader(winBuf, little, "elf");
+    }
+    next = steps.next(ok(winReader.u32(relative - winStart)));
+  }
+  return admitHashCount(next.value, maxTableEntries);
+}
+
+function* symbolCount(
+  fileSize: number,
+  dynamic: DynamicTable,
+  bits: 32 | 64,
+  little: boolean,
+  machine: number,
+  mapVa: MapVa,
+  maxTableEntries: number,
+  signal?: AbortSignal,
+): Generator<HardeningStep, number | null, HardeningStepResult> {
   const hash = dynamic.entries.get(DT_HASH);
   const gnu = dynamic.entries.get(DT_GNU_HASH);
-  const reader = new BinaryReader(bytes, little, "elf");
   const classic =
     hash === undefined
       ? null
-      : admitHashCount(
-          readElfHashSymbolCount(
-            hashWords(reader, hash.value, mapVa),
-            MAX_BINARY_HARDENING_TABLE_ENTRIES,
-          ),
+      : yield* readHashCount(
+          fileSize,
+          hash.value,
+          elfHashEntryLayout({ machine, bits, little }),
+          mapVa,
+          maxTableEntries,
         );
   const gnuCount =
     gnu === undefined
       ? null
-      : admitHashCount(
-          finishGnuHashCount(
-            readElfGnuHashSymbolCount(
-              hashWords(reader, gnu.value, mapVa),
-              bits === 64 ? 8 : 4,
-              MAX_BINARY_HARDENING_TABLE_ENTRIES,
-            ),
-            signal,
-          ),
+      : yield* readGnuHashCount(
+          fileSize,
+          gnu.value,
+          bits,
+          little,
+          mapVa,
+          maxTableEntries,
+          signal,
         );
   if (classic !== null && gnuCount !== null && classic !== gnuCount)
     malformed("ELF DT_HASH and DT_GNU_HASH report different symbol counts");
   return classic ?? gnuCount;
-};
+}
 
 interface FeatureNotes {
   readonly words: Map<number, GnuPropertyWord>;
-  /** True when section headers or PT_GNU_PROPERTY were available to search. */
   readonly searched: boolean;
-  /** Why the search stopped short, so an absent word is not an absent feature. */
   readonly incomplete: string | null;
 }
 
 const noteTable = (
-  bytes: Buffer,
+  fileSize: number,
   offset: number,
   size: number,
   alignment: number | bigint,
   label: string,
 ): ElfNoteTableWalk => {
-  if (size > bytes.length - offset)
+  if (size > fileSize - offset)
     malformed(`ELF ${label} extends outside the file`);
   return { offset, size, alignment };
 };
 
 type NoteOverlap = "uncovered" | "cut" | "framing";
 
-/** Effective alignment at a table boundary, or `null` when tables there disagree. */
 const recordBoundary = (
   boundaries: Map<number, number | null>,
   at: number,
@@ -817,11 +1014,6 @@ const recordBoundary = (
   );
 };
 
-/**
- * Offsets inside the accepted streams where the effective note alignment
- * changes. A candidate that spans one of them cannot frame every note the way
- * the accepted tables do.
- */
 const alignmentChanges = (accepted: readonly ElfNoteTableWalk[]): number[] => {
   const changes: number[] = [];
   let previous: number | null = null;
@@ -838,22 +1030,13 @@ const changesInside = (
   offset: number,
   end: number,
 ): boolean => {
-  let low = 0;
-  let high = changes.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((changes[middle] ?? 0) <= offset) low = middle + 1;
-    else high = middle;
-  }
+  const low = partitionPoint(
+    changes.length,
+    (middle) => (changes[middle] ?? 0) <= offset,
+  );
   return (changes[low] ?? end) < end;
 };
 
-/**
- * A section and a program header often name the same bytes, and walking both
- * charges every note twice. Earlier tiers win, and the lowest offset wins
- * within a tier. Matching endpoints establish an alias only when both tables
- * frame notes with the same effective alignment.
- */
 const admitDisjointTables = (
   accepted: readonly ElfNoteTableWalk[],
   candidates: readonly ElfNoteTableWalk[],
@@ -862,9 +1045,6 @@ const admitDisjointTables = (
   const overlapsAccepted = overlapIndex(accepted);
   const changes = alignmentChanges(accepted);
   const admitted = [...accepted];
-  // A table's first byte and its end are note boundaries of the stream walked
-  // from it. A byte inside a table need not be: a descriptor can hold bytes
-  // that parse as a complete note.
   const starts = new Map<number, number | null>();
   const ends = new Map<number, number | null>();
   for (const { offset, size, alignment } of accepted) {
@@ -883,16 +1063,11 @@ const admitDisjointTables = (
       end = candidateEnd;
       continue;
     }
-    // Only an alias that starts and ends on admitted table boundaries walks
-    // the notes already walked. A cut elsewhere need not be a note boundary;
-    // do not interpret it as an independent stream, and do not claim that the
-    // notes it frames are absent.
     const covered =
       overlap === "covered" || (overlap === "none" && candidateEnd <= end);
     if (!covered) unresolvedOverlap("uncovered");
     else if (!starts.has(candidate.offset) || !ends.has(candidateEnd))
       unresolvedOverlap("cut");
-    // The same span walked with another alignment can frame different notes.
     else if (
       starts.get(candidate.offset) !== alignment ||
       ends.get(candidateEnd) !== alignment ||
@@ -904,15 +1079,15 @@ const admitDisjointTables = (
   return admitted;
 };
 
-const readFeatureNotes = (
-  bytes: Buffer,
+function* readFeatureNotes(
+  fileSize: number,
   sections: readonly NativeSection[],
   program: SpanProgram | null,
   notePrograms: readonly SpanProgram[],
   little: boolean,
   propertyAlign: number,
   signal?: AbortSignal,
-): FeatureNotes => {
+): Generator<HardeningStep, FeatureNotes, HardeningStepResult> {
   assertArtifactReadActive(signal);
   const searched = sections.length > 0 || program !== null;
   const propertyProgram =
@@ -920,7 +1095,7 @@ const readFeatureNotes = (
       ? []
       : [
           noteTable(
-            bytes,
+            fileSize,
             exact(program.file_offset, "PT_GNU_PROPERTY offset"),
             exact(program.file_size, "PT_GNU_PROPERTY size"),
             program.alignment,
@@ -933,7 +1108,6 @@ const readFeatureNotes = (
   for (const section of sections) {
     const storage = elfNoteSectionStorage(section);
     if (storage === "not-note") continue;
-    // An empty note section owns no bytes, so it has nothing to walk.
     if (section.size === 0n) continue;
     if (storage === "compressed") {
       incomplete ??=
@@ -948,7 +1122,7 @@ const readFeatureNotes = (
     if (!section.file_backed) malformed("ELF SHT_NOTE is not file-backed");
     propertySections.push(
       noteTable(
-        bytes,
+        fileSize,
         exact(section.offset, "SHT_NOTE offset"),
         exact(section.size, "SHT_NOTE size"),
         section.alignment,
@@ -957,13 +1131,12 @@ const readFeatureNotes = (
     );
   }
   const compressedOverlap = overlapIndex(compressedSpans);
-  // Aliased declarations cannot reinterpret compressed bytes as raw notes.
   const independentlyFramed = (table: NoteSpan) =>
     compressedOverlap(table) === "none";
   const programTables: ElfNoteTableWalk[] = [];
   for (const noteProgram of notePrograms) {
     const table = noteTable(
-      bytes,
+      fileSize,
       exact(noteProgram.file_offset, "PT_NOTE offset"),
       exact(noteProgram.file_size, "PT_NOTE size"),
       noteProgram.alignment,
@@ -990,30 +1163,25 @@ const readFeatureNotes = (
     unresolvedOverlap,
   );
   try {
+    const words = yield* readGnuPropertyWordsSteps(
+      fileSize,
+      little,
+      tables,
+      MAX_INSPECT_ELF_NOTE_ENTRIES,
+      propertyAlign,
+      signal,
+    );
     return {
-      words: readGnuPropertyWords(
-        walkElfNoteTables(
-          bytes,
-          little,
-          tables,
-          MAX_INSPECT_ELF_NOTE_ENTRIES,
-          signal,
-        ),
-        little,
-        propertyAlign,
-      ),
+      words,
       searched,
       incomplete,
     };
   } catch (cause) {
-    // A parser budget keeps confirmed PIE/NX/RELRO while note features stay unknown.
     if (isParseLimit(cause, "elf-notes"))
       return { words: new Map(), searched, incomplete: cause.message };
-    if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-    if (cause.reason === "cancelled") throw cause;
-    throw new BinaryFormatFailure("malformed", cause.message);
+    throw cause;
   }
-};
+}
 
 const unreadProgramsRow = (
   property: LinkedProperty | "pie",
@@ -1228,11 +1396,11 @@ const featureRow = (
   });
 };
 
-const pathRow = (
+function* pathRow(
   property: "rpath" | "runpath",
   tag: "DT_RPATH" | "DT_RUNPATH",
   dynamic: DynamicTable | null,
-): BinaryHardeningRow => {
+): Generator<HardeningStep, BinaryHardeningRow, HardeningStepResult> {
   const entry = dynamic?.entries.get(
     tag === "DT_RPATH" ? DT_RPATH : DT_RUNPATH,
   );
@@ -1243,12 +1411,22 @@ const pathRow = (
       confidence: "observed",
       basis: `${tag} is absent.`,
     });
-  if (dynamic.strings === null)
+  if (dynamic.stringSize === null || dynamic.stringFileOffset === null)
     malformed(`${tag} is present without a dynamic string table`);
   const stringOffset = exact(entry.value, tag);
+  if (stringOffset >= dynamic.stringSize)
+    malformed(`${tag} string offset is outside the dynamic string table`);
+  const readLen = Math.min(
+    MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
+    dynamic.stringSize - stringOffset,
+  );
+  const slice = yield* readSlice(
+    dynamic.stringFileOffset + stringOffset,
+    readLen,
+  );
   const observed = observeElfStringTableEntry(
-    dynamic.strings,
-    stringOffset,
+    slice,
+    0,
     MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
   );
   if (observed.state === "outside")
@@ -1270,7 +1448,7 @@ const pathRow = (
     location: { offset: entry.offset, bytes: entry.bytes },
     note: text.length === 0 ? `${tag} value is an empty string.` : text,
   });
-};
+}
 
 const strippedRow = (
   sections: readonly NativeSection[],

@@ -17,7 +17,6 @@ const admission = vi.hoisted(() => ({
   afterStat: undefined as ((count: number) => Promise<void>) | undefined,
 }));
 
-// Inject failures and cancellation timing only on the selected real descriptor.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -112,12 +111,13 @@ it.each([
   "classifies $name cancellation at descriptor stat $checkpoint and closes the file",
   async ({ checkpoint, reason }) => {
     const { path, controller } = await fixture(checkpoint, reason);
-    // A valid selected load reaches the second stat during hash finalization.
     const resolved = await parseBinaryTarget(path, {
       signal: controller.signal,
-      formatHint: "raw-binary",
-      architecture: "x86",
-      entryPoint: "0x1000",
+      loadSelection: {
+        format: "raw-binary",
+        architecture: "x86",
+        entryPoint: "0x1000",
+      },
     });
     if (resolved.ok) throw new Error("cancelled target was admitted");
     expect(projectAnalysisError(resolved.error)).toMatchObject({
@@ -163,9 +163,11 @@ it.each([
       admission.closeFailure = new Error("descriptor close failed");
     const resolved = await parseBinaryTarget(path, {
       signal: controller.signal,
-      formatHint: "raw-binary",
-      architecture: "x86",
-      entryPoint: "0x1000",
+      loadSelection: {
+        format: "raw-binary",
+        architecture: "x86",
+        entryPoint: "0x1000",
+      },
     });
     if (resolved.ok) throw new Error("Expected the physical stat failure");
     const primary = resolved.error.cleanupPrimary ?? resolved.error;

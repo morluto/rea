@@ -10,6 +10,15 @@ const approxPythonCasefold = (value: string): string =>
     .replace(/\u0130/gu, "i\u0307")
     .toLowerCase();
 
+const supportsInlineModifiers = ((): boolean => {
+  try {
+    new RegExp("(?i:a)", "u");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 it("extracts longest contiguous literal segments across valid regex constructs", () => {
   expect(extractRequiredRegexLiteral("hello_world", false)).toBe("hello_world");
   expect(extractRequiredRegexLiteral("^prefix\\d+suffix$", true)).toBe(
@@ -65,9 +74,11 @@ it("handles anchors, lookarounds, ES2025 inline modifiers, NUL, and astral chara
   expect(extractRequiredRegexLiteral("foo(?=bar)bazqux", true)).toBe("bazqux");
   expect(extractRequiredRegexLiteral("foo(?<=bar)longer", true)).toBe("longer");
   expect(extractRequiredRegexLiteral("foo(?!bar)bazqux", true)).toBe("bazqux");
-  expect(extractRequiredRegexLiteral("(?i:Foo)BarBaz", true)).toBe("BarBaz");
+  expect(extractRequiredRegexLiteral("(?i:Foo)BarBaz", true)).toBe(
+    supportsInlineModifiers ? "BarBaz" : undefined,
+  );
   expect(extractRequiredRegexLiteral("pre(?-i:FOO)longer", false)).toBe(
-    "longer",
+    supportsInlineModifiers ? "longer" : undefined,
   );
   expect(extractRequiredRegexLiteral("ab\\0cdef", true)).toBe("cdef");
   expect(extractRequiredRegexLiteral("ab\\x00cd", true)).toBe("ab");
@@ -82,6 +93,32 @@ it("handles anchors, lookarounds, ES2025 inline modifiers, NUL, and astral chara
   );
   expect(extractRequiredRegexLiteral("aβcdef", false)).toBe("cdef");
   expect(extractRequiredRegexLiteral("İstorage", false)).toBe("storage");
+});
+
+it("extracts literals guaranteed by every top-level alternative", () => {
+  expect(extractRequiredRegexLiteral("(?:foo|foobar)", true)).toBe("foo");
+  expect(extractRequiredRegexLiteral("(?:abc|abd)", true)).toBe("ab");
+  expect(extractRequiredRegexLiteral("foo|foobar", true)).toBe("foo");
+  expect(extractRequiredRegexLiteral("pre(?:a|b)fix|prefix", true)).toBe("pre");
+  expect(extractRequiredRegexLiteral("storage|store", false)).toBe("stor");
+  expect(
+    extractRequiredRegexLiteral("^(?:matched|absent)$", true),
+  ).toBeUndefined();
+  expect(extractRequiredRegexLiteral("(?:a|ab)", true)).toBeUndefined();
+  expect(extractRequiredRegexLiteral("foo|", true)).toBeUndefined();
+  const nested = `${"(?:".repeat(2_000)}foo${"|foo)".repeat(2_000)}`;
+  expect(() => extractRequiredRegexLiteral(nested, true)).not.toThrow();
+  expect(
+    extractRequiredRegexLiteral(
+      `${"a".repeat(1_024)}|${"b".repeat(1_024)}`,
+      true,
+    ),
+  ).toBeUndefined();
+  expect(extractRequiredRegexLiteral("foo|\\d+", true)).toBeUndefined();
+  expect(extractRequiredRegexLiteral("🧪ab|🧪ac", true)).toBe("🧪a");
+  expect(extractRequiredRegexLiteral("(?:storage|store)/read", true)).toBe(
+    "/read",
+  );
 });
 
 it("returns undefined for alternations, wildcard-only, empty, or invalid regexes", () => {
@@ -110,13 +147,15 @@ it("has zero false negatives against ECMAScript /u and /iu plus downstream fold 
     "foo(?:bar(baz))+end",
     "xa{2,4}y",
     "ba{3}?c",
-    "pre(?i:foo)post",
+    ...(supportsInlineModifiers ? ["pre(?i:foo)post"] : []),
     "pre(?=xy)mid(?<=ab)end",
     "\\uD83E\\uDDEA-item",
     "a\\0b+cdef",
     "kelvin",
     "storage",
     "pre(a|b|c)mid(x)?post",
+    "(?:storage|store)/read",
+    "warfare|war\\.path",
   ];
   const corpus = [
     "Warfare/Storage/Read-Write",
@@ -135,6 +174,9 @@ it("has zero false negatives against ECMAScript /u and /iu plus downstream fold 
     "a\0bbbCDEF",
     "preamidxpost",
     "prexymidabend",
+    "storage/read",
+    "store/read",
+    "war.path",
   ];
   for (const pattern of patterns) {
     for (const caseSensitive of [false, true]) {

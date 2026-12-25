@@ -2,11 +2,22 @@
 
 REA ships one Windows x64 Node-API 8 addon. Users do not compile it or install
 another runtime. Ghidra and a full JDK remain bring-your-own prerequisites.
-The addon uses Windows 10+ APIs and admits fixed local NTFS/ReFS volumes only.
+The addon uses Windows 10+ APIs. Its filesystem ownership controls admit fixed local NTFS/ReFS volumes only.
 
 The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
 There is no environment override for loading an arbitrary native module.
+
+The loader keeps a verified copy of the addon at
+`~/.rea/cache/native/windows/<digest>/rea-windows-x64.node`. Before loading
+it, REA checks that your account owns the Windows cache folder, the digest
+folder and the copy, and that only your account and SYSTEM have access. REA
+refuses to repair permissions if it cannot confirm ownership or if the repair
+could affect unrelated files. Packaged helper processes use the same copy. Native
+`loaded_image_verify` ties the loaded module to that copy by file identity
+before authority is granted. `rea uninstall --purge-data` removes the folder with
+the rest of `~/.rea/cache` once no REA process is running; deleting it by hand
+is safe.
 
 ## Build
 
@@ -14,6 +25,11 @@ The artifact lane requires Linux, MinGW-w64 `x86_64-w64-mingw32-g++`,
 `x86_64-w64-mingw32-dlltool`, and `tar`. It never installs these commands.
 Node-API headers are reused from the build cache or downloaded from the
 pinned official Node release with its published SHA-256 checked.
+
+Run the build with the same toolchain when comparing two checkouts. The linker
+uses a repository-relative output name when choosing the preferred image base,
+so the checkout path does not change the addon digest. To compare both builds,
+check `artifactSha256` in each `build/manifest.json`.
 
 ```sh
 npm run build:windows-native
@@ -25,6 +41,44 @@ npm pack
 its manifest. Release CI builds both, and `prepublishOnly` rejects a missing,
 stale, mismatched, or wrong-architecture artifact. A development tarball built
 without this lane reports Windows native controls as unavailable.
+
+The build and artifact verifier also require a terminated delay-import directory
+and one readable, writable delay address table in GNU ld's dedicated
+`.didat` section. Both tables must end at the same slot. The rest of the
+dedicated section must be zero padding. The cached module handle must start at
+zero in writable image data; zero-filled image tails are allowed. Bound and
+unload table RVAs and the bound timestamp must be zero, matching GNU dlltool
+output. A refusal means the linker output must be rebuilt with the required
+MinGW toolchain before publication.
+
+## Compare a rebuild with a release
+
+Every published Windows package includes the expected SHA-256 in
+`package/native/windows/build/manifest.json` under `artifactSha256`.
+Use the matching version of the package and verify the archive against
+the registry integrity value as described below. Extract the manifest to
+a separate directory. Keep your local build and its manifest in place.
+
+Run this from the checkout root after building the addon. Replace the
+last argument with the path to the extracted manifest.
+
+```sh
+npm run verify:windows-native:artifact -- --reference-manifest release/package/native/windows/build/manifest.json
+```
+
+The verifier works offline. It checks the local addon against its own
+manifest and validates the reference for the same version, architecture
+and ABI. A match adds `referenceManifestMatches: true` to the JSON result.
+A digest mismatch exits with an error and prints both digests. Use a
+manifest from an independently verified archive. A comparison alone
+cannot establish who published that archive.
+
+For [7.2.0](https://github.com/morluto/rea/releases/tag/rea-agents-7.2.0)
+the published addon SHA-256 is
+`d6a066407b06139f3a70f33d36f8800c65dc8b5de3004775abd035d7e038b043`.
+That tag predates the relative linker output path and this comparison
+option. Rebuilding older tags at a different checkout path can change
+the digest even with the same compiler.
 
 ## Restore the artifact in a source checkout
 
@@ -44,22 +98,87 @@ refusing the new control. For example, JavaScript source staging requires
 `runtimeWriteTransient: true`. Do not replace it with immutable staging or
 path-based writes to suppress an incompatibility.
 
-From the checkout root, replace `<matching-version>` with the `version` in
-`package.json`:
+Run the example for your shell from the checkout root. It reads the version
+from `package.json`, checks the downloaded archive against the npm registry,
+and restores the manifest and addon. The example uses a new temporary directory
+and removes it when the commands finish.
+
+In PowerShell (Windows 10+):
+
+```powershell
+$version = node -p "require('./package.json').version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the checkout version.' }
+$package = "rea-agents@$version"
+$manifest = 'package/native/windows/build/manifest.json'
+$addon = 'package/native/windows/build/rea-windows-x64.node'
+$stage = (New-Item -ItemType Directory -ErrorAction Stop -Path (
+  Join-Path ([IO.Path]::GetTempPath()) "rea-windows-$([guid]::NewGuid())"
+)).FullName
+try {
+  $expected = npm view $package dist.integrity
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read the npm registry digest.' }
+  npm pack $package --ignore-scripts --pack-destination $stage
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the matching archive.' }
+  $archive = Join-Path $stage "rea-agents-$version.tgz"
+  $actual = node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" $archive
+  if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+    throw 'The archive digest does not match the npm registry.'
+  }
+  tar -xzf $archive -C $stage $manifest $addon
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the two artifact files.' }
+  $destination = 'native/windows/build'
+  New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
+  $files = (Join-Path $stage $manifest), (Join-Path $stage $addon)
+  Copy-Item -LiteralPath $files -Destination $destination -Force -ErrorAction Stop
+  npm run verify:windows-native:artifact
+  if ($LASTEXITCODE -ne 0) { throw 'The restored Windows artifact did not pass verification.' }
+} finally {
+  Remove-Item -LiteralPath $stage -Recurse -Force
+}
+```
+
+In POSIX shell (Git Bash or WSL):
 
 ```sh
-npm pack rea-agents@<matching-version>
-tar -xzf rea-agents-<matching-version>.tgz
-mkdir -p native/windows/build
-cp package/native/windows/build/manifest.json native/windows/build/
-cp package/native/windows/build/rea-windows-x64.node native/windows/build/
+(
+  set -eu
+  version=$(node -p "require('./package.json').version")
+  package="rea-agents@$version"
+  manifest=package/native/windows/build/manifest.json
+  addon=package/native/windows/build/rea-windows-x64.node
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/rea-windows.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  expected=$(npm view "$package" dist.integrity)
+  npm pack "$package" --ignore-scripts --pack-destination "$stage"
+  archive="$stage/rea-agents-$version.tgz"
+  actual=$(node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" "$archive")
+  if [ "$actual" != "$expected" ]; then
+    printf '%s\n' 'The archive digest does not match the npm registry.' >&2
+    exit 1
+  fi
+  tar -xzf "$archive" -C "$stage" "$manifest" "$addon"
+  destination=native/windows/build
+  mkdir -p "$destination"
+  cp "$stage/$manifest" "$stage/$addon" "$destination/"
+  npm run verify:windows-native:artifact
+)
 ```
 
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
 
+## Diagnose private-directory self-test failures
+
+If `rea doctor` reports `Private root DACL allows inheritance`, Windows
+returned a private directory whose access list still allows inherited
+permissions. Run `rea doctor` from a normal PowerShell session outside the
+editor, service, or automation runner that started the failing command. If
+that succeeds, compare the two launch environments with your administrator.
+The private-directory check must succeed in the environment that will run REA.
+
 ## Boundaries
 
+- Process launches use an explicit drive-absolute or ordinary UNC executable path. Relative paths and device namespaces are not accepted. These process paths do not broaden filesystem admission or private-runtime ownership.
 - Opaque Node objects carry a native type tag, resource kind, and closed state.
   A pathname, serialized object, or forged handle cannot grant authority.
 - Input admission opens every component with `OPEN_REPARSE_POINT`, verifies
@@ -69,8 +188,12 @@ automatically. Alternatively, build it using the Linux/MinGW lane above.
   requested path, size, and digest observations are preserved separately.
 - New runtime roots and private child objects are created relative to admitted
   parent handles with `NtCreateFile`. A protected DACL and current-user owner
-  are installed at creation. Readback permits exactly the current user and SYSTEM. Child
-  files inherit this boundary; private files are also checked by handle.
+  are installed at creation. A creation that succeeds while Windows drops the
+  protection flag is repaired: the same two-trustee DACL is re-applied with
+  `PROTECTED_DACL_SECURITY_INFORMATION` and read back before the object is
+  used, and a readback that still allows inheritance is refused. Readback
+  permits exactly the current user and SYSTEM. Child files inherit this
+  boundary; private files are also checked by handle.
 - Snapshots stream through a 64 KiB buffer on a Node async worker. Cancellation
   is checked between reads, cleanup waits for settlement, and the digest
   commits to the bytes written. Descriptor and snapshot handles remain held

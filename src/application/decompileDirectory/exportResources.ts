@@ -29,9 +29,9 @@ import {
   stableFileHashCause,
 } from "../../filesystem/StableFileHash.js";
 import type { OwnedLease } from "../../process/OwnedLease.js";
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import type { RetainedResourceScope } from "../../ports/AnalysisProvider.js";
 
-/** Publication committed before its staging cleanup failed. */
 export class ExportPublishedCleanupFailure extends ArtifactReaderFailure {
   constructor(
     readonly publishedPath: string,
@@ -53,7 +53,21 @@ export class ExportPublishedCleanupFailure extends ArtifactReaderFailure {
   }
 }
 
-/** Own every descriptor and staging area until cleanup, then release the directory lease. */
+export type StagedExportFile =
+  | {
+      readonly owner: {
+        readonly kind: "staged-output";
+        readonly resource: string;
+        readonly output: OwnedStagedOutput;
+      };
+      readonly path: string;
+      readonly failure: { readonly cause: unknown } | undefined;
+    }
+  | {
+      readonly owner: undefined;
+      readonly failure: { readonly cause: unknown };
+    };
+
 export class ExportResources {
   readonly #files = new ArtifactResourceScope();
   readonly #cleanup: AnalysisCleanupLease;
@@ -122,7 +136,6 @@ export class ExportResources {
       (await this.#files.release(owner)).kind === "released";
   }
 
-  /** Check existing output with bounded memory and the shared file identity owner. */
   async hashFile(path: string, signal?: AbortSignal): Promise<string> {
     let cleanupLease: AnalysisCleanupLease | undefined;
     try {
@@ -148,13 +161,29 @@ export class ExportResources {
     }
   }
 
-  /** Publish only a verified staged file; failed close or removal stays owned. */
   async publish(
-    bytes: string | Buffer,
+    bytes: string | Buffer | Iterable<string>,
     destination: string,
     mode: "link" | "rename",
   ): Promise<void> {
-    const directory = await mkdtemp(join(this.root, ".decompile-stage-"));
+    await this.publishStaged(await this.stage(bytes), destination, mode);
+  }
+
+  stage(bytes: string | Buffer | Iterable<string>): Promise<StagedExportFile> {
+    return this.#files
+      .track(() => this.#stage(bytes))
+      .catch((cause: unknown) => ({ owner: undefined, failure: { cause } }));
+  }
+
+  async #stage(
+    bytes: string | Buffer | Iterable<string>,
+  ): Promise<StagedExportFile> {
+    let directory: string;
+    try {
+      directory = await mkdtemp(join(this.root, ".decompile-stage-"));
+    } catch (cause: unknown) {
+      return { owner: undefined, failure: { cause } };
+    }
     const staging = await OwnedStagedOutput.create(directory);
     const owner = {
       kind: "staged-output" as const,
@@ -162,27 +191,43 @@ export class ExportResources {
       output: staging,
     };
     this.#files.retain(owner);
-    let outcome:
-      | { readonly kind: "completed" }
-      | { readonly kind: "failed"; readonly cause: unknown } = {
-      kind: "completed",
-    };
+    const path = join(directory, "content");
     try {
-      const path = join(directory, "content");
       const handle = await open(path, "wx", 0o600);
       staging.setFile(new OwnedFileHandle(handle));
       await handle.writeFile(bytes);
       await handle.sync();
       await staging.closeFile();
-      await staging.assertReadyForPublication(path);
-      if (mode === "link") await link(path, destination);
-      else {
-        await rename(path, destination);
-        staging.recordPublishedRename();
-      }
+      return { owner, path, failure: undefined };
     } catch (cause: unknown) {
-      outcome = { kind: "failed", cause };
+      return { owner, path, failure: { cause } };
     }
+  }
+
+  async publishStaged(
+    staged: StagedExportFile,
+    destination: string,
+    mode: "link" | "rename",
+  ): Promise<void> {
+    if (staged.owner === undefined) throw staged.failure.cause;
+    const { owner, path } = staged;
+    let outcome:
+      | { readonly kind: "completed" }
+      | { readonly kind: "failed"; readonly cause: unknown } =
+      staged.failure === undefined
+        ? { kind: "completed" }
+        : { kind: "failed", cause: staged.failure.cause };
+    if (outcome.kind === "completed")
+      try {
+        await owner.output.assertReadyForPublication(path);
+        if (mode === "link") await link(path, destination);
+        else {
+          await rename(path, destination);
+          owner.output.recordPublishedRename();
+        }
+      } catch (cause: unknown) {
+        outcome = { kind: "failed", cause };
+      }
     const released = await this.#files.release(owner);
     if (released.kind === "failed") {
       const failure = this.#files.cleanupFailure(outcome, [released]);
@@ -193,7 +238,10 @@ export class ExportResources {
     if (outcome.kind === "failed") throw outcome.cause;
   }
 
-  /** Keep the lease through all initialization cleanup, including any retry. */
+  async discardStaged(staged: StagedExportFile): Promise<void> {
+    if (staged.owner !== undefined) await this.#files.release(staged.owner);
+  }
+
   async failedInitialization(
     error: AnalysisError,
   ): Promise<Result<never, AnalysisError>> {
@@ -230,16 +278,7 @@ export class ExportResources {
       this.#cleanup.bindCleanupError(error);
       if (!this.#retained && this.scope !== undefined) {
         this.#retained = true;
-        const cleanup = this.#cleanup;
-        this.scope.retain(
-          {
-            close: () => cleanup.release(),
-            get cleanupResources() {
-              return cleanup.cleanupResources;
-            },
-          },
-          this.root,
-        );
+        this.scope.retain(this.#cleanup.asCloseOwner(), this.root);
       }
       return err(error);
     }
@@ -253,13 +292,11 @@ export class ExportResources {
       root.isSymbolicLink()
     )
       throw new Error("Export directory identity changed during cleanup");
-    // Initialization has not exported functions. Refuse unexpected entries rather
-    // than recursively deleting work introduced by another owner.
     if (!this.#journalRemoved) {
       const journal = join(this.root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
       const stat = await lstat(journal, { bigint: true }).catch(
         (cause: unknown) => {
-          if (isMissing(cause)) return undefined;
+          if (systemCodeFromError(cause) === "ENOENT") return undefined;
           throw cause;
         },
       );
@@ -279,7 +316,10 @@ export class ExportResources {
       const path = join(this.root, "functions");
       const stat = await lstat(path, { bigint: true }).catch(
         (cause: unknown) => {
-          if (isMissing(cause) && this.#functionsIdentity === undefined)
+          if (
+            systemCodeFromError(cause) === "ENOENT" &&
+            this.#functionsIdentity === undefined
+          )
             return undefined;
           throw cause;
         },
@@ -308,6 +348,3 @@ interface FileIdentity {
 
 const sameIdentity = (left: FileIdentity, right: FileIdentity): boolean =>
   left.dev === right.dev && left.ino === right.ino;
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

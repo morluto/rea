@@ -14,10 +14,10 @@ import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
 const execute = promisify(execFile);
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-// A plain directory, as before: this verifier also runs on Windows CI.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-inspector-",
   private: false,
@@ -26,10 +26,12 @@ const root = rootFixture.path;
 const environment = {
   ...process.env,
 };
-const client = new Client({
-  name: "rea-inspector-conformance",
-  version: "1.0.0",
-});
+const client = completeEvidenceClient(
+  new Client({
+    name: "rea-inspector-conformance",
+    version: "1.0.0",
+  }),
+);
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["scripts/rea.mjs", "mcp"],
@@ -48,8 +50,6 @@ const names = [
   ...(process.platform === "win32" ? [] : ['with"quote.cjs']),
 ];
 
-// The MCP server may still read target files under the root: the client and
-// its transport close before the root is removed.
 rootFixture.releaseAfter(() => client.close());
 rootFixture.releaseAfter(() => transport.close());
 await withVerifierFixture(rootFixture, async () => {
@@ -68,8 +68,6 @@ await withVerifierFixture(rootFixture, async () => {
         stdio: ["ignore", "ignore", "pipe"],
       },
     );
-    // The target runs from the fixture root: the root is removed only after
-    // it is confirmed stopped, and it still stops after its own check.
     const stop = rootFixture.releaseAfter(
       onceConfirmed(() => terminate(child)),
     );
@@ -91,8 +89,6 @@ async function verifyTarget(child, targetPath, name) {
   assert.equal(typeof raw.id, "string");
   const expectedAttached =
     typeof raw.attached === "boolean" ? raw.attached : null;
-  // Independent oracle: the fixture owns the pathname, and Node's discovery
-  // serialization loses quotes/backslashes. Never decode underscores into it.
   const unresolved = process.platform === "win32" || /[_"\\]/u.test(targetPath);
   const expectedLocation = unresolved
     ? {
