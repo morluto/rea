@@ -596,6 +596,59 @@ it("distinguishes overlapping tests from a jump outside the function", () => {
   expect(infer(code(2))).toMatchObject({ status: "unsupported" });
   expect(infer(code(3))).toMatchObject({ status: "malformed" });
 });
+it.each([0, 1])(
+  "does not hide a SWF 6 parameter in slot %i behind a generated local",
+  (slot) => {
+    const value = slot ? read(slot) : [...literal("Register2"), 0x1c];
+    const code = fn(
+      2,
+      0,
+      [[slot, "Register2"]],
+      [...literal("saved"), ...store(2), 0x17, ...value, 0x3e],
+    );
+    expect(
+      inferAvm1(Buffer.from([...code, 0]), 6, new Budget(8192)),
+    ).toMatchObject({ status: "unsupported" });
+    expect(infer(code)).toEqual({
+      status: "inferred",
+      source:
+        'var f = function(Register2) {\n  var register2 = "saved";\n  return Register2;\n};',
+    });
+  },
+);
+
+it("distinguishes an inner jump crossing the outer arm from a jump outside the function", () => {
+  const code = (distance: number) =>
+    fn(
+      1,
+      0,
+      [[1, "ready"]],
+      [
+        ...read(1),
+        0x9d,
+        2,
+        0,
+        16,
+        0,
+        ...read(1),
+        0x9d,
+        2,
+        0,
+        5,
+        0,
+        0x99,
+        2,
+        0,
+        distance,
+        0,
+        6,
+        7,
+      ],
+    );
+  expect(infer(code(2))).toMatchObject({ status: "unsupported" });
+  expect(infer(code(3))).toMatchObject({ status: "malformed" });
+});
+
 it("leaves pending operands opaque", () => {
   const write = [...literal("x"), ...store(1), 0x17];
   expect(infer(fn(2, 0, [], [...literal("y"), ...write, 0x26]))).toMatchObject({
