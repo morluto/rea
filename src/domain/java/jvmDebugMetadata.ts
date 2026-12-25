@@ -1,5 +1,8 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { BinaryReader, bufferView } from "../binaryContainer.js";
+import { Budget } from "../budget.js";
+import type { KnownCoverageStatus } from "../coverage.js";
+import { knownCoverage } from "../coverageAccumulator.js";
 import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
 import {
   JAVA_5_MAJOR_VERSION,
@@ -72,7 +75,7 @@ interface DebugTable<Row> {
   readonly row_offset: number;
   readonly next_row_offset: number | null;
   readonly report_budget_exhausted: boolean;
-  readonly coverage: "complete" | "partial";
+  readonly coverage: KnownCoverageStatus;
   readonly rows: readonly Row[];
 }
 
@@ -124,7 +127,7 @@ const emptyTable = <Row>(presence: "absent" | "unread"): DebugTable<Row> => ({
   row_offset: 0,
   next_row_offset: null,
   report_budget_exhausted: false,
-  coverage: presence === "absent" ? "complete" : "partial",
+  coverage: knownCoverage(presence === "absent"),
   rows: [],
 });
 
@@ -185,10 +188,9 @@ const readTable = <Row>(
     next_row_offset:
       rows.length > 0 && coveredThrough < available ? coveredThrough : null,
     report_budget_exhausted: reportBudgetExhausted,
-    coverage:
-      code.complete && options.rowOffset === 0 && rows.length === available
-        ? "complete"
-        : "partial",
+    coverage: knownCoverage(
+      code.complete && options.rowOffset === 0 && rows.length === available,
+    ),
     rows,
   };
 };
@@ -385,7 +387,7 @@ export class JvmDebugMetadataCollector {
   readonly #matchDescriptor;
   #matching = 0;
   #unresolved = 0;
-  #remainingBytes: number;
+  readonly #budget: Budget;
   #unreadableClassAttributes = 0;
   #sourceFile: {
     presence: Exclude<TablePresence, "unread">;
@@ -397,7 +399,7 @@ export class JvmDebugMetadataCollector {
   #extension: JvmDebugAttribute | null | undefined;
 
   constructor(private readonly options: JvmDebugMetadataOptions) {
-    this.#remainingBytes = options.maxReportBytes;
+    this.#budget = new Budget(options.maxReportBytes);
     this.#matchName =
       options.methodName === undefined
         ? undefined
@@ -408,11 +410,7 @@ export class JvmDebugMetadataCollector {
         : matchUtf8Constant(options.descriptor);
   }
 
-  #claim = (bytes: number): boolean => {
-    if (bytes > this.#remainingBytes) return false;
-    this.#remainingBytes -= bytes;
-    return true;
-  };
+  #claim = (bytes: number): boolean => this.#budget.tryCharge(bytes);
 
   select(name: number, descriptor: number, pool: DebugConstantLookup): boolean {
     const nameMatch =

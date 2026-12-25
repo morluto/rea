@@ -6,7 +6,7 @@ import {
 } from "@zip.js/zip.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { JVM_DEBUG_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/jvmDebugMetadataToolContracts.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
@@ -129,6 +129,11 @@ cliTest(
 );
 
 const real_root = process.env.REA_TEST_JVM_ARCHIVES;
+const readJavapMethods = (text: string) =>
+  text
+    .replaceAll("\r\n", "\n")
+    .split(/^ {2}(?=\S.+;\s*$)/m)
+    .filter((block) => /^ {4}descriptor: /m.test(block));
 const readJavapTable = (block: string, table: string) =>
   block.split("\n      " + table + ":\n")[1]?.split(/^ {6}\S/m)[0] ?? "";
 const readJavapLocals = (block: string, table: string) =>
@@ -143,6 +148,30 @@ const readJavapLocals = (block: string, table: string) =>
     name,
     type,
   ]);
+
+it.each([
+  ["LF", "\n"],
+  ["CRLF", "\r\n"],
+] as const)("reads javap debug tables with %s line endings", (_, newline) => {
+  const [method] = readJavapMethods(
+    [
+      "  public void run();",
+      "    descriptor: ()V",
+      "    Code:",
+      "      LineNumberTable:",
+      "        line 3: 0",
+      "      LocalVariableTable:",
+      "        Start  Length  Slot  Name   Signature",
+      "            0       1     0  this   LExample;",
+      "",
+    ].join(newline),
+  );
+  expect(method).toBeDefined();
+  expect(readJavapTable(method!, "LineNumberTable")).toContain("line 3: 0");
+  expect(readJavapLocals(method!, "LocalVariableTable")).toEqual([
+    [0, 1, 0, "this", "LExample;"],
+  ]);
+});
 
 cliTest.skipIf(real_root === undefined)(
   "matches javap rows for owned javac -g and -g:none builds through both adapters",
@@ -166,9 +195,7 @@ cliTest.skipIf(real_root === undefined)(
         "utf8",
       );
       const report = await inspectBoth(cli, path);
-      const blocks = oracle
-        .split(/^ {2}(?=\S.+;\s*$)/m)
-        .filter((block) => /^ {4}descriptor: /m.test(block));
+      const blocks = readJavapMethods(oracle);
       expect(report.methods).toHaveLength(3);
       expect(blocks).toHaveLength(3);
       for (const block of blocks) {

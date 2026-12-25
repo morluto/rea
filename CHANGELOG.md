@@ -117,9 +117,11 @@
 
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
-- [Extract SWF event sounds](docs/guides/artifacts/swf-artifacts.md#extract-event-sounds) by character ID. MP3 files keep their original frame bytes. The signed playback offset appears separately in the inventory. Extract 8-bit and little-endian 16-bit PCM as WAV files.
+- [Extract SWF event sounds](docs/guides/artifacts/swf-artifacts.md#extract-event-sounds) by character ID. MP3 files keep their original frame bytes. The signed playback offset appears separately in the inventory. Extract PCM and decode Flash ADPCM as WAV files.
 
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. You can extract the original bytecode even when the reader cannot reconstruct a method. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- [Export SWF vector shapes](docs/guides/artifacts/swf-artifacts.md#extract-vector-shapes) with solid fills, round strokes and quadratic curves as SVG. Other shapes keep their original tag data.
 
 - Read AMF0 and AMF3 packet headers, messages and values in SWF binary data, including typed vectors and dictionaries. Each extracted file keeps its original bytes.
 
@@ -145,9 +147,11 @@
 
 - Read the scripts and binary data of SWF movies that contain a `DefineButton` tag ending right after its button records, instead of rejecting the whole movie. Such a button lists no handler. Thanks @mvanhorn.
 
+- Keep SWF scripts and embedded data readable when legacy buttons carry the filter and blend fields supported by FFDec and Ruffle. [#24282](https://github.com/morluto/rea/pull/24282). Thanks @XiaoBinGan.
+
 - Read FWS and CWS movies that have extra bytes after the movie instead of refusing the file, and report those bytes as unknown inventory coverage. [#24039](https://github.com/morluto/rea/pull/24039). Thanks @Plastic-time.
 
-- Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can share labels, fall through to the next case, branch, return or break to a common exit. Follow nested ActionScript 3 switches with their own breaks, including Haxe output with an extra jump after each return. Calls and fallback returns after the switch stay outside its arms.
+- Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can share labels, fall through to the next case, branch, return or break to a common exit. A final case can rejoin that exit after a conditional return. Follow nested ActionScript 3 switches with their own breaks, including Haxe output with an extra jump after each return. Calls and fallback returns after the switch stay outside its arms.
 
 - Keep [ActionScript 3 loop bodies](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) readable when a compiler leaves a jump back to the test after an early return or throw.
 
@@ -200,6 +204,8 @@
 - Report forced Ghidra Program resets after cancellation in `binary_session`, with guidance to check the current state of edits before reapplying them. [#23226](https://github.com/morluto/rea/pull/23226). Thanks @2SinceJuly.
 
 - Detect Flutter APKs that bundle the engine without an AOT payload and report that the payload is missing. [#23350](https://github.com/morluto/rea/issues/23350). Thanks @Sharique-Hassan-Malik.
+
+- Show how to select the page in the compact `analyze_web_bundle` input schema and shorten the guidance on memory and time limits. [#13302](https://github.com/morluto/rea/issues/13302)
 
 - Stop counting bytes once an MCP tool list or forwarded reply exceeds its delivery budget.
 
@@ -392,6 +398,8 @@
 
 - Report APK native library ABI directories in Android application graph results.
 
+- Compare a locally rebuilt Windows addon with a release manifest offline using `npm run verify:windows-native:artifact -- --reference-manifest PATH`. [#4099](https://github.com/morluto/rea/issues/4099).
+
 - Keep the Windows addon digest stable across checkout paths when rebuilding with the same MinGW toolchain. [#4099](https://github.com/morluto/rea/issues/4099).
 
 - Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
@@ -399,6 +407,8 @@
 - Skip Microsoft Store app execution aliases during Windows command lookup so a regular executable later on PATH can be selected; when an alias is the only match, explain that REA cannot launch it and ask for a non-Store install or full path. [#23491](https://github.com/morluto/rea/issues/23491). Thanks @sx4im and @Plyxen.
 
 - Release a cancelled MCP request while the runtime is starting. Other requests can keep using the same startup.
+
+- Release a cancelled MCP analysis request while a progress notification is waiting for the transport. Provider work starts only while the request is active. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
 
@@ -682,6 +692,8 @@
 - Recognize explicit MCP client validators in parenthesized options, including objects with comparison expressions and trailing commas. [#21581](https://github.com/morluto/rea/pull/21581). Thanks @XiaoBinGan.
 
 - Report truncated NRO segments and assets with the required and available byte counts.
+
+- Locate nonzero reserved bytes in Android sparse chunk headers and mark inventory coverage unknown without changing expanded image bytes. [#24026](https://github.com/morluto/rea/pull/24026). Thanks @2SinceJuly.
 
 - Report Android sparse images cut before the final magic byte as truncated at the fixed header. [#21594](https://github.com/morluto/rea/pull/21594). Thanks @XiaoBinGan.
 

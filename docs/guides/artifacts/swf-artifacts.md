@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its event sounds, binary data and ActionScript blocks from the movie and
+list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
 its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
 (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
@@ -848,8 +848,11 @@ statement without a jump if its operand stack is empty. Earlier arms can
 fall through to the next label after a statement when the stack is empty
 and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
-that arm, before the next label or shared exit. A conditional
-return or throw stays inside its guard. Any jump skipped after that
+that arm, before the next label or shared exit. In the last arm, a guard
+can also end at a shared exit, including the final void return, when
+an earlier `break` proves its target. REA ignores a redundant jump after
+a guarded return or throw if the jump lands immediately at that exit.
+A conditional return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 In nested switches, a skipped jump can also land on the enclosing arm's
@@ -873,6 +876,38 @@ statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
 
+### Extract vector shapes
+
+At matching paths, artifact comparison checks the tag code and character
+ID. It ignores the shape’s offset. An unreadable ID stays unknown,
+even when both shapes are missing one.
+
+Each top-level `DefineShape`, `DefineShape2`, `DefineShape3` or
+`DefineShape4` tag has an occurrence in definition order. If REA can
+convert the first shape, select `shapes/1.svg` by its `occurrence_id`.
+Its `character_id` identifies the symbol inside the movie.
+
+The SVG represents the shape in its local coordinate system. The view box
+uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
+and its size uses 20 twips per logical pixel. Straight and quadratic edges,
+solid fills, alpha, winding rules and simple round strokes are supported.
+The SVG omits placement, animation and effects. Its `source_location` is
+null. The normalized offsets refer to the original tag and its payload.
+
+For a shape that needs another paint style, has incomplete geometry or
+exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
+tag payload, starting with the character ID. The `conversion` field reports
+`unsupported`, `malformed` or `limited` respectively. Styles and records
+share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
+share the media allowance described below.
+
+For a limited shape, `conversion_limits` lists each control that blocked
+the next operation. Each entry gives its `parameter`, the `effective`
+maximum and the `required_at_least` value for that operation. Increase the
+listed fields in `artifact_limits` and rerun inspection. The full shape
+may need more room. The byte counts include earlier media, and the
+expansion count also includes the decoded body of a compressed movie.
+
 ### Extract event sounds
 
 A `DefineSound` tag (14) has one occurrence named by its character ID.
@@ -885,6 +920,13 @@ For 8-bit PCM or little-endian 16-bit PCM, `audio/42.wav` wraps the
 original samples in a WAV header. `wave_rate_hz` gives the rate in that
 header. The normalized payload offset still points to the samples in the
 movie. The generated file has no physical `source_location`.
+
+For [Flash ADPCM](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=187),
+REA decodes 2- to 5-bit codes into signed 16-bit WAV samples. Stereo
+channels have independent predictors. Each packet starts with a fresh
+sample and step index. If the packet size does not match the declared
+sample count or the sound does not declare 16-bit samples, the original
+encoded data stays available as a `.bin` file.
 
 Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
 their original sound data in `audio/42.bin`. The same fallback applies

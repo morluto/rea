@@ -119,9 +119,8 @@ it("lists entries for selected reads without charging unrelated expanded bytes",
     "chosen.txt",
     "unrelated.txt",
   ]);
-  await expect(buffer(await selection.open(entries[0]!))).resolves.toEqual(
-    Buffer.from("chosen"),
-  );
+  const selectedBytes = await buffer(await selection.open(entries[0]!));
+  expect(selectedBytes.equals(Buffer.from("chosen"))).toBe(true);
 });
 
 const holdZipProducerSettlement = (failure?: Error) => {

@@ -162,12 +162,6 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
-    if (
-      this.#switch?.beforeInstruction(
-        this.#arms.length !== 0 || this.#guardJoin !== undefined,
-      )
-    )
-      this.#switch = this.#switch.parent;
     const source = this.source;
     if (this.#guardJoin && source.offset >= this.#guardJoin.target)
       throw new ScriptStop("unsupported", this.#guardJoin.jump);
@@ -185,6 +179,12 @@ export class Avm2Branches {
       this.#arms.pop();
       arm = this.#arms.at(-1);
     }
+    if (
+      this.#switch?.beforeInstruction(
+        this.#arms.length !== 0 || this.#guardJoin !== undefined,
+      )
+    )
+      this.#switch = this.#switch.parent;
     if (loop) {
       if (loop.body === undefined && source.offset >= loop.test) {
         if (source.offset !== loop.test)
@@ -290,8 +290,10 @@ export class Avm2Branches {
     const jump = input.offset - 4;
     if (
       !outer &&
-      this.#guardJoin?.target === input.offset &&
-      target === input.offset
+      target === input.offset &&
+      (this.#guardJoin
+        ? this.#guardJoin.target === target
+        : this.#switch?.isFinalExit(target))
     ) {
       this.#guardJoin = undefined;
       return false;

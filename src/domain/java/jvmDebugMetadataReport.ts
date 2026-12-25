@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { jvmClassMetadataSchema } from "../formatMetadata/jvmClassMetadata.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -58,7 +59,7 @@ const table = <Row extends z.ZodType>(row: Row) =>
     row_offset: count,
     next_row_offset: count.nullable(),
     report_budget_exhausted: z.boolean(),
-    coverage: z.enum(["complete", "partial"]),
+    coverage: knownCoverageStatusSchema,
     rows: z.array(row),
   });
 const line = z.strictObject({
