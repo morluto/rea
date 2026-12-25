@@ -96,6 +96,13 @@ Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
 
+[`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
+`max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
+accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
+the named parameter for the next call. The file limit reports the observed
+length as `required_value` when it is a safe integer. Fact collection stops
+at the first excess, so it omits `required_value`.
+
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
