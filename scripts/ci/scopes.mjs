@@ -74,6 +74,11 @@ const CHROME_VERIFICATION_ACTIONS = [
   HOST_APT_PACKAGES_ACTION,
 ];
 
+const BROWSER_OBSERVATION_INPUTS = [
+  "src/application/BrowserObservationService.ts",
+  "src/cli/browserCommands.ts",
+];
+
 const WEB_SCRIPT_EXPORT_INPUTS = [
   "src/cli/browserScenarioCommands.ts",
   "src/cli/webScriptCommands.ts",
@@ -211,6 +216,7 @@ const PATH_SCOPES = {
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   apple: [
+    "src/server/offlineInspectionToolBindings.ts",
     "src/artifacts/InesArtifactReader.ts",
     "src/domain/inesContainer.ts",
     "tests/fixtures/ines.ts",
@@ -535,6 +541,7 @@ const PATH_SCOPES = {
     "src/server/EvidenceMcpServer*.ts",
     "src/server/analysisAdmission*.ts",
     "src/server/contractToolHandler*.ts",
+    "src/server/offlineInspectionToolBindings.ts",
     "src/server/toolRegistrationOptions*.ts",
     "src/server/createServer*.ts",
     "src/cli.ts",
@@ -586,6 +593,7 @@ const PATH_SCOPES = {
     "src/composition/webModules.ts",
     "src/resources/readStableArtifact.ts",
     "src/resources/ArtifactPaths.ts",
+    ...BROWSER_OBSERVATION_INPUTS,
     ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
@@ -643,6 +651,7 @@ const PATH_SCOPES = {
     "src/composition/evm.ts",
     "src/cli/evmCommands.ts",
     "src/server/createServer.ts",
+    "src/server/offlineInspectionToolBindings.ts",
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolContracts.ts",
@@ -673,6 +682,7 @@ const PATH_SCOPES = {
     "src/contracts/apkSignature/**",
     "src/cli/apkSignatureCommands.ts",
     "src/server/createServer.ts",
+    "src/server/offlineInspectionToolBindings.ts",
     "src/domain/analysisView/apkSignatureView.ts",
     "src/domain/analysisView/analysisView.ts",
     "src/application/analysisView/**",
@@ -723,6 +733,7 @@ const PATH_SCOPES = {
     "src/contracts/toolOutputSchemaGroups.ts",
     "src/composition/binaryDiagnostics/**",
     "src/server/createServer.ts",
+    "src/server/offlineInspectionToolBindings.ts",
     "src/server/sessionAvailabilityPolicy.ts",
     "src/cli/binaryDiagnosticsCommands.ts",
     "src/contracts/cliCommandNames.ts",
@@ -772,6 +783,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-web-runtime.yml",
     ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-browser-runtime.mjs",
+    "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-runtime-*.mjs",
     "src/process/ProviderProcess.ts",
     "src/process/ProcessOwnership*.ts",
@@ -802,6 +814,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-web-source-map.yml",
     ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-browser-source-maps.mjs",
+    "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
     "scripts/lib/browser-nested-source-map-e2e.mjs",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
@@ -814,6 +827,7 @@ const PATH_SCOPES = {
     "src/application/WebSourceLocation*.ts",
     "src/ports/WebSourceLocation*.ts",
     "src/application/ValidateSelectedWebScript.ts",
+    ...BROWSER_OBSERVATION_INPUTS,
     ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
     "src/server/webSourceLocationToolBindings.ts",
@@ -882,6 +896,7 @@ const PATH_SCOPES = {
     "src/server/contractToolBindings.ts",
     "src/server/serviceToolBindings.ts",
     "src/server/createServer.ts",
+    "src/server/offlineInspectionToolBindings.ts",
     "scripts/verify-go-binary.mjs",
     "scripts/lib/mcp-verifier-results.mjs",
   ],

@@ -65,7 +65,7 @@ export class Avm2Switch {
       throw new ScriptStop("unsupported", this.source.offset);
   }
 
-  beforeInstruction() {
+  beforeInstruction(hasOpenBranch: boolean) {
     const next = this.#boundary;
     const source = this.source;
     if (
@@ -77,12 +77,12 @@ export class Avm2Switch {
     if (next === undefined || source.offset < next) return false;
     if (source.offset !== next) throw new ScriptStop("malformed", next);
     if (
-      this.#index !== this.#arms.length - 1 ||
+      hasOpenBranch ||
       source.statements.length === this.#mark ||
       source.stack.length
     )
       throw new ScriptStop("unsupported", next);
-    this.#closeArm();
+    if (this.#closeArm() !== undefined) return false;
     this.#finish();
     return true;
   }
@@ -143,11 +143,11 @@ export class Avm2Switch {
     const source = this.source;
     if (next !== undefined && input.offset > next)
       throw new ScriptStop("malformed", next);
-    if (this.parent) throw new ScriptStop("unsupported", source.offset);
     const last = input.reader.bytes.length - 1;
     const exit =
       target === last && input.reader.u8(last) === 0x47 ? "returnvoid" : target;
     if (
+      (this.parent && (target === this.#end || exit === "returnvoid")) ||
       (this.#end !== undefined && target > this.#end) ||
       (exit !== "returnvoid" &&
         (target <= this.#arms.at(-1)![0] || target >= last)) ||
@@ -170,9 +170,17 @@ export class Avm2Switch {
     const next = this.#closeArm();
     const length = input.reader.bytes.length;
     if (next === undefined) {
-      if (this.#deadExit)
+      if (
+        this.#deadExit &&
+        !(
+          this.parent &&
+          this.#deadExit.target === input.offset &&
+          input.offset + 4 === this.#end &&
+          input.reader.bytes[input.offset] === 0x10
+        )
+      )
         throw new ScriptStop("unsupported", this.#deadExit.jump);
-      if (this.parent) {
+      if (this.parent && this.#exit === undefined) {
         if (this.#end !== undefined && input.offset > this.#end)
           throw new ScriptStop("malformed", this.#end);
         this.#finish();

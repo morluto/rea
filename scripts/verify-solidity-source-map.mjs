@@ -42,6 +42,7 @@ const decode = async (compiled, code, supplied) => {
     sourceUnit: UNIT,
     contract: CONTRACT,
     code,
+    artifactBinding: "matched",
     pcs: Array.from({ length: object.length / 2 }, (_, pc) => pc),
     suppliedSources: new Map([[UNIT, supplied]]),
     ipfsCid: ipfsFileCid,
@@ -107,7 +108,8 @@ for (const viaIR of [false, true])
       ]);
       const mapped = mappings.filter(({ status }) => status === "mapped");
       assert.equal(mapped.length, coverage.mapped);
-      for (const { span, source: described } of mapped)
+      for (const { span, source: described } of mapped) {
+        assert.equal(described.span_status, "verified");
         assert.equal(
           described.snippet.text,
           texts
@@ -115,6 +117,7 @@ for (const viaIR of [false, true])
             .subarray(span.start, span.start + span.length)
             .toString("utf8"),
         );
+      }
 
       const jumps = mappings.filter(({ jump }) => jump === "i" || jump === "o");
       assert.ok(jumps.length > 0);

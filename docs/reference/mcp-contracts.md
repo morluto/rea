@@ -64,6 +64,21 @@ is still available. Pass `details.reported_limits.agent_budget.next.arguments`
 to `inspect_analysis_view` to read it without repeating the operation. See
 [agent result budget](limits-and-recovery.md#agent-result-budget).
 
+Clients that cache repeated metadata can opt in per `tools/call` with the
+default output schema profile (`off`). From a complete record with a non-null
+`analysis_profile`, cache the object containing `analysis_profile`,
+`provider_selection` (if present), and `limitations`. Send its lowercase
+hex SHA-256 digest over RFC 8785 canonical JSON in
+`params._meta["rea.tools/known-metadata"]`. Cache by tool when alternating
+operations with different limitations.
+
+On an exact match, a retained inline result can replace those fields with
+`session_metadata_ref` in both representations. Restore the cached fields and
+remove the reference before using the record as Evidence. Read
+`rea://evidence/{evidence_id}` for the complete record if the cache was lost.
+Omit the digest to disable references. A mismatch, explicit `detail`,
+advertised output schemas, summaries and errors keep their usual delivery.
+
 `compare_artifacts` does not need that Evidence sent back. Name each side once
 with a source that `inspect_analysis_view` also accepts:
 `{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
@@ -1048,6 +1063,14 @@ headers and decodes serialized XML text. BinXML records retain header facts
 and report the unavailable XML. See
 [offline Windows event logs](../guides/data/evtx-archives.md) for coverage,
 record paging, and resource limits.
+
+## Saved .NET trace events
+
+Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
+recorded events and their providers, and reports events the recorder dropped.
+It does not decode payloads or contact a running process. See
+[saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
+loss and coverage.
 
 ## Retained application Evidence inputs
 
@@ -2595,7 +2618,8 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;

@@ -16,6 +16,8 @@ import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { silentLogger } from "../../../src/logger.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
+import { ErrorEvidenceTransport } from "../../../src/server/ErrorEvidenceTransport.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { withAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -243,6 +245,62 @@ it("does not retain or offer a validation-error reference after shutdown admissi
     );
     expect(test.session.exportEvidenceBundle().records).toEqual([]);
   } finally {
+    await test.close();
+  }
+});
+
+it("suppresses a recovered error reply cancelled before its transport write", async () => {
+  const test = await fixture();
+  const recovery = phaseGate();
+  const deliver = ToolResultDelivery.prototype.toErrorToolResult;
+  const encoding = vi
+    .spyOn(ToolResultDelivery.prototype, "toErrorToolResult")
+    .mockImplementationOnce(async function (this: ToolResultDelivery, ...args) {
+      await recovery.hold();
+      return deliver.apply(this, args);
+    });
+  const offered = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
+  const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+  const controller = new AbortController();
+  const pending = test.client
+    .callTool(invalidRequest, { signal: controller.signal })
+    .catch((cause: unknown) => cause);
+  try {
+    await recovery.reached(pending, "normalizing the validation error");
+    const index = offered.mock.calls.findIndex(
+      ([message]) =>
+        isJSONRPCResultResponse(message) &&
+        isCallToolResult(message.result) &&
+        message.result.isError === true,
+    );
+    const offer = offered.mock.calls[index]?.[0];
+    const writing = offered.mock.results[index];
+    if (offer === undefined || !("id" in offer) || writing?.type !== "return")
+      throw new Error("Expected the SDK to offer the validation error reply");
+    controller.abort();
+    expect(await pending).toBeInstanceOf(Error);
+    await expect(test.client.ping()).resolves.toEqual({});
+    recovery.release();
+    await writing.value;
+    expect(
+      wire.mock.calls.some(
+        ([message]) =>
+          isJSONRPCResultResponse(message) && message.id === offer.id,
+      ),
+    ).toBe(false);
+    expect(test.session.exportEvidenceBundle().records).toHaveLength(1);
+    const summary = await test.client.callTool({
+      name: "get_evidence_bundle",
+      arguments: { detail: "summary" },
+    });
+    expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
+  } finally {
+    controller.abort();
+    recovery.release();
+    await pending;
+    wire.mockRestore();
+    offered.mockRestore();
+    encoding.mockRestore();
     await test.close();
   }
 });

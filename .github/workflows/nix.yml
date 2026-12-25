@@ -55,5 +55,7 @@ jobs:
             tar -xf -
             test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$EXPECTED_SYSTEM"
             nix flake check --no-write-lock-file -L
+            nix build --no-link -L --file nix/test-home-manager.nix
+            nix build --no-link -L --file nix/test-home-manager.nix vm
             nix build --no-write-lock-file --no-link -L .#nixos-test
           '
