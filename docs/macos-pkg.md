@@ -154,7 +154,9 @@ magic byte (`1f`) is treated as a cut gzip stream: the refusal is
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,
 reports `unknown` coverage, and names the first non-zero offset in the decoded
-cpio stream.
+cpio stream. Bytes after the gzip stream of a compressed `Scripts` or `Payload`
+are treated the same way: the refusal is `gzip-inflate`, and the
+offset in its message counts from the start of the stored member.
 
 Extraction writes stored XAR files and expanded members from raw or
 gzip-compressed odc cpio into a new output directory. When you set

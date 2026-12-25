@@ -56,7 +56,7 @@ interface InflatedGzip {
   readonly end: number;
 }
 
-type GzipFailure = "too_large" | "truncated" | "unreadable";
+export type GzipFailure = "too_large" | "truncated" | "unreadable";
 
 const gzipReader = (bytes: Uint8Array): BinaryReader =>
   new BinaryReader(

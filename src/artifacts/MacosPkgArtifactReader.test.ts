@@ -1029,6 +1029,77 @@ it.each([
 );
 
 it.each([
+  { gap: "zero padding", padding: Buffer.alloc(512) },
+  { gap: "no padding", padding: Buffer.alloc(0) },
+])(
+  "keeps package members and reports bytes after a gzip stream with $gap",
+  async ({ padding }) => {
+    const archive = gzipSync(
+      buildCpioOdc([
+        { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+      ]),
+    );
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: Buffer.concat([archive, padding]) },
+          {
+            path: "Scripts",
+            bytes: Buffer.concat([archive, padding, Buffer.from("tail")]),
+          },
+        ],
+      }),
+      "gzip-tail.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(archive.length + padding.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reads a Payload split across concatenated gzip members", () => {
+  const archive = buildCpioOdc([
+    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+  ]);
+  const split = Buffer.concat([
+    gzipSync(archive.subarray(0, 90)),
+    gzipSync(archive.subarray(90)),
+  ]);
+  const parsed = inventoryCompressedArchive(split);
+  expect(parsed.ok && parsed.value).toMatchObject({
+    members: [{ name: "preinstall" }],
+    partialFailure: null,
+  });
+});
+
+it("keeps the cpio failure when bytes also follow the gzip stream", () => {
+  const archive = buildCpioOdc([
+    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+  ]);
+  const bytes = Buffer.concat([
+    gzipSync(archive.subarray(0, archive.indexOf("070707", 1))),
+    Buffer.from("tail"),
+  ]);
+  const parsed = inventoryCompressedArchive(bytes);
+  expect(parsed.ok && parsed.value.partialFailure).toMatchObject({
+    kind: "truncated",
+    failure: { field: "cpio" },
+  });
+});
+
+it.each([
   { name: "stored", wrap: (bytes: Buffer) => bytes },
   { name: "gzip", wrap: gzipSync },
 ])(
