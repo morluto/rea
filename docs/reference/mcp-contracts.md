@@ -16,127 +16,71 @@ Evidence.
 
 ## Tool results
 
-For complete delivery, Evidence-producing tools return the canonical Evidence
-record in both text and structured content. Read
-`structuredContent.normalized_result` for the
-operation result and `structuredContent.evidence_id` for its identity.
-`raw_result` holds a provider representation distinct from that result, such
-as an upstream tool's original report, and is `null` when there is none.
-When REA retains the result, the session bundle contains the same record.
-`analysis_profile` is always present:
-a concrete profile object or `null`; either value participates in semantic
-identity. Records omitting this field are rejected. Pass the returned Evidence
-directly to a compatible comparison tool: complete `analyze_function` Evidence
-can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
-to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
-retained session history or an explicit bundle for transfer.
+Check `isError` first. For a successful call, use the fields in
+`structuredContent`. The first text block contains the same JSON for clients
+that display only text. A forwarded provider tool can append upstream content
+after REA's first block.
 
-To page through retained Evidence without adding page records to the bundle,
-call `inspect_analysis_view` with a `retained-evidence` source, an
-`evidence-json` view and `retain_page: false`. The reply carries the page's own
-Evidence ID. For the next request, keep the parent ID in `source.evidence_id`
-and copy `normalized_result.coverage.next_offset` into `view.offset`. A null
-offset ends the sequence.
+| Reply                                                      | Read the result                                         | Continue the task                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Complete Evidence                                          | `structuredContent.normalized_result`                   | Use the record or its `evidence_id`.                                           |
+| Evidence-derived tool summary, such as `detail: "summary"` | `structuredContent.normalized_result`                   | Page the complete record at `normalized_result.parent_evidence_id`.            |
+| Automatic summary for an oversized result                  | `structuredContent.summary.normalized_result`           | Call `inspect_analysis_view` with `structuredContent.delivery.next.arguments`. |
+| Tool error                                                 | Parse the first text block and read its `error` object. | Follow the [reported recovery](#error-recovery-and-deadline-ownership).        |
 
-Every successful result an REA tool returns puts all of its facts in
-`structuredContent`, and its first text block is the serialization of that
-same value, so an agent receives them whether its client forwards structured
-content or only text. Failures omit `structuredContent` and carry their facts
-in text (see
-[error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
-and a forwarded provider tool can append upstream content after REA's value.
+A tool error omits `structuredContent`. When the error withholds an automatic
+summary, the complete record stays in the session. Pass
+`error.details.reported_limits.agent_budget.next.arguments` to
+`inspect_analysis_view` to recover it without repeating the operation.
+For a response transport limit, use
+`error.details.reported_limits.continuation.arguments` when the error includes it.
 
-An explicit JavaScript application summary can append a second text block
-with a [ready-to-use fact query](../guides/javascript/javascript-application-workflows.md#retained-file-and-native-facts).
-This optional example uses the retained parent ID and leaves the Evidence
-record and first text block unchanged. REA omits it if `inspect_analysis_view`
-is disabled or the example would exceed the MCP response limit. In the
-`hot-cold` profile, load the reader with `discover_tools` before requesting
+### Read an Evidence record
+
+`evidence_id` identifies the record. `normalized_result` contains the
+operation's result. `raw_result` contains a distinct provider representation
+when one is available, and `null` otherwise. A complete record includes
+`analysis_profile` as an object or `null`. Both values participate in its
+identity. REA rejects records that omit the field. See
+[metadata references](#reuse-cached-metadata) for the opt-in delivery form.
+
+Use `get_evidence_bundle` for a wider session history or a bundle to
+transfer. A compatible tool can accept complete Evidence directly. For
+example, pass an `analyze_function` record to `compare_functions`.
+
+### Choose how much Evidence to receive
+
+With omitted `detail`, a budgeted tool can summarize an oversized record.
+The session must retain Evidence and offer `inspect_analysis_view`. The
+summary and delivery fields must fit the budget together, and the session must
+retain the summary. If either condition fails, see the
+[agent result budget](limits-and-recovery.md#agent-result-budget) recovery.
+`detail: "complete"` bypasses automatic summarization and still uses the
+connection's transport limit.
+
+`analyze_function` defaults to an `inspect_analysis_view` summary of its
+retained dossier. Give `compare_functions` or `build_call_path.functions` the
+parent dossier reference. Give `match_native_functions` that reference inside
+`left_observations` or `right_observations`. Its `left` and `right` inputs
+take `list_procedures` Evidence. Use `detail: "complete"` when the complete
+dossier must travel inline. See [retained analysis Evidence](#retained-application-evidence-inputs).
+`inspect_android_jni_bindings` defaults to a retained summary on MCP when
+you omit `view` and `detail`.
+
+An explicit JavaScript application summary can include a second text block
+with a [fact query](../guides/javascript/javascript-application-workflows.md#retained-file-and-native-facts)
+using the parent ID. REA omits the example when `inspect_analysis_view` is
+disabled or the example would exceed the response limit. With the
+`hot-cold` profile, load the view tool with `discover_tools` before requesting
 the summary to receive the example.
 
-When you omit `detail` on a budgeted tool, a session that retains Evidence
-and offers `inspect_analysis_view` can summarize an oversized result.
-If the summary and delivery facts fit together and the session retains the
-summary, read `structuredContent.summary` and use `structuredContent.delivery.next` to page the
-complete record. If the pair exceeds the budget or the session cannot retain
-the summary, the reply is a `resource_constraint` error. The complete Evidence
-is still available. Pass `details.reported_limits.agent_budget.next.arguments`
-to `inspect_analysis_view` to read it without repeating the operation. See
-[agent result budget](limits-and-recovery.md#agent-result-budget).
+### Page or export a retained record
 
-Clients that cache repeated metadata can opt in per `tools/call` with the
-default output schema profile (`off`). From a complete record with a non-null
-`analysis_profile`, cache the object containing `analysis_profile`,
-`provider_selection` (if present), and `limitations`. Send its lowercase
-hex SHA-256 digest over RFC 8785 canonical JSON in
-`params._meta["rea.tools/known-metadata"]`. Cache by tool when alternating
-operations with different limitations.
-
-On an exact match, a retained inline result can replace those fields with
-`session_metadata_ref` in both representations. Restore the cached fields and
-remove the reference before using the record as Evidence. Read
-`rea://evidence/{evidence_id}` for the complete record if the cache was lost.
-Omit the digest to disable references. A mismatch, explicit `detail`,
-advertised output schemas, summaries and errors keep their usual delivery.
-
-`compare_artifacts` does not need that Evidence sent back. Name each side once
-with a source that `inspect_analysis_view` also accepts:
-`{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
-this session, or `{"kind": "evidence-file", "path": "/absolute/evidence.json"}`
-for a saved record or bundle. Add `evidence_id` to select one record from a
-bundle that holds more than one. Complete inline Evidence is still accepted as
-the third form. For Evidence stored in a snapshot, follow the
-[snapshot Evidence workflow](../getting-started/cli.md#use-snapshot-evidence-in-file-based-workflows)
-before selecting the exported file. The comparison cites the records that the
-sources resolve to, so all three forms give the same comparison Evidence. A
-retained reference that the session cannot resolve is refused with
-`invalid_request` and `details.reason: "missing"`; import the bundle that
-holds it, then retry.
-
-For a large comparison, set `detail: "summary"` to receive the comparison status,
-counts, source manifest IDs, and the number of retained change rows. Pass
-`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
-Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
-for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
-for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
-`compare-artifacts --detail summary --evidence_output PATH` and saves complete
-Evidence and both source inventories in the bundle. Complete delivery is the
-default in both interfaces.
-
-For Evidence bundles, set `detail: "summary"` on `compare_bundles` to receive
-the status, bundle digests, counts, and retained comparison ID. Use that ID in
-`inspect_analysis_view` with `view: {kind: "bundle-comparison", offset: 0, limit: 20}`
-to read exact changes. One-sided membership remains unresolved. Read or export
-the complete Evidence through the same retained-record tools.
-For the CLI's `compare` command, use
-`--filter-output 'status,summary,changes[0,3]'` to select counts and three rows
-from the JSON result.
-
-`compare_artifacts` can also resolve an artifact summary to its exact retained
-parent in the session, or from the authenticated bundle containing a file-selected
-summary. File-local records take precedence over the session lookup. Unrelated
-records are not retained by the file resolver. Supported historical summaries keep their original
-Evidence identity and omissions; a missing or mismatched parent is rejected.
-
-`analyze_function` does not deliver its complete record by default. Without
-`detail`, it retains the complete dossier in the session and returns
-`inspect_analysis_view` summary Evidence whose
-`normalized_result.parent_evidence_id` names that dossier; see
-[retained analysis Evidence](#retained-application-evidence-inputs). Page the
-dossier with `inspect_analysis_view`. Tools that consume function dossiers
-reject the summary record. Give `compare_functions` the retained dossier as
-`{"kind": "retained-evidence", "evidence_id": "<parent_evidence_id>"}`; give
-`match_native_functions` the same reference inside `left_observations` or
-`right_observations`, since its `left` and `right` take `list_procedures`
-Evidence. `build_call_path.functions` also accepts retained references to the
-complete dossiers. Request `detail: "complete"` only when the record must travel
-inline.
-
-The `inspect_analysis_view` description gives common call shapes rather than an
-exhaustive second catalog of view families. Follow the producing tool's named
-view kind and selector handoff. A summary's `normalized_result.parent_evidence_id`
-names the complete parent, not the summary record itself. Preserve that ID and
-the source discriminator:
+Use the complete parent's ID in the view source. For a supported summary
+view, set `view: {kind: "summary"}` on `inspect_analysis_view`. For a page,
+follow the producing tool's view kind and selector. To page retained native
+pseudocode, substitute the parent `evidence_id` in this
+`inspect_analysis_view` request.
 
 ```json
 {
@@ -153,39 +97,84 @@ the source discriminator:
 }
 ```
 
-The same source form works for a compatible inventory occurrence page with
-`view: {"kind":"inventory","collection":"occurrences","offset":0,"limit":64}`,
-a saved network record page with
-`view: {"kind":"capture","detail":"preview","offset":0,"limit":20}`, or a
-managed method page with
-`view: {"kind":"managed-members","collection":"methods","offset":0,"limit":64}`.
-`view: {"kind":"summary"}` has no facet. These are examples, not all supported
-families; use the producer and its guide for collection-specific fields and
-selection. The compact input schema can omit nested shapes and parameter
-descriptions. Refreshing the catalog does not restore those missing shapes; do
-not invent selectors from an opaque object declaration.
+For complete JSON, select the `evidence-json` view. Set `retain_page: false`
+to keep page records out of the session bundle. Keep the parent ID in
+`source.evidence_id`, even though each page has its own Evidence ID. Copy
+`normalized_result.coverage.next_offset` into the next `view.offset`. A null
+offset ends the sequence.
 
-For repeated pages, call `import_evidence_bundle` once with its `path` if the
-tool is available and the whole bundle belongs in this investigation. Then page
-the same `evidence_id` with `source.kind: "retained-evidence"`. Otherwise use
-`source.kind: "evidence-file"`. Each file-backed page reads and authenticates
-the bundle again.
+A client that supports resources can read the complete JSON in one
+`resources/read` call. Use the `complete-evidence` link or
+`rea://evidence/<evidence_id>`. The content matches the joined
+`evidence-json` pages. When the connection budget prevents a complete read,
+use the `inspect_analysis_view` call in `error.data.next`. To save Evidence
+locally, use `export_evidence_bundle`.
 
-Text pages use UTF-16 code units; row pages count the selected retained
-collection. Source coverage and retained-page coverage remain distinct. A
-source's null or unavailable collection stays unknown, while an exhausted
-partial inventory does not prove that unexamined branches contain no matches.
-Likewise, a returned text page does not establish the whole parent's length
-unless the result reports that extent or exhaustion. Paging reuses completed
-Evidence and does not establish current live state.
+For a file-backed bundle, import it once if the tool is available and the
+whole bundle belongs in the investigation. Then page the record by retained
+ID. With an `evidence-file` source, each page reads and authenticates the file
+again.
 
-When you need the complete JSON of one retained record and the MCP client can
-read resources, use `resources/read` with its `complete-evidence` link or
-`rea://evidence/<evidence_id>`. One read returns the same JSON as joining
-every `evidence-json` page. If the connection budget prevents a complete
-read, run the `inspect_analysis_view` call in `error.data.next`. Continue
-from `coverage.next_offset` to read later pages. For selected facts, use the
-producer’s views.
+Text pages use UTF-16 code units. Row pages count the selected retained
+collection. Source coverage describes what the analysis examined. Page
+coverage describes what the page delivers. A source's unavailable collection
+stays unknown. Exhausting a partial inventory leaves unexamined branches
+unresolved. Use a reported extent or exhaustion to determine complete text
+length. All pages describe the earlier observation.
+
+A producer can hand off a selected inventory occurrence page, saved network
+record preview, or managed method page. Follow its guide for the collection
+and selectors. The compact schema can omit nested shapes and descriptions.
+Use the producer's guide for those shapes. Refresh the catalog when the
+advertised tool set changes.
+
+### Compare existing Evidence
+
+`compare_artifacts` accepts each side as complete inline Evidence, a
+`retained-evidence` source, or an `evidence-file` source. Add an
+`evidence_id` to select one record from a multi-record bundle. For saved
+snapshots, follow the
+[snapshot Evidence workflow](../getting-started/cli.md#use-snapshot-evidence-in-file-based-workflows).
+The comparison cites the same records regardless of their input form.
+
+An artifact summary resolves to the exact parent in its session or in the
+authenticated file bundle. A file-local record takes precedence over session
+lookup. File resolution leaves unrelated records in the file. Supported
+historical summaries preserve their identity and omissions. On a missing
+retained reference, REA reports `invalid_request` and
+`details.reason: "missing"`. Import its bundle and retry. A mismatched parent
+is rejected.
+
+Set `detail: "summary"` to review an artifact comparison's status, counts,
+source manifests and change count. Use its parent ID with
+`view: {kind: "artifact-comparison", offset: 0, limit: 20}` to read changes.
+For the CLI, `compare-artifacts --detail summary --evidence_output PATH`
+saves complete comparison Evidence and both source inventories. Complete
+delivery is the default in both interfaces.
+
+Use `detail: "summary"` with `compare_bundles` for status, bundle digests,
+counts and the retained comparison ID. Page that ID with
+`view: {kind: "bundle-comparison", offset: 0, limit: 20}`. One-sided
+membership stays unresolved. On the CLI, use
+`compare --filter-output 'status,summary,changes[0,3]'` to select counts and
+three changes.
+
+### Reuse cached metadata
+
+Clients can opt in per `tools/call` with the default output schema profile
+(`off`). Cache `analysis_profile`, `provider_selection` when present, and
+`limitations` from complete Evidence with a non-null profile. Cache each
+tool's metadata separately when operations have different limitations.
+
+Send the lowercase hex SHA-256 digest of that object's RFC 8785 canonical
+JSON in `params._meta["rea.tools/known-metadata"]`. On an exact match, a
+retained inline result can use `session_metadata_ref` in both reply forms.
+Restore the cached fields and remove the reference before using the record
+as Evidence. If the cache is lost, read
+`rea://evidence/{evidence_id}` for the complete record.
+
+Omit the digest to disable references. A mismatch, explicit `detail`,
+advertised output schemas, summaries and errors use their usual reply forms.
 
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when
@@ -646,6 +635,13 @@ If one name cannot fit with its metadata, export the parent Evidence to read
 it. If the parent did not record matched aliases, the view reports
 `not-recorded` with null coverage. Alias coverage describes the retained
 search matches.
+
+If a complete search has one procedure with multiple matching aliases and
+exceeds the MCP response limit, follow the alias page in
+`details.reported_limits.continuation`. A single-row inventory page with
+those aliases can return the same recovery for its original `source_index`.
+Follow `coverage.next_offset` for more names. The full row stays in the
+parent Evidence.
 
 For oversized native function Evidence, `details.reported_limits.continuation`
 contains a ready-to-call `inspect_analysis_view` request for the retained
@@ -2911,9 +2907,13 @@ The preview's `loaded_count` reports the tools already available on the connecti
 Call the discovery tool again with the exact names of the tools you want to
 load. A normal search loads the matching page in one call.
 
-Search ranks tools that match all words first, then partial matches by matched
-word count, name matches, and canonical name; try fewer or different keywords
-when no word matches.
+Search accepts the MCP name or the CLI spelling. For example, a query of
+`inspect-artifact` ranks `inspect_artifact` ahead of longer names containing it.
+Use the MCP name in `names` to load an exact selection.
+
+Search ranks by the number of matching words, then by a full name match for
+a single word, the number of words matching the name, and the canonical name.
+Try fewer or different keywords when no word matches.
 Both reply representations must fit the configured response budget before any
 tools load. An oversized page returns a resource constraint; reduce `limit` or
 request fewer exact names and retry. Input schemas are retained in full within
