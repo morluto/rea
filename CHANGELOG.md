@@ -1222,6 +1222,8 @@
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
+- Honor MCP procedure completion cancellation while scanning large procedure inventories.
+
 - Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
 
 - Speed up tab completion after a command name by loading only its command group. Keep the full command list when completing the name itself.
