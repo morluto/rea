@@ -148,8 +148,16 @@ fileInspectionTest(
           kind: "line",
           address: "0001:0020",
           source_line: "0012",
-          source: "VDisk\\Sample project (local)\\UnitA.pas",
+          header_line: 15,
           map_line: 16,
+        },
+      ],
+      source_tables: [
+        {
+          header_line: 15,
+          module: "UnitA",
+          source: "VDisk\\Sample project (local)\\UnitA.pas",
+          section: ".text",
         },
       ],
       page: { status: "partial", observed_matches: 1, next_offset: null },

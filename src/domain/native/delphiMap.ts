@@ -30,6 +30,7 @@ const address = z
 const nonnegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const line = nonnegative.positive();
 const collection = z.enum(["publics", "lines"]);
+const maximumPageRows = 128;
 
 export const inspectDelphiMapInputSchema = z
   .strictObject({
@@ -44,7 +45,7 @@ export const inspectDelphiMapInputSchema = z
         "Match a complete, case-sensitive name in the publics collection",
       ),
     offset: nonnegative.default(0),
-    limit: z.number().int().min(1).max(128).default(32),
+    limit: z.number().int().min(1).max(maximumPageRows).default(32),
     max_file_bytes: parameterBudgetSchema(DELPHI_MAP_FILE_BYTES),
   })
   .refine(
@@ -66,15 +67,18 @@ const publicRow = z.strictObject({
   by_name: publicLocations.nullable(),
   by_value: publicLocations.nullable(),
 });
-const sourceRow = z.strictObject({
-  kind: z.literal("line"),
-  address,
+const sourceTable = z.strictObject({
+  header_line: line,
   module: z.string(),
   source: z.string(),
   section: z.string(),
+});
+const sourceRow = z.strictObject({
+  kind: z.literal("line"),
+  address,
+  header_line: line,
   source_line: z.string().regex(/^[0-9]+$/u),
   map_line: line,
-  header_line: line,
 });
 const table = z.strictObject({
   first_header_line: line.nullable(),
@@ -93,12 +97,15 @@ export const delphiMapSchema = z.strictObject({
   executable_association: z.literal("unverified"),
   collection,
   tables: z.strictObject({ by_name: table, by_value: table, lines: table }),
-  rows: z.array(z.discriminatedUnion("kind", [publicRow, sourceRow])).max(128),
+  rows: z
+    .array(z.discriminatedUnion("kind", [publicRow, sourceRow]))
+    .max(maximumPageRows),
+  source_tables: z.array(sourceTable).max(maximumPageRows),
   page: z.strictObject({
     status: knownCoverageStatusSchema,
     table_present: z.boolean(),
     offset: nonnegative,
-    limit: z.number().int().min(1).max(128),
+    limit: z.number().int().min(1).max(maximumPageRows),
     observed_matches: nonnegative,
     next_offset: nonnegative.nullable(),
   }),

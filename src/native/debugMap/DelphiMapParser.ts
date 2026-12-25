@@ -18,12 +18,7 @@ const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
 
 type Row = DelphiMapReport["rows"][number];
 type SymbolRow = Extract<Row, { kind: "public" }>;
-type SourceTable = {
-  readonly module: string;
-  readonly source: string;
-  readonly section: string;
-  readonly header_line: number;
-};
+type SourceTable = DelphiMapReport["source_tables"][number];
 
 const table = () => ({
   first_header_line: null as number | null,
@@ -42,6 +37,7 @@ export const parseDelphiMap = async (
 ): Promise<DelphiMapReport | undefined> => {
   const tables = { by_name: table(), by_value: table(), lines: table() };
   const rows: Row[] = [];
+  const sourceTables = new Set<SourceTable>();
   const publicKeys = new Map<string, SymbolRow | undefined>();
   const wantedAddress =
     input.address === undefined ? undefined : addressKey(input.address);
@@ -145,14 +141,16 @@ export const parseDelphiMap = async (
           input.collection === "lines" &&
           matchesAddress(addressKey(address)) &&
           nextIsOnPage()
-        )
+        ) {
+          sourceTables.add(sourceTable);
           rows.push({
             kind: "line",
             address,
-            ...sourceTable,
+            header_line: sourceTable.header_line,
             source_line: sourceLine,
             map_line: mapLine,
           });
+        }
       }
     }
   }
@@ -176,6 +174,7 @@ export const parseDelphiMap = async (
     collection: input.collection,
     tables,
     rows,
+    source_tables: [...sourceTables],
     page: {
       status: incomplete ? "partial" : "complete",
       table_present: present,

@@ -60,7 +60,7 @@ it("keeps line coverage partial across a malformed source table header", async (
     "Line numbers for UnitA",
     "12 0001:0010",
     "Line numbers for UnitA(Project (test)/UnitA.pas) segment .text",
-    "13 0001:0012",
+    "13 0001:0012 14 0001:0014",
   ].join("\n");
   const path = resolve("program.map");
   const input = inspectDelphiMapInputSchema.parse({
@@ -82,15 +82,27 @@ it("keeps line coverage partial across a malformed source table header", async (
         malformed_rows: 1,
       },
     },
-    page: { status: "partial", observed_matches: 1 },
-    rows: [
+    page: { status: "partial", observed_matches: 2 },
+    source_tables: [
       {
         module: "UnitA",
         source: "Project (test)/UnitA.pas",
         section: ".text",
         header_line: 3,
+      },
+    ],
+    rows: [
+      {
+        address: "0001:0012",
+        header_line: 3,
         map_line: 4,
         source_line: "13",
+      },
+      {
+        address: "0001:0014",
+        header_line: 3,
+        map_line: 4,
+        source_line: "14",
       },
     ],
   });
