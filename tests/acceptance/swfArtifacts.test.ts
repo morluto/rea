@@ -364,7 +364,14 @@ cliTest(
     );
     const path = join(root, "sample.swf");
     const packet = valid.subarray(0, valid.length - 1);
-    await writeFile(path, movie([binary(4, valid), binary(5, packet)], "CWS"));
+    const newer = Buffer.from(
+      "00030000000100000000ffffffff1104ffffffff",
+      "hex",
+    );
+    await writeFile(
+      path,
+      movie([binary(4, valid), binary(5, packet), binary(6, newer)], "CWS"),
+    );
     const response = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
     });
@@ -388,6 +395,12 @@ cliTest(
       },
     });
     expect(inventory.occurrences[2]?.format_metadata).not.toHaveProperty("amf");
+    expect(inventory.occurrences[3]?.format_metadata).toMatchObject({
+      amf: {
+        version: 3,
+        messages: [{ values: [{ encoding: 3, kind: "integer", value: -1 }] }],
+      },
+    });
   },
 );
 

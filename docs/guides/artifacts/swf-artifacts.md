@@ -844,7 +844,7 @@ character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
 
-When the entire payload is an [AMF0 packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+When the entire payload is an [AMF packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
 with at least one message, `format_metadata.amf` lists its headers and messages.
 Each body has its own `values` array in wire order. A child points to its
 parent by zero-based index and has a property name or array position in
@@ -852,6 +852,14 @@ parent by zero-based index and has a property name or array position in
 repeated keys and cycles intact. A typed object carries its class name and
 a date carries milliseconds since the Unix epoch. Negative zero and
 non-finite numbers use strings.
+
+Packet versions 0 and 3 use AMF0 framing. An AVM+ marker switches a
+value to [AMF3](https://ossrs.net/lts/en-us/assets/files/amf3_spec_121207-5ec039969edc9d9b7cd53607ec3253d9.pdf).
+These values have `encoding` 3. The reader handles signed 29-bit integers,
+dense and associative arrays, sealed and dynamic objects, dates, XML,
+and string, trait and object references. A `byte-array` value is hexadecimal.
+An externalizable class needs an application-specific decoder. The reader
+omits the preview when it encounters one.
 
 REA only reads packet data. It never visits a target URI or interprets XML.
 A packet can contain up to 4,096 values with up to 32 levels below the
