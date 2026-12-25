@@ -1939,6 +1939,12 @@ it.each([
     "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
     { code: true, sqlite: true, runtime: false },
   ],
+  ...scopeCases(
+    { code: true, package: true, runtime: true },
+    "tests/fixtures/fakeGhidra.mjs",
+    "tests/fixtures/ghidraRuntime.ts",
+    "tests/boundary/providers/ghidra/ghidraClient.fixture.ts",
+  ),
   [
     "tests/process-global/curatedWindowsLane.test.ts",
     { code: true, runtime: true, package: true },
