@@ -152,7 +152,8 @@ export class Avm2Switch {
     const source = this.source;
     const [, labels] = this.#arms[this.#index++]!;
     const body = source.statements.splice(this.#mark).join("\n");
-    this.#lines.push(...labels, "    " + body.replaceAll("\n", "\n    "));
+    this.#lines.push(...labels);
+    if (body) this.#lines.push("    " + body.replaceAll("\n", "\n    "));
     return this.#arms[this.#index]?.[0];
   }
 
@@ -172,11 +173,23 @@ export class Avm2Switch {
     return true;
   }
 
-  breakTo(input: AbcCursor, target: number) {
+  breakTo(input: AbcCursor, target: number): Avm2Switch | undefined {
     const next = this.#arms[this.#index + 1]?.[0];
     const source = this.source;
     if (next !== undefined && input.offset > next)
       throw new ScriptStop("malformed", next);
+    if (
+      this.parent &&
+      next === undefined &&
+      this.#exit === undefined &&
+      input.offset === this.#end &&
+      target === this.parent.#exit?.target &&
+      (!this.#deadExit || this.#deadExit.target === source.offset)
+    ) {
+      this.#closeArm();
+      this.#finish();
+      return this.parent.breakTo(input, target);
+    }
     const last = input.reader.bytes.length - 1;
     const returnsVoid = target === last && input.reader.u8(last) === 0x47;
     if (
@@ -192,9 +205,9 @@ export class Avm2Switch {
     this.#exit = { target, returnsVoid };
     source.emit("break;");
     this.#closeArm();
-    if (next !== undefined) return false;
+    if (next !== undefined) return this;
     this.#finish();
-    return true;
+    return this.parent;
   }
 
   afterReturn(input: AbcCursor) {

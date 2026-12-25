@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { embeddedImages } from "../../tests/fixtures/swfImage.js";
+import { deflateSync } from "node:zlib";
+import {
+  embeddedImages,
+  splitImagePayload,
+} from "../../tests/fixtures/swfImage.js";
 import { swfShape, gradientShape } from "../../tests/fixtures/swfShape.js";
 
 import {
@@ -490,6 +494,154 @@ it.each(["FWS", "CWS"])(
     }
   },
 );
+
+it.each([35, 90] as const)(
+  "separates JPEG and opacity data in tag %i",
+  (code) => {
+    const { jpeg } = embeddedImages();
+    const alpha = deflateSync(Buffer.of(1, 2, 3, 4, 5, 6));
+    const payload = splitImagePayload(code, jpeg, alpha);
+    const tag = swfTag(code, payload);
+    const result = decode(swfMovie([tag]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    const end = TAGS_OFFSET + tag.length;
+    expect(image.bytes.equals(jpeg)).toBe(true);
+    expect(image.metadata).toMatchObject({
+      tag_code: code,
+      width: 3,
+      height: 2,
+      character_id: 37,
+      normalized_payload_offset: end - alpha.length - jpeg.length,
+    });
+    if (code === 90)
+      expect(formatMetadataDeclaration(image.metadata)).not.toEqual(
+        formatMetadataDeclaration({ ...image.metadata, deblock_raw: 0 }),
+      );
+    expect(image.metadata.deblock_raw).toBe(code === 90 ? 128 : undefined);
+    expect(image.alpha?.metadata).toMatchObject({
+      kind: "swf-image-alpha",
+      character_id: 37,
+      tag_code: code,
+      normalized_payload_offset: end - alpha.length,
+      width: 3,
+      height: 2,
+    });
+    expect(image.alpha?.bytes.equals(alpha)).toBe(true);
+  },
+);
+
+it.each([35, 90] as const)(
+  "accepts an embedded PNG or GIF without a second plane in tag %i",
+  (code) => {
+    const { png, gif } = embeddedImages();
+    for (const bytes of [png, gif]) {
+      const result = decode(
+        swfMovie([swfTag(code, splitImagePayload(code, bytes))]),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.images[0]?.bytes.equals(bytes)).toBe(true);
+      expect(result.value.images[0]?.alpha).toBeUndefined();
+    }
+  },
+);
+
+it.each([35, 90] as const)(
+  "keeps the payload when the image or alpha boundary is invalid in tag %i",
+  (code) => {
+    const { jpeg, png } = embeddedImages();
+    const data = splitImagePayload(code, jpeg);
+    const huge = Buffer.from(data);
+    huge.writeUInt32LE(0xffffffff, 2);
+    const zero = Buffer.from(data);
+    zero.writeUInt32LE(0, 2);
+    const cases = [
+      huge,
+      zero,
+      data.subarray(0, code === 35 ? 5 : 7),
+      data.subarray(0, -1),
+      splitImagePayload(code, png, Buffer.of(42)),
+    ];
+    const result = decode(swfMovie(cases.map((bytes) => swfTag(code, bytes))));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.images).toHaveLength(cases.length);
+    for (const [i, v] of result.value.images.entries()) {
+      expect(v.alpha).toBeUndefined();
+      expect(v.metadata.conversion).toBe("malformed");
+      expect(v.bytes.equals(cases[i]!)).toBe(true);
+    }
+  },
+);
+
+it("matches the JPEG4 color and opacity ranges written by Ruffle's swf 0.5.0", () => {
+  const { jpeg } = embeddedImages();
+  const mask = Buffer.from("789c5370685870e03f0008650340", "hex");
+  const movie = Buffer.concat([
+    Buffer.from(
+      "4657530dd0000000380780140000010100bf16b50000004d009f000000c000",
+      "hex",
+    ),
+    jpeg,
+    mask,
+    Buffer.of(64, 0, 0, 0),
+  ]);
+  expect(movie.length).toBe(208);
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const image = result.value.images[0]!;
+  expect(image.metadata).toMatchObject({
+    tag_code: 90,
+    character_id: 77,
+    deblock_raw: 192,
+    normalized_tag_offset: 17,
+    normalized_payload_offset: 31,
+  });
+  expect(image.bytes.length).toBe(159);
+  expect(image.bytes.equals(movie.subarray(31, 190))).toBe(true);
+  expect(image.alpha?.metadata.normalized_payload_offset).toBe(190);
+  expect(image.alpha?.bytes.equals(movie.subarray(190, 204))).toBe(true);
+});
+it.each([
+  [[5, 0, 2, 0, 0, 0, 192, 0, 1], 192, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64, 0, 1], 64, "unsupported"],
+  [[5, 0, 0, 0, 0, 0, 0, 0], 0, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64], undefined, "malformed"],
+] as const)(
+  "retains the available JPEG4 settings on a rejected image %#",
+  (payload, deblock, conversion) => {
+    const bytes = Buffer.from(payload);
+    const result = decode(swfMovie([swfTag(90, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    expect(image.metadata.conversion).toBe(conversion);
+    expect(image.metadata.deblock_raw).toBe(deblock);
+    expect(formatMetadataDeclaration(image.metadata)?.unreadable).toEqual(
+      deblock === undefined ? ["deblock_raw"] : [],
+    );
+    expect(image.bytes.equals(bytes)).toBe(true);
+    expect(image.alpha).toBeUndefined();
+  },
+);
+
+it("keeps the alpha offset independent of a legacy JPEG prefix", () => {
+  const { jpeg } = embeddedImages();
+  const alpha = Buffer.of(255, 254);
+  const payload = splitImagePayload(
+    35,
+    Buffer.concat([Buffer.of(255, 217, 255, 216), jpeg]),
+    alpha,
+  );
+  const movie = swfMovie([swfTag(35, payload)]);
+  movie[3] = 7;
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const entry = result.value.images[0]!;
+  expect(entry.bytes.equals(jpeg)).toBe(true);
+  expect(entry.alpha?.bytes.equals(alpha)).toBe(true);
+  expect(entry.alpha?.metadata.normalized_payload_offset).toBe(
+    movie.length - 4,
+  );
+});
 
 it("keeps a standalone JPEG after the legacy end and start markers", () => {
   const { jpeg } = embeddedImages();

@@ -1213,6 +1213,9 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
+  expect(full?.run).toBe(
+    "node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary",
+  );
 });
 
 it("retains and uploads the verified package only on full Linux x64 runs", async () => {

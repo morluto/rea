@@ -1905,6 +1905,27 @@ it.each([
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
   [
+    "scripts/lib/verifier-mcp-owner.mjs",
+    {
+      code: true,
+      runtime: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      package: true,
+      browser: false,
+    },
+  ],
+  [
+    "scripts/lib/elf-section-name-fixtures.mjs",
+    {
+      binary_layout: true,
+      evm: false,
+      ghidra_bridge: false,
+      package: false,
+    },
+  ],
+  [
     "src/browser/execution/evaluate.ts",
     {
       code: true,
@@ -2146,6 +2167,30 @@ it.each([
     "src/application/BrowserObservationService.ts",
     "src/cli/browserCommands.ts",
   ),
+  [
+    "scripts/lib/mcp-verifier-results.mjs",
+    {
+      package: true,
+      apple: true,
+      readiness: true,
+      browser: true,
+      packet_capture: true,
+      signal_recording: true,
+      binary_layout: true,
+      evm: true,
+      apk_signature: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      agentenv: false,
+      sqlite: false,
+      nativeaot: false,
+    },
+  ],
   [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
@@ -2767,6 +2812,18 @@ const stepRuns = z.object({
       steps: z.array(z.object({ run: z.string().optional() })).optional(),
     }),
   ),
+});
+
+it("selects the JVM source workflow when its MCP results helper changes", async () => {
+  const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/mcp-verifier-results.mjs", path),
+    ),
+  ).toBe(true);
 });
 
 it("runs the browser request journey in the real browser lane", async () => {
