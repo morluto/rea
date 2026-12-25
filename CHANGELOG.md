@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Report ZBIC-compressed NSO segments as unavailable instead of decoding them as LZ4, so their decoded bytes and hash are not fabricated.
-
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -246,6 +244,8 @@
 - Report boot code, partition tables and other nonzero bytes in the first 32 KiB of an ISO 9660 image, as found on USB-bootable installer images, with unknown coverage instead of complete. [#24313](https://github.com/morluto/rea/pull/24313). Thanks @Plastic-time.
 
 - Report the full expansion budget needed to read the available compressed segments in a Nintendo Switch NSO file. Retrying with an earlier partial count could leave another segment unreadable. [#16518](https://github.com/morluto/rea/issues/16518).
+
+- Report unsupported ZBIC compression in Nintendo Switch NSO files. Uncompressed segments stay readable, and truncated segments keep their own error. [#23112](https://github.com/morluto/rea/issues/23112). Thanks @viniciusdsandrade and @XiaoBinGan.
 
 - Report how many bytes are available when an Amiga Hunk input ends before the four-byte magic is complete.
 

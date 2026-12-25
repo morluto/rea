@@ -31,7 +31,6 @@ export interface NsoSegment {
   readonly memoryOffset: number;
   readonly size: number;
   readonly fileSize: number;
-  readonly compressed: boolean;
   readonly compression: "none" | "lz4" | "zbic";
   readonly hashChecked: boolean;
   readonly sha256: string;
@@ -169,7 +168,6 @@ export const parseNsoHeader = (
       memoryOffset: reader.u32(at + 4),
       size,
       fileSize: stored,
-      compressed,
       compression,
       hashChecked: (flags & (1 << (index + 3))) !== 0,
       sha256: bytes.toString("hex", 0xa0 + index * 0x20, 0xc0 + index * 0x20),
