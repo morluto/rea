@@ -19,7 +19,7 @@ export const parseIdaInput = (
         operation,
         parsed?.error.issues ?? [],
         parameters,
-        { cause: parsed?.error },
+        { cause: parsed?.error, schema: contract?.inputSchema },
       ),
     );
   if (operation === "xrefs" && typeof parameters.address !== "string")

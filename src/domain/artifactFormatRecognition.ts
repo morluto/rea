@@ -95,6 +95,7 @@ import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { hasTruncatedTarHeader, recognizeTarPrefix } from "./tarFormat.js";
 import {
@@ -118,6 +119,7 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
+  "nettrace",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -450,6 +452,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasEvtxHeader(prefix, fileSize)
       ? { state: "recognized", format: "evtx" }
       : undefined,
+  when("nettrace", hasNetTraceHeader),
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)

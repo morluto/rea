@@ -12,6 +12,8 @@ import { offset, uint16, uint32, uint8 } from "./formatMetadata/primitives.js";
 export const NDS_FORMAT = "nds";
 
 export const NDS_HEADER_BYTES = 0x200;
+export const NDS_UNREADABLE_AREA_OFFSET = 0x1000;
+export const NDS_UNREADABLE_AREA_BYTES = 0x3000;
 const HEADER_CRC_OFFSET = 0x15e;
 const LOGO_OFFSET = 0xc0;
 const LOGO_CRC_OFFSET = 0x15c;
@@ -299,6 +301,7 @@ export interface NdsTables {
   readonly arm9Overlays: Uint8Array | undefined;
   readonly arm7Overlays: Uint8Array | undefined;
   readonly banner?: Uint8Array | undefined;
+  readonly unreadableArea?: Uint8Array | undefined;
 }
 
 export const ndsTableReadRange = (
@@ -771,6 +774,44 @@ export const parseNdsLayout = (
       limitations.push(
         `DS ${kind}: ${String(count - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
       );
+
+  if (tables.unreadableArea !== undefined) {
+    const unreadableArea = tables.unreadableArea;
+    const areaStart = NDS_UNREADABLE_AREA_OFFSET;
+    const areaEnd = areaStart + unreadableArea.length;
+    const covered = [
+      ...regions,
+      metadata.fnt,
+      metadata.fat,
+      metadata.arm9_overlay_table,
+      metadata.arm7_overlay_table,
+    ]
+      .map((extent) => ({
+        start: Math.max(extent.offset, areaStart),
+        end: Math.min(extent.offset + extent.length, areaEnd),
+      }))
+      .filter((extent) => extent.start < extent.end)
+      .sort((a, b) => a.start - b.start);
+    let nonzero = 0;
+    let firstOffset: number | null = null;
+    let cursor = areaStart;
+    const scanGap = (end: number) => {
+      for (let at = cursor; at < end; at++) {
+        if (unreadableArea[at - areaStart] === 0) continue;
+        nonzero += 1;
+        firstOffset ??= at;
+      }
+    };
+    for (const extent of covered) {
+      if (extent.start > cursor) scanGap(extent.start);
+      cursor = Math.max(cursor, extent.end);
+    }
+    scanGap(areaEnd);
+    if (nonzero > 0)
+      limitations.push(
+        `${String(nonzero)} nonzero byte(s) in the DS cartridge unreadable area, the first at offset ${String(firstOffset)}, were not exposed as entries.`,
+      );
+  }
 
   if (metadata.unit !== "dsi" || metadata.game_code.startsWith("D")) {
     const capacity = NDS_CAPACITY_UNIT * 2 ** metadata.device_capacity;

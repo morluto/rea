@@ -1,3 +1,4 @@
+import { u32 } from "../../tests/fixtures/netTrace.js";
 import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
 
@@ -985,6 +986,18 @@ it("recognizes EVTX by its signature or a file cut inside it, independently of s
     Buffer.from("ElfChnk\0"),
   ])
     expect(recognize(bytes)).toBeUndefined();
+});
+
+it("recognizes a .NET trace by its versioned header, not by its name in text", () => {
+  for (const next of [20, 0])
+    expect(
+      recognize(Buffer.concat([Buffer.from("Nettrace"), u32(next)])),
+    ).toMatchObject(recognizedFormat("nettrace"));
+  for (const bytes of [
+    Buffer.from("Nettrace"),
+    Buffer.from("Nettrace files are recorded by dotnet-trace"),
+  ])
+    expect(recognize(bytes)?.format).not.toBe("nettrace");
 });
 
 it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
