@@ -854,6 +854,8 @@
 
 - Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
 
+- Report the smallest possible file size for a truncated wxapkg member table or data region. [#24149](https://github.com/morluto/rea/pull/24149). Thanks @xu91102.
+
 - Report an encrypted WeChat mini-program package that ends just before the last byte of its `V1MMWX` magic as truncated. Thanks @Plastic-time.
 
 - Protect authored favicon and social image paths from generated website output. [#21544](https://github.com/morluto/rea/pull/21544). Thanks @ShuaixinHuang.
