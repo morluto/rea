@@ -7,6 +7,14 @@ import {
 import { DEFAULT_SWF_READER_LIMITS } from "./artifactReaderLimits.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
+const decodeButton2 = (button: readonly number[]) => {
+  const bytes = swfMovie([swfTag(34, Buffer.from(button))]);
+  const decoder = createSwfDecoder(bytes.length, DEFAULT_SWF_READER_LIMITS);
+  if (!decoder.ok) return decoder;
+  const written = decoder.value.write(bytes);
+  return written.ok ? decoder.value.finish() : written;
+};
+
 const decode = (button: readonly number[]) => {
   const bytes = swfMovie([
     swfTag(7, Buffer.from(button)),
@@ -99,5 +107,12 @@ describe("DefineButton records and release actions", () => {
       ok: false,
       error: { kind: "malformed" },
     });
+  });
+});
+
+it("rejects an unterminated record list when no actions follow", () => {
+  expect(decodeButton2([5, 0, 0, 0, 0, 1, 2, 0, 1, 0, 0])).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
