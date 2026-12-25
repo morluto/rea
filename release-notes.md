@@ -4528,6 +4528,7 @@
 * **browser:** preserve URL separators in redaction expectations ([#19489](https://github.com/morluto/rea/issues/19489)) ([6729131](https://github.com/morluto/rea/commit/672913135963f2da2c16c18eadf4b88254ce6fd1))
 * **browser:** remove an unused worker-test import ([#19627](https://github.com/morluto/rea/issues/19627)) ([3b846cd](https://github.com/morluto/rea/commit/3b846cddfb7ba02906520b9c82f8713639c4331f))
 * **browser:** retain source map cancellation cases across CLI and MCP ([#20121](https://github.com/morluto/rea/issues/20121)) ([22f1f93](https://github.com/morluto/rea/commit/22f1f934a7a83e983a3f24f8399831bb1e163e4e))
+* **browser:** share web-bundle worker failure setup ([#24143](https://github.com/morluto/rea/issues/24143)) ([3516bec](https://github.com/morluto/rea/commit/3516becbd69e0c9594f791528ab3fbb20d67918f))
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
 * **bundle:** compare relative and absolute path evidence across adapters ([#20733](https://github.com/morluto/rea/issues/20733)) ([e51aa7b](https://github.com/morluto/rea/commit/e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6))
 * **capabilities:** derive the native session tool list from its contract groups ([#10608](https://github.com/morluto/rea/issues/10608)) ([aa975f2](https://github.com/morluto/rea/commit/aa975f2a5a547ebbacefdf0452402834dd66852e))
