@@ -220,6 +220,193 @@ it("keys dictionary values and resolves their static resources", () => {
   expect(document.coverage.status).toBe("complete");
 });
 
+it("keys the values of a dictionary that has no deferred key section", () => {
+  const style = knownType("System.Windows.Style");
+  const button = knownType("System.Windows.Controls.Button");
+  const keyElement = Buffer.concat([
+    baml.keyElementStart(knownType("System.Windows.Markup.StaticExtension"), 0),
+    baml.constructorParametersStart(),
+    baml.text("local:Keys.Accent"),
+    baml.constructorParametersEnd(),
+    baml.keyElementEnd(),
+  ]);
+  const value = (...keys: Buffer[]) => [
+    baml.elementStart(style),
+    ...keys,
+    baml.elementEnd(),
+  ];
+  const source = bamlDocument(
+    baml.stringInfo(0, "Accent"),
+    baml.attributeInfo(0, style, 0, "Resources"),
+    baml.elementStart(style),
+    baml.complexStart(0),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    ...value(baml.keyString(0, 0)),
+    ...value(baml.keyType(button, 0)),
+    ...value(keyElement),
+    ...value(baml.keyType(button, 0), keyElement),
+    ...value(keyElement, baml.keyType(button, 0)),
+    ...value(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  const document = decode(source);
+  expect(
+    document.elements
+      .filter(({ parent, role }) => parent === 1 && role !== "key")
+      .map(({ key }) => key),
+  ).toEqual([
+    "Accent",
+    "{x:Type System.Windows.Controls.Button}",
+    "{x:Static local:Keys.Accent}",
+    "{x:Static local:Keys.Accent}",
+    "{x:Type System.Windows.Controls.Button}",
+    null,
+  ]);
+  expect(document.elements.slice(0, 2).map(({ key }) => key)).toEqual([
+    null,
+    null,
+  ]);
+  expect(document.coverage.status).toBe("complete");
+  expect(document.limitations).toEqual([]);
+});
+
+it.each(["inline", "deferred"])(
+  "keeps the nested type argument of %s dictionary keys",
+  (placement) => {
+    const keyElement = (typeName: string, valuePosition: number) =>
+      Buffer.concat([
+        baml.keyElementStart(
+          knownType("System.Windows.ComponentResourceKey"),
+          valuePosition,
+        ),
+        baml.constructorParametersStart(),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+        baml.constructorParametersStart(),
+        baml.text(typeName),
+        baml.constructorParametersEnd(),
+        baml.elementEnd(),
+        baml.text("Accent"),
+        baml.constructorParametersEnd(),
+        baml.keyElementEnd(),
+      ]);
+    const start = baml.elementStart(
+      knownType("System.Windows.Media.SolidColorBrush"),
+    );
+    const end = baml.elementEnd();
+    const second = start.length + end.length;
+    const values =
+      placement === "inline"
+        ? ["local:First", "local:Second"].flatMap((name) => [
+            start,
+            keyElement(name, 0),
+            end,
+          ])
+        : [
+            baml.deferable(
+              keyElement("local:First", 0),
+              keyElement("local:Second", second),
+              start,
+              end,
+              start,
+              end,
+            ),
+          ];
+    const document = decode(
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+        ...values,
+        baml.elementEnd(),
+      ),
+    );
+    expect(
+      document.elements.flatMap(({ key }) => (key === null ? [] : [key])),
+    ).toEqual([
+      "{ComponentResourceKey {x:Type local:First}, Accent}",
+      "{ComponentResourceKey {x:Type local:Second}, Accent}",
+    ]);
+    expect(document.coverage.status).toBe("complete");
+  },
+);
+
+it("does not report an element inside a key's property as a positional argument", () => {
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(
+        0,
+        knownType("System.Windows.ComponentResourceKey"),
+        0,
+        "TypeInTargetAssembly",
+      ),
+      baml.elementStart(knownType("System.Windows.Style")),
+      baml.keyElementStart(knownType("System.Windows.ComponentResourceKey"), 0),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.keyElementEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+});
+
+it("counts nested key arguments against max_text_bytes", () => {
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const depth = 200;
+  const nested = (...records: Buffer[]) =>
+    Array.from({ length: depth }, () => records).flat();
+  const document = bamlDocument(
+    baml.elementStart(knownType("System.Windows.Style")),
+    baml.keyElementStart(extension, 0),
+    baml.constructorParametersStart(),
+    ...nested(baml.elementStart(extension), baml.constructorParametersStart()),
+    ...nested(baml.constructorParametersEnd(), baml.elementEnd()),
+    baml.constructorParametersEnd(),
+    baml.keyElementEnd(),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(depth + 2);
+  expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 65536 },
+  });
+});
+
+it("counts keys recorded inside dictionary values against max_text_bytes", () => {
+  const style = knownType("System.Windows.Style");
+  const document = bamlDocument(
+    baml.stringInfo(0, "Wide".repeat(64)),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    ...Array.from({ length: 20 }, () => [
+      baml.elementStart(style),
+      baml.keyString(0, 0),
+      baml.elementEnd(),
+    ]).flat(),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(21);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
+it("marks a dictionary key outside every element as unbalanced", () => {
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const attribute = decode(
+    bamlDocument(baml.stringInfo(0, "Accent"), baml.keyString(0, 0)),
+  );
+  expect(attribute.elements).toEqual([]);
+  expect(attribute.coverage.status).toBe("partial");
+  const element = decode(
+    bamlDocument(baml.keyElementStart(extension, 0), baml.keyElementEnd()),
+  );
+  expect(element.elements.map(({ key }) => key)).toEqual([null]);
+  expect(element.coverage.status).toBe("partial");
+});
+
 it("spells markup extensions and their references", () => {
   const document = decode(
     bamlDocument(

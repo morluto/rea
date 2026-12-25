@@ -5,6 +5,7 @@ type Declaration = AndroidNativeDeclarations["methods"][number];
 
 export interface AndroidJnaClass {
   readonly mapping: Registration["mapping"];
+  readonly registrationObserved: boolean;
   readonly library_names: string[];
   readonly other_name_sources: string[];
   readonly custom_options: boolean;
@@ -12,13 +13,7 @@ export interface AndroidJnaClass {
 
 const UNREGISTERED: AndroidJnaClass = {
   mapping: "interface",
-  library_names: [],
-  other_name_sources: ["No Native.load call for this interface was found"],
-  custom_options: false,
-};
-
-const UNREGISTERED_UNRESOLVED: AndroidJnaClass = {
-  mapping: "interface",
+  registrationObserved: false,
   library_names: [],
   other_name_sources: [],
   custom_options: false,
@@ -36,6 +31,7 @@ export const androidJnaClasses = (
       ];
       classes.set(name, {
         mapping: registration.mapping,
+        registrationObserved: true,
         library_names: merged("library_names"),
         other_name_sources: merged("other_name_sources"),
         custom_options:
@@ -48,14 +44,9 @@ export const androidJnaClasses = (
 export const androidJnaClassOf = (
   { class_name, declared_as }: Declaration,
   classes: ReadonlyMap<string, AndroidJnaClass>,
-  hasUnresolvedInterface = false,
 ): AndroidJnaClass | undefined => {
   const registered = classes.get(class_name);
-  if (declared_as === "jna-interface")
-    return (
-      registered ??
-      (hasUnresolvedInterface ? UNREGISTERED_UNRESOLVED : UNREGISTERED)
-    );
+  if (declared_as === "jna-interface") return registered ?? UNREGISTERED;
   return registered?.mapping === "direct" ? registered : undefined;
 };
 
@@ -75,7 +66,7 @@ export const androidJnaUnresolvedClassUnknowns = (
   registrations: readonly Registration[],
   mapping: Registration["mapping"],
 ): string[] => {
-  const call = mapping === "direct" ? "Native.register" : "Native.load";
+  const call = mapping === "direct" ? "Native.register" : "load";
   const target = mapping === "direct" ? "class" : "interface";
   return [
     ...new Set(

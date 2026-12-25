@@ -735,7 +735,11 @@ describe("JNA bindings", () => {
     ]);
     const unregistered = project([exporting(0)], inventory([mapped]));
     expect(unregistered.bindings).toMatchObject([
-      { status: "unknown", unknowns: [expect.stringContaining("Native.load")] },
+      {
+        status: "unknown",
+        coverage: "partial",
+        unknowns: ["No JNA load call for this interface was found."],
+      },
     ]);
   });
 
@@ -795,7 +799,7 @@ describe("JNA bindings", () => {
     ]);
   });
 
-  it("replaces the missing Native.load unknown when an unresolved Native.load call exists", () => {
+  it("reports an unresolved interface load without claiming the load is missing", () => {
     const mapped = declaration({ declared_as: "jna-interface" });
     const report = project(
       [exporting(0)],
@@ -813,13 +817,13 @@ describe("JNA bindings", () => {
         status: "unknown",
         coverage: "partial",
         unknowns: [
-          "A JNA Native.load call could bind this interface from: The result of Class.forName.",
+          "A JNA load call could bind this interface from: The result of Class.forName.",
         ],
       },
     ]);
   });
 
-  it("marks matched JNA interface bindings partial when another Native.load class target is unresolved", () => {
+  it("marks matched JNA interface bindings partial when another load target is unresolved", () => {
     const mapped = declaration({ declared_as: "jna-interface" });
     const report = project([exporting(0)], {
       ...inventory([mapped]),
@@ -837,7 +841,7 @@ describe("JNA bindings", () => {
         status: "matched",
         coverage: "partial",
         unknowns: [
-          "A JNA Native.load call could bind this interface from: The result of Class.forName.",
+          "A JNA load call could bind this interface from: The result of Class.forName.",
         ],
       },
     ]);

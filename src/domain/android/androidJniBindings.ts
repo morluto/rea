@@ -310,6 +310,9 @@ const jnaBinding = ({
       (source) => `The library name can also come from: ${source}.`,
     ),
     ...unresolvedClassUnknowns,
+    ...(!jna.registrationObserved && unresolvedClassUnknowns.length === 0
+      ? ["No JNA load call for this interface was found."]
+      : []),
     ...absent.map(
       (file) =>
         `${file} is not among the examined ${abi} libraries. It can be a system library or part of another APK.`,
@@ -397,11 +400,7 @@ export const projectAndroidJniBindings = (input: {
   const jnaMethods = new Map<string, AndroidJnaClass>();
   const jnaBySymbol = new Map<string, string[]>();
   for (const method of declarations) {
-    const jna = androidJnaClassOf(
-      method,
-      jnaClasses,
-      unresolvedInterfaceUnknowns.length > 0,
-    );
+    const jna = androidJnaClassOf(method, jnaClasses);
     if (jna !== undefined) {
       jnaMethods.set(method.declaration_id, jna);
       appendToMapList(jnaBySymbol, method.method_name, method.declaration_id);
