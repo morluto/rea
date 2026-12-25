@@ -116,6 +116,15 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("round-trips YAML rows that share the same coverage object", async () => {
+  const coverage = Object.freeze({ complete: true });
+  const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
+  const result = await runFilteredCli({ rows }, "yaml");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows }]);
+});
+
 it("preserves line breaks around long indented YAML fields", async () => {
   const text = `  ${"line ".repeat(20)}end\n  \nnext`;
   const value = { rows: [{ text }, { text: `\n${text}\n` }] };
