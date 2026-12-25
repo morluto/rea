@@ -1,12 +1,20 @@
 import type { FileHandle } from "node:fs/promises";
 
+class OwnedFileHandleError extends Error {
+  readonly _tag = "OwnedFileHandleError";
+
+  constructor(readonly code: "handle_invalidated") {
+    super(code);
+    this.name = "OwnedFileHandleError";
+  }
+}
+
 type CloseState =
   | { readonly kind: "open" }
   | { readonly kind: "closing"; readonly attempt: Promise<void> }
   | { readonly kind: "closed" }
   | { readonly kind: "failed"; readonly cause: unknown };
 
-/** One file handle whose close result must remain truthful across retries. */
 export class OwnedFileHandle<
   Handle extends Pick<FileHandle, "fd" | "close"> = FileHandle,
 > {
@@ -14,15 +22,12 @@ export class OwnedFileHandle<
 
   constructor(readonly handle: Handle) {}
 
-  /** Close the owned handle, retaining an unconfirmed close as a sticky failure. */
   close(): Promise<void> {
     if (this.#state.kind === "closed") return Promise.resolve();
     if (this.#state.kind === "closing") return this.#state.attempt;
     if (this.#state.kind === "failed") return Promise.reject(this.#state.cause);
     if (this.handle.fd < 0) {
-      const cause = new Error(
-        "File handle was invalidated before this owner confirmed its close",
-      );
+      const cause = new OwnedFileHandleError("handle_invalidated");
       this.#state = { kind: "failed", cause };
       return Promise.reject(cause);
     }

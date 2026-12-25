@@ -15,8 +15,6 @@ import {
   portablePdbStamp,
 } from "./PortablePdb.fixture.js";
 
-// Mirrors a real producer pair: RSDS Age is always 1 for Portable PDBs;
-// identity is the GUID plus the debug-entry TimeDateStamp.
 const matchingCodeview = {
   guid: portablePdbGuidBytes(PORTABLE_PDB_FIXTURE_GUID),
   age: 1,
@@ -216,13 +214,11 @@ describe("Portable PDB identity reporting", () => {
       expect.objectContaining({ name: "rsds-stamp", result: "mismatched" }),
     );
     expect(result.limitations.join("\n")).toContain(
-      "does not share the assembly's declared CodeView identity",
+      "The selected Portable PDB declares a different CodeView identity",
     );
   });
 
   it("matches a producer-shaped pair where RSDS age stays 1", () => {
-    // Per PE-COFF, portable CodeView keeps Age=1 and the PDB ID's stamp
-    // lives in the debug entry's TimeDateStamp — matching must not use Age.
     const pdb = buildPortablePdbFixture({
       documents: [{ name: "/src/Program.cs" }],
       methods: [
@@ -237,6 +233,35 @@ describe("Portable PDB identity reporting", () => {
     expect(result.debug_map?.identity.declared.codeview).toMatchObject({
       age: 1,
       stamp: PORTABLE_PDB_FIXTURE_STAMP,
+    });
+  });
+
+  it("checks the Portable CodeView age independently of the PDB ID", () => {
+    const pdb = buildPortablePdbFixture({});
+    const result = memberInspection(
+      buildManagedPeFixture({ codeview: { ...matchingCodeview, age: 2 } }),
+      externalPdb(pdb),
+    );
+    expect(result.debug_map?.identity.status).toBe("mismatched");
+    expect(result.debug_map?.identity.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "rsds-stamp", result: "matched" }),
+        expect.objectContaining({ name: "rsds-age", result: "mismatched" }),
+      ]),
+    );
+  });
+
+  it("preserves an ordinary CodeView declaration without claiming a Portable PDB match", () => {
+    const pdb = buildPortablePdbFixture({});
+    const result = memberInspection(
+      buildManagedPeFixture({
+        codeview: { ...matchingCodeview, minorVersion: 0 },
+      }),
+      externalPdb(pdb),
+    );
+    expect(result.debug_map?.identity).toMatchObject({
+      status: "unverifiable",
+      declared: { codeview: { guid: PORTABLE_PDB_FIXTURE_GUID } },
     });
   });
 
@@ -446,11 +471,53 @@ describe("Portable PDB malformed and partial inputs", () => {
 });
 
 describe("Portable PDB declaration and boundary cases", () => {
+  it("shares the caller's representation budget while keeping admitted member facts", () => {
+    const pe = buildManagedPeFixture({ codeview: matchingCodeview });
+    const pdb = buildPortablePdbFixture({
+      documents: Array.from({ length: 512 }, (_, index) => ({
+        name: `/src/File${String(index)}.cs`,
+      })),
+      methods: [
+        { document: 1, points: [{ il: 0, startLine: 1, startColumn: 1 }] },
+      ],
+    });
+    const target = managedPeFixtureTarget(pe);
+    const maxRepresentationBytes = 128 * 1024;
+    const complete = inspectManagedMembersBytes(pe, target, {
+      pdb: externalPdb(pdb),
+    });
+    expect(complete.debug_map?.documents).toHaveLength(512);
+    const limited = inspectManagedMembersBytes(pe, target, {
+      pdb: externalPdb(pdb),
+      maxRepresentationBytes,
+    });
+    expect(limited.methods).toEqual(complete.methods);
+    expect(limited.debug_map).toMatchObject({
+      status: "malformed",
+      source: {
+        kind: "external",
+        path: "/src/fixture.pdb",
+        byte_length: pdb.length,
+      },
+      identity: { status: "matched" },
+      coverage: {
+        state: "partial",
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            code: "resource-limit",
+            limit: expect.objectContaining({
+              parameter: "max_metadata_representation_bytes",
+              effective_value: maxRepresentationBytes,
+            }),
+          }),
+        ]),
+      },
+    });
+  });
+
   it("degrades debug_map to malformed at the representation budget while keeping member evidence", () => {
-    // Each hidden point costs 3 encoded bytes but reserves 128 bytes of
-    // projection, so ~530k points trip the 64 MiB PDB budget.
     const blob = Buffer.alloc(1 + 3 * 600_000, 0);
-    blob[0] = 0x00; // local signature row 0
+    blob[0] = 0x00;
     for (let offset = 1; offset < blob.length; offset += 3) blob[offset] = 0x01;
     const pdb = buildPortablePdbFixture({
       documents: [{ name: "/src/Program.cs" }],
@@ -464,8 +531,6 @@ describe("Portable PDB declaration and boundary cases", () => {
     expect(result.debug_map?.coverage.issues).toContainEqual(
       expect.objectContaining({ code: "resource-limit" }),
     );
-    // Source and identity were resolved before admission failed; they stay
-    // attached to the malformed map instead of reporting absent.
     expect(result.debug_map?.identity.status).toBe("matched");
     expect(result.debug_map?.identity.declared.codeview).toMatchObject({
       guid: PORTABLE_PDB_FIXTURE_GUID,
@@ -487,8 +552,6 @@ describe("Portable PDB declaration and boundary cases", () => {
         { document: 1, points: [{ il: 0, startLine: 1, startColumn: 1 }] },
       ],
     });
-    // An RSDS record truncated below GUID + age fails to parse: the
-    // declaration was attempted, so identity is unverifiable, not undeclared.
     const result = memberInspection(
       buildManagedPeFixture({
         extraDebugEntries: [{ type: 2, data: Buffer.from("RSDS") }],
@@ -536,13 +599,11 @@ describe("Portable PDB declaration and boundary cases", () => {
       }),
       externalPdb(pdb),
     );
-    // 100 unmappable entries against the 64-issue bound drop 36.
     expect(result.debug_map?.coverage.issues).toContainEqual(
       expect.objectContaining({
         detail: expect.stringContaining("36 further"),
       }),
     );
-    // Unrelated entry types stay readable, so PDB presence is not unknown.
     expect(result.debug_map?.identity.status).toBe("undeclared");
   });
 
@@ -588,7 +649,6 @@ describe("Portable PDB declaration and boundary cases", () => {
 
 describe("Portable PDB decode boundary cases", () => {
   it("marks hidden sequence points with out-of-range IL offsets malformed", () => {
-    // localSig 0; hidden at 0x1fffffff; hidden at +1 -> 0x20000000.
     const sequencePoints = Buffer.from([
       0x00, 0xdf, 0xff, 0xff, 0xff, 0x00, 0x00, 0x01, 0x00, 0x00,
     ]);
@@ -616,12 +676,8 @@ describe("Portable PDB decode boundary cases", () => {
           document: 1,
           points: [
             { il: 0, startLine: 9000, startColumn: 1, endColumn: 8 },
-            // startLine delta -8192: smallest two-byte signed encoding.
             { il: 4, startLine: 808, startColumn: 1, endColumn: 8 },
-            // startLine delta +268401889: four-byte signed encoding.
             { il: 8, startLine: 268_402_697, startColumn: 1, endColumn: 8 },
-            // startLine delta -268402689: four-byte signed encoding whose
-            // masked payload fits two bytes but must keep the wider form.
             { il: 12, startLine: 8, startColumn: 1, endColumn: 8 },
           ],
         },
@@ -656,8 +712,6 @@ describe("Portable PDB decode boundary cases", () => {
     const rowOffset = baseline.debug_map?.documents[0]?.row_offset;
     expect(rowOffset).toBeTypeOf("number");
     const corrupted = Buffer.from(pdb);
-    // Column order name/algorithm/hash/language: the language GUID index sits
-    // at +6 and 0x4000 selects a GUID row far beyond the heap.
     corrupted.writeUInt16LE(0x4000, (rowOffset ?? 0) + 6);
     const result = memberInspection(pe, externalPdb(corrupted));
     const document = result.debug_map?.documents[0];
@@ -677,9 +731,6 @@ describe("Portable PDB decode boundary cases", () => {
 
 describe("Portable PDB sequence-point encoding edge cases", () => {
   it("decodes ECMA-335 signed compressed line and column deltas", () => {
-    // Known-answer bytes: localSig 1; p1 il=0 ΔLines=2 ΔColumns=-2 (0x7d)
-    // startLine=10 startColumn=5; p2 δil=6 ΔLines=0 ΔColumns=5 startLine
-    // delta -2 (0x7d) startColumn delta -3 (0x7b).
     const sequencePoints = Buffer.from([
       0x01, 0x00, 0x02, 0x7d, 0x0a, 0x05, 0x06, 0x00, 0x05, 0x7d, 0x7b,
     ]);
@@ -824,9 +875,6 @@ describe("Portable PDB sequence-point encoding edge cases", () => {
 
 describe("Portable PDB hostile metadata bounds", () => {
   it("bounds memory for a document name built from many empty parts", () => {
-    // Each separator split yields an empty part whose encoded form is one
-    // byte, but the retained array slot and string cost far more; the name
-    // budget must trip instead of letting part count amplify memory.
     const pdb = buildPortablePdbFixture({
       documents: [{ name: "/".repeat(600_000) }],
     });
@@ -842,8 +890,6 @@ describe("Portable PDB hostile metadata bounds", () => {
   });
 
   it("preserves a leading byte-order mark inside a document name part", () => {
-    // Document name parts are stored strings, not text files: a leading
-    // U+FEFF is filename content and must survive decoding.
     const pdb = buildPortablePdbFixture({
       documents: [{ name: "/src/\uFEFFProgram.cs" }],
       methods: [
@@ -858,12 +904,10 @@ describe("Portable PDB hostile metadata bounds", () => {
   });
 
   it("rejects an initial document record outside the Document table", () => {
-    // Document column 0 makes the blob's first record the initial document;
-    // it must satisfy the same row bound as mid-blob document records.
     for (const sequencePoints of [
-      Buffer.from([0x00, 0x02]), // row 2 beyond the 1-row table, no points
-      Buffer.from([0x00, 0x7f]), // row 127 beyond the table, no points
-      Buffer.from([0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01]), // nil row
+      Buffer.from([0x00, 0x02]),
+      Buffer.from([0x00, 0x7f]),
+      Buffer.from([0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01]),
     ]) {
       const pdb = buildPortablePdbFixture({
         documents: [{ name: "/src/Program.cs" }],
@@ -883,9 +927,6 @@ describe("Portable PDB hostile metadata bounds", () => {
   });
 
   it("rejects a local signature row beyond the 24-bit token range", () => {
-    // #Pdb row counts are pure claims about the assembly: a declared
-    // StandAloneSig count of 0x1000000 must not let the row forge a
-    // table-0x12 token.
     const pdb = buildPortablePdbFixture({
       documents: [{ name: "/src/Program.cs" }],
       referencedStandaloneSignatures: 0x100_0000,

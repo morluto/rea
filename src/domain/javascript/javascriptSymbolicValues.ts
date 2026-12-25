@@ -1,17 +1,15 @@
 import type * as t from "@babel/types";
 
-/** A lexical substitution environment, never a JavaScript execution context. */
 export interface SymbolicEnvironment {
   readonly values: ReadonlyMap<string, SymbolicValue>;
   readonly parent?: SymbolicEnvironment;
-  /** Source point at which the current function is being symbolically executed. */
+  readonly activation?: object;
+  readonly caller?: SymbolicEnvironment;
   readonly point?: t.Node;
-  /** Lexical function scope for point-sensitive local initializer checks. */
   readonly scopeId?: string;
-  /** Function activation captured by this environment, when one exists. */
   readonly scopeNode?: t.Function;
-  /** Completion boundary proven for this captured activation. */
   readonly completedAt?: t.Node;
+  readonly commonThrough?: t.Node;
 }
 
 export interface SymbolicCondition {
@@ -20,10 +18,18 @@ export interface SymbolicCondition {
 }
 
 export interface SymbolicMetadata {
-  /** Predicates required for this value to be selected. */
   readonly conditions?: readonly SymbolicCondition[];
-  /** A control-flow join prevented a sound predicate from being retained. */
   readonly conditionUnresolved?: true;
+}
+
+export interface SymbolicMemberWrites {
+  readonly overwrittenMembers?: ReadonlySet<string>;
+  readonly memberEnumeration?: ReadonlyMap<
+    string,
+    "present" | "absent" | "unknown"
+  >;
+  readonly memberEnumerationUnknownCount?: number;
+  readonly memberDescriptorChanges?: ReadonlySet<string>;
 }
 
 export interface SymbolicFunction extends SymbolicMetadata {
@@ -31,17 +37,24 @@ export interface SymbolicFunction extends SymbolicMetadata {
   readonly node: t.Function;
   readonly environment: SymbolicEnvironment;
   readonly origins: readonly t.Node[];
-  /** Return statement completing the activation that produced this value. */
   readonly returnPoint?: t.Node;
 }
 
 export type SymbolicValue = (
-  | { readonly kind: "unknown"; readonly reason: string }
+  | {
+      readonly kind: "unknown";
+      readonly reason: string;
+      readonly unknownCount?: true;
+    }
   | {
       readonly kind: "literal";
       readonly value: string | number | boolean | null | undefined;
     }
-  | { readonly kind: "external"; readonly path: readonly string[] }
+  | {
+      readonly kind: "external";
+      readonly path: readonly string[];
+      readonly loaderAuthority?: "candidate";
+    }
   | {
       readonly kind: "object";
       readonly node: t.ObjectExpression;
@@ -51,6 +64,7 @@ export type SymbolicValue = (
       readonly kind: "namespace";
       readonly bindingId: string;
       readonly environment: SymbolicEnvironment;
+      readonly runtimeValueUnknown?: true;
     }
   | {
       readonly kind: "loader";
@@ -62,14 +76,29 @@ export type SymbolicValue = (
       readonly values: ReadonlyMap<string, SymbolicValue>;
     }
   | { readonly kind: "union"; readonly values: readonly SymbolicValue[] }
+  | { readonly kind: "iterator" }
+  | {
+      readonly kind: "promise";
+      readonly value: SymbolicValue;
+      readonly returnPoint?: t.Node;
+    }
   | SymbolicFunction
 ) &
-  SymbolicMetadata;
+  SymbolicMetadata &
+  SymbolicMemberWrites;
 
 export const symbolicUnknown = (reason: string): SymbolicValue => ({
   kind: "unknown",
   reason,
 });
+export const symbolicUnknownCount = (reason: string): SymbolicValue => ({
+  kind: "unknown",
+  reason,
+  unknownCount: true,
+});
+export const symbolicHasUnknownCount = (
+  value: SymbolicValue | undefined,
+): boolean => value?.kind === "unknown" && value.unknownCount === true;
 export const symbolicVariants = (
   value: SymbolicValue,
 ): readonly SymbolicValue[] =>
@@ -81,6 +110,7 @@ export const symbolicUnion = (
   return unique.length === 1 ? unique[0]! : { kind: "union", values: unique };
 };
 export const symbolicTruth = (value: SymbolicValue): boolean | undefined => {
+  if (value.kind === "namespace" && value.runtimeValueUnknown) return undefined;
   if (value.kind === "union") {
     const choices = value.values.map(symbolicTruth);
     return choices.length > 0 &&
@@ -90,14 +120,20 @@ export const symbolicTruth = (value: SymbolicValue): boolean | undefined => {
   }
   return value.kind === "literal"
     ? Boolean(value.value)
-    : ["function", "object", "namespace", "array", "record", "loader"].includes(
-          value.kind,
-        )
+    : [
+          "function",
+          "object",
+          "namespace",
+          "array",
+          "record",
+          "loader",
+          "promise",
+          "iterator",
+        ].includes(value.kind)
       ? true
       : undefined;
 };
 
-/** Attach selection predicates to values while preserving their representation. */
 export const symbolicCondition = (
   value: SymbolicValue,
   condition: SymbolicCondition,

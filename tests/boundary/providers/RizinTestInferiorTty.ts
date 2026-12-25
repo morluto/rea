@@ -1,10 +1,12 @@
-import { afterAll } from "vitest";
+import { onTestFinished } from "vitest";
 import { spawn } from "@lydell/node-pty";
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
 
 let ttyPathPromise: Promise<string> | undefined;
-let terminal: ReturnType<typeof spawn> | undefined;
+
+export const rizinTestTtyPathPattern =
+  process.platform === "darwin" ? /\/dev\/ttys[0-9a-z]+/u : /\/dev\/pts\/\d+/u;
 
 export const rizinTestInferiorTty = (): Promise<string> => {
   if (process.platform === "win32")
@@ -12,7 +14,7 @@ export const rizinTestInferiorTty = (): Promise<string> => {
       new Error("The Rizin test TTY requires a POSIX host."),
     );
   ttyPathPromise ??= new Promise<string>((resolve, reject) => {
-    terminal = spawn("sh", ["-c", "tty; exec sleep 600"], {
+    const terminal = spawn("sh", ["-c", "tty; exec sleep 600"], {
       name: "xterm",
       cols: 80,
       rows: 24,
@@ -23,13 +25,22 @@ export const rizinTestInferiorTty = (): Promise<string> => {
       () => reject(new Error("test TTY path timeout")),
       2_000,
     );
+    let exited = false;
+    const ended = new Promise<void>((resolveExit) =>
+      terminal.onExit(() => {
+        exited = true;
+        resolveExit();
+      }),
+    );
+    onTestFinished(async () => {
+      clearTimeout(timer);
+      ttyPathPromise = undefined;
+      if (!exited) terminal.kill();
+      await ended;
+    });
     terminal.onData((chunk) => {
       output += chunk;
-      const pattern =
-        process.platform === "darwin"
-          ? /\/dev\/ttys[0-9a-z]+/u
-          : /\/dev\/pts\/\d+/u;
-      const match = pattern.exec(output);
+      const match = rizinTestTtyPathPattern.exec(output);
       if (match !== null) {
         clearTimeout(timer);
         resolve(match[0]);
@@ -39,9 +50,6 @@ export const rizinTestInferiorTty = (): Promise<string> => {
   return ttyPathPromise;
 };
 
-afterAll(() => terminal?.kill());
-
-/** These fixture processes do not launch or attach an inferior. */
 export const stopFakeNoInferior = async (
   session: Parameters<typeof stopOwnedDebuggerProcess>[0],
   debuggerName: string,
@@ -50,7 +58,7 @@ export const stopFakeNoInferior = async (
   stopOwnedDebuggerProcess(
     {
       ...session,
-      inferiorStateUnknown: () => false,
+      verifiedInferior: () => "none_observed" as const,
       detachInferior: async () => ({ status: "no-inferior" }),
     },
     debuggerName,
@@ -64,8 +72,6 @@ export const createRizinTestManager = (
   new RizinDebugSessionManager(
     { ...process.env, ...environment },
     {
-      // These fake-provider tests model Linux protocol behavior independently of
-      // the host running the suite. Real-provider coverage checks the host platform.
       platform: "linux",
       stopProcess: stopFakeNoInferior,
       ...options,

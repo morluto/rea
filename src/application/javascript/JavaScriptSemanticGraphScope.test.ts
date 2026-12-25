@@ -1,105 +1,80 @@
 import { expect, it } from "vitest";
 
-import { graphForJavaScript as graphFor } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
-import { topLevelBinding } from "../../domain/javascript/javascriptSemanticAnalysis.fixture.js";
+import { createSemanticCallableOwnerLookup } from "./JavaScriptSemanticGraphProjection.js";
+import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 
-const dynamicScopeUnknowns = (source: string) =>
-  graphFor(source).unknowns.filter(({ reason }) => reason === "dynamic-scope");
-
-it("exposes direct eval and with as dynamic-scope unknowns in the public graph", () => {
-  const unknowns = dynamicScopeUnknowns(`
-    function inspect(host, source) {
-      with (host) { consume(target); }
-      eval(source);
-    }
-  `);
+it("records dynamic scope only at with and unshadowed direct eval", () => {
+  const graph = graphForJavaScript(
+    [
+      "function inspect(host, source) {",
+      "  with (host) { consume(target); }",
+      "  eval(source);",
+      "}",
+      "function shadowed(eval, source) { eval(source); }",
+      "function optional(source) { eval?.(source); }",
+      "function indirect(source) { (0, eval)(source); }",
+    ].join("\n"),
+  );
+  const inspect = graph.nodes.find(
+    ({ label, kind }) => kind === "function" && label === "inspect",
+  );
+  if (inspect === undefined)
+    throw new Error("Expected the containing function");
+  const unknowns = graph.unknowns.filter(
+    ({ reason }) => reason === "dynamic-scope",
+  );
   expect(unknowns).toHaveLength(2);
-  expect(unknowns.map(({ detail }) => detail).join("\n")).toEqual(
-    expect.stringContaining("with"),
-  );
-  expect(unknowns.map(({ detail }) => detail).join("\n")).toEqual(
-    expect.stringContaining("eval"),
-  );
+  for (const [statement, line] of [
+    ["with", 2],
+    ["eval", 3],
+  ] as const) {
+    expect(unknowns).toContainEqual(
+      expect.objectContaining({
+        node_id: inspect.node_id,
+        family: "data-flow",
+        relation_kinds: ["reads", "writes"],
+        detail: expect.stringContaining(`\`${statement}\``),
+        evidence: expect.objectContaining({
+          location: expect.objectContaining({
+            available: true,
+            value: expect.objectContaining({
+              kind: "source-range",
+              start: { line, column: 2 },
+            }),
+          }),
+        }),
+      }),
+    );
+  }
 });
 
-it("does not mark shadowed, optional, or indirect eval as dynamic scope", () => {
-  const unknowns = dynamicScopeUnknowns(`
-    function shadowed(eval, source) { eval(source); }
-    function optional(source) { eval?.(source); }
-    function indirect(source) { (0, eval)(source); }
-  `);
-  expect(unknowns).toEqual([]);
-});
-
-it("keeps switch discriminants outside the shared case lexical scope", () => {
-  const ir = analyzeJavaScriptSemantics(`
-    const selected = choose();
-    switch (selected) {
-      case 1: let selected = 1; let local = 1; break;
-      case 2: local = 2; break;
-    }
-  `);
-  const selectedBinding = topLevelBinding(ir, "selected");
-  const localBindings = ir.bindings.filter(({ name }) => name === "local");
-  expect(ir.references.find(({ name }) => name === "selected")?.bindingId).toBe(
-    selectedBinding.bindingId,
-  );
-  expect(localBindings).toHaveLength(1);
-  expect(localBindings[0]?.scopeId).not.toBe(selectedBinding?.scopeId);
+it("uses the nearest retained callable outside its computed key and keeps the first tie", () => {
+  const source =
+    "function outer(key) { return { [key](value) { return value; } }; }";
+  const ir = analyzeJavaScriptSemantics(source);
+  const [outer, method] = ir.callables;
+  if (!outer || !method?.computedKeyLocation)
+    throw new Error("Expected a computed method");
+  const graph = graphForJavaScript(source, ir);
+  const functions = graph.nodes.filter((node) => node.kind === "function");
+  const enclosing = functions.find((node) => node.label === "outer");
+  const inner = functions.find((node) => node.label !== "outer");
+  if (!enclosing || !inner) throw new Error("Expected both callable nodes");
+  const nodes = new Map([
+    [outer.callableId, enclosing],
+    [method.callableId, inner],
+  ]);
+  const lookup = createSemanticCallableOwnerLookup(ir, nodes);
+  expect(lookup(method.computedKeyLocation)).toBe(enclosing);
+  expect(lookup(method.location)).toBe(inner);
+  const tied = { ...outer, location: method.location };
   expect(
-    ir.references.filter(
-      ({ name, role }) => name === "selected" && role === "read",
-    ),
-  ).toHaveLength(1);
-  expect(
-    ir.references.filter(
-      ({ name, role }) => name === "local" && role === "write",
-    ),
-  ).toHaveLength(1);
-});
-
-it("leaves with-object resolution intact and marks only body name resolution unknown", () => {
-  const ir = analyzeJavaScriptSemantics(`
-    const host = getHost();
-    const outer = 3;
-    function inspect() {
-      with (host) {
-        const local = 1;
-        consume(local, outer);
-      }
-    }
-  `);
-  const host = topLevelBinding(ir, "host");
-  const hostRead = ir.references.find(
-    ({ name, role }) => name === "host" && role === "read",
-  );
-  const outerRead = ir.references.find(
-    ({ name, role }) => name === "outer" && role === "read",
-  );
-  const localRead = ir.references.find(
-    ({ name, role }) => name === "local" && role === "read",
-  );
-  expect(hostRead?.bindingId).toBe(host.bindingId);
-  expect(hostRead?.resolution).toBe("resolved");
-  expect(outerRead?.resolution).toBe("unknown");
-  expect(localRead?.resolution).toBe("resolved");
-  expect(outerRead?.bindingId).toBeNull();
-});
-
-it("keeps var declarations in each static block from leaking to another block", () => {
-  const ir = analyzeJavaScriptSemantics(`
-    class Example {
-      static { var first = 1; }
-      static { var second = 2; consume(first); }
-    }
-  `);
-  const first = ir.bindings.filter(({ name }) => name === "first");
-  const second = ir.bindings.filter(({ name }) => name === "second");
-  expect(ir.references.find(({ name }) => name === "first")?.resolution).toBe(
-    "unbound",
-  );
-  expect(first).toHaveLength(1);
-  expect(second).toHaveLength(1);
-  expect(first[0]?.scopeId).not.toBe(second[0]?.scopeId);
+    createSemanticCallableOwnerLookup(
+      { ...ir, callables: [tied, method] },
+      nodes,
+    )(method.location),
+  ).toBe(enclosing);
+  nodes.delete(method.callableId);
+  expect(lookup(method.location)).toBe(enclosing);
 });

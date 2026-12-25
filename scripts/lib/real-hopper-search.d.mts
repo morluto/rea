@@ -1,3 +1,7 @@
+import type { z } from "zod";
+
+import type { analysisStringSchema } from "../../src/domain/native/nativeString.js";
+
 type VerifierCall = (
   name: string,
   arguments_?: Record<string, unknown>,
@@ -10,7 +14,6 @@ interface StringExpectation {
   readonly recognitionOptional?: boolean;
 }
 
-/** Verify native fragments against a complete, independently read source extent. */
 export function verifyHopperStringFragments(
   call: VerifierCall,
   inventory: readonly z.output<typeof analysisStringSchema>[],
@@ -29,7 +32,6 @@ export function verifyHopperStringFragments(
   readonly fragments: readonly z.output<typeof analysisStringSchema>[];
 }>;
 
-/** Verify source bytes, observed decoding, address filters and literal searches. */
 export function verifyHopperStringObjects(
   call: VerifierCall,
   expectations: readonly StringExpectation[],
@@ -44,6 +46,3 @@ export function verifyHopperStringObjects(
   }[];
   readonly displayEscapesExcludedFromMatching: true;
 }>;
-import type { z } from "zod";
-
-import type { analysisStringSchema } from "../../src/domain/hopperValues.js";

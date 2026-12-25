@@ -1,36 +1,54 @@
-import { z } from "zod";
+import type { z } from "zod";
 
-const resultSchema = z.object({
-  input: z.string(),
-  output: z.string(),
-  status: z.enum(["demangled", "unchanged", "invalid"]),
-});
+import { isSwiftMangledSymbolName } from "../../domain/swiftSymbolClassification.js";
+import type { demangleSwiftSchema } from "../../domain/native/nativeInspection.js";
+import { malformedInput } from "../../domain/parseFailure.js";
 
-/**
- * Preserve input ordering while parsing `swift-demangle --compact` lines.
- * The demangler ends each record with LF, so a carriage return belongs to the
- * symbol text.
- */
+const SWIFT_DEMANGLE_OUTPUT = "swift-demangle-output";
+
+type DemangledSymbol = z.infer<typeof demangleSwiftSchema>["symbols"][number];
+
+const linkageName = (input: string): string =>
+  input.startsWith("__") ? input.slice(1) : input;
+const undecodedSpelling = (input: string): string =>
+  /^[Sse]/u.test(input) ? `$${input}` : linkageName(input);
+
 export const parseDemangledSymbols = (
   inputs: readonly string[],
   output: string,
-) => {
-  const lines = output.replace(/\n$/u, "").split("\n");
-  if (lines.length !== inputs.length)
-    throw new TypeError("swift-demangle output count does not match input");
-  return inputs.map((input, index) => {
-    const value = lines[index];
-    if (value === undefined)
-      throw new TypeError("swift-demangle omitted an output line");
-    return resultSchema.parse({
+): DemangledSymbol[] => {
+  if (inputs.length === 0) {
+    if (output === "" || output === "\n") return [];
+    throw malformedInput(
+      SWIFT_DEMANGLE_OUTPUT,
+      "swift-demangle emitted output for an empty input",
+    );
+  }
+  const expectedRecords = inputs.filter((input) => input !== "_").length;
+  const lines = output === "" ? [] : output.replace(/\n$/u, "").split("\n");
+  if (lines.length !== expectedRecords)
+    throw malformedInput(
+      SWIFT_DEMANGLE_OUTPUT,
+      "swift-demangle output count does not match input",
+    );
+  let record = 0;
+  return inputs.map<DemangledSymbol>((input) => {
+    if (input === "_") return { input, output: "", status: "invalid" };
+    const value = lines[record++];
+    if (value === undefined || value.length === 0)
+      throw malformedInput(
+        SWIFT_DEMANGLE_OUTPUT,
+        "swift-demangle omitted an output line",
+      );
+    const decoded = value !== input && value !== undecodedSpelling(input);
+    return {
       input,
       output: value,
-      status:
-        value === input
-          ? input.startsWith("$s") || input.startsWith("_$s")
-            ? "invalid"
-            : "unchanged"
-          : "demangled",
-    });
+      status: decoded
+        ? "demangled"
+        : isSwiftMangledSymbolName(linkageName(input))
+          ? "invalid"
+          : "unchanged",
+    };
   });
 };

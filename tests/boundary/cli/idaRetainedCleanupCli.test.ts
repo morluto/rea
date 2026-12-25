@@ -4,11 +4,6 @@ import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 
-/**
- * A headless IDA supervisor that completes the MCP handshake and then leaves
- * every tool call unanswered, as an `idb_open` still running auto-analysis
- * would. It exits when REA closes its input.
- */
 const UNRESPONSIVE_SUPERVISOR = `import { createInterface } from "node:readline";
 const tools = ["idb_open", "idb_list", "idb_close", "server_health", "list_funcs",
   "lookup_funcs", "find_regex", "decompile", "disasm", "callees", "xrefs_to"];
@@ -58,18 +53,25 @@ describe("headless IDA timeout through the one-shot CLI", () => {
           REA_IDA_MCP_CONFIG: registration,
           REA_LOG_LEVEL: "silent",
         },
-        timeoutMs: 30_000,
       });
 
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
         code: "cleanup_incomplete",
         details: {
-          provider_id: "ida",
           cleanup: "incomplete",
+          execution_failure: "provider_timeout",
+          operation: "procedure_pseudo_code",
+          diagnostics: {
+            startup_operation: "idb_open",
+          },
+          timeout_ms: 500,
           resources: [expect.stringContaining(workspaceRoot)],
           cleanup_error: {
+            code: "cleanup_incomplete",
             details: {
+              provider_id: "ida",
+              operation: "close",
               diagnostics: {
                 upstream_sessions: {
                   state: "unverified",
@@ -88,6 +90,7 @@ describe("headless IDA timeout through the one-shot CLI", () => {
           },
         },
       });
+      expect(JSON.stringify(result.json)).not.toContain("retry_cleanup");
     },
   );
 });

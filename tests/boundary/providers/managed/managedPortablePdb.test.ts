@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
+import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { managedMemberInspectionSchema } from "../../../../src/domain/managed/managedArtifact.js";
 import { ManagedStaticProvider } from "../../../../src/dotnet/ManagedStaticProvider.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
@@ -136,7 +137,6 @@ describe("managed static provider Portable PDB input failures", () => {
         pdb_path: join(directory, "missing.pdb"),
       });
       expect(result).toMatchObject({ ok: false });
-      // The member inspection still works once the bad selector is removed.
       const recovered = await client.execute("inspect_managed_members", {});
       expect(recovered.ok).toBe(true);
       expect(await client.close()).toMatchObject({ ok: true });
@@ -192,39 +192,87 @@ describe("managed static provider Portable PDB input failures", () => {
     }
   });
 
-  it("propagates cancellation while reading the selected PDB file", async () => {
-    const directory = await createTestTempDirectory("rea-managed-pdb-cancel-");
-    const pePath = join(directory, "fixture.exe");
-    const pdbPath = join(directory, "fixture.pdb");
-    await writeFile(pePath, buildManagedPeFixture({ codeview }));
-    await writeFile(pdbPath, fixturePdb());
-    const parsed = await parseBinaryTarget(pePath);
-    if (!parsed.ok) throw parsed.error;
-    const client = new ManagedStaticProvider().createClient(parsed.value);
-    const controller = new AbortController();
-    const originalRead = boundedFileBytes.readBoundedFileBytes;
-    let pdbReads = 0;
-    const read = vi
-      .spyOn(boundedFileBytes, "readBoundedFileBytes")
-      .mockImplementation(async (...arguments_) => {
-        pdbReads += 1;
-        // First read is the assembly snapshot; abort during the PDB read.
-        if (pdbReads === 2) controller.abort(new Error("fixture cancellation"));
-        return originalRead(...arguments_);
-      });
-    try {
-      const result = await client.execute(
-        "inspect_managed_members",
-        { pdb_path: pdbPath },
-        { signal: controller.signal },
+  it.each([false, true])(
+    "propagates PDB read cancellation and retries ownership when close fails: %s",
+    async (denyClose) => {
+      const directory = await createTestTempDirectory(
+        "rea-managed-pdb-cancel-",
       );
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisCancelledError" },
-      });
-    } finally {
-      read.mockRestore();
-      await client.close();
-    }
-  });
+      const pePath = join(directory, "fixture.exe");
+      const pdbPath = join(directory, "fixture.pdb");
+      await writeFile(pePath, buildManagedPeFixture({ codeview }));
+      await writeFile(pdbPath, fixturePdb());
+      const parsed = await parseBinaryTarget(pePath);
+      if (!parsed.ok) throw parsed.error;
+      const client = new ManagedStaticProvider().createClient(parsed.value);
+      const controller = new AbortController();
+      const reason = new Error("fixture cancellation");
+      const originalRead = boundedFileBytes.readBoundedFileBytes;
+      let snapshotReads = 0;
+      let cancelledHandle: FileHandle | undefined;
+      let permitClose = !denyClose;
+      let restoreClose: (() => void) | undefined;
+      const read = vi
+        .spyOn(boundedFileBytes, "readBoundedFileBytes")
+        .mockImplementation(async (...arguments_) => {
+          snapshotReads += 1;
+          const bytes = await originalRead(...arguments_);
+          if (snapshotReads === 2) {
+            const [handle] = arguments_;
+            cancelledHandle = handle;
+            if (denyClose) {
+              const originalClose = handle.close.bind(handle);
+              const close = vi
+                .spyOn(handle, "close")
+                .mockImplementation(async () => {
+                  if (!permitClose) throw new Error("fixture PDB close denied");
+                  await originalClose();
+                });
+              restoreClose = () => close.mockRestore();
+            }
+            controller.abort(reason);
+          }
+          return bytes;
+        });
+      try {
+        const result = await client.execute(
+          "inspect_managed_members",
+          { pdb_path: pdbPath },
+          { signal: controller.signal },
+        );
+        if (result.ok) throw new Error("Cancelled Portable PDB read succeeded");
+        expect(cancelledHandle).toBeDefined();
+        if (denyClose) {
+          expect(projectAnalysisError(result.error)).toMatchObject({
+            code: "cleanup_incomplete",
+            details: { diagnostics: { primary_error: { code: "cancelled" } } },
+          });
+          expect(result.error.cleanupPrimary?.cause).toBe(reason);
+          expect(cancelledHandle?.fd).toBeGreaterThanOrEqual(0);
+          const blocked = await client.execute("inspect_managed_members", {
+            pdb_path: pdbPath,
+          });
+          if (blocked.ok)
+            throw new Error("Unreleased PDB handle admitted a read");
+          expect(projectAnalysisError(blocked.error).code).toBe(
+            "cleanup_incomplete",
+          );
+          expect(snapshotReads).toBe(2);
+        } else {
+          expect(projectAnalysisError(result.error).code).toBe("cancelled");
+          expect(result.error.cause).toBe(reason);
+          expect(cancelledHandle?.fd).toBe(-1);
+        }
+        permitClose = true;
+        read.mockRestore();
+        expect(await client.close()).toMatchObject({ ok: true });
+        expect(cancelledHandle?.fd).toBe(-1);
+      } finally {
+        permitClose = true;
+        read.mockRestore();
+        await client.close();
+        restoreClose?.();
+      }
+    },
+  );
 });

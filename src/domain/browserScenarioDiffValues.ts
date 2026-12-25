@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import { browserScenarioCaptureSchema } from "./browserScenarioCapture.js";
+import { retainedBrowserScenarioCaptureSchema } from "./browserScenarioCapture.js";
+import { presentCompleteObservation } from "./schemaAnnotations.js";
 
-/** Scenario artifact families compared after step alignment. */
 export const browserScenarioArtifactKindSchema = z.enum([
   "action_state",
   "screenshot",
@@ -13,7 +13,6 @@ export const browserScenarioArtifactKindSchema = z.enum([
   "storage",
   "events",
 ]);
-/** Scenario artifact family. */
 export type BrowserScenarioArtifactKind = z.infer<
   typeof browserScenarioArtifactKindSchema
 >;
@@ -72,19 +71,21 @@ const normalizationInputSchema = z
     }
   });
 
-/** Input for step-aligned comparison of two browser scenario captures. */
 export const compareBrowserScenariosInputSchema = z.strictObject({
-  before_scenario: browserScenarioCaptureSchema.describe(
-    "Earlier complete normalized_result from capture_browser_scenario.",
+  before_scenario: presentCompleteObservation(
+    retainedBrowserScenarioCaptureSchema.describe(
+      "Earlier complete normalized_result from capture_browser_scenario.",
+    ),
   ),
-  after_scenario: browserScenarioCaptureSchema.describe(
-    "Later complete normalized_result from capture_browser_scenario.",
+  after_scenario: presentCompleteObservation(
+    retainedBrowserScenarioCaptureSchema.describe(
+      "Later complete normalized_result from capture_browser_scenario.",
+    ),
   ),
   normalization: normalizationInputSchema
     .default({ rules: [] })
     .describe("Exact-literal rules committed in the comparison result."),
 });
-/** Parsed browser scenario comparison input. */
 export type CompareBrowserScenariosInput = z.infer<
   typeof compareBrowserScenariosInputSchema
 >;
@@ -123,26 +124,36 @@ const alignmentFailureSchema = z.strictObject({
   step_id: z.string().min(1).nullable(),
   reason: z.string().min(1),
 });
-const builtInNormalizationSchema = z.enum([
+export const BROWSER_SCENARIO_BUILT_IN_NORMALIZATION_RULES = [
   "ignore_step_elapsed_ms",
   "ignore_event_sequence",
   "ignore_event_step_index",
   "compare_screenshot_content_digest",
   "compare_normalized_text_content",
-]);
+  "compare_storage_entries_as_unordered_collection",
+  "ignore_capture_local_network_transaction_ids",
+  "ignore_network_request_timing",
+  "attribute_network_transactions_to_request_step",
+  "compare_network_transactions_as_unordered_collection",
+  "preserve_redirect_transaction_ancestry",
+] as const;
+const builtInNormalizationSchema = z.enum(
+  BROWSER_SCENARIO_BUILT_IN_NORMALIZATION_RULES,
+);
 
-/** Step alignment, recorded normalization, and inline artifact differences. */
 export const browserScenarioDiffSchema = z.strictObject({
   comparison_kind: z.literal("browser_scenario"),
   overall_status: z.enum(["changed", "unchanged", "unknown"]),
   normalization: z.strictObject({
-    built_in_rules: z.array(builtInNormalizationSchema).length(5),
+    built_in_rules: z
+      .array(builtInNormalizationSchema)
+      .length(BROWSER_SCENARIO_BUILT_IN_NORMALIZATION_RULES.length),
     rules: z.array(normalizationRuleSchema),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   }),
   alignment: z.strictObject({
     status: z.enum(["aligned", "partial", "failed"]),
-    aligned_steps: z.number().int().min(0),
+    aligned_steps: z.int().min(0),
     before_only: z.array(z.string().min(1)),
     after_only: z.array(z.string().min(1)),
     failures: z.array(alignmentFailureSchema),
@@ -150,8 +161,8 @@ export const browserScenarioDiffSchema = z.strictObject({
   steps: z.array(
     z.strictObject({
       step_id: z.string().min(1),
-      before_step_index: z.number().int().min(0),
-      after_step_index: z.number().int().min(0),
+      before_step_index: z.int().min(0),
+      after_step_index: z.int().min(0),
       before_action: z.string().min(1),
       after_action: z.string().min(1),
       status: z.enum(["changed", "unchanged", "unknown"]),
@@ -159,24 +170,18 @@ export const browserScenarioDiffSchema = z.strictObject({
     }),
   ),
   artifact_diffs: z.strictObject({
-    total: z.number().int().min(0),
+    total: z.int().min(0),
   }),
   limitations: z.array(z.string().min(1)),
 });
-/** Browser scenario comparison result. */
 export type BrowserScenarioDiff = z.infer<typeof browserScenarioDiffSchema>;
-/** Reportable changed or unknown scenario artifact. */
 export type BrowserScenarioArtifactDiff =
   BrowserScenarioDiff["steps"][number]["artifact_diffs"][number];
-/** One explicit reason scenario step alignment was not exact. */
 export type BrowserScenarioAlignmentFailure =
   BrowserScenarioDiff["alignment"]["failures"][number];
-/** Comparable capture state. */
 export type BrowserScenarioEvidenceState =
   BrowserScenarioArtifactDiff["before_state"];
-/** Scenario normalization policy after boundary parsing. */
 export type BrowserScenarioNormalization =
   CompareBrowserScenariosInput["normalization"];
-/** One exact literal scenario normalization rule. */
 export type BrowserScenarioNormalizationRule =
   BrowserScenarioNormalization["rules"][number];

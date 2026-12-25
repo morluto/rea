@@ -1,3 +1,5 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
+import { StagedOutputError } from "./StagedOutputError.js";
 import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import type { Stats } from "node:fs";
 
@@ -16,12 +18,13 @@ const identityOf = (stats: Stats): Identity => ({
 const sameIdentity = (stats: Stats, identity: Identity): boolean =>
   stats.dev === identity.dev && stats.ino === identity.ino;
 
-/** One atomically staged file and directory retained through verified cleanup. */
 export class OwnedStagedOutput {
   #file: OwnedFileHandle | undefined;
   #fileIdentity: Identity | undefined;
+  #fileClosed = false;
   #fileRemovedByOwner = false;
   #publishedRename = false;
+  #closeFileAttempt: Promise<void> | undefined;
   #closeAttempt: Promise<void> | undefined;
   #closed = false;
   #identityFailure: unknown;
@@ -38,30 +41,24 @@ export class OwnedStagedOutput {
         return new OwnedStagedOutput(directory, undefined);
       return new OwnedStagedOutput(directory, identityOf(stats));
     } catch (cause: unknown) {
-      // Keep an owner that refuses deletion when creation identity is unknown.
       const owner = new OwnedStagedOutput(directory, undefined);
       owner.#identityFailure = cause;
       return owner;
     }
   }
 
-  async setFile(file: OwnedFileHandle): Promise<void> {
+  setFile(file: OwnedFileHandle): void {
     if (this.#file !== undefined)
-      throw new Error("Staged output already owns a file handle");
+      throw new StagedOutputError("handle_already_owned");
     this.#file = file;
-    try {
-      this.#fileIdentity = identityOf(await file.handle.stat());
-    } catch (cause: unknown) {
-      // The handle remains owned; cleanup will close it and refuse pathname removal.
-      this.#identityFailure = cause;
-    }
   }
 
-  /** Verify that the path still names the exact closed file before publication. */
   async assertReadyForPublication(content: string): Promise<void> {
     await this.#verifiedDirectory();
+    if (this.#file !== undefined && !this.#fileClosed)
+      await this.#observeFileIdentity();
     if (this.#fileIdentity === undefined)
-      throw new Error("Cannot verify staged file identity", {
+      throw new StagedOutputError("identity_unverified", undefined, {
         cause: this.#identityFailure,
       });
     const stagedFile = await lstat(content);
@@ -70,19 +67,40 @@ export class OwnedStagedOutput {
       stagedFile.isSymbolicLink() ||
       !sameIdentity(stagedFile, this.#fileIdentity)
     )
-      throw new Error(`Staged file identity changed: ${content}`);
+      throw new StagedOutputError("identity_changed", { path: content });
   }
 
   closeFile(): Promise<void> {
-    return this.#file?.close() ?? Promise.resolve();
+    const file = this.#file;
+    if (file === undefined || this.#fileClosed) return Promise.resolve();
+    if (this.#closeFileAttempt !== undefined) return this.#closeFileAttempt;
+    const attempt = (async () => {
+      await this.#observeFileIdentity();
+      await file.close();
+      this.#fileClosed = true;
+    })().finally(() => {
+      if (this.#closeFileAttempt === attempt)
+        this.#closeFileAttempt = undefined;
+    });
+    this.#closeFileAttempt = attempt;
+    return attempt;
   }
 
-  /** Record that the staged file moved to the published destination by rename. */
+  async #observeFileIdentity(): Promise<void> {
+    const file = this.#file;
+    if (file === undefined) return;
+    try {
+      this.#fileIdentity = identityOf(await file.handle.stat());
+      this.#identityFailure = undefined;
+    } catch (cause: unknown) {
+      this.#identityFailure = cause;
+    }
+  }
+
   recordPublishedRename(): void {
     this.#publishedRename = true;
   }
 
-  /** Close the owned descriptor and remove only the exact staged entries. */
   close(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     if (this.#closeAttempt !== undefined) return this.#closeAttempt;
@@ -104,54 +122,56 @@ export class OwnedStagedOutput {
     await this.closeFile();
     await this.#verifiedDirectory();
 
-    const content = `${this.directory}/content`;
-    let stagedFile: Stats | undefined;
-    try {
-      stagedFile = await lstat(content);
-    } catch (cause: unknown) {
-      if (
-        errorCode(cause) === "ENOENT" &&
-        (this.#file === undefined ||
-          this.#fileRemovedByOwner ||
-          this.#publishedRename)
-      ) {
-        stagedFile = undefined;
-      } else if (errorCode(cause) === "ENOENT") {
-        throw new Error(`Owned staged file disappeared: ${content}`, {
-          cause,
-        });
-      } else {
-        throw cause;
+    if (this.#file !== undefined) {
+      const content = `${this.directory}/content`;
+      let stagedFile: Stats | undefined;
+      try {
+        stagedFile = await lstat(content);
+      } catch (cause: unknown) {
+        if (
+          reportedSystemCode(cause) === "ENOENT" &&
+          (this.#fileRemovedByOwner || this.#publishedRename)
+        ) {
+          stagedFile = undefined;
+        } else if (reportedSystemCode(cause) === "ENOENT") {
+          throw new StagedOutputError(
+            "file_disappeared",
+            { path: content },
+            { cause },
+          );
+        } else {
+          throw cause;
+        }
       }
-    }
-    if (stagedFile !== undefined) {
-      if (
-        !stagedFile.isFile() ||
-        stagedFile.isSymbolicLink() ||
-        this.#fileIdentity === undefined ||
-        !sameIdentity(stagedFile, this.#fileIdentity)
-      )
-        throw new Error(`Staged file identity changed: ${content}`);
-      await unlink(content);
-      this.#fileRemovedByOwner = true;
+      if (stagedFile !== undefined) {
+        if (
+          !stagedFile.isFile() ||
+          stagedFile.isSymbolicLink() ||
+          this.#fileIdentity === undefined ||
+          !sameIdentity(stagedFile, this.#fileIdentity)
+        )
+          throw new StagedOutputError("identity_changed", { path: content });
+        await unlink(content);
+        this.#fileRemovedByOwner = true;
+      }
     }
 
     const remaining = await readdir(this.directory);
     if (remaining.length > 0)
-      throw new Error(
-        `Unexpected staging entries remain in ${this.directory}: ${remaining.join(", ")}`,
-      );
+      throw new StagedOutputError("unexpected_entries", {
+        count: remaining.length,
+        entries: remaining.join(","),
+      });
     await this.#verifiedDirectory();
     await rmdir(this.directory);
   }
 
   async #verifiedDirectory(): Promise<void> {
     if (this.directoryIdentity === undefined)
-      throw new Error(
-        `Cannot verify staging directory ownership: ${this.directory}`,
-        {
-          cause: this.#identityFailure,
-        },
+      throw new StagedOutputError(
+        "directory_unverified",
+        { directory: this.directory },
+        { cause: this.#identityFailure },
       );
     const directory = await lstat(this.directory);
     if (
@@ -159,11 +179,8 @@ export class OwnedStagedOutput {
       directory.isSymbolicLink() ||
       !sameIdentity(directory, this.directoryIdentity)
     )
-      throw new Error(`Staging directory identity changed: ${this.directory}`);
+      throw new StagedOutputError("directory_identity_changed", {
+        directory: this.directory,
+      });
   }
 }
-
-const errorCode = (cause: unknown): unknown =>
-  typeof cause === "object" && cause !== null && "code" in cause
-    ? cause.code
-    : undefined;

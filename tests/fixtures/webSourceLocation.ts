@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
-import type { WebSourceLocationArtifacts } from "../../src/application/WebSourceLocationPorts.js";
+import type {
+  WebSourceLocationArtifacts,
+  WebSourceMapPort,
+} from "../../src/ports/WebSourceLocationPorts.js";
 import { webModuleArtifactsFixture } from "./webModuleTrace.js";
 import { traceSourceMap } from "../../src/javascript/sourceMaps/TraceSourceMap.js";
-import type { WebSourceMapPort } from "../../src/application/WebSourceLocationPorts.js";
 import { ok } from "../../src/domain/result.js";
 
-/** Inert codec seam for workflow tests; real process verification is separate. */
 export const webSourceMapDecoderFixture: WebSourceMapPort = {
   trace: (input) =>
     Promise.resolve(ok(traceSourceMap(input.text, input.url, input.position))),
 };
 
-/** Source-owned map fixture with independent byte identity and retained capture context. */
 export const webSourceLocationFixture = (
   text = JSON.stringify({
     version: 3,
@@ -37,7 +37,6 @@ export const webSourceLocationFixture = (
   };
 };
 
-/** Explicit fixture pairing; no capture authenticity or execution is asserted. */
 export const webSourceLocationArgs = {
   manifest_path: "/analysis/manifest.json",
   script_index: 0,

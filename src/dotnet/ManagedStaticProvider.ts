@@ -6,12 +6,14 @@ import {
   type CapabilityDescriptor,
   type ExecutionOptions,
   type ProviderIdentity,
-} from "../application/AnalysisProvider.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { requestInputError } from "../application/workflowInputError.js";
+} from "../ports/AnalysisProvider.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import { managedStaticCapabilities } from "./ManagedStaticProviderMetadata.js";
-import { MANAGED_STATIC_PROVIDER } from "../application/InvestigationProviders.js";
+import { MANAGED_STATIC_PROVIDER } from "../domain/investigationProviders.js";
 import {
   MANAGED_TOOL_CONTRACTS,
   managedMembersInputSchema,
@@ -21,11 +23,11 @@ import {
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisInputError,
+  cancelledBy,
+  isAborted,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
-import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
@@ -39,16 +41,27 @@ import { err, ok, type Result } from "../domain/result.js";
 import { inspectManagedArtifactBytes } from "./ManagedArtifactInspector.js";
 import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
 import { inspectManagedNativeBoundariesBytes } from "./ManagedNativeBoundaryInspector.js";
-import { RegularFileCleanupFailure } from "../application/RegularFileRead.js";
-import { ManagedReaderFailure } from "./ManagedReaderFailure.js";
+import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import { managedInspectionTargetFailure } from "../domain/managed/managedReaderFailure.js";
+import {
+  analysisInputErrorFromIssues,
+  invalidAnalysisInputValue,
+} from "../domain/inputIssueProjection.js";
+import type { z } from "zod";
 import {
   hashManagedSource,
   managedCleanupError,
   readManagedSnapshot,
+  verifyManagedSourceIdentity,
 } from "./ManagedSnapshot.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import type { PortablePdbSelection } from "./PortablePdbDebugMap.js";
 
-/** Execution-free managed PE/CLI auxiliary provider. */
+type ManagedInspectionParameters = Omit<
+  z.output<typeof managedMembersInputSchema>,
+  "detail"
+>;
+
 export class ManagedStaticProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[] =
     managedStaticCapabilities();
@@ -89,40 +102,74 @@ class ManagedStaticClient implements AnalysisClient {
       );
     if (this.target.format !== "pe")
       return err(
-        new AnalysisCapabilityUnavailableError(
-          MANAGED_STATIC_PROVIDER.id,
+        unsupportedTarget(
           operation,
+          this.target.path,
+          this.target.format,
           `Managed static triage requires a PE target; observed ${this.target.format}.`,
         ),
       );
     try {
-      if (options?.signal?.aborted === true)
-        return err(new AnalysisCancelledError(operation));
+      const input =
+        operation === "inspect_managed_members"
+          ? managedMembersInputSchema.safeParse(parameters)
+          : managedTargetInputSchema.safeParse(parameters);
+      if (!input.success)
+        return err(
+          analysisInputErrorFromIssues(
+            operation,
+            input.error.issues,
+            parameters,
+          ),
+        );
+      const inspection: ManagedInspectionParameters = input.data;
+      if (inspection.pdb_path !== undefined && inspection.pdb_embedded === true)
+        return err(
+          invalidAnalysisInputValue(
+            operation,
+            ["pdb_path"],
+            "pdb_path and pdb_embedded are mutually exclusive",
+          ),
+        );
+      const snapshotOptions = {
+        signal: options?.signal,
+        resources: this.#resources,
+        ...(input.data.max_snapshot_bytes === undefined
+          ? {}
+          : { maxBytes: input.data.max_snapshot_bytes }),
+      };
+      if (isAborted(options?.signal))
+        return err(cancelledBy(operation, options.signal));
       const snapshot = this.#snapshotBytes;
       const observed =
         snapshot === undefined
           ? await readManagedSnapshot(this.target.path, operation, {
-              signal: options?.signal,
-              resources: this.#resources,
+              ...snapshotOptions,
+              expectedSha256: this.target.sha256,
             })
           : await hashManagedSource(this.target.path, operation, {
-              signal: options?.signal,
-              resources: this.#resources,
+              ...snapshotOptions,
+              expectedSha256: this.target.sha256,
             });
-      if (observed.sha256 !== this.target.sha256)
-        return err(
-          new EvidenceIntegrityError(
-            `Managed artifact digest changed after open: expected ${this.target.sha256}, observed ${observed.sha256} at ${this.target.path}`,
-          ),
-        );
+      const admitted = verifyManagedSourceIdentity(
+        this.target,
+        observed,
+        operation,
+      );
+      if (!admitted.ok) return admitted;
       const bytes = snapshot ?? observed.bytes;
       if (bytes === undefined)
-        throw new TypeError("Managed snapshot bytes are unavailable");
+        throw invariantViolation("Managed snapshot bytes are unavailable");
       this.#snapshotBytes = bytes;
-      const pdb = await this.#readSelectedPdb(operation, parameters, options);
+      const pdb =
+        operation === "inspect_managed_members"
+          ? await readSelectedPdb(inspection, snapshotOptions)
+          : undefined;
+      if (isAborted(options?.signal))
+        return err(cancelledBy(operation, options.signal));
       const result = inspectManagedOperation(
         operation,
-        parameters,
+        inspection,
         bytes,
         this.target,
         pdb,
@@ -139,61 +186,20 @@ class ManagedStaticClient implements AnalysisClient {
       if (isCleanupFailure(cause))
         return err(this.#cleanupError(operation, cause));
       if (cause instanceof AnalysisError) return err(cause);
-      if (options?.signal?.aborted === true)
-        return err(new AnalysisCancelledError(operation));
-      // A PE header or section table the reader cannot map is malformed input.
-      if (
-        cause instanceof ManagedReaderFailure &&
-        cause.issue.code !== "resource-limit"
-      )
-        return err(
-          new AnalysisInputError(operation, { cause }, [
-            {
-              path: ["path"],
-              reason: "invalid_format",
-              message: `Selected artifact ${this.target.path}: ${cause.issue.detail}`,
-            },
-          ]),
-        );
+      if (isAborted(options?.signal))
+        return err(cancelledBy(operation, options.signal));
+      const targetFailure = managedInspectionTargetFailure(
+        operation,
+        this.target.path,
+        cause,
+      );
+      if (targetFailure !== undefined) return err(targetFailure);
       return err(
         new ProviderAdapterError(MANAGED_STATIC_PROVIDER.id, operation, {
           cause,
         }),
       );
     }
-  }
-
-  async #readSelectedPdb(
-    operation: AnalysisOperation,
-    parameters: Readonly<Record<string, JsonValue>>,
-    options: ExecutionOptions | undefined,
-  ): Promise<PortablePdbSelection | undefined> {
-    if (operation !== "inspect_managed_members") return undefined;
-    const parsed = managedMembersInputSchema.safeParse(parameters);
-    if (!parsed.success)
-      throw requestInputError(operation, parsed.error, parameters);
-    const { pdb_path: pdbPath, pdb_embedded: pdbEmbedded } = parsed.data;
-    if (pdbPath !== undefined && pdbEmbedded === true)
-      throw new AnalysisInputError(operation, undefined, [
-        {
-          path: ["pdb_path"],
-          reason: "invalid_value",
-          message: "pdb_path and pdb_embedded are mutually exclusive",
-        },
-      ]);
-    if (pdbPath !== undefined) {
-      const observed = await readManagedSnapshot(pdbPath, operation, {
-        signal: options?.signal,
-        resources: this.#resources,
-      });
-      return {
-        kind: "external",
-        path: pdbPath,
-        bytes: observed.bytes,
-        sha256: observed.sha256,
-      };
-    }
-    return pdbEmbedded === true ? { kind: "embedded" } : undefined;
   }
 
   async close(): Promise<Result<null, AnalysisError>> {
@@ -215,9 +221,7 @@ class ManagedStaticClient implements AnalysisClient {
       MANAGED_STATIC_PROVIDER.id,
       cleanup?.resources ?? [this.target.path],
       {
-        reason:
-          cleanup?.reason ??
-          (cause instanceof Error ? cause.message : String(cause)),
+        reason: cleanup?.reason ?? errorMessage(cause),
       },
       { cause, operation },
     );
@@ -233,9 +237,23 @@ const isManagedOperation = (
 ): operation is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some(({ name }) => name === operation);
 
+const readSelectedPdb = async (
+  { pdb_path: path, pdb_embedded: embedded }: ManagedInspectionParameters,
+  options: Parameters<typeof readManagedSnapshot>[2],
+): Promise<PortablePdbSelection | undefined> => {
+  if (path === undefined)
+    return embedded === true ? { kind: "embedded" } : undefined;
+  const { bytes, sha256 } = await readManagedSnapshot(
+    path,
+    "inspect_managed_members",
+    options,
+  );
+  return { kind: "external", path, bytes, sha256 };
+};
+
 const inspectManagedOperation = (
   operation: ManagedToolName,
-  parameters: Readonly<Record<string, JsonValue>>,
+  parameters: ManagedInspectionParameters,
   bytes: Buffer,
   target: BinaryTarget,
   pdb: PortablePdbSelection | undefined,
@@ -244,18 +262,30 @@ const inspectManagedOperation = (
   | ManagedMemberInspection
   | ManagedNativeBoundaryInspection => {
   if (operation === "inspect_managed_members") {
-    const { type_names: typeNames } =
-      managedMembersInputSchema.parse(parameters);
+    const { type_names: typeNames } = parameters;
     return inspectManagedMembersBytes(bytes, target, {
       ...(typeNames === undefined ? {} : { typeNames }),
       ...(pdb === undefined ? {} : { pdb }),
+      ...(parameters.max_metadata_representation_bytes === undefined
+        ? {}
+        : {
+            maxRepresentationBytes:
+              parameters.max_metadata_representation_bytes,
+          }),
     });
   }
-  managedTargetInputSchema.parse(parameters);
   if (operation === "inspect_managed_artifact") {
-    return inspectManagedArtifactBytes(bytes, target);
+    return inspectManagedArtifactBytes(
+      bytes,
+      target,
+      parameters.max_metadata_representation_bytes,
+    );
   }
-  return inspectManagedNativeBoundariesBytes(bytes, target);
+  return inspectManagedNativeBoundariesBytes(
+    bytes,
+    target,
+    parameters.max_metadata_representation_bytes,
+  );
 };
 
 const managedLocations = (

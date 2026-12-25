@@ -1,22 +1,23 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { adbDouble } from "../support/adb/adbProcessDouble.js";
 
 import { AdbProvider } from "../../src/adb/AdbProvider.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
-import {
-  execFileBytes,
-  execFileOutput,
-} from "../../src/process/ExecFileOutput.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
-vi.mock("../../src/process/ExecFileOutput.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../../src/process/ExecFileOutput.js")
-  >()),
-  execFileOutput: vi.fn(),
-  execFileBytes: vi.fn(),
+vi.mock("../../src/adb/AdbProcess.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/adb/AdbProcess.js")>()),
+  runAdbProcess: (await import("../support/adb/adbProcessDouble.js"))
+    .runAdbProcessDouble,
+}));
+vi.mock("../../src/adb/AdbServer.js", () => ({
+  startAdbServer: async () => ({
+    ok: true,
+    value: { daemonStarted: false },
+  }),
 }));
 
 it.each(["start_adb_app", "start_adb_activity"] as const)(
@@ -28,14 +29,12 @@ it.each(["start_adb_app", "start_adb_activity"] as const)(
     let stderr = "";
     const version =
       "Android Debug Bridge version 1.0.41\nVersion 34.0.5-stub\n";
-    vi.mocked(execFileOutput).mockResolvedValue({
+    adbDouble.version.mockResolvedValue({
       stdout: version,
       stderr: "",
-      stdoutBytes: Buffer.byteLength(version),
-      stderrBytes: 0,
     });
     const calls: string[][] = [];
-    vi.mocked(execFileBytes).mockImplementation(async (_binary, args) => {
+    adbDouble.device.mockImplementation(async (args) => {
       calls.push([...args]);
       return args.includes("resolve-activity")
         ? {
@@ -57,12 +56,11 @@ it.each(["start_adb_app", "start_adb_activity"] as const)(
       { adbDeviceAnalysis: new AdbProvider({ environment: {} }) },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client({ name: "adb-start-boundary", version: "0.0.0" });
+    const client = await linkFixtureClient(server, {
+      name: "adb-start-boundary",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     const input =
       operation === "start_adb_app"
         ? { serial: "emulator-5554", package: "com.example" }

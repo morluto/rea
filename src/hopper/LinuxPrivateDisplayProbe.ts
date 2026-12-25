@@ -1,4 +1,6 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { randomUUID } from "node:crypto";
+import { AnalysisCleanupLease } from "../resources/index.js";
 
 import {
   hopperStartupExitCode,
@@ -7,7 +9,7 @@ import {
   type HopperStartupFailureDiagnostic,
   type HopperStartupFailureCode,
   type HopperStartupReadyDiagnostic,
-} from "../domain/hopperStartupFailure.js";
+} from "./HopperStartupFailure.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   ProviderProcessSupervisor,
@@ -15,13 +17,11 @@ import {
   type ProviderProcessLaunch,
 } from "../process/ProviderProcess.js";
 import { parseLinuxPrivateDisplayDiagnostic } from "./LinuxPrivateDisplayDiagnostic.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 const PYTHON_PATH = "/usr/bin/python3";
 const UNSHARE_PATH = "/usr/bin/unshare";
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
-
-const isAborted = (signal: AbortSignal | undefined): boolean =>
-  signal?.aborted === true;
 
 export type LinuxPrivateDisplayRunnableStrategy = Exclude<
   HopperPrivateDisplayStrategy,
@@ -33,7 +33,15 @@ export interface LinuxPrivateDisplayProbeProcessResult {
   readonly exitCode: number | null | undefined;
   readonly stderr: string;
   readonly stderrBytes: number;
-  readonly cleanupIncomplete: boolean;
+  readonly cleanup:
+    | { readonly status: "released" }
+    | PendingPrivateDisplayCleanup;
+}
+
+interface PendingPrivateDisplayCleanup {
+  readonly status: "pending";
+  readonly lease: AnalysisCleanupLease;
+  readonly reason: string;
 }
 
 export type LinuxPrivateDisplayProbeRunner = (
@@ -57,9 +65,9 @@ export type LinuxPrivateDisplaySelection =
       readonly strategy: "unavailable";
       readonly exitCode: number;
       readonly diagnostic: HopperStartupFailureDiagnostic;
+      readonly cleanup?: PendingPrivateDisplayCleanup;
     };
 
-/** Probe the exact Xvfb boundary and select the least-privileged viable strategy. */
 export const selectLinuxPrivateDisplayStrategy = async (options: {
   readonly helperPath: string;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
@@ -72,7 +80,7 @@ export const selectLinuxPrivateDisplayStrategy = async (options: {
   const direct = await evaluatedProbe("direct", options, timeoutMs, runner);
   if (direct.ok) return direct;
   if (direct.diagnostic.failure_code !== "x11_socket_directory_unusable")
-    return unavailable(direct.diagnostic);
+    return unavailable(direct.diagnostic, direct.cleanup);
 
   const isolated = await evaluatedProbe(
     "user-mount-namespace",
@@ -81,16 +89,20 @@ export const selectLinuxPrivateDisplayStrategy = async (options: {
     runner,
   );
   if (!isolated.ok)
-    return unavailable({
-      ...direct.diagnostic,
-      strategy: "unavailable",
-      reason: "namespace_unavailable",
-      fallback_reason: isolated.diagnostic.reason,
-      effective_socket_directory_mode:
-        isolated.diagnostic.effective_socket_directory_mode,
-      effective_mount_read_only: isolated.diagnostic.effective_mount_read_only,
-      xvfb_stderr_bytes: isolated.diagnostic.xvfb_stderr_bytes,
-    });
+    return unavailable(
+      {
+        ...direct.diagnostic,
+        strategy: "unavailable",
+        reason: "namespace_unavailable",
+        fallback_reason: isolated.diagnostic.reason,
+        effective_socket_directory_mode:
+          isolated.diagnostic.effective_socket_directory_mode,
+        effective_mount_read_only:
+          isolated.diagnostic.effective_mount_read_only,
+        xvfb_stderr_bytes: isolated.diagnostic.xvfb_stderr_bytes,
+      },
+      isolated.cleanup,
+    );
   return {
     ok: true,
     strategy: "user-mount-namespace",
@@ -103,7 +115,6 @@ export const selectLinuxPrivateDisplayStrategy = async (options: {
   };
 };
 
-/** Run one helper probe in an owned process group and retain its full diagnostics. */
 export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
   async (strategy, options) => {
     if (isAborted(options.signal)) return emptyProcessResult("cancelled");
@@ -121,7 +132,6 @@ export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
     } catch (cause: unknown) {
-      // best-effort cleanup: probe spawn failure is reported as launch-failed.
       void cause;
       return emptyProcessResult(
         isAborted(options.signal) ? "cancelled" : "launch-failed",
@@ -138,11 +148,25 @@ export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
       options.timeoutMs,
       options.signal,
     );
-    let cleanupIncomplete = false;
-    if (outcome !== "exit") {
+    let cleanup: LinuxPrivateDisplayProbeProcessResult["cleanup"] = {
+      status: "released",
+    };
+    const lease = new AnalysisCleanupLease(async () => {
       const stopped = await supervisor.stop();
-      cleanupIncomplete = stopped.status === "incomplete";
-    } else supervisor.dispose();
+      if (stopped.status === "incomplete") throw new Error(stopped.reason);
+      if (stopped.status === "not-owned")
+        throw new Error("Private-display probe ownership remains unresolved");
+      supervisor.dispose();
+    }, [`hopper-private-display-probe:${started.ownership.runId}`]);
+    try {
+      await lease.release();
+    } catch (cause: unknown) {
+      cleanup = {
+        status: "pending",
+        lease,
+        reason: errorMessage(cause),
+      };
+    }
     const snapshot = supervisor.snapshot();
     return {
       outcome:
@@ -154,7 +178,7 @@ export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
       exitCode: snapshot.exitCode,
       stderr: snapshot.stderr.text,
       stderrBytes: snapshot.stderr.bytes,
-      cleanupIncomplete,
+      cleanup,
     };
   };
 
@@ -202,6 +226,7 @@ const evaluatedProbe = async (
   | {
       readonly ok: false;
       readonly diagnostic: HopperStartupFailureDiagnostic;
+      readonly cleanup?: PendingPrivateDisplayCleanup;
     }
 > => {
   let processResult: LinuxPrivateDisplayProbeProcessResult;
@@ -215,33 +240,25 @@ const evaluatedProbe = async (
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   } catch (cause: unknown) {
-    // Runner failure is reported with the synthetic probe_failed diagnostic.
     void cause;
     return {
       ok: false,
       diagnostic: syntheticDiagnostic(strategy, "probe_failed"),
     };
   }
-  if (processResult.outcome === "cancelled")
-    return {
-      ok: false,
-      diagnostic: syntheticDiagnostic(strategy, "cancelled"),
-    };
-  if (processResult.outcome === "timed-out")
-    return {
-      ok: false,
-      diagnostic: syntheticDiagnostic(strategy, "probe_timeout"),
-    };
-  if (processResult.outcome === "launch-failed")
-    return {
-      ok: false,
-      diagnostic: syntheticDiagnostic(strategy, "probe_failed"),
-    };
-  if (processResult.cleanupIncomplete)
-    return {
-      ok: false,
-      diagnostic: syntheticDiagnostic(strategy, "cleanup_incomplete"),
-    };
+  const cleanup =
+    processResult.cleanup.status === "pending"
+      ? processResult.cleanup
+      : undefined;
+  const failed = (reason: string) => ({
+    ok: false as const,
+    diagnostic: syntheticDiagnostic(strategy, reason),
+    ...(cleanup === undefined ? {} : { cleanup }),
+  });
+  if (processResult.outcome === "cancelled") return failed("cancelled");
+  if (processResult.outcome === "timed-out") return failed("probe_timeout");
+  if (processResult.outcome === "launch-failed") return failed("probe_failed");
+  if (cleanup !== undefined) return failed("cleanup_incomplete");
   const parsed = parseLinuxPrivateDisplayDiagnostic(processResult.stderr);
   if (!parsed.ok)
     return {
@@ -294,11 +311,13 @@ const syntheticDiagnostic = (
 
 const unavailable = (
   diagnostic: HopperStartupFailureDiagnostic,
+  cleanup?: PendingPrivateDisplayCleanup,
 ): LinuxPrivateDisplaySelection => ({
   ok: false,
   strategy: "unavailable",
   exitCode: hopperStartupExitCode(diagnostic.failure_code) ?? 70,
   diagnostic: { ...diagnostic, strategy: "unavailable" },
+  ...(cleanup === undefined ? {} : { cleanup }),
 });
 
 const emptyProcessResult = (
@@ -311,7 +330,7 @@ const emptyProcessResult = (
   exitCode: undefined,
   stderr: "",
   stderrBytes: 0,
-  cleanupIncomplete: false,
+  cleanup: { status: "released" },
 });
 
 const waitForProbeOutputClose = async (
@@ -319,22 +338,10 @@ const waitForProbeOutputClose = async (
   timeoutMs: number,
   signal: AbortSignal | undefined,
 ): Promise<"exit" | "timeout" | "cancelled"> => {
-  if (signal?.aborted === true) return "cancelled";
-  let releaseAbort: (() => void) | undefined;
-  const aborted = new Promise<"cancelled">((resolve) => {
-    if (signal === undefined) return;
-    const listener = (): void => resolve("cancelled");
-    signal.addEventListener("abort", listener, { once: true });
-    releaseAbort = () => signal.removeEventListener("abort", listener);
-  });
-  try {
-    return await Promise.race([
-      supervisor
-        .waitForOutputClose(Math.max(1, timeoutMs))
-        .then((closed): "exit" | "timeout" => (closed ? "exit" : "timeout")),
-      aborted,
-    ]);
-  } finally {
-    releaseAbort?.();
-  }
+  if (isAborted(signal)) return "cancelled";
+  const closed = await supervisor.waitForOutputClose(
+    Math.max(1, timeoutMs),
+    signal,
+  );
+  return closed ? "exit" : isAborted(signal) ? "cancelled" : "timeout";
 };

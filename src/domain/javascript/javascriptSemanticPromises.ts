@@ -1,3 +1,4 @@
+import { javascriptSourceRangeKey } from "./javascriptSourceCoordinates.js";
 import * as t from "@babel/types";
 
 import type {
@@ -6,21 +7,24 @@ import type {
 } from "./javascriptSemanticIr.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import {
+  readExactJavaScriptLiteral,
   semanticStaticPropertyName,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import {
   resolveSemanticBindingState,
-  semanticResolutionBlocked,
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
+import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
   assignedSemanticResultBindings,
   dataEffectMemberCallee,
   scalarAssignedResultBinding,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 type PromiseMethod = JavaScriptSemanticPromiseOperation["method"];
@@ -63,7 +67,6 @@ interface PromiseOwnershipContext {
   ) => string | null;
 }
 
-/** Recover explicit Promise construction, chaining, aggregation, and ownership. */
 export const collectJavaScriptSemanticPromises = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -89,12 +92,40 @@ export const collectJavaScriptSemanticPromises = (
       location: range(candidate.node),
       ownerCallableId: candidate.ownerCallableId,
       ...ownership,
-      sourcePromiseIds: [...new Set(sources.promiseIds)].sort(
-        compareUnicodeCodePoints,
-      ),
+      sourcePromiseIds: uniqueSorted(sources.promiseIds),
       sourceResolution: sources.status,
     };
   });
+};
+
+const rejectsPromiseExecutor = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (!t.isNewExpression(node)) return false;
+  const executor = node.arguments[0];
+  if (executor === undefined) return true;
+  if (t.isSpreadElement(executor)) return false;
+  const value = unwrapJavaScriptExpression(executor).node;
+  if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
+    return false;
+  if (t.isClassExpression(value)) return false;
+  if (
+    t.isIdentifier(value) &&
+    (value.name === "NaN" || value.name === "Infinity") &&
+    isUnmodifiedGlobalReference(value, state, value.name)
+  )
+    return true;
+  return (
+    t.isUnaryExpression(value) ||
+    t.isNumericLiteral(value) ||
+    readExactJavaScriptLiteral(value).found ||
+    t.isTemplateLiteral(value) ||
+    t.isBigIntLiteral(value) ||
+    t.isRegExpLiteral(value) ||
+    t.isArrayExpression(value) ||
+    t.isObjectExpression(value)
+  );
 };
 
 const collectCandidates = (
@@ -103,34 +134,18 @@ const collectCandidates = (
   callables: readonly JavaScriptSemanticCallable[],
 ): PromiseCandidate[] => {
   const output: PromiseCandidate[] = [];
-  const admittedCallables = new Set(
-    callables.map(({ callableId }) => callableId),
-  );
-  const callableStack: string[] = [];
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptAst(program, {
-    enter: (node) => {
-      const callableId = semanticCallableIdForNode(node);
-      if (callableId !== null && admittedCallables.has(callableId))
-        callableStack.push(callableId);
-      const details = promiseCandidateDetails(node, state);
-      if (details !== null) {
-        output.push({
-          node,
-          ...details,
-          promiseId: semanticPromiseId(details.kind, node),
-          ownerCallableId: callableStack.at(-1) ?? null,
-          ancestors: [...ancestors],
-        });
-      }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      const callableId = semanticCallableIdForNode(node);
-      if (callableId !== null && callableStack.at(-1) === callableId)
-        callableStack.pop();
-    },
+  const context = createDataEffectTraversalContext(state, callables);
+  traverseDataEffects(program, context, (node) => {
+    const details = promiseCandidateDetails(node, state);
+    if (details !== null && !rejectsPromiseExecutor(node, state)) {
+      output.push({
+        node,
+        ...details,
+        promiseId: semanticPromiseId(details.kind, node),
+        ownerCallableId: context.callableStack.at(-1) ?? null,
+        ancestors: [...context.ancestors],
+      });
+    }
   });
   return output;
 };
@@ -142,7 +157,7 @@ const promiseCandidateDetails = (
   if (
     t.isNewExpression(node) &&
     t.isIdentifier(node.callee, { name: "Promise" }) &&
-    isUnshadowedGlobalPromise(node.callee, state)
+    isUnmodifiedGlobalReference(node.callee, state, "Promise")
   )
     return { kind: "constructor", method: "new" };
   if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
@@ -151,7 +166,7 @@ const promiseCandidateDetails = (
     const method = semanticStaticPropertyName(member.property, member.computed);
     if (
       t.isIdentifier(member.object, { name: "Promise" }) &&
-      isUnshadowedGlobalPromise(member.object, state)
+      isUnmodifiedGlobalReference(node.callee, state, ["Promise", method ?? ""])
     ) {
       if (method === "all" || method === "allSettled")
         return { kind: "aggregate", method };
@@ -165,13 +180,6 @@ const promiseCandidateDetails = (
     return { kind: "awaited-expression", method: "await" };
   return null;
 };
-
-const isUnshadowedGlobalPromise = (
-  node: t.Identifier,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  resolveSemanticBindingState(state, node, "Promise") === undefined &&
-  !semanticResolutionBlocked(state, node, "Promise");
 
 const isPromiseProducer = (
   node: t.Node,
@@ -343,7 +351,7 @@ const indexReturnSites = (
 ): ReadonlyMap<string, string> => {
   const output = new Map<string, string>();
   for (const site of callable.returnSites) {
-    const key = returnSiteKey(site.location);
+    const key = javascriptSourceRangeKey(site.location);
     if (!output.has(key)) output.set(key, site.returnSiteId);
   }
   return output;
@@ -369,7 +377,7 @@ const createReturnSiteLookup = (
       returnSiteIds = indexReturnSites(callable);
       returnSiteIdsByCallable.set(callableId, returnSiteIds);
     }
-    return returnSiteIds.get(returnSiteKey(location)) ?? null;
+    return returnSiteIds.get(javascriptSourceRangeKey(location)) ?? null;
   };
 };
 
@@ -383,11 +391,6 @@ const indexCallablesById = (
   }
   return output;
 };
-
-const returnSiteKey = (
-  location: JavaScriptSemanticPromiseOperation["location"],
-): string =>
-  `${location.start.line}:${location.start.column}:${location.end.line}:${location.end.column}`;
 
 const promiseSources = (
   candidate: PromiseCandidate,
@@ -454,14 +457,16 @@ const resolvePromiseExpression = (
     return { promiseIds: [direct.promiseId], status: "complete" };
   if (!t.isIdentifier(node)) return unresolvedPromise();
   const binding = resolveSemanticBindingState(state, node, node.name);
+  if (binding === undefined || seenBindings.has(binding.bindingId))
+    return unresolvedPromise();
+  const read = semanticBindingAtRead(binding, node, state);
   if (
-    binding === undefined ||
-    binding.mutable ||
-    binding.initializers.length !== 1 ||
-    seenBindings.has(binding.bindingId)
+    read.status !== "ordered" ||
+    !read.hasDefiniteInitializer ||
+    read.binding.initializers.length !== 1
   )
     return unresolvedPromise();
-  const initializer = binding.initializers[0];
+  const initializer = read.binding.initializers[0];
   if (initializer === undefined || initializer.projection.length > 0)
     return unresolvedPromise();
   const nestedSeen = new Set(seenBindings);

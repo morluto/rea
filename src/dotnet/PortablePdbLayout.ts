@@ -1,16 +1,16 @@
 import {
   attachManagedDecodeBudget,
   ManagedDecodeBudget,
-} from "./ManagedDecodeBudget.js";
+} from "../domain/managed/managedDecodeBudget.js";
 import {
-  CODED_INDEXES,
-  type CodedIndexName,
+  managedCodedIndexSize,
   type ManagedMetadataLayout,
   type MetadataTableLayout,
-} from "./ManagedMetadataLayout.js";
-import { managedFailure } from "./ManagedReaderFailure.js";
+} from "../domain/managed/managedMetadataLayout.js";
+import { managedFailure } from "../domain/managed/managedReaderFailure.js";
+import { BinaryReader } from "../domain/binaryContainer.js";
+import { formatBinaryGuid } from "../domain/binaryGuid.js";
 
-/** Debug-table indexes admitted inside a Portable PDB tables stream. */
 export const PORTABLE_PDB_TABLE_NAMES = new Map<number, string>([
   [0x30, "Document"],
   [0x31, "MethodDebugInformation"],
@@ -30,13 +30,9 @@ const DEBUG_TABLE_MASK = (() => {
 })();
 
 export interface PortablePdbLayout extends ManagedMetadataLayout {
-  /** 20-byte id stored in the #Pdb stream: 16-byte GUID + 4-byte stamp. */
   readonly pdbId: Buffer;
-  /** Entry-point MethodDef token, or 0 when the module has none. */
   readonly entryPointToken: number;
-  /** Row counts the PDB declares for the referenced type-system tables. */
   readonly typeSystemRowCounts: readonly number[];
-  /** File offsets of each debug table's row area. */
   readonly pdbTables: ReadonlyMap<number, MetadataTableLayout>;
 }
 
@@ -101,8 +97,9 @@ const readStreams = (
   bytes: Buffer,
   budget: ManagedDecodeBudget,
 ): { streams: ReadonlyMap<string, MetadataStream>; version: string } => {
+  const reader = new BinaryReader(bytes, true, "portable-pdb");
   requireRange(bytes, 0, 4, "pdb.signature");
-  if (bytes.readUInt32LE(0) !== 0x424a_5342) {
+  if (reader.u32(0) !== 0x424a_5342) {
     const msf = bytes
       .subarray(0, Math.min(bytes.length, 32))
       .toString("latin1");
@@ -116,13 +113,11 @@ const readStreams = (
     );
   }
   requireRange(bytes, 0, 16, "pdb.root");
-  const versionLength = bytes.readUInt32LE(12);
+  const versionLength = reader.u32(12);
   requireRange(bytes, 16, versionLength, "pdb.version");
   const versionBytes = bytes.subarray(16, 16 + versionLength);
   const zero = versionBytes.indexOf(0);
   const decodedLength = zero < 0 ? versionBytes.length : zero;
-  // Real roots carry "PDB v1.0"; a far longer string is retained verbatim in
-  // debug_map, so bound it rather than echoing megabytes of padding.
   if (decodedLength > 1024)
     throw managedFailure(
       "invalid-metadata-root",
@@ -134,7 +129,7 @@ const readStreams = (
   const version = versionBytes.subarray(0, decodedLength).toString("utf8");
   let cursor = align4(16 + versionLength);
   requireRange(bytes, cursor, 4, "pdb.stream-count");
-  const streamCount = bytes.readUInt16LE(cursor + 2);
+  const streamCount = reader.u16(cursor + 2);
   if (streamCount === 0 || streamCount > 64)
     throw managedFailure(
       "invalid-stream",
@@ -146,8 +141,8 @@ const readStreams = (
   const streams = new Map<string, MetadataStream>();
   for (let index = 0; index < streamCount; index += 1) {
     requireRange(bytes, cursor, 8, "pdb.stream-header");
-    const relativeOffset = bytes.readUInt32LE(cursor);
-    const streamSize = bytes.readUInt32LE(cursor + 4);
+    const relativeOffset = reader.u32(cursor);
+    const streamSize = reader.u32(cursor + 4);
     const named = readStreamName(bytes, cursor + 8);
     if (streams.has(named.name))
       throw managedFailure(
@@ -167,7 +162,6 @@ const readStreams = (
   return { streams, version };
 };
 
-/** Read #Pdb: 20-byte id, u32 entry point, u64 referenced-table mask, u32 counts. */
 const readPdbStream = (
   bytes: Buffer,
   stream: MetadataStream | undefined,
@@ -191,8 +185,9 @@ const readPdbStream = (
       stream.offset,
     );
   const pdbId = Buffer.from(bytes.subarray(stream.offset, stream.offset + 20));
-  const entryPointToken = bytes.readUInt32LE(stream.offset + 20);
-  const referencedMask = bytes.readBigUInt64LE(stream.offset + 24);
+  const reader = new BinaryReader(bytes, true, "portable-pdb");
+  const entryPointToken = reader.u32(stream.offset + 20);
+  const referencedMask = reader.word(stream.offset + 24, 64);
   const rowCounts = Array<number>(0x2d).fill(0);
   let cursor = stream.offset + 32;
   for (let index = 0; index < 0x2d; index += 1) {
@@ -204,7 +199,7 @@ const readPdbStream = (
         "Portable PDB #Pdb row counts leave the stream extent",
         cursor,
       );
-    rowCounts[index] = bytes.readUInt32LE(cursor);
+    rowCounts[index] = reader.u32(cursor);
     cursor += 4;
   }
   return { pdbId, entryPointToken, typeSystemRowCounts: rowCounts };
@@ -218,7 +213,6 @@ interface HeapSizes {
 
 const tableIndex = (rows: number): 2 | 4 => (rows < 0x1_0000 ? 2 : 4);
 
-/** HasCustomDebugInformation: 5 tag bits over 22 type-system + 5 debug tables. */
 const customDebugInformationIndexSize = (
   typeRows: readonly number[],
   pdbRows: readonly number[],
@@ -253,21 +247,21 @@ const pdbRowSize = (
 ): number => {
   const t = (table: number) => pdbTableIndexSize(table, typeRows, pdbRows);
   switch (index) {
-    case 0x30: // Document: Name, HashAlgorithm, Hash, Language
+    case 0x30:
       return heaps.blob + heaps.guid + heaps.blob + heaps.guid;
-    case 0x31: // MethodDebugInformation: Document, SequencePoints
+    case 0x31:
       return t(0x30) + heaps.blob;
-    case 0x32: // LocalScope: Method, ImportScope, VariableList, ConstantList, StartOffset, Length
+    case 0x32:
       return t(0x06) + t(0x35) + t(0x33) + t(0x34) + 4 + 4;
-    case 0x33: // LocalVariable: Attributes, Index, Name
+    case 0x33:
       return 2 + 2 + heaps.string;
-    case 0x34: // LocalConstant: Name, Value
+    case 0x34:
       return heaps.string + heaps.blob;
-    case 0x35: // ImportScope: Parent, Imports
+    case 0x35:
       return t(0x35) + heaps.blob;
-    case 0x36: // StateMachineMethod: MoveNextMethod, KickoffMethod
+    case 0x36:
       return t(0x06) + t(0x06);
-    case 0x37: // CustomDebugInformation: Parent, Kind, Value
+    case 0x37:
       return (
         customDebugInformationIndexSize(typeRows, pdbRows) +
         heaps.guid +
@@ -301,9 +295,18 @@ const optionalStream = (
   name: string,
 ): MetadataStream => streams.get(name) ?? { name, offset: 0, size: 0 };
 
-/** Parse a standalone Portable PDB root, #Pdb identity, and debug-table layout. */
-export const readPortablePdbLayout = (bytes: Buffer): PortablePdbLayout => {
-  const budget = new ManagedDecodeBudget();
+const availableHeap = (
+  stream: MetadataStream,
+): ManagedMetadataLayout["guid"] => ({
+  kind: "available",
+  stream,
+  issue: null,
+});
+
+export const readPortablePdbLayout = (
+  bytes: Buffer,
+  budget = new ManagedDecodeBudget(),
+): PortablePdbLayout => {
   const { streams, version } = readStreams(bytes, budget);
   const pdb = readPdbStream(bytes, streams.get("#Pdb"));
   const tablesStream =
@@ -327,7 +330,8 @@ export const readPortablePdbLayout = (bytes: Buffer): PortablePdbLayout => {
     guid: (heapSizes & 0x02) === 0 ? 2 : 4,
     blob: (heapSizes & 0x04) === 0 ? 2 : 4,
   };
-  const valid = tableBytes.readBigUInt64LE(8);
+  const tableReader = new BinaryReader(tableBytes, true, "portable-pdb");
+  const valid = tableReader.word(8, 64);
   if ((valid & ~DEBUG_TABLE_MASK) !== 0n)
     throw managedFailure(
       "invalid-tables",
@@ -340,7 +344,7 @@ export const readPortablePdbLayout = (bytes: Buffer): PortablePdbLayout => {
   for (const index of PORTABLE_PDB_TABLE_NAMES.keys()) {
     if ((valid & (1n << BigInt(index))) === 0n) continue;
     requireRange(tableBytes, tableCursor, 4, "pdb.table-row-count");
-    pdbRowCounts[index] = tableBytes.readUInt32LE(tableCursor);
+    pdbRowCounts[index] = tableReader.u32(tableCursor);
     tableCursor += 4;
   }
   if (((tableBytes[6] ?? 0) & 0x40) !== 0) {
@@ -381,15 +385,16 @@ export const readPortablePdbLayout = (bytes: Buffer): PortablePdbLayout => {
     });
     tableCursor += byteLength;
   }
+  const userStrings = streams.get("#US");
   const layout: PortablePdbLayout = {
     rootOffset: 0,
     size: bytes.length,
     version,
     streamNames: [...streams.keys()].sort(),
-    strings: optionalStream(streams, "#Strings"),
-    guid: optionalStream(streams, "#GUID"),
-    blob: requireStream(streams, "#Blob"),
-    userStrings: streams.get("#US") ?? null,
+    strings: availableHeap(optionalStream(streams, "#Strings")),
+    guid: availableHeap(optionalStream(streams, "#GUID")),
+    blob: availableHeap(requireStream(streams, "#Blob")),
+    userStrings: userStrings === undefined ? null : availableHeap(userStrings),
     tables: pdbTables,
     rowCounts: pdb.typeSystemRowCounts,
     stringIndexSize: heaps.string,
@@ -398,13 +403,8 @@ export const readPortablePdbLayout = (bytes: Buffer): PortablePdbLayout => {
     table: (index) => pdbTables.get(index),
     tableIndexSize: (index) =>
       pdbTableIndexSize(index, pdb.typeSystemRowCounts, pdbRowCounts),
-    codedIndexSize: (name: CodedIndexName) => {
-      const descriptor = CODED_INDEXES[name];
-      let maximum = 0;
-      for (const table of descriptor.tables)
-        maximum = Math.max(maximum, pdb.typeSystemRowCounts[table] ?? 0);
-      return maximum < 2 ** (16 - descriptor.bits) ? 2 : 4;
-    },
+    codedIndexSize: (name) =>
+      managedCodedIndexSize(name, pdb.typeSystemRowCounts),
     pdbId: pdb.pdbId,
     entryPointToken: pdb.entryPointToken,
     typeSystemRowCounts: pdb.typeSystemRowCounts,
@@ -414,16 +414,9 @@ export const readPortablePdbLayout = (bytes: Buffer): PortablePdbLayout => {
   return layout;
 };
 
-/** Format the 20-byte #Pdb stamp as `guid+age` matching a CodeView RSDS pair. */
 export const portablePdbIdParts = (
   pdbId: Buffer,
-): { readonly guid: string; readonly stamp: number } => ({
-  guid:
-    `${pdbId.readUInt32LE(0).toString(16).padStart(8, "0")}-` +
-    `${pdbId.readUInt16LE(4).toString(16).padStart(4, "0")}-` +
-    `${pdbId.readUInt16LE(6).toString(16).padStart(4, "0")}-` +
-    pdbId.subarray(8, 10).toString("hex") +
-    "-" +
-    pdbId.subarray(10, 16).toString("hex"),
-  stamp: pdbId.readUInt32LE(16),
-});
+): { readonly guid: string; readonly stamp: number } => {
+  const reader = new BinaryReader(pdbId, true, "portable-pdb");
+  return { guid: formatBinaryGuid(reader, 0), stamp: reader.u32(16) };
+};

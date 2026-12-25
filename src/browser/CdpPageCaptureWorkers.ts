@@ -1,14 +1,22 @@
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { CdpCaptureEvents } from "./CdpCaptureEvents.js";
-import {
-  allowedSanitizedUrl,
-  isHttpUrl,
-  recordValue,
-  recordsValue,
-  cdpStringValue,
-} from "./CdpCaptureValues.js";
+import { allowedSanitizedUrl } from "./CdpCaptureValues.js";
 import type { CaptureContext } from "./CdpPageCapture.js";
-import { optionalCdpCommand } from "./CdpOptionalCommand.js";
+import { admitWorkerTarget, observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { err, ok } from "../domain/result.js";
+import { exclusionReasonForUrl } from "./CdpCaptureEventHelpers.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+
+export const webPageFrameSections = [
+  "frames",
+  "dom",
+  "accessibility",
+  "scripts",
+  "script_sources",
+  "resources",
+  "metadata",
+  "source_maps",
+] as const;
 
 interface CaptureWorkersInput {
   readonly context: CaptureContext;
@@ -23,51 +31,54 @@ export const captureWorkers = async (
 ): Promise<WebPageInspection["workers"]> => {
   const { context, allowedOrigins, limitations, events } = input;
   const completeness = events.completeness;
-  const result = await optionalCdpCommand(
-    { ...context, sessionId: undefined },
-    "Target.getTargets",
-    {},
+  completeness.attachLimited("workers");
+  const result = await observeCdpFrameTargetCoverage(
+    context,
+    context.target.id,
+    frameIds,
+    completeness,
     limitations,
+    webPageFrameSections,
   );
   const items: WebPageInspection["workers"] = [];
-  if (result === undefined) completeness.unavailable("workers");
-  for (const target of recordsValue(recordValue(result)?.targetInfos)) {
-    const type = cdpStringValue(target.type) ?? "";
-    const url = allowedSanitizedUrl(target.url, allowedOrigins);
-    const relatedToPage =
-      cdpStringValue(target.openerId) === context.target.id ||
-      (cdpStringValue(target.parentFrameId) !== undefined &&
-        frameIds.has(cdpStringValue(target.parentFrameId) ?? ""));
-    if (!type.includes("worker")) continue;
-    if (!relatedToPage) {
-      completeness.exclude("workers", "out_of_target_scope");
+  if (!result.ok) {
+    if (result.error._tag === "CdpMalformedReply")
+      completeness.exclude("workers", "invalid_protocol_value", null);
+    else completeness.unavailable("workers");
+    return items;
+  }
+  const targets = result.value.targetInfos;
+  let malformedEntries = 0;
+  for (const entry of targets) {
+    const target = observedWorkerTarget(entry, context.target.id, frameIds);
+    if (target === undefined) continue;
+    if (target === "invalid_protocol_value") {
+      malformedEntries += 1;
       continue;
     }
-    if (url === undefined) {
-      const rawUrl = cdpStringValue(target.url);
-      completeness.exclude(
-        "workers",
-        rawUrl === undefined || rawUrl === ""
-          ? "unattributed_origin"
-          : isHttpUrl(rawUrl)
-            ? "disallowed_origin"
-            : "unsupported_url",
-      );
+    const allowedUrl = allowedSanitizedUrl(target.url, allowedOrigins);
+    const admitted = admitWorkerTarget(
+      target,
+      allowedUrl === undefined
+        ? err(exclusionReasonForUrl(target.url))
+        : ok(allowedUrl),
+    );
+    if (!admitted.ok) {
+      completeness.exclude("workers", admitted.error);
       continue;
     }
-    if (typeof target.attached !== "boolean") {
-      completeness.exclude("workers", "invalid_protocol_value");
-      continue;
-    }
+    const url = admitted.value;
     items.push({
-      target_id: cdpStringValue(target.targetId) ?? "",
-      type,
+      target_id: target.targetId,
+      type: target.type,
       url: url.url,
       origin: url.origin,
       attached: target.attached,
-      opener_target_id: cdpStringValue(target.openerId) ?? null,
-      parent_frame_id: cdpStringValue(target.parentFrameId) ?? null,
+      opener_target_id: target.openerTargetId,
+      parent_frame_id: target.parentFrameId,
     });
   }
+  if (malformedEntries > 0)
+    completeness.exclude("workers", "invalid_protocol_value", malformedEntries);
   return items;
 };

@@ -1,42 +1,32 @@
 import * as t from "@babel/types";
 
 import { sanitizeBrowserUrl } from "./browserObservation.js";
-import { semanticStaticPropertyName } from "./javascript/javascriptAstValues.js";
-
-/** Pick the endpoint argument for common network-call patterns. */
+import { hasScheme } from "./artifactPathSyntax.js";
+import {
+  isNullishJavaScriptSyntax,
+  stringValue,
+  staticObjectProperty,
+  type ObjectDataPropertyValue,
+} from "./javascript/javascriptAstValues.js";
 
 export const objectValue = (
   object: t.ObjectExpression,
   name: string,
-): t.ObjectProperty["value"] | undefined => {
-  let value: t.ObjectProperty["value"] | undefined;
-  for (const property of object.properties) {
-    if (t.isSpreadElement(property)) {
-      value = undefined;
-      continue;
-    }
-    const key = semanticStaticPropertyName(property.key, property.computed);
-    if (key === "" && !t.isStringLiteral(property.key)) value = undefined;
-    else if (key === name)
-      value = t.isObjectProperty(property) ? property.value : undefined;
-  }
-  return value;
+): ObjectDataPropertyValue | undefined => {
+  const result = staticObjectProperty(object, name, isNullishJavaScriptSyntax);
+  return result.status === "explicit" ? result.value : undefined;
 };
 
 export const objectString = (
   object: t.ObjectExpression,
   name: string,
-): string | undefined => {
-  const value = objectValue(object, name);
-  return t.isStringLiteral(value) ? value.value : undefined;
-};
+): string | undefined => stringValue(objectValue(object, name));
 
-/** Whether module syntax supplies a URL location without a package/import-map resolver. */
 export const isUrlLikeModuleSpecifier = (specifier: string): boolean =>
   specifier.startsWith("/") ||
   specifier.startsWith("./") ||
   specifier.startsWith("../") ||
-  /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(specifier);
+  hasScheme(specifier);
 
 export const resolveSpecifier = (
   specifier: string,
@@ -48,7 +38,6 @@ export const resolveSpecifier = (
       return null;
     return sanitizeBrowserUrl(resolved.href).url;
   } catch (cause: unknown) {
-    // Unresolvable specifiers are represented by the null return.
     void cause;
     return null;
   }

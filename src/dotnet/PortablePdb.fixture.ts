@@ -1,5 +1,3 @@
-/** Synthetic Portable PDB builder: source-owned bytes, no compiled fixtures. */
-
 const u16 = (value: number): Buffer => {
   const bytes = Buffer.alloc(2);
   bytes.writeUInt16LE(value, 0);
@@ -20,7 +18,6 @@ const u64 = (value: bigint): Buffer => {
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
 
-/** Unsigned ECMA-335 compressed integer. */
 const compressedUnsigned = (value: number): Buffer =>
   value < 0x80
     ? Buffer.from([value])
@@ -33,18 +30,10 @@ const compressedUnsigned = (value: number): Buffer =>
           value & 0xff,
         ]);
 
-/**
- * Signed ECMA-335 compressed integer: bit 0 carries the sign and bits
- * 1..(6|13|28) carry the two's-complement value, so decode sign-extends
- * from the encoded width.
- */
 const compressedSigned = (value: number): Buffer => {
   const sign = value < 0 ? 1 : 0;
   if (value >= -0x40 && value <= 0x3f)
     return Buffer.from([((value & 0x3f) << 1) | sign]);
-  // The signed encoding keeps the branch's width: masking a negative value
-  // can shrink the payload, but the signed range still selects the wider
-  // form, so emit the width directly rather than re-selecting unsigned.
   if (value >= -0x2000 && value <= 0x1fff) {
     const raw = ((value & 0x1fff) << 1) | sign;
     return Buffer.from([0x80 | (raw >> 8), raw & 0xff]);
@@ -58,7 +47,6 @@ const compressedSigned = (value: number): Buffer => {
   ]);
 };
 
-/** On-disk #GUID heap byte order (little-endian leading fields). */
 export const portablePdbGuidBytes = (guid: string): Buffer => {
   const hex = guid.replaceAll("-", "");
   if (hex.length !== 32) throw new RangeError("fixture GUID must be 16 bytes");
@@ -143,12 +131,10 @@ export interface PortablePdbPoint {
   readonly endLine?: number;
   readonly endColumn?: number;
   readonly hidden?: boolean;
-  /** Emit a document record before this point. */
   readonly document?: number;
 }
 
 export interface PortablePdbFixtureOptions {
-  /** 20-byte #Pdb stamp: 16-byte GUID + 4-byte age stamp. */
   readonly pdbId?: Buffer;
   readonly entryPointToken?: number;
   readonly methodDefRows?: number;
@@ -158,17 +144,13 @@ export interface PortablePdbFixtureOptions {
     readonly hash?: Buffer;
     readonly language?: string;
   }[];
-  /** One MethodDebugInformation row per entry, aligned to MethodDef rows. */
   readonly methods?: readonly {
     readonly document?: number;
-    /** Raw blob bytes take priority over generated points. */
     readonly sequencePoints?: Buffer;
     readonly points?: readonly PortablePdbPoint[];
     readonly localSignature?: number;
   }[];
-  /** Override the referenced type-system table mask/counts. */
   readonly referencedMethodDefs?: number;
-  /** Declared StandAloneSig rows; defaults to the largest localSignature used. */
   readonly referencedStandaloneSignatures?: number;
   readonly extraDocumentRows?: number;
 }
@@ -178,16 +160,12 @@ const DEFAULT_PDB_ID = Buffer.concat([
   u32(0x6a9b_2c4d),
 ]);
 
-/** Compose the 20-byte #Pdb stamp from a dashed GUID + 32-bit age stamp. */
 export const portablePdbStamp = (guid: string, stamp: number): Buffer =>
   Buffer.concat([guidBytes(guid), u32(stamp)]);
 
-/** The default fixture stamp GUID, for matching CodeView declarations. */
 export const PORTABLE_PDB_FIXTURE_GUID = "11111111-2222-3333-4444-555555555555";
-/** Default #Pdb content stamp; deliberately distinct from the RSDS age (1). */
 export const PORTABLE_PDB_FIXTURE_STAMP = 0x6a9b_2c4d;
 
-/** Encode one sequence-points blob from declarative point records. */
 export const portablePdbSequencePointsBlob = (
   declaredDocument: number,
   points: readonly PortablePdbPoint[],
@@ -245,13 +223,10 @@ export const portablePdbSequencePointsBlob = (
   return Buffer.concat(parts);
 };
 
-/** Compose the #Pdb stream: stamp, entry point, referenced type-system rows. */
 const pdbIdentityStream = (
   options: PortablePdbFixtureOptions,
   referencedMethodDefs: number,
 ): Buffer => {
-  // Raw sequencePoints blobs hide their header localSignature; only generated
-  // blobs contribute to the declared StandAloneSig count.
   const referencedStandaloneSignatures =
     options.referencedStandaloneSignatures ??
     Math.max(
@@ -273,7 +248,6 @@ const pdbIdentityStream = (
   ]);
 };
 
-/** Build a standalone Portable PDB with the given documents and method maps. */
 export const buildPortablePdbFixture = (
   options: PortablePdbFixtureOptions = {},
 ): Buffer => {
@@ -286,7 +260,6 @@ export const buildPortablePdbFixture = (
   const documentIndexes =
     options.documents?.map((document) => {
       const separator = "/";
-      // Empty parts are real parts; their #Blob index is 0 (empty string).
       const parts = document.name.split("/");
       const nameBlob = Buffer.concat([
         Buffer.from(separator, "utf8"),
@@ -294,8 +267,6 @@ export const buildPortablePdbFixture = (
           compressedUnsigned(part.length === 0 ? 0 : blobs.addUtf8(part)),
         ),
       ]);
-      // The name blob can be huge; add it last so the smaller column indexes
-      // keep positions inside the fixture's two-byte heap indexes.
       const algorithm = guids.add(
         HASH_ALGORITHM_GUIDS[document.hashAlgorithm ?? "sha-256"] ??
           document.hashAlgorithm ??
@@ -366,7 +337,6 @@ export const buildPortablePdbFixture = (
     documentTableBytes,
     mdiRows,
   ]);
-  // Fixture heaps stay small, so every index is two bytes.
   const tablesStream = Buffer.concat([
     Buffer.alloc(4),
     Buffer.from([1, 1]),

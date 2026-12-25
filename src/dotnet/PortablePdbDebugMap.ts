@@ -1,3 +1,6 @@
+import { malformedInput, ParseFailureError } from "../domain/parseFailure.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import type {
   ManagedParseIssue,
   PortablePdbDebugMap,
@@ -12,16 +15,16 @@ import {
   admitManagedProjection,
   managedDecodeBudget,
   type ManagedDecodeBudget,
-} from "./ManagedDecodeBudget.js";
+} from "../domain/managed/managedDecodeBudget.js";
 import {
   metadataRowCursor,
   metadataToken,
+  readManagedCompressedUnsigned,
   readMetadataBlob,
   readMetadataGuid,
-  sha256Bytes,
-} from "./ManagedMetadataHeaps.js";
-import type { ManagedMetadataLayout } from "./ManagedMetadataLayout.js";
-import type { ManagedPeLayout } from "./ManagedPeReader.js";
+} from "../domain/managed/managedMetadataHeaps.js";
+import type { ManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
+import type { ManagedPeLayout } from "../domain/managed/managedPeReader.js";
 import {
   portablePdbIdParts,
   readPortablePdbLayout,
@@ -30,19 +33,15 @@ import {
 import {
   ManagedReaderFailure,
   uniqueManagedParseIssues,
-} from "./ManagedReaderFailure.js";
+} from "../domain/managed/managedReaderFailure.js";
 
 const DOCUMENT_TABLE = 0x30;
 const METHOD_DEBUG_INFORMATION_TABLE = 0x31;
 const METHOD_DEF_TABLE = 0x06;
 const HIDDEN_LINE = 0xfe_efee;
-/** Retained issue cap; overflow is counted and summarized, not retained. */
 const MAX_DEBUG_MAP_ISSUES = 64;
-/** Approximate retained projection bytes per decoded sequence point. */
 const SEQUENCE_POINT_PROJECTION_BYTES = 128;
-/** Retained cost per document-name part: array slot, string, separator. */
 const DOCUMENT_NAME_PART_BYTES = 128;
-/** Metadata tokens name a 24-bit row; larger rows cannot be represented. */
 const MAX_TOKEN_ROW = 0xff_ffff;
 
 const HASH_ALGORITHMS = new Map<string, string>([
@@ -58,7 +57,6 @@ const DOCUMENT_LANGUAGES = new Map<string, string>([
   ["ab4f38c9-b6e6-43ba-be3b-58080b2ccce3", "fsharp"],
 ]);
 
-/** Caller-selected Portable PDB evidence: external bytes or the embedded blob. */
 export type PortablePdbSelection =
   | {
       readonly kind: "external";
@@ -68,10 +66,16 @@ export type PortablePdbSelection =
     }
   | { readonly kind: "embedded" };
 
-// Name parts are stored strings, not documents: a leading U+FEFF is content.
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const malformedPdbBlob = (detail: string) =>
+  malformedInput("portable-pdb", detail);
 
-/** Bounded per-map issue collector so hostile row counts cannot flood coverage. */
+const decodePdbNamePart = (bytes: Buffer): string => {
+  const decoded = decodeUtf8PreservingBomOrNull(bytes);
+  if (decoded === null)
+    throw malformedPdbBlob("document name has invalid UTF-8");
+  return decoded;
+};
+
 interface DebugIssueSink {
   readonly items: ManagedParseIssue[];
   omitted: number;
@@ -95,7 +99,6 @@ const malformedBlob = (
 
 class BlobCursor {
   #offset = 0;
-  /** Byte width of the last compressed integer read; needed for signed decode. */
   #lastWidth = 0;
   constructor(
     private readonly bytes: Buffer,
@@ -111,39 +114,22 @@ class BlobCursor {
   }
 
   readUnsigned(): number {
-    const first = this.#require(1)[0] ?? 0;
-    if ((first & 0x80) === 0) {
-      this.#offset += 1;
-      this.#lastWidth = 1;
-      return first;
-    }
-    if ((first & 0xc0) === 0x80) {
-      const second = this.#require(2)[1] ?? 0;
-      this.#offset += 2;
-      this.#lastWidth = 2;
-      return ((first & 0x3f) << 8) | second;
-    }
-    if ((first & 0xe0) === 0xc0) {
-      const chunk = this.#require(4);
-      this.#offset += 4;
-      this.#lastWidth = 4;
-      return (
-        ((chunk[0] ?? 0) & 0x1f) * 0x01_00_00_00 +
-        (chunk[1] ?? 0) * 0x01_00_00 +
-        (chunk[2] ?? 0) * 0x0100 +
-        (chunk[3] ?? 0)
+    const decoded = readManagedCompressedUnsigned(this.bytes, this.#offset);
+    if (!decoded.ok) {
+      const reason =
+        decoded.error.kind === "reserved"
+          ? "uses a reserved prefix"
+          : "is truncated";
+      throw malformedPdbBlob(
+        `compressed integer ${reason} at ${this.scope} offset ${String(this.#offset)}`,
       );
     }
-    throw new BlobFormatError(
-      `compressed integer uses a reserved prefix at ${this.scope} offset ${String(this.#offset)}`,
-    );
+    const { value, width } = decoded.value;
+    this.#offset += width;
+    this.#lastWidth = width;
+    return value;
   }
 
-  /**
-   * ECMA-335 II.23.2 signed compressed integers keep the sign in bit 0 and
-   * the two's-complement value in bits 1..(6|13|28) depending on the encoded
-   * width; decode sign-extends from that payload width.
-   */
   readSigned(): number {
     const raw = this.readUnsigned();
     const payloadMask =
@@ -155,26 +141,14 @@ class BlobCursor {
     const magnitude = raw >> 1;
     return (raw & 1) === 1 ? magnitude | ~payloadMask : magnitude;
   }
-
-  #require(length: number): Buffer {
-    if (this.#offset > this.bytes.length - length)
-      throw new BlobFormatError(
-        `compressed integer is truncated at ${this.scope} offset ${String(this.#offset)}`,
-      );
-    return this.bytes.subarray(this.#offset, this.#offset + length);
-  }
 }
 
-class BlobFormatError extends Error {}
-
-/** Decode the document name blob: UTF-8 separator then compressed blob-index parts. */
 const decodeDocumentName = (
   bytes: Buffer,
   layout: PortablePdbLayout,
   blob: Buffer,
 ): string => {
   if (blob.length === 0) return "";
-  // The separator is one UTF-8 character (1–4 bytes) or byte 0 for none.
   const first = blob[0] ?? 0;
   let separatorLength = 1;
   if (first === 0) {
@@ -183,9 +157,9 @@ const decodeDocumentName = (
   else if ((first & 0xf0) === 0xe0) separatorLength = 3;
   else if ((first & 0xf8) === 0xf0) separatorLength = 4;
   if (blob.length < separatorLength)
-    throw new BlobFormatError("document name blob ends inside its separator");
+    throw malformedPdbBlob("document name blob ends inside its separator");
   const separator =
-    first === 0 ? "" : utf8.decode(blob.subarray(0, separatorLength));
+    first === 0 ? "" : decodePdbNamePart(blob.subarray(0, separatorLength));
   const cursor = new BlobCursor(
     blob.subarray(separatorLength),
     "pdb.document-name",
@@ -193,13 +167,11 @@ const decodeDocumentName = (
   const parts: string[] = [];
   const budget = managedDecodeBudget(layout);
   while (!cursor.done) {
-    // A part costs one encoded byte but retains an array slot and a string;
-    // charge for the slot itself so empty parts cannot amplify memory.
     budget.reserve(DOCUMENT_NAME_PART_BYTES, null);
     const partIndex = cursor.readUnsigned();
-    const part = readMetadataBlob(bytes, layout, partIndex, bytes.length);
+    const part = readMetadataBlob(bytes, layout, partIndex);
     budget.reserveString(part.length, null);
-    parts.push(utf8.decode(part));
+    parts.push(decodePdbNamePart(part));
   }
   return parts.join(separator);
 };
@@ -225,15 +197,12 @@ const decodeDocuments = (
       language: null,
       language_guid: null,
     };
-    // Each column decodes independently so one malformed cell cannot
-    // suppress its readable siblings.
     const column = <T>(decode: () => T): T | null => {
       try {
         return decode();
       } catch (cause: unknown) {
         if (cause instanceof ManagedReaderFailure) {
           if (cause.issue.code === "resource-limit") throw cause;
-          // Preserve the typed issue code while anchoring it to this row.
           pushIssue(issues, {
             ...cause.issue,
             detail: `Document ${entry.token}: ${cause.issue.detail}`,
@@ -248,23 +217,21 @@ const decodeDocuments = (
       const algorithmIndex = cursor.readIndex(layout.guidIndexSize);
       const hashIndex = cursor.readIndex(layout.blobIndexSize);
       const languageIndex = cursor.readIndex(layout.guidIndexSize);
-      entry.hash_algorithm_guid = column(() =>
-        readMetadataGuid(bytes, layout, algorithmIndex),
+      entry.hash_algorithm_guid = column(
+        () => readMetadataGuid(bytes, layout, algorithmIndex) ?? null,
       );
       entry.hash_algorithm =
         entry.hash_algorithm_guid === null
           ? null
           : (HASH_ALGORITHMS.get(entry.hash_algorithm_guid) ?? null);
-      entry.language_guid = column(() =>
-        readMetadataGuid(bytes, layout, languageIndex),
+      entry.language_guid = column(
+        () => readMetadataGuid(bytes, layout, languageIndex) ?? null,
       );
       entry.language =
         entry.language_guid === null
           ? null
           : (DOCUMENT_LANGUAGES.get(entry.language_guid) ?? null);
-      const hashBlob = column(() =>
-        readMetadataBlob(bytes, layout, hashIndex, bytes.length),
-      );
+      const hashBlob = column(() => readMetadataBlob(bytes, layout, hashIndex));
       if (hashBlob !== null) {
         managedDecodeBudget(layout).reserveString(hashBlob.length * 2, start);
         entry.hash = hashBlob.length === 0 ? null : hashBlob.toString("hex");
@@ -273,25 +240,24 @@ const decodeDocuments = (
         entry.name = decodeDocumentName(
           bytes,
           layout,
-          readMetadataBlob(bytes, layout, nameIndex, bytes.length),
+          readMetadataBlob(bytes, layout, nameIndex),
         );
       } catch (cause: unknown) {
         if (cause instanceof ManagedReaderFailure) {
           if (cause.issue.code === "resource-limit") throw cause;
-          // Preserve the typed issue code while anchoring it to this row.
           pushIssue(issues, {
             ...cause.issue,
             detail: `Document ${entry.token}: ${cause.issue.detail}`,
           });
-        } else {
+        } else if (cause instanceof ParseFailureError) {
           malformedBlob(
             issues,
-            `Document ${entry.token} name blob is malformed: ${
-              cause instanceof Error ? cause.message : String(cause)
-            }`,
+            `Document ${entry.token} name blob is malformed: ${cause.message}`,
             start,
             "pdb.Document",
           );
+        } else {
+          throw cause;
         }
       }
     } catch (cause: unknown) {
@@ -302,8 +268,6 @@ const decodeDocuments = (
         throw cause;
       }
     }
-    // Keep the row's identity even when a column failed to decode; sequence
-    // points may still reference its document token.
     documents.push(entry);
   }
   return documents;
@@ -324,7 +288,6 @@ interface DecodedSequencePoints {
   readonly points: readonly DecodedSequencePoint[];
 }
 
-/** Decode one sequence-points blob per the Portable PDB delta encoding. */
 const decodeSequencePoints = (
   blob: Buffer,
   declaredDocumentRow: number,
@@ -337,7 +300,7 @@ const decodeSequencePoints = (
   if (declaredDocumentRow === 0) {
     currentDocument = cursor.readUnsigned();
     if (currentDocument < 1 || currentDocument > documentRowCount)
-      throw new BlobFormatError(
+      throw malformedPdbBlob(
         `initial document record selects row ${String(currentDocument)} beyond the ${String(documentRowCount)}-row Document table`,
       );
   }
@@ -353,7 +316,7 @@ const decodeSequencePoints = (
     if (!first && ilDelta === 0) {
       const documentRow = cursor.readUnsigned();
       if (documentRow < 1 || documentRow > documentRowCount)
-        throw new BlobFormatError(
+        throw malformedPdbBlob(
           `document record selects row ${String(documentRow)} beyond the ${String(documentRowCount)}-row Document table`,
         );
       currentDocument = documentRow;
@@ -423,8 +386,6 @@ const validatePoint = (
   point: DecodedSequencePoint,
   previousIlOffset: number | null,
 ): string | null => {
-  // IL offsets must stay in range and ordered even for hidden points; only
-  // source-line and column constraints are non-hidden per the format spec.
   if (point.ilOffset >= 0x2000_0000)
     return `IL offset ${String(point.ilOffset)} exceeds 0x20000000`;
   if (previousIlOffset !== null && point.ilOffset <= previousIlOffset)
@@ -460,8 +421,6 @@ const decodeMethodDebugInformation = (
   readonly uncovered: number;
 } => {
   const table = layout.table(METHOD_DEBUG_INFORMATION_TABLE);
-  // Rows above the 24-bit token range cannot be named; bound every row
-  // validity check at the representable space, not the declared count.
   const documentRowCount = Math.min(
     layout.table(DOCUMENT_TABLE)?.rowCount ?? 0,
     MAX_TOKEN_ROW,
@@ -481,8 +440,6 @@ const decodeMethodDebugInformation = (
   const methods: PortablePdbDebugMap["methods"] = [];
   let uncovered = 0;
   for (const row of methodRows) {
-    // Rows outside the admitted MethodDebugInformation table carry no PDB
-    // evidence; count them instead of emitting identical stub entries.
     if (table === undefined || row > table.rowCount || row < 1) {
       uncovered += 1;
       continue;
@@ -508,7 +465,7 @@ const decodeMethodDebugInformation = (
       );
       const sequenceIndex = cursor.readIndex(layout.blobIndexSize);
       if (documentRow > documentRowCount)
-        throw new BlobFormatError(
+        throw malformedPdbBlob(
           `Document column selects row ${String(documentRow)} beyond the ${String(documentRowCount)}-row Document table`,
         );
       entry.document_token =
@@ -518,7 +475,7 @@ const decodeMethodDebugInformation = (
         methods.push(entry);
         continue;
       }
-      const blob = readMetadataBlob(bytes, layout, sequenceIndex, bytes.length);
+      const blob = readMetadataBlob(bytes, layout, sequenceIndex);
       const decoded = decodeSequencePoints(
         blob,
         documentRow,
@@ -530,7 +487,7 @@ const decodeMethodDebugInformation = (
         MAX_TOKEN_ROW,
       );
       if (decoded.localSignatureRow > standaloneSignatureRows)
-        throw new BlobFormatError(
+        throw malformedPdbBlob(
           `local signature selects row ${String(decoded.localSignatureRow)} beyond the ${String(standaloneSignatureRows)} admitted StandAloneSig rows`,
         );
       entry.local_signature_token =
@@ -541,7 +498,7 @@ const decodeMethodDebugInformation = (
       for (const point of decoded.points) {
         const violation = validatePoint(point, previousIl);
         if (violation !== null)
-          throw new BlobFormatError(
+          throw malformedPdbBlob(
             `sequence point at IL ${String(point.ilOffset)} is invalid: ${violation}`,
           );
         previousIl = point.ilOffset;
@@ -549,7 +506,7 @@ const decodeMethodDebugInformation = (
           point.documentRow !== 0 &&
           (point.documentRow < 1 || point.documentRow > documentRowCount)
         )
-          throw new BlobFormatError(
+          throw malformedPdbBlob(
             `sequence point at IL ${String(point.ilOffset)} inherits missing document row ${String(point.documentRow)}`,
           );
         entry.sequence_points.push({
@@ -571,7 +528,7 @@ const decodeMethodDebugInformation = (
         if (cause.issue.code === "resource-limit") throw cause;
         pushIssue(issues, cause.issue);
         entry.state = "malformed";
-      } else if (cause instanceof BlobFormatError) {
+      } else if (cause instanceof ParseFailureError) {
         malformedBlob(
           issues,
           `MethodDebugInformation row ${String(row)}: ${cause.message}`,
@@ -616,33 +573,27 @@ const declaredIdentity = (
   embedded_portable_pdb: declaration.embeddedPortablePdb !== null,
 });
 
-/**
- * Bind a selected Portable PDB to the assembly: declared debug identity,
- * documents, and sequence points keyed to build-local MethodDef tokens.
- */
 export const buildPortablePdbDebugMap = ({
   bytes,
   pe,
   assemblyLayout,
   methodRows,
   selection,
+  budget,
 }: {
   readonly bytes: Buffer;
   readonly pe: ManagedPeLayout;
   readonly assemblyLayout: ManagedMetadataLayout;
   readonly methodRows: readonly number[];
   readonly selection: PortablePdbSelection;
+  readonly budget: ManagedDecodeBudget;
 }): PortablePdbDebugMap => {
   const issues = issueSink();
   const declaration = readManagedDebugDirectory(bytes, pe);
   for (const issue of declaration.issues) pushIssue(issues, issue);
   issues.omitted += declaration.omitted;
-  if (pe.debugIssue !== null) pushIssue(issues, pe.debugIssue);
   const declared = declaredIdentity(declaration);
-  // A degraded declaration — the directory slot, its enumeration, or an
-  // unreadable PDB-declaring entry — means the debug identity is unknown,
-  // not absent. Failures on unrelated entry types leave it intact.
-  const identityUnknown = pe.debugIssue !== null || declaration.degraded;
+  const identityUnknown = declaration.degraded;
 
   let pdbBytes: Buffer;
   let source: PortablePdbDebugMap["source"];
@@ -688,7 +639,7 @@ export const buildPortablePdbDebugMap = ({
     source = {
       kind: "embedded",
       path: null,
-      sha256: sha256Bytes(pdbBytes),
+      sha256: sha256Hex(pdbBytes),
       byte_length: pdbBytes.length,
     };
   } else {
@@ -703,7 +654,7 @@ export const buildPortablePdbDebugMap = ({
 
   let layout: PortablePdbLayout;
   try {
-    layout = readPortablePdbLayout(pdbBytes);
+    layout = readPortablePdbLayout(pdbBytes, budget);
   } catch (cause: unknown) {
     if (cause instanceof ManagedReaderFailure) {
       pushIssue(issues, cause.issue);
@@ -726,19 +677,27 @@ export const buildPortablePdbDebugMap = ({
   let identityStatus: PortablePdbDebugMap["identity"]["status"];
   if (declared.codeview === null) {
     identityStatus = identityUnknown ? "unverifiable" : "undeclared";
+  } else if (declaration.codeview?.isPortable !== true) {
+    identityStatus = "unverifiable";
   } else {
-    // Portable PDB identity is the 16-byte Guid plus the debug-directory
-    // entry's TimeDateStamp, not the RSDS age (which is 1 by spec).
     const matched =
       declared.codeview.guid === guid && declared.codeview.stamp === stamp;
-    identityStatus = matched ? "matched" : "mismatched";
-    checks.push({
-      name: "rsds-stamp",
-      result: matched ? "matched" : "mismatched",
-      detail: matched
-        ? "CodeView RSDS GUID and entry TimeDateStamp equal the #Pdb stream PDB ID."
-        : `CodeView declares GUID ${declared.codeview.guid ?? "?"} TimeDateStamp ${String(declared.codeview.stamp ?? -1)}; the PDB declares ${guid} stamp ${String(stamp)}.`,
-    });
+    const ageMatches = declared.codeview.age === 1;
+    identityStatus = matched && ageMatches ? "matched" : "mismatched";
+    checks.push(
+      {
+        name: "rsds-stamp",
+        result: matched ? "matched" : "mismatched",
+        detail: matched
+          ? "CodeView RSDS GUID and entry TimeDateStamp equal the #Pdb stream PDB ID."
+          : `CodeView declares GUID ${declared.codeview.guid ?? "?"} TimeDateStamp ${String(declared.codeview.stamp ?? -1)}; the PDB declares ${guid} stamp ${String(stamp)}.`,
+      },
+      {
+        name: "rsds-age",
+        result: ageMatches ? "matched" : "mismatched",
+        detail: `Portable CodeView declares age ${String(declared.codeview.age)}. Portable CodeView requires age 1.`,
+      },
+    );
   }
   if (layout.entryPointToken !== 0 && pe.cli !== null) {
     checks.push({
@@ -783,8 +742,6 @@ export const buildPortablePdbDebugMap = ({
       methodRows,
       issues,
     );
-    // Admit the map against the PDB's own budget so an oversized well-formed
-    // map degrades debug_map instead of discarding member evidence.
     return admitManagedProjection(
       {
         status: "bound",
@@ -800,8 +757,6 @@ export const buildPortablePdbDebugMap = ({
     );
   } catch (cause: unknown) {
     if (!(cause instanceof ManagedReaderFailure)) throw cause;
-    // Decode or admission failed after identity was resolved; keep the
-    // source and declaration facts instead of reporting them absent.
     pushIssue(issues, cause.issue);
     return {
       status: "malformed",

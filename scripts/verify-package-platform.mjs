@@ -1,24 +1,21 @@
-import { json, run, runWithStatus } from "./lib/verify-package-core.mjs";
-
-/** Run platform-specific deep-analysis smoke tests. */
 export async function verifyPackagePlatform({
+  commands,
   cli,
   environment,
   platform = process.platform,
-  runCommand = run,
 }) {
   if (platform === "linux") {
-    const unsupportedExecution = await runWithStatus(
+    const unsupportedExecution = await commands.runWithStatus(
       cli,
-      ["analyze", process.execPath, "--json"],
+      ["analyze", process.execPath, "--provider", "hopper", "--json"],
       environment,
     );
     assertLinuxPackageProviderFailure(unsupportedExecution);
   } else {
-    const overview = json(
-      await runCommand(
+    const overview = JSON.parse(
+      await commands.run(
         cli,
-        ["analyze", process.execPath, "--json"],
+        ["analyze", process.execPath, "--provider", "hopper", "--json"],
         environment,
       ),
     );
@@ -26,19 +23,26 @@ export async function verifyPackagePlatform({
       throw new Error(
         `packaged Hopper-backed analyze CLI failed: ${JSON.stringify(overview)}`,
       );
-    const inspected = json(
-      await runCommand(
+    const inspected = JSON.parse(
+      await commands.run(
         cli,
-        ["inspect", process.execPath, "--json"],
+        ["inspect", process.execPath, "--provider", "hopper", "--json"],
         environment,
       ),
     );
     if (!hasPositiveProcedureCount(inspected))
       throw new Error("packaged inspect CLI failed");
-    const functionResult = json(
-      await runCommand(
+    const functionResult = JSON.parse(
+      await commands.run(
         cli,
-        ["function", process.execPath, "0x1000", "--json"],
+        [
+          "function",
+          process.execPath,
+          "0x1000",
+          "--provider",
+          "hopper",
+          "--json",
+        ],
         environment,
       ),
     );
@@ -50,10 +54,10 @@ export async function verifyPackagePlatform({
       throw new Error(
         `packaged function CLI failed: ${JSON.stringify(functionResult)}`,
       );
-    const xrefs = json(
-      await runCommand(
+    const xrefs = JSON.parse(
+      await commands.run(
         cli,
-        ["xrefs", process.execPath, "0x1000", "--json"],
+        ["xrefs", process.execPath, "0x1000", "--provider", "hopper", "--json"],
         environment,
       ),
     );
@@ -62,26 +66,52 @@ export async function verifyPackagePlatform({
       JSON.stringify(xrefs.normalized_result) !== JSON.stringify(["0x1000"])
     )
       throw new Error(`packaged xrefs CLI failed: ${JSON.stringify(xrefs)}`);
-    const trace = json(
-      await runCommand(
-        cli,
-        ["trace", process.execPath, "fixture", "--json"],
-        environment,
-      ),
+    const fixtureArgs = [
+      process.execPath,
+      "fixture",
+      "--provider",
+      "hopper",
+      "--json",
+    ];
+    const trace = JSON.parse(
+      await commands.run(cli, ["trace", ...fixtureArgs], environment),
     );
     if (trace.operation !== "trace_feature")
       throw new Error(`packaged trace CLI failed: ${JSON.stringify(trace)}`);
+    const searchResult = JSON.parse(
+      await commands.run(cli, ["search", ...fixtureArgs], environment),
+    );
+    if (
+      searchResult.operation !== "search_strings" ||
+      !Array.isArray(searchResult.normalized_result)
+    )
+      throw new Error(
+        `packaged search CLI failed: ${JSON.stringify(searchResult)}`,
+      );
   }
 }
 
-/** Require the declared unsupported build or an exact missing-Xvfb diagnostic, never arbitrary provider failure. */
-export const assertLinuxPackageProviderFailure = (execution) => {
-  const failure = json(execution.stdout);
+export const isUnsupportedHopperLaunchFailure = (failure) => {
   const details = failure?.details;
-  const diagnostic = details?.diagnostics;
   const unsupportedBuild =
     details?.failure_code === "unsupported_hopper_build" &&
     details.exit_code === 72;
+  const publisherRejection =
+    details?.stage === "launch" &&
+    details.launch_rejection?.boundary === "publisher_verification" &&
+    details.launch_rejection.reason === "unsupported_hopper_build" &&
+    details.exit_code === undefined &&
+    details.launcher === undefined;
+  return (
+    failure?.code === "provider_unavailable" &&
+    (publisherRejection || unsupportedBuild)
+  );
+};
+
+export const assertLinuxPackageProviderFailure = (execution) => {
+  const failure = JSON.parse(execution.stdout);
+  const details = failure?.details;
+  const diagnostic = details?.diagnostics;
   const missingDisplayDependency =
     details?.failure_code === "runtime_dependency_unavailable" &&
     details.exit_code === 79 &&
@@ -94,7 +124,7 @@ export const assertLinuxPackageProviderFailure = (execution) => {
   if (
     execution.status !== 1 ||
     failure?.code !== "provider_unavailable" ||
-    (!unsupportedBuild && !missingDisplayDependency)
+    (!isUnsupportedHopperLaunchFailure(failure) && !missingDisplayDependency)
   )
     throw new Error(
       `packaged Linux Hopper verification did not fail closed: ${JSON.stringify(failure)}`,

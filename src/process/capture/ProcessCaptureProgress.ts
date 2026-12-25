@@ -1,10 +1,6 @@
 import type { ProcessCaptureCleanupReport } from "../../domain/process/processCapture.js";
 import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
 
-/**
- * Progress port accepted by process capture.
- * Structurally matches the shared application `ProgressReporter`.
- */
 export interface ProcessCaptureProgress {
   report(update: {
     readonly phase: string;
@@ -15,7 +11,6 @@ export interface ProcessCaptureProgress {
   }): Promise<void>;
 }
 
-/** Observed collection counts. These are not a percentage of an unknown total. */
 export interface ProcessCaptureProgressCounts {
   readonly frames: number;
   readonly samples: number;
@@ -53,18 +48,18 @@ const formatProgressMessage = (
   const dispositionText =
     disposition === undefined ? "" : ` disposition=${disposition}`;
   const cleanupText =
-    cleanup === undefined
-      ? ""
-      : ` owned_process_group=${cleanup.owned_process_group.state} terminal_renderer=${cleanup.terminal_renderer.state} temporary_root=${cleanup.temporary_root.state}`;
+    cleanup !== undefined
+      ? ` owned_process_group=${cleanup.owned_process_group.state} terminal_renderer=${cleanup.terminal_renderer.state} temporary_root=${cleanup.temporary_root.state}`
+      : disposition === undefined
+        ? ""
+        : " owned_process_group=unverified terminal_renderer=unverified temporary_root=unverified";
   return `${status}${dispositionText}${cleanupText}`;
 };
 
-/** Serialize observed capture status through one rate-limited reporter. */
 export const createProcessCaptureProgressTracker = (
   progress: ProcessCaptureProgress | undefined,
-  now: () => number = monotonicProcessCaptureClock,
 ) => {
-  const started = now();
+  const started = monotonicProcessCaptureClock();
   let completed = 0;
   let live = true;
   let next: Parameters<ProcessCaptureProgress["report"]>[0] | undefined;
@@ -77,7 +72,6 @@ export const createProcessCaptureProgressTracker = (
         try {
           await progress?.report(update);
         } catch {
-          // Progress delivery is observational; capture and cleanup still finish.
           continue;
         }
       }
@@ -92,19 +86,19 @@ export const createProcessCaptureProgressTracker = (
     },
     report(update: ProcessCaptureProgressReport): Promise<void> {
       if (progress === undefined) return Promise.resolve();
-      if (update.terminal !== true && !live) return Promise.resolve();
+      if (update.terminal === true) live = false;
+      else if (!live) return Promise.resolve();
       const units =
         update.counts.frames +
         update.counts.samples +
         update.counts.interactions;
       if (units > completed) completed = units;
-      // A slow observer needs the latest observation, not a queue of old states.
       next = {
         phase: update.phase,
         completed,
         total: null as null,
         message: formatProgressMessage(
-          Math.max(0, now() - started),
+          Math.max(0, monotonicProcessCaptureClock() - started),
           update.counts,
           update.disposition,
           update.cleanup,

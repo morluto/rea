@@ -1,7 +1,9 @@
+import type { AnalysisCleanupLease } from "../resources/index.js";
 import type { BrowserScenario } from "../domain/browserScenario.js";
 import type { BrowserScenarioAction } from "../domain/browserScenarioValues.js";
 import type {
   BrowserScenarioEvent,
+  BrowserScenarioEventOmissions,
   BrowserStepArtifacts,
 } from "../domain/browserScenarioCaptureValues.js";
 import type { SanitizedBrowserUrl } from "../domain/browserObservation.js";
@@ -23,23 +25,30 @@ export interface BrowserScenarioSessionPort {
     readonly retained: number;
     readonly dropped: number;
     readonly items: readonly BrowserScenarioEvent[];
+    readonly omissions: BrowserScenarioEventOmissions;
   };
-  /** Gaps in selected event families that prevent complete capture claims. */
   eventLimitations?(): readonly string[];
+  captureFinalized?(): boolean;
+  storageLimitations?(): readonly string[];
   perform(action: BrowserScenarioAction, signal?: AbortSignal): Promise<void>;
   capture(
     requested: ReadonlySet<SnapshotKind>,
     signal?: AbortSignal,
   ): Promise<BrowserStepArtifacts>;
+  readonly cleanupLease: AnalysisCleanupLease;
   close(): Promise<"terminated-owned-process" | "disconnected-external">;
   redactError(error: unknown): string;
 }
 
-/** Acquire one scenario session whose lifecycle the caller owns. */
+export type RetainBrowserScenarioCleanup = (
+  lease: AnalysisCleanupLease,
+  redactText?: (value: string) => string,
+) => void;
+
 export type BrowserScenarioSessionOpener = (
   scenario: BrowserScenario,
   options: {
     readonly signal?: AbortSignal;
-    readonly retainCleanup?: (close: () => Promise<unknown>) => void;
+    readonly retainCleanup?: RetainBrowserScenarioCleanup;
   },
 ) => Promise<BrowserScenarioSessionPort>;

@@ -1,0 +1,24 @@
+import { z } from "zod";
+import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
+import { relationshipCoverageSchema } from "../relationshipCoverage.js";
+
+export const nativeCallGraphNodeSchema = z.discriminatedUnion("status", [
+  z.object({
+    address: z.string(),
+    status: z.literal("ok"),
+    calls: z.array(z.string()),
+    relationship_coverage: relationshipCoverageSchema,
+    limitations: z.array(z.string()).optional(),
+  }),
+  z.object({
+    address: z.string(),
+    status: z.literal("error"),
+    error: analysisErrorProjectionSchema,
+  }),
+]);
+
+export const nativeCallGraphSchema = z.strictObject({
+  graph: z.record(z.string(), z.array(nativeCallGraphNodeSchema)),
+  limitations: z.array(z.string()),
+});
+export type NativeCallGraph = z.infer<typeof nativeCallGraphSchema>;

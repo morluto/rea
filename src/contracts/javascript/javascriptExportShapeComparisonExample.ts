@@ -1,3 +1,4 @@
+import { javascriptApplicationExampleCounts } from "./javascriptApplicationExampleCounts.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createWebTextArtifact } from "../../domain/webContentArtifact.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
@@ -18,8 +19,6 @@ import {
 import { JAVASCRIPT_SEMANTIC_RELATION_FAMILIES } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 
-// Inventory identities/counters captured from real analysis of these two sources.
-// The inline example retains only source-derived export facts, with explicit gaps.
 const captures = {
   count: {
     input_path: "/examples/javascript-export-presence/left",
@@ -41,40 +40,6 @@ const captures = {
       "3e9bc926951480c35385efe5650d9d781631bd74c37a523d543b5fbe06b01ce6",
     integrity_contradictions: [],
   },
-};
-const summary = {
-  browser_windows: 0,
-  explicit_web_preferences: 0,
-  preload_entrypoints: 0,
-  context_bridge_apis: 0,
-  exposed_api_members: 0,
-  ipc: {
-    operations: 0,
-    literal_channels: 0,
-    dynamic_channel_operations: 0,
-    renderer_transmissions: 0,
-    renderer_listeners: 0,
-    main_handlers: 0,
-    paired_renderer_transmissions: 0,
-    ambiguous_renderer_transmissions: 0,
-    unpaired_literal_renderer_transmissions: 0,
-  },
-  sender_validation_observations: 0,
-  utility_processes: 0,
-  resolved_utility_entrypoints: 0,
-  native_addon_bindings: 0,
-  resolved_native_addon_bindings: 0,
-};
-const statistics = {
-  relevant_files: 1,
-  nested_asar_containers: 0,
-  text_bytes_read: 60,
-  invalid_utf8_files: 0,
-  parsed_javascript_files: 1,
-  visited_ast_nodes: 12,
-  findings: 1,
-  modules: 0,
-  parse_failures: 0,
 };
 const modulePath = "parser.mjs";
 const limitations = [
@@ -239,8 +204,7 @@ const exampleEvidence = (property: "count" | "total") => {
     format: "directory",
     graph,
     semantic_graph: semanticGraph,
-    summary,
-    statistics,
+    ...javascriptApplicationExampleCounts(60, 12),
     limitations,
   });
   return createEvidence(
@@ -266,7 +230,6 @@ const exampleEvidence = (property: "count" | "total") => {
   );
 };
 
-/** Source-derived tagged exports with known presence and unresolved values. */
 export const JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE = {
   left: exampleEvidence("count"),
   right: exampleEvidence("total"),

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  coverageStatusSchema,
+  knownCoverageStatusSchema,
+} from "../coverage.js";
+
+import { javascriptSourceRangeSchema } from "./javascriptSourceCoordinates.js";
 
 import {
   applicationGraphEvidenceContextSchema,
@@ -6,10 +12,10 @@ import {
   applicationGraphEvidenceSchema,
 } from "./javascriptApplicationEvidenceSchemas.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { digestSchema } from "../digests.js";
-import { prefixedDigestSchema } from "../digests.js";
+import { digestSchema, prefixedDigestSchema } from "../digests.js";
+import { nonEmptyTextSchema } from "../textSchemas.js";
+import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
-const boundedTextSchema = z.string().min(1);
 const semanticNodeIdSchema = prefixedDigestSchema("jsrg_node");
 const semanticRelationIdSchema = z
   .string()
@@ -21,19 +27,16 @@ const semanticEvidenceContextIdSchema = z
   .string()
   .regex(/^jsrg_evidence_[a-f0-9]{64}$/u);
 
-/** One canonical owner for provenance shared by semantic graph facts. */
 export const javaScriptSemanticEvidenceContextSchema =
   applicationGraphEvidenceContextSchema.extend({
     context_id: semanticEvidenceContextIdSchema,
   });
 
-/** Location-specific reference to one exact graph-level evidence context. */
 export const javaScriptSemanticEvidenceReferenceSchema = z.strictObject({
   context_id: semanticEvidenceContextIdSchema,
   location: applicationGraphEvidenceLocationSchema,
 });
 
-/** Semantic entity kinds admitted by JavaScript Semantic Relation Graph. */
 export const JAVASCRIPT_SEMANTIC_NODE_KINDS = [
   "module",
   "function",
@@ -61,7 +64,6 @@ export const JAVASCRIPT_SEMANTIC_NODE_KINDS = [
   "unknown-frontier",
 ] as const;
 
-/** Required semantic-analysis coverage families. */
 export const JAVASCRIPT_SEMANTIC_RELATION_FAMILIES = [
   "boundary",
   "call-flow",
@@ -77,7 +79,6 @@ export const JAVASCRIPT_SEMANTIC_RELATION_FAMILIES = [
   "timer",
 ] as const;
 
-/** Directed semantic relations admitted by the graph. */
 export const JAVASCRIPT_SEMANTIC_RELATIONS = [
   "acquires",
   "aggregates",
@@ -99,6 +100,7 @@ export const JAVASCRIPT_SEMANTIC_RELATIONS = [
   "detaches-task",
   "dispatches-candidate",
   "forwards-signal",
+  "influences",
   "listens-error",
   "listens-exit",
   "owns",
@@ -125,7 +127,6 @@ export const JAVASCRIPT_SEMANTIC_RELATIONS = [
   "writes-property",
 ] as const;
 
-/** Map each semantic relation to its coverage family. */
 export const JAVASCRIPT_SEMANTIC_RELATION_FAMILY = {
   acquires: "resource-lifecycle",
   aggregates: "promise-ownership",
@@ -147,6 +148,7 @@ export const JAVASCRIPT_SEMANTIC_RELATION_FAMILY = {
   "detaches-task": "promise-ownership",
   "dispatches-candidate": "event",
   "forwards-signal": "child-process",
+  influences: "data-flow",
   "listens-error": "child-process",
   "listens-exit": "child-process",
   owns: "promise-ownership",
@@ -184,41 +186,19 @@ const relativePathSchema = z
   .refine(
     (path) =>
       !path.startsWith("/") &&
-      !path.includes("\\") &&
       path.split("/").every((part) => !["", ".", ".."].includes(part)),
     "Expected a normalized relative POSIX path without traversal",
   );
-
-const sourcePointSchema = z.strictObject({
-  line: z.number().int().min(1),
-  column: z.number().int().min(0),
-});
-
-const sourceRangeSchema = z
-  .strictObject({ start: sourcePointSchema, end: sourcePointSchema })
-  .superRefine((range, context) => {
-    if (
-      range.end.line < range.start.line ||
-      (range.end.line === range.start.line &&
-        range.end.column < range.start.column)
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["end"],
-        message: "Source range end must not precede its start",
-      });
-  });
 
 const semanticPropertiesSchema = z.record(z.string().min(1), jsonValueSchema);
 
 const semanticNodeIdentitySchema = z.strictObject({
   artifact_sha256: digestSchema,
   module_path: relativePathSchema,
-  source_range: sourceRangeSchema.nullable(),
+  source_range: javascriptSourceRangeSchema.nullable(),
   role_key: z.string().min(1),
 });
 
-/** One semantic entity before its canonical identifier is derived. */
 export const javaScriptSemanticNodeInputSchema = z.strictObject({
   kind: z.enum(JAVASCRIPT_SEMANTIC_NODE_KINDS),
   identity: semanticNodeIdentitySchema,
@@ -229,7 +209,6 @@ export const javaScriptSemanticNodeInputSchema = z.strictObject({
   evidence: applicationGraphEvidenceSchema,
 });
 
-/** One exact, artifact-version semantic entity. */
 export const javaScriptSemanticNodeSchema =
   javaScriptSemanticNodeInputSchema.extend({
     evidence: javaScriptSemanticEvidenceReferenceSchema,
@@ -238,7 +217,6 @@ export const javaScriptSemanticNodeSchema =
     ),
   });
 
-/** One directed semantic relationship before its ID is derived. */
 export const javaScriptSemanticRelationInputSchema = z.strictObject({
   source_node_id: semanticNodeIdSchema,
   target_node_id: semanticNodeIdSchema,
@@ -248,7 +226,6 @@ export const javaScriptSemanticRelationInputSchema = z.strictObject({
   evidence: applicationGraphEvidenceSchema,
 });
 
-/** One canonical directed semantic relationship. */
 export const javaScriptSemanticRelationSchema =
   javaScriptSemanticRelationInputSchema.extend({
     evidence: javaScriptSemanticEvidenceReferenceSchema,
@@ -257,7 +234,6 @@ export const javaScriptSemanticRelationSchema =
     ),
   });
 
-/** Reasons semantic analysis can leave an explicit frontier. */
 export const JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS = [
   "ambiguous-target",
   "bound-reached",
@@ -272,18 +248,32 @@ export const JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS = [
   "unsupported-syntax",
 ] as const;
 
-/** One unresolved semantic frontier before its ID is derived. */
+export const javaScriptSemanticUnknownOmissionSchema = z.strictObject({
+  family: z.enum(JAVASCRIPT_SEMANTIC_RELATION_FAMILIES),
+  reason: z.enum(JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS),
+  occurrences: z.int().positive(),
+});
+export const javaScriptSemanticUnknownOmissionsSchema = z
+  .array(javaScriptSemanticUnknownOmissionSchema)
+  .min(1)
+  .max(
+    JAVASCRIPT_SEMANTIC_RELATION_FAMILIES.length *
+      JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS.length,
+  );
+export type JavaScriptSemanticUnknownOmission = z.infer<
+  typeof javaScriptSemanticUnknownOmissionSchema
+>;
+
 export const javaScriptSemanticUnknownInputSchema = z.strictObject({
   node_id: semanticNodeIdSchema.nullable(),
   family: z.enum(JAVASCRIPT_SEMANTIC_RELATION_FAMILIES),
   relation_kinds: z.array(z.enum(JAVASCRIPT_SEMANTIC_RELATIONS)).min(1),
   reason: z.enum(JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS),
-  detail: boundedTextSchema,
+  detail: nonEmptyTextSchema,
   candidate_node_ids: z.array(semanticNodeIdSchema),
   evidence: applicationGraphEvidenceSchema,
 });
 
-/** One canonical unresolved semantic frontier. */
 export const javaScriptSemanticUnknownSchema =
   javaScriptSemanticUnknownInputSchema.extend({
     evidence: javaScriptSemanticEvidenceReferenceSchema,
@@ -291,7 +281,7 @@ export const javaScriptSemanticUnknownSchema =
   });
 
 const fingerprintComponentsSchema = z.strictObject({
-  parameter_arity: z.number().int().min(0),
+  parameter_arity: z.int().min(0),
   normalized_ast_sha256: digestSchema,
   control_flow_sha256: digestSchema,
   relation_shape_sha256: digestSchema,
@@ -309,17 +299,15 @@ const fingerprintComponentsSchema = z.strictObject({
   ),
 });
 
-/** One bounded rename-resistant function fingerprint. */
 export const javaScriptSemanticFingerprintInputSchema = z.strictObject({
   function_node_id: semanticNodeIdSchema,
   algorithm: z.literal("rea.javascript-semantic-function"),
-  status: z.enum(["complete", "partial", "unavailable"]),
+  status: z.enum([...knownCoverageStatusSchema.options, "unavailable"]),
   components: fingerprintComponentsSchema,
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
   evidence: applicationGraphEvidenceSchema,
 });
 
-/** One canonical function fingerprint record. */
 export const javaScriptSemanticFingerprintSchema =
   javaScriptSemanticFingerprintInputSchema.extend({
     evidence: javaScriptSemanticEvidenceReferenceSchema,
@@ -329,28 +317,30 @@ export const javaScriptSemanticFingerprintSchema =
 
 const familyCoverageSchema = z.strictObject({
   family: z.enum(JAVASCRIPT_SEMANTIC_RELATION_FAMILIES),
-  status: z.enum(["complete", "partial", "unknown", "unsupported"]),
-  retained_relations: z.number().int().min(0),
-  omitted_relations: z.number().int().min(0).nullable(),
+  status: z.enum([...coverageStatusSchema.options, "unsupported"]),
+  retained_relations: z.int().min(0),
+  omitted_relations: z.int().min(0).nullable(),
   unknown_ids: z.array(semanticUnknownIdSchema),
 });
 
 const graphCoverageSchema = z.strictObject({
-  status: z.enum(["complete", "partial", "unknown", "unavailable"]),
+  status: z.enum([...coverageStatusSchema.options, "unavailable"]),
   truncated: z.boolean(),
-  omitted_nodes: z.number().int().min(0).nullable(),
-  omitted_relations: z.number().int().min(0).nullable(),
+  omitted_unknown_occurrences:
+    javaScriptSemanticUnknownOmissionsSchema.exactOptional(),
+  omitted_nodes: z.int().min(0).nullable(),
+  omitted_relations: z.int().min(0).nullable(),
   limits: z.array(
     z.strictObject({
       name: z.string().min(1),
-      value: z.number().int().min(0),
+      value: z.int().min(0),
       unit: z.enum(["items", "bytes", "milliseconds", "depth", "other"]),
     }),
   ),
+  controls: z.array(analysisParameterLimitSchema).min(1).exactOptional(),
   families: z.array(familyCoverageSchema).length(12),
 });
 
-/** Graph content before its top-level commitment is derived. */
 export const javaScriptSemanticGraphInputSchema = z.strictObject({
   schema: z.literal("JavaScriptSemanticRelationGraph"),
   root_artifact_sha256: digestSchema,
@@ -362,40 +352,32 @@ export const javaScriptSemanticGraphInputSchema = z.strictObject({
   fingerprints: z.array(javaScriptSemanticFingerprintSchema),
   unknowns: z.array(javaScriptSemanticUnknownSchema),
   coverage: graphCoverageSchema,
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
 });
 
-/** Stored JavaScript Semantic Relation Graph. */
 export const javaScriptSemanticGraphRecordSchema =
   javaScriptSemanticGraphInputSchema.extend({
     graph_id: prefixedDigestSchema("jsrg"),
   });
 
-/** Canonical semantic node. */
 export type JavaScriptSemanticGraphNode = z.infer<
   typeof javaScriptSemanticNodeSchema
 >;
-/** Compact provenance on one graph fact. */
 export type JavaScriptSemanticEvidenceReference = z.infer<
   typeof javaScriptSemanticEvidenceReferenceSchema
 >;
-/** Content-addressed graph-level provenance context. */
 export type JavaScriptSemanticEvidenceContext = z.infer<
   typeof javaScriptSemanticEvidenceContextSchema
 >;
-/** Canonical semantic relation. */
 export type JavaScriptSemanticGraphRelation = z.infer<
   typeof javaScriptSemanticRelationSchema
 >;
-/** Canonical unresolved semantic frontier. */
 export type JavaScriptSemanticGraphUnknown = z.infer<
   typeof javaScriptSemanticUnknownSchema
 >;
-/** Canonical function fingerprint with a compact evidence reference. */
 export type JavaScriptSemanticFingerprint = z.infer<
   typeof javaScriptSemanticFingerprintSchema
 >;
-/** Canonical graph content before graph ID derivation. */
 export type JavaScriptSemanticGraphInput = z.infer<
   typeof javaScriptSemanticGraphInputSchema
 >;
