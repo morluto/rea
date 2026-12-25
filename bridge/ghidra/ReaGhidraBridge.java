@@ -6900,14 +6900,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "x86".equalsIgnoreCase(currentProgram.getLanguage().getProcessor().toString());
     }
 
+    private boolean isXtensaProgram() {
+        return "Xtensa".equals(currentProgram.getLanguage().getProcessor().toString());
+    }
+
+    private static String hardwareLoopLimitation(Instruction instruction) {
+        return ReaGhidraXtensaLoops.lacksRepeat(instruction)
+            ? "The hardware loop at " + canonicalAddress(instruction.getAddress()) +
+                " can repeat the instructions that follow it. This analysis does not connect its end to its " +
+                "start, so pseudocode shows that code without the repeat and can leave other code out. " +
+                "Read the instructions from that address."
+            : null;
+    }
+
     private final class FunctionBoundaryLimitations {
         private final Function function;
         private final ExportMetadataBudget budget;
         private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
-        private final boolean checkHardwareLoops =
-            "Xtensa".equals(currentProgram.getLanguage().getProcessor().toString());
+        private final boolean checkHardwareLoops = isXtensaProgram();
         private final List<String> limitations = new ArrayList<>();
         private boolean inferredNoReturnCall;
         private final Set<Address> observedLoaderRelocations = new HashSet<>();
@@ -6954,11 +6966,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
             }
-            if (checkHardwareLoops && ReaGhidraXtensaLoops.lacksRepeat(instruction) &&
-                !retain("The hardware loop at " + canonicalAddress(instruction.getAddress()) +
-                    " can repeat the instructions that follow it. This analysis does not connect its end to its " +
-                    "start, so pseudocode shows that code without the repeat and can leave other code out. " +
-                    "Read the instructions from that address.")) return;
+            if (checkHardwareLoops) {
+                String loop = hardwareLoopLimitation(instruction);
+                if (loop != null && !retain(loop)) return;
+            }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
                     String seh = borlandSehHandlerLimitation(

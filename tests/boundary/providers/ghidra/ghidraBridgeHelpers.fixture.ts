@@ -607,6 +607,10 @@ const JAVA_GHIDRA_STUBS = String.raw`
     private record LoaderInitializedRelocation(Address address) {}
     private final List<LoaderInitializedRelocation> loaderInitializedRelocations = List.of();
     private boolean isX86_32Program() { return false; }
+    private boolean isXtensaProgram() { return false; }
+    private String hardwareLoopLimitation(Instruction instruction) {
+        throw new AssertionError("No Xtensa instructions in this probe");
+    }
     private TerminalCall terminalCall(Instruction instruction) {
         return new TerminalCall(instruction.caveat(), false);
     }
