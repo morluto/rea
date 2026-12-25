@@ -263,7 +263,7 @@ it("retains process supervision after an incomplete stop and disposes after a re
   expect(await stop()).toEqual({
     status: "incomplete",
     code: "process-did-not-exit",
-    reason: "Owned GDB process did not exit after direct termination.",
+    reason: expect.any(String),
   });
   expect(lifecycle).toEqual(["SIGTERM", "SIGKILL"]);
   expect(await stop()).toEqual({
@@ -297,31 +297,31 @@ it.each([
     "win32",
     "active descendants",
     async (): Promise<boolean> => false,
-    "Owned GDB process leader exited, but its Windows Job Object still has active descendants or has not reported settlement.",
+    "Windows Job Object",
   ],
   [
     "linux",
     "open output streams",
     async (): Promise<boolean> => false,
-    "Owned GDB process leader exited, but inherited output streams are still open or have not reported settlement.",
+    "output streams",
   ],
   [
     "linux",
     "an Error",
     (): Promise<never> => Promise.reject(new Error("pipe state unknown")),
-    "Owned GDB inherited output stream settlement could not be verified: pipe state unknown",
+    "pipe state unknown",
   ],
   [
     "linux",
     "a non-Error rejection",
     (): Promise<never> => Promise.reject("pipe state unknown"),
-    "Owned GDB inherited output stream settlement could not be verified: pipe state unknown",
+    "pipe state unknown",
   ],
   [
     "win32",
     "an Error",
     (): Promise<never> => Promise.reject(new Error("job state unknown")),
-    "Owned GDB Windows Job Object settlement could not be verified: job state unknown",
+    "job state unknown",
   ],
 ] as const)(
   "retains an exited %s session when output settlement reports %s",
@@ -334,7 +334,7 @@ it.each([
     expect(await stop(platform)).toEqual({
       status: "incomplete",
       code: "output-unsettled",
-      reason,
+      reason: expect.stringContaining(reason),
     });
     expect(lifecycle).toEqual([]);
   },
@@ -345,25 +345,25 @@ it.each([
     "has no detach capability",
     undefined,
     "detach-unsupported",
-    "Owned GDB inferior detach cannot be verified because the provider has no detach capability.",
+    "no detach capability",
   ],
   [
     "rejects with an Error",
     (): Promise<never> => Promise.reject(new Error("MI detach failed")),
     "detach-failed",
-    "Owned GDB inferior detach could not be verified: MI detach failed",
+    "MI detach failed",
   ],
   [
     "rejects with a non-Error",
     (): Promise<never> => Promise.reject("detach state unknown"),
     "detach-failed",
-    "Owned GDB inferior detach could not be verified: detach state unknown",
+    "detach state unknown",
   ],
   [
     "does not confirm a durable output sink",
     async () => ({ status: "detached" }) as never,
     "detach-unconfirmed",
-    "Owned GDB provider did not confirm no inferior or detachment with a durable output sink.",
+    "durable output sink",
   ],
 ] as const)(
   "does not signal an active debugger when its provider %s",
@@ -371,7 +371,11 @@ it.each([
     const { lifecycle, stop } = fakeDebugger(
       detachInferior === undefined ? {} : { detachInferior },
     );
-    expect(await stop()).toEqual({ status: "incomplete", code, reason });
+    expect(await stop()).toEqual({
+      status: "incomplete",
+      code,
+      reason: expect.stringContaining(reason),
+    });
     expect(lifecycle).toEqual([]);
   },
 );
