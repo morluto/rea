@@ -12,6 +12,8 @@
 
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
+- Set file, signing block, signer and report limits per call to `inspect_apk_signature`. On refusal, clients should read `details.limit` for the parameter to change. [#21989](https://github.com/morluto/rea/pull/21989). Thanks @dark13b.
+
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
