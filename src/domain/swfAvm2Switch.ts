@@ -32,7 +32,7 @@ export class Avm2Switch {
   readonly #end: number | undefined;
   readonly #lines: string[];
   #index = 0;
-  #exit: number | "returnvoid" | undefined;
+  #exit: { target: number; returnsVoid: boolean } | undefined;
   #deadExit: { target: number; jump: number } | undefined;
 
   constructor(
@@ -40,10 +40,12 @@ export class Avm2Switch {
     input: AbcCursor,
     loopTest?: number,
     readonly parent?: Avm2Switch,
+    suspended?: Avm2Switch,
   ) {
-    this.#depth = parent ? parent.#depth + 1 : 1;
+    const outer = parent ?? suspended;
+    this.#depth = outer ? outer.#depth + 1 : 1;
     if (this.#depth > 32) throw new ScriptStop("limited", source.offset);
-    this.#end = parent ? (parent.#boundary ?? parent.#end) : loopTest;
+    this.#end = parent ? parent.armEnd : loopTest;
     this.#arms = readTargets(input, source.offset);
     if (this.#end !== undefined && this.#arms.at(-1)![0] >= this.#end)
       throw new ScriptStop("unsupported", source.offset);
@@ -55,13 +57,27 @@ export class Avm2Switch {
   get #boundary() {
     return (
       this.#arms[this.#index + 1]?.[0] ??
-      (typeof this.#exit === "number" ? this.#exit : undefined)
+      (this.#exit?.returnsVoid ? undefined : this.#exit?.target)
     );
   }
 
+  isFinalExit(target: number) {
+    return (
+      this.#index + 1 === this.#arms.length && target === this.#exit?.target
+    );
+  }
+
+  get armEnd() {
+    return this.#boundary ?? this.#end;
+  }
+
   checkBranch(input: AbcCursor, target: number) {
-    const end = this.#boundary ?? this.#end ?? input.reader.bytes.length - 1;
-    if (target <= input.offset || target >= end)
+    const end = this.armEnd ?? input.reader.bytes.length - 1;
+    if (
+      target <= input.offset ||
+      target > end ||
+      (target === end && !this.isFinalExit(target))
+    )
       throw new ScriptStop("unsupported", this.source.offset);
   }
 
@@ -96,7 +112,7 @@ export class Avm2Switch {
     target: number,
     hasNext = this.#index + 1 < this.#arms.length,
   ) {
-    if (target === this.#exit) return true;
+    if (target === this.#exit?.target) return true;
     if (
       this.#exit !== undefined ||
       !hasNext ||
@@ -144,20 +160,18 @@ export class Avm2Switch {
     if (next !== undefined && input.offset > next)
       throw new ScriptStop("malformed", next);
     const last = input.reader.bytes.length - 1;
-    const exit =
-      target === last && input.reader.u8(last) === 0x47 ? "returnvoid" : target;
+    const returnsVoid = target === last && input.reader.u8(last) === 0x47;
     if (
-      (this.parent && (target === this.#end || exit === "returnvoid")) ||
+      (this.parent && (target === this.#end || returnsVoid)) ||
       (this.#end !== undefined && target > this.#end) ||
-      (exit !== "returnvoid" &&
-        (target <= this.#arms.at(-1)![0] || target >= last)) ||
-      (this.#exit !== undefined && this.#exit !== exit) ||
-      (this.#deadExit && this.#deadExit.target !== exit) ||
+      (!returnsVoid && (target <= this.#arms.at(-1)![0] || target >= last)) ||
+      (this.#exit !== undefined && this.#exit.target !== target) ||
+      (this.#deadExit && this.#deadExit.target !== target) ||
       input.offset !== (next ?? target)
     )
       throw new ScriptStop("unsupported", source.offset);
     this.#deadExit = undefined;
-    this.#exit = exit;
+    this.#exit = { target, returnsVoid };
     source.emit("break;");
     this.#closeArm();
     if (next !== undefined) return false;
@@ -187,13 +201,13 @@ export class Avm2Switch {
         return true;
       }
       if (
-        input.offset !== this.#exit &&
+        input.offset !== this.#exit?.target &&
         input.offset < length &&
         input.reader.u8(input.offset) === 0x10
       )
         this.#skipDeadJump(input);
-      if (typeof this.#exit === "number") {
-        if (input.offset !== this.#exit)
+      if (this.#exit && !this.#exit.returnsVoid) {
+        if (input.offset !== this.#exit.target)
           throw new ScriptStop("unsupported", source.offset);
         this.#finish();
         return "resume";

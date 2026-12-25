@@ -12,13 +12,15 @@ export interface McpProgressContext {
 
 export const mcpProgressReporter = (
   context: McpProgressContext,
+  completionProgress?: "workflow",
 ): ProgressReporter => {
   const token = context.mcpReq._meta?.progressToken;
   if (token === undefined) return silentProgressReporter;
   const { signal } = context.mcpReq;
+  let pendingWrites = 0;
   const reporter = createProgressReporter(
     async (update) => {
-      if (signal.aborted) return;
+      pendingWrites += 1;
       try {
         await waitForAbortable(
           context.mcpReq.notify({
@@ -33,12 +35,23 @@ export const mcpProgressReporter = (
         );
       } catch (cause: unknown) {
         void cause;
+      } finally {
+        pendingWrites -= 1;
+        if (signal.aborted) reporter.close();
       }
     },
     { minimumIntervalMs: 100 },
   );
   return {
-    report: (update) =>
-      reporter.report({ ...update, completed: 0, total: null }),
+    report(update) {
+      if (
+        signal.aborted &&
+        (completionProgress !== "workflow" ||
+          update.terminal !== true ||
+          pendingWrites !== 0)
+      )
+        return Promise.resolve();
+      return reporter.report({ ...update, completed: 0, total: null });
+    },
   };
 };

@@ -334,7 +334,6 @@ class IsoTree {
     this.#expansion.admit(
       Math.min(this.#fileSize, this.#volumeBytes),
       expandedBytes,
-      "capacity",
     );
   }
 
