@@ -12,7 +12,11 @@ import { z } from "zod";
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
-import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
+import {
+  gateOutputs,
+  runRequiredGate,
+  workflowGit,
+} from "../../support/workflowGit.js";
 import {
   conditionValue,
   readWorkflow,
@@ -1023,46 +1027,26 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
   const pending = await readFile(output, "utf8");
   expect(JSON.parse(pending)).toEqual([file]);
 
-  const required = new URL("../../../scripts/ci/required.mjs", import.meta.url);
-  const flags = await scopeFlags();
   const successful = { result: "success" };
-  const jobs = {
-    changes: {
-      ...successful,
-      outputs: {
-        ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
-        code: "true",
-        package: "true",
-        tier: "fast",
-        test_mode: "selected",
-      },
-    },
-    build: { ...successful, outputs: { windows_curated: "true" } },
-    static: successful,
-    "test-shard": successful,
-    test: { ...successful, outputs: { windows_test_files: pending } },
-    "windows-curated": successful,
-  };
-  const verify = (packageLane = "true", windowsCurated = "true") =>
-    execute(process.execPath, [fileURLToPath(required)], {
-      cwd: root,
-      env: {
-        ...process.env,
-        GITHUB_EVENT_NAME: "pull_request",
-        CI_QUALIFICATION_DIRECTORY: "",
-        CI_JOBS: JSON.stringify({
-          ...jobs,
-          changes: {
-            ...jobs.changes,
-            outputs: { ...jobs.changes.outputs, package: packageLane },
+  const verify = async (packageLane = "true", windowsCurated = "true") =>
+    runRequiredGate(
+      {
+        changes: {
+          ...successful,
+          outputs: {
+            ...(await gateOutputs(["code"])),
+            package: packageLane,
+            test_mode: "selected",
           },
-          build: {
-            ...jobs.build,
-            outputs: { windows_curated: windowsCurated },
-          },
-        }),
+        },
+        build: { ...successful, outputs: { windows_curated: windowsCurated } },
+        static: successful,
+        "test-shard": successful,
+        test: { ...successful, outputs: { windows_test_files: pending } },
+        "windows-curated": successful,
       },
-    });
+      { cwd: root, event: "pull_request" },
+    );
   const directory = join(root, ".cache/ci-windows-test-report");
   const report = join(directory, "test-timings.json");
   await mkdir(directory, { recursive: true });

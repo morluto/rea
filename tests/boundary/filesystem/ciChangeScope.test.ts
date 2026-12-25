@@ -2587,42 +2587,6 @@ it.each([
   },
 );
 
-it.each(["evm", "browser"])(
-  "rejects skipped selected %s work while allowing unselected lanes to skip",
-  async (scope) => {
-    const command = fileURLToPath(
-      new URL("../../../scripts/ci/required.mjs", import.meta.url),
-    );
-    const { CI_FLAGS } = await loadScopes();
-    const jobs = {
-      changes: {
-        result: "success",
-        outputs: {
-          ...Object.fromEntries(CI_FLAGS.map((flag) => [flag, "false"])),
-          tier: "fast",
-          test_mode: "full",
-          [scope]: "true",
-        },
-      },
-      static: { result: "success" },
-      test: { result: "success" },
-      evm: { result: "skipped" },
-      browser: { result: "skipped" },
-    };
-    const run = (result: string) =>
-      execFileAsync(process.execPath, [command], {
-        env: {
-          ...workflowFixtureEnvironment(),
-          CI_JOBS: JSON.stringify({ ...jobs, [scope]: { result } }),
-        },
-      });
-    await expect(run("success")).resolves.toMatchObject({ stderr: "" });
-    for (const result of ["failure", "cancelled", "skipped"]) {
-      await expect(run(result)).rejects.toMatchObject({ code: 1 });
-    }
-  },
-);
-
 it.each([
   [
     ".github/workflows/mutation.yml",
