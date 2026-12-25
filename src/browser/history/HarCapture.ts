@@ -45,6 +45,8 @@ export const decodeHarCapture = (
   const emptyAddressEntries = new Set(emptyAddressAdaptation?.entries);
   const emptyExpiryAdaptation = adaptations.emptyCookieExpiry;
   const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
+  const nullStringAdaptation = adaptations.nullStrings;
+  const nullStringEntries = new Set(nullStringAdaptation?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -99,6 +101,11 @@ export const decodeHarCapture = (
         ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
           ? [
               `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(nullStringAdaptation !== undefined && nullStringEntries.has(ordinal)
+          ? [
+              `This capture declares ${nullStringAdaptation.producer} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)

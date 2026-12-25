@@ -12,6 +12,7 @@ import { closeVerifierResources } from "../../scripts/lib/verifier-cleanup.mjs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
+import { actionsCompileCache } from "../support/actionsCompileCache.js";
 import { createSharedMcpSession } from "../support/mcp/sharedMcpSession.js";
 import {
   applyCompleteEvidenceByDefault,
@@ -28,13 +29,17 @@ import {
 
 export const localToolsMcpEnvironment = (
   environment: Readonly<Record<string, string>> = {},
-): Record<string, string> => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  REA_LOG_LEVEL: "silent",
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-  GHIDRA_INSTALL_DIR: process.execPath,
-  ...environment,
-});
+): Record<string, string> => {
+  const cache = actionsCompileCache(process.env, environment);
+  return {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    REA_LOG_LEVEL: "silent",
+    HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
+    GHIDRA_INSTALL_DIR: process.execPath,
+    ...(cache === undefined ? {} : { NODE_COMPILE_CACHE: cache }),
+    ...environment,
+  };
+};
 
 export async function connectLocalToolsMcp(
   environment: Readonly<Record<string, string>> = {},

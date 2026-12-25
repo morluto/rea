@@ -74,6 +74,26 @@ const answerModeled = (token, command) => {
   return false;
 };`;
 
+export const fakeGdbLineScript = (
+  reply: string,
+  setup = "",
+): string => `#!${process.execPath}
+${fakeGdbStartupPreamble}
+const fs = process.getBuiltinModule("node:fs");
+const answer = (token, text, written) =>
+  process.stdout.write(token + text + "\\n", written);
+process.stdout.write("(gdb)\\n");
+${setup}
+process.stdin.on("data", (lines) => {
+  for (const line of lines.split("\\n")) {
+    const request = /^(\\d+)(.*)$/u.exec(line);
+    if (request === null) continue;
+    const [, token, command] = request;
+    ${reply}
+  }
+});
+`;
+
 export const expectNoUnmodeledGdbCommands = async (
   unmodeledPath: string,
 ): Promise<void> => {

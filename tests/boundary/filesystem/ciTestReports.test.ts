@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
+import { hash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
@@ -18,6 +19,14 @@ import {
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
+
+vi.mock("node:zlib", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:zlib")>();
+  return {
+    ...original,
+    zstdDecompressSync: vi.fn(original.zstdDecompressSync),
+  };
+});
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -414,8 +423,11 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
-it("uses lighter compression for shard and merged reports only on full runs", async () => {
+it("shares the report ZIP level across source, shard and merged uploads", async () => {
   const jobs = await workflow();
+  const source = jobs["test-source"].steps.find(
+    (step) => step.with?.name === "vitest-report-source",
+  );
   const shard = jobs["test-shard"].steps.find((step) =>
     String(step.with?.name).startsWith("vitest-report-built-"),
   );
@@ -423,13 +435,17 @@ it("uses lighter compression for shard and merged reports only on full runs", as
     (step) => step.with?.name === "test-results",
   );
   const level = z.string().parse(results?.with?.["compression-level"]);
+  expect(source?.with?.["compression-level"]).toBe(level);
   expect(shard?.with?.["compression-level"]).toBe(level);
-  for (const [tier, expected] of [
-    ["fast", 6],
-    ["full", 4],
+  for (const [tier, test_mode, expected] of [
+    ["fast", "selected", 6],
+    ["fast", "full", 5],
+    ["full", "full", 4],
   ] as const) {
     expect(
-      conditionValue(level, { needs: { changes: { outputs: { tier } } } }),
+      conditionValue(level, {
+        needs: { changes: { outputs: { tier, test_mode } } },
+      }),
     ).toBe(expected);
   }
 });
@@ -1169,9 +1185,8 @@ it("selects the Python producer job from the CI tier and scope outputs", async (
   }
 });
 
-it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {
-  const jobs = await workflow();
-  const scripts = z
+const readPackageScripts = async () =>
+  z
     .object({ scripts: z.record(z.string(), z.string()) })
     .parse(
       JSON.parse(
@@ -1181,6 +1196,38 @@ it("runs the existing onboarding and Python producer guards from their selected 
         ),
       ),
     ).scripts;
+
+it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
+  const scripts = await readPackageScripts();
+  for (const command of ["lint:comments", "test:ci:merge"]) {
+    expect(scripts[command]).toBeTruthy();
+    expect(scripts[`pre${command}`]).toBeUndefined();
+    expect(scripts[`post${command}`]).toBeUndefined();
+  }
+});
+
+it("runs the dependency checker directly before build and check commands", async () => {
+  const scripts = await readPackageScripts();
+  expect(scripts["deps:check"]).toBe(
+    "node scripts/check-dependency-install.mjs",
+  );
+  for (const command of [
+    "build",
+    "check",
+    "check:fast",
+    "check:changed",
+    "check:test",
+    "check:pr",
+    "check:ci",
+    "check:ci:fast",
+    "check:ci:deep:job",
+  ])
+    expect(scripts[`pre${command}`], command).toBe(scripts["deps:check"]);
+});
+
+it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {
+  const jobs = await workflow();
+  const scripts = await readPackageScripts();
   expect(
     jobs.docs.steps.some((step) => step.run === "npm run docs:check"),
   ).toBe(true);
@@ -1196,7 +1243,6 @@ it("runs the existing onboarding and Python producer guards from their selected 
   expect(scripts["check:ci:deep"]).toBe(
     "npm run verify:architecture-guards && npm run check:ci:deep:job",
   );
-  expect(scripts["precheck:ci:deep:job"]).toBe("npm run deps:check");
   expect(scripts["check:ci:deep:job"]).not.toContain("architecture-guards");
   expect(scripts["check:ci:deep:job"]).toContain("npm run test:python");
   expect(scripts["check:ci:fast"]).toBe(
@@ -1460,6 +1506,12 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       await annotate("passing note <&>", "detail");
     });
     it.skip("skipped", () => {});
+    it.skip("skipped <&>", () => {});
+    it.skip("skipped 界", () => {});
+    it("skips after logging", ({ skip }) => {
+      console.log("before skip");
+      skip();
+    });
     it("failure <&>", () => {
       console.log("界".repeat(70000));
       console.error("captured stderr");
@@ -1505,6 +1557,9 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     "passing stdout",
     "passing stderr",
     "passing note &lt;&amp;&gt;",
+    "skipped &lt;&amp;&gt;",
+    "skipped 界",
+    "before skip",
     "<skipped/>",
     "fixture failure",
     "captured stderr",
@@ -1514,6 +1569,104 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     expect(reference).toContain(diagnostic);
   expect(await xml("merged.xml")).toBe(reference);
 });
+
+it("keeps JUnit times in decimal seconds at Vitest's rounding boundaries", async () => {
+  const { default: Reporter } =
+    await import("../../../scripts/ci/junit-reporter.mjs");
+  const root = await createTestTempDirectory("rea-ci-junit-time-");
+  const durations = [
+    0, 0.000001, 0.00099999, 0.001, 1.2345670000001, 1.234567049, 1.23456705,
+    1.234567051, 999.99999999, 1000, 1234567.89,
+  ];
+  const tasks = durations.map((duration, i) => ({
+    name: String(i),
+    type: "test",
+    mode: "run",
+    annotations: [],
+    benchmarks: [],
+    result: { state: "pass", duration },
+  }));
+  const reporter = new Reporter();
+  reporter.onInit({
+    config: { root, outputFile: { junit: "times.xml" } },
+    logger: { log() {} },
+  });
+  const task = { type: "suite", filepath: join(root, "times.test.js"), tasks };
+  await reporter.onTestRunEnd([{ task }], []);
+  const xml = await readFile(join(root, "times.xml"), "utf8");
+  const times = Array.from(
+    xml.matchAll(/<testcase [^>]* time="([^"]+)"/gu),
+    (match) => match[1],
+  );
+  expect(times).toEqual(
+    durations.map((ms) =>
+      (ms / 1000).toLocaleString("en-US", {
+        useGrouping: false,
+        maximumFractionDigits: 10,
+      }),
+    ),
+  );
+});
+
+async function expectLocationReuse(
+  provider: { mergeReports(reports: string[]): void | Promise<void> },
+  pair: string[],
+  moved: string,
+) {
+  const frames = new Set(pair.map((report) => report.split(":")[1]));
+  const reads = async (reports: string[]) => {
+    const decode = vi.mocked(zstdDecompressSync).mockClear();
+    await provider.mergeReports([...reports, moved]);
+    return decode.mock.calls.filter(
+      ([input]) =>
+        Buffer.isBuffer(input) && frames.has(input.toString("base64")),
+    ).length;
+  };
+  const first = await reads(pair);
+  expect(first).toBeGreaterThan(0);
+  expect(await reads([...pair, ...pair])).toBe(first);
+}
+
+function readGroupedShard(report: string, firstLine: number) {
+  const [, locations, indexed] = z
+    .tuple([z.literal("v20"), z.string(), z.string()])
+    .parse(report.split(":"));
+  const decode = (value: string) =>
+    zstdDecompressSync(Buffer.from(value, "base64")).toString();
+  const rawHits = decode(indexed);
+  const [digest, order, rows] = z
+    .tuple([z.string(), z.array(z.number()), z.array(z.unknown())])
+    .parse(JSON.parse(rawHits));
+  const names = order.map((id) => ["first.ts", "second.ts"][id]!);
+  expect(digest).toBe(hash("sha256", JSON.stringify(names)));
+  const counters = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
+  const hits = zstdCompressSync(JSON.stringify(counters)).toString("base64");
+  const raw = decode(locations);
+  const packed: unknown = JSON.parse(raw);
+  expect(packed).toEqual([
+    ["first.ts", "second.ts"],
+    [[[firstLine, 0, 0, 101]], [[9, 0, 0, 101]]],
+    [[], []],
+    [[], []],
+  ]);
+  const reframe = (data: string) =>
+    zstdCompressSync(data, {
+      params: { [constants.ZSTD_c_checksumFlag]: 1 },
+    }).toString("base64");
+  const alternate = reframe(raw);
+  const alternateHits = reframe(rawHits);
+  expect(alternate).not.toBe(locations);
+  expect(alternateHits).not.toBe(indexed);
+  return {
+    locations,
+    hits,
+    counters,
+    reframed: {
+      locations: `v20:${alternate}:${indexed}`,
+      counters: `v20:${locations}:${alternateHits}`,
+    },
+  };
+}
 
 it("shares coverage locations across file orders and refreshes changed locations", async () => {
   const { default: coverage } =
@@ -1549,18 +1702,12 @@ it("shares coverage locations across file orders and refreshes changed locations
     const reporter = new Reporter({});
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
-    const [, locations, hits] = z
-      .tuple([z.literal("v17"), z.string(), z.string()])
-      .parse(report.split(":"));
-    const decode = (value: string) =>
-      zstdDecompressSync(Buffer.from(value, "base64")).toString();
-    const counters = z
-      .record(z.string(), z.unknown())
-      .parse(JSON.parse(decode(hits)));
+    const { locations, hits, counters, reframed } = readGroupedShard(
+      report,
+      map.fileCoverageFor("first.ts").statementMap[0]!.start.line,
+    );
     expect(Object.keys(counters)).toEqual(map.files());
-    const packed = z
-      .record(z.string(), z.unknown())
-      .parse(JSON.parse(decode(locations)));
+    const keyed: Record<string, unknown> = {};
     const maps: Record<string, unknown> = {};
     const tables: Record<string, unknown> = {};
     const absolute: Record<string, unknown> = {};
@@ -1589,7 +1736,7 @@ it("shares coverage locations across file orders and refreshes changed locations
           [],
           [],
         ];
-        expect(packed[name]).toEqual(ranges);
+        keyed[name] = ranges;
         deltas[name] = [path, ...ranges];
         expect(counters[name]).toEqual([
           Object.values(s),
@@ -1609,9 +1756,11 @@ it("shares coverage locations across file orders and refreshes changed locations
     const encodedTables = (value: Record<string, unknown>) =>
       zstdCompressSync(JSON.stringify(value)).toString("base64") + ":" + hits;
     const legacyRanges = encodedTables(deltas);
+    const keyedRanges = encodedTables(keyed);
     return {
       report,
       locations,
+      reframed,
       v2: "v2:" + v2.toString("base64"),
       versions: [
         v3,
@@ -1621,8 +1770,9 @@ it("shares coverage locations across file orders and refreshes changed locations
         ...[7, 8, 9, 10, 11, 12, 13, 14].map(
           (version) => `v${version}:${legacyRanges}`,
         ),
-        `v15:${locations}:${hits}`,
-        `v16:${locations}:${hits}`,
+        ...[15, 16, 17, 18].map((version) => `v${version}:${keyedRanges}`),
+        `v19:${locations}:${hits}`,
+        ...Object.values(reframed),
       ],
     };
   };
@@ -1659,9 +1809,13 @@ it("shares coverage locations across file orders and refreshes changed locations
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
+  const pair = [backward.reframed.locations, forward.report];
+  await expectLocationReuse(provider, pair, moved.report);
   expect(results).toEqual([
     ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
+    [{ 9: 33 }, { 1: 5, 2: 7 }],
+    [{ 9: 55 }, { 1: 10, 2: 7 }],
   ]);
 });
 
@@ -1920,16 +2074,21 @@ it("omits only anonymous names matching their function row index", async () => {
       fn("(anonymous_1)"),
       fn("(anonymous_03)"),
       { ...fn("(anonymous_4)"), skip: true },
+      { ...fn("(anonymous_5)"), decl: { ...loc, end: { line: 1, column: 2 } } },
+      ...Array.from({ length: 64 }, (_, i) => fn(`(anonymous_${i + 6})`)),
     ],
     [],
   ];
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   expect(tables[1]?.[1]).toEqual([-6, -6]);
+  expect(tables[1]?.[5]).toEqual([-4, -6]);
+  expect(tables[1]?.at(-1)).toEqual([-6, -6]);
   expect(unpackRanges(structuredClone(tables), "finite")).toBe(false);
   expect(unpackRanges(tables, "anonymous")).toBe(true);
   expect(JSON.stringify(tables)).toBe(expected);
   expect(unpackRanges([[], [[1, 0]], []], "anonymous")).toBe(false);
+  expect(unpackRanges([[], [[1, loc]], []], "anonymous")).toBe(false);
   expect(unpackRanges([[], [], [[1, 1]]], "anonymous")).toBe(false);
 });
 
@@ -2000,6 +2159,53 @@ it("stores an if location once only for an identical first arm and absent second
   expect(rows[1]!.loc.end).not.toBe(rows[1]!.locations[0]!.end);
   for (const invalid of [0, -1, 1.5, 1000001])
     expect(unpackRanges([[], [], [invalid]], "implicit-if")).toBe(false);
+});
+
+it("derives binary branch bounds only from matching outer operands", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const left = { start: { line: 3, column: 2 }, end: { line: 3, column: 5 } };
+  const right = {
+    start: { line: 5, column: 4 },
+    end: { line: 5, column: null },
+  };
+  const loc = { start: { ...left.start }, end: { ...right.end } };
+  const pair = { loc, type: "binary-expr", locations: [left, right], line: 3 };
+  const rows = [
+    pair,
+    { ...pair, locations: [left, left, right] },
+    { ...pair, loc: { ...loc, start: { line: 3, column: 1 } } },
+    { ...pair, loc: { ...loc, end: { line: 5, column: 9 } } },
+    { ...pair, loc: { ...loc, skip: true } },
+    { ...pair, loc: { ...loc, start: { ...loc.start, skip: true } } },
+    { ...pair, line: 4 },
+    { ...pair, skip: true },
+    { ...pair, type: "cond-expr" },
+  ];
+  const expected = structuredClone(rows);
+  const tables = [[], [], rows];
+  expect(packRanges(tables)).toBe(true);
+  expect(rows[0]).toEqual([-30207, 205]);
+  expect(rows[1]).toEqual([[[-2, 2, 0, 5], -207, 205]]);
+  expect(pair.locations).toEqual([left, right]);
+  expect(
+    rows.slice(2).every((row) => !Array.isArray(row) || row.length > 2),
+  ).toBe(true);
+  expect(unpackRanges(structuredClone(tables), "implicit-if")).toBe(false);
+  expect(unpackRanges(tables, "binary-span")).toBe(true);
+  expect(rows).toEqual(expected);
+  expect(rows[0]!.loc.start).not.toBe(rows[0]!.locations[0]!.start);
+  expect(rows[0]!.loc.end).not.toBe(rows[0]!.locations[1]!.end);
+  for (const invalid of [
+    [null],
+    [[]],
+    [[1]],
+    [[1, 1]],
+    [-1, 1],
+    [1, -1],
+    [[1, 0, 1]],
+  ])
+    expect(unpackRanges([[], [], [invalid]], "binary-span")).toBe(false);
 });
 
 it("omits only redundant function and branch lines in coverage rows", async () => {
@@ -2101,13 +2307,17 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   ).toEqual({
     "mixed.ts": [[], [], [0, 4, [2], 3, 0, [5, 6, 7], 8, 9]],
   });
-  expect(version).toBe("v17");
+  expect(version).toBe("v18");
   const withRows = (prefix: string, values: unknown[]) => {
     const counters = JSON.stringify({ "mixed.ts": [[], [], values] });
     return `${prefix}:${locations}:${zstdCompressSync(counters).toString("base64")}`;
   };
   const previous = withRows("v15", rows);
   const paired = `v16:${locations}:${hits}`;
+  map.addFileCoverage("empty.ts");
+  const grouped = new Reporter({});
+  grouped.onCoverage(map);
+  expect(grouped.coverage).toMatch(/^v20:/);
   const totals: unknown[] = [];
   provider.generateReports = async (merged) => {
     totals.push(merged.fileCoverageFor("mixed.ts").b);
@@ -2116,6 +2326,16 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   await provider.mergeReports([paired, reporter.coverage, paired]);
   await provider.mergeReports([previous, reporter.coverage, previous]);
   await provider.mergeReports([reporter.coverage, previous, reporter.coverage]);
+  await provider.mergeReports([
+    grouped.coverage,
+    grouped.coverage,
+    grouped.coverage,
+  ]);
+  await provider.mergeReports([
+    grouped.coverage,
+    reporter.coverage,
+    grouped.coverage,
+  ]);
   const expected = {
     0: [0, 12],
     1: [6],
@@ -2123,11 +2343,12 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
     3: [15, 18, 21],
     4: [24, 27],
   };
-  expect(totals).toEqual([expected, expected, expected, expected]);
+  expect(totals).toEqual(Array(6).fill(expected));
   for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
-    await expect(
-      provider.mergeReports([withRows("v17", invalid)]),
-    ).rejects.toThrow("Invalid coverage counters");
+    for (const prefix of ["v17", version])
+      await expect(
+        provider.mergeReports([withRows(prefix, invalid)]),
+      ).rejects.toThrow("Invalid coverage counters");
 });
 
 it("matches Istanbul for repeated hits and files that need location merging", async () => {
@@ -2156,12 +2377,19 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "duplicate.ts",
       statementMap: { 0: loc, 1: loc },
       s: { 0: 100, 1: hits },
+      b: { 0: [hits + 10, 2] },
     });
     map.addFileCoverage({
       ...file,
       path: "duplicate-after-first.ts",
       statementMap: { 0: loc, 1: later, 2: other, 3: later },
       s: { 0: hits, 1: 100, 2: hits, 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "duplicate-after-line-reversal.ts",
+      statementMap: { 0: loc, 1: other, 2: later, 3: loc },
+      s: { 0: 100, 1: hits, 2: hits, 3: hits },
     });
     map.addFileCoverage({
       ...file,
@@ -2183,6 +2411,12 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "sparse.ts",
       statementMap: { 3: loc },
       s: { 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "non-index.ts",
+      statementMap: { 0: loc, "01": other },
+      s: { 0: hits, "01": hits + 1 },
     });
     map.addFileCoverage({
       ...file,
@@ -2256,12 +2490,44 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       f: { 0: 19 },
       b: { 0: [15, 4] },
     });
+    expect(map.fileCoverageFor("duplicate.ts").b).toEqual({ 0: [55, 8] });
     results.push(map.toJSON());
   };
   await provider.mergeReports(shards);
   await provider.mergeReports(reports);
   expect(results).toHaveLength(2);
   expect(results[1]).toEqual(results[0]);
+});
+
+it("rejects missing or misassigned file indexes before merging coverage counters", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const provider = await coverage.getProvider();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["a.ts", "b.ts"];
+  const columns = [[], []];
+  const locations = encode([paths, columns, columns, columns]);
+  const rows = [
+    [[], [], []],
+    [[], [], []],
+  ];
+  const digest = hash("sha256", JSON.stringify(paths));
+  for (const data of [
+    [digest, [0], rows],
+    [digest, [0, 1], rows.slice(1)],
+    [digest, [0, 0], rows],
+    [digest, [1, 0], rows],
+    [digest, [0, 2], rows],
+    [digest, [0, "1"], rows],
+    [hash("sha256", JSON.stringify(["a.ts", "c.ts"])), [0, 1], rows],
+  ])
+    await expect(
+      provider.mergeReports([`v20:${locations}:${encode(data)}`]),
+    ).rejects.toThrow("Mismatched coverage files");
+  await expect(
+    provider.mergeReports([`v20:${locations}:${encode({})}`]),
+  ).rejects.toThrow("Invalid coverage counters");
 });
 
 it("stops at invalid coverage before loading another shard", async () => {
@@ -2319,6 +2585,26 @@ it("stops at invalid coverage before loading another shard", async () => {
   await expect(
     provider.mergeReports([`v8:${invalidRow}:${hits}`]),
   ).rejects.toThrow("Invalid coverage locations");
+  for (const columns of [
+    null,
+    [[], [], []],
+    [["one.ts"], [], [[]], [[]]],
+    [[1], [[]], [[]], [[]]],
+    [
+      ["one.ts", "one.ts"],
+      [[], []],
+      [[], []],
+      [[], []],
+    ],
+    [["one.ts"], [null], [[]], [[]]],
+  ]) {
+    const encoded = zstdCompressSync(JSON.stringify(columns)).toString(
+      "base64",
+    );
+    await expect(
+      provider.mergeReports([`v19:${encoded}:${hits}`]),
+    ).rejects.toThrow("Invalid coverage locations");
+  }
   const mismatched = zstdCompressSync('{"one.ts":{}}\n{"other.ts":{}}');
   await expect(
     provider.mergeReports(["v2:" + mismatched.toString("base64")]),

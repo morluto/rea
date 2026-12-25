@@ -729,6 +729,7 @@ export interface ArtifactReaderLimitFact {
   readonly minimum: 1;
   readonly maximum: number;
   readonly required_value?: number | string;
+  readonly lower_bound?: number | string;
   readonly applies_at: "next_operation";
   readonly agent_editable: true;
   readonly can_increase: boolean;

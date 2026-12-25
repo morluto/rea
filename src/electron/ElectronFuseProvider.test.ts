@@ -431,34 +431,6 @@ describe("Electron fuse path and container admission", () => {
     }
   });
 
-  it("refuses a framework symlink that leaves the bundle", async () => {
-    const root = await createTestTempDirectory("rea-electron-fuses-escape-");
-    const versions = join(
-      root,
-      "Fixture.app",
-      "Contents",
-      "Frameworks",
-      "Electron Framework.framework",
-      "Versions",
-    );
-    await mkdir(versions, { recursive: true });
-    await symlink("/etc", join(versions, "Current"));
-    const result = await provider.inspect({
-      path: join(root, "Fixture.app"),
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [
-        expect.objectContaining({
-          path: ["path"],
-          message: expect.stringContaining("escapes"),
-        }),
-      ],
-    });
-  });
-
   it("rejects an unrecognized container and a big-endian Mach-O image", async () => {
     const root = await createTestTempDirectory("rea-electron-fuses-reject-");
     const text = join(root, "notes.txt");

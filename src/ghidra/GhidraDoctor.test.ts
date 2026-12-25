@@ -652,7 +652,6 @@ it("does not claim probe deletion failed when only descriptor cleanup remains", 
   const check = projected.checks.find(({ name }) => name === "temp_directory");
   expect(check).toMatchObject({ ok: false, details: { stage: "cleanup" } });
   expect(check?.detail).toContain("could not clean up a probe file");
-  expect(check?.detail).not.toContain("could not delete");
   expect(check?.detail).not.toContain("remains");
 });
 

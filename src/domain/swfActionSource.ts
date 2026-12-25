@@ -31,6 +31,21 @@ const operators = new Map<number, string>([
   [0x67, ">"],
 ]);
 
+const operatorVersions = new Map<number, number>([
+  [0x3f, 5],
+  [0x47, 5],
+  [0x48, 5],
+  [0x49, 5],
+  [0x60, 5],
+  [0x61, 5],
+  [0x62, 5],
+  [0x63, 5],
+  [0x64, 5],
+  [0x65, 5],
+  [0x66, 6],
+  [0x67, 6],
+]);
+
 const timeline = new Map<number, string>([
   [0x04, "nextFrame"],
   [0x05, "prevFrame"],
@@ -240,10 +255,7 @@ const readCall = (
   let callee: string;
   if (code === 0x52 || code === 0x53) {
     const receiver = source.pop();
-    if (
-      name.literal === "" ||
-      (code === 0x52 && name.operand === "undefined")
-    ) {
+    if (name.literal === "" || name.operand === "undefined") {
       if (receiver.operand !== "reference")
         throw new ScriptStop("unsupported", offset);
       callee = `(${receiver.text})`;
@@ -491,7 +503,7 @@ const catchBinding = (
   if (
     bindings?.limit === undefined ||
     binding === 0 ||
-    binding >= bindings.limit ||
+    binding > bindings.limit ||
     bindings.registers.has(binding) ||
     bindings.parameters.has(name)
   )
@@ -534,6 +546,8 @@ export const inferAvm1 = (
       let cursor = start;
       let testStart = start;
       let testMark = 0;
+      const statementStarts: number[] = [];
+      let straightLineStart = start;
       let write: VariableWrite | undefined;
       while (cursor < end) {
         const offset = cursor;
@@ -541,6 +555,7 @@ export const inferAvm1 = (
         if (source.stack.length === 0) {
           testStart = offset;
           testMark = source.statements.length;
+          statementStarts[testMark] = offset;
         }
         const code = reader.u8(cursor++);
         if (code === 0) {
@@ -572,6 +587,7 @@ export const inferAvm1 = (
           });
           source.emit(`switch (${selector.text}) {\n${result.body}\n}`);
           cursor = result.join;
+          straightLineStart = cursor;
           continue;
         }
         if ((code === 0x3e && bindings) || (code === 0x2a && version >= 7)) {
@@ -602,6 +618,9 @@ export const inferAvm1 = (
               code === 0x51)
           )
             throw new ScriptStop("unsupported", offset);
+          const requiredVersion = operatorVersions.get(code);
+          if (requiredVersion !== undefined && version < requiredVersion)
+            throw new ScriptStop("unsupported", offset);
           const assignment = readAction(code, source, bindings);
           if (assignment) write = assignment;
           continue;
@@ -616,6 +635,7 @@ export const inferAvm1 = (
           const discard = cursor < end && reader.u8(cursor) === 0x17;
           storeRegister(body, source, bindings, kind === "function", discard);
           if (discard) cursor++;
+          straightLineStart = cursor;
           continue;
         }
         if (code === 0x9b || code === 0x8e) {
@@ -644,6 +664,7 @@ export const inferAvm1 = (
               `var ${variable(fn.functionName, bindings, offset)} = ${value};`,
             );
           cursor += fn.length;
+          straightLineStart = cursor;
           continue;
         }
         if (code === 0x8f && version >= 7) {
@@ -669,6 +690,7 @@ export const inferAvm1 = (
           if (hasFinally) text += " finally " + arm(catchEnd, next);
           source.emit(text);
           cursor = next;
+          straightLineStart = cursor;
           continue;
         }
         if (code === 0x99 || code === 0x9d) {
@@ -688,7 +710,27 @@ export const inferAvm1 = (
             return block;
           }
           if (target > end) throw new ScriptStop("malformed", offset);
-          if (target <= cursor) throw new ScriptStop("unsupported", offset);
+          if (target <= cursor) {
+            const first =
+              target < straightLineStart
+                ? -1
+                : statementStarts.lastIndexOf(target);
+            if (
+              version < 4 ||
+              first < 0 ||
+              first >= testMark ||
+              source.stack.length !== 1
+            )
+              throw new ScriptStop("unsupported", offset);
+            if (depth === 32) throw new ScriptStop("limited", target);
+            const condition = source.pop();
+            const lines = source.statements.splice(first).join("\n");
+            statementStarts.length = first;
+            source.emit(`do ${braced(lines)} while (${condition.text});`);
+            write = undefined;
+            straightLineStart = cursor;
+            continue;
+          }
           const condition = source.pop();
           if (source.stack.length) throw new ScriptStop("unsupported", offset);
           const skipped = translate(
@@ -745,11 +787,13 @@ export const inferAvm1 = (
             );
             cursor = skipped.jump;
           }
+          straightLineStart = cursor;
           continue;
         }
         if (code === 0x88 && (kind === "branch" || kind === "alternate"))
           throw new ScriptStop("unsupported", offset);
         pool = readOperands(code, body, version, source, pool, bindings);
+        if (code === 0x88) straightLineStart = cursor;
       }
       if (kind === "script") throw new ScriptStop("malformed", end);
       return { source: source.finish() };

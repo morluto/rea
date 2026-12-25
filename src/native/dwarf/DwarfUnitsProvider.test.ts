@@ -35,6 +35,7 @@ import {
   elfCompressedBody,
   elfDebugImage,
   elfImage,
+  frameUnit,
   gnuZdebugBody,
   macho64,
   namedUnit,
@@ -985,6 +986,153 @@ it("reports unread .debug_info copies as partial and groups repeated omissions",
         "Duplicate section; the first file-backed copy was read (3 sections)",
     },
   ]);
+});
+
+it("reports DWARF 4 type unit sections it does not read as partial", async () => {
+  const named = namedUnit({ name: "types.c" });
+  const types = frameUnit(Buffer.alloc(24, 1));
+  const unread = (names: string) =>
+    `Type units in ${names} were not read, so total_units does not count them.`;
+  const cases: readonly [Buffer, string, string][] = [
+    [
+      elfDebugImage(named, { extra: [{ name: ".debug_types", body: types }] }),
+      ".debug_types",
+      "Type units in this section are not read",
+    ],
+    [
+      elfDebugImage(named, {
+        extra: [
+          { name: ".zdebug_types", body: gnuZdebugBody(types) },
+          { name: ".zdebug_types", body: gnuZdebugBody(types) },
+        ],
+      }),
+      ".zdebug_types",
+      "Type units in this section are not read (2 sections)",
+    ],
+    [
+      peImage([
+        { name: ".debug_info", body: named.info },
+        { name: ".debug_abbrev", body: named.abbrev },
+        { name: ".debug_types", body: types },
+      ]),
+      ".debug_types",
+      "Type units in this section are not read",
+    ],
+    [
+      macho64({
+        cpuType: CPU_ARM64,
+        sections: [
+          { name: "__debug_info", body: named.info },
+          { name: "__debug_abbrev", body: named.abbrev },
+          { name: "__debug_types", body: types },
+        ],
+      }),
+      "__debug_types",
+      "Type units in this section are not read",
+    ],
+    [
+      macho64({
+        cpuType: CPU_ARM64,
+        sections: [
+          { name: "__debug_info", body: named.info },
+          { name: "__debug_abbrev", body: named.abbrev },
+          { name: "__zdebug_types", body: gnuZdebugBody(types) },
+        ],
+      }),
+      "__zdebug_types",
+      "Type units in this section are not read",
+    ],
+  ];
+  for (const [image, name, reason] of cases) {
+    const read = await inspect(image);
+    if (!read.ok) throw read.error;
+    expect(read.value.units.map((unit) => unit.name.value)).toEqual([
+      "types.c",
+    ]);
+    expect(read.value.total_units).toBe(1);
+    expect(read.value.coverage).toEqual({
+      status: "partial",
+      reason: unread(name),
+    });
+    expect(read.value.limitations).toContain(unread(name));
+    expect(read.value.omissions).toContainEqual({ name, reason });
+  }
+});
+
+it("reports type units beside an unread or absent .debug_info", async () => {
+  const types = frameUnit(Buffer.alloc(24, 1));
+  const split = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info.dwo", body: namedUnit().info },
+        { name: ".debug_types.dwo", body: types },
+      ],
+    }),
+  );
+  if (!split.ok) throw split.error;
+  expect(split.value.coverage).toEqual({
+    status: "partial",
+    reason:
+      "Type units in .debug_types.dwo were not read, so total_units does not count them. Split DWARF section .debug_info.dwo is not read",
+  });
+  const named = namedUnit();
+  const copies = await inspect(
+    elfDebugImage(named, {
+      extra: [
+        { name: ".debug_info", body: named.info },
+        { name: ".debug_types", body: types },
+      ],
+    }),
+  );
+  if (!copies.ok) throw copies.error;
+  expect(copies.value.coverage).toEqual({
+    status: "partial",
+    reason:
+      "Type units in .debug_types were not read, so total_units does not count them. 1 further .debug_info section(s) were not read, so total_units covers the first only.",
+  });
+  const alone = await inspect(
+    elfImage({ sections: [{ name: ".debug_types", body: types }] }),
+  );
+  if (!alone.ok) throw alone.error;
+  expect(alone.value.debug_info).toBe("absent");
+  expect(alone.value.coverage.status).toBe("partial");
+});
+
+it("keeps coverage complete when a type unit section stores no bytes", async () => {
+  const named = namedUnit();
+  const images = [
+    elfDebugImage(named, {
+      extra: [{ name: ".debug_types", body: Buffer.alloc(0) }],
+    }),
+    elfDebugImage(named, {
+      extra: [{ name: ".debug_types", body: Buffer.alloc(24), type: 8 }],
+    }),
+    peImage([
+      { name: ".debug_info", body: named.info },
+      { name: ".debug_abbrev", body: named.abbrev },
+      { name: ".debug_types", body: Buffer.alloc(0) },
+    ]),
+    ...[
+      { segment: "__TEXT", body: Buffer.alloc(24) },
+      { flags: 1, body: Buffer.alloc(24) },
+      { body: Buffer.alloc(0) },
+    ].map((types) =>
+      macho64({
+        cpuType: CPU_ARM64,
+        sections: [
+          { name: "__debug_info", body: named.info },
+          { name: "__debug_abbrev", body: named.abbrev },
+          { name: "__debug_types", ...types },
+        ],
+      }),
+    ),
+  ];
+  for (const image of images) {
+    const read = await inspect(image);
+    if (!read.ok) throw read.error;
+    expect(read.value.coverage).toEqual({ status: "complete", reason: null });
+    expect(JSON.stringify(read.value.omissions)).not.toContain("debug_types");
+  }
 });
 
 it("reads Mach-O compressed line strings under the 16-byte name and only from __DWARF", async () => {
