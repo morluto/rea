@@ -161,8 +161,8 @@ const namedNodeImport = (path, moduleName) => {
 };
 
 const readsNodeProcess = (path) => {
-  const binding = path.scope.getBinding("process");
-  if (binding === undefined) return true;
+  const binding = path.scope.getBinding(path.node.name);
+  if (binding === undefined) return path.node.name === "process";
   if (binding.path.isImportSpecifier())
     return namedNodeImport(path, "process") === "default";
   if (
@@ -181,7 +181,6 @@ const readsNodeProcess = (path) => {
 const processMemberName = (path) => {
   const { node } = path;
   return node.object.type === "Identifier" &&
-    node.object.name === "process" &&
     readsNodeProcess(path.get("object"))
     ? directMemberName(node)
     : undefined;

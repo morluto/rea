@@ -9,6 +9,10 @@ import {
   hasEvtxHeader,
 } from "../domain/evtxArchive/evtxArchiveFormat.js";
 import { BAML_HEADER_BYTES, hasBamlHeader } from "../domain/managed/baml.js";
+import {
+  hasNetTraceHeader,
+  NETTRACE_IDENTITY_BYTES,
+} from "../domain/netTrace/netTraceFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import {
   hasLabviewRsrcHeader,
@@ -51,6 +55,13 @@ const headers = {
     matches: hasEvtxHeader,
     malformed: "EVTX header magic does not match",
     required: `EVTX file header needs ${String(EVTX_FILE_HEADER_BYTES)} bytes`,
+  },
+  nettrace: {
+    label: ".NET EventPipe trace",
+    bytes: NETTRACE_IDENTITY_BYTES,
+    matches: hasNetTraceHeader,
+    malformed: "NetTrace header magic does not match",
+    required: `NetTrace header needs ${String(NETTRACE_IDENTITY_BYTES)} bytes`,
   },
   sqlite: {
     label: "SQLite database",

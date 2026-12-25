@@ -1,4 +1,9 @@
-import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import {
+  Client,
+  ProtocolError,
+  SdkError,
+  SdkErrorCode,
+} from "@modelcontextprotocol/client";
 import { OwnedMcpClient } from "./process/OwnedMcpClient.js";
 import { formatCommandHelp } from "./cli/help.js";
 import { readFileSync } from "node:fs";
@@ -13,7 +18,9 @@ import {
   renderCliDocument,
 } from "./cli/cliOutput.js";
 import { parseMcpOutputSchemaProfile } from "./config/mcpOutputSchemaProfile.js";
+import { DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET } from "./config/mcpToolsListPageBudget.js";
 import { parseMcpToolFamilies } from "./config/mcpToolFamilies.js";
+import { toolFamilyScope } from "./contracts/toolFamilyIds.js";
 import { parseMcpToolCatalogProfile } from "./config/mcpToolCatalogProfile.js";
 import {
   DISCOVER_TOOLS,
@@ -30,6 +37,7 @@ import {
 } from "./recordedMcpCatalog.js";
 import type { McpDoctorCatalogExpectation } from "./contracts/catalog/mcpDoctorCatalog.js";
 import { err, ok } from "./domain/result.js";
+import { analysisResourceErrorProjectionSchema } from "./domain/analysisErrorProjectionSchema.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "./domain/analysisErrorCore.js";
 import { PRODUCT_IDENTITY } from "./identity.js";
@@ -566,10 +574,7 @@ const doctorExpectationForEnvironment = async (
     outputProfile.ok ? outputProfile.value : undefined,
   );
   const families = parseMcpToolFamilies(environment.REA_MCP_TOOL_FAMILIES);
-  const selection =
-    families.ok && families.value !== undefined
-      ? new Set(families.value)
-      : undefined;
+  const selection = families.ok ? toolFamilyScope(families.value) : undefined;
   const catalogProfile = parseMcpToolCatalogProfile(
     environment.REA_MCP_TOOL_CATALOG_PROFILE,
   );
@@ -658,6 +663,25 @@ const cleanupFailureDetail = (cause: unknown): string => {
   ].join("; ");
 };
 
+const toolListFailureDetail = (cause: unknown): string | undefined => {
+  const { setting, defaultBytes } = DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET;
+  if (
+    cause instanceof SdkError &&
+    cause.code === SdkErrorCode.ListPaginationExceeded &&
+    isRecord(cause.data) &&
+    cause.data.method === "tools/list" &&
+    Number.isSafeInteger(cause.data.listMaxPages)
+  )
+    return `Doctor reached its limit of ${String(cause.data.listMaxPages)} pages for tools/list before it received the whole tool list. If you lowered ${setting}, restore the default of ${String(defaultBytes)} bytes.`;
+  if (!(cause instanceof ProtocolError)) return undefined;
+  const parsed = analysisResourceErrorProjectionSchema.safeParse(cause.data);
+  if (!parsed.success) return undefined;
+  const limit = parsed.data.details?.limit;
+  return isRecord(limit) && limit.environment === setting
+    ? `${cause.message} ${parsed.data.remediation.action}`
+    : undefined;
+};
+
 const doctorTransportDetail = (
   cause: unknown,
   budget: McpPhaseBudget,
@@ -668,6 +692,9 @@ const doctorTransportDetail = (
     (signal.aborted && cause === signal.reason) ||
     (cause instanceof SdkError && cause.code === SdkErrorCode.RequestTimeout);
   if (timedOut) return `${message} ${mcpDoctorDeadlineRecovery(budget)}`;
+  const toolList = toolListFailureDetail(cause);
+  if (toolList !== undefined)
+    return `${toolList} After changing the setting, run rea mcp doctor --json again. You can ask your agent to help.`;
   if (
     cause instanceof AnalysisCapabilityUnavailableError &&
     cause.remediationAction !== undefined

@@ -151,6 +151,8 @@ const adjustableBudgetRemediation = (
     value === null
       ? `The effective ${control} value is unknown`
       : `${operation} reached its ${control} budget of ${quantity(value, unit)}${source === undefined ? "" : ` (source ${source})`}`;
+  if (setting === undefined && value !== null && value > maximum)
+    return `${operation} used a ${control} of ${quantity(value, unit)}, above the largest value that fits. Pass a smaller ${spelledControl} on ${spelling.call(operation)} (range ${range}), then retry.`;
   if (value !== null && value >= maximum)
     return `${effective}. ${spelledControl} is already at its maximum (${range}); narrow the request or select a smaller input. ${UNCHANGED}`;
   if (required !== undefined && required > maximum)

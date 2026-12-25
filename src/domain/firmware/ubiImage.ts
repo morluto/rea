@@ -1,5 +1,9 @@
 import { crc32Complement as ubiCrc } from "./crc32Complement.js";
 
+import {
+  DEFAULT_UBI_IMAGE_READER_LIMITS,
+  type UbiImageReaderLimits,
+} from "../artifactReaderLimits.js";
 import { readUint32At, readUint64At } from "../binaryContainer.js";
 import {
   decodeLimit,
@@ -20,8 +24,9 @@ const UBI_MAX_VOLUMES = 128;
 const UBI_VTBL_RECORD_BYTES = 172;
 const UBI_VOLUME_NAME_MAX = 127;
 const UBI_PEB_ALIGNMENT = 512;
-export const UBI_MAX_PEB_BYTES = 16 * 1024 * 1024;
-export const UBI_MAX_PEBS = 262_144;
+export const UBI_MAX_PEB_BYTES =
+  DEFAULT_UBI_IMAGE_READER_LIMITS.eraseblock_bytes;
+export const UBI_MAX_PEBS = DEFAULT_UBI_IMAGE_READER_LIMITS.eraseblock_count;
 export const UBI_MAX_CACHED_EC_HEADERS = 65_536;
 export const UBI_MAX_CACHED_GRID_POSITIONS = 65_536;
 export const UBI_PEB_SIZE_LIMIT = "UBI eraseblock size";
@@ -348,19 +353,44 @@ export interface UbiGeometry {
   readonly volumeTableSlots: number;
 }
 
+interface UbiBounds {
+  readonly maxPebBytes: number;
+  readonly maxAlignedPebBytes: number;
+  readonly maxPebs: number;
+}
+
+const largestProperDividingPebSize = (fileSize: number): number => {
+  if (fileSize % UBI_PEB_ALIGNMENT !== 0) return 0;
+  const units = fileSize / UBI_PEB_ALIGNMENT;
+  if (units < 2) return 0;
+  for (let factor = 2; factor * factor <= units; factor += 1)
+    if (units % factor === 0) return (units / factor) * UBI_PEB_ALIGNMENT;
+  return UBI_PEB_ALIGNMENT;
+};
+
+const ubiWiderPebSizeLimit = (
+  maxPebBytes: number,
+): ParseFailureError<"limit"> =>
+  decodeLimit(
+    UBI_FORMAT,
+    `UBI image has VID evidence for an eraseblock larger than the ${String(maxPebBytes)}-byte eraseblock limit`,
+    { name: UBI_PEB_SIZE_LIMIT, maximum: maxPebBytes },
+  );
+
 const ubiGeometry = (
   first: UbiEcHeader,
   nextHeaderOffset: number | null,
   fileSize: number,
   conflictingHeaderOffset: number | null,
+  bounds: UbiBounds,
 ): Result<UbiGeometry, UbiImageParseError> => {
   if (nextHeaderOffset === null)
     return err(
-      fileSize > UBI_MAX_PEB_BYTES
+      fileSize > bounds.maxPebBytes
         ? decodeLimit(
             UBI_FORMAT,
-            `UBI image has no second erase-counter header within the fixed ${String(UBI_MAX_PEB_BYTES)}-byte eraseblock ceiling`,
-            { name: UBI_PEB_SIZE_LIMIT, maximum: UBI_MAX_PEB_BYTES },
+            `UBI image has no second erase-counter header within the ${String(bounds.maxPebBytes)}-byte eraseblock limit`,
+            { name: UBI_PEB_SIZE_LIMIT, maximum: bounds.maxPebBytes },
           )
         : malformed(
             "UBI image has no second erase-counter header, so its eraseblock size cannot be determined",
@@ -376,14 +406,14 @@ const ubiGeometry = (
       ),
     );
   const pebCount = fileSize / pebSize;
-  if (pebCount > UBI_MAX_PEBS)
+  if (pebCount > bounds.maxPebs)
     return err(
       decodeLimit(
         UBI_FORMAT,
-        `UBI image eraseblock count ${String(pebCount)} exceeds the fixed ${String(UBI_MAX_PEBS)}-eraseblock ceiling`,
+        `UBI image eraseblock count ${String(pebCount)} exceeds the ${String(bounds.maxPebs)}-eraseblock limit`,
         {
           name: UBI_PEB_COUNT_LIMIT,
-          maximum: UBI_MAX_PEBS,
+          maximum: bounds.maxPebs,
           required: pebCount,
         },
       ),
@@ -1197,12 +1227,17 @@ const assembleUbiImage = (
   };
 };
 
+interface UbiFallbackCandidate {
+  readonly image: UbiImage;
+  readonly minNeededPebBytes: number;
+}
+
 type UbiPebCandidateVerdict =
   | { readonly state: "accept"; readonly image: UbiImage }
   | {
       readonly state: "retry";
       readonly error: UbiImageParseError;
-      readonly fallback?: UbiImage;
+      readonly fallback?: UbiFallbackCandidate;
     }
   | { readonly state: "reject"; readonly error: UbiImageParseError }
   | { readonly state: "limit"; readonly error: ParseFailureError<"limit"> };
@@ -1234,34 +1269,54 @@ const judgeUbiPebCandidate = async (
   const table = parseUbiVolumeTable(tableCopies, geometry);
   if (!table.ok) return { state: "retry", error: pebError ?? table.error };
   const errorOffset = pebError?.failure.offset;
-  const undersized = pebs.findIndex((peb, index) => {
+  let undersized = -1;
+  let minUndersizedPebBytes: number | null = null;
+  for (const [index, peb] of pebs.entries()) {
     if (
       peb.state !== "corrupt" ||
       peb.vidMinPebSize === undefined ||
       peb.vidMinPebSize <= geometry.pebSize
     )
-      return false;
-    if (pebError === null) return true;
-    if (errorOffset === undefined) return false;
-    const distance = errorOffset - index * geometry.pebSize;
-    return distance >= geometry.pebSize && distance < peb.vidMinPebSize;
-  });
+      continue;
+    if (pebError !== null) {
+      if (errorOffset === undefined) continue;
+      const distance = errorOffset - index * geometry.pebSize;
+      if (distance < geometry.pebSize || distance >= peb.vidMinPebSize)
+        continue;
+    }
+    if (undersized === -1) undersized = index;
+    if (
+      minUndersizedPebBytes === null ||
+      peb.vidMinPebSize < minUndersizedPebBytes
+    )
+      minUndersizedPebBytes = peb.vidMinPebSize;
+  }
   if (pebError !== null) {
-    if (undersized !== -1) return { state: "retry", error: pebError };
+    if (minUndersizedPebBytes !== null) {
+      recordRetryVidNeed(ctx, minUndersizedPebBytes);
+      return { state: "retry", error: pebError };
+    }
+    let blockedByPebLimit = false;
     for (const [index, peb] of pebs.entries()) {
       if (peb.state !== "corrupt" || peb.spanningStaticVid === undefined)
         continue;
       const vid = peb.spanningStaticVid;
       const offset = index * geometry.pebSize + geometry.dataOffset;
-      if (
-        geometry.dataOffset + vid.dataSize + vid.dataPad > UBI_MAX_PEB_BYTES ||
-        offset + vid.dataSize > ctx.fileSize
-      )
+      if (offset + vid.dataSize > ctx.fileSize) continue;
+      const needed = geometry.dataOffset + vid.dataSize + vid.dataPad;
+      if (needed > ctx.maxPebBytes) {
+        if (canUnsearchedGridSatisfy(ctx, needed)) blockedByPebLimit = true;
         continue;
+      }
       const matches = await verifyUbiPayload(ctx, offset, vid);
       if (!matches.ok) return { state: "limit", error: matches.error };
-      if (matches.value) return { state: "retry", error: pebError };
+      if (matches.value) {
+        recordRetryVidNeed(ctx, needed);
+        return { state: "retry", error: pebError };
+      }
     }
+    if (blockedByPebLimit)
+      return { state: "limit", error: ubiWiderPebSizeLimit(ctx.maxPebBytes) };
     return { state: "reject", error: pebError };
   }
   if (passedOverHeaderOffset !== null)
@@ -1276,7 +1331,7 @@ const judgeUbiPebCandidate = async (
     table.value,
     verifiedCopies,
   );
-  if (undersized !== -1) {
+  if (undersized !== -1 && minUndersizedPebBytes !== null) {
     const peb = pebs[undersized];
     const needed = peb?.state === "corrupt" ? (peb.vidMinPebSize ?? 0) : 0;
     return {
@@ -1285,7 +1340,7 @@ const judgeUbiPebCandidate = async (
         `UBI eraseblock ${String(undersized)} has a valid VID header that needs a ${String(needed)}-byte eraseblock, larger than ${String(geometry.pebSize)} bytes`,
         undersized * geometry.pebSize,
       ),
-      fallback: image,
+      fallback: { image, minNeededPebBytes: minUndersizedPebBytes },
     };
   }
   return { state: "accept", image };
@@ -1313,6 +1368,7 @@ export interface UbiSmallerGridCacheStats {
 }
 
 export interface ParseUbiImageOptions {
+  readonly limits?: UbiImageReaderLimits;
   readonly checkpoint?: (yieldControl: boolean) => Promise<void> | void;
   readonly onErasedBodyVerification?: (
     stats: UbiErasedBodyVerificationStats,
@@ -1326,9 +1382,24 @@ interface UbiErasedRange {
   readonly end: number;
 }
 
-interface UbiParseContext {
+const recordRetryVidNeed = (ctx: UbiParseContext, needed: number): void => {
+  if (ctx.minRetryVidPebBytes === null || needed < ctx.minRetryVidPebBytes)
+    ctx.minRetryVidPebBytes = needed;
+};
+
+const canUnsearchedGridSatisfy = (
+  ctx: UbiParseContext,
+  needed: number | null,
+): boolean =>
+  needed !== null &&
+  ctx.maxDividingPebBytes > ctx.maxAlignedPebBytes &&
+  needed <= ctx.maxDividingPebBytes;
+
+interface UbiParseContext extends UbiBounds {
   readonly fileSize: number;
   readonly candidateScanEnd: number;
+  readonly maxDividingPebBytes: number;
+  minRetryVidPebBytes: number | null;
   staticPayloadCrcBytes: number;
   readonly payloadCrcs: Map<string, number | null>;
   erasedRanges: UbiErasedRange[];
@@ -1839,7 +1910,7 @@ const evaluateUbiPebCandidate = async (
   candidate: number,
   passedOver: readonly number[],
 ): Promise<UbiPebCandidateVerdict> => {
-  const measured = ubiGeometry(ctx.first, candidate, ctx.fileSize, null);
+  const measured = ubiGeometry(ctx.first, candidate, ctx.fileSize, null, ctx);
   if (!measured.ok) return { state: "retry", error: measured.error };
   const pebs: UbiPeb[] = [];
   let pebError: UbiImageParseError | null = null;
@@ -1910,6 +1981,7 @@ const resolvePendingFailure = async (
     failure.candidate,
     ctx.fileSize,
     conflict,
+    ctx,
   );
   if (!measured.ok) return measured.error;
   return malformed("UBI image eraseblock size could not be determined");
@@ -1930,7 +2002,7 @@ const resolveUnacceptedUbiImage = async (
           anyNext,
           ubiCandidateGridOffsets(anyNext, ctx.first.dataOffset),
         );
-  const measured = ubiGeometry(ctx.first, anyNext, ctx.fileSize, conflict);
+  const measured = ubiGeometry(ctx.first, anyNext, ctx.fileSize, conflict, ctx);
   if (!measured.ok) return measured;
   return err(malformed("UBI image eraseblock size could not be determined"));
 };
@@ -1945,13 +2017,22 @@ export const parseUbiImage = async (
     fileSize,
   );
   if (!first.ok) return first;
-  const candidateScanEnd = Math.min(
-    fileSize,
-    UBI_MAX_PEB_BYTES + UBI_HEADER_BYTES,
-  );
+  const maxPebBytes = options?.limits?.eraseblock_bytes ?? UBI_MAX_PEB_BYTES;
+  const maxPebs = options?.limits?.eraseblock_count ?? UBI_MAX_PEBS;
+  const maxAlignedPebBytes =
+    Math.floor(maxPebBytes / UBI_PEB_ALIGNMENT) * UBI_PEB_ALIGNMENT;
+  const candidateScanEnd =
+    maxAlignedPebBytes === 0
+      ? 0
+      : Math.min(fileSize, maxAlignedPebBytes + UBI_HEADER_BYTES);
   const ctx: UbiParseContext = {
     fileSize,
+    maxPebBytes,
+    maxAlignedPebBytes,
+    maxPebs,
     candidateScanEnd,
+    maxDividingPebBytes: largestProperDividingPebSize(fileSize),
+    minRetryVidPebBytes: null,
     staticPayloadCrcBytes: 0,
     payloadCrcs: new Map(),
     erasedRanges: [],
@@ -1969,63 +2050,127 @@ export const parseUbiImage = async (
     onEcHeaderCacheStats: options?.onEcHeaderCacheStats,
     onSmallerGridCacheStats: options?.onSmallerGridCacheStats,
   };
-  let fallback: UbiImage | null = null;
+  const retained: { fallback: UbiFallbackCandidate | null } = {
+    fallback: null,
+  };
   let anyNext: number | null = null;
   let firstFailure: PendingCandidateFailure | null = null;
   const passedOver: number[] = [];
   let candidateIndex = 0;
+  let reachedCandidateEnd = false;
+  const evaluateCandidateAt = async (
+    candidate: number,
+    header: UbiEcHeader | undefined,
+  ): Promise<Result<UbiImage, UbiImageParseError> | undefined> => {
+    anyNext ??= candidate;
+    if (fileSize % candidate === 0) {
+      const verdict = await evaluateUbiPebCandidate(ctx, candidate, passedOver);
+      if (verdict.state === "limit") return err(verdict.error);
+      if (verdict.state === "accept") return ok(verdict.image);
+      if (verdict.state === "reject")
+        return retained.fallback !== null
+          ? ok(retained.fallback.image)
+          : err(
+              firstFailure === null
+                ? verdict.error
+                : await resolvePendingFailure(ctx, firstFailure),
+            );
+      retained.fallback ??= verdict.fallback ?? null;
+      firstFailure ??= { kind: "error", error: verdict.error };
+      passedOver.push(candidate);
+      return undefined;
+    }
+    const candidateVid = candidate + first.value.vidHeaderOffset;
+    if (
+      header !== undefined &&
+      candidateVid + UBI_HEADER_BYTES <= fileSize &&
+      ubiHasMappedSecondPeb(
+        await read(candidateVid, UBI_HEADER_BYTES),
+        first.value,
+        header,
+        candidate,
+      )
+    ) {
+      firstFailure ??= { kind: "non-dividing", candidate };
+      passedOver.push(candidate);
+    }
+    return undefined;
+  };
   try {
+    let scanChunks = 0;
     for (;;) {
       if (candidateIndex >= ctx.validEcHeaderOffsets.length) {
-        if (ctx.ecHeaderScanEnd >= ctx.candidateScanEnd) break;
-        await scanNextEcHeaderChunk(ctx, ctx.candidateScanEnd, false);
+        if (
+          ctx.ecHeaderScanEnd >= ctx.candidateScanEnd ||
+          ctx.validEcHeaderOffsets.length >= UBI_MAX_CACHED_EC_HEADERS
+        )
+          break;
+        await scanNextEcHeaderChunk(
+          ctx,
+          ctx.candidateScanEnd,
+          scanChunks % 16 === 0,
+        );
+        scanChunks += 1;
         continue;
       }
       const candidate = ctx.validEcHeaderOffsets[candidateIndex]!;
       candidateIndex += 1;
-      if (candidate + UBI_HEADER_BYTES > ctx.candidateScanEnd) break;
+      if (candidate + UBI_HEADER_BYTES > ctx.candidateScanEnd) {
+        reachedCandidateEnd = true;
+        break;
+      }
       const header = ctx.pendingCandidateHeaders.get(candidate);
       ctx.pendingCandidateHeaders.delete(candidate);
-      anyNext ??= candidate;
-      if (fileSize % candidate === 0) {
-        const verdict = await evaluateUbiPebCandidate(
-          ctx,
-          candidate,
-          passedOver,
+      const outcome = await evaluateCandidateAt(candidate, header);
+      if (outcome !== undefined) return outcome;
+    }
+    if (!reachedCandidateEnd && ctx.ecHeaderScanEnd < ctx.candidateScanEnd) {
+      ctx.ecHeaderCacheCapped = true;
+      let streamChunks = 0;
+      let scan =
+        Math.ceil(ctx.ecHeaderScanEnd / UBI_PEB_ALIGNMENT) * UBI_PEB_ALIGNMENT;
+      while (scan < ctx.candidateScanEnd) {
+        const readEnd = Math.min(
+          fileSize,
+          Math.min(
+            scan + SCAN_CHUNK_BYTES,
+            Math.max(ctx.candidateScanEnd, scan + UBI_HEADER_BYTES),
+          ),
         );
-        if (verdict.state === "limit") return err(verdict.error);
-        if (verdict.state === "accept") return ok(verdict.image);
-        if (verdict.state === "reject")
-          return fallback !== null
-            ? ok(fallback)
-            : err(
-                firstFailure === null
-                  ? verdict.error
-                  : await resolvePendingFailure(ctx, firstFailure),
-              );
-        fallback ??= verdict.fallback ?? null;
-        firstFailure ??= { kind: "error", error: verdict.error };
-        passedOver.push(candidate);
-        continue;
-      }
-      const candidateVid = candidate + first.value.vidHeaderOffset;
-      if (
-        header !== undefined &&
-        candidateVid + UBI_HEADER_BYTES <= fileSize &&
-        ubiHasMappedSecondPeb(
-          await read(candidateVid, UBI_HEADER_BYTES),
-          first.value,
-          header,
-          candidate,
-        )
-      ) {
-        firstFailure ??= { kind: "non-dividing", candidate };
-        passedOver.push(candidate);
+        const length = readEnd - scan;
+        if (length < UBI_HEADER_BYTES) break;
+        await ctx.checkpoint?.(streamChunks % 16 === 0);
+        streamChunks += 1;
+        const chunk = await read(scan, length);
+        for (const { offset, header } of ubiEcHeaderOffsets(
+          chunk,
+          scan,
+          scan,
+          () => true,
+        )) {
+          if (offset + UBI_HEADER_BYTES > ctx.candidateScanEnd) {
+            reachedCandidateEnd = true;
+            break;
+          }
+          const outcome = await evaluateCandidateAt(offset, header);
+          if (outcome !== undefined) return outcome;
+        }
+        if (reachedCandidateEnd) break;
+        const lastChecked =
+          scan +
+          Math.floor((length - UBI_HEADER_BYTES) / UBI_PEB_ALIGNMENT) *
+            UBI_PEB_ALIGNMENT;
+        scan = Math.min(fileSize, lastChecked + UBI_PEB_ALIGNMENT);
       }
     }
-    return fallback !== null
-      ? ok(fallback)
-      : await resolveUnacceptedUbiImage(ctx, firstFailure, anyNext);
+    const finalFallback = retained.fallback;
+    if (finalFallback !== null)
+      return canUnsearchedGridSatisfy(ctx, finalFallback.minNeededPebBytes)
+        ? err(ubiWiderPebSizeLimit(maxPebBytes))
+        : ok(finalFallback.image);
+    if (canUnsearchedGridSatisfy(ctx, ctx.minRetryVidPebBytes))
+      return err(ubiWiderPebSizeLimit(maxPebBytes));
+    return await resolveUnacceptedUbiImage(ctx, firstFailure, anyNext);
   } finally {
     ctx.onSmallerGridCacheStats?.({
       cachedPositionCount: ctx.smallerGridPositions.size,

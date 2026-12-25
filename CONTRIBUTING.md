@@ -287,6 +287,30 @@ system=$(nix eval --impure --raw --expr builtins.currentSystem)
 nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
 ```
 
+The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
+Linux for pull requests that change the flake, its toolchain and dependency
+pins, or the profile launcher. After checking the flake, each runner uses
+`nix run .` and `nix run .#rea` offline. Both apps must report the package
+version, and repeating setup with the named app must preserve the client
+file written by the default app. The runner then boots the
+[NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
+It also builds Home Manager activation packages with REA disabled, enabled
+and overridden. Run that check separately with `nix build --no-link -L
+--file nix/test-home-manager.nix`. Add `vm` at the end to run the activation
+test in a separate offline NixOS guest. The guest user enables REA, runs
+setup, disables REA and reactivates the original generation. The user then
+switches to an override with different REA and Node store paths and back.
+Each active generation must run the saved MCP command without rewriting
+the client configuration.
+A second user gets REA through the NixOS Home Manager module with
+`home-manager.useUserPackages`. The test runs the saved MCP command from
+that user’s profile without relying on `PATH` and confirms that REA stays
+off the system path.
+Both checks use the same Home Manager pin, independent of the user-facing
+flake. They leave your own Home Manager configuration untouched.
+
+For other changes, run the workflow manually on the branch you want to check.
+
 When updating Node.js, replace both Linux archive names and hashes in
 `nix/node-archives.json` using the
 release checksums for the version in `.nvmrc`. For each Linux arm64 and x64

@@ -50,16 +50,18 @@ it("excludes marked output identity from late CLI publication failure while reta
     await capturePublicationFixture(true);
   await writeFile(outputPath, "existing caller file");
   const output = analysisErrorProjectionSchema.parse(
-    await deliverCliAnalysisEvidence({
-      run: () => service.inspect(input),
-      service,
-      providerId: "web-network-capture",
-      operation: "inspect_web_network_capture",
-      signal: new AbortController().signal,
-      detail: "complete",
-      evidenceOutput: outputPath,
-      sensitiveValues: values,
-    }),
+    (
+      await deliverCliAnalysisEvidence({
+        run: () => service.inspect(input),
+        service,
+        providerId: "web-network-capture",
+        operation: "inspect_web_network_capture",
+        signal: new AbortController().signal,
+        detail: "complete",
+        evidenceOutput: outputPath,
+        sensitiveValues: values,
+      })
+    ).value,
   );
   expect(output.code).toBe("invalid_request");
   expect(output.details).toHaveProperty(
@@ -75,7 +77,7 @@ it.each([true, false])(
   async (marked) => {
     const { input, service, outputPath, values } =
       await capturePublicationFixture(marked);
-    const output = await deliverCliAnalysisEvidence({
+    const { value: output } = await deliverCliAnalysisEvidence({
       run: () => service.inspect(input),
       service,
       providerId: "web-network-capture",
@@ -108,21 +110,23 @@ it.each([true, false])(
     const completed = await service.inspect(input);
     if (!completed.ok) throw completed.error;
     const output = analysisErrorProjectionSchema.parse(
-      await deliverCliAnalysisEvidence({
-        run: async () =>
-          err(
-            new AnalysisTimeoutError("inspect_web_network_capture", 1, {
-              partialObservation: completed.value,
-            }),
-          ),
-        service,
-        providerId: "web-network-capture",
-        operation: "inspect_web_network_capture",
-        signal: new AbortController().signal,
-        detail: "summary",
-        evidenceOutput: outputPath,
-        sensitiveValues: values,
-      }),
+      (
+        await deliverCliAnalysisEvidence({
+          run: async () =>
+            err(
+              new AnalysisTimeoutError("inspect_web_network_capture", 1, {
+                partialObservation: completed.value,
+              }),
+            ),
+          service,
+          providerId: "web-network-capture",
+          operation: "inspect_web_network_capture",
+          signal: new AbortController().signal,
+          detail: "summary",
+          evidenceOutput: outputPath,
+          sensitiveValues: values,
+        })
+      ).value,
     );
     const persisted = await readFile(outputPath);
     expect(output.code).toBe("provider_timeout");
@@ -171,15 +175,17 @@ it.each([true, false])(
       }),
     );
     const output = analysisErrorProjectionSchema.parse(
-      await publishCliAnalysisEvidence(
-        { ok: false, error: failure, sourceEvidence: [source] },
-        {
-          operation: "derived_fixture",
-          signal: new AbortController().signal,
-          detail: "complete",
-          evidenceOutput: outputPath,
-        },
-      ),
+      (
+        await publishCliAnalysisEvidence(
+          { ok: false, error: failure, sourceEvidence: [source] },
+          {
+            operation: "derived_fixture",
+            signal: new AbortController().signal,
+            detail: "complete",
+            evidenceOutput: outputPath,
+          },
+        )
+      ).value,
     );
     expect(output.code).toBe("provider_timeout");
     if (refused) {

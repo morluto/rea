@@ -127,6 +127,11 @@ import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
   swfScriptMetadataSchema,
+  swfSoundMetadataSchema,
+  swfImageAlphaMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -206,6 +211,11 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitImageMetadataSchema,
   swfMetadataSchema,
   swfScriptMetadataSchema,
+  swfSoundMetadataSchema,
+  swfImageAlphaMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -285,7 +295,7 @@ const declarationsByKind: {
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
-    "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+    "index and declared_offset are layout; md5_status and the encryption flag repeat occurrence facts; the delta flag says how to read the stored bytes, which content comparison covers; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
@@ -568,6 +578,59 @@ const declarationsByKind: {
     }),
   },
   "swf-binary-data": declaredFields("symbol_names"),
+  "swf-image": {
+    declaration: ({ tag_code, character_id, deblock_raw }) => ({
+      tag_code,
+      character_id,
+      ...(tag_code === 90 ? { deblock_raw: deblock_raw ?? null } : {}),
+    }),
+    unreadable: ({ character_id, tag_code, deblock_raw }) => {
+      const fields = character_id === null ? ["character_id"] : [];
+      if (tag_code === 90 && deblock_raw === undefined)
+        fields.push("deblock_raw");
+      return fields;
+    },
+  },
+  "swf-image-alpha": declaredFields(
+    "tag_code",
+    "character_id",
+    "width",
+    "height",
+  ),
+  "swf-shape": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
+  "swf-sound-block": {
+    ...declaredFields(
+      "header_code",
+      "sprite_id",
+      "frame",
+      "sound_format",
+      "rate_code",
+      "sample_bits",
+      "channels",
+      "samples_per_block",
+      "latency_seek",
+      "sample_count",
+      "seek_samples",
+    ),
+    unreadable: ({ sound_format, sample_count, seek_samples }) => {
+      if (sound_format !== 2 || seek_samples !== null) return [];
+      return sample_count === null
+        ? ["sample_count", "seek_samples"]
+        : ["seek_samples"];
+    },
+  },
+  "swf-sound": declaredFields(
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "sample_count",
+    "seek_samples",
+  ),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",

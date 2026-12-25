@@ -509,28 +509,66 @@ describe("CLI JSON file cleanup", () => {
     });
   });
 
-  it("keeps a descriptor read failure beside the incomplete cleanup", async () => {
-    const path = await jsonFile("rea-json-input-close-read-");
+  const failRead = async (code: string) => {
+    const path = await jsonFile("rea-json-input-read-");
     const probe = await open(path);
     const prototype = Object.getPrototypeOf(probe) as FileHandle;
     await probe.close();
-    const read = vi
-      .spyOn(prototype, "read")
-      .mockRejectedValue(
-        Object.assign(new Error("injected read failure"), { code: "EIO" }),
-      );
+    const getCode = vi.fn<() => string | undefined>().mockReturnValueOnce(code);
+    const failure = Object.defineProperty(
+      new Error("injected read failure"),
+      "code",
+      { get: getCode },
+    );
+    const read = vi.spyOn(prototype, "read").mockRejectedValue(failure);
     onTestFinished(() => read.mockRestore());
-    refuseCloses();
-    expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-      ok: false,
-      error: {
-        code: "cleanup_incomplete",
-        input_path: path,
-        details: {
-          cleanup: "incomplete",
-          execution_failure: "invalid_request",
+    return { path, getCode };
+  };
+
+  it.each(["EACCES", "EPERM", "EIO"])(
+    "uses the first reported %s when a descriptor read fails",
+    async (code) => {
+      const { path, getCode } = await failRead(code);
+      const result = await parseCliJsonInput(path, "test-input");
+      if (code === "EIO") {
+        expect(result).toMatchObject(
+          fileReadFailure(path, expect.stringContaining("(EIO)")),
+        );
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            code: "access_denied",
+            input_path: path,
+            input_reason: "read-failed",
+            details: { system_code: code, path, boundary: "filesystem-read" },
+          },
+        });
+      }
+      expect(getCode).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ["EIO", "invalid_request"],
+    ["EPERM", "access_denied"],
+  ])(
+    "keeps a descriptor read failure (%s) beside the incomplete cleanup",
+    async (code, execution_failure) => {
+      const { path, getCode } = await failRead(code);
+      refuseCloses();
+      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
+        ok: false,
+        error: {
+          code: "cleanup_incomplete",
+          input_path: path,
+          details: {
+            cleanup: "incomplete",
+            execution_failure,
+          },
         },
-      },
-    });
-  });
+      });
+      expect(getCode).toHaveBeenCalledOnce();
+    },
+  );
 });

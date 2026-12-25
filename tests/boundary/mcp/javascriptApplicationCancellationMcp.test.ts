@@ -7,6 +7,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { defaultTreeAdapter } from "parse5";
 import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -20,6 +21,8 @@ import {
 } from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import * as sourceMapPaths from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -86,8 +89,8 @@ const fixture = async () => {
   vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
-  ).mockImplementation(function (this: ToolResultDelivery, ...args) {
-    const result = deliver.apply(this, args);
+  ).mockImplementation(async function (this: ToolResultDelivery, ...args) {
+    const result = await deliver.apply(this, args);
     deliveries.push(result);
     delivery.resolve(result);
     return result;
@@ -379,6 +382,72 @@ it("stops indexing inventoried sources before reopening the directory traversal"
   }
 });
 
+it("stops source-map declaration projection on cancellation", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const mapPath = "z-active.js.map";
+  const sources = Array.from(
+    { length: 1_024 },
+    (_, index) => `source-${String(index)}.ts`,
+  );
+  await writeFile(
+    join(root, mapPath),
+    JSON.stringify({ version: 3, names: [], sources, mappings: "" }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancel during source-map declaration projection");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const release = vi.spyOn(ArtifactResourceScope.prototype, "release");
+  let resolutions = 0;
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const resolve = sourceMapPaths.resolveJavaScriptSourceMapReference;
+  vi.spyOn(
+    sourceMapPaths,
+    "resolveJavaScriptSourceMapReference",
+  ).mockImplementation((...args) => {
+    if (args[2] === mapPath && ++resolutions === 1) {
+      setImmediate(() => controller.abort(reason));
+      elapsed = 16;
+    }
+    return resolve(...args);
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(
+      SERVER_SIDE,
+      "cancelled source-map projection settlement",
+    );
+    expect(resolutions).toBe(1);
+    const { error, evidenceId, statistics } = partialStatistics(
+      test,
+      await test.delivered(),
+    );
+    expect(error.code).toBe("cancelled");
+    expect(statistics.parsed_javascript_files).toBe(1);
+    expect(observed.replies).toEqual([]);
+    expect(test.roots).toHaveLength(1);
+    const analyzerRelease = release.mock.calls.findIndex(
+      ([owner]) => owner.kind === "javascript-source-analysis",
+    );
+    expect(release.mock.settledResults[analyzerRelease]).toEqual({
+      type: "fulfilled",
+      value: { kind: "released" },
+    });
+    await expectRetainedAndServing(test, evidenceId);
+    await test.close();
+    await removed(test.roots);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
 it("reports cancellation during ASAR reader close before classifying an empty source set", async () => {
   const test = await fixture();
   const root = await createTestTempDirectory("rea-js-mcp-cancel-close-");
@@ -600,6 +669,91 @@ it("cancels between files of a multi-file application, keeping the parsed files"
   }
 });
 
+it.each(["parsing", "traversal"] as const)(
+  "interrupts HTML %s before visiting the whole document",
+  async (stage) => {
+    const test = await fixture();
+    const root = await createTestTempDirectory("rea-js-mcp-cancel-html-");
+    const paragraphs = 4096;
+    await Promise.all([
+      writeFile(join(root, "00.js"), "export const retained = true;\n"),
+      writeFile(
+        join(root, "index.html"),
+        "<p>item</p>".repeat(paragraphs) + '<script src="app.js"></script>',
+      ),
+    ]);
+    const observed = observeToolCall(TOOL, { kind: "none" });
+    const controller = new AbortController();
+    const reason = new Error(`cancel during HTML ${stage}`);
+    let processed = 0;
+    const visitParagraph = () => {
+      if (++processed !== 1) return;
+      setImmediate(() => controller.abort(reason));
+      const afterSliceDeadline = performance.now() + 100;
+      vi.spyOn(performance, "now").mockReturnValueOnce(afterSliceDeadline);
+    };
+    if (stage === "parsing") {
+      const createElement = defaultTreeAdapter.createElement;
+      vi.spyOn(defaultTreeAdapter, "createElement").mockImplementation(
+        (...args) => {
+          if (args[0] === "p") visitParagraph();
+          return createElement(...args);
+        },
+      );
+    } else {
+      const isElementNode = defaultTreeAdapter.isElementNode;
+      vi.spyOn(defaultTreeAdapter, "isElementNode").mockImplementation(
+        (node): node is ReturnType<typeof defaultTreeAdapter.createElement> => {
+          const element = isElementNode(node);
+          if (element && node.tagName === "p") visitParagraph();
+          return element;
+        },
+      );
+    }
+    const call = startCall(test.client, root, controller.signal);
+    try {
+      expect(await call).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.cancelled(
+        SERVER_SIDE,
+        `HTML ${stage} cancellation delivery`,
+      );
+      expect(processed).toBeGreaterThan(0);
+      expect(await test.completion()).toBe("error");
+      const { error, evidenceId, statistics } = partialStatistics(
+        test,
+        await test.delivered(),
+      );
+      expect(error.code).toBe("cancelled");
+      expect(statistics).toEqual({
+        relevant_files: 2,
+        parsed_javascript_files: 1,
+        parse_failures: 0,
+      });
+      await observed.settled(
+        SERVER_SIDE,
+        `HTML ${stage} cancellation settlement`,
+      );
+      expect(processed).toBeLessThan(paragraphs);
+      const evidence = test.session.evidenceById(evidenceId);
+      const { graph } = javascriptApplicationAnalysisResultSchema.parse(
+        evidence?.normalized_result,
+      );
+      expect(
+        graph.edges.map(({ properties }) => properties.script_path),
+      ).not.toContain("app.js");
+      expect(observed.replies).toEqual([]);
+      await expectRetainedAndServing(test, evidenceId);
+      await test.close();
+      await removed(test.roots);
+    } finally {
+      await teardown(controller, observed, call);
+    }
+  },
+);
+
 it.each([
   "build_javascript_application_graph",
   "validate_javascript_application_result",
@@ -639,9 +793,9 @@ it("keeps finished Evidence without preparing a success after cancellation reach
   vi.spyOn(
     ToolResultDelivery.prototype,
     "toEvidenceToolResult",
-  ).mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+  ).mockImplementationOnce(async function (this: ToolResultDelivery, ...args) {
     controller.abort(reason);
-    const result = deliver.apply(this, args);
+    const result = await deliver.apply(this, args);
     prepared.push(result);
     return result;
   });

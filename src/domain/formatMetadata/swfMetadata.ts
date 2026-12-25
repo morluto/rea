@@ -27,6 +27,58 @@ export const swfMetadataSchema = z.strictObject({
   ),
 });
 
+const amfValue = z.strictObject({
+  parent: z.int().nonnegative().nullable(),
+  key: z.union([z.string(), z.int().nonnegative()]).nullable(),
+  encoding: z.literal(3).exactOptional(),
+  fixed: z.boolean().exactOptional(),
+  type_name: z.string().exactOptional(),
+  weak_keys: z.boolean().exactOptional(),
+  kind: z.enum([
+    "integer",
+    "byte-array",
+    "vector-int",
+    "vector-uint",
+    "vector-double",
+    "vector-object",
+    "dictionary",
+    "xml-document",
+    "number",
+    "boolean",
+    "string",
+    "null",
+    "undefined",
+    "object",
+    "typed-object",
+    "array",
+    "ecma-array",
+    "date",
+    "xml",
+    "reference",
+  ]),
+  value: z.union([z.string(), z.number(), z.boolean()]).nullable(),
+});
+export type SwfAmfValue = z.infer<typeof amfValue>;
+
+const amfPacket = z.strictObject({
+  version: z.literal([0, 3]),
+  headers: z.array(
+    z.strictObject({
+      name: z.string(),
+      must_understand: z.boolean(),
+      values: z.array(amfValue),
+    }),
+  ),
+  messages: z.array(
+    z.strictObject({
+      target_uri: z.string(),
+      response_uri: z.string(),
+      values: z.array(amfValue),
+    }),
+  ),
+});
+export type SwfAmfPacket = z.infer<typeof amfPacket>;
+
 export const swfBinaryDataMetadataSchema = z.strictObject({
   kind: z.literal("swf-binary-data"),
   character_id: z.int().min(1).max(0xffff),
@@ -34,7 +86,99 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   nested_swf_signature: swfSignatureSchema.nullable(),
+  amf: amfPacket.exactOptional(),
 });
+
+const conversionLimits = z
+  .array(
+    z.strictObject({
+      parameter: z.enum([
+        "artifact_limits.swf.tag_count",
+        "artifact_limits.swf.movie_bytes",
+        "artifact_limits.expanded_bytes",
+      ]),
+      effective: z.int().nonnegative(),
+      required_at_least: z.int().positive(),
+    }),
+  )
+  .min(1)
+  .max(2);
+export type SwfConversionLimits = z.infer<typeof conversionLimits>;
+
+export const swfImageMetadataSchema = z.strictObject({
+  kind: z.literal("swf-image"),
+  tag_code: z.literal([21, 35, 90]),
+  deblock_raw: z.int().min(0).max(0xffff).exactOptional(),
+  character_id: z.int().min(1).max(0xffff).nullable(),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  conversion: z.enum(["embedded", "malformed", "unsupported"]),
+  image_format: z.enum(["jpeg", "png", "gif"]).nullable(),
+  width: z.int().positive().nullable(),
+  height: z.int().positive().nullable(),
+});
+export type SwfImageMetadata = z.infer<typeof swfImageMetadataSchema>;
+
+export const swfImageAlphaMetadataSchema = z.strictObject({
+  kind: z.literal("swf-image-alpha"),
+  tag_code: z.literal([35, 90]),
+  character_id: z.int().min(1).max(0xffff),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  width: z.int().positive(),
+  height: z.int().positive(),
+  encoding: z.literal("zlib"),
+});
+export type SwfImageAlphaMetadata = z.infer<typeof swfImageAlphaMetadataSchema>;
+
+export const swfShapeMetadataSchema = z.strictObject({
+  kind: z.literal("swf-shape"),
+  character_id: z.int().min(1).max(0xffff).nullable(),
+  tag_code: z.literal([2, 22, 32, 83]),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),
+  conversion_limits: conversionLimits.exactOptional(),
+});
+export type SwfShapeMetadata = z.infer<typeof swfShapeMetadataSchema>;
+
+export const swfSoundMetadataSchema = z.strictObject({
+  kind: z.literal("swf-sound"),
+  conversion_limits: conversionLimits.exactOptional(),
+  character_id: z.int().min(1).max(0xffff),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  sound_format: z.int().min(0).max(15),
+  rate_code: z.int().min(0).max(3),
+  sample_bits: z.literal([8, 16]),
+  channels: z.literal([1, 2]),
+  sample_count: z.int().min(0).max(0xffff_ffff),
+  wave_rate_hz: z.literal([5512, 11025, 22050, 44100]).exactOptional(),
+  seek_samples: z.int().min(-32768).max(32767).nullable(),
+});
+export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;
+
+export const swfSoundBlockMetadataSchema = swfSoundMetadataSchema
+  .pick({
+    normalized_tag_offset: true,
+    normalized_payload_offset: true,
+    sound_format: true,
+    rate_code: true,
+    sample_bits: true,
+    channels: true,
+    seek_samples: true,
+  })
+  .extend({
+    kind: z.literal("swf-sound-block"),
+    normalized_header_offset: z.int().min(8),
+    header_code: z.literal([18, 45]),
+    sprite_id: z.int().min(1).max(0xffff).nullable(),
+    frame: z.int().positive(),
+    samples_per_block: z.int().min(0).max(0xffff),
+    latency_seek: z.int().min(-32768).max(32767).nullable(),
+    sample_count: z.int().min(0).max(0xffff).nullable(),
+  });
+export type SwfSoundBlockMetadata = z.infer<typeof swfSoundBlockMetadataSchema>;
 
 const swfScriptSourceSchema = z.union([
   z.strictObject({ status: z.literal("inferred"), source: z.string() }),

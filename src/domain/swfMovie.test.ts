@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { deflateSync } from "node:zlib";
+import {
+  embeddedImages,
+  splitImagePayload,
+} from "../../tests/fixtures/swfImage.js";
+import { swfShape, gradientShape } from "../../tests/fixtures/swfShape.js";
 
 import {
   traceAbc,
@@ -13,6 +19,7 @@ import {
 import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
 import type { Result } from "./result.js";
 import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
+import { BinaryReader } from "./binaryContainer.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
 const END = 0;
@@ -29,12 +36,9 @@ const decode = (
   bytes: Uint8Array,
   fileBytes = bytes.length,
   expandedBytes?: number,
+  limits: SwfReaderLimits = DEFAULT_SWF_READER_LIMITS,
 ) => {
-  const decoder = createSwfDecoder(
-    fileBytes,
-    DEFAULT_SWF_READER_LIMITS,
-    expandedBytes,
-  );
+  const decoder = createSwfDecoder(fileBytes, limits, expandedBytes);
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
@@ -138,6 +142,14 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
+    name: "a tag past the declared length of a longer file",
+    bytes: declaring(
+      swfMovie([swfTag(SHOW_FRAME, Buffer.of(7, 0))]),
+      FWS.length + 1,
+    ),
+    expected: malformed,
+  },
+  {
     name: "a zlib stream shorter than the declared length",
     bytes: declaring(CWS, FWS.length + 1),
     expected: malformed,
@@ -167,7 +179,175 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   },
 ];
 
+const mp3StreamHead = swfTag(18, Buffer.of(0x0e, 0x2f, 0x80, 4, 0xfe, 0xff));
+const streamBlock = swfTag(19, Buffer.of(0x40, 2, 3, 0, 0xff, 0xfb));
+const spriteStream = (...tags: Buffer[]) =>
+  swfTag(39, Buffer.concat([Buffer.of(11, 0, 2, 0), ...tags, swfTag(END)]));
+
+it("keeps the parent stream across sprite definitions and starts a new stream at the next header", () => {
+  const result = decode(
+    swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      spriteStream(
+        swfTag(45, Buffer.of(0x0f, 0x6a, 2, 0)),
+        swfTag(SHOW_FRAME),
+        swfTag(19, Buffer.of(9, 8, 7)),
+      ),
+      swfTag(19, Buffer.of(0, 0, 0xff, 0xff)),
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(0x0f, 0x30, 1, 0)),
+      swfTag(19, Buffer.of(128)),
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const streams = result.value.soundStreams;
+  expect(streams.map((s) => s.blocks.length)).toEqual([2, 1, 1]);
+  const first = streams[0]!.blocks[0]!;
+  expect(first.metadata).toMatchObject({
+    kind: "swf-sound-block",
+    normalized_header_offset: 16,
+    normalized_tag_offset: 24,
+    normalized_payload_offset: 30,
+    header_code: 18,
+    sprite_id: null,
+    frame: 1,
+    sound_format: 2,
+    channels: 2,
+    rate_code: 3,
+    sample_bits: 16,
+    samples_per_block: 1152,
+    latency_seek: -2,
+    sample_count: 576,
+    seek_samples: 3,
+  });
+  expect([...first.bytes]).toEqual([255, 251]);
+  expect(streams[0]!.blocks[1]).toMatchObject({
+    metadata: { sprite_id: null, frame: 2, sample_count: 0, seek_samples: -1 },
+  });
+  expect(streams[0]!.blocks[1]!.bytes.length).toBe(0);
+  const nested = streams[1]!.blocks[0]!;
+  expect(nested.metadata).toMatchObject({
+    header_code: 45,
+    sprite_id: 11,
+    frame: 2,
+    sound_format: 6,
+    channels: 1,
+    rate_code: 2,
+    sample_count: null,
+    seek_samples: null,
+    latency_seek: null,
+  });
+  expect([...nested.bytes]).toEqual([9, 8, 7]);
+  expect(streams[2]!.blocks[0]!.metadata).toMatchObject({
+    frame: 3,
+    sprite_id: null,
+    sound_format: 3,
+  });
+  const declared = formatMetadataDeclaration(first.metadata);
+  expect(declared).toEqual(
+    formatMetadataDeclaration({
+      ...first.metadata,
+      normalized_header_offset: 60,
+      normalized_tag_offset: 68,
+      normalized_payload_offset: 74,
+    }),
+  );
+  expect(declared).not.toEqual(
+    formatMetadataDeclaration({ ...first.metadata, latency_seek: 3 }),
+  );
+});
+
+it.each([
+  ["missing stream sample count", [swfTag(45, Buffer.of(0x0a, 0x3a, 8))]],
+  ["missing MP3 header latency", [swfTag(18, Buffer.of(0x0f, 0x2f, 1, 0, 0))]],
+  ["duplicate block in one frame", [mp3StreamHead, streamBlock, streamBlock]],
+  ["orphan block", [streamBlock]],
+  [
+    "sprite borrowing the parent header",
+    [mp3StreamHead, spriteStream(streamBlock)],
+  ],
+  [
+    "parent borrowing a sprite header",
+    [spriteStream(mp3StreamHead), streamBlock],
+  ],
+] as const)("preserves later entries after %s", (_, tags) => {
+  const result = decode(swfMovie([...tags, swfTag(12, Buffer.of(7, 0))]));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations.length).toBeGreaterThan(0);
+  expect(result.value.scripts[0]?.metadata.tag_code).toBe(12);
+});
+
+it.each([0, 1, 2, 3])("retains an MP3 block with %i prefix bytes", (length) => {
+  const raw = Buffer.of(42, 0, 1).subarray(0, length);
+  const result = decode(
+    swfMovie([mp3StreamHead, swfTag(19, raw), swfTag(SHOW_FRAME), streamBlock]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const blocks = result.value.soundStreams[0]!.blocks;
+  expect(blocks).toHaveLength(2);
+  const first = blocks[0]!;
+  expect(first.bytes.equals(raw)).toBe(true);
+  expect(first.metadata).toMatchObject({
+    frame: 1,
+    normalized_payload_offset: 26,
+    sample_count: length < 2 ? null : 42,
+    seek_samples: null,
+  });
+  expect(formatMetadataDeclaration(first.metadata)?.unreadable).toEqual(
+    length < 2 ? ["sample_count", "seek_samples"] : ["seek_samples"],
+  );
+  expect(blocks[1]?.metadata).toMatchObject({
+    frame: 2,
+    sample_count: 576,
+    seek_samples: 3,
+  });
+  expect(result.value.streamLimitations).toHaveLength(1);
+});
+
+it("does not borrow a stale header or repeat the same limitation for every block", () => {
+  const result = decode(
+    swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(0)),
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      streamBlock,
+      mp3StreamHead,
+      streamBlock,
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations).toHaveLength(3);
+  expect(
+    result.value.soundStreams.map((s) => s.blocks.map((b) => b.metadata.frame)),
+  ).toEqual([[1], [3]]);
+});
+
 const TAG_REFUSALS: readonly RefusalCase[] = [
+  {
+    name: "a DefineSound without a complete sample count",
+    bytes: swfMovie([swfTag(14, Buffer.from([1, 0, 0x3e, 1, 0, 0]))]),
+    expected: malformed,
+  },
+  {
+    name: "a DefineSound MP3 missing the second seek byte",
+    bytes: swfMovie([swfTag(14, Buffer.from([1, 0, 0x2e, 1, 0, 0, 0, 0]))]),
+    expected: malformed,
+  },
+  {
+    name: "two event sounds with the same character ID",
+    bytes: swfMovie(
+      Array.from({ length: 2 }, () =>
+        swfTag(14, Buffer.from([1, 0, 0x6e, 1, 0, 0, 0, 7])),
+      ),
+    ),
+    expected: malformed,
+  },
   {
     name: "a stream without an End tag",
     bytes: unterminated([swfTag(SHOW_FRAME)]),
@@ -282,6 +462,876 @@ describe("SWF tag stream", () => {
   it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
   });
+});
+
+it.each(["FWS", "CWS"])(
+  "reads embedded images in definition order from %s",
+  (signature) => {
+    const images = embeddedImages();
+    const tags = Object.values(images).map((image, index) =>
+      swfTag(21, Buffer.concat([Buffer.of(22 + index, 0), image])),
+    );
+    const result = decode(swfMovie(tags, signature));
+    if (!result.ok) throw new Error(result.error.message);
+    let at = TAGS_OFFSET;
+    expect(result.value.images).toHaveLength(3);
+    for (const [i, entry] of result.value.images.entries()) {
+      const bytes = Object.values(images)[i]!;
+      const tag = tags[i]!;
+      expect(entry.metadata).toMatchObject({
+        kind: "swf-image",
+        tag_code: 21,
+        character_id: 22 + i,
+        image_format: Object.keys(images)[i],
+        width: 3,
+        height: 2,
+        normalized_tag_offset: at,
+        normalized_payload_offset: at + tag.length - bytes.length,
+        conversion: "embedded",
+      });
+      expect(entry.bytes.equals(bytes)).toBe(true);
+      at += tag.length;
+    }
+  },
+);
+
+it.each([35, 90] as const)(
+  "separates JPEG and opacity data in tag %i",
+  (code) => {
+    const { jpeg } = embeddedImages();
+    const alpha = deflateSync(Buffer.of(1, 2, 3, 4, 5, 6));
+    const payload = splitImagePayload(code, jpeg, alpha);
+    const tag = swfTag(code, payload);
+    const result = decode(swfMovie([tag]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    const end = TAGS_OFFSET + tag.length;
+    expect(image.bytes.equals(jpeg)).toBe(true);
+    expect(image.metadata).toMatchObject({
+      tag_code: code,
+      width: 3,
+      height: 2,
+      character_id: 37,
+      normalized_payload_offset: end - alpha.length - jpeg.length,
+    });
+    if (code === 90)
+      expect(formatMetadataDeclaration(image.metadata)).not.toEqual(
+        formatMetadataDeclaration({ ...image.metadata, deblock_raw: 0 }),
+      );
+    expect(image.metadata.deblock_raw).toBe(code === 90 ? 128 : undefined);
+    expect(image.alpha?.metadata).toMatchObject({
+      kind: "swf-image-alpha",
+      character_id: 37,
+      tag_code: code,
+      normalized_payload_offset: end - alpha.length,
+      width: 3,
+      height: 2,
+    });
+    expect(image.alpha?.bytes.equals(alpha)).toBe(true);
+  },
+);
+
+it.each([35, 90] as const)(
+  "accepts an embedded PNG or GIF without a second plane in tag %i",
+  (code) => {
+    const { png, gif } = embeddedImages();
+    for (const bytes of [png, gif]) {
+      const result = decode(
+        swfMovie([swfTag(code, splitImagePayload(code, bytes))]),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.images[0]?.bytes.equals(bytes)).toBe(true);
+      expect(result.value.images[0]?.alpha).toBeUndefined();
+    }
+  },
+);
+
+it.each([35, 90] as const)(
+  "keeps the payload when the image or alpha boundary is invalid in tag %i",
+  (code) => {
+    const { jpeg, png } = embeddedImages();
+    const data = splitImagePayload(code, jpeg);
+    const huge = Buffer.from(data);
+    huge.writeUInt32LE(0xffffffff, 2);
+    const zero = Buffer.from(data);
+    zero.writeUInt32LE(0, 2);
+    const cases = [
+      huge,
+      zero,
+      data.subarray(0, code === 35 ? 5 : 7),
+      data.subarray(0, -1),
+      splitImagePayload(code, png, Buffer.of(42)),
+    ];
+    const result = decode(swfMovie(cases.map((bytes) => swfTag(code, bytes))));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.images).toHaveLength(cases.length);
+    for (const [i, v] of result.value.images.entries()) {
+      expect(v.alpha).toBeUndefined();
+      expect(v.metadata.conversion).toBe("malformed");
+      expect(v.bytes.equals(cases[i]!)).toBe(true);
+    }
+  },
+);
+
+it("matches the JPEG4 color and opacity ranges written by Ruffle's swf 0.5.0", () => {
+  const { jpeg } = embeddedImages();
+  const mask = Buffer.from("789c5370685870e03f0008650340", "hex");
+  const movie = Buffer.concat([
+    Buffer.from(
+      "4657530dd0000000380780140000010100bf16b50000004d009f000000c000",
+      "hex",
+    ),
+    jpeg,
+    mask,
+    Buffer.of(64, 0, 0, 0),
+  ]);
+  expect(movie.length).toBe(208);
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const image = result.value.images[0]!;
+  expect(image.metadata).toMatchObject({
+    tag_code: 90,
+    character_id: 77,
+    deblock_raw: 192,
+    normalized_tag_offset: 17,
+    normalized_payload_offset: 31,
+  });
+  expect(image.bytes.length).toBe(159);
+  expect(image.bytes.equals(movie.subarray(31, 190))).toBe(true);
+  expect(image.alpha?.metadata.normalized_payload_offset).toBe(190);
+  expect(image.alpha?.bytes.equals(movie.subarray(190, 204))).toBe(true);
+});
+it.each([
+  [[5, 0, 2, 0, 0, 0, 192, 0, 1], 192, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64, 0, 1], 64, "unsupported"],
+  [[5, 0, 0, 0, 0, 0, 0, 0], 0, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64], undefined, "malformed"],
+] as const)(
+  "retains the available JPEG4 settings on a rejected image %#",
+  (payload, deblock, conversion) => {
+    const bytes = Buffer.from(payload);
+    const result = decode(swfMovie([swfTag(90, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    expect(image.metadata.conversion).toBe(conversion);
+    expect(image.metadata.deblock_raw).toBe(deblock);
+    expect(formatMetadataDeclaration(image.metadata)?.unreadable).toEqual(
+      deblock === undefined ? ["deblock_raw"] : [],
+    );
+    expect(image.bytes.equals(bytes)).toBe(true);
+    expect(image.alpha).toBeUndefined();
+  },
+);
+
+it("keeps the alpha offset independent of a legacy JPEG prefix", () => {
+  const { jpeg } = embeddedImages();
+  const alpha = Buffer.of(255, 254);
+  const payload = splitImagePayload(
+    35,
+    Buffer.concat([Buffer.of(255, 217, 255, 216), jpeg]),
+    alpha,
+  );
+  const movie = swfMovie([swfTag(35, payload)]);
+  movie[3] = 7;
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const entry = result.value.images[0]!;
+  expect(entry.bytes.equals(jpeg)).toBe(true);
+  expect(entry.alpha?.bytes.equals(alpha)).toBe(true);
+  expect(entry.alpha?.metadata.normalized_payload_offset).toBe(
+    movie.length - 4,
+  );
+});
+
+it("keeps a standalone JPEG after the legacy end and start markers", () => {
+  const { jpeg } = embeddedImages();
+  const tag = swfTag(
+    21,
+    Buffer.concat([Buffer.of(22, 0, 255, 217, 255, 216), jpeg]),
+  );
+  const bytes = swfMovie([tag]);
+  bytes[3] = 7;
+  const result = decode(bytes);
+  if (!result.ok) throw new Error(result.error.message);
+  const { metadata, bytes: content } = result.value.images[0]!;
+  expect(content.equals(jpeg)).toBe(true);
+  expect(metadata.normalized_payload_offset).toBe(
+    TAGS_OFFSET + tag.length - jpeg.length,
+  );
+  const declaration = formatMetadataDeclaration(metadata);
+  expect(declaration).toEqual(
+    formatMetadataDeclaration({
+      ...metadata,
+      normalized_tag_offset: 99,
+      normalized_payload_offset: 105,
+    }),
+  );
+  expect(declaration).not.toEqual(
+    formatMetadataDeclaration({ ...metadata, character_id: 88 }),
+  );
+});
+
+it("accepts a GIF with only a local color table", () => {
+  const local = Buffer.from(
+    "474946383961030002007700002c0000000003000200800000000000000202845f003b",
+    "hex",
+  );
+  const result = decode(
+    swfMovie([swfTag(21, Buffer.concat([Buffer.of(52, 0), local]))]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images[0]?.metadata).toMatchObject({
+    conversion: "embedded",
+    image_format: "gif",
+    width: 3,
+    height: 2,
+  });
+  expect(result.value.images[0]?.bytes.equals(local)).toBe(true);
+});
+
+it("keeps a GIF trailer separate from the declared global color table", () => {
+  const { gif } = embeddedImages();
+  const id = Buffer.of(51, 0);
+  const missing = Buffer.from("474946383961030002008000003b", "hex");
+  const trailerInTable = Buffer.concat([gif.subarray(0, 18), Buffer.of(0x3b)]);
+  const oversized = Buffer.from(gif);
+  oversized[10] = 0xf7;
+  const bad = [missing, trailerInTable, oversized].map((image) =>
+    Buffer.concat([id, image]),
+  );
+  const result = decode(swfMovie(bad.map((b) => swfTag(21, b))));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images).toHaveLength(bad.length);
+  for (const [index, entry] of result.value.images.entries()) {
+    expect(entry.metadata).toMatchObject({
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(bad[index]!)).toBe(true);
+  }
+});
+
+it("keeps malformed or unknown image records and subsequent scripts intact", () => {
+  const { jpeg, png, gif } = embeddedImages();
+  const size = Buffer.from(jpeg);
+  size.writeUInt16BE(0xffff, 4);
+  const id = Buffer.of(12, 0);
+  const bad = [
+    Buffer.of(12),
+    Buffer.concat([Buffer.of(0, 0), jpeg]),
+    Buffer.concat([id, Buffer.of(1, 2, 3)]),
+    ...[
+      size,
+      jpeg.subarray(0, -1),
+      png.subarray(0, -1),
+      gif.subarray(0, -1),
+    ].map((buffer) => Buffer.concat([id, buffer])),
+  ];
+  const result = decode(
+    swfMovie([...bad.map((b) => swfTag(21, b)), swfTag(12, Buffer.of(7, 0))]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images.map((i) => i.metadata.conversion)).toEqual([
+    "malformed",
+    "malformed",
+    "unsupported",
+    "malformed",
+    "malformed",
+    "malformed",
+    "malformed",
+  ]);
+  for (const [i, { bytes, metadata }] of result.value.images.entries()) {
+    expect(bytes.equals(bad[i]!)).toBe(true);
+    expect(metadata.image_format).toBeNull();
+  }
+  expect(result.value.scripts[0]?.metadata.reconstruction).toMatchObject({
+    source: "stop();",
+  });
+});
+
+it("leaves compressed image data byte-for-byte even with no expansion allowance", () => {
+  const { png } = embeddedImages();
+  const file = swfMovie([swfTag(21, Buffer.concat([Buffer.of(8, 0), png]))]);
+  const result = decode(file, file.length, 0);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images[0]?.bytes.equals(png)).toBe(true);
+});
+
+it.each([2, 22, 32, 83] as const)(
+  "exports solid fills and round strokes for shape tag %i",
+  (code) => {
+    const result = decode(
+      swfMovie([swfShape(code, { stroke: true, rule: 4 })]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const entry = result.value.shapes[0]!;
+    expect(entry.metadata).toMatchObject({
+      kind: "swf-shape",
+      character_id: 41,
+      tag_code: code,
+      conversion: "svg",
+    });
+    const svg = entry.bytes.toString();
+    expect(svg).toContain('width="52" height="32" viewBox="-20 -20 1040 640"');
+    expect(svg).toContain('fill="#1464b4"');
+    expect(svg).toContain('stroke="#321428"');
+    expect(svg).toContain('stroke-width="40"');
+    expect(svg).toContain("M0 0L1000 0L1000 600L0 600L0 0Z");
+    expect(svg.includes("opacity=")).toBe(code === 32 || code === 83);
+    expect(svg).toContain(
+      code === 83 ? 'fill-rule="nonzero"' : 'fill-rule="evenodd"',
+    );
+  },
+);
+
+it.each([
+  [[0x50, 0x01], "butt", "bevel", undefined],
+  [[0xa0, 0x02, 128, 3], "square", "miter", 3.5],
+  [[0x00, 0x04], "round", "round", undefined],
+] as const)(
+  "keeps line joins, caps and closure for stroke %#",
+  (style, cap, join, miter) => {
+    const parsed = decode(
+      swfMovie([swfShape(83, { stroke: true, lineStyle: Buffer.from(style) })]),
+    );
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const { metadata, bytes } = parsed.value.shapes[0]!;
+    expect(metadata.conversion).toBe("svg");
+    const path = bytes
+      .toString()
+      .split("\n")
+      .find((line) => line.includes('stroke-width="40"'))!;
+    expect(path).toContain(`stroke-linecap="${cap}"`);
+    expect(path).toContain(`stroke-linejoin="${join}"`);
+    if (miter) expect(path).toContain(`stroke-miterlimit="${miter}"`);
+    expect(path.includes("L0 0Z")).toBe(!(style[1]! & 4));
+  },
+);
+it.each([
+  [0, "L0 0ZM0 0L300 0"],
+  [4, "L0 0L300 0"],
+] as const)(
+  "preserves the join after returning to the start with line flags %i",
+  (flags, path) => {
+    const movie = swfMovie([
+      swfShape(83, {
+        stroke: true,
+        strokeTail: true,
+        lineStyle: Buffer.of(0, flags),
+      }),
+    ]);
+    const parsed = decode(movie);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const svg = parsed.value.shapes[0]!.bytes.toString();
+    expect(svg).toContain('d="M0 0L1000 0L1000 600L0 600' + path + '"');
+  },
+);
+
+it("keeps non-scaling stroke widths in screen pixels", () => {
+  const parsed = decode(
+    swfMovie([swfShape(83, { stroke: true, lineStyle: Buffer.of(6, 0) })]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes[0]!.bytes.toString()).toContain(
+    'stroke-width="2" vector-effect="non-scaling-stroke"',
+  );
+});
+const strokeGradient = Buffer.of(
+  0x08,
+  0,
+  0x10,
+  0,
+  2,
+  0,
+  255,
+  0,
+  0,
+  255,
+  255,
+  0,
+  0,
+  255,
+  128,
+);
+
+it("uses the stroke gradient without changing the solid fill", () => {
+  const parsed = decode(
+    swfMovie([
+      swfShape(83, {
+        stroke: true,
+        lineStyle: strokeGradient,
+        linePaint: true,
+      }),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const svg = parsed.value.shapes[0]!.bytes.toString();
+  expect(svg).toContain('fill="#1464b4"');
+  expect(svg).toContain('<linearGradient id="stroke1"');
+  expect(svg).toContain('stroke="url(#stroke1)"');
+  expect(svg).toContain('gradientTransform="matrix(1 0 0 1 0 0)"');
+});
+
+it("charges no SVG bytes for an unused gradient stroke", () => {
+  const options = { stroke: true, drawStroke: false };
+  const plain = decode(swfMovie([swfShape(83, options)]));
+  if (!plain.ok) throw new Error(plain.error.message);
+  const expected = plain.value.shapes[0]!.bytes;
+  const movie = swfMovie([
+    swfShape(83, { ...options, lineStyle: strokeGradient, linePaint: true }),
+  ]);
+  const result = decode(movie, movie.length, expected.length);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes[0]?.metadata.conversion).toBe("svg");
+  expect(result.value.shapes[0]?.bytes.equals(expected)).toBe(true);
+});
+
+it.each([
+  [0xc0, 0, "malformed"],
+  [0x30, 0, "malformed"],
+  [0, 0x08, "malformed"],
+  [0, 3, "malformed"],
+  [0x40, 2, "unsupported"],
+  [0x04, 0, "unsupported"],
+  [0x02, 0, "unsupported"],
+  [0x01, 0, "unsupported"],
+] as const)("leaves the original stroke style available %#", (a, b, status) => {
+  const shape = swfShape(83, { stroke: true, lineStyle: Buffer.of(a, b) });
+  const parsed = decode(swfMovie([shape]));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const entry = parsed.value.shapes[0]!;
+  expect(entry.metadata.conversion).toBe(status);
+  expect(entry.bytes.equals(shape.subarray(2))).toBe(true);
+});
+
+it("reverses left-hand fills and preserves the quadratic control point", () => {
+  const result = decode(
+    swfMovie([swfShape(32, { reverse: true, curved: true })]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const svg = result.value.shapes[0]!.bytes.toString();
+  expect(svg).toContain('viewBox="0 -50 1000 650"');
+  expect(svg).toContain("Q500 -100 0 0");
+});
+
+it("keeps the stroke around a curve outside the DefineShape4 edge bounds", () => {
+  const parsed = decode(
+    swfMovie([swfShape(83, { stroke: true, curved: true })]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes[0]!.bytes.toString()).toContain(
+    'viewBox="-20 -70 1040 690"',
+  );
+});
+
+it.each([2, 22, 32, 83] as const)(
+  "exports two transformed gradient stops in shape tag %i",
+  (code) => {
+    const parsed = decode(
+      swfMovie([gradientShape(code, 0x10, { rotate: true })]),
+    );
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const { metadata, bytes } = parsed.value.shapes[0]!;
+    expect(metadata.conversion).toBe("svg");
+    const svg = bytes.toString();
+    expect(svg).toContain('<linearGradient id="fill1"');
+    expect(svg).toContain('x1="-16384" y1="0" x2="16384" y2="0"');
+    expect(svg).toContain('gradientUnits="userSpaceOnUse"');
+    expect(svg).toContain(
+      'gradientTransform="matrix(0.030517578125 0.015625 -0.015625 0.018310546875 500 300)"',
+    );
+    expect(svg).toContain('<stop offset="0" stop-color="#ff1400"');
+    expect(svg).toContain('<stop offset="1" stop-color="#0050ff"');
+    expect(svg.includes('stop-opacity="0.5019607843137255"')).toBe(code >= 32);
+    expect(svg).toContain('<path fill="url(#fill1)"');
+  },
+);
+it.each([
+  [0x12, 0x42, 0, "reflect", "sRGB"],
+  [0x13, 0x92, -128, "repeat", "linearRGB"],
+] as const)(
+  "keeps radial mode %i and signed focal offset",
+  (fill, mode, focal, spread, rgb) => {
+    const parsed = decode(swfMovie([gradientShape(83, fill, { mode, focal })]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const svg = parsed.value.shapes[0]!.bytes.toString();
+    expect(svg).toContain('<radialGradient id="fill1"');
+    expect(svg).toContain(`cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`);
+    expect(svg).toContain(`spreadMethod="${spread}"`);
+    expect(svg).toContain(`color-interpolation="${rgb}"`);
+  },
+);
+
+it.each([
+  [2, 0x10, { mode: 0x42 }],
+  [22, 0x12, { mode: 9 }],
+  [32, 0x13, { focal: 128 }],
+  [83, 0x10, { mode: 0 }],
+  [83, 0x12, { mode: 0x22 }],
+  [83, 0x13, { mode: 0xc2 }],
+  [83, 0x13, { focal: 257 }],
+  [83, 0x13, { focal: 257, unused: true }],
+  [83, 0x10, { first: 100, last: 50 }],
+] as const)(
+  "retains invalid gradient data as raw bytes %#",
+  (code, fill, options) => {
+    const shape = gradientShape(code, fill, options);
+    const parsed = decode(swfMovie([shape]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.shapes[0]!.metadata.conversion).toBe("malformed");
+    expect(parsed.value.shapes[0]!.bytes.equals(shape.subarray(2))).toBe(true);
+  },
+);
+
+it("spends SVG bytes only on gradients with visible paths", () => {
+  const reference = decode(swfMovie([swfShape(83), swfShape(2)]));
+  if (!reference.ok) throw new Error(reference.error.message);
+  const previews = reference.value.shapes.map((shape) => shape.bytes);
+  const movie = swfMovie([
+    gradientShape(83, 0x10, { unused: true }),
+    swfShape(2),
+  ]);
+  const limit = previews[0]!.length + previews[1]!.length;
+  const result = decode(movie, movie.length, limit);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes.map((shape) => shape.metadata.conversion)).toEqual(
+    ["svg", "svg"],
+  );
+  expect(result.value.shapes.map((shape) => shape.bytes)).toEqual(previews);
+});
+
+it("leaves the SVG allowance intact when gradient stops do not fit", () => {
+  const tags = [gradientShape(83, 0x10), swfShape(2)];
+  const movie = swfMovie(tags);
+  const reference = decode(movie);
+  if (!reference.ok) throw new Error(reference.error.message);
+  const allowance = reference.value.shapes[1]!.bytes.length;
+  const parsed = decode(movie, movie.length, allowance);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes.map((s) => s.metadata.conversion)).toEqual([
+    "limited",
+    "svg",
+  ]);
+  expect(parsed.value.shapes[1]!.bytes.length).toBe(allowance);
+});
+
+it("preserves the complete tag payload when a vector preview is unavailable", () => {
+  const unsupported = swfShape(32, { fill: 0x40 });
+  const data = swfMovie([
+    unsupported,
+    swfShape(22, { open: true }),
+    swfTag(2, Buffer.of(1)),
+    swfShape(32),
+  ]);
+  const result = decode(data);
+  if (!result.ok) throw new Error(result.error.message);
+  const shapes = result.value.shapes;
+  expect(shapes.map((s) => s.metadata.conversion)).toEqual([
+    "unsupported",
+    "malformed",
+    "malformed",
+    "svg",
+  ]);
+  expect(shapes[0]?.bytes.equals(unsupported.subarray(2))).toBe(true);
+  expect(shapes[2]?.metadata.character_id).toBeNull();
+  const limited = decode(data, data.length, 15);
+  if (!limited.ok) throw new Error(limited.error.message);
+  expect(limited.value.shapes[3]?.metadata).toMatchObject({
+    conversion: "limited",
+    conversion_limits: [
+      { parameter: "artifact_limits.expanded_bytes", effective: 15 },
+    ],
+  });
+});
+
+it("identifies the exhausted shape work allowance without discarding the tag", () => {
+  const tag = swfShape(32);
+  const data = swfMovie([tag]);
+  const result = decode(data, data.length, undefined, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    tag_count: 3,
+  });
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes[0]).toMatchObject({
+    metadata: {
+      conversion: "limited",
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.swf.tag_count",
+          effective: 3,
+          required_at_least: 4,
+        },
+      ],
+    },
+    bytes: tag.subarray(2),
+  });
+});
+
+it("reports both media controls when neither can fit the SVG", () => {
+  const data = swfMovie([swfShape(32)]);
+  const parsed = decode(data, data.length, data.length, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: data.length,
+  });
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const controls = parsed.value.shapes[0]!.metadata.conversion_limits!;
+  expect(controls.map(({ parameter }) => parameter)).toEqual([
+    "artifact_limits.swf.movie_bytes",
+    "artifact_limits.expanded_bytes",
+  ]);
+  for (const control of controls) {
+    expect(control.effective).toBe(data.length);
+    expect(control.required_at_least).toBeGreaterThan(data.length);
+  }
+});
+
+it("counts the inflated body once when reporting the expansion required for a shape", () => {
+  const tags = [swfShape(32)];
+  const stored = swfMovie(tags);
+  const packed = swfMovie(tags, "CWS");
+  const inflated = stored.length - 8;
+  const minimum = (data: Buffer, effective: number) => {
+    const result = decode(data, data.length, effective);
+    if (!result.ok) throw new Error(result.error.message);
+    const controls = result.value.shapes[0]!.metadata.conversion_limits!;
+    expect(controls).toMatchObject([
+      { parameter: "artifact_limits.expanded_bytes", effective },
+    ]);
+    return controls[0]!.required_at_least;
+  };
+  expect(minimum(packed, inflated + 10)).toBe(inflated + minimum(stored, 10));
+});
+
+const pcm = (flags: number, frames: number, samples: number[], id = 1) =>
+  swfTag(14, Buffer.from([id, 0, flags, frames, 0, 0, 0, ...samples]));
+
+it.each([
+  [0x00, 1, 8, 5512],
+  [0x34, 1, 8, 11025],
+  [0x39, 2, 8, 22050],
+  [0x3f, 2, 16, 44100],
+] as const)(
+  "exports PCM declaration %# with frame-aligned WAV chunks",
+  (flags, channels, bits, hz) => {
+    const width = (bits / 8) * channels;
+    const samples = Array.from(
+      { length: width * 3 },
+      (_, i) => (i * 137) % 256,
+    );
+    const parsed = decode(swfMovie([pcm(flags, 3, samples)]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const { bytes, metadata } = parsed.value.sounds[0]!;
+    expect(metadata).toMatchObject({
+      wave_rate_hz: hz,
+      channels,
+      sample_count: 3,
+      sample_bits: bits,
+    });
+    const field = new BinaryReader(bytes, true, "wav");
+    const expectedLength = 44 + samples.length + (samples.length % 2);
+    expect(bytes.length).toBe(expectedLength);
+    expect(bytes.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(field.u32(4)).toBe(expectedLength - 8);
+    expect(bytes.toString("ascii", 8, 16)).toBe("WAVEfmt ");
+    expect(field.u32(16)).toBe(16);
+    expect(field.u16(20)).toBe(1);
+    expect(field.u16(22)).toBe(channels);
+    expect(field.u32(24)).toBe(hz);
+    expect(field.u32(28)).toBe(hz * width);
+    expect(field.u16(32)).toBe(width);
+    expect(field.u16(34)).toBe(bits);
+    expect(bytes.toString("ascii", 36, 40)).toBe("data");
+    expect(field.u32(40)).toBe(samples.length);
+    expect([...bytes.subarray(44, 44 + samples.length)]).toEqual(samples);
+    if (samples.length % 2) expect(bytes.at(-1)).toBe(0);
+  },
+);
+
+const adpcm = (frames: number, data: string, stereo = false) =>
+  swfMovie([pcm(stereo ? 0x1f : 0x1e, frames, [...Buffer.from(data, "hex")])]);
+
+it.each([
+  ["0000001e", [0, 3, 13, 0, -5]],
+  ["4000000fc0", [0, 1, 12, -6, -10]],
+  ["80000007f8", [0, 0, 11, -19, -23]],
+  ["c0000003ff00", [0, 0, 11, -54, -63]],
+] as const)(
+  "decodes signed ADPCM codes of width %# plus two",
+  (data, samples) => {
+    const parsed = decode(adpcm(5, data));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const sound = parsed.value.sounds[0]!;
+    expect(sound.metadata).toMatchObject({
+      wave_rate_hz: 44100,
+      sound_format: 1,
+    });
+    const reader = new BinaryReader(sound.bytes, true, "wav");
+    expect(samples.map((_, i) => reader.i16(44 + 2 * i))).toEqual(samples);
+  },
+);
+
+it("saturates independent left and right predictors", () => {
+  const parsed = decode(adpcm(2, "9fffbf8001fdfc", true));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const reader = new BinaryReader(parsed.value.sounds[0]!.bytes, true, "wav");
+  expect([44, 46, 48, 50].map((i) => reader.i16(i))).toEqual([
+    32766, -32767, 32767, -32768,
+  ]);
+});
+
+it("resets the predictor and step index at a 4096-sample packet boundary", () => {
+  const payload = Buffer.alloc(2054);
+  payload[0] = 0x80;
+  payload[2050] = 0x70;
+  payload[2051] = 0x04;
+  payload[2052] = 0x04;
+  const parsed = decode(
+    swfMovie([
+      swfTag(14, Buffer.concat([Buffer.of(1, 0, 0x1e, 2, 16, 0, 0), payload])),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const reader = new BinaryReader(parsed.value.sounds[0]!.bytes, true, "wav");
+  expect(reader.i16(44 + 2 * 4095)).toBe(11);
+  expect(reader.i16(44 + 2 * 4096)).toBe(64);
+  expect(reader.i16(44 + 2 * 4097)).toBe(68);
+});
+
+it.each(["", "8000", "80000007", "80000007f800"])(
+  "preserves a non-matching ADPCM record %#",
+  (data) => {
+    const parsed = decode(adpcm(5, data));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const sound = parsed.value.sounds[0]!;
+    expect(sound.metadata).not.toHaveProperty("wave_rate_hz");
+    expect(sound.bytes.toString("hex")).toBe(data);
+  },
+);
+
+it("checks the decoded buffer length before allocating the WAV", () => {
+  const movie = adpcm(5, "0000001e");
+  const parsed = decode(movie, movie.length, 53);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.sounds[0]?.bytes.toString("hex")).toBe("0000001e");
+  expect(parsed.value.sounds[0]?.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: 53,
+      required_at_least: 54,
+    },
+  ]);
+});
+
+it("identifies both limits before falling back to the unconverted sound", () => {
+  const movie = swfMovie([pcm(0x30, 3, [0, 128, 255])]);
+  const parsed = decode(movie, movie.length, 47, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: movie.length,
+  });
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.sounds[0]).toMatchObject({
+    bytes: Buffer.from([0, 128, 255]),
+    metadata: {
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.swf.movie_bytes",
+          effective: movie.length,
+          required_at_least: 48,
+        },
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: 47,
+          required_at_least: 48,
+        },
+      ],
+    },
+  });
+  const exact = decode(movie, movie.length, 48, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: 48,
+  });
+  if (!exact.ok) throw new Error(exact.error.message);
+  expect(exact.value.sounds[0]?.bytes.length).toBe(48);
+  expect(exact.value.sounds[0]?.metadata).not.toHaveProperty(
+    "conversion_limits",
+  );
+});
+
+it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
+  const parsed = decode(
+    swfMovie([
+      pcm(0x0e, 1, [9, 1]),
+      pcm(0x3f, 1, [9, 1], 2),
+      pcm(0x30, 1, [9, 1], 3),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  for (const { metadata, bytes } of parsed.value.sounds) {
+    expect(metadata).not.toHaveProperty("wave_rate_hz");
+    expect(metadata).not.toHaveProperty("conversion_limits");
+    expect([...bytes]).toEqual([9, 1]);
+  }
+});
+
+it.each(["FWS", "CWS"] as const)(
+  "shares the %s expansion allowance between sounds",
+  (signature) => {
+    const tags = [pcm(0x30, 1, [15]), pcm(0x30, 1, [16], 2)];
+    const movie = swfMovie(tags, signature);
+    const headerCharge = signature === "CWS" ? swfMovie(tags).length - 8 : 0;
+    const parsed = decode(movie, movie.length, headerCharge + 46);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.sounds.map((s) => s.bytes.length)).toEqual([46, 1]);
+    expect(parsed.value.sounds[1]?.metadata).not.toHaveProperty("wave_rate_hz");
+    expect(parsed.value.sounds[0]?.metadata).not.toHaveProperty(
+      "conversion_limits",
+    );
+    expect(parsed.value.sounds[1]?.metadata.conversion_limits).toEqual([
+      {
+        parameter: "artifact_limits.expanded_bytes",
+        effective: headerCharge + 46,
+        required_at_least: headerCharge + 92,
+      },
+    ]);
+  },
+);
+
+it("keeps the original sound data and compares its declarations separately from its location", () => {
+  const bytes = Buffer.from([0x1d, 0x46]);
+  const decoded = decode(
+    swfMovie([
+      swfTag(
+        14,
+        Buffer.concat([
+          Buffer.from([2, 0, 0x6e, 0xff, 0xff, 0xff, 0xff]),
+          bytes,
+        ]),
+      ),
+    ]),
+  );
+  if (!decoded.ok) throw new Error(decoded.error.message);
+  const [sound] = decoded.value.sounds;
+  expect(sound?.bytes.equals(bytes)).toBe(true);
+  const metadata = sound!.metadata;
+  expect(metadata).toMatchObject({
+    sound_format: 6,
+    sample_count: 0xffff_ffff,
+    channels: 1,
+    sample_bits: 16,
+    normalized_payload_offset: 25,
+    seek_samples: null,
+  });
+  const declaration = formatMetadataDeclaration(metadata);
+  expect(declaration).toEqual(
+    formatMetadataDeclaration({
+      ...metadata,
+      normalized_tag_offset: 26,
+      normalized_payload_offset: 35,
+    }),
+  );
+  expect(declaration).not.toEqual(
+    formatMetadataDeclaration({ ...metadata, sample_count: 1 }),
+  );
 });
 
 describe("SWF decoding at the edges", () => {
@@ -404,6 +1454,32 @@ describe("SWF decoding at the edges", () => {
     expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
       status: "inferred",
       source: "trace(1.5);",
+    });
+  });
+
+  it("adds AMF packet metadata without changing the extracted binary data", () => {
+    const packet = Buffer.from(
+      "00000000000100034f757400022f31000000050200026f6b",
+      "hex",
+    );
+    const result = decode(swfMovie([swfBinaryData(7, packet)], "CWS"));
+    if (!result.ok) throw new Error(result.error.message);
+    const entry = result.value.binaryData[0]!;
+    expect(packet.equals(entry.bytes)).toBe(true);
+    expect(entry.metadata).toMatchObject({
+      kind: "swf-binary-data",
+      character_id: 7,
+      amf: {
+        version: 0,
+        headers: [],
+        messages: [
+          {
+            target_uri: "Out",
+            response_uri: "/1",
+            values: [{ parent: null, key: null, kind: "string", value: "ok" }],
+          },
+        ],
+      },
     });
   });
 

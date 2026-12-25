@@ -16,6 +16,7 @@ import {
   type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
+import { applyCliOutputFilter, resolveOutputFilter } from "./outputFilter.js";
 import { estimateTokenCount } from "tokenx";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -25,7 +26,7 @@ import {
   llmsContent,
   type LlmsSource,
 } from "./commandManifests.js";
-import { cliCommands } from "./commandRegistry.js";
+import { cliCommand, cliCommands } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
@@ -192,6 +193,31 @@ const documentAnswer = (
   exitCode = 0,
 ): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
 
+const discoveryDocument = (
+  value: unknown,
+  format: CliOutputFormat,
+  { filterSelections }: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  if (!filterSelections?.ok) return documentAnswer(value, format);
+  const selected = applyCliOutputFilter(
+    value,
+    resolveOutputFilter(value, filterSelections.value),
+  );
+  if (!selected.ok)
+    return renderedAnswer(
+      renderCliOutputArgumentError({
+        format: format === "jsonl" || format === "yaml" ? format : "json",
+        code: "INVALID_OUTPUT_FILTER",
+        message: selected.error,
+      }),
+      1,
+    );
+  return documentAnswer(
+    selected.value === undefined ? {} : selected.value,
+    format,
+  );
+};
+
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
   controls: ParsedCliOutputArguments,
@@ -235,23 +261,31 @@ const llmsPage = (
   );
   return typeof content === "string"
     ? markupAnswer(content)
-    : documentAnswer(content, controls.format);
+    : discoveryDocument(content, controls.format, controls);
 };
 
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  full: boolean,
+  invocation: Invocation,
 ): DiscoveryAnswer => {
   const controls = readCliOutputArguments(global);
-  const { validation } = controls;
-  if (!validation.ok)
-    return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  const scoped = cliCommands(cli).find(
-    ({ name }) => name === global.command[0],
-  );
-  const commands =
-    scoped === undefined ? cliCommands(cli).toSorted(byCommandName) : [scoped];
+  if (!controls.validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
+  const name = global.command[0];
+  const full = global.flags.has("--llms-full");
+  if (
+    name !== undefined &&
+    !name.startsWith("-") &&
+    integrationIndex(global.command, cli.name, "mcp") < 0 &&
+    integrationIndex(global.command, cli.name, "completions") < 0
+  ) {
+    const scoped = cliCommand(cli, name);
+    if (scoped === undefined)
+      return unknownCommandAnswer(cli, global, invocation);
+    return llmsPage(cli.name, { commands: [scoped], full }, controls);
+  }
+  const commands = cliCommands(cli).toSorted(byCommandName);
   return llmsPage(cli.name, { commands, full }, controls);
 };
 
@@ -287,9 +321,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  return documentAnswer(
+  return discoveryDocument(
     commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
     formatExplicit ? format : "toon",
+    controls,
   );
 };
 
@@ -357,7 +392,7 @@ const unknownCommandAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
   { environment, stdoutIsTerminal, started, rootCommands }: Invocation,
-): DiscoveryAnswer | undefined => {
+): DiscoveryAnswer => {
   const controls = readCliOutputArguments(global);
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
   const human = stdoutIsTerminal && !structuredOutputRequested(controls);
@@ -393,8 +428,8 @@ const unknownCommandAnswer = (
   );
 };
 
-const completionFailureAnswer = (
-  cli: CliInstance,
+const discoveryFailureAnswer = (
+  command: string,
   global: CliGlobalArguments,
   { started, stdoutIsTerminal }: Invocation,
   failure: { readonly code: string; readonly message: string },
@@ -407,7 +442,7 @@ const completionFailureAnswer = (
   return failureAnswer(
     failure,
     {
-      command: `${cli.name} completions`,
+      command,
       duration: `${Math.round(performance.now() - started)}ms`,
     },
     undefined,
@@ -430,16 +465,17 @@ const discoveryAnswer = (
       ? undefined
       : retiredMcpAnswer(cli, global, invocation);
   if (flags.has("--llms") || flags.has("--llms-full"))
-    return llmsAnswer(cli, global, flags.has("--llms-full"));
+    return llmsAnswer(cli, global, invocation);
   const completions = integrationIndex(command, cli.name, "completions");
   if (completions >= 0) {
+    const name = `${cli.name} completions`;
     const shell = command[completions + 1];
     if (
       !help &&
       shell !== undefined &&
       !HELP_SHELLS.includes(shell as (typeof HELP_SHELLS)[number])
     )
-      return completionFailureAnswer(cli, global, invocation, {
+      return discoveryFailureAnswer(name, global, invocation, {
         code: "INVALID_SHELL",
         message: redactExplicitText(
           `Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
@@ -447,14 +483,14 @@ const discoveryAnswer = (
         ),
       });
     if (!help && command.length > completions + 2)
-      return completionFailureAnswer(cli, global, invocation, {
+      return discoveryFailureAnswer(name, global, invocation, {
         code: "PARSE_ERROR",
         message:
           "completions expects exactly one shell. Use 'rea completions --help' for usage.",
       });
     return help || shell === undefined
       ? answer(
-          formatCommandHelp(`${cli.name} completions`, {
+          formatCommandHelp(name, {
             description: COMPLETIONS_DESCRIPTION,
             args: z.object({
               shell: z
@@ -490,7 +526,14 @@ const discoveryAnswer = (
   }
   if (flags.has("--version") && !help)
     return answer(PRODUCT_IDENTITY.packageVersion);
-  if (command.length === 0) return answer(rootPage(cli, invocation));
+  if (command.length === 0) {
+    if (flags.has("--schema") && !help)
+      return discoveryFailureAnswer(cli.name, global, invocation, {
+        code: "PARSE_ERROR",
+        message: `--schema requires a command. Use '${cli.name} <command> --schema' or '${cli.name} --llms-full' for all commands.`,
+      });
+    return answer(rootPage(cli, invocation));
+  }
   if (help) {
     const entry = cliCommands(cli).find(({ name }) => name === command[0]);
     if (entry === undefined) return answer(rootPage(cli, invocation));

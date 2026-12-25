@@ -201,6 +201,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Packet capture summaries](guides/data/pcap-analysis.md)
 - [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
+- [Saved .NET traces](guides/data/dotnet-traces.md)
 
 ## Audit logs
 
@@ -223,6 +224,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [32-bit ARM (armhf) analysis through Ghidra](providers/ghidra-arm.md)
 - [Windows Ghidra P0](providers/windows-ghidra-p0.md)
 - [Headerless raw-binary analysis with Ghidra](providers/raw-binary.md)
+- [Mach-O dSYM companion](providers/dsym.md)
 - [IDA provider](providers/ida-provider.md)
 - [JEB instrumentation and analysis](providers/jeb-analysis.md)
 - [GameCube DOL analysis through Ghidra](ghidra-dol.md)

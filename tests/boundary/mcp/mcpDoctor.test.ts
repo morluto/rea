@@ -1,3 +1,4 @@
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import {
@@ -186,6 +187,15 @@ const assertStatusCatalogIdentity = async (
 
 const catalogProfiles = [
   {
+    name: "all families explicitly selected",
+    cliParity: true,
+    environment: {
+      REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
+    },
+    identity: DEFAULT_CATALOG_IDENTITY,
+  },
+  {
     name: "default",
     cliParity: true,
     environment: {
@@ -274,6 +284,55 @@ describe("production MCP doctor", () => {
     );
   });
 
+  it("reuses compiled digests only for complete named packs at the recorded budget", async () => {
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+        import assert from "node:assert/strict";
+        import { catalogIdentityForToolFamilies, createCatalogDigests } from "./dist/contracts/catalog/catalogIdentity.js";
+        import { RECORDED_TOOL_PACK_DIGESTS as packs } from "./dist/contracts/catalog/recordedCatalogDigests.js";
+        import { COMPACT_INPUT_SCHEMA_PRESENTATION as presentation } from "./dist/contracts/mcpSchemaPresentation.js";
+        import { MCP_TOOL_PACKS } from "./dist/contracts/mcpToolPacks.js";
+        import { contractsForToolFamilies } from "./dist/contracts/toolFamilies.js";
+        import { promptsForToolFamilies } from "./dist/contracts/promptToolFamilyScope.js";
+        const focused = MCP_TOOL_PACKS.filter(({ id }) => id !== "all");
+        assert.deepEqual(packs.map(({ families }) => families), focused.map(({ families }) => families));
+        assert.ok(Object.isFrozen(packs));
+        for (const pack of packs) {
+          const selected = new Set([...pack.families].reverse());
+          const tools = contractsForToolFamilies(selected);
+          const prompts = promptsForToolFamilies(selected);
+          assert.ok(Object.isFrozen(pack) && Object.isFrozen(pack.families) && Object.isFrozen(pack.profiles));
+          for (const output of ["off", "compact"]) {
+            const identity = catalogIdentityForToolFamilies(presentation, output, selected);
+            assert.equal(identity.digests, pack.profiles[output]);
+            assert.ok(Object.isFrozen(identity.digests));
+            assert.equal(identity.counts.mcp_tools, tools.length);
+            assert.equal(identity.counts.mcp_prompts, prompts.length);
+            assert.deepEqual(identity.digests, createCatalogDigests(tools, prompts, presentation, output));
+          }
+        }
+        for (const [families, config] of [
+          [["session"], presentation],
+          [["managed", "application"], presentation],
+          [["managed", "session", "application"], presentation],
+          [["managed", "session"], { budgetBytes: 1 }],
+        ]) {
+          const selection = new Set(families);
+          const actual = catalogIdentityForToolFamilies(config, "off", selection);
+          const expected = createCatalogDigests(contractsForToolFamilies(selection), promptsForToolFamilies(selection), config, "off");
+          assert.deepEqual(actual.digests, expected);
+          assert.ok(!packs.some(({ profiles }) => profiles.off === actual.digests));
+        }
+      `,
+      ],
+      { timeout: 30_000 },
+    );
+  });
+
   it("preserves the full-output envelope for startup failures", async () => {
     const result = await runProductionMcpDoctorCli(
       ["--json", "--full-output"],
@@ -343,9 +402,63 @@ describe("production MCP doctor", () => {
   );
 });
 
+describe("production MCP doctor catalog recovery", () => {
+  it("keeps the server's recovery when one tool cannot fit on a page", async () => {
+    const report = await runCachedMcpDoctor({
+      command: process.execPath,
+      args: [resolve("scripts/rea.mjs"), "mcp"],
+      cwd: process.cwd(),
+      environment: {
+        ...process.env,
+        REA_MCP_TOOL_FAMILIES: "session",
+        REA_MCP_TOOLS_LIST_PAGE_BYTES: "128",
+      },
+    });
+    expect(report.healthy).toBe(false);
+    expect(report.inventory).toBeNull();
+    const detail = report.checks.find(
+      ({ name }) => name === "transport",
+    )?.detail;
+    expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+    expect(detail).toContain("128 bytes");
+    expect(detail).toContain("source setting");
+    expect(detail).toContain("rea mcp doctor --json");
+  });
+
+  it.each(["tools/list", "prompts/list"])(
+    "distinguishes the SDK page limit on %s from a server refusal",
+    async (method) => {
+      const report = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpStartupProbeChild.mjs")],
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          REA_MCP_PROBE_MODE: `page-${method}`,
+          REA_MCP_TOOLS_LIST_PAGE_BYTES: "8192",
+        },
+      });
+      expect(report.healthy).toBe(false);
+      expect(report.inventory).toBeNull();
+      const detail = report.checks.find(
+        ({ name }) => name === "transport",
+      )?.detail;
+      expect(detail).toContain(method);
+      if (method === "tools/list") {
+        expect(detail).toContain("64 pages");
+        expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+        expect(detail).toContain("rea mcp doctor --json");
+      } else {
+        expect(detail).not.toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+      }
+    },
+  );
+});
+
 describe("production MCP doctor family scopes", () => {
   it.each([
     { families: "session", output: "off", cliParity: false },
+    { families: "session,managed", output: "compact", cliParity: true },
     { families: "session,application", output: "compact", cliParity: true },
   ] as const)(
     "reports a selected family scope healthy with its own inventory and digest ($output)",
