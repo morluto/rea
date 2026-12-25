@@ -505,6 +505,20 @@ it("routes offline MCP bindings to their hosted verifier lanes", async () => {
   });
 });
 
+it.each([
+  ["src/server/javascriptRecoveryToolBindings.ts", true],
+  ["src/cli/javascriptRecoveryCommands.ts", true],
+  ["src/server/webSourceLocationToolBindings.ts", false],
+])(
+  "JavaScript recovery verifier selection for %s is %s",
+  async (path, expected) => {
+    expect(await classifyPaths([path])).toMatchObject({
+      tier: "fast",
+      javascript_recovery: expected,
+    });
+  },
+);
+
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
   const reused = await classify(directory, base, base, "schedule", false, true);
