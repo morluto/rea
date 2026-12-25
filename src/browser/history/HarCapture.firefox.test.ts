@@ -35,7 +35,9 @@ const decode = (document: object) =>
 const limited = (document: object) =>
   decode(document).map(({ limitations }) =>
     limitations.some((text) =>
-      text.includes("declares Firefox 111.0.1 and leaves out values that HAR"),
+      text.includes(
+        "declares Firefox 76 or later and leaves out values that HAR",
+      ),
     ),
   );
 const { request, response } = historicalHar().log.entries[0]!;
@@ -67,12 +69,29 @@ it.each(OMISSIONS)(
 );
 
 it("reports every Firefox omission of one entry under one limitation", () => {
-  const [record] = decode(
-    firefoxHar([Object.assign({}, ...OMISSIONS.map((row) => row.override))]),
-  );
+  const override = {
+    ...cached(CACHE_ENTRY),
+    time: 0,
+    timings: {},
+    request: { ...request, headersSize: null },
+    response: { ...unsizedResponse, content: { mimeType: "image/png" } },
+  };
+  const [record] = decode(firefoxHar([override]));
+  expect(record?.reported).toEqual(expect.objectContaining(override));
   expect(
     record?.limitations.filter((text) => text.includes("leaves out values")),
   ).toHaveLength(1);
+});
+
+it("keeps an explicitly sensitive Firefox version out of the limitations", () => {
+  const capture = decodeHarCapture(
+    JSON.stringify(firefoxHar([{ timings: {} }])),
+    ["111.0.1"],
+  );
+  expect(capture.records[0]?.limitations.join(" ")).toContain(
+    "declares Firefox 76 or later",
+  );
+  expect(JSON.stringify(capture)).not.toContain("111.0.1");
 });
 
 it.each(["76.0", "107.0.1", "115.9.0esr", "154.0a1"])(
@@ -85,7 +104,7 @@ it.each(["76.0", "107.0.1", "115.9.0esr", "154.0a1"])(
       }),
     );
     expect(record?.limitations.join(" ")).toContain(
-      `declares Firefox ${version} and leaves out values`,
+      "declares Firefox 76 or later and leaves out values",
     );
   },
 );

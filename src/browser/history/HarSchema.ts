@@ -424,7 +424,8 @@ const allowObservedProducerRepresentations = (
     if (captureObject(body) && body.text === null) delete body.text;
   }
   const producer =
-    profile.label ?? `${profile.name} ${String(creator.version)}`;
+    profile.label ??
+    `${profile.name} ${typeof profile.version === "string" ? profile.version : `${String(profile.version.minimumMajor)} or later`}`;
   return {
     bracketedIpv6:
       adaptedEntries.length === 0
