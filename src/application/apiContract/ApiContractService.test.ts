@@ -388,6 +388,31 @@ it("keeps native JSON source excerpts internal while preserving the failure caus
 });
 
 it.each([
+  ["openapi-yaml", "openapi: 3.1.0\ninfo: { title: Notes, version: '1' }\n"],
+  ["graphql-sdl", "type Query { hello: String }\n"],
+])(
+  "names the %s format when the default JSON reader refuses that document",
+  async (format, text) => {
+    const { path } = await inputFile(text);
+    const resources = new ArtifactResourceScope();
+    try {
+      const result = await inspectApiContractEvidence({ path }, resources);
+      if (result.ok) throw new Error("Expected a syntax refusal");
+      const refusal = projectAnalysisError(result.error);
+      expect(refusal).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+        details: { issues: [{ path: ["path"], reason: "invalid_format" }] },
+      });
+      expect(refusal.remediation.action).toContain(format);
+      expect(refusal.details?.related_parameters).toEqual(["format"]);
+    } finally {
+      await resources.close();
+    }
+  },
+);
+
+it.each([
   [{ openapi: "2.0" }, "AnalysisTargetFailureError"],
   [
     {

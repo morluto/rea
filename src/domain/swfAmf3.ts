@@ -2,6 +2,9 @@ import type { SwfAmfValue } from "./formatMetadata/swfMetadata.js";
 
 export class InvalidPacket extends Error {}
 
+export type Packed = "int" | "uint" | "double";
+export type Collection = Pick<SwfAmfValue, "fixed" | "type_name" | "weak_keys">;
+
 interface Trait {
   readonly name: string;
   readonly keys: string[];
@@ -10,6 +13,7 @@ interface Trait {
 
 interface Cursor {
   byte(): number;
+  boolean(): boolean;
   double(): number | string;
   text(length: number): string;
   hex(length: number): string;
@@ -67,8 +71,12 @@ export class Amf3Values {
   read(
     marker: number,
     index: number,
-    put: (kind: SwfAmfValue["kind"], value?: SwfAmfValue["value"]) => void,
-    child: (key: string | number) => void,
+    put: (
+      kind: SwfAmfValue["kind"],
+      value?: SwfAmfValue["value"],
+      collection?: Collection,
+    ) => void,
+    child: (key: string | number, packed?: Packed) => void,
   ): void {
     switch (marker) {
       case 0:
@@ -90,7 +98,7 @@ export class Amf3Values {
       case 6:
         return put("string", this.#string());
     }
-    if (marker > 12) throw new InvalidPacket();
+    if (marker > 17) throw new InvalidPacket();
     const header = this.#uint();
     const count = header >> 1;
     if (!(header & 1)) {
@@ -128,6 +136,24 @@ export class Amf3Values {
       }
       case 12:
         return put("byte-array", this.input.hex(count));
+      case 13:
+      case 14:
+      case 15:
+      case 16: {
+        if (count > this.input.available()) throw new InvalidPacket();
+        const fixed = this.input.boolean();
+        const packed = (["int", "uint", "double"] as const)[marker - 13];
+        if (packed) put(`vector-${packed}`, count, { fixed });
+        else put("vector-object", count, { fixed, type_name: this.#string() });
+        for (let i = 0; i < count; i++) child(i, packed);
+        return;
+      }
+      case 17: {
+        if (count * 2 > this.input.available()) throw new InvalidPacket();
+        put("dictionary", count, { weak_keys: this.input.boolean() });
+        for (let i = 0; i < count * 2; i++) child(i);
+        return;
+      }
       default:
         throw new InvalidPacket();
     }

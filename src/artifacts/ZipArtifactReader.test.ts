@@ -13,7 +13,7 @@ import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgem
 import { once } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, zstdCompressSync } from "node:zlib";
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import { buffer } from "node:stream/consumers";
@@ -689,6 +689,47 @@ it("serves adjacent stored ZIP members from the read-ahead window", async () => 
     } finally {
       await admitted.handle.close();
     }
+  }
+});
+
+it("reads sequential ZIP members in bulk and still checks the source for each one", async () => {
+  const directory = await createTestTempDirectory("rea-zip-sequential-");
+  const path = join(directory, "sequential.zip");
+  const contents = Array.from({ length: 64 }, () => randomBytes(2048));
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const [index, content] of contents.entries())
+    await writer.add(
+      `member-${String(index).padStart(2, "0")}.bin`,
+      new Uint8ArrayReader(content),
+      { level: 0 },
+    );
+  await writeFile(path, await writer.close());
+
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new ZipArtifactReader(path, "zip", undefined, admitted);
+  const reads = vi.spyOn(admitted.handle, "read");
+  const checks = vi.spyOn(admitted.handle, "stat");
+  try {
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(contents.length);
+    reads.mockClear();
+    for (const [index, entry] of entries.entries()) {
+      checks.mockClear();
+      const bytes = await buffer(await reader.open(entry));
+      expect(bytes.equals(contents[index]!)).toBe(true);
+      expect(checks.mock.calls.length).toBeGreaterThanOrEqual(2);
+    }
+    expect(reads.mock.calls.length).toBeLessThan(contents.length / 2);
+
+    await appendFile(path, "changed carrier");
+    await expect(
+      hashReadable(await reader.open(entries.at(-1)!)),
+    ).rejects.toMatchObject({ integrityCheck: "container-identity" });
+  } finally {
+    reads.mockRestore();
+    checks.mockRestore();
+    await reader.close();
+    await admitted.handle.close();
   }
 });
 
@@ -1410,7 +1451,10 @@ it("rejects ZIP carrier mutation while a directory traversal is paused", async (
   }
 });
 
-it("rejects ZIP carrier mutation during member streaming", async () => {
+it.each([
+  ["grows", (path: string) => appendFile(path, "changed carrier")],
+  ["shrinks", (path: string) => truncate(path, 128)],
+])("rejects a ZIP that %s during member streaming", async (_change, mutate) => {
   const directory = await createTestTempDirectory("rea-zip-stream-mutation-");
   const path = join(directory, "stream.zip");
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -1429,11 +1473,14 @@ it("rejects ZIP carrier mutation during member streaming", async () => {
       for await (const _chunk of stream) {
         if (!mutated) {
           mutated = true;
-          await appendFile(path, "changed carrier");
+          await mutate(path);
         }
       }
     };
-    await expect(consume()).rejects.toMatchObject({ reason: "integrity" });
+    await expect(consume()).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
   } finally {
     await reader.close();
   }

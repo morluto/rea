@@ -74,6 +74,11 @@ const CHROME_VERIFICATION_ACTIONS = [
   HOST_APT_PACKAGES_ACTION,
 ];
 
+const BROWSER_OBSERVATION_INPUTS = [
+  "src/application/BrowserObservationService.ts",
+  "src/cli/browserCommands.ts",
+];
+
 const WEB_SCRIPT_EXPORT_INPUTS = [
   "src/cli/browserScenarioCommands.ts",
   "src/cli/webScriptCommands.ts",
@@ -592,6 +597,7 @@ const PATH_SCOPES = {
     "src/composition/webModules.ts",
     "src/resources/readStableArtifact.ts",
     "src/resources/ArtifactPaths.ts",
+    ...BROWSER_OBSERVATION_INPUTS,
     ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
@@ -825,6 +831,7 @@ const PATH_SCOPES = {
     "src/application/WebSourceLocation*.ts",
     "src/ports/WebSourceLocation*.ts",
     "src/application/ValidateSelectedWebScript.ts",
+    ...BROWSER_OBSERVATION_INPUTS,
     ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
     "src/server/webSourceLocationToolBindings.ts",
