@@ -1,6 +1,6 @@
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import {
   cliOutcomeFromProjection,
-  cliOutcomeFromResult,
   CliOutcome,
   cliAnalysisFailure,
   cliFailureOutcome,
@@ -143,7 +143,7 @@ export const runOnSessionTarget =
           signal,
           openBinaryTargetSelection(opening),
         ));
-    if (delivery === undefined) return cliOutcomeFromResult(result);
+    if (delivery === undefined) return directAnalysisOutcome(result);
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
@@ -202,7 +202,7 @@ export const runDirectOnTarget =
           : {}),
       },
     );
-    if (delivery === undefined) return cliOutcomeFromResult(result);
+    if (delivery === undefined) return directAnalysisOutcome(result);
     if (
       options.requireSourceEvidence === true &&
       result.ok &&

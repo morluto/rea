@@ -16,7 +16,9 @@ import { silentLogger } from "../../../src/logger.js";
 const registry = () => {
   const failure = {
     ok: false as const,
-    error: { code: "invalid_request", message: "Admitted target control" },
+    error: new AnalysisInputError("inspect", {
+      userMessage: "Admitted target control",
+    }),
   };
   const run = () =>
     vi.fn(async (_path: string, ..._rest: unknown[]) => failure);
@@ -50,7 +52,9 @@ const registry = () => {
     {},
     {
       runProviderAnalysis,
-      runSessionStatus: async () => ({ ok: false, error: null }),
+      runSessionStatus: () => {
+        throw new Error("Unexpected status request");
+      },
     },
   );
   const serve = async (argv: readonly string[]): Promise<unknown> => {
