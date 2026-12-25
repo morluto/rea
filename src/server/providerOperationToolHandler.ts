@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   CallToolResult,
   ServerContext,
@@ -18,11 +19,15 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
+import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
+import type { Evidence } from "../domain/evidence.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ok } from "../domain/result.js";
 import type { RecoveryAdmission } from "../application/investigation/InvestigationRetention.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { mcpProgressReporter } from "./mcpProgress.js";
 import { logToolExecution } from "./toolLogging.js";
@@ -54,6 +59,59 @@ export interface ProviderOperationDependencies {
   readonly evidenceById: EvidenceLookup | undefined;
   readonly withAdmittedAnalysis: WithAdmittedAnalysis;
 }
+
+const projectRetainedArtifactInventory = (
+  projected: AnalysisErrorProjection,
+  inventory: Evidence | undefined,
+): AnalysisErrorProjection => {
+  const details = projected.details;
+  const diagnostics = details?.diagnostics;
+  if (inventory?.operation !== "inventory_artifact" || !isRecord(diagnostics))
+    return projected;
+  const execution = diagnostics.partial_observation;
+  if (!isRecord(execution) || !isRecord(execution.result)) return projected;
+  const { result, sourceEvidence } = execution;
+  if (!Array.isArray(result.substeps) || !Array.isArray(sourceEvidence))
+    return projected;
+
+  const reference = {
+    kind: "retained-evidence",
+    evidence_id: inventory.evidence_id,
+  };
+  const inventoryWithoutCallerPath = { ...inventory };
+  delete inventoryWithoutCallerPath.caller_input_path;
+  const replaceDuplicate = (evidence: JsonValue): JsonValue => {
+    if (!isRecord(evidence) || evidence.evidence_id !== inventory.evidence_id)
+      return evidence;
+    const expected =
+      evidence.caller_input_path === undefined
+        ? inventoryWithoutCallerPath
+        : inventory;
+    return isDeepStrictEqual(evidence, expected) ? reference : evidence;
+  };
+
+  return {
+    ...projected,
+    details: {
+      ...details,
+      diagnostics: {
+        ...diagnostics,
+        partial_observation: {
+          ...execution,
+          sourceEvidence: sourceEvidence.map(replaceDuplicate),
+          result: {
+            ...result,
+            substeps: result.substeps.map((step) =>
+              isRecord(step) && step.evidence !== undefined
+                ? { ...step, evidence: replaceDuplicate(step.evidence) }
+                : step,
+            ),
+          },
+        },
+      },
+    },
+  };
+};
 
 export const createProviderOperationToolHandler =
   (
@@ -123,18 +181,32 @@ export const createProviderOperationToolHandler =
               ),
           );
           if (!execution.ok) {
-            const primary = primaryAnalysisError(execution.error);
-            const retainPartialInventory =
+            const { error } = execution;
+            const primary = primaryAnalysisError(error);
+            const completedFileInventory =
               operation === "inspect_artifact" &&
-              primary instanceof ArtifactOperationError &&
-              primary.readerLimit?.parameter ===
-                "artifact_limits.android_super_image.record_count";
+              typeof parameters.path === "string" &&
+              error instanceof ProviderAdapterError &&
+              error.operation === "close_binary";
+            const retainPartialInventory =
+              completedFileInventory ||
+              (operation === "inspect_artifact" &&
+                primary instanceof ArtifactOperationError &&
+                primary.readerLimit?.parameter ===
+                  "artifact_limits.android_super_image.record_count");
             return progress.complete(
               await (retainPartialInventory
                 ? server.delivery.toPartialErrorToolResult(
-                    execution.error,
+                    error,
                     contract.returnsTargetContent,
                     dependencies.recordEvidence,
+                    completedFileInventory
+                      ? (projected, evidenceId) =>
+                          projectRetainedArtifactInventory(
+                            projected,
+                            dependencies.evidenceById?.(evidenceId),
+                          )
+                      : undefined,
                   )
                 : server.delivery.toCallToolResult(execution, contract)),
             );
