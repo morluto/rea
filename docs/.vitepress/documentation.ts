@@ -496,6 +496,11 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
+      guideAtRoute(
+        "Minecraft region files",
+        "/anvil-regions",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute(
         "Java serialization streams",
@@ -615,6 +620,7 @@ export const documentationSections = [
         "/ghidra-provider",
         "providers/",
       ),
+      guideAtRoute("Caller-selected dSYM companions", "/dsym", "providers/"),
       guideAtRoute(
         "DOS MZ and COM analysis with Ghidra",
         "/ghidra-dos",

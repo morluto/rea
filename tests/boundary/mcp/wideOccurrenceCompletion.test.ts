@@ -2,6 +2,10 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { processTest } from "../../support/process/processFixture.js";
 
+const fixture = fileURLToPath(
+  new URL("../../fixtures/promptOccurrenceCompletion.ts", import.meta.url),
+);
+
 processTest.for([3, 130_000])(
   "completes an authenticated inventory with %i child occurrences on the server stack",
   async (count, { processes }) => {
@@ -9,12 +13,7 @@ processTest.for([3, 130_000])(
       "--max-old-space-size=4096",
       "--import",
       "tsx",
-      fileURLToPath(
-        new URL(
-          "../../fixtures/promptOccurrenceCompletion.ts",
-          import.meta.url,
-        ),
-      ),
+      fixture,
       String(count),
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
@@ -23,5 +22,28 @@ processTest.for([3, 130_000])(
       total: count + 1,
       hasMore: count + 1 > 100,
     });
+  },
+);
+
+processTest(
+  "stops a cached occurrence scan on SDK cancellation and returns the same page on retry",
+  async ({ processes }) => {
+    const count = 2_048;
+    const result = await processes.run(process.execPath, [
+      "--import",
+      "tsx",
+      fixture,
+      String(count),
+      "cancel",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report).toMatchObject({
+      values: 100,
+      total: count + 1,
+      hasMore: true,
+    });
+    expect(report.cancelled_after).toBeGreaterThan(0);
+    expect(report.cancelled_after).toBeLessThan(count + 1);
   },
 );

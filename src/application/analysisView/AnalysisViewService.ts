@@ -4,6 +4,7 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { projectAnalysisErrorWithoutCapturedOutput } from "../../domain/analysisErrorProjection.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
+import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { readImmutableEvidenceBundle } from "../EvidenceBundleFiles.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../../domain/analysisView/analysisViewErrors.js";
@@ -402,13 +403,26 @@ export const executeRetainedSummaryOperation = async <
     if (!ready.ok) return ready;
   }
   const executed = await service.execute(operation, providerInput, options);
-  return !executed.ok || detail !== "summary"
-    ? executed
-    : projectRetainedAnalysis(
-        executed.value,
-        retention,
-        view ?? { kind: "summary" },
-      );
+  if (!executed.ok || detail !== "summary") return executed;
+  return projectCompletedRetainedAnalysis(
+    executed.value,
+    retention,
+    view ?? { kind: "summary" },
+    options?.signal,
+  );
+};
+
+export const projectCompletedRetainedAnalysis = async (
+  evidence: Evidence,
+  retention: AnalysisViewRetention,
+  view: AnalysisViewRequest,
+  signal: AbortSignal | undefined,
+): Promise<Result<Evidence, AnalysisError>> => {
+  if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
+  const completed = completeProviderEvidence(evidence, signal);
+  return completed.ok
+    ? projectRetainedAnalysis(completed.value, retention, view)
+    : completed;
 };
 
 export const projectRetainedAnalysis = (

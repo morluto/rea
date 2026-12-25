@@ -1,6 +1,18 @@
-import type { AbcPools } from "./swfAbc.js";
+import type { AbcPools, LookupKey } from "./swfAbc.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
 import type { ScriptExpressions } from "./swfScriptExpressions.js";
+
+export const lookupLabel = (
+  source: ScriptExpressions,
+  notation: string,
+  id: number,
+  key: LookupKey,
+) => {
+  if (typeof key === "string") return `${id}, ${source.string(key).text}`;
+  if ("privateIndex" in key)
+    return `${notation}.privateName(${id}, ${key.privateIndex}, ${source.string(key.name).text})`;
+  return `${notation}.qname(${id}, ${source.string(key.namespace).text}, ${source.string(key.name).text})`;
+};
 
 type IntegerPush = 0x24 | 0x25 | 0x2d | 0x2e;
 export const isIntegerPush = (op: number | undefined): op is IntegerPush =>

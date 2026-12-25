@@ -144,7 +144,7 @@ export const loadToonEncoder = (): Toon =>
 
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const document = new Document(value, (_key: unknown, item: unknown) => {
+  const quoteBlankLines = (_key: unknown, item: unknown) => {
     if (
       typeof item !== "string" ||
       !item.endsWith("\n") ||
@@ -155,6 +155,9 @@ const formatYaml = (value: unknown): string => {
     const scalar = new Scalar(item);
     scalar.type = Scalar.QUOTE_DOUBLE;
     return scalar;
+  };
+  const document = new Document(value, quoteBlankLines, {
+    aliasDuplicateObjects: false,
   });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;

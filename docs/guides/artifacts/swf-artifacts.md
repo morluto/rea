@@ -1,9 +1,9 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
-its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
-(LZMA, SWF 13 and later).
+list vector shapes, event sounds, audio streams, binary data and ActionScript
+blocks from the movie and its sprites. The reader inventories FWS (stored),
+CWS (zlib) and ZWS (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
 `.swf` extension cannot identify a movie from a single byte.
@@ -286,8 +286,12 @@ pool change or register store.
 
 MTASC can place a register update before the loop test and skip it on
 entry. REA prints the step in a `for` header when the back edge returns
-to that exact update. The initializer stays before the loop. A step that
-writes back to the same register can appear as `register2++` or `register2--`.
+to that exact update. The initializer stays before the loop. A conditional
+jump to the step becomes `continue` and a jump past the back edge becomes
+`break`. A nested counter first set in the body stays local to that part
+of the listing, since the outer loop can run zero times. If a later loop
+initializes the same register, its body gets a fresh declaration. A step
+that writes back to the same register can appear as `register2++` or `register2--`.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
@@ -386,6 +390,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
+It also recognizes Apache Royale ASC exports that read the script global
+from scope zero and reuse a single lookup of the base class. The script
+must start with an empty scope stack for that scope lookup.
 Source file, line and local debug records can appear before the global
 scope lookup and after the export. Byte offsets still include those
 records. A file record must refer to an existing string.
@@ -529,7 +536,10 @@ local assignment. A Boolean conversion stays visible. For example,
 `var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
 before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
-reads its value.
+reads its value. A loop body can introduce a local for the current key or
+value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
+be outside any conditional arm within the loop. REA stops tracking the
+new local at the loop test, which can run before the first iteration.
 
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
@@ -599,6 +609,11 @@ name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), ke
 calls the method named by ABC pool entry 1. The two strings retain the
 namespace URI and local name, even if either contains a dot. The URI
 does not identify a package or establish the type of `map`.
+
+For a private name, `AVM2.getlex(AVM2.privateName(2, 3, "_amount"))`
+looks up multiname 2 with private namespace 3 and local name `_amount`.
+The namespace index matters because two private namespaces in one ABC
+block can have the same URI. Compare these indexes within that block.
 
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
@@ -861,6 +876,10 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
+A compiler can place file, line or local debug records before the first
+case or between a return and the next case. REA checks each record up to
+the case target. A target inside a record is malformed.
+
 A `lookupswitch` can produce a `switch` when an arm returns, throws,
 falls through or jumps to a shared exit after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
@@ -878,7 +897,9 @@ A conditional return or throw stays inside its guard. Any jump skipped after tha
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 In nested switches, a skipped jump can also land on the enclosing arm's
-own verified jump immediately before the next label.
+own verified jump immediately before the next label. The final inner case
+can end at that jump when an earlier outer `break` proves the destination.
+A label that points directly at the jump has an empty body.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
 through the inner table returns or throws. An inner `break` resumes the
@@ -893,6 +914,12 @@ A guard or nested case that jumps directly to the test can use `continue`
 to skip the statements between the switch and the test. A final case can
 do this when an earlier case identifies the next instruction as the switch
 exit. The listing resumes the enclosing case there.
+
+If a jump leaves the loop as well as the switch, the listing names
+the loop. For example, `break loop4;` exits the loop whose bytecode
+label is at offset 4. A plain `break;` in the same case exits only the
+switch. The reader checks that the loop's conditional back edge ends
+exactly at the labeled break's target.
 A case can have a loop of its own. The loop body and test must both fit
 before the next case or shared exit, and the test must branch back to
 the loop's label.
@@ -920,7 +947,22 @@ real start. REA skips that pair. Only an uncompressed movie can report
 a direct `source_location`. An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
-checks the tag code and character ID and ignores the offset.
+checks the tag code, character ID and any JPEG4 deblocking setting and
+ignores the offset. For separate opacity data, it also checks dimensions.
+
+[`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
+and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
+may store opacity separately from the JPEG. Select both `images/1.jpeg`
+and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
+contains the original compressed bytes. Its declared dimensions come from
+the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
+Extraction preserves the stream even if it cannot be inflated.
+
+The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
+256 for the fixed-point value. REA does not apply this filter. A split
+outside the tag or an extra alpha plane on a PNG or GIF leaves the full
+tag payload available as `.bin`. The filter setting remains available on a
+rejected image if both bytes are present.
 
 ### Extract vector shapes
 
@@ -942,6 +984,11 @@ solid or gradient paint. Matching endpoints can stay open. A stroke
 with scaling disabled on both axes uses a fixed width in pixels.
 Different caps at opposite ends, pixel hinting and scaling on just one
 axis require the raw shape.
+
+A new [style table](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=129)
+starts a drawing layer. REA draws each layer's fills before its strokes.
+A fill in a later layer can cover a stroke in an earlier one.
+
 For linear and radial gradients, REA maps the
 [gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
 through the shape's matrix. `DefineShape4` can also specify a focal point,
@@ -954,7 +1001,7 @@ For a shape that needs another paint style, has incomplete geometry or
 exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
-share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
+share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
 share the media allowance described below.
 
 For a limited shape, `conversion_limits` lists each control that blocked
@@ -1002,6 +1049,47 @@ Artifact comparison checks these fields and `seek_samples` at matching
 logical paths. A codec may ignore some of these fields. REA does not
 validate individual MP3 frames or apply playback effects. Only stored
 media in an uncompressed FWS movie gets a physical `source_location`.
+
+### Extract streaming audio
+
+For a combined file, artifact comparison checks the header code, sprite ID,
+format, rate code, sample size, channels, samples per block, latency, first
+and last frames, block count and total sample count.
+
+For each block, artifact comparison checks the header code, sprite ID,
+frame, format, rate code, sample size, channels, samples per block,
+latency, sample count and seek count. Offsets can differ.
+
+For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
+The file omits SWF block headers. It does not apply seek counts, insert
+silence for missing blocks or mix sprite audio. Its `source_location` is
+null. A short MP3 prefix, duplicate block in a frame or empty stream
+prevents assembly. The reader still exposes the blocks it kept.
+
+If a combined file exceeds the shared media allowance, check
+`conversion_limits` on its first block for the minimum needed. Individual
+blocks remain available. Event sounds use the allowance first, followed
+by combined streams in header order and then shapes.
+
+Select `audio/streams/1/3.bin` to extract the first stream's block for
+frame 3. The first number counts readable
+`SoundStreamHead` and `SoundStreamHead2` tags in definition order across all
+timelines, starting at 1. A sprite has
+its own stream and frame count. Check `sprite_id` for the sprite's
+character ID. A null value identifies the main timeline.
+
+Each entry contains the [stored codec data](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=185)
+from one `SoundStreamBlock`. MP3 entries exclude the four bytes for
+`sample_count` and signed `seek_samples`. Read those fields in the block's
+`format_metadata`. The stream header declares an average `samples_per_block`
+and, for MP3, a signed `latency_seek`. A block may contain zero samples.
+
+If an MP3 block has fewer than four bytes, REA keeps the entire block.
+Missing counts are null and artifact comparison marks those fields as
+unreadable. A damaged header ends the previous stream. REA skips blocks
+without a readable header on their timeline and keeps only the first block
+per frame in each stream. These cases mark coverage as `unknown` and leave
+later entries available when the tag boundaries are intact.
 
 ### Extract binary data
 

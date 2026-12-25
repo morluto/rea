@@ -31,6 +31,7 @@ export const storesLocal = (opcode: number | undefined) =>
 export class Avm2Locals {
   readonly #inlineWrites = new Set<string>();
   readonly #names = new Map<number, string>([[0, "this"]]);
+  readonly #loopLocals: { index: number; end: number }[] = [];
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
   #savedRegister: number | undefined;
@@ -74,6 +75,11 @@ export class Avm2Locals {
   }
 
   beginInstruction(op: number) {
+    while (
+      this.#loopLocals.length &&
+      this.#loopLocals.at(-1)!.end <= this.source.offset
+    )
+      this.#names.delete(this.#loopLocals.pop()!.index);
     if (
       this.#initializer &&
       (this.source.offset >= this.#initializer.end ||
@@ -203,7 +209,12 @@ export class Avm2Locals {
     this.#initializer = undefined;
   }
 
-  assign(index: number, conditional: boolean, guardEnd?: number) {
+  assign(
+    index: number,
+    conditional: boolean,
+    guardEnd?: number,
+    loopBodyEnd?: number,
+  ) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
     if (index === 0) throw new ScriptStop("unsupported", this.source.offset);
@@ -224,10 +235,12 @@ export class Avm2Locals {
       return;
     }
     const name = `local${index}`;
-    if (conditional || this.limits.guarded)
+    if ((conditional && loopBodyEnd === undefined) || this.limits.guarded)
       throw new ScriptStop("unsupported", this.source.offset);
     this.#declare(name, value.text);
     this.#names.set(index, name);
+    if (loopBodyEnd !== undefined)
+      this.#loopLocals.push({ index, end: loopBodyEnd });
   }
 
   swap(conditional: boolean) {
