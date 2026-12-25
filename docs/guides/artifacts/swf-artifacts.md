@@ -284,6 +284,11 @@ the start of a statement with an empty stack. For example,
 The body must be a straight sequence of statements without a constant
 pool change or register store.
 
+MTASC can place a register update before the loop test and skip it on
+entry. REA prints the step in a `for` header when the back edge returns
+to that exact update. The initializer stays before the loop. A step that
+writes back to the same register can appear as `register2++` or `register2--`.
+
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
