@@ -16,7 +16,7 @@ export const VECTOR_TABLE_STEP_BYTES = 32;
 const YIELD_BYTES = 1024 * 1024;
 const YIELD_PAIRS = 1 << 22;
 const YIELD_BASES = 1 << 20;
-const YIELD_HANDLERS = 1 << 16;
+const YIELD_WORDS = 1 << 18;
 const NEARBY_BASES = 16;
 
 export interface VectorTableCode {
@@ -325,21 +325,40 @@ const firstAfter = (
   return offsets[low];
 };
 
+type Pace = (words: number) => Promise<void>;
+
+const paceBy = (checkActive?: () => void): Pace => {
+  let untilYield = YIELD_WORDS;
+  return async (words) => {
+    untilYield -= words;
+    if (untilYield >= 0) return;
+    untilYield = YIELD_WORDS;
+    await breathe(checkActive);
+  };
+};
+
+const NEARBY_BYTES = NEARBY_BASES * BASE_STEP_BYTES;
+
 const supportsBaseAlone = async (
   bytes: Buffer,
   { start, end }: { readonly start: number; readonly end: number },
   base: number,
-  checkActive?: () => void,
+  pace: Pace,
 ): Promise<boolean> => {
   const targets = new Set<number>();
   for (let offset = start; offset + 4 <= end; offset += 4) {
-    if (offset % YIELD_BYTES === 0) await breathe(checkActive);
+    if (offset % YIELD_BYTES === 0) await pace(YIELD_BYTES / 4);
     const word = readUint32At(bytes, offset, true);
     const target = word - 1 - base;
-    if (word % 2 === 1 && target >= start && target < end) targets.add(target);
+    if (
+      word % 2 === 1 &&
+      target >= start - NEARBY_BYTES &&
+      target < end + NEARBY_BYTES
+    )
+      targets.add(target);
   }
   const matchesAt = async (shift: number): Promise<number> => {
-    if (targets.size > YIELD_HANDLERS) await breathe(checkActive);
+    await pace(targets.size + 1);
     let matches = 0;
     for (const target of targets) {
       const at = target + shift;
@@ -347,6 +366,7 @@ const supportsBaseAlone = async (
     }
     return matches;
   };
+  await pace((end - start) / 4);
   const own = await matchesAt(0);
   if (!standsOut(own, 0)) return false;
   for (let step = 1; step <= NEARBY_BASES; step += 1)
@@ -355,48 +375,35 @@ const supportsBaseAlone = async (
   return true;
 };
 
-const tablesByRegion = (
-  tables: readonly VectorTableCode[],
-): ReadonlyMap<number, readonly VectorTableCode[]> => {
-  const byRegion = new Map<number, VectorTableCode[]>();
-  for (const table of tables) {
-    const region = memoryRegion(table.resetCode);
-    const known = byRegion.get(region);
-    if (known === undefined) byRegion.set(region, [table]);
-    else known.push(table);
-  }
-  return byRegion;
-};
-
 export const placeVectorTables = async (
   bytes: Buffer,
   tables: readonly VectorTableCode[],
   { programsByRegion }: PointerCheck,
   checkActive?: () => void,
 ): Promise<ReadonlyMap<number, FunctionPointerEvidence>> => {
-  const resetClaims = await readResetClaims(bytes, tables, checkActive);
-  const inRegion = tablesByRegion(tables);
-  const canHoldTable = (address: number, resetCode: number): boolean =>
-    memoryRegion(address) === memoryRegion(resetCode) &&
-    (address % VECTOR_TABLE_ALIGNMENT_BYTES === 0 || tables.length === 1);
   const fitting = new Map<number, FunctionPointerEvidence[]>();
-  let untilYield = 0;
-  for (const [region, programs] of programsByRegion)
-    for (const evidence of programs) {
-      const { base } = evidence;
-      const onCode: VectorTableCode[] = [];
-      for (const table of inRegion.get(region) ?? []) {
-        untilYield -= table.handlers.length;
-        if (untilYield < 0) {
-          await breathe(checkActive);
-          untilYield = YIELD_HANDLERS;
-        }
-        if (handlersLandOnCode(bytes, table, base)) onCode.push(table);
-      }
-      for (const [at, { tableOffset, resetCode }] of onCode.entries()) {
-        if (!canHoldTable(base + tableOffset, resetCode)) continue;
+  const pace = paceBy(checkActive);
+  for (const [region, programs] of programsByRegion) {
+    if (programs.length === 0) continue;
+    const inRegion = tables.filter(
+      ({ resetCode }) => memoryRegion(resetCode) === region,
+    );
+    const resetClaims = await readResetClaims(bytes, inRegion, checkActive);
+    const canHoldTable = (address: number): boolean =>
+      memoryRegion(address) === region &&
+      (address % VECTOR_TABLE_ALIGNMENT_BYTES === 0 || tables.length === 1);
+    for (const evidence of programs)
+      for (const [index, table] of inRegion.entries()) {
+        const { base } = evidence;
+        const { tableOffset, resetCode, handlers } = table;
+        await pace(handlers.length);
+        if (
+          !canHoldTable(base + tableOffset) ||
+          !handlersLandOnCode(bytes, table, base)
+        )
+          continue;
         const rival = Math.min(
-          onCode[at + 1]?.tableOffset ?? Infinity,
+          inRegion[index + 1]?.tableOffset ?? Infinity,
           firstAfter(resetClaims.get(resetCode) ?? [], tableOffset) ?? Infinity,
         );
         if (
@@ -405,7 +412,7 @@ export const placeVectorTables = async (
             bytes,
             { start: tableOffset, end: rival },
             base,
-            checkActive,
+            pace,
           ))
         )
           continue;
@@ -414,7 +421,7 @@ export const placeVectorTables = async (
           evidence,
         ]);
       }
-    }
+  }
   return new Map(
     [...fitting].flatMap(([tableOffset, [only, ...others]]) =>
       only === undefined || others.length > 0

@@ -618,6 +618,29 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     expect(await confirmedTableOffsets(file)).toEqual([0x2000]);
   });
 
+  it("does not place a table past another one whose handlers it cannot read as code", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    file.writeUInt32LE(0x080080ff, 0x2004);
+    file.writeUInt16LE(0xb672, 0x20fe);
+    file.writeUInt32LE(0x08008141, 0x2000 + 15 * 4);
+    file.writeUInt16LE(0xbf40, 0x2140);
+    file.writeUInt16LE(0x4770, 0x2142);
+    expect(await confirmedTableOffsets(file)).not.toContain(0);
+  });
+
+  it("counts pointers that reach the compared bytes only from a nearby base", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    for (let index = 0; index < 8; index += 1) {
+      const own = 0x800 + 34 * index;
+      const nearby = 0x1e10 + 34 * index;
+      file.writeUInt16LE(0xb510, own);
+      file.writeUInt16LE(0xb510, nearby);
+      file.writeUInt32LE((0x08006000 + own) | 1, 0x600 + 4 * index);
+      file.writeUInt32LE((0x08006200 + nearby) | 1, 0x640 + 4 * index);
+    }
+    expect(await confirmedTableOffsets(file)).not.toContain(0);
+  });
+
   it("does not accept bytes that support the bases next to it just as well", async () => {
     const file = revisionPair(0x2000, undefined, 0x08008000);
     for (let index = 0; index < 24; index += 1)

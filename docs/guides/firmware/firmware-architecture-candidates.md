@@ -60,10 +60,11 @@ Every call runs six static byte detectors over the examined prefix
     these hold for exactly one: its Reset and at least 80% of its handlers land on
     code, its own address is in the same memory region and 128-byte aligned (a
     file's only table may be unaligned), and the code belongs to this table's
-    program. A second table between it and its Reset can mean that the code is
-    another revision's. It counts even when it is damaged, as long as its stack
-    pointer, Reset and HardFault entries remain. REA then accepts the base only when the
-    bytes before that second table support it on their own.
+    program. Another table between it and its Reset can mean that the code is
+    another revision's. Any table there counts, and so does a damaged one that
+    keeps its stack pointer, the same Reset and its HardFault entry. REA then
+    accepts the base only when the bytes before that second table support it on
+    their own.
     `function_pointers` gives the matches, and the most that any other base has. This finds firmware that starts after a bootloader or
     a SoftDevice, such as `0x8004000` or `0x26000`, or behind an update header.
   - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
@@ -78,10 +79,12 @@ Every call runs six static byte detectors over the examined prefix
   few function pointers, programs whose handlers come before their table, or
   tables whose offset is not a multiple of 32. When a file holds the start of one
   revision and then another whose first words are erased, the base fits the code
-  of the second. The check compares every possible
-  pointer with every function start that could match it. When that needs more than
-  `max_pointer_comparisons`, `limitations` gives the number to raise it to and
-  coverage is `partial`.
+  of the second.
+
+  The check compares every possible pointer with every function start that could
+  match it. When that needs more than `max_pointer_comparisons`, coverage is
+  `partial` and `limitations` says which value finishes the check, or to lower
+  `max_scan_bytes` when that value is above the ceiling.
 
 - **Opening the candidate**: Because the vector table does not identify a specific
   M profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
