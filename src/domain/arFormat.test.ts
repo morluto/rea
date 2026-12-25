@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
-import { readArHeader, arInlineName, ArNameTable } from "./arFormat.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import {
+  readArHeader,
+  arInlineName,
+  ArNameTable,
+  recognizeArPrefix,
+} from "./arFormat.js";
 
 const header = (name: string) =>
   Buffer.from(
@@ -83,13 +87,19 @@ it("keeps invalid optional numeric fields unknown and accepts space-padded value
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
-  expect(hasDebPackageHeader(prefix("debian-binary/"))).toBe(true);
-  expect(hasDebPackageHeader(prefix(" debian-binary/"))).toBe(false);
+  const deb = { format: "deb", hasMemberHeader: true };
+  const ar = { format: "ar", hasMemberHeader: true };
+  expect(recognizeArPrefix(prefix("debian-binary/"))).toEqual(deb);
+  expect(recognizeArPrefix(prefix(" debian-binary/"))).toEqual(ar);
   const bsd = prefix("#1/13", "debian-binary\0");
   bsd.write("13        ", 8 + 48, "ascii");
-  expect(hasDebPackageHeader(bsd)).toBe(true);
+  expect(recognizeArPrefix(bsd)).toEqual(deb);
+  expect(recognizeArPrefix(bsd.subarray(0, 68))).toEqual(ar);
   bsd[8 + 58] = 0;
-  expect(hasDebPackageHeader(bsd)).toBe(false);
+  expect(recognizeArPrefix(bsd)).toEqual({
+    format: "ar",
+    hasMemberHeader: false,
+  });
 });
 
 it("preserves GNU whitespace and rejects missing delimiters and interior BSD NULs", () => {

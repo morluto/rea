@@ -1238,6 +1238,28 @@ describe("GhidraClient", () => {
     expect(value.slice(-4)).toBe("xxxx");
   });
 
+  it.each([
+    ["success", 1],
+    ["malformed", 0],
+  ] as const)(
+    "reports a %s start ready %i times",
+    async (mode, expectedCalls) => {
+      const launcher = new FixtureLauncher(mode);
+      const onReady = vi.fn(async (_signal: AbortSignal) => {});
+      const client = clientFor({
+        launch: async (session) => {
+          const launched = await launcher.launch(session);
+          return launched.ok ? ok({ ...launched.value, onReady }) : launched;
+        },
+      });
+      const started = await client.start();
+      expect(started.ok).toBe(expectedCalls === 1);
+      expect(onReady).toHaveBeenCalledTimes(expectedCalls);
+      for (const [signal] of onReady.mock.calls)
+        expect(signal).toBeInstanceOf(AbortSignal);
+    },
+  );
+
   it("completes the same authenticated handshake over loopback TCP", async () => {
     const launcher = new FixtureLauncher();
     const client = clientFor(launcher, {
@@ -1386,6 +1408,9 @@ it.skipIf(process.platform === "win32")(
       if (socketRoot === undefined)
         throw new Error("Expected a separate socket root");
       await expectRemoved(launcher.runtimeRoots[0]);
+      expect(first.error.cleanupFailure?.cleanupResources).toEqual([
+        socketRoot.path,
+      ]);
       await expect(access(socketRoot.path)).resolves.toBeUndefined();
       const retry = await client.start();
       if (retry.ok) throw new Error("Restart lost the retained socket root");
@@ -1400,6 +1425,7 @@ it.skipIf(process.platform === "win32")(
         ok: true,
         value: null,
       });
+      expect(first.error.cleanupFailure?.cleanupResources).toEqual([]);
       await expect(access(socketRoot.path)).rejects.toMatchObject({
         code: "ENOENT",
       });

@@ -63,6 +63,81 @@ const completeModelArguments = (
 ];
 
 cliTest(
+  "reads a shard index and pages retained mappings without shard files",
+  async ({ cli }) => {
+    const path = join(
+      await createTestTempDirectory("rea-index-"),
+      "model.safetensors.index.json",
+    );
+    const bytes = Buffer.from(
+      JSON.stringify({
+        metadata: { total_parameters: 8, total_size: 32 },
+        weight_map: {
+          "a.weight": "one.safetensors",
+          "a.bias": "one.safetensors",
+          "b.weight": "two.safetensors",
+        },
+      }),
+    );
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: completeModelArguments(path, "--hash", "full"),
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = modelArtifactSchema.parse(
+      INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(result.json)
+        .normalized_result,
+    );
+    const facts = {
+      tensor_count: 3,
+      shard_count: 2,
+      declared_total_size: "32",
+      declared_total_parameters: "8",
+    };
+    expect(report).toMatchObject({
+      format: "safetensors-index",
+      shard_index: facts,
+      artifact: {
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        header_length: bytes.length,
+      },
+      totals: { parameter_count: null, tensor_bytes: null, by_type: [] },
+      tensors: [],
+      coverage: { storage_sizes: "partial", tensor_ranges: "partial" },
+    });
+    expect(report.metadata.slice(3)).toMatchObject([
+      { key: "shard_counts.one.safetensors", value: 2, json_pointer: null },
+      { key: "shard_counts.two.safetensors", value: 1, json_pointer: null },
+    ]);
+    const call = await modelMcp.session.call();
+    const summary = evidenceResult(
+      await call("inspect_model_artifact", { path }),
+      modelArtifactSummaryViewResultSchema,
+    );
+    expect(summary.summary.shard_index).toEqual(facts);
+    await unlink(path);
+    const page = parseModelView(
+      await call("inspect_analysis_view", {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: summary.parent_evidence_id,
+        },
+        view: {
+          kind: "model-artifact",
+          collection: "metadata",
+          keys: ["weight_map.a.bias"],
+          fields: ["key", "value"],
+        },
+      }),
+      "Incorrect model view",
+    );
+    expect(page.items).toMatchObject([
+      { key: "weight_map.a.bias", value: "one.safetensors" },
+    ]);
+  },
+);
+
+cliTest(
   "preserves Python 2 OrderedDict names through the model CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-python2-state-dict-");

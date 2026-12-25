@@ -6,6 +6,7 @@ import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
+const repository = gitRepository();
 const plan = planChanges(
   {
     event: process.env.GITHUB_EVENT_NAME,
@@ -18,7 +19,7 @@ const plan = planChanges(
     commentMerge: process.env.CI_COMMENT_MERGE,
     baselineReason: process.env.BASELINE_REASON,
   },
-  gitRepository(),
+  repository,
 );
 const {
   tier,
@@ -40,7 +41,7 @@ if (
 ) {
   try {
     writeFileSync(
-      ".git/test-selection-shadow.json",
+      repository.gitPath("test-selection-shadow.json"),
       JSON.stringify({
         version: 1,
         sha: process.env.GITHUB_SHA,

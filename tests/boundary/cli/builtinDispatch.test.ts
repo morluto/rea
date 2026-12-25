@@ -115,6 +115,37 @@ const shell = () =>
     ],
   });
 
+it("reports a missing command for --schema in the requested format", async () => {
+  const run = (...args: string[]) =>
+    serveInProcessCli(shell(), ["--schema", ...args]);
+  const error = {
+    code: "PARSE_ERROR",
+    message: expect.stringContaining("rea <command> --schema"),
+  };
+  const plain = await run();
+  expect(plain.exitCode).toBe(1);
+  expect(plain.stdout).toContain("--schema requires a command");
+  const json = await run("--json");
+  expect(json.exitCode).toBe(1);
+  expect(JSON.parse(json.stdout)).toMatchObject(error);
+  const full = await run("--full-output", "--json");
+  expect(full.exitCode).toBe(1);
+  expect(JSON.parse(full.stdout)).toMatchObject({
+    ok: false,
+    error,
+    meta: { command: "rea" },
+  });
+  const lines = await run("--format=jsonl");
+  expect(lines.exitCode).toBe(1);
+  expect(JSON.parse(lines.stdout)).toMatchObject({
+    type: "error",
+    result: error,
+  });
+  const help = await run("--help");
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout).toContain("Usage: rea <command>");
+});
+
 it.for([
   ["fixture", "--mcp", "--help", "--json"],
   ["fixture", "--mcp", "--schema", "--json"],

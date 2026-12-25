@@ -4,7 +4,6 @@ import {
   chmod,
   copyFile,
   lstat,
-  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -14,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { release } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -25,6 +24,12 @@ import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readStableFileBytes } from "../filesystem/readStableFileBytes.js";
 import { execFileOutput } from "./ExecFileOutput.js";
+import {
+  privatelyOwned,
+  realAncestors,
+  trustedCacheDirectory,
+  withoutAclWriteGrants,
+} from "./PrivateCacheDirectory.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
@@ -42,8 +47,6 @@ const manifestSchema = z.strictObject({
   size: z.int().positive(),
 });
 
-const STICKY = 0o1000;
-
 export const defaultDarwinHelperCacheDirectory = (home: string): string =>
   appendCallerPath(home, "Library/Caches/rea/process-helper", "darwin");
 
@@ -58,58 +61,6 @@ export const darwinHelperCacheDirectory = (selection: {
   !isAbsolute(selection.home)
     ? undefined
     : defaultDarwinHelperCacheDirectory(selection.home);
-
-const privatelyOwned = (stats: Stats, uid: number): boolean =>
-  stats.uid === uid && (stats.mode & 0o022) === 0;
-
-const ancestorsTrusted = async (
-  path: string,
-  uid: number,
-): Promise<boolean> => {
-  for (let current = path; ; current = dirname(current)) {
-    const stats = await lstat(current);
-    if (!stats.isDirectory() || (stats.uid !== uid && stats.uid !== 0))
-      return false;
-    if (
-      (stats.mode & 0o022) !== 0 &&
-      !(stats.uid === 0 && (stats.mode & STICKY) !== 0)
-    )
-      return false;
-    if (dirname(current) === current) return true;
-  }
-};
-
-const realAncestors = (path: string): string[] => {
-  const paths = [path];
-  for (let current = path; dirname(current) !== current;) {
-    current = dirname(current);
-    paths.push(current);
-  }
-  return paths;
-};
-
-const ACL_WRITE_RIGHTS: ReadonlySet<string> = new Set([
-  "write",
-  "append",
-  "writeattr",
-  "writeextattr",
-  "writesecurity",
-  "chown",
-  "delete",
-  "add_file",
-  "add_subdirectory",
-  "delete_child",
-]);
-
-export const aclListingGrantsWrite = (listing: string): boolean =>
-  listing.split("\n").some((line) => {
-    const entry =
-      /^\s*\d+:\s+\S+\s+(?:inherited\s+)?(allow|deny)\s+(\S+)/u.exec(line);
-    return (
-      entry?.[1] === "allow" &&
-      (entry[2] ?? "").split(",").some((right) => ACL_WRITE_RIGHTS.has(right))
-    );
-  });
 
 const fileIdentity = async (path: string) => {
   const real = await realpath(path);
@@ -211,33 +162,6 @@ export const createDarwinHelperCache = (options: {
     return pending;
   };
 
-  const withoutAclWriteGrants = async (
-    paths: readonly string[],
-    signal: AbortSignal | undefined,
-  ): Promise<boolean> => {
-    if (HOST_PLATFORM.platform !== "darwin") return true;
-    const { stdout } = await execFileOutput(
-      "/bin/ls",
-      ["-lde", "--", ...paths],
-      {
-        env: options.environment,
-        timeout: TOOLCHAIN_LOOKUP_TIMEOUT_MS,
-        maxBuffer: 1024 * 1024,
-        stopSignal: "SIGTERM",
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
-    return !aclListingGrantsWrite(stdout);
-  };
-
-  const trustedRoot = async (owner: number): Promise<string | undefined> => {
-    await mkdir(options.directory, { recursive: true, mode: 0o700 });
-    const named = await lstat(options.directory);
-    if (!named.isDirectory() || !privatelyOwned(named, owner)) return undefined;
-    const root = await realpath(options.directory);
-    return (await ancestorsTrusted(root, owner)) ? root : undefined;
-  };
-
   const retainClose = (owner: OwnedFileHandle): void => {
     retained.set(owner, () => owner.close());
   };
@@ -300,7 +224,7 @@ export const createDarwinHelperCache = (options: {
   const lookup = async (signal?: AbortSignal): Promise<DarwinHelperLookup> => {
     if (uid === undefined) return { kind: "unavailable" };
     try {
-      const root = await trustedRoot(uid);
+      const root = await trustedCacheDirectory(options.directory, uid);
       if (root === undefined) return { kind: "unavailable" };
       const entryKey = await cacheKey(signal);
       const entry = join(root, entryKey);
@@ -324,6 +248,7 @@ export const createDarwinHelperCache = (options: {
             executable,
             join(entry, MANIFEST_NAME),
           ],
+          options.environment,
           signal,
         ))
       )
@@ -349,10 +274,14 @@ export const createDarwinHelperCache = (options: {
     if (uid === undefined) return undefined;
     let staging: string | undefined;
     try {
-      const root = await trustedRoot(uid);
+      const root = await trustedCacheDirectory(options.directory, uid);
       if (
         root === undefined ||
-        !(await withoutAclWriteGrants(realAncestors(root), signal))
+        !(await withoutAclWriteGrants(
+          realAncestors(root),
+          options.environment,
+          signal,
+        ))
       )
         return undefined;
       staging = await mkdtemp(join(root, ".publish-"));
