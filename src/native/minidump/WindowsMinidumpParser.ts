@@ -322,7 +322,7 @@ export const parseWindowsMinidump = async (
           `Memory64 range ${String(index)} is truncated or incomplete in the file.`,
           { offset: at },
         );
-      const content = require(offset, length, `Memory64 range ${String(index)}`);
+      const content = require(offset, length, `Memory64 payload ${String(index)}`);
       memoryContents.push({ range: content, what: "memory64 content" });
       memory.push({
         source: "memory64-list",
