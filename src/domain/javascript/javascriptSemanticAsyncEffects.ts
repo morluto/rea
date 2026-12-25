@@ -14,6 +14,7 @@ import {
 } from "./javascriptAstValues.js";
 import {
   resolveSemanticBindingState,
+  semanticBindingLookupAt,
   semanticResolutionBlocked,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
@@ -421,9 +422,15 @@ const schedulesWithNonFunctionCallback = (
     )
       return true;
     if (!t.isIdentifier(value)) return false;
-    const binding = resolveSemanticBindingState(state, value, value.name);
+    const lookup = semanticBindingLookupAt(
+      state,
+      value,
+      value.name,
+      "lexical-read",
+    );
+    if (lookup.kind !== "binding") return false;
+    const { binding } = lookup;
     if (
-      binding === undefined ||
       seen.has(binding.bindingId) ||
       opaqueCodeMayRebindBinding(binding, state, value)
     )

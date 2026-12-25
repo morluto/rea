@@ -280,3 +280,24 @@ it("keeps a timer after eval removes a with capture and rebinds the outer callba
     { kind: "schedule", method: "setTimeout" },
   ]);
 });
+
+it("keeps a timer when a with object gains a callable property", () => {
+  const timers = (schedule: string) =>
+    analyzeCommonJsSemanticFixture(`
+      with ({
+        __proto__: null,
+        install() { Object.setPrototypeOf(this, { require() {} }); },
+      }) {
+        const { setTimeout } = require("node:timers");
+        var require = "code";
+        install();
+        ${schedule}
+      }
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+  expect(timers("setTimeout(require, 0);")).toEqual([
+    { kind: "schedule", method: "setTimeout" },
+  ]);
+  expect(timers('{ const require = "code"; setTimeout(require, 0); }')).toEqual(
+    [],
+  );
+});
