@@ -773,6 +773,7 @@ const uleb = (
   end: number,
   stream: "bind" | "rebase" = "bind",
   rebaseWork?: { workRemaining: number },
+  baseOffset = 0,
 ): bigint => {
   const start = cursor.at;
   const bound =
@@ -789,10 +790,23 @@ const uleb = (
         "Legacy rebase parsing exceeded the source-derived work budget",
       );
   }
-  if ("failure" in read)
-    throw read.failure === "truncated"
-      ? truncatedInput("macho", `Truncated ${stream} opcode operand`)
-      : malformedInput("macho", `Oversized ${stream} opcode operand`);
+  if ("failure" in read) {
+    if (read.failure === "truncated") {
+      const availableBytes = Math.max(0, bound - start);
+      const requiredBytes = read.at - start + 1;
+      const offset = baseOffset + start;
+      throw truncatedInput(
+        "macho",
+        `Truncated ${stream} opcode operand at offset ${offset}: ${availableBytes} byte(s) available, at least ${requiredBytes} byte(s) required`,
+        {
+          offset,
+          field: `${stream} opcode operand`,
+          extent: { availableBytes, requiredBytes },
+        },
+      );
+    }
+    throw malformedInput("macho", `Oversized ${stream} opcode operand`);
+  }
   return read.value;
 };
 
@@ -1063,13 +1077,32 @@ function* parseLegacyRebasesSteps(
   };
 }
 
-const sleb = (bytes: Buffer, cursor: { at: number }, end: number): bigint => {
-  const read = readLeb128(bytes, cursor.at, end, MACHO_SLEB);
+const sleb = (
+  bytes: Buffer,
+  cursor: { at: number },
+  end: number,
+  baseOffset = 0,
+): bigint => {
+  const start = cursor.at;
+  const read = readLeb128(bytes, start, end, MACHO_SLEB);
   cursor.at = consumedEnd(read);
-  if ("failure" in read)
-    throw read.failure === "truncated"
-      ? truncatedInput("macho", "Truncated bind opcode operand")
-      : malformedInput("macho", "Oversized bind opcode operand");
+  if ("failure" in read) {
+    if (read.failure === "truncated") {
+      const availableBytes = Math.max(0, end - start);
+      const requiredBytes = read.at - start + 1;
+      const offset = baseOffset + start;
+      throw truncatedInput(
+        "macho",
+        `Truncated bind opcode operand at offset ${offset}: ${availableBytes} byte(s) available, at least ${requiredBytes} byte(s) required`,
+        {
+          offset,
+          field: "bind opcode operand",
+          extent: { availableBytes, requiredBytes },
+        },
+      );
+    }
+    throw malformedInput("macho", "Oversized bind opcode operand");
+  }
   return read.value;
 };
 
@@ -1090,6 +1123,7 @@ const setBindRegister = (
   cursor: { at: number },
   state: BindState,
   byte: number,
+  baseOffset = 0,
 ): boolean => {
   const end = bytes.length;
   const immediate = byte & 0x0f;
@@ -1100,7 +1134,7 @@ const setBindRegister = (
       return true;
     case 0x20:
       {
-        const ordinal = uleb(bytes, cursor, end);
+        const ordinal = uleb(bytes, cursor, end, "bind", undefined, baseOffset);
         if (ordinal > BigInt(Number.MAX_SAFE_INTEGER)) {
           state.ordinal = 0;
           state.ordinalFailure = `Dylib ordinal ${ordinal} exceeds the safe integer range`;
@@ -1116,7 +1150,20 @@ const setBindRegister = (
       return true;
     case 0x40: {
       const stop = bytes.indexOf(0, cursor.at);
-      if (stop < 0) throw truncatedInput("macho", "Unterminated bind symbol");
+      if (stop < 0) {
+        const availableBytes = Math.max(0, end - cursor.at);
+        const requiredBytes = availableBytes + 1;
+        const offset = baseOffset + cursor.at;
+        throw truncatedInput(
+          "macho",
+          `Unterminated bind symbol at offset ${offset}: ${availableBytes} byte(s) available without NUL terminator (at least ${requiredBytes} required)`,
+          {
+            offset,
+            field: "bind symbol",
+            extent: { availableBytes, requiredBytes },
+          },
+        );
+      }
       state.symbol = symbolName(bytes.subarray(cursor.at, stop));
       state.weak = (immediate & 0x1) !== 0;
       cursor.at = stop + 1;
@@ -1126,19 +1173,23 @@ const setBindRegister = (
       state.type = immediate;
       return true;
     case 0x60:
-      state.addend = sleb(bytes, cursor, end);
+      state.addend = sleb(bytes, cursor, end, baseOffset);
       return true;
     case 0x70: {
       const segment = segments[immediate];
       if (segment === undefined)
         throw malformedInput("macho", "Bind segment index is out of range");
       state.segmentIndex = immediate;
-      state.address = segment.address + uleb(bytes, cursor, end);
+      state.address =
+        segment.address +
+        uleb(bytes, cursor, end, "bind", undefined, baseOffset);
       return true;
     }
     case 0x80:
       state.address =
-        (state.address + uleb(bytes, cursor, end)) & 0xffffffffffffffffn;
+        (state.address +
+          uleb(bytes, cursor, end, "bind", undefined, baseOffset)) &
+        0xffffffffffffffffn;
       return true;
     default:
       return false;
@@ -1263,7 +1314,10 @@ function* readBindStreamSteps(
   while (cursor.at < end) {
     if (++opcodes % 4096 === 0) yield;
     const byte = bytes[cursor.at++] ?? 0;
-    if (setBindRegister(image.segments, bytes, cursor, state, byte)) continue;
+    if (
+      setBindRegister(image.segments, bytes, cursor, state, byte, range.offset)
+    )
+      continue;
     switch (byte & 0xf0) {
       case 0x00:
         if (range.stream !== "lazy") return;
@@ -1272,7 +1326,7 @@ function* readBindStreamSteps(
         bind(1n, 0n);
         break;
       case 0xa0:
-        bind(1n, uleb(bytes, cursor, end));
+        bind(1n, uleb(bytes, cursor, end, "bind", undefined, range.offset));
         break;
       case 0xb0:
         bind(1n, BigInt(byte & 0x0f) * 8n);
@@ -1283,8 +1337,8 @@ function* readBindStreamSteps(
             "macho",
             "Lazy bind streams do not support repeated bind opcodes",
           );
-        const count = uleb(bytes, cursor, end);
-        const skip = uleb(bytes, cursor, end);
+        const count = uleb(bytes, cursor, end, "bind", undefined, range.offset);
+        const skip = uleb(bytes, cursor, end, "bind", undefined, range.offset);
         bind(count, skip);
         break;
       }

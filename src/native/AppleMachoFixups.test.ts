@@ -1902,7 +1902,41 @@ describe("legacy bind operand decoding", () => {
     const fixups = legacyBind(opcodes, [], "bind", opcodes.length - 1);
     expect(fixups).toMatchObject({ examined: 1, decoded: 0 });
     expect(fixups.failures).toEqual([
-      "bind bind opcodes: Truncated bind opcode operand",
+      "bind bind opcodes: Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
+    ]);
+  });
+
+  it("reports file offsets and byte bounds on truncated bind symbols and rebase ULEB operands", () => {
+    const unterminated = Buffer.from([0x00, 0x40, 0x5f, 0x61]);
+    const bindFixups = parsePointerFixups(
+      unterminated,
+      {
+        chained: null,
+        binds: [{ stream: "bind", offset: 1, size: 3 }],
+        rebases: [],
+        dylibs: [],
+      },
+      SEGMENTS,
+      BASE,
+    );
+    expect(bindFixups.failures).toEqual([
+      "bind bind opcodes: Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
+    ]);
+
+    const truncatedRebase = Buffer.from([0xff, 0x11, 0x30, 0x80]);
+    const rebaseFixups = parsePointerFixups(
+      truncatedRebase,
+      {
+        chained: null,
+        binds: [],
+        rebases: [{ offset: 1, size: 3 }],
+        dylibs: [],
+      },
+      SEGMENTS,
+      BASE,
+    );
+    expect(rebaseFixups.failures).toEqual([
+      "rebase opcodes: Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
     ]);
   });
 
