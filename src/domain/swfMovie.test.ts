@@ -360,6 +360,26 @@ it.each([
     expect(path.includes("L0 0Z")).toBe(!(style[1]! & 4));
   },
 );
+it.each([
+  [0, "L0 0ZM0 0L300 0"],
+  [4, "L0 0L300 0"],
+] as const)(
+  "preserves the join after returning to the start with line flags %i",
+  (flags, path) => {
+    const movie = swfMovie([
+      swfShape(83, {
+        stroke: true,
+        strokeTail: true,
+        lineStyle: Buffer.of(0, flags),
+      }),
+    ]);
+    const parsed = decode(movie);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const svg = parsed.value.shapes[0]!.bytes.toString();
+    expect(svg).toContain('d="M0 0L1000 0L1000 600L0 600' + path + '"');
+  },
+);
+
 it("keeps non-scaling stroke widths in screen pixels", () => {
   const parsed = decode(
     swfMovie([swfShape(83, { stroke: true, lineStyle: Buffer.of(6, 0) })]),
@@ -416,7 +436,7 @@ it("charges no SVG bytes for an unused gradient stroke", () => {
   const result = decode(movie, movie.length, expected.length);
   if (!result.ok) throw new Error(result.error.message);
   expect(result.value.shapes[0]?.metadata.conversion).toBe("svg");
-  expect(result.value.shapes[0]?.bytes).toEqual(expected);
+  expect(result.value.shapes[0]?.bytes.equals(expected)).toBe(true);
 });
 
 it.each([

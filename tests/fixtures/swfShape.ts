@@ -32,6 +32,7 @@ export const swfShape = (
     open = false,
     stroke = false,
     drawStroke = true,
+    strokeTail = false,
     lineStyle = Buffer.of(0, 0),
     linePaint = false,
     curved = false,
@@ -53,6 +54,7 @@ export const swfShape = (
     line(true, 600) +
     line(false, -1000) +
     (open ? "" : line(true, -600)) +
+    (strokeTail ? "000100" + bits(0, fillBits) + line(false, 300) : "") +
     "000000";
   return swfTag(
     code,

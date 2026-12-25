@@ -359,8 +359,8 @@ function* lines(edges: Edge[], noClose = false) {
     }
     yield segment(edge);
     last = edge.to;
-    if (last === start) {
-      if (!noClose) yield "Z";
+    if (!noClose && last === start) {
+      yield "Z";
       last = undefined;
     }
   }
