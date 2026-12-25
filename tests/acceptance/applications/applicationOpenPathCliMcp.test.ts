@@ -32,6 +32,13 @@ const moduleCases = (
 cliTest.for([
   ...moduleCases,
   [
+    "a rejected Promise reassignment",
+    'import { open } from "node:fs/promises"; let h = open("input.txt", "r"); h = open(false, "r"); h.close();',
+    "main.js",
+    1,
+    0,
+  ],
+  [
     "a name supplied by direct eval",
     `const { open } = require("node:fs/promises");
 async function use() {
@@ -46,7 +53,7 @@ use();
   ],
 ] as const)(
   "checks fs path %s through CLI and named MCP without executing sources",
-  async ([_label, source, entry, count], { cli }) => {
+  async ([_label, source, entry, count, releaseCount = count], { cli }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: "electron",
     });
@@ -68,7 +75,6 @@ use();
       ),
       writeFile(join(root, entry), source),
     ]);
-    // input.txt is deliberately absent: static analysis must not run this source.
     const response = await cli.run({
       arguments: ["analyze-javascript-application", root, "--json"],
     });
@@ -94,7 +100,7 @@ use();
       const releases = graph.relations.filter(
         ({ relation }) => relation === "releases",
       );
-      expect.soft(releases).toHaveLength(count);
+      expect.soft(releases).toHaveLength(releaseCount);
       if (entry === "main.cjs")
         expect(releases).toMatchObject([{ resolution: "candidate" }]);
       expect(
