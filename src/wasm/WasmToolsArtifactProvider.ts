@@ -1,13 +1,12 @@
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { randomUUID } from "node:crypto";
 import { access, stat, writeFile } from "node:fs/promises";
 import { constants, type BigIntStats } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { appendCallerPath } from "../filesystem/callerPath.js";
+import { join } from "node:path";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import type {
   WasmArtifactExecutionOptions,
@@ -49,32 +48,48 @@ import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.j
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   wasmArtifactSchema,
-  WABT_SOURCE_COMMIT,
-  WABT_RELEASE_LINE,
-  WABT_VERSION,
+  WASM_TOOLS_RELEASE_LINE,
+  WASM_TOOLS_SOURCE,
+  WASM_TOOLS_SOURCE_COMMIT,
+  WASM_TOOLS_VERSION,
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
   wasmResourceLimits,
   type InspectWasmArtifactInput,
   type WasmArtifact,
+  type WasmToolsProfile,
 } from "../domain/wasm/wasmArtifact.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  WASM_TOOLS_COMMAND_ARGUMENTS,
+  WASM_TOOLS_FEATURES,
+} from "./WasmToolsInvocation.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
-import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import {
+  mergeEnvironmentOverrides,
+  snapshotEnvironment,
+} from "../process/snapshotEnvironment.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
   assertArtifactCommandPath,
   selectArtifactCommandPath,
   type ArtifactCommandPath,
 } from "../process/ArtifactCommandPath.js";
-import { WabtRuntime } from "./WabtRuntime.js";
-import { WABT_PROVIDER_IDENTITY, admitWabtVersion } from "./WabtRelease.js";
+import { WasmToolsRuntime } from "./WasmToolsRuntime.js";
 import {
-  wabtFailureDialect,
-  wabtConfigurationRecoveryAction,
-  type WabtVersionProbe,
-} from "./WabtFailures.js";
-import { parseWabtOutput } from "./WabtOutput.js";
-import { parseWabtWat } from "./WabtWat.js";
+  WASM_TOOLS_PROVIDER_IDENTITY,
+  admitWasmToolsVersion,
+} from "./WasmToolsRelease.js";
+import {
+  wasmToolsFailureDialect,
+  wasmToolsConfigurationRecoveryAction,
+  type WasmToolsVersionProbe,
+} from "./WasmToolsFailures.js";
+import {
+  WASM_TOOLS_PATH_SETTING,
+  selectWasmToolsCommand,
+} from "../process/wasmToolsCommand.js";
+import { parseWasmToolsObjdump, type WasmSection } from "./WasmToolsObjdump.js";
+import { parseWatModule } from "./WatModule.js";
 import { associateWasmGlue } from "./WasmGlueAdapter.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -88,29 +103,41 @@ type AcquiredGlue =
       readonly references: [];
     };
 const OPERATION = "inspect_wasm_artifact";
-const diagnosticNameEnds = (text: string): ReadonlySet<number> | null => {
-  const offsets = new Set<number>();
-  if (text === "") return offsets;
-  for (const line of text.trimEnd().split("\n")) {
-    if (/^\S+: warning: /u.test(line)) continue;
-    const offset =
-      /^([\da-f]+): error: invalid utf-8 encoding: section name$/u.exec(
-        line,
-      )?.[1];
-    if (offset === undefined) return null;
-    offsets.add(Number.parseInt(offset, 16));
-  }
-  return offsets;
+const WASM_BINARY_MAGIC = [0x00, 0x61, 0x73, 0x6d] as const;
+const hasWasmBinaryMagic = (bytes: Uint8Array): boolean =>
+  WASM_BINARY_MAGIC.every((byte, index) => bytes[index] === byte);
+const CHILD_ENVIRONMENT = { RUST_LOG: "off" } as const;
+
+const customFailureOffset = (stderr: string): number | undefined => {
+  const offset = /\(at offset 0x([\da-f]+)\)\s*$/u.exec(stderr)?.[1];
+  return offset === undefined ? undefined : Number.parseInt(offset, 16);
 };
 
-export class WabtArtifactProvider implements WasmArtifactPort {
+const debugNameMetadata = (
+  sections: readonly WasmSection[],
+  customFailure: string | undefined,
+): WasmArtifact["debug_name_metadata"] => {
+  const names = sections.filter(
+    (section) => section.kind === "Custom" && section.description === '"name"',
+  );
+  if (names.length === 0) return "not-present";
+  if (customFailure === undefined) return "complete";
+  const offset = customFailureOffset(customFailure);
+  return offset !== undefined &&
+    names.some((section) => offset >= section.start && offset <= section.end)
+    ? "uninterpretable"
+    : "unknown";
+};
+
+export class WasmToolsArtifactProvider implements WasmArtifactPort {
   readonly #resources = new ArtifactResourceScope();
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
     readonly launcher?: Launcher,
     readonly createRuntime: () => Promise<
       Pick<PrivateRuntimeRoot, "path" | "close">
-    > = () => PrivateRuntimeRoot.create({ prefix: "rea-wabt-" }),
+    > = () => PrivateRuntimeRoot.create({ prefix: "rea-wasm-tools-" }),
+    readonly selectCommand: typeof selectWasmToolsCommand = selectWasmToolsCommand,
   ) {}
   async close(): Promise<void> {
     try {
@@ -143,7 +170,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
       return err(
         classifyProviderFailure(
           cause,
-          wabtFailureDialect("artifact", input.path),
+          wasmToolsFailureDialect("artifact", input.path),
         ),
       );
     }
@@ -151,7 +178,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
 
   #closedError(): AnalysisCapabilityUnavailableError {
     return new AnalysisCapabilityUnavailableError(
-      WABT_PROVIDER_IDENTITY.id,
+      WASM_TOOLS_PROVIDER_IDENTITY.id,
       OPERATION,
       "Provider is closing",
     );
@@ -163,18 +190,17 @@ export class WabtArtifactProvider implements WasmArtifactPort {
     options?: WasmArtifactExecutionOptions,
   ): Promise<Result<WasmArtifactExecution, AnalysisError>> {
     const limits = wasmResourceLimits(input);
-    let runtime: WabtRuntime | undefined;
+    let runtime: WasmToolsRuntime | undefined;
     let phase: "configuration" | "artifact" | "producer" = "configuration";
     let result: Result<WasmArtifactExecution, AnalysisError>;
     let capturedOutput: AnalysisCapturedOutput | undefined;
-    let versionProbe: WabtVersionProbe | undefined;
+    let versionProbe: WasmToolsVersionProbe | undefined;
     let artifactInput: { path: string; field: (string | number)[] } = {
       path: input.path,
       field: ["path"],
     };
-    let toolProfile: WasmArtifact["tool_profile"] | undefined;
-    let admittedVersion = WABT_VERSION;
-    let observedRelease: string | undefined;
+    let toolProfile: WasmToolsProfile | undefined;
+    let admittedVersion = WASM_TOOLS_VERSION;
     let compatibleLimitation: string | undefined;
     let artifact: WasmArtifact["artifact"] | undefined;
     const candidates: WasmArtifact["candidates"] = [];
@@ -187,8 +213,8 @@ export class WabtArtifactProvider implements WasmArtifactPort {
       glue: [...glue],
     });
     const admittedIdentity = () => ({
-      ...WABT_PROVIDER_IDENTITY,
-      version: `wabt@${admittedVersion}`,
+      ...WASM_TOOLS_PROVIDER_IDENTITY,
+      version: `wasm-tools@${admittedVersion}`,
     });
     const acquiredEvidence = () =>
       toolProfile === undefined
@@ -210,10 +236,10 @@ export class WabtArtifactProvider implements WasmArtifactPort {
               locations: [{ kind: "artifact-path", path: input.path }],
               limitations: [
                 artifact === undefined
-                  ? "The selected WASM byte identity was not acquired. The admitted WABT tool profile does not establish module validity or runtime behavior."
+                  ? "The selected WASM byte identity was not acquired. The admitted wasm-tools profile does not establish module validity or runtime behavior."
                   : validationState === "valid"
-                    ? "WABT validated the selected module, but inspection did not complete. Acquired file identities and glue references do not establish runtime loading or execution."
-                    : "WABT validation has no completed result. Acquired file identities and glue references do not establish module validity, runtime loading or execution.",
+                    ? "wasm-tools validated the selected module, but inspection did not complete. Acquired file identities and glue references do not establish runtime loading or execution."
+                    : "wasm-tools validation has no completed result. Acquired file identities and glue references do not establish module validity, runtime loading or execution.",
                 ...(compatibleLimitation === undefined
                   ? []
                   : [compatibleLimitation]),
@@ -259,7 +285,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
     const classifyFailure = (cause: unknown) =>
       classifyProviderFailure(
         cause,
-        wabtFailureDialect(
+        wasmToolsFailureDialect(
           phase,
           phase === "artifact" ? artifactInput.path : input.path,
           {
@@ -277,71 +303,36 @@ export class WabtArtifactProvider implements WasmArtifactPort {
     try {
       if (isAborted(options?.signal))
         throw cancelledBy(OPERATION, options.signal);
-      const directory = environment.REA_WABT_BIN_DIRECTORY;
-      if (directory === undefined || !isAbsolute(directory))
-        throw new WabtAdmissionError("directory_not_absolute", {
-          setting: "REA_WABT_BIN_DIRECTORY",
-          ...(directory === undefined ? {} : { configured: directory }),
-        });
-      const toolNames = ["wasm-validate", "wasm-objdump", "wasm2wat"] as const;
-      const settledTools = await Promise.allSettled(
-        toolNames.map(async (tool) => {
-          const selection = await selectArtifactCommandPath(
-            appendCallerPath(
-              directory,
-              `${tool}${HOST_PLATFORM.platform === "win32" ? ".exe" : ""}`,
-            ),
-            options?.signal,
-          );
-          const path = selection.resolvedPath;
-          await access(path, constants.X_OK);
-          const initialStat = await stat(path, { bigint: true });
-          const binary = await readIdentity(path, limits.toolBytes);
-          return {
-            tool,
-            path,
-            selection,
-            initialStat,
-            sha256: binary.sha256,
-            version_banner: "",
-            arguments:
-              tool === "wasm-objdump"
-                ? ["-h", "-x", "module.wasm"]
-                : [
-                    "--enable-all",
-                    "--ignore-custom-section-errors",
-                    "module.wasm",
-                  ],
-          };
-        }),
+      const selectedCommand = this.selectCommand(
+        environment,
+        HOST_PLATFORM.platform,
       );
-      const commands: {
-        tool: "wasm-validate" | "wasm-objdump" | "wasm2wat";
-        path: string;
-        sha256: string;
-        version_banner: string;
-        arguments: string[];
-        selection: ArtifactCommandPath;
-        initialStat: BigIntStats;
-      }[] = [];
-      let admissionFailure: AnalysisError | undefined;
-      for (const settled of settledTools) {
-        if (settled.status === "fulfilled") {
-          commands.push(settled.value);
-          continue;
-        }
-        const failure = classifyFailure(settled.reason);
-        if (admissionFailure === undefined) admissionFailure = failure;
-        else if (failure.cleanupIncomplete)
-          admissionFailure = analysisErrorWithCleanupDependencies(
-            admissionFailure,
-            failure,
-            OPERATION,
-          );
-      }
-      if (admissionFailure !== undefined) throw admissionFailure;
+      if (selectedCommand.status === "invalid-setting")
+        throw new WasmAdmissionError("path_not_absolute", {
+          setting: WASM_TOOLS_PATH_SETTING,
+          configured: selectedCommand.configured,
+        });
+      if (selectedCommand.status === "missing")
+        throw new WasmAdmissionError("executable_not_found", {
+          setting: WASM_TOOLS_PATH_SETTING,
+          checked: selectedCommand.checked.join("\n"),
+        });
+      const selection = await selectArtifactCommandPath(
+        selectedCommand.path,
+        options?.signal,
+      );
+      const executablePath = selection.resolvedPath;
+      await access(executablePath, constants.X_OK);
+      const initialStat = await stat(executablePath, { bigint: true });
+      const binary = await readIdentity(executablePath, limits.toolBytes);
+      const executable = {
+        path: executablePath,
+        sha256: binary.sha256,
+        selection,
+        initialStat,
+      };
       const root = await this.createRuntime();
-      runtime = new WabtRuntime(root);
+      runtime = new WasmToolsRuntime(root);
       const snapshotPath = join(root.path, "module.wasm");
       let snapshotHash: string | undefined;
       const verifySnapshot = async () => {
@@ -355,26 +346,34 @@ export class WabtArtifactProvider implements WasmArtifactPort {
             { capturedOutput },
           );
       };
+      const childEnvironment = mergeEnvironmentOverrides(
+        environment,
+        CHILD_ENVIRONMENT,
+        HOST_PLATFORM.platform,
+      );
       const execute = async (
-        command: (typeof commands)[number],
         args: readonly string[],
-        acceptNonZeroExit = false,
+        nonZeroExit: "fail" | "rejection" | "warning" = "fail",
       ) => {
         capturedOutput = undefined;
-        await assertArtifactCommandPath(command.selection, OPERATION, options);
+        await assertArtifactCommandPath(
+          executable.selection,
+          OPERATION,
+          options,
+        );
         const snapshot = await runOwnedCommand(
           {
-            command: command.selection.invocationPath,
+            command: executable.selection.invocationPath,
             arguments: args,
             cwd: root.path,
             expectedCommand: null,
-            runId: `rea-wabt-${randomUUID()}`,
-            hostEnvironment: environment,
+            runId: `rea-wasm-tools-${randomUUID()}`,
+            hostEnvironment: childEnvironment,
           },
           {
             timeoutMs: commandTimeoutMs,
             diagnosticBytes: limits.outputBytes,
-            acceptNonZeroExit,
+            acceptNonZeroExit: nonZeroExit !== "fail",
           },
           {
             ...(options?.signal === undefined
@@ -388,90 +387,89 @@ export class WabtArtifactProvider implements WasmArtifactPort {
           ...(snapshot.stdout.invalidUtf8 ? ["stdout"] : []),
           ...(snapshot.stderr.invalidUtf8 ? ["stderr"] : []),
         ];
-        if (snapshot.exitCode === 0 && invalidUtf8Streams.length > 0)
+        if (
+          (snapshot.exitCode === 0 || nonZeroExit === "warning") &&
+          invalidUtf8Streams.length > 0
+        )
           throw new AnalysisOutputError(
             OPERATION,
-            "WABT output is not valid UTF-8; retained text contains replacement characters.",
+            "wasm-tools output is not valid UTF-8; retained text contains replacement characters.",
             {
               capturedOutput,
               diagnostics: {
-                tool: command.tool,
+                tool: "wasm-tools",
+                arguments: [...args],
                 invalid_utf8_streams: invalidUtf8Streams,
               },
             },
           );
-        await assertArtifactCommandPath(command.selection, OPERATION, {
+        await assertArtifactCommandPath(executable.selection, OPERATION, {
           ...(options?.signal === undefined ? {} : { signal: options.signal }),
           capturedOutput,
         });
-        const currentStat = await stat(command.path, { bigint: true }).catch(
-          () => undefined,
-        );
+        const currentStat = await stat(executable.path, {
+          bigint: true,
+        }).catch(() => undefined);
         if (
           currentStat === undefined ||
-          !sameRegularFileState(command.initialStat, currentStat)
+          !sameRegularFileState(executable.initialStat, currentStat)
         ) {
-          const current = await readIdentity(command.path, limits.toolBytes);
-          if (current.sha256 !== command.sha256)
+          const current = await readIdentity(executable.path, limits.toolBytes);
+          if (current.sha256 !== executable.sha256)
             throw new AnalysisOutputError(
               OPERATION,
-              "Configured WABT executable changed during inspection.",
+              "The wasm-tools executable changed during inspection.",
               { capturedOutput },
             );
         }
         await verifySnapshot();
         return snapshot;
       };
-      for (const command of commands) {
-        versionProbe = {
-          configuration_key: "REA_WABT_BIN_DIRECTORY",
-          executable_path: command.path,
-          tool: command.tool,
-          expected_version: WABT_VERSION,
-          accepted_releases: WABT_RELEASE_LINE,
-        };
-        const version = await execute(command, ["--version"]);
-        const admission =
-          version.exitCode === 0 && version.stderr.text === ""
-            ? admitWabtVersion(version.stdout.text)
-            : undefined;
-        function rejectVersion(reason: string): never {
-          throw new AnalysisCapabilityUnavailableError(
-            WABT_PROVIDER_IDENTITY.id,
-            OPERATION,
-            reason,
-            {
-              userMessage: reason,
-              diagnostics: versionProbe,
-              capturedOutput: capturedProviderOutput(version),
-              remediationAction: wabtConfigurationRecoveryAction(),
-            },
-          );
-        }
-        if (admission === undefined || admission.status === "unsupported") {
-          const reason = `${admission?.message ?? `Unsupported ${command.tool} version banner`}; expected stdout from ${WABT_RELEASE_LINE} with empty stderr.`;
-          rejectVersion(reason);
-        }
-        if (observedRelease === undefined) observedRelease = admission.version;
-        if (observedRelease !== admission.version) {
-          const reason = `Configured WABT tools report different releases (${observedRelease} and ${admission.version}); select one complete ${WABT_RELEASE_LINE} installation.`;
-          rejectVersion(reason);
-        }
-        if (admission.status === "compatible")
-          compatibleLimitation = admission.limitation;
-        admittedVersion = admission.version;
-        command.version_banner = version.stdout.text;
-        versionProbe = undefined;
+      versionProbe = {
+        configuration_key: WASM_TOOLS_PATH_SETTING,
+        selected_by: selectedCommand.source,
+        executable_path: executable.path,
+        tool: "wasm-tools",
+        expected_version: WASM_TOOLS_VERSION,
+        accepted_releases: WASM_TOOLS_RELEASE_LINE,
+      };
+      const version = await execute(["--version"]);
+      const admission =
+        version.exitCode === 0 && version.stderr.text === ""
+          ? admitWasmToolsVersion(version.stdout.text)
+          : undefined;
+      if (admission === undefined || admission.status === "unsupported") {
+        const reason = `${admission?.message ?? "Unsupported wasm-tools version banner"}; expected stdout from ${WASM_TOOLS_RELEASE_LINE} with empty stderr.`;
+        throw new AnalysisCapabilityUnavailableError(
+          WASM_TOOLS_PROVIDER_IDENTITY.id,
+          OPERATION,
+          reason,
+          {
+            userMessage: reason,
+            diagnostics: versionProbe,
+            capturedOutput: capturedProviderOutput(version),
+            remediationAction: wasmToolsConfigurationRecoveryAction(),
+          },
+        );
       }
+      if (admission.status === "compatible")
+        compatibleLimitation = admission.limitation;
+      admittedVersion = admission.version;
+      versionProbe = undefined;
       toolProfile = {
-        source: "https://github.com/WebAssembly/wabt",
+        source: WASM_TOOLS_SOURCE,
         release: admittedVersion,
         source_commit:
-          admittedVersion === WABT_VERSION ? WABT_SOURCE_COMMIT : null,
-        commands: commands.map(
-          ({ selection: _selection, initialStat: _initialStat, ...command }) =>
-            command,
-        ),
+          admittedVersion === WASM_TOOLS_VERSION
+            ? WASM_TOOLS_SOURCE_COMMIT
+            : null,
+        commands: WASM_TOOLS_COMMAND_ARGUMENTS.map((args) => ({
+          tool: "wasm-tools" as const,
+          path: executable.path,
+          sha256: executable.sha256,
+          version_banner: version.stdout.text,
+          arguments: [...args],
+        })),
         timeout_ms: commandTimeoutMs,
         output_budget_bytes: limits.outputBytes,
       };
@@ -558,18 +556,20 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         throw cause;
       });
       snapshotHash = selected.sha256;
-      phase = "producer";
-      const [validate, objdump, decode] = commands;
-      if (
-        validate === undefined ||
-        objdump === undefined ||
-        decode === undefined
-      )
-        throw new WabtAdmissionError("incomplete_tool_profile");
-      const validation = await execute(validate, validate.arguments, true);
-      if (validation.exitCode !== 0) {
-        const validationOutput = capturedProviderOutput(validation);
-        throw new AnalysisInputError(
+      const [
+        validateArguments,
+        validateCustomArguments,
+        objdumpArguments,
+        printArguments,
+        skeletonArguments,
+      ] = WASM_TOOLS_COMMAND_ARGUMENTS;
+      const rejectSelectedBytes = (
+        facts: Readonly<Record<string, unknown>>,
+        limitation: string,
+        message: string,
+        capturedOutput?: AnalysisCapturedOutput,
+      ) =>
+        new AnalysisInputError(
           OPERATION,
           {
             partialObservation: createEvidence(
@@ -581,120 +581,120 @@ export class WabtArtifactProvider implements WasmArtifactPort {
                 result: {
                   ...acquiredFacts(),
                   validation: "rejected-by-selected-profile",
-                  exit_code: validationOutput.exit_code ?? null,
-                  stdout: validationOutput.stdout,
-                  stderr: validationOutput.stderr,
+                  ...facts,
                 },
                 confidence: "observed",
                 locations: [{ kind: "artifact-path", path: input.path }],
                 limitations: [
-                  "WABT rejected these exact selected bytes with --enable-all and --ignore-custom-section-errors; no complete inspection or target execution occurred.",
+                  limitation,
                   ...(compatibleLimitation === undefined
                     ? []
                     : [compatibleLimitation]),
                 ],
               },
             ),
-            capturedOutput: validationOutput,
+            ...(capturedOutput === undefined ? {} : { capturedOutput }),
           },
-          [
-            {
-              path: ["path"],
-              reason: "invalid_format",
-              message:
-                "Selected bytes failed WABT validation with --enable-all and --ignore-custom-section-errors; inspect retained upstream diagnostics.",
-            },
-          ],
+          [{ path: ["path"], reason: "invalid_format", message }],
+        );
+      if (!hasWasmBinaryMagic(selected.bytes))
+        throw rejectSelectedBytes(
+          { binary_magic: "absent" },
+          "The selected bytes do not begin with the WebAssembly binary magic \\0asm, so they are not a binary module; wasm-tools was not run on them, because it would parse WebAssembly text instead. No inspection or target execution occurred.",
+          "Selected bytes are not a binary WebAssembly module: they do not begin with \\0asm.",
+        );
+      const validation = await execute(validateArguments, "rejection");
+      if (validation.exitCode !== 0) {
+        const validationOutput = capturedProviderOutput(validation);
+        throw rejectSelectedBytes(
+          {
+            exit_code: validationOutput.exit_code ?? null,
+            stdout: validationOutput.stdout,
+            stderr: validationOutput.stderr,
+          },
+          `wasm-tools rejected these exact selected bytes as a core module with --features ${WASM_TOOLS_FEATURES}; no complete inspection or target execution occurred. A WebAssembly component is outside this core-module profile.`,
+          `Selected bytes failed wasm-tools core-module validation with --features ${WASM_TOOLS_FEATURES}; inspect retained upstream diagnostics.`,
+          validationOutput,
         );
       }
-      validationState = "valid";
-      const parsedDiagnostics: {
-        tool: (typeof commands)[number]["tool"];
-        output: typeof validation;
-        nameEnds: ReadonlySet<number>;
-      }[] = [];
-      const optionalLimitations: string[] = [];
       const unexpectedDiagnostics = (output: typeof validation) =>
         new AnalysisOutputError(
           OPERATION,
-          "Unexpected WABT diagnostic output.",
+          "Unexpected wasm-tools diagnostic output.",
           {
             capturedOutput: capturedProviderOutput(output),
           },
         );
-      const retainWarnings = (
-        tool: (typeof commands)[number]["tool"],
-        output: typeof validation,
-      ) => {
-        const text = output.stderr.text;
-        if (text === "") return;
-        const nameEnds = diagnosticNameEnds(text);
-        if (nameEnds === null) throw unexpectedDiagnostics(output);
-        parsedDiagnostics.push({ tool, output, nameEnds });
+      if (validation.stdout.text !== "" || validation.stderr.text !== "")
+        throw unexpectedDiagnostics(validation);
+      validationState = "valid";
+      const customValidation = await execute(
+        validateCustomArguments,
+        "warning",
+      );
+      if (
+        customValidation.stdout.text !== "" ||
+        (customValidation.exitCode === 0
+          ? customValidation.stderr.text !== ""
+          : !customValidation.stderr.text.startsWith("error: "))
+      )
+        throw unexpectedDiagnostics(customValidation);
+      const customFailure =
+        customValidation.exitCode === 0
+          ? undefined
+          : customValidation.stderr.text;
+      const succeeded = async (args: readonly string[]) => {
+        const output = await execute(args);
+        if (output.stderr.text !== "") throw unexpectedDiagnostics(output);
+        return output;
       };
-      retainWarnings("wasm-validate", validation);
-      const dump = await execute(objdump, objdump.arguments);
-      retainWarnings("wasm-objdump", dump);
-      const wat = await execute(decode, decode.arguments);
-      retainWarnings("wasm2wat", wat);
-      if (!wat.stdout.text.startsWith("(module"))
-        throw new AnalysisOutputError(
-          OPERATION,
-          "Unexpected WABT decoding output.",
-          { capturedOutput },
-        );
+      const dump = await succeeded(objdumpArguments);
+      const wat = await succeeded(printArguments);
+      const skeleton = await succeeded(skeletonArguments);
+      for (const decoded of [wat, skeleton])
+        if (!decoded.stdout.text.startsWith("(module"))
+          throw new AnalysisOutputError(
+            OPERATION,
+            "Unexpected wasm-tools decoding output.",
+            { capturedOutput: capturedProviderOutput(decoded) },
+          );
+      capturedOutput = capturedProviderOutput(wat);
       const {
         imports,
         exports,
-        customSectionNames,
-        debugModuleNames,
-        debugNameMetadata: decodedNameMetadata,
+        customSectionWarnings: printWarnings,
         interface: interfaceFacts,
-      } = parseWabtWat(wat.stdout.text, input.max_interface_bytes);
+      } = parseWatModule(wat.stdout.text, input.max_interface_bytes);
       capturedOutput = capturedProviderOutput(dump);
-      const { sections, headers, details, invalidNameEnds } = parseWabtOutput(
+      const { sections, headers } = parseWasmToolsObjdump(
         dump.stdout.text,
-        selected.bytes.length,
-        customSectionNames,
-        debugModuleNames,
         selected.bytes,
       );
-      for (const { output, nameEnds } of parsedDiagnostics)
-        for (const offset of nameEnds)
-          if (!invalidNameEnds.has(offset)) throw unexpectedDiagnostics(output);
-      const customSectionWarnings = parsedDiagnostics.map(
-        ({ tool, output }) => ({
-          tool,
-          text: output.stderr.text,
-        }),
-      );
-      const debugNameMetadata =
-        invalidNameEnds.size > 0 ||
-        (decodedNameMetadata === "complete" && customSectionWarnings.length > 0)
-          ? "unknown"
-          : decodedNameMetadata;
-      if (debugNameMetadata === "uninterpretable")
+      const customSectionWarnings = [
+        ...(customFailure === undefined ? [] : [customFailure]),
+        ...printWarnings,
+      ].map((text) => ({ tool: "wasm-tools" as const, text }));
+      const nameMetadata = debugNameMetadata(sections, customFailure);
+      const optionalLimitations: string[] = [];
+      if (nameMetadata === "uninterpretable")
         optionalLimitations.push(
-          "The optional WebAssembly name custom section could not be fully interpreted; its original payload remains in decoded WAT. Observed module-name displays are retained for producer framing; complete debug-name coverage remains unknown.",
+          "wasm-tools could not fully interpret the optional WebAssembly name custom section. Decoded WAT may use names read before the failure and omits that section; its original bytes and section range remain available, and complete debug-name coverage remains unknown.",
         );
-      else if (debugNameMetadata === "unknown")
+      else if (nameMetadata === "unknown")
         optionalLimitations.push(
-          "WABT custom-section warning attribution is unknown, so complete debug-name coverage remains unknown. Observed module-name displays are retained for producer framing.",
+          "wasm-tools stopped custom-section validation outside the name section, so complete debug-name coverage remains unknown.",
         );
       if (customSectionWarnings.length > 0)
         optionalLimitations.push(
-          "WABT reported optional custom-section interpretation warnings; exact warning output is retained in custom_section_warnings.",
-        );
-      if (invalidNameEnds.size > 0)
-        optionalLimitations.push(
-          "An optional custom-section name is invalid UTF-8 and was omitted from decoded WAT. Its original bytes and objdump section range remain available; its identity and debug-name coverage are unknown.",
+          "wasm-tools reported optional custom-section interpretation warnings; exact warning output is retained in custom_section_warnings.",
         );
       const limitations = [
-        "WAT is a decoded representation, not original source or proof of runtime behavior. Custom annotations may retain payloads, but WAT does not establish original binary layout or round-trip byte identity. Original bytes and objdump output remain authoritative.",
-        "Imports and exports retain exact top-level WABT WAT forms. Names remain escaped producer text; unescaped objdump display names are not parsed as unambiguous identifiers.",
+        "WAT is a decoded representation, not original source or proof of runtime behavior. wasm-tools prints the name section as identifiers rather than as a custom annotation, and other custom sections as annotations, so WAT does not establish original binary layout or round-trip byte identity. Original bytes and objdump section ranges remain authoritative.",
+        "Imports and exports retain exact top-level wasm-tools WAT forms. Names remain escaped producer text.",
+        "Section details are the wasm-tools skeleton WAT: declarations without function bodies or segment contents.",
         "JavaScript references are AST-observed static literals only. Candidate matches are associations, not proven data flow, URL-to-file identity or runtime loading. Computed references and aliases are not resolved.",
-        "No target execution or implicit fetch. WABT tools are trusted caller-supplied executables; SHA-256 identifies their bytes, not publisher authenticity. No OS memory sandbox is claimed.",
-        `Each WABT command has a ${String(commandTimeoutMs)} ms deadline and a ${String(limits.outputBytes)} byte combined output budget (max_output_bytes). The deadline is not a whole-inspection budget. Oversized output fails instead of producing truncated success.`,
+        "No target execution or implicit fetch. wasm-tools is a trusted local executable; SHA-256 identifies its bytes, not publisher authenticity. No OS memory sandbox is claimed.",
+        `Each wasm-tools command has a ${String(commandTimeoutMs)} ms deadline and a ${String(limits.outputBytes)} byte combined output budget (max_output_bytes). The deadline is not a whole-inspection budget. Oversized output fails instead of producing truncated success.`,
         ...(compatibleLimitation === undefined ? [] : [compatibleLimitation]),
         ...optionalLimitations,
       ];
@@ -705,10 +705,10 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         imports,
         exports,
         interface: interfaceFacts,
-        debug_name_metadata: debugNameMetadata,
+        debug_name_metadata: nameMetadata,
         custom_section_warnings: customSectionWarnings,
         headers,
-        details,
+        details: skeleton.stdout.text,
         wat: {
           text: wat.stdout.text,
           sha256: sha256Hex(wat.stdout.text),
@@ -779,7 +779,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
           ? partialObservation
           : result.error.partialObservation;
         const failure = new ProviderCleanupError(
-          WABT_PROVIDER_IDENTITY.id,
+          WASM_TOOLS_PROVIDER_IDENTITY.id,
           [runtime.path],
           {
             reason: errorMessage(cause),
@@ -815,7 +815,7 @@ const resourceCleanupFailure = (cause: unknown): ProviderCleanupError => {
   const cleanup =
     cause instanceof ArtifactReaderFailure ? cause.cleanup : undefined;
   const failure = new ProviderCleanupError(
-    WABT_PROVIDER_IDENTITY.id,
+    WASM_TOOLS_PROVIDER_IDENTITY.id,
     cleanup?.resources ?? ["artifact-resources"],
     {
       reason: cleanup?.reason ?? errorMessage(cause),

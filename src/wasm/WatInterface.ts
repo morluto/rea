@@ -1,20 +1,22 @@
 import { analysisErrorRemediationAction } from "../domain/analysisErrorPresentation.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
   DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES,
+  WASM_ABSTRACT_REFERENCE_TYPES,
   wasmInterfaceEntryRepresentationBytes,
 } from "../domain/wasm/wasmInterface.js";
 import { WasmInterfaceBudget } from "../domain/wasm/wasmInterfaceBudget.js";
 import type {
   WasmInterface,
   WasmInterfaceEntry,
+  WasmInterfaceReferenceType,
   WasmInterfaceSignature,
   WasmInterfaceValueType,
 } from "../domain/wasm/wasmInterface.js";
-import { watString, watStringEnd } from "./WabtString.js";
-import { watCommentEnd } from "./WabtComment.js";
+import { watString, watStringEnd } from "./WatString.js";
+import { watCommentEnd } from "./WatComment.js";
 
 const isWatWhitespace = (text: string, index: number): boolean => {
   const code = text.charCodeAt(index);
@@ -63,7 +65,14 @@ const scanNestedFormEnd = (form: string, start: number): number => {
   return i;
 };
 
+const startsQuotedIdentifier = (form: string, start: number): boolean =>
+  form.charCodeAt(start) === 0x24 && form.charCodeAt(start + 1) === 0x22;
+
+const startsAnnotation = (form: string, start: number): boolean =>
+  form.charCodeAt(start) === 0x28 && form.charCodeAt(start + 1) === 0x40;
+
 const scanAtomEnd = (form: string, start: number): number => {
+  if (startsQuotedIdentifier(form, start)) return watStringEnd(form, start + 2);
   let i = start;
   while (i < form.length) {
     const code = form.charCodeAt(i);
@@ -87,6 +96,10 @@ const splitParts = (form: string, maximumBytes?: number): readonly string[] => {
   ) {
     const start = i;
     const code = form.charCodeAt(i);
+    if (startsAnnotation(form, i)) {
+      i = scanNestedFormEnd(form, i);
+      continue;
+    }
     if (code === 0x22) {
       i = watStringEnd(form, i + 1);
     } else if (code === 0x28) {
@@ -96,7 +109,7 @@ const splitParts = (form: string, maximumBytes?: number): readonly string[] => {
       if (i > start && items[0] === "func" && items.length > 1 && code !== 0x24)
         break;
     }
-    if (i <= start) throw new WabtAdmissionError("malformed_form");
+    if (i <= start) throw new WasmAdmissionError("malformed_form");
     remaining -= 64 + (i - start) * 2;
     if (remaining < 0) new WasmInterfaceBudget(maximumBytes).reserve(limit + 1);
     items.push(form.slice(start, i));
@@ -105,7 +118,7 @@ const splitParts = (form: string, maximumBytes?: number): readonly string[] => {
 };
 const name = (text: string | undefined): string => {
   if (text?.startsWith('"') !== true)
-    throw new WabtAdmissionError("name_missing");
+    throw new WasmAdmissionError("name_missing");
   return decodeStrictUtf8(watString(text, 1).bytes, "preserve");
 };
 const integer = (text: string): string | null => {
@@ -120,22 +133,62 @@ const toDefinitionKind = (rawKind: string): WasmInterfaceEntry["kind"] =>
     ? (rawKind as WasmInterfaceEntry["kind"])
     : "unknown";
 
-const admittedValues = new Set([
-  "i32",
-  "i64",
-  "f32",
-  "f64",
-  "v128",
-  "funcref",
-  "externref",
+type SplitGroup = (group: string) => readonly string[];
+
+const abstractReferences: ReadonlySet<string> = new Set(
+  WASM_ABSTRACT_REFERENCE_TYPES,
+);
+const isAbstractReference = (
+  type: string,
+): type is WasmInterfaceReferenceType => abstractReferences.has(type);
+const numericValues = new Set(["i32", "i64", "f32", "f64", "v128"]);
+const isNumericValue = (
+  type: string,
+): type is Exclude<WasmInterfaceValueType, WasmInterfaceReferenceType> =>
+  numericValues.has(type);
+
+const nullableReferences = new Map<string, WasmInterfaceReferenceType>([
+  ["func", "funcref"],
+  ["extern", "externref"],
+  ["any", "anyref"],
+  ["eq", "eqref"],
+  ["i31", "i31ref"],
+  ["struct", "structref"],
+  ["array", "arrayref"],
+  ["exn", "exnref"],
+  ["none", "nullref"],
+  ["nofunc", "nullfuncref"],
+  ["noextern", "nullexternref"],
+  ["noexn", "nullexnref"],
 ]);
-const isValueType = (type: string): type is WasmInterfaceValueType =>
-  admittedValues.has(type);
+
+const referenceType = (
+  type: string,
+  splitGroup: SplitGroup,
+): WasmInterfaceReferenceType | undefined => {
+  if (type.charCodeAt(0) !== 0x28)
+    return isAbstractReference(type) ? type : undefined;
+  const parts = splitGroup(type);
+  if (parts[0] !== "ref") return undefined;
+  if (parts.length === 3 && parts[1] === "null")
+    return nullableReferences.get(parts[2]!);
+  const canonical = `(ref ${parts[1] ?? ""})`;
+  return parts.length === 2 && isAbstractReference(canonical)
+    ? canonical
+    : undefined;
+};
+
+const valueType = (
+  type: string,
+  splitGroup: SplitGroup,
+): WasmInterfaceValueType | undefined =>
+  isNumericValue(type) ? type : referenceType(type, splitGroup);
 
 const collectCategoryValues = (
   bodyParts: readonly string[],
   category: string,
   getGroupParts: (index: number) => readonly string[],
+  splitGroup: SplitGroup,
 ): WasmInterfaceValueType[] | null => {
   const values: WasmInterfaceValueType[] = [];
   for (let i = 1; i < bodyParts.length; i++) {
@@ -145,8 +198,9 @@ const collectCategoryValues = (
     for (let j = 1; j < group.length; j++) {
       const type = group[j]!;
       if (type.charCodeAt(0) === 0x24) continue;
-      if (!isValueType(type)) return null;
-      values.push(type);
+      const value = valueType(type, splitGroup);
+      if (value === undefined) return null;
+      values.push(value);
     }
   }
   return values;
@@ -155,7 +209,7 @@ const collectCategoryValues = (
 const parseFunctionType = (
   bodyParts: readonly string[],
   kind: "func" | "tag",
-  splitGroup: (group: string) => readonly string[],
+  splitGroup: SplitGroup,
   initialChildren?: readonly (readonly string[] | undefined)[],
 ): WasmInterfaceSignature | null => {
   const children: (readonly string[] | undefined)[] = initialChildren
@@ -169,15 +223,25 @@ const parseFunctionType = (
     }
     return group;
   };
-  const params = collectCategoryValues(bodyParts, "param", getGroupParts);
-  const results = collectCategoryValues(bodyParts, "result", getGroupParts);
+  const params = collectCategoryValues(
+    bodyParts,
+    "param",
+    getGroupParts,
+    splitGroup,
+  );
+  const results = collectCategoryValues(
+    bodyParts,
+    "result",
+    getGroupParts,
+    splitGroup,
+  );
   return params === null || results === null ? null : { kind, params, results };
 };
 
 const collectSignatureTokens = (
   kind: "memory" | "table",
   parts: readonly string[],
-  splitGroup: (group: string) => readonly string[],
+  splitGroup: SplitGroup,
 ): { readonly pageSize: string; readonly tokens: string[] } | null => {
   let pageSize = "65536";
   const tokens: string[] = [];
@@ -185,6 +249,12 @@ const collectSignatureTokens = (
     const token = parts[i]!;
     const first = token.charCodeAt(0);
     if (first === 0x28) {
+      const reference =
+        kind === "table" ? referenceType(token, splitGroup) : undefined;
+      if (reference !== undefined) {
+        tokens.push(reference);
+        continue;
+      }
       const declaration = splitGroup(token);
       if (
         kind !== "memory" ||
@@ -205,7 +275,7 @@ const collectSignatureTokens = (
 const parseMemoryOrTableSignature = (
   kind: "memory" | "table",
   parts: readonly string[],
-  splitGroup: (group: string) => readonly string[],
+  splitGroup: SplitGroup,
 ): WasmInterfaceSignature | null => {
   const collected = collectSignatureTokens(kind, parts, splitGroup);
   if (collected === null) return null;
@@ -234,7 +304,8 @@ const parseMemoryOrTableSignature = (
       : null;
   const element = tokens[cursor++];
   return cursor === tokens.length &&
-    (element === "funcref" || element === "externref")
+    element !== undefined &&
+    isAbstractReference(element)
     ? {
         kind,
         address_type,
@@ -248,14 +319,16 @@ const parseMemoryOrTableSignature = (
 
 const parseGlobalSignature = (
   parts: readonly string[],
-  splitGroup: (group: string) => readonly string[],
+  splitGroup: SplitGroup,
 ): WasmInterfaceSignature | null => {
   const declaration = parts[1]?.startsWith("$") === true ? parts[2] : parts[1];
   const group =
     declaration?.startsWith("(") === true ? splitGroup(declaration) : undefined;
   const mutable = group?.[0] === "mut";
-  const value_type = mutable ? group?.[1] : declaration;
-  return value_type !== undefined && isValueType(value_type)
+  const declared = mutable ? group?.[1] : declaration;
+  const value_type =
+    declared === undefined ? undefined : valueType(declared, splitGroup);
+  return value_type !== undefined
     ? { kind: "global", value_type, mutable }
     : null;
 };
@@ -304,7 +377,7 @@ interface DecoderContext {
     { signature: WasmInterfaceSignature | null }[]
   >;
   readonly ambiguousSpaces: Set<string>;
-  readonly typeSpaceUnknown: boolean;
+  typeSpaceUnknown: boolean;
 }
 
 const resolveIndex = (
@@ -336,7 +409,7 @@ const indexLabel = (
   if (!ctx.ambiguousSpaces.has(space)) {
     ctx.ambiguousSpaces.add(space);
     ctx.result.issues.push(
-      `Ambiguous WABT identifiers in the ${space} index space; named references have unknown identity`,
+      `Ambiguous WAT identifiers in the ${space} index space; named references have unknown identity`,
     );
   }
   labels.set(label, null);
@@ -370,7 +443,7 @@ const addDefinition = (
 const appendImportEntry = (ctx: DecoderContext, formIndex: number): void => {
   const p = ctx.getFormParts(formIndex);
   const body = p[3];
-  if (body === undefined) throw new WabtAdmissionError("incomplete_import");
+  if (body === undefined) throw new WasmAdmissionError("incomplete_import");
   const observed = addDefinition(ctx, ctx.splitGroup(body));
   const entry: WasmInterfaceEntry = {
     direction: "import",
@@ -390,7 +463,7 @@ const appendImportEntry = (ctx: DecoderContext, formIndex: number): void => {
 const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
   const p = ctx.getFormParts(formIndex);
   const body = p[2];
-  if (body === undefined) throw new WabtAdmissionError("incomplete_export");
+  if (body === undefined) throw new WasmAdmissionError("incomplete_export");
   const descriptor = ctx.splitGroup(body);
   const kind = toDefinitionKind(descriptor[0] ?? "unknown");
   const space = ctx.definitions.get(kind);
@@ -416,6 +489,40 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
   ctx.result.entries.push(entry);
 };
 
+const parseTypeBody = (
+  ctx: DecoderContext,
+  body: string,
+): WasmInterfaceSignature | null => {
+  let parts = ctx.splitGroup(body);
+  if (parts[0] === "sub") {
+    const inner = parts.at(-1);
+    if (inner?.startsWith("(") !== true) return null;
+    parts = ctx.splitGroup(inner);
+  }
+  return parts[0] === "func"
+    ? parseFunctionType(parts, "func", ctx.splitGroup)
+    : null;
+};
+
+const appendType = (ctx: DecoderContext, parts: readonly string[]): void => {
+  if (parts[1]?.startsWith("$") === true)
+    indexLabel(ctx, parts[1], "type", ctx.types.length);
+  const body = parts.find((item) => item.startsWith("("));
+  ctx.budget.reserve(256 + (body?.length ?? 0) * 6);
+  ctx.types.push(body === undefined ? null : parseTypeBody(ctx, body));
+};
+
+const appendRecursionGroup = (
+  ctx: DecoderContext,
+  parts: readonly string[],
+): void => {
+  for (const member of parts.slice(1)) {
+    const memberParts = member.startsWith("(") ? ctx.splitGroup(member) : [];
+    if (memberParts[0] === "type") appendType(ctx, memberParts);
+    else ctx.typeSpaceUnknown = true;
+  }
+};
+
 const readFormHead = (form: string): string | undefined => {
   const last = form.length - 1;
   const i = skipWatTrivia(form, 1, last);
@@ -426,7 +533,7 @@ const readFormHead = (form: string): string | undefined => {
   return end > i ? form.slice(i, end) : undefined;
 };
 
-const decodeWabtInterface = (
+const decodeWatInterface = (
   forms: readonly string[],
   result: WasmInterface,
   maximumBytes: number | undefined,
@@ -443,15 +550,13 @@ const decodeWabtInterface = (
   };
   const getFormParts = (index: number): readonly string[] =>
     splitParts(forms[index]!, maximumBytes);
-  let typeSpaceUnknown = false;
   const typeIndices: number[] = [];
   const importIndices: number[] = [];
   const definitionIndices: number[] = [];
   const exportIndices: number[] = [];
   for (let i = 0; i < forms.length; i++) {
     const head = readFormHead(forms[i]!);
-    if (head === "rec") typeSpaceUnknown = true;
-    else if (head === "type") typeIndices.push(i);
+    if (head === "type" || head === "rec") typeIndices.push(i);
     else if (head === "import") importIndices.push(i);
     else if (head === "export") exportIndices.push(i);
     else if (head !== undefined && DEFINITION_KINDS.has(head))
@@ -467,25 +572,12 @@ const decodeWabtInterface = (
     labelsBySpace: new Map(),
     definitions: new Map(),
     ambiguousSpaces: new Set(),
-    typeSpaceUnknown,
+    typeSpaceUnknown: false,
   };
   for (const i of typeIndices) {
-    const p = getFormParts(i);
-    if (p[1]?.startsWith("$") === true)
-      indexLabel(ctx, p[1], "type", ctx.types.length);
-    const body = p.find((item) => item.startsWith("("));
-    ctx.budget.reserve(256 + (body?.length ?? 0) * 6);
-    if (body === undefined || typeSpaceUnknown) {
-      if (body !== undefined) splitGroup(body);
-      ctx.types.push(null);
-    } else {
-      const bodyParts = splitGroup(body);
-      ctx.types.push(
-        bodyParts[0] === "func"
-          ? parseFunctionType(bodyParts, "func", splitGroup)
-          : null,
-      );
-    }
+    const parts = getFormParts(i);
+    if (parts[0] === "rec") appendRecursionGroup(ctx, parts);
+    else appendType(ctx, parts);
   }
   for (const i of importIndices) appendImportEntry(ctx, i);
   for (const i of definitionIndices) addDefinition(ctx, getFormParts(i));
@@ -493,13 +585,13 @@ const decodeWabtInterface = (
   return result;
 };
 
-export const parseWabtInterface = (
+export const parseWatInterface = (
   forms: readonly string[],
   maximumBytes?: number,
 ): WasmInterface => {
   const result: WasmInterface = { state: "complete", entries: [], issues: [] };
   try {
-    return decodeWabtInterface(forms, result, maximumBytes);
+    return decodeWatInterface(forms, result, maximumBytes);
   } catch (cause: unknown) {
     if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
     result.state = "partial";

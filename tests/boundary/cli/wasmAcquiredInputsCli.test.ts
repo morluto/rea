@@ -23,27 +23,22 @@ const sha256 = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
 cliTest.runIf(process.platform !== "win32")(
-  "retains selected, candidate, and glue facts after simulated WABT rejection through CLI and stdio MCP",
+  "retains selected, candidate, and glue facts after simulated wasm-tools rejection through CLI and stdio MCP",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-wasm-acquired-");
     const tools = join(directory, "tools");
     await mkdir(tools);
-    for (const name of ["wasm-validate", "wasm-objdump", "wasm2wat"]) {
-      const path = join(tools, name);
-      const body =
-        name === "wasm-validate"
-          ? "echo 'fixture validation rejected' >&2\nexit 1"
-          : "exit 0";
-      await writeFile(
-        path,
-        `#!/bin/sh
-if [ "$1" = "--version" ]; then echo '1.0.42'; exit 0; fi
-${body}
+    const executable = join(tools, "wasm-tools");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'wasm-tools 1.264.0'; exit 0; fi
+if [ "$1" = "validate" ]; then echo 'fixture validation rejected' >&2; exit 1; fi
+exit 0
 `,
-        { mode: 0o700 },
-      );
-      await chmod(path, 0o700);
-    }
+      { mode: 0o700 },
+    );
+    await chmod(executable, 0o700);
     const selected = join(directory, "selected.wasm");
     const candidate = join(directory, "candidate.wasm");
     const glue = join(directory, "glue.js");
@@ -54,7 +49,7 @@ ${body}
       HOME: directory,
       XDG_CONFIG_HOME: directory,
       XDG_CACHE_HOME: directory,
-      REA_WABT_BIN_DIRECTORY: tools,
+      REA_WASM_TOOLS_PATH: executable,
     };
     await Promise.all([
       writeFile(selected, selectedBytes),
@@ -97,7 +92,7 @@ ${body}
         },
       ],
       validation: "rejected-by-selected-profile",
-      tool_profile: { release: "1.0.42" },
+      tool_profile: { release: "1.264.0" },
       exit_code: 1,
       stderr: "fixture validation rejected\n",
     };
@@ -187,7 +182,7 @@ cliTest(
       const valid = withEvidenceCallerInputPath(
         createEvidence(
           unknownTarget("not-observed"),
-          { id: "fixture-wabt", name: "fixture", version: "1" },
+          { id: "fixture-wasm-tools", name: "fixture", version: "1" },
           {
             operation: "inspect_wasm_artifact",
             parameters: {},

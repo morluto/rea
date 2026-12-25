@@ -12,7 +12,8 @@ import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { wasmInterfaceComparisonSchema } from "../../src/contracts/wasm/wasmComparisonContracts.js";
 import { composeBinarySession } from "../../src/application/binary/BinarySessionComposition.js";
 import { AnalysisProviderRegistry } from "../../src/application/binary/AnalysisProviderRegistry.js";
-import { parseWabtWat } from "../../src/wasm/WabtWat.js";
+import { parseWatModule } from "../../src/wasm/WatModule.js";
+import type { WasmArtifact } from "../../src/domain/wasm/wasmArtifact.js";
 import { createServer } from "../../src/server/createServer.js";
 import {
   wasmArtifactFixture,
@@ -21,6 +22,26 @@ import {
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+
+const historicalWabtProfile = (): WasmArtifact["tool_profile"] => ({
+  source: "https://github.com/WebAssembly/wabt",
+  release: "1.0.42",
+  source_commit: null,
+  commands: (["wasm-validate", "wasm-objdump", "wasm2wat"] as const).map(
+    (tool) => ({
+      tool,
+      path: `/tools/${tool}`,
+      sha256: "b".repeat(64),
+      version_banner: "1.0.42\n",
+      arguments:
+        tool === "wasm-objdump"
+          ? ["-h", "-x", "module.wasm"]
+          : ["--enable-all", "module.wasm"],
+    }),
+  ),
+  timeout_ms: 30_000,
+  output_budget_bytes: 32 * 1024 * 1024,
+});
 
 cliTest(
   "compares portable Evidence identically through CLI and retained MCP with schema/provenance",
@@ -38,7 +59,10 @@ cliTest(
             kind: "func",
             index: 0,
             signature: { kind: "func", params: [parameter], results: [] },
-            wat_form: '(export "quoted\\22\\ef\\bb\\bfname" (func 0))',
+            wat_form:
+              index === 0
+                ? '(export "quoted\\22\\ef\\bb\\bfname" (func 0))'
+                : '(export "quoted\\u{22}\\u{feff}name" (func 0))',
             issue: null,
           },
         ],
@@ -48,11 +72,7 @@ cliTest(
         custom_section_warnings: _warnings,
         ...legacyReport
       } = report;
-      if (index === 0)
-        for (const command of legacyReport.tool_profile.commands)
-          command.arguments = command.arguments.filter(
-            (argument) => argument !== "--ignore-custom-section-errors",
-          );
+      legacyReport.tool_profile = historicalWabtProfile();
       return createEvidence(
         {
           path: report.artifact.path,
@@ -170,7 +190,7 @@ cliTest(
   async ({ cli }) => {
     const input = (parameter: string) => {
       return wasmEvidenceFixture(
-        parseWabtWat(
+        parseWatModule(
           `(module (func $same (param i32)) (func $same (param ${parameter})) (export "first" (func $same)) (export "second" (func $same)))`,
         ).interface,
       );
@@ -205,7 +225,7 @@ cliTest(
   async ({ cli }) => {
     const side = (name: string) => {
       return wasmEvidenceFixture(
-        parseWabtWat(
+        parseWatModule(
           `(module (func $f (param i32) (result i32)) (export "${name}" (func $f)))`,
         ).interface,
       );

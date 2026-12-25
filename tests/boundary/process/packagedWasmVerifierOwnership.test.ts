@@ -266,8 +266,8 @@ it.skipIf(process.platform === "win32").each([
         "scripts/lib/verifier-source-loader.mjs",
       ].map((path) => copyFile(resolve(path), workspace.path(path))),
       workspace.write(
-        "scripts/lib/wabt-verifier-timeouts.mjs",
-        "export const WABT_WORKFLOW_TIMEOUT_MS = 1000;\n",
+        "scripts/lib/wasm-tools-verifier-timeouts.mjs",
+        "export const WASM_TOOLS_WORKFLOW_TIMEOUT_MS = 1000;\n",
       ),
       workspace.write(
         "src/process/PrivateRuntimeRoot.ts",

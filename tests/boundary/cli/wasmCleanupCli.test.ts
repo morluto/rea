@@ -9,6 +9,7 @@ import { analysisErrorProjectionSchema } from "../../../src/domain/analysisError
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { moduleWasmBytes } from "../../fixtures/wasm/artifact.js";
 
 const canDenyCleanup = process.platform !== "win32" && process.getuid?.() !== 0;
 
@@ -20,43 +21,51 @@ cliTest.runIf(canDenyCleanup)(
     const artifact = join(directory, "module.wasm");
     const locked = join(directory, "locked-paths.txt");
     await mkdir(tools);
-    const wasm = Buffer.from(
-      "0061736d01000000010401600000020b0103656e7603666f6f0000030201000503010001071002066d656d6f727902000372756e00010a0601040001010b000c04746573747061796c6f6164",
-      "hex",
-    );
-    expect(wasm).toHaveLength(76);
+    const wasm = moduleWasmBytes();
+    expect(wasm).toHaveLength(91);
     await writeFile(artifact, wasm);
     execFileSync(process.execPath, [
       "-e",
       "WebAssembly.compile(require('node:fs').readFileSync(process.argv[1])).catch(() => { process.exitCode = 1; });",
       artifact,
     ]);
-    const objdump = fileURLToPath(
-      new URL("../../fixtures/wasm/objdump.txt", import.meta.url),
-    );
-    const makeTool = async (name: string, body: string) => {
-      const path = join(tools, name);
-      await writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-      await chmod(path, 0o700);
-    };
+    const fixture = (name: string) =>
+      fileURLToPath(new URL(`../../fixtures/wasm/${name}`, import.meta.url));
+    const executable = join(tools, "wasm-tools");
     const deny = `mkdir denied\nprintf '%s\\n' "$PWD/denied" >> "$REA_LOCKED_PATHS"\nprintf marker > denied/marker\nchmod 000 denied`;
-    await makeTool(
-      "wasm-validate",
-      `if [ "$1" = "--version" ]; then echo '1.0.42'; exit 0; fi\nif [ "$REA_PRIMARY_FAILURE" = "1" ]; then ${deny}\n  echo 'fixture validation rejected' >&2\n  exit 1\nfi\nexit 0`,
+    await writeFile(
+      executable,
+      `#!/bin/sh
+case "$1" in
+  --version) echo 'wasm-tools 1.264.0' ;;
+  validate)
+    case " $* " in
+      *" --validate-custom "*) ;;
+      *) if [ "$REA_PRIMARY_FAILURE" = "1" ]; then ${deny}
+           echo 'fixture validation rejected' >&2
+           exit 1
+         fi ;;
+    esac ;;
+  objdump) cat "$REA_FIXTURE_OBJDUMP" ;;
+  print)
+    case " $* " in
+      *" --skeleton "*) cat "$REA_FIXTURE_SKELETON" ;;
+      *) if [ "$REA_DENY_CLEANUP" = "1" ]; then ${deny}; fi
+         cat "$REA_FIXTURE_WAT" ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+`,
+      { mode: 0o700 },
     );
-    await makeTool(
-      "wasm-objdump",
-      `if [ "$1" = "--version" ]; then echo '1.0.42'; exit 0; fi\ncat "$REA_FIXTURE_OBJDUMP"`,
-    );
-    await makeTool(
-      "wasm2wat",
-      `if [ "$1" = "--version" ]; then echo '1.0.42'; exit 0; fi\nif [ "$REA_DENY_CLEANUP" = "1" ]; then ${deny}; fi\nprintf '%s\\n' '(module (@custom "test" "payload"))'`,
-    );
+    await chmod(executable, 0o700);
 
     const environment = {
       ...process.env,
-      REA_WABT_BIN_DIRECTORY: tools,
-      REA_FIXTURE_OBJDUMP: objdump,
+      REA_WASM_TOOLS_PATH: executable,
+      REA_FIXTURE_OBJDUMP: fixture("objdump.txt"),
+      REA_FIXTURE_WAT: fixture("decoded.wat"),
+      REA_FIXTURE_SKELETON: fixture("skeleton.wat"),
       REA_LOCKED_PATHS: locked,
       TMPDIR: directory,
       TMP: directory,

@@ -2,21 +2,25 @@ import { spawn } from "node:child_process";
 import { expect, it } from "vitest";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { wabtFailureDialect, type WabtVersionProbe } from "./WabtFailures.js";
+import {
+  wasmToolsFailureDialect,
+  type WasmToolsVersionProbe,
+} from "./WasmToolsFailures.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
 import {
-  WABT_RELEASE_LINE,
-  WABT_VERSION,
   WASM_RESOURCE_DEFAULTS,
+  WASM_TOOLS_RELEASE_LINE,
+  WASM_TOOLS_VERSION,
 } from "../domain/wasm/wasmArtifact.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
+import { wasmToolsInstallSteps } from "../process/wasmToolsCommand.js";
 
-const wabtFailure = (
+const wasmToolsFailure = (
   cause: unknown,
-  ...dialect: Parameters<typeof wabtFailureDialect>
-) => classifyProviderFailure(cause, wabtFailureDialect(...dialect));
+  ...dialect: Parameters<typeof wasmToolsFailureDialect>
+) => classifyProviderFailure(cause, wasmToolsFailureDialect(...dialect));
 
 it.each(["configuration", "artifact"] as const)(
   "keeps host allocation failure distinct from %s readiness and byte admission",
@@ -25,14 +29,14 @@ it.each(["configuration", "artifact"] as const)(
       code: "ENOMEM",
     });
     const failure = projectAnalysisError(
-      wabtFailure(cause, phase, "/module.wasm"),
+      wasmToolsFailure(cause, phase, "/module.wasm"),
     );
     expect(failure).toMatchObject({
       code: "resource_constraint",
       retryable: false,
       details: { resource: "memory" },
     });
-    expect(failure.remediation.action).not.toContain("REA_WABT_BIN_DIRECTORY");
+    expect(failure.remediation.action).not.toContain("REA_WASM_TOOLS_PATH");
   },
 );
 
@@ -47,7 +51,7 @@ it.each(["configuration", "producer"] as const)(
       undefined,
       ["pid:owned-fixture"],
     );
-    const failure = wabtFailure(cause, phase, "/module.wasm", {
+    const failure = wasmToolsFailure(cause, phase, "/module.wasm", {
       commandTimeoutMs: 1234,
     });
     expect(failure.cleanupPrimary?.cause).toBe(cause);
@@ -90,7 +94,7 @@ it("retains timeout command output once, including when cleanup wraps its recove
       cleanup,
     );
     const projected = projectAnalysisError(
-      wabtFailure(cause, "producer", "/module.wasm", {
+      wasmToolsFailure(cause, "producer", "/module.wasm", {
         commandTimeoutMs: 1234,
       }),
     );
@@ -107,7 +111,7 @@ it.each([1234, 2_147_483_647])(
   "reports the actual %i ms command budget without an unsupported higher timer",
   (commandTimeoutMs) => {
     const projected = projectAnalysisError(
-      wabtFailure(
+      wasmToolsFailure(
         new OwnedCommandFailure("timeout", "deadline"),
         "producer",
         "/module.wasm",
@@ -135,7 +139,7 @@ it.each([1234, 2_147_483_647])(
     });
     expect(
       projectAnalysisError(
-        wabtFailure(
+        wasmToolsFailure(
           new OwnedCommandFailure("timeout", "deadline"),
           "producer",
           "/module.wasm",
@@ -175,14 +179,15 @@ it.each([
         ? { cancellation: { reason: callerReason } }
         : undefined,
     );
-    const probe: WabtVersionProbe = {
-      configuration_key: "REA_WABT_BIN_DIRECTORY",
-      executable_path: "/tools/wasm2wat",
-      tool: "wasm2wat",
-      expected_version: WABT_VERSION,
-      accepted_releases: WABT_RELEASE_LINE,
+    const probe: WasmToolsVersionProbe = {
+      configuration_key: "REA_WASM_TOOLS_PATH",
+      selected_by: "setting",
+      executable_path: "/tools/wasm-tools",
+      tool: "wasm-tools",
+      expected_version: WASM_TOOLS_VERSION,
+      accepted_releases: WASM_TOOLS_RELEASE_LINE,
     };
-    const failure = wabtFailure(cause, "configuration", "/selected.wasm", {
+    const failure = wasmToolsFailure(cause, "configuration", "/selected.wasm", {
       commandTimeoutMs: 1234,
       versionProbe: probe,
     });
@@ -204,15 +209,16 @@ it.each([
 
 it.each([
   { code: "EACCES", action: "read and execute access" },
+  { code: "ENOENT", action: wasmToolsInstallSteps() },
+  { code: "ENOTDIR", action: "executable itself, not its directory" },
   {
-    code: "ENOENT",
-    action: "contains wasm-validate, wasm-objdump and wasm2wat",
+    code: "executable_not_found",
+    action: "not found on PATH or at the well-known locations",
   },
-  { code: "ENOTDIR", action: "directory, not an individual executable" },
 ])(
   "explains $code configuration recovery without blaming the WASM input",
   ({ code, action }) => {
-    const failure = wabtFailure(
+    const failure = wasmToolsFailure(
       Object.assign(new Error(`tool admission failed: ${code}`), { code }),
       "configuration",
       "/selected.wasm",
@@ -223,7 +229,10 @@ it.each([
       retryable: false,
       remediation: { action: expect.stringContaining(action) },
     });
-    expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
+    expect(projected.remediation.action).toContain("REA_WASM_TOOLS_PATH");
+    expect(projected.remediation.action).toContain(
+      "REA_WABT_BIN_DIRECTORY is no longer used",
+    );
   },
 );
 
@@ -243,7 +252,7 @@ it.each([false, true])(
       },
     );
     const projected = projectAnalysisError(
-      wabtFailure(cause, "artifact", "selected.wasm"),
+      wasmToolsFailure(cause, "artifact", "selected.wasm"),
     );
     expect(projected).toMatchObject({
       code: cleanup ? "cleanup_incomplete" : "resource_constraint",
@@ -265,7 +274,7 @@ it.each([false, true])(
       });
     }
     expect(
-      wabtFailure(cause, "artifact", "selected.wasm").cleanupResources,
+      wasmToolsFailure(cause, "artifact", "selected.wasm").cleanupResources,
     ).toEqual(cleanup ? ["selected.wasm"] : []);
   },
 );
@@ -280,12 +289,12 @@ it.each([null, { stopped: "caller" }])(
       null,
       { cancellation: { reason } },
     );
-    const error = wabtFailure(cause, "producer", "/module.wasm");
+    const error = wasmToolsFailure(cause, "producer", "/module.wasm");
     expect(error._tag).toBe("AnalysisCancelledError");
     expect(error.cause).toBe(reason);
   },
 );
-it("reports a WABT tool ended by an inherited file-size limit as a resource constraint", () => {
+it("reports wasm-tools ended by an inherited file-size limit as a resource constraint", () => {
   const cause = new OwnedCommandFailure("process", "signaled", {
     stdout: { text: "", bytes: 0, observedBytes: 0 },
     stderr: { text: "", bytes: 0, observedBytes: 0 },
@@ -293,33 +302,33 @@ it("reports a WABT tool ended by an inherited file-size limit as a resource cons
     signal: "SIGXFSZ",
   });
   expect(
-    projectAnalysisError(wabtFailure(cause, "producer", "/module.wasm")),
+    projectAnalysisError(wasmToolsFailure(cause, "producer", "/module.wasm")),
   ).toMatchObject({
     code: "resource_constraint",
     details: { resource: "file-size" },
   });
 });
 
-it("reports a WABT tool the host refused to start as unavailable", async () => {
+it("reports a wasm-tools executable the host refused to start as unavailable", async () => {
   const refused = await new Promise<unknown>((resolve) => {
-    spawn("/nonexistent-wabt/wasm-objdump").on("error", resolve);
+    spawn("/nonexistent-wasm-tools/wasm-tools").on("error", resolve);
   });
   expect(
-    projectAnalysisError(wabtFailure(refused, "producer", "/module.wasm")),
+    projectAnalysisError(wasmToolsFailure(refused, "producer", "/module.wasm")),
   ).toMatchObject({ code: "capability_unavailable" });
 });
 
-it("reports an unrecognised WABT producer exit with the examined outcome", () => {
+it("reports an unrecognised wasm-tools producer exit with the examined outcome", () => {
   const cause = new OwnedCommandFailure("process", "exited with code 2", {
     stdout: { text: "", bytes: 0, observedBytes: 0 },
     stderr: { text: "unexpected", bytes: 10, observedBytes: 10 },
     exitCode: 2,
     signal: null,
   });
-  const failure = wabtFailure(cause, "producer", "/module.wasm");
+  const failure = wasmToolsFailure(cause, "producer", "/module.wasm");
   expect(failure).toBeInstanceOf(UnclassifiedProviderFailure);
   expect(failure).toMatchObject({
-    providerId: "wabt-artifact",
+    providerId: "wasm-tools-artifact",
     examined: { failure_kind: "exited", exit_code: 2 },
     capturedOutput: { stderr: "unexpected" },
   });
@@ -340,10 +349,11 @@ it("keeps setup guidance when a version probe's output cannot be collected", () 
     { collectionFailure: true },
   );
   const projected = projectAnalysisError(
-    wabtFailure(cause, "configuration", "/module.wasm"),
+    wasmToolsFailure(cause, "configuration", "/module.wasm"),
   );
   expect(projected).toMatchObject({ code: "capability_unavailable" });
-  expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
+  expect(projected.remediation.action).toContain("REA_WASM_TOOLS_PATH");
+  expect(projected.remediation.action).toContain(wasmToolsInstallSteps());
 });
 
 it.each([
@@ -357,7 +367,7 @@ it.each([
     const observedOutput = hasEarlierOutput
       ? { stdout: "earlier", stderr: "", truncated: false }
       : undefined;
-    const failure = wabtFailure(
+    const failure = wasmToolsFailure(
       new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
         cause: reason,
       }),

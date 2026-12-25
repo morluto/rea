@@ -28,17 +28,22 @@ import {
   RuntimeControlUnavailableError,
   runtimeControlCapabilityError,
 } from "../domain/runtimeControlUnavailableError.js";
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import {
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
-  WABT_ACCEPTED_RANGE,
-  WABT_VERSION,
+  WASM_TOOLS_ACCEPTED_RANGE,
+  WASM_TOOLS_VERSION,
   WASM_RESOURCE_DEFAULTS,
   WASM_RESOURCE_MAXIMUMS,
   type WasmResourceLimits,
 } from "../domain/wasm/wasmArtifact.js";
-import { WABT_PROVIDER_IDENTITY } from "./WabtRelease.js";
+import { WASM_TOOLS_PROVIDER_IDENTITY } from "./WasmToolsRelease.js";
+import {
+  RETIRED_WABT_DIRECTORY_SETTING,
+  WASM_TOOLS_PATH_SETTING,
+  wasmToolsInstallSteps,
+} from "../process/wasmToolsCommand.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 const OUTPUT_LIMIT_EXCERPT_BYTES = 4096;
 const OPERATION = "inspect_wasm_artifact";
@@ -80,15 +85,16 @@ const byteBudgetLimit = (
     : {};
 };
 
-export type WabtVersionProbe = {
-  readonly configuration_key: "REA_WABT_BIN_DIRECTORY";
+export type WasmToolsVersionProbe = {
+  readonly configuration_key: typeof WASM_TOOLS_PATH_SETTING;
+  readonly selected_by: "setting" | "PATH" | "well-known";
   readonly executable_path: string;
-  readonly tool: string;
-  readonly expected_version: typeof WABT_VERSION;
+  readonly tool: "wasm-tools";
+  readonly expected_version: typeof WASM_TOOLS_VERSION;
   readonly accepted_releases: string;
 };
 
-type WabtFailureContext = {
+type WasmToolsFailureContext = {
   readonly commandTimeoutMs: number;
   readonly commandTimeoutSource?:
     | "default"
@@ -97,41 +103,45 @@ type WabtFailureContext = {
     | "request"
     | undefined;
   readonly limits?: WasmResourceLimits;
-  readonly versionProbe?: WabtVersionProbe;
+  readonly versionProbe?: WasmToolsVersionProbe;
   readonly inputField?: readonly (string | number)[];
   readonly observedOutput?: AnalysisCapturedOutput | undefined;
 };
 
-export const wabtConfigurationRecoveryAction = (cause?: unknown): string => {
+export const wasmToolsConfigurationRecoveryAction = (
+  cause?: unknown,
+): string => {
   const code =
     cause instanceof Error && "code" in cause ? cause.code : undefined;
   const action =
     code === "EACCES" || code === "EPERM"
-      ? "Check this REA process has read and execute access to the reported caller-supplied tools, or select an accessible trusted copy. "
-      : code === "ENOTDIR"
-        ? "Select the tools' containing directory, not an individual executable. "
+      ? "Check this REA process has read and execute access to the reported wasm-tools executable, or select an accessible trusted copy. "
+      : code === "ENOTDIR" || code === "EISDIR"
+        ? `Set ${WASM_TOOLS_PATH_SETTING} to the wasm-tools executable itself, not its directory. `
         : code === "ENOENT"
-          ? "The reported configured tool is missing. "
-          : "";
+          ? "The reported wasm-tools executable is missing. "
+          : code === "executable_not_found"
+            ? "wasm-tools was not found on PATH or at the well-known locations. "
+            : "";
   const about =
-    code === undefined || code === "ENOENT"
-      ? `${EXTERNAL_TOOL_ABOUT.wabt} ${ASK_BEFORE_INSTALLING} `
+    code === undefined || code === "ENOENT" || code === "executable_not_found"
+      ? `${EXTERNAL_TOOL_ABOUT["wasm-tools"]} ${ASK_BEFORE_INSTALLING} `
       : "";
-  return `${about}${action}Set absolute REA_WABT_BIN_DIRECTORY to a directory that contains wasm-validate, wasm-objdump and wasm2wat from one WABT installation; each --version must report ${WABT_ACCEPTED_RANGE} on stdout with empty stderr. Releases in that range other than ${WABT_VERSION} are admitted and reported as the observed banner. Correct the reported tool path, access or release before retrying, not the WASM input. Set this in the shell for the next CLI call, or in the MCP server launch environment and restart that server; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools implicitly.`;
+  return `${about}${action}${wasmToolsInstallSteps()} \`wasm-tools --version\` must report ${WASM_TOOLS_ACCEPTED_RANGE} on stdout with empty stderr; releases in that range other than ${WASM_TOOLS_VERSION} are admitted and reported as the observed banner. ${RETIRED_WABT_DIRECTORY_SETTING} is no longer used. Correct the reported executable, access or release before retrying, not the WASM input. A setting takes effect for the next CLI call, or after the MCP server is restarted with it in its launch environment or saved with rea config; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools without asking.`;
 };
-const wabtUnavailable = (
+const wasmToolsUnavailable = (
   message: string,
   cause: unknown,
   details: AnalysisErrorOptions,
 ): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError(
-    WABT_PROVIDER_IDENTITY.id,
+    WASM_TOOLS_PROVIDER_IDENTITY.id,
     OPERATION,
     message,
     {
       ...details,
-      userMessage: `Configured WABT could not start. Check executable/interpreter access and WABT ${WABT_VERSION} profile; inspect retained diagnostics.`,
-      remediationAction: wabtConfigurationRecoveryAction(cause),
+      userMessage: `wasm-tools could not start. Check the executable, its access and that it reports wasm-tools ${WASM_TOOLS_ACCEPTED_RANGE}; inspect retained diagnostics.`,
+      remediationAction: wasmToolsConfigurationRecoveryAction(cause),
     },
   );
 
@@ -143,7 +153,9 @@ const outputLimitExcerpt = (snapshot: ProviderProcessSnapshot) => ({
     .text,
   truncated: true,
 });
-const wabtCommandTimeout = (execution: WabtFailureContext | undefined) => {
+const wasmToolsCommandTimeout = (
+  execution: WasmToolsFailureContext | undefined,
+) => {
   const timeoutMs =
     execution?.commandTimeoutMs ?? DEFAULT_WASM_COMMAND_TIMEOUT_MS;
   const timeoutSource =
@@ -157,7 +169,7 @@ const wabtCommandTimeout = (execution: WabtFailureContext | undefined) => {
       timeoutMs,
       timeoutSource,
     ),
-    userMessage: `A WABT command reached its ${String(timeoutMs)} ms server/provider deadline (command_timeout_ms), not the whole-inspection or MCP client deadline.`,
+    userMessage: `A wasm-tools command reached its ${String(timeoutMs)} ms server/provider deadline (command_timeout_ms), not the whole-inspection or MCP client deadline.`,
     remediationAction: `${
       timeoutMs < MAX_NODE_TIMER_DELAY_MS
         ? `Increase command_timeout_ms above ${String(timeoutMs)} (integer milliseconds, maximum ${String(MAX_NODE_TIMER_DELAY_MS)}).`
@@ -180,14 +192,14 @@ const allocationRefused = (cause: unknown): boolean => {
   );
 };
 
-export const wabtFailureDialect = (
+export const wasmToolsFailureDialect = (
   phase: "configuration" | "artifact" | "producer",
   path: string,
-  execution?: WabtFailureContext,
+  execution?: WasmToolsFailureContext,
 ): ProviderFailureDialect => {
   const versionProbe = execution?.versionProbe;
   const limits = execution?.limits ?? WASM_RESOURCE_DEFAULTS;
-  const outputLimitReason = `WABT output exceeded the ${String(limits.outputBytes)}-byte output budget`;
+  const outputLimitReason = `wasm-tools output exceeded the ${String(limits.outputBytes)}-byte output budget`;
   const observed =
     execution?.observedOutput === undefined
       ? {}
@@ -198,7 +210,7 @@ export const wabtFailureDialect = (
         ? outputLimitExcerpt(snapshot)
         : capturedProviderOutput(snapshot);
   return {
-    providerId: WABT_PROVIDER_IDENTITY.id,
+    providerId: WASM_TOOLS_PROVIDER_IDENTITY.id,
     operation: OPERATION,
     observedOutput: execution?.observedOutput,
     recognise: (unknownCause, details) => {
@@ -206,7 +218,7 @@ export const wabtFailureDialect = (
         return new AnalysisResourceConstraintError(
           OPERATION,
           "memory",
-          "The host could not allocate the admitted WABT acquisition buffer",
+          "The host could not allocate the admitted WASM acquisition buffer",
           {
             max_input_bytes: limits.inputBytes,
             max_tool_bytes: limits.toolBytes,
@@ -220,12 +232,12 @@ export const wabtFailureDialect = (
             ...observed,
             retryable: false,
             remediationAction:
-              "Byte admission does not reserve host memory. Free host memory or select a suitable process with sufficient capacity, then retry after cleanup settles. Increasing byte budgets or command_timeout_ms does not repair this allocation failure; do not replace a correctly configured WABT installation for this reason.",
+              "Byte admission does not reserve host memory. Free host memory or select a suitable process with sufficient capacity, then retry after cleanup settles. Increasing byte budgets or command_timeout_ms does not repair this allocation failure; do not replace a correctly working wasm-tools for this reason.",
           },
         );
       if (unknownCause instanceof RuntimeControlUnavailableError)
         return runtimeControlCapabilityError(
-          WABT_PROVIDER_IDENTITY.id,
+          WASM_TOOLS_PROVIDER_IDENTITY.id,
           OPERATION,
           unknownCause,
         );
@@ -236,14 +248,14 @@ export const wabtFailureDialect = (
         unknownCause.boundary === "file-size"
       )
         return new AnalysisCapabilityUnavailableError(
-          WABT_PROVIDER_IDENTITY.id,
+          WASM_TOOLS_PROVIDER_IDENTITY.id,
           OPERATION,
           unknownCause.message,
           {
             ...details,
             cause: unknownCause,
             ...observed,
-            userMessage: `Configured WABT tools exceed the ${String(limits.toolBytes)}-byte tool allowance (max_tool_bytes).`,
+            userMessage: `The selected wasm-tools executable exceeds the ${String(limits.toolBytes)}-byte tool allowance (max_tool_bytes).`,
             remediationAction: byteBudgetRecovery(
               "max_tool_bytes",
               limits.toolBytes,
@@ -257,7 +269,7 @@ export const wabtFailureDialect = (
       operation: OPERATION,
       capturedOutput: capturedOutput(outcome.kind),
       details: versionProbe === undefined ? {} : { diagnostics: versionProbe },
-      timeout: wabtCommandTimeout(execution),
+      timeout: wasmToolsCommandTimeout(execution),
       outputLimit: {
         reason: outputLimitReason,
         limits: { max_output_bytes: limits.outputBytes },
@@ -271,10 +283,10 @@ export const wabtFailureDialect = (
         },
       },
       launchUnavailable: (_failure, details) =>
-        wabtUnavailable(outcome.message, outcome.cause, details),
+        wasmToolsUnavailable(outcome.message, outcome.cause, details),
       dialect: (exit, details, unclassified) =>
         phase === "configuration"
-          ? wabtUnavailable(exit.message, exit.cause, details)
+          ? wasmToolsUnavailable(exit.message, exit.cause, details)
           : unclassified(),
     }),
     ...(phase === "artifact"
@@ -314,9 +326,9 @@ export const wabtFailureDialect = (
       const reason = errorMessage(unrecognised);
       if (phase === "configuration") {
         const admission =
-          unrecognised instanceof WabtAdmissionError ? unrecognised : undefined;
+          unrecognised instanceof WasmAdmissionError ? unrecognised : undefined;
         return new AnalysisCapabilityUnavailableError(
-          WABT_PROVIDER_IDENTITY.id,
+          WASM_TOOLS_PROVIDER_IDENTITY.id,
           OPERATION,
           admission?.code ?? reason,
           {
@@ -334,8 +346,13 @@ export const wabtFailureDialect = (
             userMessage:
               admission === undefined
                 ? reason
-                : "WABT configuration cannot be used",
-            remediationAction: wabtConfigurationRecoveryAction(unrecognised),
+                : admission.code === "executable_not_found"
+                  ? `wasm-tools was not found. ${wasmToolsInstallSteps()}`
+                  : admission.code === "path_not_absolute"
+                    ? `${WASM_TOOLS_PATH_SETTING} must be an absolute path to the wasm-tools executable.`
+                    : "wasm-tools configuration cannot be used",
+            remediationAction:
+              wasmToolsConfigurationRecoveryAction(unrecognised),
           },
         );
       }

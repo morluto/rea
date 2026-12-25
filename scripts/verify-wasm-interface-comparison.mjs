@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { join, resolve, isAbsolute } from "node:path";
-import { promisify } from "node:util";
+import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
+import {
+  selectWasmToolsCommand,
+  wasmToolsInstallSteps,
+} from "../dist/process/wasmToolsCommand.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-const execute = promisify(execFile);
-const bin = process.env.REA_WABT_BIN_DIRECTORY;
-if (!isAbsolute(bin ?? ""))
-  throw new Error("Supply absolute REA_WABT_BIN_DIRECTORY with WABT 1.0.42");
+const selection = selectWasmToolsCommand(process.env);
+if (selection.status !== "selected")
+  throw new Error(
+    selection.status === "invalid-setting"
+      ? `REA_WASM_TOOLS_PATH must be an absolute path to the wasm-tools executable (got ${JSON.stringify(selection.configured)}).`
+      : `wasm-tools was not found (checked ${selection.checked.join(", ")}). ${wasmToolsInstallSteps()}`,
+  );
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-wasm-interface-real-",
   private: false,
@@ -24,10 +30,11 @@ const rootFixture = await VerifierFixture.open({
 const root = rootFixture.path;
 const cli = resolve("scripts/rea.mjs");
 const environment = { ...process.env };
+const commands = await createVerifierCommands();
 const command = async (file, args) =>
   (
-    await execute(file, args, {
-      env: environment,
+    await commands.exec(file, args, {
+      env: { ...environment, RUST_LOG: "off" },
       cwd: root,
       timeout: 120000,
       maxBuffer: 64 * 1024 * 1024,
@@ -39,23 +46,20 @@ const client = completeEvidenceClient(
     version: "1",
   }),
 );
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [cli, "mcp"],
-  env: environment,
-  stderr: "pipe",
+  arguments: [cli, "mcp"],
+  hostEnvironment: environment,
+  cwd: process.cwd(),
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 const source = (parameter) =>
   `(module (type (func (param ${parameter}) (result i64))) (import "env" "f" (func (type 0))) (table 1 3 funcref) (memory 1 2) (global (mut i64) (i64.const 0)) (tag (param i32)) (export "run\\22\\ef\\bb\\bf" (func 0)) (export "table" (table 0)) (export "memory" (memory 0)) (export "global" (global 0)) (export "tag" (tag 0)))`;
 const assemble = async (name, wat) => {
   await writeFile(join(root, `${name}.wat`), wat);
   const path = join(root, `${name}.wasm`);
-  await command(join(bin, "wat2wasm"), [
-    "--enable-all",
-    `${name}.wat`,
-    "-o",
-    path,
-  ]);
+  await command(selection.path, ["parse", `${name}.wat`, "-o", path]);
   return path;
 };
 const inspect = async (path) => {
@@ -96,11 +100,11 @@ const compare = async (left, right, scope = "both") => {
   return mcp.normalized_result;
 };
 rootFixture.releaseAfter(() => client.close());
+rootFixture.releaseAfter(() => transport.close());
+rootFixture.releaseAfter(() => commands.close());
 await withVerifierFixture(rootFixture, async () => {
-  assert.equal(
-    (await command(join(bin, "wat2wasm"), ["--version"])).trim(),
-    "1.0.42",
-  );
+  const toolchain = (await command(selection.path, ["--version"])).trim();
+  assert.match(toolchain, /^wasm-tools \d+\.\d+\.\d+/u);
   await client.connect(transport);
   const path = await assemble("baseline", source("i32"));
   const original = await readFile(path);
@@ -183,16 +187,73 @@ await withVerifierFixture(rootFixture, async () => {
   assert.equal(duplicates.changes[0].left.length, 2);
   const unsupported = await inspect(
     await assemble(
-      "exnref",
-      '(module (import "e" "abstract-ref" (global exnref)))',
+      "own-type",
+      '(module (type $own (struct)) (import "e" "own-type-ref" (global (ref null $own))))',
     ),
   );
   assert.equal((await compare(unsupported, unsupported)).summary.unknown, 1);
+  const gcSource = await readFile(
+    new URL("../tests/fixtures/wasm/gc.wat", import.meta.url),
+    "utf8",
+  );
+  const gc = await inspect(await assemble("gc", gcSource));
+  assert.deepEqual(
+    gc.normalized_result.interface.entries.map(({ name, signature }) => [
+      name,
+      signature,
+    ]),
+    [
+      ["name", { kind: "global", value_type: "(ref extern)", mutable: false }],
+      [
+        "visit",
+        {
+          kind: "func",
+          params: ["anyref", "f64"],
+          results: ["(ref extern)"],
+        },
+      ],
+      ["length", { kind: "func", params: ["i32"], results: ["i32"] }],
+      ["is-square", { kind: "func", params: ["anyref"], results: ["i32"] }],
+      ["own-type", null],
+      [
+        "refs",
+        {
+          kind: "table",
+          element: "structref",
+          address_type: "i32",
+          minimum: "1",
+          maximum: "3",
+          shared: false,
+        },
+      ],
+      [
+        "visit",
+        {
+          kind: "func",
+          params: ["anyref", "f64"],
+          results: ["(ref extern)"],
+        },
+      ],
+    ],
+  );
+  const renumbered = await inspect(
+    await assemble(
+      "gc-renumbered",
+      gcSource.replace("(module", "(module (type (struct)) (type (func))"),
+    ),
+  );
+  assert.deepEqual((await compare(gc, renumbered)).summary, {
+    added: 0,
+    removed: 0,
+    changed: 0,
+    unchanged: 6,
+    unknown: 1,
+  });
   console.log(
     JSON.stringify(
       {
         verified: true,
-        toolchain: "WABT 1.0.42",
+        toolchain,
         transport: "compiled CLI + stdio MCP",
         interface_fact_bytes: Buffer.byteLength(
           JSON.stringify(left.normalized_result.interface),
@@ -209,7 +270,8 @@ await withVerifierFixture(rootFixture, async () => {
           "empty interface additions/removals",
           "scope",
           "duplicate imports",
-          "unsupported exception reference",
+          "garbage-collected types with shifted type indices",
+          "unsupported reference to a module's own type",
         ],
         runtime_execution: "not-performed",
       },
