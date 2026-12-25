@@ -310,6 +310,7 @@ it("holds reopened work behind the cancelled request until cleanup settles", asy
   const execution = phaseGate<void, ExecutionResult>();
   const cleanup = phaseGate<void, CleanupResult>();
   const called: string[] = [];
+
   const queue = new GhidraRequestQueue(
     (method, _parameters, options) => {
       called.push(method);
@@ -330,8 +331,12 @@ it("holds reopened work behind the cancelled request until cleanup settles", asy
     error: { kind: "process" },
   });
   queue.reopen();
-  const first = queue.run("first", {}, {});
-  const second = queue.run("second", {}, {});
+  const admissions: ReturnType<GhidraRequestQueue["activity"]>[] = [];
+  const onAdmitted = () => {
+    admissions.push(queue.activity());
+  };
+  const first = queue.run("first", {}, { onAdmitted });
+  const second = queue.run("second", {}, { onAdmitted });
   expect(called).toEqual(["active"]);
   expect(queue.activity()).toMatchObject({
     operation: "active",
@@ -348,6 +353,20 @@ it("holds reopened work behind the cancelled request until cleanup settles", asy
     ok(null),
   ]);
   expect(called).toEqual(["active", "first", "second"]);
+  expect(admissions).toMatchObject([
+    {
+      requestId: 2,
+      operation: "first",
+      callerState: "waiting",
+      queuedRequests: 1,
+    },
+    {
+      requestId: 3,
+      operation: "second",
+      callerState: "waiting",
+      queuedRequests: 0,
+    },
+  ]);
   expect(queue.activity()).toBeNull();
 });
 

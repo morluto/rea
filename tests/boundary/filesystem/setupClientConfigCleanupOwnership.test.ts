@@ -22,11 +22,15 @@ import { planIntegrationMaintenance } from "../../../src/application/UpdateMaint
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { ok } from "../../../src/domain/result.js";
 import type { DoctorHost } from "../../../src/application/Doctor.js";
+import { createDoctorHostFixture } from "../../../src/application/Doctor.fixture.js";
 import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import {
   filterClientsNeedingConfigure,
   systemSetupHost,
 } from "../../../src/application/SetupHost.js";
+import { FakeSetupHost } from "../../../src/application/Setup.fixture.js";
+import { discoverSetupState } from "../../../src/application/SetupPlan.js";
+import * as clientLocations from "../../../src/application/SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { configureDetectedClients } from "../../../src/application/SetupClients.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
@@ -1142,6 +1146,62 @@ it.each([
     } finally {
       release();
       await resources.close();
+    }
+  },
+);
+
+it.each([false, true])(
+  "reads the OpenCode setup inventory once when descriptor close fails: %s",
+  async (failClose) => {
+    const home = await createTestTempDirectory("rea-setup-opencode-discovery-");
+    const configHome = join(home, ".config");
+    await mkdir(join(configHome, "opencode"), { recursive: true });
+    const path = join(home, "system", "opencode.json");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "{}");
+    const systemPaths = vi
+      .spyOn(clientLocations, "openCodeSystemConfigPaths")
+      .mockReturnValue([path]);
+    const { closeAttempts, release } = holdReadHandle(
+      path,
+      "held setup discovery descriptor",
+      failClose,
+    );
+    const host = systemSetupHost(
+      createDoctorHostFixture({ platform: "linux", homeDirectory: home }),
+      { HOME: home, XDG_CONFIG_HOME: configHome },
+    );
+    const supported = vi.spyOn(host, "supportedClients");
+    try {
+      const discovery = await discoverSetupState({
+        host,
+        initialDoctor: await new FakeSetupHost("linux").doctor(),
+        providerConfigured: true,
+        forceHopperInstall: false,
+        proposeHopper: false,
+      });
+      expect(new Set(closeAttempts).size).toBe(1);
+      const row = discovery.clients.find(({ name }) => name === "opencode");
+      expect(row?.name).toBe("opencode");
+      expect(discovery.detectedClientIds.includes("opencode")).toBe(!failClose);
+      if (failClose) {
+        expect(row).toMatchObject({
+          configPath: path,
+          configPathError: expect.stringContaining(
+            "Regular file cleanup failed",
+          ),
+        });
+        await expectCloseReclaimsHandle(host, closeAttempts, release);
+      }
+      expect(closeAttempts.every(({ fd }) => fd === -1)).toBe(true);
+    } finally {
+      const initialInventory = supported.mock.results[0];
+      if (initialInventory?.type === "return")
+        await initialInventory.value.catch(() => undefined);
+      await cleanupHeldHandle(host, release);
+      for (const handle of new Set(closeAttempts))
+        if (handle.fd !== -1) await handle.close();
+      systemPaths.mockRestore();
     }
   },
 );

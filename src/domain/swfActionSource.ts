@@ -1,6 +1,7 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { readAvm1Enumeration } from "./swfAvm1Enumeration.js";
 import { readAvm1Try } from "./swfAvm1Try.js";
 import {
   readAvm1Switch,
@@ -346,7 +347,7 @@ interface VariableWrite {
 const numericStep = (source: ScriptExpressions, op: number) => {
   const value = source.pop();
   const operator = op === 0x50 ? "++" : "--";
-  const text = `(+(${value.text}) ${operator[0]} 1)`;
+  const text = `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
   source.charge(text);
   source.stack.push(
     value.operand === "reference"
@@ -382,6 +383,7 @@ const readAction = (
         : bindingName(
             variable(identifier(key, offset), bindings, offset),
             offset,
+            bindings.caseInsensitive,
           );
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
@@ -405,6 +407,7 @@ const readAction = (
     const name = bindingName(
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
+      bindings.caseInsensitive,
     );
     if (value === undefined) {
       source.emit(`var ${name};`);
@@ -445,8 +448,15 @@ const preloads = [
 
 const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
 
-const bindingName = (name: string, offset: number) => {
-  if (preloadNames.has(name) || printedNames.has(name))
+const bindingName = (
+  name: string,
+  offset: number,
+  caseInsensitive: boolean,
+) => {
+  if (
+    preloadNames.has(caseInsensitive ? name.toLowerCase() : name) ||
+    printedNames.has(name)
+  )
     throw new ScriptStop("unsupported", offset);
   return name;
 };
@@ -471,7 +481,7 @@ const functionHeader = (
   const functionName =
     binding === ""
       ? null
-      : bindingName(scriptIdentifier(binding, offset), offset);
+      : bindingName(scriptIdentifier(binding, offset), offset, caseInsensitive);
   const count = reader.u16(at);
   at += 2;
   const registers = new Map<number, string>();
@@ -504,6 +514,7 @@ const functionHeader = (
     const param = bindingName(
       scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
       offset,
+      caseInsensitive,
     );
     if (unavailable.has(bindingKey(param, caseInsensitive)))
       throw new ScriptStop("unsupported", offset);
@@ -585,6 +596,7 @@ const catchBinding = (
       name: bindingName(
         variable(scriptIdentifier(binding, offset), bindings, offset),
         offset,
+        bindings.caseInsensitive,
       ),
       bindings,
     };
@@ -650,7 +662,7 @@ export const inferAvm1 = (
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
-      loop?: { step: number; exit: number },
+      loop?: { step: number; exit?: number },
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
@@ -706,6 +718,44 @@ export const inferAvm1 = (
           if (cursor !== end || kind === "branch" || kind === "alternate")
             throw new ScriptStop("malformed", offset);
           return { source: source.finish() };
+        }
+        if (code === 0x55 && version >= 6) {
+          if (
+            !bindings.parent ||
+            !bindings.limit ||
+            bindings.registers.has(0) ||
+            source.stack.length !== 1
+          )
+            throw new ScriptStop("unsupported", offset);
+          const object = source.pop();
+          const enumeration = readAvm1Enumeration(reader, cursor, end);
+          const name = new ScriptExpressions(budget);
+          name.offset = enumeration.binding;
+          readOperands(0x96, enumeration.key, version, name, pool, bindings);
+          if (name.stack.length !== 1)
+            throw new ScriptStop("unsupported", offset);
+          const key = bindingName(
+            variable(identifier(name.pop(), offset), bindings, offset),
+            offset,
+            bindings.caseInsensitive,
+          );
+          const body = translate(
+            enumeration.body,
+            enumeration.exit,
+            depth + 1,
+            pool,
+            "branch",
+            bindings,
+            { step: cursor },
+          );
+          if (body.jump !== cursor) throw new ScriptStop("unsupported", offset);
+          source.emit(
+            `for (var ${key} in ${object.text}) ${braced(body.source)}`,
+          );
+          cursor = enumeration.exit;
+          straightLineStart = cursor;
+          write = undefined;
+          continue;
         }
         if (code === 0x4c && version >= 6) {
           if (source.stack.length !== 1)
@@ -937,6 +987,7 @@ export const inferAvm1 = (
             step = undefined;
           } else if (
             loop &&
+            skipped.jump !== undefined &&
             (skipped.jump === loop.step || skipped.jump === loop.exit)
           ) {
             const transfer =
