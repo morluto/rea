@@ -2044,3 +2044,44 @@ it.each([
     });
   },
 );
+
+it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
+  // The payload fits a safe integer, but its eight-byte count makes the record 2^53 + 1 bytes.
+  const elements = (1n << 53n) - 7n;
+  const dataPickle = pickle(
+    op.proto(2),
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "ByteStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.long1(elements),
+    op.none,
+    op.tuple,
+    op.binpersid,
+    op.stop,
+  );
+  const { bytes, dataStart } = legacyCheckpointFixture({
+    dataPickle,
+    tensors: [
+      {
+        name: "weight",
+        storage: "0",
+        storageType: "ByteStorage",
+        elements: 0,
+        shape: [0],
+        stride: [1],
+      },
+    ],
+  });
+  bytes.writeBigUInt64LE(elements, dataStart);
+  const { details } = await refusal(bytes);
+  expect(details).toMatchObject({
+    failure_kind: "truncated",
+    format: "model",
+    field: "storage_record",
+    offset: dataStart,
+  });
+  expect(details).not.toHaveProperty("available_bytes");
+  expect(details).not.toHaveProperty("required_bytes");
+});
