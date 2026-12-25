@@ -130,7 +130,11 @@ const layoutWithManifest = async (edit: (manifest: JsonObject) => void) => {
   await unlink(blobFile(root, manifestDigest));
   const edited = await putDocument(root, OCI_MANIFEST, manifest);
   await editIndex(root, (_index, entry) => Object.assign(entry, edited));
-  return { ...written, manifestDigest: edited.digest };
+  return {
+    ...written,
+    manifestDigest: edited.digest,
+    manifestSize: edited.size,
+  };
 };
 
 const layoutWithLayer = async (edit: (layer: JsonObject) => void) =>
@@ -154,7 +158,12 @@ const layoutWithConfig = async (edit: (config: JsonObject) => unknown) => {
   await unlink(blobFile(root, manifestDigest));
   const edited = await putDocument(root, OCI_MANIFEST, { ...manifest, config });
   await editIndex(root, (_index, entry) => Object.assign(entry, edited));
-  return { ...written, configDigest: config.digest };
+  return {
+    ...written,
+    configDigest: config.digest,
+    manifestDigest: edited.digest,
+    manifestSize: edited.size,
+  };
 };
 
 const blobRow = (report: Report, digest: string) =>
