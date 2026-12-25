@@ -1385,6 +1385,10 @@ it("distinguishes actual EOF after a short PYZ header read", async () => {
         error: {
           reason: "truncated",
           message: expect.stringContaining("header"),
+          site: expect.objectContaining({
+            availableBytes: 3,
+            requiredBytes: 12,
+          }),
         },
       });
       expect(calls).toBe(2);
@@ -1502,3 +1506,26 @@ it("reserves possible case-annotation expansion along deep sibling paths", async
     },
   );
 });
+
+it.each([false, true])(
+  "measures the decoded short PYZ header (compressed %s)",
+  async (compress) => {
+    const payload = Buffer.from("PYZ\0abcd", "latin1");
+    const bytes = cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 309,
+      members: [{ name: "PYZ.pyz", typeCode: "z", payload, compress }],
+    });
+    await expect(
+      withPyInstallerReader(bytes, async (reader) => {
+        await collectEntries(reader);
+      }),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        field: "pyz_header",
+        extent: { availableBytes: 8, requiredBytes: 12 },
+      },
+    });
+  },
+);

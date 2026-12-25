@@ -44,12 +44,22 @@ export const createPromptCompletionSource = (
 ): PromptCompletionSource => ({
   async complete(kind, value, context) {
     const prefix = value === "" ? "" : normalize(value);
-    if (kind === "evidence" || kind === "capture")
-      return evidenceIdCandidates(kind, session, prefix);
-    if (kind === "unknown")
-      return session?.listUnresolvedUnknownIds(prefix) ?? [];
-    if (kind === "manifest" || kind === "occurrence")
-      return inventoryCandidates(kind, session, prefix);
+    if (kind !== "document" && kind !== "procedure" && kind !== "provider") {
+      const signal = currentMcpRequestSignal();
+      if (session === undefined || isAborted(signal)) return [];
+      const result = await session.withAdmittedAnalysis<readonly string[]>(
+        "completion/complete",
+        signal,
+        () => {
+          if (kind === "unknown")
+            return session.listUnresolvedUnknownIds(prefix, signal);
+          if (kind === "evidence" || kind === "capture")
+            return evidenceIdCandidates(kind, session, prefix, signal);
+          return inventoryCandidates(kind, session, prefix, signal);
+        },
+      );
+      return result.ok && !isAborted(signal) ? result.value : [];
+    }
     const prefixIsAscii = isAscii(prefix);
     const matchesPrefix = (candidate: string) =>
       candidate.length > 0 &&
@@ -178,11 +188,10 @@ const isValidCapture = retainedCompletion(
 
 const evidenceIdCandidates = async (
   kind: "evidence" | "capture",
-  session: BinarySessionPort | undefined,
+  session: BinarySessionPort,
   prefix: string,
+  signal: AbortSignal | undefined,
 ): Promise<readonly string[]> => {
-  const signal = currentMcpRequestSignal();
-  if (session === undefined || isAborted(signal)) return [];
   const exact = session.evidenceForAnalysis(prefix);
   const records = exact === undefined ? session.recordsForAnalysis() : [exact];
   const matches: string[] = [];
@@ -204,11 +213,10 @@ const evidenceIdCandidates = async (
 
 const inventoryCandidates = async (
   kind: "manifest" | "occurrence",
-  session: BinarySessionPort | undefined,
+  session: BinarySessionPort,
   prefix: string,
+  signal: AbortSignal | undefined,
 ): Promise<readonly string[]> => {
-  const signal = currentMcpRequestSignal();
-  if (session === undefined || isAborted(signal)) return [];
   const matches = new Set<string>();
   const readIds = inventoryIds[kind];
   let scanned = 0;

@@ -493,8 +493,8 @@ it("preserves caller-selected paths and verbatim crash signals", async () => {
   ).rejects.toThrow(/Invalid arguments/u);
 });
 
-describe("guided prompt completion registry", () => {
-  it("stops cancelled Evidence ID completion and preserves prefix and exact matches", async () => {
+describe("retained ID completion over MCP", () => {
+  it("drains ID completion before reset and stops cancelled scans", async () => {
     const session = fixtureSession();
     retainPromptResources(session);
     const evidenceIds: string[] = [];
@@ -531,19 +531,21 @@ describe("guided prompt completion registry", () => {
     const controller = new AbortController();
     const readLastId = vi.fn();
     const records = vi.spyOn(session, "recordsForAnalysis");
-    records.mockReturnValueOnce(
-      roster.map((record, index) => {
-        if (index !== 0 && index !== roster.length - 1) return record;
-        return {
-          ...record,
-          get evidence_id() {
-            if (index === 0) controller.abort();
-            else readLastId();
-            return record.evidence_id;
-          },
-        };
-      }),
-    );
+    const readFirstId = vi
+      .fn()
+      .mockImplementationOnce(() => controller.abort());
+    const observed = roster.map((record, index) => {
+      if (index !== 0 && index !== roster.length - 1) return record;
+      return {
+        ...record,
+        get evidence_id() {
+          if (index === 0) readFirstId();
+          else readLastId();
+          return record.evidence_id;
+        },
+      };
+    });
+    records.mockReturnValueOnce(observed);
     const prefixRequest = {
       ref: { type: "ref/prompt", name: "verify_reconstruction" },
       argument: { name: "comparison_evidence_id", value: "ＥＶ_" },
@@ -571,6 +573,20 @@ describe("guided prompt completion registry", () => {
       total: evidenceIds.length,
       hasMore: true,
     });
+    const clearing = vi.fn(() => Promise.resolve(ok(null)));
+    let reset: ReturnType<typeof session.resetInvestigation> | undefined;
+    readFirstId.mockImplementationOnce(() => {
+      reset = session.resetInvestigation({ retryCleanup: clearing });
+    });
+    records.mockReturnValueOnce(observed);
+    expect((await client.complete(prefixRequest)).completion).toEqual(
+      result.completion,
+    );
+    await expect(reset).resolves.toMatchObject({ ok: true });
+    expect(readLastId).toHaveBeenCalledBefore(clearing);
+    expect((await client.complete(prefixRequest)).completion.values).toEqual(
+      [],
+    );
     const newlyRetained = createEvidence(
       unknownTarget("not-observed"),
       fixtureProvider,
@@ -602,7 +618,8 @@ describe("guided prompt completion registry", () => {
     expect(records).not.toHaveBeenCalled();
     expect(bundle).not.toHaveBeenCalled();
   });
-
+});
+describe("guided prompt completion registry", () => {
   it("emits prompts/list_changed and scopes the updated prompt", async () => {
     const families = new Set([
       "session",
