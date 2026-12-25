@@ -1454,6 +1454,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-solidity-source-map": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/soliditySourceMapMcpCli.test.ts",
+        "maps the same PCs through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/SoliditySourceMapProvider.test.ts"),
+  ),
   "rea-solidity-metadata": inProcess(
     covered(
       test(
