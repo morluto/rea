@@ -1,7 +1,7 @@
 import { textBytes } from "../../support/mcp/toolResult.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { randomBytes } from "node:crypto";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createCli } from "../../../src/cli.js";
@@ -14,7 +14,12 @@ import {
   AGENT_RESULT_BUDGET_SETTING,
   EVIDENCE_OUTPUT_PLACEHOLDER,
 } from "../../../src/domain/agentResultBudget.js";
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  parseEvidence,
+  type Evidence,
+} from "../../../src/domain/evidence.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
@@ -35,11 +40,18 @@ import { connectBudgetedLayout } from "./budgetedLayout.js";
 const connect = async (
   overrides: Record<string, string> = {},
   delivery?: ToolResultDelivery,
+  retained?: Evidence,
 ) => {
   const session = createTestBinarySession(() => {
     throw new Error("Entropy inspection must not start a deep provider");
   });
-  const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...environment } = process.env;
+  if (retained !== undefined)
+    expect(session.recordEvidence(retained).ok).toBe(true);
+  const {
+    REA_AGENT_RESULT_BUDGET_BYTES: _seed,
+    REA_MCP_TOOL_FAMILIES: _families,
+    ...environment
+  } = process.env;
   const server = createServer(
     { kind: "session", session },
     {
@@ -161,6 +173,71 @@ const pageEvidenceJson = async (
   }
   return pages.join("");
 };
+
+it.each([
+  ["artifact", undefined],
+  ["artifact,session", "export_evidence_bundle"],
+  ["artifact,application", "inspect_analysis_view"],
+] as const)(
+  "offers recovery for an oversized error within the %s catalog",
+  async (families, operation) => {
+    const client = await connect(
+      { REA_MCP_TOOL_FAMILIES: families },
+      new ToolResultDelivery(4096),
+    );
+    const { tools } = await client.listTools();
+    const names = new Set(tools.map(({ name }) => name));
+    const result = await client.callTool({
+      name: "inspect_artifact",
+      arguments: { path: "unused", ["x".repeat(16_384)]: true },
+    });
+    const { error } = parseMcpToolError(result);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          boundary: "mcp-response",
+          evidence_reference: {
+            kind: "retained-evidence",
+            evidence_id: expect.any(String),
+          },
+        },
+      },
+    });
+    for (const tool of ["inspect_analysis_view", "export_evidence_bundle"]) {
+      expect(names.has(tool)).toBe(operation === tool);
+      expect(error.remediation.action.includes(tool)).toBe(operation === tool);
+    }
+    if (operation === undefined)
+      expect(error.details).not.toHaveProperty(
+        "reported_limits.next_operation",
+      );
+    else
+      expect(error.details).toHaveProperty(
+        "reported_limits.next_operation",
+        operation,
+      );
+    if (operation !== "inspect_analysis_view") {
+      expect(error.details).not.toHaveProperty("reported_limits.continuation");
+      return;
+    }
+    expect(error.details).toMatchObject({
+      reported_limits: {
+        continuation: {
+          name: operation,
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: expect.any(String),
+            },
+            view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
+          },
+        },
+      },
+    });
+  },
+);
 
 it("stops encoding a retained resource when its MCP read is cancelled", async () => {
   const client = await connect();
@@ -569,6 +646,92 @@ it("serves retained Evidence by template only, and refuses an ID this session do
       message: expect.stringContaining("is not retained in this MCP session"),
     });
 });
+
+it.each([
+  [undefined, "inspect_analysis_view", true],
+  ["session", "export_evidence_bundle", true],
+  ["artifact", undefined, false],
+] as const)(
+  "offers resource recovery from the %s tool catalog",
+  async (families, operation, listsBundle) => {
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "fixture_observation",
+        parameters: {},
+        result: "a".repeat(16_384),
+      },
+    );
+    const client = await connect(
+      families === undefined ? {} : { REA_MCP_TOOL_FAMILIES: families },
+      new ToolResultDelivery(8_192),
+      evidence,
+    );
+    const { tools } = await client.listTools();
+    if (operation !== undefined)
+      expect(tools.map(({ name }) => name)).toContain(operation);
+    const refusal = await client
+      .readResource({
+        uri: `rea://evidence/${evidence.evidence_id}`,
+      })
+      .then(
+        () => {
+          throw new Error("Expected the read to exceed the response budget");
+        },
+        (cause: unknown) => cause,
+      );
+    expect(refusal).toMatchObject({
+      code: -32600,
+      data: { reason: "response-budget", constraint: "receive-buffer" },
+    });
+    if (operation === "inspect_analysis_view") {
+      expect(refusal).toMatchObject({
+        data: {
+          next: {
+            operation,
+            arguments: {
+              source: {
+                kind: "retained-evidence",
+                evidence_id: evidence.evidence_id,
+              },
+              view: { kind: "evidence-json", offset: 0 },
+              retain_page: false,
+            },
+          },
+        },
+      });
+    } else if (operation === "export_evidence_bundle") {
+      expect(refusal).toMatchObject({
+        message: expect.stringContaining(operation),
+        data: { next: { operation } },
+      });
+      const path = join(
+        await createTestTempDirectory("rea-resource-export-"),
+        "bundle.json",
+      );
+      const saved = await client.callTool({
+        name: operation,
+        arguments: { path },
+      });
+      expect(saved.isError).not.toBe(true);
+      expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+        records: [{ evidence_id: evidence.evidence_id }],
+      });
+    } else {
+      expect(refusal).toMatchObject({
+        message: expect.stringContaining("The Evidence remains retained"),
+      });
+      expect(refusal).not.toHaveProperty("data.next");
+    }
+    const missing = client.readResource({
+      uri: `rea://evidence/ev_${"0".repeat(64)}`,
+    });
+    if (listsBundle)
+      await expect(missing).rejects.toThrow("get_evidence_bundle");
+    else await expect(missing).rejects.not.toThrow("get_evidence_bundle");
+  },
+);
 
 it("refuses a retained Evidence URI whose template variable is not valid percent-encoding", async () => {
   const client = await connect();
