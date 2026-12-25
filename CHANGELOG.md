@@ -1148,6 +1148,8 @@
 
 - List Objective-C classes decoded from the selected Mach-O class list, and report unresolved slots in `class_list_coverage`. File-declared addresses stay separate when the provider mapping is unproven. Update strict validators for `inspect_native_dispatch_metadata` to accept `list_membership` on Objective-C class and protocol rows. Regenerate affected analysis snapshots with the new reader and workflow revision. [#15176](https://github.com/morluto/rea/pull/15176). Thanks @lennartorlando.
 
+- Report Objective-C ivar offsets that a Swift class keeps in zero-fill memory, such as `__DATA,__common` or `__DATA,__bss`, as assigned at load in `inspect-native-dispatch-metadata` / `inspect_native_dispatch_metadata`. They were listed as unresolved pointers.
+
 - Recognize React Native JavaScript bundles and report Hermes bytecode as unanalyzed JavaScript with partial coverage. Consumers with a fixed artifact-format list must accept `hermes-bytecode` or regenerate from the updated tool schema. [#15135](https://github.com/morluto/rea/pull/15135). Thanks @lennartorlando.
 
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.

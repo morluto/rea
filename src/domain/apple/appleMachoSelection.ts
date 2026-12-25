@@ -64,6 +64,7 @@ export interface MachoLayout {
   fixups: FixupCommands;
   baseAddress: bigint;
   offset(address: bigint, size?: number): number;
+  isZeroFill(address: bigint, size: number): boolean;
   readCString(address: bigint, maximumBytes?: number): Buffer;
 }
 
@@ -177,6 +178,14 @@ export const parseMachoLayout = (
       );
     }
   };
+  const isZeroFill = (address: bigint, size: number): boolean => {
+    try {
+      return mappings.isZeroFilled(address, size);
+    } catch (cause) {
+      if (!(cause instanceof BinaryFormatFailure)) throw cause;
+      return false;
+    }
+  };
   const readCString = (address: bigint, maximumBytes?: number): Buffer => {
     offset(address);
     const sliceBytes = sliceEnd - slice;
@@ -213,6 +222,7 @@ export const parseMachoLayout = (
       containerTableSha256: fat?.container_table_sha256 ?? null,
     },
     offset,
+    isZeroFill,
     readCString,
     fixups: { chained, binds, rebases, dylibs },
     baseAddress: state.baseAddress ?? 0n,
