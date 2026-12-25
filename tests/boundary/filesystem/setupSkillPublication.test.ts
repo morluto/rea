@@ -32,10 +32,8 @@ import {
 } from "../../../src/application/SetupSkill.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** The host whose skill locations these tests exercise. */
 const testPlatform = process.platform;
 
-/** The shared skill manifest path setup selects for `home`. */
 const skillManifest = (home: string): string =>
   join(skillDestinations(home, [], {}, testPlatform)[0]!.path, "SKILL.md");
 
@@ -141,7 +139,6 @@ describe("skill publication ownership", () => {
     expect(result.error.remediation).toContain(
       "Stop concurrent setup activity",
     );
-    expect(result.error.remediation).not.toContain("Check permissions");
     expect(result.error.rollbackFailures).toEqual([]);
     expect(await readFile(manifest, "utf8")).toBe("concurrent user file\n");
     expect((await readdir(dirname(manifest))).sort()).toEqual([

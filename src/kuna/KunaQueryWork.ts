@@ -1,3 +1,6 @@
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
+import { kunaProjectDeadline } from "./KunaConfiguration.js";
+import type { KunaInstallation } from "./KunaInstallation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -25,7 +28,6 @@ import type {
   KunaTargetCommandSnapshot,
 } from "./KunaTargetCommands.js";
 
-/** One shared producer; individual callers own only their wait. */
 export type KunaPendingQuery<T> = SharedStartupAttempt<
   Result<T, AnalysisError>
 >;
@@ -34,7 +36,6 @@ type RegexQuery = Omit<Parameters<typeof matchRegexValues>[0], "values"> & {
   readonly values: () => readonly string[];
 };
 
-/** Shared admission, cancellation and cleanup for session metadata queries. */
 export class KunaQueryWork {
   readonly #nativeSlots = new KunaRunSlots(1);
   readonly #regexSlots = new KunaRunSlots(1);
@@ -50,7 +51,6 @@ export class KunaQueryWork {
     private readonly heapRequest: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
   ) {}
 
-  /** Unproven process cleanup retains both leases in the native command owner. */
   async run(
     request: Omit<KunaTargetCommandRequest, "releaseRun">,
   ): Promise<Result<KunaTargetCommandSnapshot, AnalysisError>> {
@@ -76,12 +76,6 @@ export class KunaQueryWork {
     }
   }
 
-  /**
-   * Run a whole-program command whose stdout `reader` validates as it
-   * arrives. A rejected document stops Kuna and reports why; diagnostics
-   * beyond their buffer recur for this target and executable, so they are
-   * passed to `retain` for the session to keep.
-   */
   async scan<Parsed>(
     request: Omit<
       KunaTargetCommandRequest,
@@ -113,7 +107,6 @@ export class KunaQueryWork {
     return run;
   }
 
-  /** Bound inventory copies and regex workers; close cancels and drains both. */
   match(input: RegexQuery): ReturnType<typeof matchRegexValues> {
     const signal = AbortSignal.any([
       this.lifetime.signal,
@@ -165,13 +158,10 @@ export class KunaQueryWork {
   ): Promise<Result<T, AnalysisError>> {
     const waited = await pending.wait(signal);
     if (waited.status === "completed") return waited.value;
-    // Final departure retains all producer failures, including a typed
-    // cancellation with captured facts or incomplete cleanup.
     if (waited.status === "stopped" && !waited.value.ok) return waited.value;
     return err(cancelledBy(operation, carriedReason(signal?.reason)));
   }
 
-  /** Retire abandoned work before retrying, retaining its physical failures. */
   async retire<T>(
     pending: KunaPendingQuery<T>,
     signal: AbortSignal | undefined,
@@ -185,5 +175,72 @@ export class KunaQueryWork {
     )
       return result;
     return signal?.aborted ? err(cancelledBy(operation, signal)) : ok(null);
+  }
+}
+
+export class KunaSessionScan<Value> {
+  #retained: Result<Value, AnalysisError> | undefined;
+  #pending: KunaPendingQuery<Value> | undefined;
+
+  constructor(
+    private readonly work: KunaQueryWork,
+    private readonly request: Pick<
+      KunaTargetCommandRequest,
+      "operation" | "arguments"
+    > & {
+      readonly reader: () => KunaJsonDocumentReader<Value>;
+    },
+  ) {}
+
+  async load(
+    installation: KunaInstallation,
+    operation: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<Value, AnalysisError>> {
+    if (this.#retained !== undefined)
+      return this.#retained.ok
+        ? ok(this.#retained.value)
+        : err(this.#retained.error);
+    if (this.#pending?.signal.aborted === true) {
+      const retired = await this.work.retire(this.#pending, signal, operation);
+      if (!retired.ok) return retired;
+      return this.load(installation, operation, signal);
+    }
+    if (this.#pending === undefined) {
+      const deadline = readRuntimeSetting(() =>
+        kunaProjectDeadline(installation.configuration),
+      );
+      if (!deadline.ok) return deadline;
+      const pending = this.work.start<Value>(
+        (producerSignal) =>
+          this.work.scan(
+            {
+              installation,
+              operation: this.request.operation,
+              arguments: this.request.arguments,
+              deadline: deadline.value,
+            },
+            this.request.reader(),
+            producerSignal,
+            (failure) => {
+              this.#retained = err(failure);
+            },
+          ),
+        (value) => {
+          this.#retained = ok(value);
+        },
+      );
+      this.#pending = pending;
+      const release = () => {
+        if (this.#pending === pending) this.#pending = undefined;
+      };
+      void pending.promise.then(release, release);
+    }
+    return this.work.wait(this.#pending, signal, operation);
+  }
+
+  clear(): void {
+    this.#retained = undefined;
+    this.#pending = undefined;
   }
 }

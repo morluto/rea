@@ -34,17 +34,10 @@ import {
 } from "../../domain/pe/peSecurityDirectory.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** The format the certificate table's own parser names in its failures. */
 const FORMAT = "pe-certificate-table";
 
-/** The bytes violate the certificate table's structure. */
 const fail = (message: string, options?: ErrorOptions): never => {
   throw malformedInput(FORMAT, message, options);
-};
-
-/** A declared certificate structure starts in the bytes but ends past them. */
-const failTruncated = (message: string): never => {
-  throw truncatedInput(FORMAT, message);
 };
 
 const readCertificateImageAt = async (
@@ -60,14 +53,9 @@ const readCertificateImageAt = async (
 const align8 = (value: number): number =>
   Math.ceil(value / WIN_CERTIFICATE_ALIGNMENT) * WIN_CERTIFICATE_ALIGNMENT;
 
-/** Index key for an Authenticode signer: encoded issuer Name bytes plus serial. */
 const issuerSerialKey = (issuer: Buffer, serialHex: string): string =>
   `${serialHex}:${issuer.toString("hex")}`;
 
-/**
- * One WIN_CERTIFICATE inside IMAGE_DIRECTORY_ENTRY_SECURITY. Offsets are relative
- * to the certificate table start; `next` is the 8-byte-aligned successor offset.
- */
 export interface WinCertificateEntryRange {
   readonly at: number;
   readonly length: number;
@@ -75,22 +63,22 @@ export interface WinCertificateEntryRange {
   readonly next: number;
 }
 
-/**
- * Lazily walk every WIN_CERTIFICATE entry for structural bounds and alignment.
- * Throws {@link ParseFailureError} when the table is malformed or truncated so
- * callers can enforce entry limits without materializing the full table first.
- */
 export function* readWinCertificateEntryRanges(
   table: Buffer,
+  baseOffset = 0,
 ): Generator<WinCertificateEntryRange> {
   const reader = new BinaryReader(table, true, FORMAT);
   let at = 0;
   while (at < table.length) {
-    // Alignment padding sits inside the gap before the next 8-byte boundary.
-    // Bytes that remain after that boundary are a short header, including
-    // zeros at the start of the table.
     if (table.length - at < WIN_CERTIFICATE_HEADER_BYTES)
-      failTruncated("WIN_CERTIFICATE header is truncated.");
+      throw truncatedInput(FORMAT, "WIN_CERTIFICATE header is truncated.", {
+        offset: baseOffset + at,
+        field: "WIN_CERTIFICATE header",
+        extent: {
+          availableBytes: table.length - at,
+          requiredBytes: WIN_CERTIFICATE_HEADER_BYTES,
+        },
+      });
     const length = reader.u32(at);
     if (length < WIN_CERTIFICATE_HEADER_BYTES)
       fail("WIN_CERTIFICATE dwLength is shorter than its header.");
@@ -99,7 +87,18 @@ export function* readWinCertificateEntryRanges(
       fail("WIN_CERTIFICATE dwLength exceeds the certificate table.");
     const next = align8(entryEnd);
     if (next > table.length)
-      failTruncated("WIN_CERTIFICATE alignment padding is truncated.");
+      throw truncatedInput(
+        FORMAT,
+        "WIN_CERTIFICATE alignment padding is truncated.",
+        {
+          offset: baseOffset + entryEnd,
+          field: "WIN_CERTIFICATE alignment padding",
+          extent: {
+            availableBytes: table.length - entryEnd,
+            requiredBytes: next - entryEnd,
+          },
+        },
+      );
     yield { at, length, entryEnd, next };
     at = next;
   }
@@ -121,11 +120,6 @@ const ABSENT_LIMITATIONS = [
   "This workflow does not verify signatures, certificate chains, timestamps, or Authenticode digest coverage of image bytes.",
 ] as const;
 
-/**
- * Locate IMAGE_DIRECTORY_ENTRY_SECURITY in a PE image. Returns null when the
- * directory is absent; throws {@link ParseFailureError} when it is present but
- * structurally invalid.
- */
 export const certificateTableRange = (
   image: PeImage,
   fileSize: number,
@@ -141,11 +135,17 @@ export const certificateTableRange = (
     fileSize,
   );
   if (admitted.status === "absent" || security === undefined) return null;
-  // A size that is short or off the eight-byte grid is left to the entry
-  // walk, which names the truncated header or alignment padding it finds.
   if (admitted.status === "malformed" && admitted.defect !== "invalid-size") {
     const message = `${PE_SECURITY_DIRECTORY_DEFECTS[admitted.defect]} Declared range: offset ${String(admitted.offset)}, size ${String(admitted.size)}.`;
-    if (admitted.defect === "outside-artifact") failTruncated(message);
+    if (admitted.defect === "outside-artifact")
+      throw truncatedInput(FORMAT, message, {
+        offset: admitted.offset,
+        field: "certificate table",
+        extent: {
+          availableBytes: Math.max(0, fileSize - admitted.offset),
+          requiredBytes: admitted.size,
+        },
+      });
     fail(message);
   }
   return {
@@ -191,7 +191,10 @@ const parsePeCertificateTable = (
   let examined = 0;
   let teletexStringCompatibilityUsed = false;
   let unsignedAttributesPresent = false;
-  for (const { at, length, entryEnd } of readWinCertificateEntryRanges(table)) {
+  for (const { at, length, entryEnd } of readWinCertificateEntryRanges(
+    table,
+    tableOffset,
+  )) {
     if (examined >= input.max_entries)
       throw new ArtifactReaderFailure(
         "limit",
@@ -209,10 +212,6 @@ const parsePeCertificateTable = (
     let pkcs7: PeCertificates["entries"][number]["pkcs7"] = null;
     if (peCertificateTypeName(certificateType) === "pkcs7") {
       try {
-        // dwLength may include the zero bytes that align the complete
-        // WIN_CERTIFICATE to eight bytes. Bound CMS to its encoded ASN.1 root;
-        // tolerate only the corresponding alignment bytes, never arbitrary
-        // trailing data.
         const root = readAsn1(entryPayload);
         const paddingBytes = entryPayload.length - root.end;
         const alignedLength = align8(WIN_CERTIFICATE_HEADER_BYTES + root.end);
@@ -323,13 +322,10 @@ const parsePeCertificateTable = (
           })),
         };
       } catch (cause) {
-        // An exhausted decoder allowance is not evidence of malformed DER;
-        // the provider reports it as a fixed resource allowance.
         if (
           cause instanceof PeCertificateAsn1Failure &&
           cause.exhausted === null
         ) {
-          // A DER form outside the decoder's coverage is not corrupt bytes.
           if (cause.unsupportedForm)
             throw unsupportedInput(
               FORMAT,
@@ -387,10 +383,6 @@ const parsePeCertificateTable = (
   };
 };
 
-/**
- * Decode IMAGE_DIRECTORY_ENTRY_SECURITY from a verified random-access handle,
- * reading only the PE headers and the WIN_CERTIFICATE table range.
- */
 export const parsePeCertificatesFromHandle = async (
   handle: StableArtifactHandle,
   artifact: PeCertificates["artifact"],
@@ -413,10 +405,6 @@ export const parsePeCertificatesFromHandle = async (
   );
 };
 
-/**
- * Decode IMAGE_DIRECTORY_ENTRY_SECURITY from already-buffered PE bytes. Used by
- * the ASAR signed-after-packing explanation path after a mismatch.
- */
 export const parsePeCertificatesFromBytes = (
   bytes: Buffer,
   artifact: PeCertificates["artifact"],

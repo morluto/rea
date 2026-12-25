@@ -98,7 +98,6 @@ export const captureScripts = async (
   };
 };
 
-/** Settle once after the last CDP read, before normalizing completeness. */
 export const finalizeScriptInventory = (
   snapshot: CapturedScriptSnapshot,
   events: CdpCaptureEvents,
@@ -178,6 +177,7 @@ const keyAndBuildInventory = (
         scriptKey,
         declaredUrl: item.source_map_url,
         fetchUrl: sourceMapRawUrl,
+        scriptUrl: item.url,
       });
     return { script_key: scriptKey, ...item };
   });

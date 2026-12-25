@@ -24,7 +24,6 @@ const selectNativeImage = (
 const CPU_ARM = 12;
 const CPU_X86_64 = 0x01000007;
 const CPU_ARM64 = 0x0100000c;
-/** Each tuple names the FAT declaration and optionally another header subtype. */
 const fat = (cpus: readonly (readonly [number, number, number?])[]) => {
   const bytes = Buffer.from(
     fatImage(
@@ -146,7 +145,6 @@ describe("selectNativeImage subtype names", () => {
   );
 
   it("refuses a subtype that no slice of the family has", () => {
-    // Two same-family slices leave no single selector to offer.
     const ambiguous = select(
       [
         [CPU_ARM64, 0],
@@ -156,7 +154,6 @@ describe("selectNativeImage subtype names", () => {
     );
     expect(ambiguous.kind).toBe("architecture_not_present");
     expect(ambiguous.message).not.toMatch(/Select architecture/u);
-    // A lone family slice is read by its family name, so the refusal names it.
     const lone: readonly (readonly [number, number])[] = [
       [CPU_X86_64, 3],
       [CPU_ARM64, 0],
@@ -184,7 +181,6 @@ describe("selectNativeImage subtype names", () => {
 
 describe("selectNativeImage family reads and unread slices", () => {
   it("does not advertise a selector for a slice whose header disagrees with its declaration", () => {
-    // Declared arm64e, but the embedded header says arm64.
     const mismatched = [CPU_ARM64, 2, 0] as const;
     const read = select([[CPU_ARM64, 0], mismatched], "arm64");
     expect(read.offset).toBe(read.offsets[0]);
@@ -223,11 +219,9 @@ describe("selectNativeImage family reads and unread slices", () => {
       [CPU_ARM64, 0],
       [CPU_ARM64, 2],
     ]);
-    // Declare the second slice past the end of the file.
     file.bytes.writeUInt32BE(file.bytes.length, 8 + 20 + 12);
     const result = selectNativeImage(file.bytes, "arm64");
     const message = "FAT architecture 1 slice range extends beyond the file";
-    // A slice declared past the measured end is a cut-off file.
     expect(result.ok ? undefined : result.error).toMatchObject({
       kind: "target",
       message,
@@ -245,7 +239,6 @@ describe("selectNativeImage family reads and unread slices", () => {
       [CPU_ARM64, 0],
       [CPU_ARM64, 2],
     ]);
-    // The second slice keeps its Mach-O magic but declares only 8 bytes.
     file.bytes.writeUInt32BE(8, 8 + 20 + 12);
     const result = selectNativeImage(file.bytes, "arm64e");
     expect(result.ok ? undefined : result.error).toMatchObject({
@@ -326,7 +319,6 @@ describe("selectNativeImage family reads and unread slices", () => {
   });
 });
 
-/** Both public selection mappers, over a buffer and over a random-access reader. */
 const MAPPERS = {
   buffer: (bytes: Buffer, architecture: MachoSliceArchitecture) =>
     Promise.resolve().then(() =>

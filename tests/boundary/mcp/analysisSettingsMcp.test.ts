@@ -1,11 +1,11 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, expect, it } from "vitest";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const open: { client: Client; server: EvidenceMcpServer }[] = [];
 afterEach(async () => {
@@ -37,14 +37,10 @@ it("binds runtime settings through the shared table, outside analysis admission"
       },
     },
   );
-  const client = new Client(
-    { name: "settings-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "settings-client",
+    version: "1",
+  });
   open.push({ client, server });
 
   const inspected = await client.callTool({
@@ -63,7 +59,6 @@ it("binds runtime settings through the shared table, outside analysis admission"
     ]),
   });
 
-  // A misspelled operation is refused instead of matching no settings.
   const unknown = await client.callTool({
     name: "inspect_analysis_settings",
     arguments: { operation: "nonexistent" },
@@ -89,7 +84,6 @@ it("binds runtime settings through the shared table, outside analysis admission"
   expect(updated.isError).not.toBe(true);
   expect(settings.read().overrides["asar.max_listing_bytes"]).toBe(4096);
 
-  // The workflow validates its own input and names the refused field.
   const refused = await client.callTool({
     name: "update_analysis_settings",
     arguments: { changes: [{ setting: "unknown.setting", action: "set" }] },

@@ -20,7 +20,6 @@ interface DdsFixtureLayout {
   readonly layers?: number;
 }
 
-/** DDS with a DX10 header, defaulting to one 256x256 texture. */
 export const ddsDx10Fixture = (
   dxgiFormat: number,
   payloadBytes = 65_536,
@@ -54,11 +53,9 @@ export const ddsDx10Fixture = (
   ]);
 };
 
-/** DDS with a DX10 header: DXGI_FORMAT_BC7_UNORM (98), 256x256, one mip. */
 export const ddsBc7Fixture = (payloadBytes = 65_536): Buffer =>
   ddsDx10Fixture(98, payloadBytes);
 
-/** The 8-byte PNG signature and a fake IHDR, stored as a GLB image. */
 export const GLB_IMAGE = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   Buffer.alloc(8),
@@ -85,10 +82,6 @@ export const glbWithJson = (
   ]);
 };
 
-/**
- * GLB 2.0: one VEC3 accessor, one mesh and one PNG image in the BIN chunk.
- * `external` adds an image in a URI-backed second buffer and one named by URI.
- */
 export const glbFixture = ({ external = false } = {}): Buffer => {
   const positions = Buffer.alloc(12);
   positions.writeFloatLE(1, 4);
@@ -117,7 +110,6 @@ export const glbFixture = ({ external = false } = {}): Buffer => {
   return glbWithJson(json, bin);
 };
 
-/** KTX 1.1, little-endian, RGBA8 4x4, one mip, 8 bytes of key/value data. */
 export const ktxFixture = (): Buffer =>
   Buffer.concat([
     KTX1_IDENTIFIER,
@@ -127,7 +119,44 @@ export const ktxFixture = (): Buffer =>
     fill(64),
   ]);
 
-/** KTX 2.0, VK_FORMAT_R8G8B8A8_UNORM (37) 4x4, one level, Zstandard scheme. */
+export const ktxPalettedFixture = (
+  internalFormat = 0x8b91,
+  littleEndian = true,
+): Buffer => {
+  const paletteFormat = (internalFormat - 0x8b90) % 5;
+  const fourBitIndices = internalFormat < 0x8b95;
+  const entryBytes = [3, 4, 2, 2, 2][paletteFormat]!;
+  const paletteBytes = (fourBitIndices ? 16 : 256) * entryBytes;
+  const payload = fill(paletteBytes + (fourBitIndices ? 3 : 5));
+  const bytes = Buffer.alloc(
+    68 + payload.length + ((4 - (payload.length % 4)) % 4),
+  );
+  KTX1_IDENTIFIER.copy(bytes);
+  const write32 = littleEndian
+    ? bytes.writeUInt32LE.bind(bytes)
+    : bytes.writeUInt32BE.bind(bytes);
+  const baseFormat =
+    paletteFormat === 0 || paletteFormat === 2 ? 0x1907 : 0x1908;
+  [
+    0x04030201,
+    0,
+    1,
+    0,
+    internalFormat,
+    baseFormat,
+    2,
+    2,
+    0,
+    0,
+    1,
+    2,
+    0,
+  ].forEach((value, index) => write32(value, 12 + index * 4));
+  write32(payload.length, 64);
+  payload.copy(bytes, 68);
+  return bytes;
+};
+
 export const ktx2Fixture = (): Buffer => {
   const dfd = fill(44);
   const level = fill(64);

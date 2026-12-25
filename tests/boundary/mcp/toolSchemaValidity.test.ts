@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { advertisedInputExamples } from "../../../src/contracts/advertisedInputE
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { emptyArraySchema } from "../../../src/domain/emptyArraySchema.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import {
   arrayItemSchemaError,
   unsupportedInputLiteralSchemaError,
@@ -30,12 +31,38 @@ import {
   THIRD_BOOK,
 } from "../../fixtures/environmentStateWrites.js";
 import { advertisedToolPresentation } from "../../../src/contracts/mcpSchemaPresentation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 import {
   canonicalInputSchema,
   canonicalOutputSchema,
+  lazyCanonicalToolDefinition,
 } from "../../fixtures/canonicalOutputSchema.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+
+it("rejects unknown tool names at discovery and reuses each requested definition", () => {
+  expect(() =>
+    lazyCanonicalToolDefinition({ name: "unknown_fixture_tool" }),
+  ).toThrow("No tool contract named unknown_fixture_tool");
+  for (const name of ["binary_session", "discover_tools"]) {
+    let reads = 0;
+    const read = lazyCanonicalToolDefinition({
+      name,
+      get description() {
+        reads += 1;
+        return "advertised";
+      },
+    });
+    expect(reads).toBe(0);
+    const definition = read();
+    expect(definition).toEqual({
+      name,
+      description: "advertised",
+      outputSchema: canonicalOutputSchema(name),
+    });
+    expect(read()).toBe(definition);
+    expect(reads).toBe(1);
+  }
+});
 
 interface ToolSchemas {
   readonly name: string;
@@ -83,15 +110,11 @@ function expectStrictInputSchemaParity(
 }
 
 async function listAdvertisedTools(server: McpServer) {
-  const client = new Client(
-    { name: "schema-validation", version: "0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "schema-validation",
+    version: "0",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return (await client.listTools()).tools;
   } finally {
     await Promise.allSettled([client.close(), server.close()]);
@@ -202,7 +225,6 @@ function expectMeaningfulPropertyDescriptions(
     );
   if (isRecord(schema.properties)) {
     for (const [property, child] of Object.entries(schema.properties)) {
-      // Omit a description rather than restate the property name.
       const description = isRecord(child) ? child.description : undefined;
       if (description !== undefined)
         expect(description, `${path}.${property}`).toEqual(
@@ -234,10 +256,6 @@ function expectMeaningfulPropertyDescriptions(
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Follow SDK-shared local definitions at each schema path component. */
 function schemaAt(
   root: unknown,
   path: readonly string[],
@@ -256,15 +274,12 @@ function schemaAt(
   return resolve(node);
 }
 
-/** Validate retained locals facts through the output schema the SDK actually advertised. */
 function expectManagedLocalSignatureSchema(
   tool: ToolSchemas | undefined,
 ): void {
   const managedOutput = tool?.outputSchema;
   if (managedOutput === undefined)
     throw new Error("Missing managed member output schema");
-  // A budgeted operation delivers its complete result or a `{summary,
-  // delivery}` replacement; the locals facts live in the complete result.
   const deliveredResults = schemaAt(managedOutput, ["anyOf"]);
   if (!Array.isArray(deliveredResults))
     throw new Error("Missing delivered result alternatives");
@@ -454,8 +469,6 @@ describe("MCP JSON Schema validity", () => {
     );
     expect(advertisedSchemaErrors(served)).toEqual([]);
     expectKnownAuthorityHints(served);
-    // The canonical contract schemas, which validating clients bind for
-    // output and the compact presentation projects for input.
     const tools = TOOL_CONTRACTS.map(({ name }) => ({
       name,
       inputSchema: canonicalInputSchema(name),
@@ -526,8 +539,6 @@ describe("MCP root input schemas", () => {
     expect(graphTool.inputSchema).toMatchObject({ type: "object" });
     const validateGraph = ajv.compile(graphTool.inputSchema);
     compiledValidators.set("project_managed_application_graph", validateGraph);
-    // Clients reject root combinators, so the served schema accepts `{}` and
-    // the served description names the input groups instead.
     expect(validateGraph({ unrelated: true })).toBe(false);
     expect(graphTool.description).toContain("Provide a complete input group");
     expect(graphTool.description).not.toContain("exactly one");
@@ -536,7 +547,6 @@ describe("MCP root input schemas", () => {
       const inputSchema = advertised.get(contract.name)!.inputSchema;
       expect(inputSchema.type, contract.name).toBe("object");
       expect(inputSchema.properties, contract.name).toBeDefined();
-      // Anthropic tool input schemas reject root combinators.
       for (const combinator of ["anyOf", "oneOf", "allOf"])
         expect(inputSchema, contract.name).not.toHaveProperty(combinator);
       const validate =
@@ -575,8 +585,6 @@ describe("MCP root input schemas", () => {
           (name === "inspect_web_page" && flag === false);
         const parsed = contract.inputSchema.safeParse(input);
         expect(parsed.success, `${name}: ${String(flag)}`).toBe(accepted);
-        // The advertised dialect relaxes Boolean literals; the canonical parser
-        // still rejects false when this operation requires script sources.
         expect(validate(input), `${name}: ${String(flag)}`).toBe(
           flag === undefined || typeof flag === "boolean",
         );
@@ -647,8 +655,6 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
       view: { kind: "item", collection, selector },
     });
     const nodeId = `jag_node_${"b".repeat(64)}`;
-    // Collection-specific selector constraints are enforced at runtime; the
-    // served schema must accept every valid selector.
     const invalid: ReadonlyArray<readonly [string, unknown]> = [
       ["modules", { index: 0 }],
       ["modules", { name: "entry" }],
@@ -681,6 +687,60 @@ it(
   advertiseAndEnforceItemSelectorCollectionConstraints,
 );
 
+it.each([
+  "list_frida_devices",
+  "list_frida_processes",
+  "start_frida_session",
+  "instrument_with_frida",
+] as const)(
+  "serves the Frida remote address character filter for %s",
+  async (name) => {
+    const advertised = (await servedToolCatalog()).find(
+      (tool) => tool.name === name,
+    );
+    if (advertised === undefined)
+      throw new Error(`Missing served tool ${name}`);
+    const {
+      properties: {
+        remote: {
+          properties: { address },
+        },
+      },
+    } = z
+      .object({
+        properties: z.object({
+          remote: z.object({
+            properties: z.object({
+              address: z.object({ pattern: z.string() }),
+            }),
+          }),
+        }),
+      })
+      .parse(advertised.inputSchema);
+
+    for (const mode of ["u", "v"]) {
+      const pattern = new RegExp(address.pattern, mode);
+      for (const value of [
+        "127.0.0.1:27042",
+        "frida-target.example",
+        "[::1]:27042",
+      ]) {
+        expect(pattern.test(value), value).toBe(true);
+      }
+      for (const value of [
+        " ",
+        "host\n",
+        "user@host",
+        "host/path",
+        "host?query",
+        "host#fragment",
+      ]) {
+        expect(pattern.test(value), value).toBe(false);
+      }
+    }
+  },
+);
+
 describe("MCP process input JSON Schema", () => {
   it("advertises process strings without weakening terminal input", async () => {
     const tools = await servedToolCatalog();
@@ -706,8 +766,6 @@ describe("MCP process input JSON Schema", () => {
       expect(processContract.inputSchema.safeParse(input).success).toBe(false);
       expect(validate(input)).toBe(false);
     }
-    // Runtime refuses a NUL environment value whether or not the served
-    // schema states the rule; the catalog sweep tracks what is served.
     const nulEnvironmentValue = { ...base, environment: { KEY: "value\0" } };
     expect(
       processContract.inputSchema.safeParse(nulEnvironmentValue).success,

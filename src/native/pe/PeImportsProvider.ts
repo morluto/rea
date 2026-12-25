@@ -4,7 +4,7 @@ import {
 } from "../../domain/artifactReadBudget.js";
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   assertArtifactReadActive,
   ArtifactResourceScope,
@@ -29,17 +29,12 @@ import {
 const OPERATION = "inspect_pe_imports";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** Portable import-table reader over one bounded, identity-checked regular file. */
 export class PeImportsProvider implements PeImportsPort {
   readonly identity = PE_IMPORTS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      PE_IMPORTS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, PE_IMPORTS_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectPeImportsInput, options?: ExecutionOptions) {
@@ -87,7 +82,6 @@ export class PeImportsProvider implements PeImportsPort {
   }
 }
 
-/** The control of each parser allowance; running counts know only the budget. */
 const IMPORT_CONTROLS = {
   dlls: "max_dlls",
   functions: "max_functions",

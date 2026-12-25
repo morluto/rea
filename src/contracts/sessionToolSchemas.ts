@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { analysisDetailCompleteDefaultSchema } from "./analysisDetail.js";
 
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 
 import { prefixedDigestSchema } from "./../domain/digests.js";
+import { nativeDocumentNameSchema } from "../domain/native/nativeDocument.js";
 import {
   EVIDENCE_LINK_INSPECTION_LIMIT,
   EVIDENCE_RECORD_SELECTION_LIMIT,
@@ -14,7 +16,9 @@ import {
 } from "../domain/evidenceRecordSummary.js";
 import { residualUnknownSchema } from "../domain/residualUnknown.js";
 
-/** Complete retained Evidence, discovery metadata, a page of complete records, or link membership. */
+export const evidenceProcedureFilterGuidance =
+  "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly. For other records, omit procedure_address and filter by operation or evidence_id.";
+
 export const getEvidenceBundleInputSchema = z.strictObject({
   detail: z
     .enum(["complete", "summary", "records", "links"])
@@ -51,27 +55,28 @@ export const getEvidenceBundleInputSchema = z.strictObject({
     ),
 });
 
-/** Optional document selection for volatile navigation context. */
+const contextDocument = nativeDocumentNameSchema.min(1).optional();
+
 export const navigationContextInputSchema = z.strictObject({
-  document: z.string().min(1).optional(),
+  document: contextDocument,
 });
 
-/** Explicit reproducible address context query. */
 export const addressContextInputSchema = z.strictObject({
   address: z.string().min(1),
-  document: z.string().min(1).optional(),
+  document: contextDocument,
 });
 
-/** Session-owned Evidence bundle import options. */
 export const importEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path for the evidence bundle to import; relative paths are rejected.",
   ),
 });
 
-/** MCP compares files selected on the server host, so require explicit paths. */
 export const bundleComparisonMcpInputSchema =
   bundleComparisonInputSchema.extend({
+    detail: analysisDetailCompleteDefaultSchema.describe(
+      "Omit or use complete for every recorded change. summary returns counts and bundle digests and retains the complete comparison.",
+    ),
     left_bundle_path: absoluteLocalPathStringSchema.describe(
       "Absolute local filesystem path to the left Evidence bundle.",
     ),
@@ -80,7 +85,6 @@ export const bundleComparisonMcpInputSchema =
     ),
   });
 
-/** Residual-unknown list filters. */
 export const listUnknownsInputSchema = z.strictObject({
   status: residualUnknownSchema.shape.status.optional(),
   severity: residualUnknownSchema.shape.severity.optional(),
@@ -101,7 +105,6 @@ export const listUnknownsInputSchema = z.strictObject({
     ),
 });
 
-/** Exact residual-unknown identity to revalidate. */
 export const verifyUnknownResolutionInputSchema = z.strictObject({
   unknown_id: prefixedDigestSchema("unk"),
 });

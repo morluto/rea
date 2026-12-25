@@ -5,6 +5,7 @@ import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
@@ -42,12 +43,18 @@ import { capturedSvgNodeKind } from "./CdpCaptureDomNamespaces.js";
 import {
   allowedSanitizedUrl,
   delayWithCancellation,
+  reportCapture,
 } from "./CdpCaptureValues.js";
 import {
   captureScripts,
   finalizeScriptInventory,
 } from "./CdpPageCaptureScripts.js";
 import { CdpWorkerCapture } from "./CdpWorkerCapture.js";
+import {
+  observeCdpFrameTargetCoverage,
+  webPageFrameSections,
+} from "./CdpFrameTargetCoverage.js";
+import { captureWorkers } from "./CdpPageCaptureWorkers.js";
 import type { WebSourceMapRequest } from "./WebSourceMapFetcher.js";
 
 export interface CaptureContext {
@@ -89,7 +96,6 @@ export interface CapturedPage {
   readonly sourceMapRequests: readonly WebSourceMapRequest[];
 }
 
-/** Capture and normalize one attached page without evaluating page JavaScript. */
 export const capturePage = async (
   context: CaptureContext,
   requireTransportClose: () => void,
@@ -133,11 +139,8 @@ export const capturePage = async (
   try {
     return await captureAuthorizedPage(state);
   } catch (cause: unknown) {
-    // A navigation can invalidate an in-flight script ID or another document
-    // read. Report the observed capture invalidation before its stale-read
-    // symptom, while preserving caller cancellation.
     if (
-      context.signal?.aborted !== true &&
+      !isAborted(context.signal) &&
       !(cause instanceof AnalysisCancelledError) &&
       !(cause instanceof AnalysisError && cause.userCategory === "cancelled")
     )
@@ -151,10 +154,6 @@ export const capturePage = async (
   }
 };
 
-/**
- * A document change is reported first, carrying any failure it caused. Scope
- * applies to the current document only when the selected one is unchanged.
- */
 const assertObservedCaptureValid = (
   state: CaptureState,
   cause?: unknown,
@@ -205,13 +204,22 @@ const captureAuthorizedPage = async (
   if (frameCapture.root === undefined || captureDocument === undefined)
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   assertObservedCaptureValid(state);
+  const frameIds = new Set(frames.map((frame) => frame.frame_id));
+  if (state.workers === undefined)
+    await observeCdpFrameTargetCoverage(
+      context,
+      context.target.id,
+      frameIds,
+      state.events.completeness,
+      limitations,
+      webPageFrameSections,
+    );
   const resourceCapture = await capturePageResources(state);
   const resources = stableWebResources(
     resourceCapture.items.map(publicResource),
   );
   const dom = await capturePageDom(state);
   const accessibility = await accessibilityForFrames(state, frames);
-  const frameIds = new Set(frames.map((frame) => frame.frame_id));
   const scripts = await captureScripts({
     context,
     events: state.events,
@@ -219,6 +227,13 @@ const captureAuthorizedPage = async (
     resources,
     frameIds,
   });
+  const snapshotWorkers =
+    state.workers === undefined
+      ? await captureWorkers(
+          { context, allowedOrigins, limitations, events: state.events },
+          frameIds,
+        )
+      : undefined;
   const storageCapture = await captureStorage(
     context,
     attachedUrl,
@@ -232,15 +247,12 @@ const captureAuthorizedPage = async (
       storageCapture.keysExclusion,
       null,
     );
-  await report(context.progress, 3, "Normalizing browser evidence");
-  await state.workers?.drain();
+  await reportCapture(context.progress, 3, "Normalizing browser evidence");
+  await state.workers?.drain(frameIds);
   assertObservedCaptureValid(state);
   await assertCompletedDocument(state);
-  const workers = state.workers?.finish(frameIds) ?? [];
+  const workers = snapshotWorkers ?? state.workers?.finish(frameIds) ?? [];
   limitations.push(...(state.workers?.limitations ?? []));
-  // Body IDs were enumerated before asynchronous CDP reads. Events remain
-  // enabled through the final capture, so account for eligible responses that
-  // arrived while those reads were pending.
   state.events.settleUnexaminedResponseBodies();
   const scriptInventory = finalizeScriptInventory(scripts, state.events);
   state.events.recordScriptMetadataBudgetExclusions();
@@ -259,7 +271,6 @@ const captureAuthorizedPage = async (
   };
 };
 
-/** Compare the final document first; scope then applies to that document. */
 const assertCompletedDocument = async (state: CaptureState): Promise<void> => {
   const { context, allowedOrigins, events } = state;
   const completed = await context.connection.send(
@@ -281,7 +292,6 @@ const assertCompletedDocument = async (state: CaptureState): Promise<void> => {
     initial: completed,
     document: events.document,
   });
-  // Navigation events can arrive while an unavailable URL is retried.
   assertObservedCaptureValid(state);
   if (events.document?.unknown === true) {
     events.completeness.attachLimited("frames");
@@ -291,7 +301,6 @@ const assertCompletedDocument = async (state: CaptureState): Promise<void> => {
   }
 };
 
-/** A malformed resource tree omits only the resource inventory, never empties it. */
 const capturePageResources = async (
   state: CaptureState,
 ): Promise<ReturnType<typeof captureResources>> => {
@@ -368,6 +377,12 @@ const authorizeObservationWindow = async (
 ): Promise<void> => {
   const { context, allowedOrigins, events } = state;
   const { connection, sessionId, signal } = context;
+  await reportCapture(
+    context.progress,
+    1,
+    "Enabling passive CDP domains",
+    "browser_observation_setup",
+  );
   await connection.send("Page.enable", {}, sessionId, signal);
   const initialFrameResult = await authorizedMainFrame({
     connection: context.connection,
@@ -376,14 +391,16 @@ const authorizeObservationWindow = async (
     allowedOrigins,
     operation: context.operation,
   });
-  const mainFrame = captureFrames(initialFrameResult, allowedOrigins).root;
+  const initialFrames = captureFrames(initialFrameResult, allowedOrigins);
   const document = cdpRootDocument(initialFrameResult);
-  if (mainFrame === undefined || document === undefined)
+  if (initialFrames.root === undefined || document === undefined)
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   events.beginAuthorizedFrame(CdpTargetDocument.watch(context, document));
   await enableObservationDomains(state);
-  await state.workers?.start();
-  await report(context.progress, 2, "Observing page events");
+  await state.workers?.start(
+    new Set(initialFrames.items.map((frame) => frame.frame_id)),
+  );
+  await reportCapture(context.progress, 2, "Observing page events");
   await delayWithCancellation(
     context.input.observation_ms,
     context.operation,
@@ -407,7 +424,6 @@ const capturePageDom = async (state: CaptureState): Promise<DomCapture> => {
       context.signal,
     );
   } catch (cause: unknown) {
-    // A malformed snapshot leaves the DOM and its derived metadata unknown.
     if (!(cause instanceof CdpMalformedReply)) throw cause;
     excludeDocumentEvidence(
       state.events.completeness,
@@ -438,9 +454,6 @@ const capturePageDom = async (state: CaptureState): Promise<DomCapture> => {
           ),
         );
       } catch (cause: unknown) {
-        // A detached node can disappear between snapshot and description, and
-        // one malformed description leaves only that node's kind unknown.
-        // Preserve partial metadata, but propagate transport/cancellation errors.
         if (cause instanceof CdpMalformedReply) return undefined;
         if (!(cause instanceof CdpCommandRejection)) throw cause;
         if (cause.code === -32_601) descriptionUnavailable = true;
@@ -449,10 +462,8 @@ const capturePageDom = async (state: CaptureState): Promise<DomCapture> => {
       }
     });
     try {
-      // Promise.all preserves snapshot order even when CDP replies out of order.
       step = capture.next(await Promise.all(pending));
     } catch (cause: unknown) {
-      // Stop and settle this bounded batch before the session can be detached.
       pendingController.abort(OwnerCancellation.noLongerNeeded);
       await Promise.allSettled(pending);
       throw cause;
@@ -545,7 +556,6 @@ const accessibilityForFrames = async (
     );
     if (reply.ok) results.push(reply.value);
     else if (reply.error._tag === "CdpCommandUnavailable") {
-      // Method availability belongs to the attached target session.
       unavailable = true;
       break;
     } else
@@ -602,16 +612,3 @@ const normalizedTarget = (
     attached: target.attached,
   };
 };
-
-const report = async (
-  progress: ProgressReporter | undefined,
-  completed: number,
-  message: string,
-): Promise<void> =>
-  await progress?.report({
-    phase: "browser_observation",
-    completed,
-    total: 3,
-    message,
-    ...(completed === 3 ? { terminal: true } : {}),
-  });

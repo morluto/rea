@@ -21,19 +21,18 @@ const outlineEntry = (entry: Entry) => {
   };
 };
 
-/** Project one committed inventory without rereading or reinterpreting source. */
 export const createHistoricalSourceSummary = (
   graph: HistoricalSourceGraph,
   outlineDepth: number,
 ) => {
   const manifest = createHistoricalSourceManifest(graph);
   const counts = {
-    entries: graph.entries.length,
+    entries: manifest.entry_count,
     files: 0,
     directories: 0,
     symlinks: 0,
     unknown: 0,
-    relationships: graph.relationships.length,
+    relationships: manifest.relationship_count,
     parse_failures: graph.parse_failures.length,
     exclusions: graph.exclusions.length,
   };
@@ -65,7 +64,6 @@ export const createHistoricalSourceSummary = (
       treeStates[entry.tree_state] += 1;
     } else if (entry.kind === "symlink") counts.symlinks += 1;
     else counts.unknown += 1;
-    // Canonical entries already use Unicode code-point order; filtering preserves it.
     if (entry.path.split("/").length <= outlineDepth)
       outline.push(outlineEntry(entry));
   }
@@ -83,7 +81,6 @@ export const createHistoricalSourceSummary = (
     file_content_states: contentStates,
     directory_tree_states: treeStates,
     file_sizes: {
-      // Decimal text keeps large totals exact; this covers only known inventoried sizes.
       known_bytes: knownBytes.toString(),
       unknown_file_count: unknownSizeFiles,
     },
@@ -92,7 +89,7 @@ export const createHistoricalSourceSummary = (
     outline: {
       depth: outlineDepth,
       entries: outline,
-      omitted_entry_count: graph.entries.length - outline.length,
+      omitted_entry_count: counts.entries - outline.length,
     },
   };
 };

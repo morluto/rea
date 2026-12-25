@@ -152,7 +152,6 @@ describe("environment routes", () => {
           body: JSON.stringify(body),
         }),
       );
-    // A notification gets no reply; a batch is answered per request, skipping notifications.
     expect((await post({ jsonrpc: "2.0", method: "data/reset" })).status).toBe(
       202,
     );
@@ -239,7 +238,6 @@ describe("environment data plane validation", () => {
           body: JSON.stringify(body),
         }),
       );
-    // Every member is validated: an id is a string, number or null, and params are an object or array.
     for (const invalid of [
       { jsonrpc: "2.0", id: {}, method: "data/reset" },
       { jsonrpc: "2.0", id: true, method: "data/reset" },
@@ -263,7 +261,6 @@ describe("environment data plane validation", () => {
         })
       ).json(),
     ).resolves.toMatchObject({ id: null, error: { code: -32601 } });
-    // A batch is bounded before any reply is built for it.
     const oversized = await post(Array.from({ length: 101 }, () => 0));
     expect(oversized.status).toBe(400);
     await expect(oversized.json()).resolves.toMatchObject({
@@ -441,7 +438,6 @@ describe("serveEnvironment", () => {
         arguments: {},
       });
       expect(missing.isError).toBe(true);
-      // The SDK refuses these before the replay callback; they are still target content.
       expect(missing._meta).toEqual(TARGET_CONTENT_RESULT_META);
       const unknown = await client.callTool({
         name: "get_users_by_id",
@@ -460,8 +456,6 @@ describe("serveEnvironment", () => {
     expect(entry.card.name).toBe("renamed");
     const card = await fetch(new URL(ENVIRONMENT_CARD_PATH, entry.url));
     await expect(card.json()).resolves.toMatchObject({ name: "renamed" });
-    // The bound is answered from Content-Length before any body is read, and the
-    // connection then closes over the unread upload, so a raw socket reads the reply.
     const listener = new URL(entry.url);
     const socket = connect(Number(listener.port), listener.hostname);
     await once(socket, "connect");
@@ -480,8 +474,6 @@ describe("serveEnvironment", () => {
     expect(reply).toContain('"id":null');
     expect(reply).toContain('"code":-32000');
     await entry.close();
-    // A new connection, not fetch's pooled one, shows nothing listens on the
-    // port any more.
     const refused = connect(Number(listener.port), listener.hostname);
     const [refusal] = (await once(refused, "error")) as [unknown];
     expect(refusal).toMatchObject({ code: "ECONNREFUSED" });

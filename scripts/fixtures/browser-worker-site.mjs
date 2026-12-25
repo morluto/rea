@@ -1,6 +1,5 @@
 import { createServer } from "node:http";
 
-/** A source-owned page and workers; no external sites or application data. */
 export async function startWorkerSite() {
   const sources = {
     "/worker.js":

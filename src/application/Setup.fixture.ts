@@ -23,9 +23,15 @@ import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.j
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 
-/** Recording setup host for service-level planning and recovery tests. */
+export const createSupportedUbuntu = () =>
+  ({
+    id: "ubuntu",
+    versionId: "24.04",
+    packageFamily: "deb",
+    hopperSetupSupported: true,
+  }) as const;
+
 export class FakeSetupHost implements SetupHost {
-  readonly platform: NodeJS.Platform;
   readonly homeDirectory = "/fixture/home";
   skillDestinations(clientIds: readonly string[]) {
     return skillDestinations(this.homeDirectory, clientIds, {}, this.platform);
@@ -68,8 +74,10 @@ export class FakeSetupHost implements SetupHost {
   unsupportedHopperVersion = false;
   hopperLauncherConfigured = false;
 
-  constructor(platform: NodeJS.Platform = "darwin") {
-    this.platform = platform;
+  constructor(
+    readonly platform: NodeJS.Platform = "darwin",
+    readonly architecture: NodeJS.Architecture = "x64",
+  ) {
     this.registrationCommand = currentClientRegistrationCommand({ platform });
   }
 
@@ -243,7 +251,6 @@ export class FakeSetupHost implements SetupHost {
   };
 }
 
-/** Build setup options for approved or planning-only service tests. */
 export const options = (
   approved: boolean,
   installHopper = false,

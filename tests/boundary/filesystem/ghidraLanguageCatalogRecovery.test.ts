@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -17,10 +16,8 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-// Fault only the installed x86 language definition; its real descriptor stays
-// open while close is refused, and closes for real once the fault clears.
 const fault = vi.hoisted(() => ({
   enabled: false,
   deny: false,
@@ -123,20 +120,16 @@ it("retries the retained catalog close on later MCP admission and reopens the sa
       logger: silentLogger,
     },
   );
-  const client = new Client(
-    { name: "catalog-close-recovery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "catalog-close-recovery",
+    version: "1",
+  });
   const call = (name: "open_binary" | "close_binary") =>
     client.callTool({
       name,
       arguments: name === "open_binary" ? { path, provider_id: "ghidra" } : {},
     });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     expect((await call("open_binary")).isError).not.toBe(true);
     expect((await call("close_binary")).isError).not.toBe(true);
 
@@ -154,8 +147,6 @@ it("retries the retained catalog close on later MCP admission and reopens the sa
       closes: 1,
     });
 
-    // While the exact owner still refuses close, admission retries it and stays
-    // fail-closed without reading the catalog again.
     const refused = parseMcpToolError(await call("open_binary"));
     expect(refused.error).toMatchObject({
       code: "cleanup_incomplete",
@@ -169,7 +160,6 @@ it("retries the retained catalog close on later MCP admission and reopens the sa
 
     fault.deny = false;
     expect((await call("open_binary")).isError).not.toBe(true);
-    // The retained owner released once, then a fresh catalog read closed cleanly.
     expect({ opens: fault.opens, closes: fault.closes }).toEqual({
       opens: 2,
       closes: 4,
@@ -211,7 +201,6 @@ it.each(["released", "still failing"] as const)(
       await catalogCleanup.reached(admission, "catalog cleanup");
       controller.abort(reason);
       await Promise.resolve();
-      // Cancellation never abandons the in-flight close of the retained owner.
       expect(settled).toBe(false);
       if (outcome === "released") fault.deny = false;
       fault.onClose = undefined;

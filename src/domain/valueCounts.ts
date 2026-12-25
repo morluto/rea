@@ -11,15 +11,18 @@ export const countValues = <Key>(values: Iterable<Key>): Map<Key, number> => {
   return counts;
 };
 
+export const consumeCount = <Key>(counts: Map<Key, number>, key: Key) => {
+  const remaining = counts.get(key) ?? 0;
+  if (remaining === 0) return false;
+  if (remaining === 1) counts.delete(key);
+  else counts.set(key, remaining - 1);
+  return true;
+};
+
 export const samplesContained = <Key>(
   samples: readonly Key[],
   complete: readonly Key[],
 ): boolean => {
   const counts = countValues(complete);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
-  return true;
+  return samples.every((sample) => consumeCount(counts, sample));
 };

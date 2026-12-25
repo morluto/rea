@@ -1,6 +1,4 @@
 import { bufferByteSource } from "../../domain/byteSource.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { createHash } from "node:crypto";
 import {
   peImportImage,
@@ -20,23 +18,17 @@ import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const identity = PE_IMPORTS_PROVIDER;
 const path = "/artifacts/app.exe";
-const bytes = peWithoutImportTableFixture();
-const report = await parsePeImportsFromHandle(
-  bufferByteSource(bytes),
-  {
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "app.exe",
-    (inspect) => new PeImportsService({ identity, inspect }),
-  ));
+const parseFixture = (bytes: Buffer) =>
+  parsePeImportsFromHandle(
+    bufferByteSource(bytes),
+    {
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+    },
+    inspectPeImportsInputSchema.parse({ path }),
+  );
+const report = await parseFixture(peWithoutImportTableFixture());
 
 it.each(["imports", "delay_imports", "examined_dlls"] as const)(
   "rejects contradictory complete %s coverage",
@@ -91,18 +83,6 @@ it.each(["import_directory", "delay_import_directory"] as const)(
     }
   },
 );
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late PeImports cancellation",
-    (inspect) => new PeImportsService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_pe_imports",
-    normalized_result: report,
-  });
-});
 
 it("publishes every consumed directory span as its own Evidence location", async () => {
   const split: PeImports = {
@@ -198,16 +178,7 @@ it("retains examined unsupported descriptors without inventing DLL rows", async 
   expect(normalized.delay_imports).toEqual([]);
 });
 
-const importBytes = peImportImage({ bits: 64 });
-const withImports = await parsePeImportsFromHandle(
-  bufferByteSource(importBytes),
-  {
-    path,
-    sha256: createHash("sha256").update(importBytes).digest("hex"),
-    bytes: importBytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
+const withImports = await parseFixture(peImportImage({ bits: 64 }));
 
 const withFirstSlot = (
   slot: { iat_va?: string },

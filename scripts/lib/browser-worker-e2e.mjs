@@ -17,7 +17,6 @@ import { webPageInspectionSchema } from "../../dist/domain/browserObservationSch
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Real workers, selected-origin negatives, source digests, cache delivery and owned cleanup through public adapters. */
 export async function verifyBrowserWorkers(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),

@@ -8,11 +8,20 @@ that build. Binwalk and Unblob operations run only on Linux; other hosts
 report the capability as unavailable. Verification covers Linux x64.
 No device, root privilege, mount, emulation or execution of extracted programs
 is needed. Arbitrary firmware bytes do not pass native executable admission;
-select a returned ELF separately for supported Ghidra analysis. For bare-metal
-ARM M-profile and RISC-V images with a known load base, use
+select a returned ELF separately for supported Ghidra analysis. When a carved
+firmware blob has no known header or load base, run
+[`inspect_firmware_architecture_candidates`](firmware-architecture-candidates.md)
+first to inspect embedded uImage/ELF declarations, Cortex-M vector-table load
+bases, and instruction-signature margins before choosing `open_binary` inputs.
+For bare-metal ARM M-profile and RISC-V images with a known load base, use
 [`inspect_firmware_vector_table`](firmware-vector-tables.md) to decode system
 exception vectors, external IRQ handler addresses, and optional CMSIS-SVD
-interrupt bindings without opening a session.
+interrupt bindings without opening a session, and use
+[`inspect_firmware_mmio`](firmware-mmio.md) to find the peripheral addresses
+that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmware or kernel target is open in a native provider, use
+[`inspect_procedure_hardware_instructions`](hardware-instruction-channels.md) to
+extract privileged system-register, CSR, special-register, barrier, and x86 port
+I/O instructions from disassembled procedures.
 
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
@@ -206,7 +215,40 @@ UEFI operations accept up to 128 MiB per image, with a shared limit of 100,000
 structural records. Artifact inventory applies the same ceiling to volume
 candidates, block maps, extension entries, and FFS headers. Inventory reports
 unknown coverage when a volume exceeds the readable range, metadata conflicts
-with the bytes, the file walk meets an unparsed suffix, or a scan limit is reached.
+with the bytes, the file walk meets an unparsed suffix, a scan limit is reached,
+or non-erased bytes lie outside every located firmware volume. Uniformly erased
+(`0xff` or `0x00`) ranges outside the volumes keep complete coverage.
+
+An `unknown-region-0x1000` limitation identifies the start of an omitted
+range. For example, suppose a 4096-byte volume is followed by 4096 bytes
+of `0xff` except for one byte at `0x1080`. The inventory reports the entire
+4096-byte suffix starting at `0x1000`. The volume and its readable FFS
+files remain listed. Inspect that range in the original image to locate
+the non-erased bytes.
+
+To investigate a possible second volume, run
+`rea inspect-uefi-firmware ./flash.bin --json` and find the suffix in
+`normalized_result.unknown_regions`. The `_FVH` signature starts 40 bytes
+into a volume header. After a mapped 4096-byte volume, compare these
+suffixes at offset 4096.
+
+| Bytes after the volume           | `classification` |
+| -------------------------------- | ---------------- |
+| A single `_`                     | `no-fv-magic`    |
+| 40 zero bytes followed by `_`    | `truncated`      |
+| 40 zero bytes followed by `_FV`  | `truncated`      |
+| 40 zero bytes followed by `_FVX` | `no-fv-magic`    |
+
+In the first case the implied header would start inside the mapped
+volume. In the middle cases the capture ends inside a possible signature.
+Recover the missing bytes before counting another volume.
+
+An aligned first volume can also declare 4096 bytes in a capture
+that ends after 68 bytes. If the header is plausible, artifact inventory
+can still identify `uefi` and report `coverage.status` as `unknown`. Check
+`limitations` for the declared and observed lengths. Acquire the missing
+bytes before concluding that the volume contains no files.
+
 The nesting depth defaults to 3 for firmware and 2 for NVAR. Decoding is limited to 64 MiB per stream and 128 MiB across one operation.
 An admitted operation has a 60-second deadline covering input, parsing,
 decoding, and staging. Owned cleanup can continue past the deadline. Extraction
@@ -215,9 +257,10 @@ with an existing parent. Review `coverage`, `limitations`, and
 `extraction_gaps` before relying on completeness.
 
 The separate `open_binary` flash admission path requires a signature in the
-first MiB and an aligned, structurally plausible FFS2 or FFS3 volume in the
-bounded scan. Flash admission provides an artifact inventory. For executable
-analysis, pass the returned path of an extracted PE32 payload to
+first MiB and an aligned, structurally plausible firmware volume in the
+bounded scan. Any file-system GUID qualifies, so an NVRAM variable-store
+volume is admitted. Flash admission provides an artifact inventory. For
+executable analysis, pass the returned path of an extracted PE32 payload to
 `open_binary` and choose a provider that supports its format and architecture.
 Runtime addresses remain unknown.
 
@@ -238,7 +281,10 @@ Capability discovery recommends `REA_BINWALK_COMMAND` for missing inspection
 and `REA_UNBLOB_COMMAND` for missing extraction. Configuring the other engine
 does not enable the unavailable operation.
 Both require util-linux `prlimit`, normally `/usr/bin/prlimit`; override its
-absolute path with `REA_FIRMWARE_PRLIMIT_COMMAND` if needed. `rea doctor` does
+absolute path with `REA_FIRMWARE_PRLIMIT_COMMAND` if needed. Each request admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the
+request is refused as a capability gap before the engine runs. `rea doctor` does
 not currently inspect firmware readiness. Engine selection/version checks run
 when the firmware operation is requested; successful general doctor checks do
 not establish firmware tool or external-extractor availability.
@@ -404,10 +450,13 @@ Select a verified native child for the existing tools:
 
 Then use `analyze_function`, `inspect_native_api` or the other native primitives.
 Native architecture and executable validation still apply. Generic
-[MIPS ELF](../../providers/ghidra-mips.md) and [RISC-V ELF](../../providers/ghidra-riscv.md) lanes are separate
-documents with their own admission boundaries. This milestone does
-not add PPC decompilation, raw flash load profiles, bootloader/device
-tree semantics, vulnerability scanning, emulation or hardware runtime capture.
+[MIPS ELF](../../providers/ghidra-mips.md) and
+[RISC-V ELF](../../providers/ghidra-riscv.md) analysis have their own admission
+rules. For supported flash images with a known architecture and load base, see
+[raw-binary analysis](../../providers/raw-binary.md). The Binwalk and Unblob
+workflows inspect and extract files. PPC decompilation, loading raw flash,
+bootloader and device-tree interpretation, vulnerability scanning, emulation,
+and hardware runtime capture are outside their scope.
 
 ## Resource and lifecycle policy
 
@@ -513,8 +562,11 @@ Use `inspect-artifact` / `inspect_artifact` on an ESP32-family app or
 bootloader image, such as an OTA download or app partition, for its chip,
 classified segments, checksum and SHA-256 results, descriptor and Secure Boot
 v2 signature blocks. `extract-artifact` / `extract_artifact` writes one file
-per segment and signature block. Reading is portable and needs no external
-tool. See [ESP images](../../esp-image.md).
+per segment and signature block. For an ESP8266 image, name the chip with
+`--target-format esp8266-image` or `open_binary` `format: "esp8266-image"`;
+REA reads its header, segments and checksum, and never detects one, because
+it shares the ESP32 magic. Reading is portable and needs no external tool.
+See [ESP images](../../esp-image.md).
 
 ## Inspect ESP flash dumps
 
@@ -582,6 +634,16 @@ versions 10.0–10.2 from raw super images and metadata-only templates such as
 `super_empty.img`. For a sparse super image, first use the Android sparse
 image reader's `extract-artifact` workflow and then inspect `image.raw`.
 
+REA reads the 52-byte geometry structure at offset 4096 in a raw image
+and tries the backup at 8192 if the primary fails. A metadata-only template
+has one geometry structure at offset 0. If a raw capture ends just after
+the four-byte primary geometry magic, inspection fails before it can list
+partitions. The error describes both failed copies. Its `details` identify
+the primary with `failure_kind: "truncated"`, `field: "geometry"`,
+`offset: 4096`, `available_bytes: 4` and `required_bytes: 52`.
+Obtain the complete image and retry. Padding the capture cannot recover
+the missing geometry.
+
 The root reports the selected geometry and metadata copies, their byte offsets,
 and their verified SHA-256 checksums. Each raw slot prefers its primary
 metadata and tries a backup if that copy cannot be decoded. Evidence retains
@@ -596,11 +658,20 @@ declarations alongside the stored names. Undecodable group or device names
 are preserved as hex bytes. REA checks extent lengths against the logical
 block size and counts linear extent bytes toward each group's capacity.
 
+A name such as `system_b-cow` with `group_name` `cow` is a copy-on-write
+partition that a Virtual A/B update added. It holds snapshot data for `system_b`,
+not a complete `system_b` filesystem.
+
 Linear extents report a device-relative physical offset and the availability
 of their range in the selected image. A capture that ends inside or before a
 mapped range retains the primary metadata and marks that range as truncated.
 Partition and extent record offsets locate the declarations in the selected
 metadata copy.
+
+A raw image that is longer than the first block device its metadata declares
+leaves inventory coverage unknown. A limitation names the extra byte count and
+the offset where they start. REA does not examine those bytes, and the
+partitions stay listed.
 
 The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records
@@ -694,3 +765,14 @@ headers declare a Qualcomm hash segment is inventoried as `qualcomm-mbn` with it
 table and per program header hash offsets, while binary target resolution
 still reads it as ELF. Signatures and certificates are located, not verified,
 and hashes are not recomputed. See [Qualcomm MBN images](qualcomm-mbn-images.md).
+
+## Inspect MCUboot images
+
+`inspect-artifact` / `extract-artifact` recognize a little-endian `0x96f3b83d`
+MCUboot image (`imgtool` / Zephyr / Mynewt / ESP-IDF MCUboot builds) by magic
+and refuse legacy `0x96f3b83c` v1 images. Root facts record header sizes, load
+address, flags, version, security counter, image dependencies, inline TLV
+summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
+checks over `header + payload + protected_tlv`. Encrypted images keep
+`payload.bin` marked `encrypted` without exporting wrapped key bytes or
+permitting extraction. See [MCUboot images](mcuboot-images.md).

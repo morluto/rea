@@ -742,7 +742,6 @@ it.each(["WebAssembly", "JavaScript", undefined, "Other"])(
           c.sessionId === "worker-own",
       ),
     ).toBe(javascript);
-    // Historical captures with included bytes still cannot reinterpret Wasm as JS.
     script.source = {
       included: true,
       artifact: createWebTextArtifact("", "text/javascript"),
@@ -1006,7 +1005,6 @@ it("bounds queued worker source reads with one collection deadline", async () =>
         command.sessionId === "worker-own"
       )
         return [parsed(ids[0]!)];
-      // This page read follows observation_ms, with no pending worker reads.
       if (command.method === "Page.getResourceTree")
         return ids.slice(1).map(parsed);
       return undefined;
@@ -1591,10 +1589,12 @@ it("does not enter worker observation for page-only bundle analysis", async () =
     browser.commands.some(
       (command) =>
         command.method.startsWith("ServiceWorker.") ||
-        command.method === "Target.setAutoAttach" ||
-        command.method === "Target.getTargets",
+        command.method === "Target.setAutoAttach",
     ),
   ).toBe(false);
+  expect(
+    browser.commands.filter(({ method }) => method === "Target.getTargets"),
+  ).toHaveLength(2);
 });
 
 it.each(["", "https://foreign.example/changed.js"])(
@@ -1825,11 +1825,14 @@ it("omits unattributed same-origin siblings while retaining the attached worker"
   if (!result.ok) throw result.error;
   expect(result.value.workers.map((w) => w.target_id)).toEqual(["own"]);
   expect(JSON.stringify(result.value.workers)).not.toContain("/shared.js");
-  expect(result.value.completeness.excluded).toContainEqual({
-    section: "workers",
-    reason: "unattributed_target",
-    count: 3,
-  });
+  expect(
+    result.value.completeness.excluded.filter(
+      ({ section }) => section === "workers",
+    ),
+  ).toEqual([
+    { section: "workers", reason: "disallowed_origin", count: 1 },
+    { section: "workers", reason: "unattributed_target", count: 2 },
+  ]);
   expect(
     browser.commands.some(
       (c) =>
@@ -2985,7 +2988,6 @@ it.each(["explicit", "worker", "iframe"] as const)(
         worker_target_ids: kind === "explicit" ? ["shared"] : [],
       }),
     ).toMatchObject({ ok: false, error: { reason: "protocol_error" } });
-    // Only the outer owner may detach its page; child cleanup must not detach it twice.
     expect(
       browser.commands.filter(
         (c) =>
@@ -3253,7 +3255,6 @@ it.each(["target", "script", "origin", "source-map"] as const)(
       captured.value,
       provider.identity(),
     );
-    // A canonical digest authenticates these bytes, not their selection consistency.
     expect(() => parseEvidence(evidence)).not.toThrow();
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
       expect.objectContaining({
@@ -3331,8 +3332,6 @@ it.each([
       ({ target_id }) => target_id === "own",
     )!;
     const observation = worker.observation!;
-    // Caller-supplied retained Evidence can report complete page/discovery
-    // coverage independently of a worker's script inventory.
     const complete = {
       ...inspection.completeness,
       status: "complete_within_window" as const,
@@ -3560,7 +3559,6 @@ it.each([
         (state) => state.status === "not-observed-in-capture",
       ),
     ).toBe(false);
-    // Discovery success does not establish pre-attachment worker code coverage.
     expect(result.static_load_states).toContainEqual(
       expect.objectContaining({
         status: "unknown",
@@ -3932,9 +3930,6 @@ it.each(["before", "after", "detached", "foreign"] as const)(
       ),
     ).toBe(order !== "detached");
     if (order === "detached") {
-      // The client is detached before this queued service-worker enable starts.
-      // Keep the historical ownership event, but issue no new domain commands
-      // and retain no script evidence outside the remaining capture scope.
       expect(observation.scripts).toEqual([]);
       expect(observation.completeness.unavailable_sections).toEqual(
         expect.arrayContaining([

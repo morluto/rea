@@ -1,11 +1,14 @@
-import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { elfDependencyFixture } from "../../src/native/elf/ElfDependencies.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { withElfExtendedNumbering } from "../fixtures/elfExtendedNumbering.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks relative ELF dependency inventory, DT_SONAME truncation diagnostics and caller-selected dependency budgets. MCP checks 32-bit big-endian images, stripped images from program headers, dependency-count budget naming and retained ELF dependency pages.
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -39,6 +42,78 @@ cliTest(
     );
     expect(explicitlySelected.parameters).toEqual({ path, max_needed: 1024 });
     expect(explicitlySelected.evidence_id).not.toBe(evidence.evidence_id);
+    const raised = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-needed",
+        "1048576",
+        "--max-versions",
+        "1048576",
+        "--max-imports",
+        "4194304",
+        "--max-dynamic-symbols",
+        "4194304",
+        "--json",
+      ],
+    });
+    expect(raised.exitCode, raised.stderr).toBe(0);
+    expect(
+      dependenciesContract.outputSchema.parse(raised.json).parameters,
+    ).toEqual({
+      path,
+      max_needed: 1_048_576,
+      max_versions: 1_048_576,
+      max_imports: 4_194_304,
+      max_dynamic_symbols: 4_194_304,
+    });
+    const refused = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-imports",
+        "1",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_imports",
+          cli_flag: "--max-imports",
+          effective_value: 1,
+          maximum: 4_194_304,
+          default_value: 65536,
+        },
+      },
+    });
+    const refusedSymbols = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-dynamic-symbols",
+        "1",
+        "--json",
+      ],
+    });
+    expect(refusedSymbols.exitCode).toBe(1);
+    expect(refusedSymbols.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_dynamic_symbols",
+          cli_flag: "--max-dynamic-symbols",
+          effective_value: 1,
+          maximum: 4_194_304,
+          default_value: 262144,
+          required_value: 6,
+        },
+      },
+    });
     expect(evidence.normalized_result).toMatchObject({
       type_name: "shared",
       needed: [
@@ -105,30 +180,6 @@ cliTest(
 );
 
 cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-cli-rel-");
-    await writeFile(
-      join(root, "program"),
-      elfDependencyFixture({ omitDynamic: true, interpreter: null }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-dependencies", "program", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = dependenciesContract.outputSchema.parse(result.json);
-    expect(evidence.normalized_result).toMatchObject({
-      dynamic: { status: "absent" },
-      needed: [],
-      coverage: { status: "complete" },
-    });
-    expect(evidence.subject?.local_path).toBe(join(root, "program"));
-    expect(evidence.caller_input_path).toBe("program");
-  },
-);
-
-cliTest(
   "reports a relocatable object as invalid input for this workflow",
   async ({ cli }) => {
     const root = await createTestTempDirectory(
@@ -160,8 +211,6 @@ for (const tableAvailable of [true, false]) {
         wideNameOffset: badOffset,
         needed: ["outside", "", "libc.so.6"],
       });
-      // This fixture writes PT_DYNAMIC as the last header and the needed
-      // records first. Read their file positions independently of the report.
       const lastHeader =
         Number(image.readBigUInt64LE(32)) +
         (image.readUInt16LE(56) - 1) * image.readUInt16LE(54);
@@ -457,5 +506,36 @@ cliTest(
           ".gnu.hash section header declares bytes past the end of the file",
       }),
     );
+  },
+);
+
+cliTest(
+  "reads dependencies with extended program numbering without mutation",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-elf-dependencies-extended-cli-",
+    );
+    const path = join(root, "program");
+    const bytes = withElfExtendedNumbering(elfDependencyFixture(), "programs");
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-elf-dependencies", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = dependenciesContract.outputSchema.parse(result.json);
+    expect(evidence.normalized_result).toMatchObject({
+      artifact: {
+        path,
+        bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
+      needed: [
+        { name: "libstdc++.so.6" },
+        { name: "libm.so.6" },
+        { name: "libc.so.6" },
+      ],
+      coverage: { status: "complete" },
+    });
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );

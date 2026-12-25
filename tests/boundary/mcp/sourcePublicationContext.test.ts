@@ -3,7 +3,6 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { afterAll, expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
@@ -20,6 +19,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
@@ -105,14 +105,11 @@ it.each(
         },
       },
     );
-    const client = new Client(
-      { name: "source-context", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "source-context",
+      version: "1",
+    });
     try {
-      await server.connect(st);
-      await client.connect(ct);
       const opened = await client.callTool({
         name: "open_binary",
         arguments: { path: target, format: "dos-com" },
@@ -225,14 +222,11 @@ it.each([false, true])(
       new InvestigationRecords({ maximumRepresentationBytes: 0 }),
     );
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "source-cleanup-context", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "source-cleanup-context",
+      version: "1",
+    });
     try {
-      await server.connect(st);
-      await client.connect(ct);
       expect(
         (
           await client.callTool({
@@ -340,17 +334,11 @@ it("keeps a smaller sibling recovery when a later completed observation exceeds 
     new InvestigationRecords({ maximumRepresentationBytes: 0 }),
   );
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "multiple-recovery-context",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "multiple-recovery-context",
+    version: "1",
+  });
   try {
-    await server.connect(st);
-    await client.connect(ct);
     expect(
       (
         await client.callTool({

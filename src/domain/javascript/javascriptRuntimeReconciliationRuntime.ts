@@ -44,27 +44,19 @@ export interface RuntimeProjection {
   readonly scriptCountsByEvidenceId: ReadonlyMap<string, number>;
 }
 
-/** Project authorized passive capture metadata into capture-scoped JAG nodes. */
 export const projectRuntimeCaptures = (
   captures: readonly ParsedRuntimeCapture[],
 ): RuntimeProjection => {
-  const all = captures.flatMap(projectCapture);
-  const retained = all;
-  const retainedIds = new Set(retained.map(({ node }) => node.node_id));
-  const nodes = retained.map(({ node }) => node);
-  const edges = captures
-    .flatMap((capture) => runtimeEdges(capture, all))
-    .filter(
-      ({ source_node_id: source, target_node_id: target }) =>
-        retainedIds.has(source) && retainedIds.has(target),
-    );
+  const entities = captures.flatMap(projectCapture);
+  const nodes = entities.map(({ node }) => node);
+  const edges = captures.flatMap((capture) => runtimeEdges(capture, entities));
   const targetNodeByEvidenceId = new Map(
-    retained
+    entities
       .filter(({ kind }) => kind === "target")
       .map(({ capture, node }) => [capture.evidence.evidence_id, node]),
   );
   const scriptCountsByEvidenceId = new Map<string, number>();
-  for (const entity of retained)
+  for (const entity of entities)
     if (entity.kind === "script") {
       const id = entity.capture.evidence.evidence_id;
       scriptCountsByEvidenceId.set(
@@ -74,7 +66,7 @@ export const projectRuntimeCaptures = (
     }
   return {
     scriptCountsByEvidenceId,
-    entities: retained,
+    entities,
     nodes,
     edges,
     targetNodeByEvidenceId,
@@ -238,8 +230,6 @@ const workerEntities = (
   capture: ParsedRuntimeCapture,
 ): RuntimeReconciliationEntity[] =>
   capture.inspection.workers.flatMap((worker) => {
-    // The inventory remains in the capture; unrelated inventory rows do not
-    // establish runtime matches to the selected application, even at one URL.
     if (
       "observation" in worker &&
       worker.observation?.ownership === "unknown" &&

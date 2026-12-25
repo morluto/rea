@@ -5,18 +5,18 @@ import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import type { BinaryLayout } from "../../../src/domain/native/binaryLayout.js";
 import { ok, type Result } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
+import type { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { analysisViewLayoutFixture } from "../../fixtures/analysisView.js";
 import { BINARY_LAYOUT_TEST_PROVIDER } from "../../fixtures/binaryDiagnostics/layout.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-/** Connect an in-memory layout provider whose full result exceeds the minimum budget. */
 export const connectBudgetedLayout = async (
   name: string,
   inspect: (layout: BinaryLayout) => Result<BinaryLayout, AnalysisError> = ok,
+  delivery?: ToolResultDelivery,
 ) => {
   const fixture = analysisViewLayoutFixture();
-  // Enough symbol rows to exceed the smallest budget.
   const layout = {
     ...fixture,
     symbols: [
@@ -33,6 +33,7 @@ export const connectBudgetedLayout = async (
   const server = createServer(
     { kind: "session", session },
     {
+      ...(delivery === undefined ? {} : { delivery }),
       binaryLayout: new BinaryLayoutService({
         inspectAndClose(input, options) {
           return this.inspect(input, options);

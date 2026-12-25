@@ -25,11 +25,6 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 export const RELEASE_EXPOSURE_AUDIT_OPERATION = "audit_release_exposure";
 const PROVIDER_ID = RELEASE_EXPOSURE_PROVIDER.id;
 
-/**
- * The header admission is its own bound, not the selected-file ceiling, so
- * max_file_bytes cannot repair it. The recovery names the shared setting the
- * composition threaded into this reader.
- */
 const asarHeaderAdmissionFailure = (
   cause: ArtifactReaderFailure,
   admission: ArtifactAdmissionLimit,
@@ -49,7 +44,6 @@ const asarHeaderAdmissionFailure = (
     {
       cause,
       retryable: false,
-      remediationAction: asarHeaderAdmissionRecovery(admission),
       limit: {
         ...analysisSettingLimit(
           "asar.max_header_bytes",

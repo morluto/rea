@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  browserEndpointSchema,
+  inspectorEndpointSchema,
   recordedBrowserObservationEndpointSchema,
 } from "../browserObservation.js";
 import { browserWorkerEvidenceScopeSchema } from "../browserWorkerEvidenceScope.js";
@@ -42,31 +42,12 @@ interface RuntimeCaptureBase {
 }
 
 interface NormalizedV8Inspection {
-  readonly target:
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly file_path: string;
-      }
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly url: string;
-      }
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly unresolved_location: Extract<
-          JavaScriptRuntimeObservation["target"]["location"],
-          { kind: "unresolved" }
-        >;
-      };
+  readonly target: {
+    readonly target_id: string;
+    readonly type: string;
+    readonly title: string;
+    readonly attached: boolean | null;
+  } & ReturnType<typeof runtimeLocation>;
   readonly frames: readonly [];
   readonly scripts: {
     readonly items: readonly (Readonly<{
@@ -123,7 +104,6 @@ export type ParsedRuntimeCapture =
       };
     });
 
-/** Authenticate one source before interpreting its runtime capture. */
 export const parseRuntimeCapture = (
   input: unknown,
   evidencePath: readonly (string | number)[],
@@ -281,7 +261,7 @@ const assertV8RuntimeParameters = (
   const parameters = parseInputAtPath(
     z
       .object({
-        inspector_endpoint: browserEndpointSchema,
+        inspector_endpoint: inspectorEndpointSchema,
         target_id: z.string().min(1),
         runtime_kind: javascriptRuntimeKindSchema.optional(),
       })
@@ -350,8 +330,6 @@ const normalizeV8Inspection = (
     })),
   },
   workers: [],
-  // Route exclusions as CdpCaptureCompleteness does: denied locations are
-  // policy filtered, while invalid protocol values leave scripts unavailable.
   completeness: classifyBrowserCompleteness({
     policyFilteredSections: new Set(
       result.scripts.excluded.unsupported_location > 0 ? ["scripts"] : [],
@@ -442,10 +420,6 @@ const assertRuntimeParameters = (
       },
   path: readonly (string | number)[],
 ): void => {
-  const common = {
-    target_id: z.string().min(1),
-    include_script_sources: z.boolean(),
-  };
   if (expected.kind === "browser") {
     parseInputAtPath(
       z
@@ -467,7 +441,13 @@ const assertRuntimeParameters = (
     return;
   }
   const parameters = parseInputAtPath(
-    z.object({ ...common, cdp_endpoint: browserEndpointSchema }).passthrough(),
+    z
+      .object({
+        target_id: z.string().min(1),
+        include_script_sources: z.boolean(),
+        cdp_endpoint: recordedBrowserObservationEndpointSchema,
+      })
+      .passthrough(),
     evidence.parameters,
     [...path, "parameters"],
   );
@@ -483,8 +463,6 @@ const assertRuntimeParameters = (
     );
 };
 
-/** Missing observation on a retained legacy worker is a gap; an explicitly
- * out-of-scope observation contributes no claims about the selected capture. */
 export const workerCoverageLedgers = (workers: WebPageInspection["workers"]) =>
   workers.flatMap(({ observation }) =>
     observation?.ownership === "unknown" && !observation.selected_explicitly
@@ -506,8 +484,6 @@ export const scriptsComplete = (completeness: {
 const workerDiscoveryComplete = (completeness: BrowserCompleteness): boolean =>
   !completeness.unavailable_sections.includes("workers") &&
   !completeness.truncated_sections.includes("workers");
-// Missing worker inventory cannot establish absence of a worker code asset,
-// even when the selected page's own script inventory is complete.
 const codeInventoryComplete = (completeness: BrowserCompleteness): boolean =>
   scriptsComplete(completeness) &&
   !completeness.unavailable_sections.includes("workers") &&

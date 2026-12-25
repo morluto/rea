@@ -4,8 +4,6 @@ export type ResponseFacts = readonly (string | number | boolean | null)[];
 type CountedResponse = { key: string; facts: ResponseFacts; count: number };
 type MatchBudget = { remaining: number };
 export const defaultResponseMatchWork = 100_000;
-// A passive sample has at least seven fields. Charging every candidate for
-// its fields plus one bounds the synchronous graph to 50,000 candidate pairs.
 export const maximumResponseMatchWork = 400_000;
 
 export const createResponseMatchBudget = (
@@ -69,7 +67,6 @@ const partition = (
 const total = (rows: readonly CountedResponse[]) =>
   rows.reduce((n, row) => n + row.count, 0);
 
-/** Undefined means that the remaining work could establish either outcome. */
 export const responseSamplesContained = (
   observed: readonly ResponseFacts[],
   complete: readonly ResponseFacts[],
@@ -91,8 +88,6 @@ export const responseSamplesContained = (
     if (!peers || total(rows) > total(peers)) return false;
     const exact = new Map(peers.map((row) => [row.key, row.count]));
     if (rows.every((row) => row.count <= (exact.get(row.key) ?? 0))) continue;
-    // A bijection is symmetric. Use the same graph orientation and budget
-    // when two complete, equal-size groups are compared in reverse order.
     const orderKey = (group: readonly CountedResponse[]) =>
       JSON.stringify(group.map(({ key, count }) => [key, count]));
     const reverse =
@@ -108,7 +103,6 @@ export const responseSamplesContained = (
 
 type Edge = { to: number; reverse: number; capacity: number };
 
-/** Capacities carry repeated observations over one edge in a single augmentation. */
 const matchCounts = (
   rows: readonly CountedResponse[],
   peers: readonly CountedResponse[],

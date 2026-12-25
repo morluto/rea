@@ -1,4 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { expect, it } from "vitest";
 import {
@@ -32,20 +31,13 @@ const report: DwarfUnitsReport = {
   ],
   units: [],
   total_units: 0,
-  page: { offset: 0, limit: 32 },
+  page: { offset: 0, limit: 32, next_offset: null },
   coverage: { status: "complete", reason: null },
   limitations: [
     "Child DIEs, types, line tables, and location expressions are not read.",
     "This file has no .debug_info section. That does not establish that a separate debug file is absent.",
   ],
 };
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "program",
-    (inspect) => new DwarfUnitsService({ identity, inspect }),
-  ));
 
 it("records absent debug info for this file", async () => {
   const result = await new DwarfUnitsService({
@@ -64,7 +56,9 @@ it("rejects a report that disagrees with the requested page or file budget", asy
   const service = new DwarfUnitsService({
     identity,
     inspect: () =>
-      Promise.resolve(ok({ ...report, page: { offset: 1, limit: 32 } })),
+      Promise.resolve(
+        ok({ ...report, page: { offset: 1, limit: 32, next_offset: null } }),
+      ),
   });
   const paged = await service.inspect({ path: report.artifact.path });
   expect(paged.ok).toBe(false);

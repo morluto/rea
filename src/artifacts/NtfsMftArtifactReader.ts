@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import type { Readable } from "node:stream";
 
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
@@ -9,33 +10,23 @@ import {
 } from "../domain/windows/ntfsMft.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   malformedArtifact,
+  truncatedArtifact,
   type ArtifactEntry,
-  type ArtifactReaderTraversal,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * An MFT stream is its own content: the FILE records describe the source
- * volume, not members inside the stream, so header facts are attached to
- * the root occurrence.
- */
 export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactFormatMetadata> {
   override readonly format = "ntfs-mft" as const;
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "$MFT stream", admitted);
-  }
-
-  formatMetadata(): ArtifactFormatMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
   }
 
   override async open(
@@ -54,7 +45,7 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     const image = await this.#decode(signal);
     return {
       entries: [],
-      coverage: coverageOf(image.limitations),
+      coverage: readerCoverageFromLimitations(image.limitations),
       formatMetadata: ntfsMftMetadataSchema.parse(image.metadata),
     };
   }
@@ -64,14 +55,11 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     const decoder = createMftDecoder(initial.size);
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure("cancelled", "$MFT stream read cancelled", {
-            cause: reason,
-          }),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => "$MFT stream read cancelled",
+      ) as AsyncIterable<Buffer>) {
         this.assertOpen(signal);
         const written = decoder.value.write(chunk);
         if (!written.ok) throw await this.#stableFailure(written.error, signal);
@@ -85,10 +73,6 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     return image.value;
   }
 
-  /**
-   * A decoder failure blames the bytes only once the carrier is shown to be
-   * unchanged; a carrier that shrank or changed reports that instead.
-   */
   async #stableFailure(
     failure: RegionDecodeFailure,
     signal: AbortSignal | undefined,
@@ -98,6 +82,12 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
   }
 
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
+    if (failure.kind === "truncated")
+      return truncatedArtifact(
+        "ntfs-mft",
+        `$MFT stream is truncated: ${failure.message}`,
+        failure.extent,
+      );
     return failure.kind === "malformed"
       ? malformedArtifact(
           "ntfs-mft",
@@ -110,8 +100,3 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
         );
   }
 }
-
-const coverageOf = (limitations: readonly string[]): ArtifactReaderTraversal =>
-  limitations.length === 0
-    ? { status: "complete", limitations: [] }
-    : { status: "unknown", limitations };

@@ -79,7 +79,6 @@ it("maps one volume with UI string, PE payload, checksums and pad classification
   expect(mappedPad?.type_name).toBe("pad");
   expect(mappedPad?.checksum).toBe("pad-file-unchecked");
   expect(summary.coverage).toBe("complete");
-  // Volume block padding (erased) stays classified, never hidden.
   const tail = summary.unknownRegions.at(-1);
   expect(tail?.classification).toBe("erased-ff");
   expect(tail?.erasure).toBe("0xff");
@@ -388,7 +387,7 @@ it("reports a too-small declared length and an overflowing file as integrity rec
   });
   oversized[20] = 0xff;
   oversized[21] = 0xff;
-  oversized[22] = 0x00; // declared length 0x00ffff exceeds the volume area
+  oversized[22] = 0x00;
   const fv = buildFv({ files: [undersized, oversized] });
   const summary = await scanUefiImage(
     fv.buffer,
@@ -413,7 +412,6 @@ it("maps a plausible PSP directory and candidates an implausible one", async () 
   plausible.writeUInt32LE(0x2000, 0x10 + 4);
   plausible.writeBigUInt64LE(0x4000000000001000n, 0x10 + 8);
   plausible.writeBigUInt64LE(0xb123000000000aabn, 0x20 + 8);
-  // Fletcher-32 over the 20 little-endian words beginning at the count.
   plausible.writeUInt32LE(0x9bfc2bd1, 4);
   const badChecksum = Buffer.from(plausible);
   badChecksum.writeUInt32LE(0, 4);

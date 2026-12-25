@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
@@ -25,12 +28,9 @@ import { AGENTENV_BRIDGE_SOURCES } from "./AgentEnvBridgeSources.js";
 const HELPER = fileURLToPath(AGENTENV_BRIDGE_SOURCES.solve);
 const REPORT_BYTES = 256 * 1024;
 const STDERR_BYTES = 16 * 1024;
-/** The longest one solve may take, its deploy and teardown included, before REA stops it. */
 const SOLVE_MS = 45 * 60_000;
-/** How long a stopped solve has to tear its computer down. */
 const STOP_MS = 120_000;
 const POLL_MS = 1_000;
-/** How long REA waits for the report once the helper's process group is cleared. */
 const REPORT_DRAIN_MS = 5_000;
 
 const cleanupSchema = z.strictObject({
@@ -66,14 +66,12 @@ const reportSchema = z.union([
   z.strictObject({ error: z.string(), cleanup: cleanupSchema.optional() }),
 ]);
 
-/** What the helper printed: how the solve ended, or why no solve ran. */
 export type SolveReport = z.infer<typeof reportSchema>;
 export type SolveCleanupOwner = Pick<
   ProviderProcessSupervisor,
   "stop" | "dispose"
 >;
 
-/** Failed cleanup retains both its owner and any report the helper completed. */
 export class SolveCleanupError extends ProviderCleanupError {
   constructor(
     readonly report: SolveReport | undefined,
@@ -103,7 +101,6 @@ export class SolveCleanupError extends ProviderCleanupError {
   }
 }
 
-/** A completed report remains available when cancellation arrives during teardown. */
 export class SolveCancelledError extends AnalysisCancelledError {
   constructor(
     readonly report: SolveReport,
@@ -130,20 +127,11 @@ const parseReport = (line: string): SolveReport => {
   };
 };
 
-/** How long a solve may run, and how long a stopped one has to exit before its process group is cleared. */
 interface SolveTiming {
   readonly solveMs: number;
   readonly stopMs: number;
 }
 
-/**
- * One solve of a bundle's task in a fresh computer, through REA's helper run
- * with the agentenv runner's Python; the solver's model endpoint is the one
- * agentenv reads from the environment or its config. Cancelling it stops the
- * helper, which tears its computer down, and a helper still running after
- * the stop grace has its process group cleared. A helper whose cleanup could
- * not be confirmed goes to `retainCleanup`, so closing REA can retry it.
- */
 export const runSolveHelper = async (options: {
   readonly bundle: string;
   readonly task: string;
@@ -247,7 +235,7 @@ export const runSolveHelper = async (options: {
   try {
     const deadline = begun + timing.solveMs;
     while (
-      !signal.aborted &&
+      !isAborted(signal) &&
       Date.now() < deadline &&
       !(await supervisor.waitForExit(POLL_MS))
     );
@@ -256,7 +244,6 @@ export const runSolveHelper = async (options: {
       await supervisor.waitForExit(timing.stopMs);
     }
   } finally {
-    // Clearing the process group closes stdout, so the report is read only after it, and only so long.
     stopped = await supervisor.stop();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -284,7 +271,6 @@ export const runSolveHelper = async (options: {
     ...(!sandboxRoot.removed ? [`sandbox root ${sandboxRoot.path}`] : []),
     ...(unknown ? ["agentenv sandbox identity unknown"] : []),
   ];
-  // Confirmed once a stop removes everything and identifies every sandbox.
   const release = new AnalysisCleanupRelease();
   const cleanupOwner: SolveCleanupOwner = {
     async stop() {
@@ -308,7 +294,6 @@ export const runSolveHelper = async (options: {
         failures.push(rootCleanup.reason);
       if (failures.length > 0)
         return { status: "incomplete", reason: failures.join(" ") };
-      // The solve's sandboxes are all local under its private root, and agentenv keeps a sandbox's folder until its teardown is confirmed, so an emptied root leaves none up.
       if (sandboxRoot.removed) unknown = false;
       if (!unknown) release.confirm();
       return { status: "verified-cleanup" };
@@ -344,13 +329,12 @@ export const runSolveHelper = async (options: {
     });
     throw release.bind(cleanupError);
   }
-  if (signal.aborted && report !== undefined)
+  if (isAborted(signal) && report !== undefined)
     throw new SolveCancelledError(report, options.operation, signal.reason);
   signal.throwIfAborted();
   if (report !== undefined) return report;
   const exit = supervisor.observedExit();
   const stderr = supervisor.snapshot().stderr.text.slice(-2000);
-  // A helper a signal ended, REA's deadline or an outside kill, was stopped mid-solve; one that exited without a report never ran one.
   if (exit?.signal != null)
     return {
       outcome: "failed",

@@ -12,16 +12,16 @@ import {
 import {
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
+  browserTargetIdSchema,
 } from "./browserObservation.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 
-/** Input for a navigation-aware browser observation window. */
 export const observeWebSessionInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
   discovery_timeout_ms: browserDiscoveryTimeoutSchema,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   observation_ms: z.int().min(1).default(10_000),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
   timeline_retained_bytes: z
@@ -90,7 +90,6 @@ const timelineEventSchema = z
     },
   );
 
-/** Navigation-aware session result for external user actions. */
 export const webObservationSessionSchema = z.object({
   browser: browserVersionSchema,
   target: z.object({

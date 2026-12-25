@@ -20,10 +20,10 @@ using AceMatch = std::pair<bool, bool>;
 
 rea::PrivateDaclTrusteeOutcome evaluate(
     rea::PrivateDaclReadback readback,
-    std::initializer_list<AceMatch> aces) {
+    std::initializer_list<AceMatch> aces, bool root = false) {
   rea::PrivateDaclTrusteeVerifier verifier(readback);
-  if (const auto countOutcome = verifier.verifyAceCount(); !countOutcome.ok)
-    return countOutcome;
+  if (const auto admission = verifier.verifyAdmission(root); !admission.ok)
+    return admission;
   for (const auto& [isUser, isSystem] : aces) {
     if (const auto step = verifier.observeAce(isUser, isSystem); !step.ok)
       return step;
@@ -32,7 +32,7 @@ rea::PrivateDaclTrusteeOutcome evaluate(
 }
 
 void testValidUserAndSystemPass() {
-  const auto forward = evaluate({true, 2, true, false}, {{true, false}, {false, true}});
+  const auto forward = evaluate({true, 2, true, false}, {{true, false}, {false, true}}, true);
   expect(forward.ok && forward.win32Code == 0 && forward.constraint.empty(),
          "current user + SYSTEM passes in forward order");
 
@@ -43,14 +43,24 @@ void testValidUserAndSystemPass() {
   const auto systemToken = evaluate({true, 2, true, true}, {{true, true}, {true, true}});
   expect(systemToken.ok && systemToken.win32Code == 0 && systemToken.constraint.empty(),
          "process user equal to SYSTEM satisfies both trustee flags");
+
+  const auto coalesced = evaluate({true, 1, true, true}, {{true, true}}, true);
+  expect(coalesced.ok && coalesced.win32Code == 0 && coalesced.constraint.empty(),
+         "one SYSTEM grant satisfies both trustee flags for a SYSTEM token");
 }
 
 void testUnexpectedAceCountRefusals() {
-  const auto single = evaluate({true, 1, true, true}, {{true, true}});
+  const auto single = evaluate({true, 1, true, false}, {{true, false}});
   expect(!single.ok && single.win32Code == rea::kPrivateDaclAccessDenied &&
              single.constraint ==
-                 "Private DACL contains unexpected trustees; ace_count=1 protected=1 token_user_equals_system=1",
-         "single-ACE DACL reports observed ace_count=1 and token_user_equals_system=1 with ERROR_ACCESS_DENIED");
+                 "Private DACL contains unexpected trustees; ace_count=1 protected=1 token_user_equals_system=0",
+         "one grant cannot cover distinct user and SYSTEM trustees");
+
+  const auto foreign = evaluate({true, 1, true, true}, {{false, false}});
+  expect(!foreign.ok && foreign.win32Code == rea::kPrivateDaclAccessDenied &&
+             foreign.constraint ==
+                 "Private DACL permits an unrelated principal; ace_count=1 protected=1 token_user_equals_system=1",
+         "a SYSTEM token does not admit a single unrelated trustee");
 
   const auto three = evaluate({true, 3, true, false}, {{true, false}, {false, true}, {false, false}});
   expect(!three.ok && three.win32Code == rea::kPrivateDaclAccessDenied &&
@@ -61,8 +71,17 @@ void testUnexpectedAceCountRefusals() {
   const auto absent = evaluate({false, 0, false, false}, {});
   expect(!absent.ok && absent.win32Code == rea::kPrivateDaclAccessDenied &&
              absent.constraint ==
-                 "Private DACL contains unexpected trustees; ace_count=absent protected=0 token_user_equals_system=0",
+                 "Private object requires a present DACL; ace_count=absent protected=0 token_user_equals_system=0",
          "null DACL reports ace_count=absent with ERROR_ACCESS_DENIED");
+}
+
+void testUnprotectedRootRefusal() {
+  const auto unprotected = evaluate({true, 2, false, false},
+                                    {{true, false}, {false, true}}, true);
+  expect(!unprotected.ok && unprotected.win32Code == rea::kPrivateDaclAccessDenied &&
+             unprotected.constraint ==
+                 "Private root DACL allows inheritance; ace_count=2 protected=0 token_user_equals_system=0",
+         "an unprotected root reports the observed protection state even with both required trustees");
 }
 
 void testUnrelatedPrincipalRefusal() {
@@ -93,13 +112,49 @@ void testMissingExpectedTrusteeRefusal() {
          "missing current-user trustee reports observed readback with ERROR_ACCESS_DENIED");
 }
 
-}  // namespace
+void testCreatedPrivateDaclReadback() {
+  struct Snapshot {
+    rea::PrivateDaclReadback readback;
+  };
+  const auto run = [](rea::PrivateDaclReadback initial, rea::PrivateDaclReadback after,
+                      int expectedRepairs) {
+    int reads = 0;
+    int repairs = 0;
+    const auto observed = rea::readCreatedPrivateDacl(
+        [&] {
+          ++reads;
+          return Snapshot{repairs == 0 ? initial : after};
+        },
+        [&] {
+          expect(reads == 1, "repair follows the initial read");
+          ++repairs;
+        });
+    expect(repairs == expectedRepairs, "only a present unprotected DACL needs a repair");
+    expect(reads == 1 + expectedRepairs, "only a repair takes a second snapshot");
+    return observed.readback;
+  };
+  const rea::PrivateDaclReadback protectedAcl{true, 2, true, false};
+  const rea::PrivateDaclReadback inheriting{true, 3, false, false};
+  const rea::PrivateDaclReadback absent{};
+  expect(run(protectedAcl, absent, 0).protectedDacl, "keep the original protected snapshot");
+  expect(!run(absent, protectedAcl, 0).hasAcl, "a missing DACL cannot trigger a repair");
+  const auto repaired = run(inheriting, protectedAcl, 1);
+  expect(repaired.protectedDacl && repaired.aceCount == 2, "verify the replacement DACL");
+  expect(!run(inheriting, inheriting, 1).protectedDacl,
+         "a failed repair is visible without a retry");
+  expect(!run(inheriting, absent, 1).hasAcl,
+         "a missing replacement DACL remains absent");
+}
+
+}
 
 int main() {
   testValidUserAndSystemPass();
   testUnexpectedAceCountRefusals();
+  testUnprotectedRootRefusal();
   testUnrelatedPrincipalRefusal();
   testMissingExpectedTrusteeRefusal();
+  testCreatedPrivateDaclReadback();
   if (failures != 0) {
     std::cerr << failures << " assertion(s) failed\n";
     return EXIT_FAILURE;

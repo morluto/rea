@@ -67,8 +67,6 @@ it("recovers the same complete Rust image after input and report budget changes"
     if (!recovered.ok) throw recovered.error;
     expect(recovered.value.auditable_metadata?.packages).toHaveLength(2);
     expect(recovered.value.artifact.bytes).toBe(4096);
-    // Just below the smallest admitted budget, the dependency graph still
-    // fits but the complete report does not.
     const inspectWithin = (output_bytes: number) =>
       provider.inspect({
         path,
@@ -111,8 +109,6 @@ it("describes compiler coverage from the retained result when report trimming dr
   try {
     const inspect = (output_bytes: number) =>
       provider.inspect({ path, producer_limits: { output_bytes } });
-    // The smallest admitted report keeps dependencies and no compiler path:
-    // the reader's 64-path prefix is larger than the trimming guidance.
     let refused = 16;
     let admitted = 1024 * 1024;
     while (admitted - refused > 1) {
@@ -124,16 +120,12 @@ it("describes compiler coverage from the retained result when report trimming dr
     if (!trimmed.ok) throw trimmed.error;
     expect(trimmed.value.rustc_commit).toBeNull();
     const text = trimmed.value.limitations.join(" ");
-    // The reader's partial-prefix guidance referred to a record that no
-    // longer exists; the trimming guidance names its control directly.
     expect(text).not.toContain("rustc_commit.coverage.limit");
     expect(text).not.toContain("max_rustc_hashes=64");
     expect(text).toContain(
       "Compiler paths were omitted to preserve dependency facts",
     );
     expect(text).toContain("producer_limits.output_bytes");
-    // The control that omitted every path stays recorded outside the
-    // dropped compiler record, at a position the output schema declares.
     expect(trimmed.value.rustc_commit_omission).toEqual({
       reason: "report_bytes",
       limit: expect.objectContaining({
@@ -173,8 +165,6 @@ it("reports byte trimming only when it removes a compiler path", async () => {
     expect(guidance).not.toContain("--max-rustc-hashes");
     expect(complete.value.auditable_metadata?.packages).toHaveLength(2);
     const fullBytes = Buffer.byteLength(JSON.stringify(complete.value));
-    // Pick a budget halfway into the observed guidance's size. This leaves
-    // room for the existing prefix even if the numeric budget's width changes.
     const tight = await inspect(
       fullBytes - Math.floor(Buffer.byteLength(JSON.stringify(guidance)) / 2),
     );
@@ -366,6 +356,29 @@ it("names max_wasm_sections when a module has more sections than it", async () =
     const admitted = await provider.inspect({ path, max_wasm_sections: 8 });
     if (!admitted.ok) throw admitted.error;
     expect(admitted.value.format).toBe("wasm");
+  } finally {
+    await provider.close();
+  }
+});
+
+it("refuses a module cut inside the WebAssembly preamble as truncated", async () => {
+  const root = await createTestTempDirectory("rea-rust-cut-wasm-preamble-");
+  const path = join(root, "module.wasm");
+  await writeFile(path, Buffer.from("006173", "hex"));
+  const provider = new RustBinaryProvider();
+  try {
+    const result = await provider.inspect({ path });
+    if (result.ok) throw new Error("Expected a truncated WebAssembly header");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "truncated",
+        format: "wasm",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 3, requiredBytes: 8 },
+      },
+    });
   } finally {
     await provider.close();
   }

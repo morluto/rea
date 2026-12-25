@@ -15,7 +15,7 @@ import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 
 cliTest(
-  "compiled CLI decodes formatted XML prototype keys",
+  "compiled CLI and MCP decode formatted XML prototype keys",
   async ({ cli }) => {
     const fixture = await keyedArchivePrototypeKeyFixture();
     const output = await cli.run({
@@ -23,10 +23,17 @@ cliTest(
       environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
     });
     expect(output.exitCode, output.stderr).toBe(0);
-    expectKeyedArchivePrototypeKeys(
-      parseEvidence(output.json).normalized_result,
-      fixture.digest,
-    );
+    const cliResult = parseEvidence(output.json).normalized_result;
+    expectKeyedArchivePrototypeKeys(cliResult, fixture.digest);
+
+    const { call } = await connectLocalToolsMcp();
+    const opened = await call("open_binary", { path: fixture.path });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    const mcp = await call("inspect_keyed_archive", {});
+    expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
+    const mcpResult = parseEvidence(mcp.structuredContent).normalized_result;
+    expectKeyedArchivePrototypeKeys(mcpResult, fixture.digest);
+    expect(mcpResult).toEqual(cliResult);
   },
 );
 
@@ -56,7 +63,6 @@ cliTest(
         .replace("user<![CDATA[ID]]>", "userID")
         .replace("ma<![CDATA[in]]>", "main"),
     );
-    // Binary encoding is an independent control, not a decode of the XML fixture.
     const binary = Buffer.from(
       buildBinary({
         $archiver: "NSKeyedArchiver",

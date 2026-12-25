@@ -13,10 +13,7 @@ import {
 import { GPU_CODE_OBJECTS_PROVIDER_IDENTITY } from "./GpuCodeObjectsProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import type { GpuCodeObjectsPort } from "../ports/gpu/GpuCodeObjectsPort.js";
-import {
-  createGpuCodeObjectsEvidence,
-  createGpuCodeObjectsPartialEvidence,
-} from "../domain/gpu/gpuCodeObjectsEvidence.js";
+import { createGpuCodeObjectsEvidence } from "../domain/gpu/gpuCodeObjectsEvidence.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   GpuCodeObjects,
@@ -124,7 +121,6 @@ const gpuResourceConstraint = (
   });
 };
 
-/** One admitted descriptor and bounded report at a time; retained cleanup blocks new work. */
 export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
   readonly identity = GPU_CODE_OBJECTS_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -179,8 +175,6 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
     } catch (cause) {
       const providerId = this.identity.id;
       const { cause: primary, origin } = artifactFilePrimaryFacts(cause);
-      // Malformed and truncated bytes are a malformed target; unsupported
-      // bytes are an unsupported target, as for every other format parser.
       const formatFailure = parseFailureAnalysisError(
         OPERATION,
         input.path,
@@ -267,10 +261,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
             ),
           },
         );
-      }
-      // Other coded I/O failures remain host failures; descriptor pressure
-      // is occupied host capacity.
-      else
+      } else
         error =
           hostDescriptorPressure(OPERATION, primary, { path: input.path }) ??
           new ProviderAdapterError(providerId, OPERATION, {
@@ -290,7 +281,6 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
       }
       const completed = artifactFileCompletion(cause);
       if (completed !== undefined) {
-        // The descriptor owner retains observations even when its final close fails.
         const report = gpuCodeObjectsSchema.safeParse(completed.value);
         if (report.success)
           error.retainPartialObservation(
@@ -321,7 +311,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           ],
         });
         error.retainPartialObservation(
-          createGpuCodeObjectsPartialEvidence(partial, this.identity, input),
+          createGpuCodeObjectsEvidence(partial, this.identity, input),
         );
       }
       return err(error);

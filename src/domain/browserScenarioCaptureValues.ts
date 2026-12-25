@@ -101,11 +101,9 @@ const cookieShape = {
   same_site: z.enum(["Strict", "Lax", "None"]),
 };
 
-/** UTF-8 for well-formed strings; raw 0xff + UTF-16LE otherwise. */
 export const BROWSER_STORAGE_FINGERPRINT_VERSION = 2;
 
 const storageSnapshotSchema = z.strictObject({
-  // Absence retains the legacy, lossy UTF-8 interpretation.
   fingerprint_version: z
     .literal(BROWSER_STORAGE_FINGERPRINT_VERSION)
     .optional(),
@@ -129,7 +127,6 @@ export const browserStepArtifactsSchema = z.strictObject({
 });
 export type BrowserStepArtifacts = z.infer<typeof browserStepArtifactsSchema>;
 
-/** Event families a scenario can select for capture. */
 export const browserScenarioEventFamilySchema = z.enum([
   "console",
   "page-errors",
@@ -147,13 +144,11 @@ const eventBase = {
 };
 
 const eventUrl = sanitizedBrowserUrlSchema.nullable();
-/** The browser's wall-clock request start, reported once the request ends. */
 const browserStartSchema = utcDateTimeSchema
   .optional()
   .describe(
     "Wall-clock time the browser started the request, as it reported at completion; absent when it reported none.",
   );
-/** Browser-reported time from the request start to the end of its response, when the browser reports one. */
 const elapsedMsSchema = z
   .number()
   .nonnegative()
@@ -165,7 +160,6 @@ const networkEventShape = {
   ...eventBase,
   transaction_id: z.string().min(1),
   redirected_from_transaction_id: z.string().min(1).nullable(),
-  /** Present exactly when the predecessor ID is null: a captured root or an unobserved predecessor. */
   redirected_from_transaction_state: z.enum(["root", "unknown"]).optional(),
   method: z.string().min(1),
   url: sanitizedBrowserUrlSchema,
@@ -408,26 +402,18 @@ export type BrowserScenarioCompleteness = z.infer<
   typeof browserScenarioCompletenessSchema
 >;
 
-/** Classify canonical browser-scenario completeness from section accounting. */
 export const classifyBrowserScenarioCompleteness = (
   missing: Iterable<BrowserScenarioCompletenessSection>,
   truncated: Iterable<BrowserScenarioCompletenessSection>,
 ): BrowserScenarioCompleteness => {
   const missingSections = [...new Set(missing)].sort();
   const truncatedSections = [...new Set(truncated)].sort();
-  if (truncatedSections.length > 0)
+  if (truncatedSections.length > 0 || missingSections.length > 0)
     return browserScenarioCompletenessSchema.parse({
-      status: "truncated",
+      status: truncatedSections.length > 0 ? "truncated" : "incomplete",
       equality_eligible: false,
       missing_sections: missingSections,
       truncated_sections: truncatedSections,
-    });
-  if (missingSections.length > 0)
-    return browserScenarioCompletenessSchema.parse({
-      status: "incomplete",
-      equality_eligible: false,
-      missing_sections: missingSections,
-      truncated_sections: [],
     });
   return {
     status: "complete",

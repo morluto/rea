@@ -16,6 +16,11 @@ import { maximumResponseMatchWork } from "./webCaptureResponseMatching.js";
 
 const compare = compareInspectionDimension("network");
 
+const recordedSocket = (
+  request_id: string,
+  events: WebPageInspection["network"]["websocket_connections"][number]["events"] = [],
+) => ({ request_id, url: "wss://app.example.test/live", events });
+
 const redirectCapture = (resourceType: string | null): WebPageInspection => {
   const capture = unselectBodyShapes(passiveNetworkCapture());
   capture.network.requests[0]!.redirects = [
@@ -192,7 +197,6 @@ describe("partial response metadata in repeated requests", () => {
         status: "unchanged",
       });
 
-      // The wildcard can take either peer; the known sample needs the false one.
       const flexible = capture([
         [200, null],
         [200, false],
@@ -203,7 +207,6 @@ describe("partial response metadata in repeated requests", () => {
       ]);
       expect(compare(flexible, peers)).toMatchObject({ status: "unchanged" });
       expect(compare(peers, flexible)).toMatchObject({ status: "unchanged" });
-      // Two known samples compete for one peer despite each having a candidate.
       const competing = capture([
         [200, false],
         [200, false],
@@ -288,7 +291,6 @@ describe("partial response metadata in repeated requests", () => {
             total_changes: 0,
           });
         }
-        // Additional observations on the complete side can be missing from the partial peer.
         const partial = capture([null, known]);
         partial.completeness.unavailable_sections.push("network_requests");
         const more = capture([known, known, known]);
@@ -446,7 +448,10 @@ describe("HTTP response and redirect facts", () => {
     before.network.requests[0]!.redirects[0]!.status = null;
     const changed = structuredClone(before);
     changed.network.requests[0]!.status = 204;
-    expect(compare(before, changed)).toMatchObject(modified);
+    expect(compare(before, changed)).toMatchObject({
+      ...modified,
+      reason: expect.stringContaining("response or redirect"),
+    });
   });
 
   it("compares repeated responses by correlated facts rather than request IDs or order", () => {
@@ -472,7 +477,6 @@ describe("HTTP response and redirect facts", () => {
 
     const unknown = { status: "unknown", total_changes: 0, changes: [] };
     second.encoded_data_length = null;
-    // The first sample still proves (200, 10), which neither peer can match.
     expect(compare(before, swapped)).toMatchObject(modified);
     second.encoded_data_length = 20;
     second.status = null;
@@ -490,19 +494,9 @@ describe("passive network inventory changes", () => {
     "does not infer duplicate WebSocket inventory changes from dropped %s",
     (kind) => {
       const before = unselectBodyShapes(passiveNetworkCapture());
-      before.network.websocket_connections = [
-        {
-          request_id: "ws-one",
-          url: "wss://app.example.test/live",
-          events: [],
-        },
-      ];
+      before.network.websocket_connections = [recordedSocket("ws-one")];
       const after = structuredClone(before);
-      after.network.websocket_connections.push({
-        request_id: "ws-two",
-        url: "wss://app.example.test/live",
-        events: [],
-      });
+      after.network.websocket_connections.push(recordedSocket("ws-two"));
       const limited = withPassiveDroppedEvents(before, { [kind]: 1 });
       for (const [left, right] of [
         [limited, after],
@@ -545,8 +539,6 @@ describe("passive network inventory changes", () => {
       expect(compare(limited, two)).toMatchObject(expected);
       expect(compare(two, limited)).toMatchObject(expected);
 
-      // A partial inventory can still contain more equal samples than the
-      // complete peer. Matching sets of values would lose this contradiction.
       const retainedTwo = {
         ...limited,
         network: { ...limited.network, requests: two.network.requests },
@@ -581,6 +573,7 @@ describe("passive network inventory changes", () => {
         status: "changed",
         total_changes: 1,
         changes: [{ change }],
+        reason: expect.stringContaining("response or redirect"),
       });
     expect(compare(after, after)).toMatchObject({
       status: "unknown",
@@ -688,7 +681,7 @@ describe("passive network coverage uncertainty", () => {
           status: "changed",
           total_changes: 1,
           changes: [{ identity: expect.stringMatching(/^net_/u), change }],
-          reason: null,
+          reason: expect.stringContaining("Network capture"),
         });
       expect(compare(after, after)).toMatchObject({
         status: "unknown",
@@ -787,11 +780,7 @@ describe("independent WebSocket inventory evidence", () => {
         );
       else before = withPassiveDroppedEvents(before, { [coverage]: 1 });
       const after = structuredClone(before);
-      after.network.websocket_connections.push({
-        request_id: "ws",
-        url: "wss://app.example.test/live",
-        events: [],
-      });
+      after.network.websocket_connections.push(recordedSocket("ws"));
       const unknown = { status: "unknown", total_changes: 0, changes: [] };
       expect(compare(before, after)).toMatchObject(unknown);
       expect(compare(after, before)).toMatchObject(unknown);
@@ -818,11 +807,7 @@ describe("independent WebSocket inventory evidence", () => {
         before.completeness.attach_limited_sections.push("network_requests");
       else before = withPassiveDroppedEvents(before, { network_requests: 1 });
       const after = structuredClone(before);
-      after.network.websocket_connections.push({
-        request_id: "ws",
-        url: "wss://app.example.test/live",
-        events: [],
-      });
+      after.network.websocket_connections.push(recordedSocket("ws"));
       for (const [left, right, change] of [
         [before, after, "added"],
         [after, before, "removed"],
@@ -837,18 +822,16 @@ describe("independent WebSocket inventory evidence", () => {
 
   it("does not turn missing WebSocket payload facts into membership changes", () => {
     const before = passiveNetworkCapture();
-    before.network.websocket_connections.push({
-      request_id: "ws",
-      url: "wss://app.example.test/live",
-      events: [
+    before.network.websocket_connections.push(
+      recordedSocket("ws", [
         {
           direction: "sent",
           opcode: 1,
           payload_bytes: 4,
           payload_shape: { format: "text", json_shape: null },
         },
-      ],
-    });
+      ]),
+    );
     const after = structuredClone(before);
     const event = after.network.websocket_connections[0]!.events[0]!;
     event.payload_bytes = null;

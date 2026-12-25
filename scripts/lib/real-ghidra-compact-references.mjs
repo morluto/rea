@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Verify actual reference facts on the source-owned Windows PE fixture. */
 export async function verifyGhidraCompactReferences(call, x86, cli) {
   const base = x86 ? 0x400000n : 0x1_4000_0000n;
   const address = (offset) => `0x${(base + BigInt(offset)).toString(16)}`;
@@ -10,7 +9,6 @@ export async function verifyGhidraCompactReferences(call, x86, cli) {
     ["write", x86 ? 0x102a : 0x102d, 0x2004],
   ];
   const full = await call("procedure_references", {
-    detail: "complete",
     procedure: address(0x1020),
   });
   const inspected = {};
@@ -140,7 +138,6 @@ async function verifyDirectCall(call, entry, callee) {
     direct.references.filter((item) => item.call),
   );
   const full = await call("procedure_references", {
-    detail: "complete",
     procedure: entry,
   });
   for (const reference of direct.references)

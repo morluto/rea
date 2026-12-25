@@ -7,7 +7,6 @@ import {
 } from "./browserObservation.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 
-/** Shared page and worker selection/origin boundary for retained browser Evidence. */
 export const browserWorkerEvidenceScopeSchema = z
   .object({
     parameters: z.object({

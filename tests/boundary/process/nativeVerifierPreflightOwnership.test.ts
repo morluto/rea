@@ -19,8 +19,6 @@ import {
 } from "../../support/workspace/workspaceFixture.js";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
-// Select the same actual entrypoints from an owned original-source checkout for
-// the regression's RED run. This changes no production imports or behavior.
 const verifierSourceRoot = resolve(
   process.env.REA_NATIVE_VERIFIER_SOURCE_ROOT ?? repository,
 );
@@ -154,8 +152,6 @@ const awaitReleasedDescendant = async (readyPath: string) => {
 
 const shellQuote = (text: string) => `'${text.replaceAll("'", `'"'"'`)}'`;
 
-// These are authored selected clients, not installed-provider verification.
-// CommandCode remains unverified: its actual disposable OS account is required.
 it.skipIf(process.platform === "win32").each(clients)(
   "$client actual verifier reclaims a failed preflight descendant and retains its lab",
   async ({ client, profile, javascript }) => {
@@ -218,8 +214,6 @@ it.skipIf(process.platform === "win32").each(clients)(
         throw new Error(
           `${client} did not reach the authored version preflight: ${completed.stderr.text}`,
         );
-      // Observe before stop(), external release, receipt parsing or workspace
-      // removal. A successful test-owned teardown cannot hide verifier leakage.
       const liveAtVerifierCompletion = await liveAcknowledgedProcesses(
         ready.pids,
       );
@@ -241,13 +235,10 @@ it.skipIf(process.platform === "win32").each(clients)(
       );
       expect(receipt.artifacts).toBe(ready.lab);
       if (receipt.requests !== undefined) expect(receipt.requests).toEqual([]);
-      // Read only after the verifier's own cleanup, before removing test scratch.
       expect(
         Buffer.compare(await readFile(ready.artifact), retainedBytes),
       ).toBe(0);
     } finally {
-      // Self-release the authored orphan even on RED. PID observations never
-      // authorize signals; outer cleanup retains its canonical acquisition proof.
       try {
         await writeFile(
           releasePath,

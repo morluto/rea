@@ -1,3 +1,4 @@
+import { compareWebCaptureEvidence } from "../../dist/application/BrowserObservationService.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,7 +11,6 @@ import { compareWebCapturesInputSchema } from "../../dist/domain/webCaptureDiffS
 import { artifactCliEvidence } from "./artifact-e2e.mjs";
 import { assertStableCaptureScripts } from "./browser-verifier-assertions.mjs";
 
-/** Verify browser-socket discovery and inspection against HTTP discovery. */
 export async function verifyBrowserSocketTransport({
   provider,
   profile,
@@ -40,7 +40,6 @@ export async function verifyBrowserSocketTransport({
   };
   const throughHttp = await list(endpoint);
   const throughSocket = await list(socket);
-  // Target.getTargets reports attachment state that /json/list may omit.
   const withoutAttachment = (targets) =>
     targets.map(({ attached: _attached, ...rest }) => rest);
   assert.ok(throughSocket.targets.length > 0, "Browser socket listed no page");
@@ -85,18 +84,21 @@ export async function verifyBrowserSocketTransport({
     }),
   );
   if (!throughHttpInspection.ok) throw throughHttpInspection.error;
-  const compared = await provider.compareCaptures(
+  const compared = await compareWebCaptureEvidence(
     compareWebCapturesInputSchema.parse({
       before: { inspection: throughHttpInspection.value },
       after: { inspection: evidence.normalized_result },
     }),
   );
   if (!compared.ok) throw compared.error;
-  assert.equal(compared.value.dimensions.dom_structure.status, "unchanged");
+  assert.equal(
+    compared.value.normalized_result.dimensions.dom_structure.status,
+    "unchanged",
+  );
   assertStableCaptureScripts(
     throughHttpInspection.value,
     evidence.normalized_result,
-    compared.value.dimensions.scripts,
+    compared.value.normalized_result.dimensions.scripts,
   );
   return {
     targets: throughSocket.targets.length,

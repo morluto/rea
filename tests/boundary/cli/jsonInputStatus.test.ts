@@ -30,8 +30,6 @@ afterAll(async () => {
 });
 
 describe("compiled CLI JSON input failure status", () => {
-  // Analysis view owns its input. Export shape comparison uses the shared
-  // contract document command.
   for (const [command, operation] of [
     ["inspect-analysis-view", "inspect_analysis_view"],
     ["compare-javascript-export-shapes", "compare_javascript_export_shapes"],
@@ -105,8 +103,6 @@ describe("compiled CLI JSON input failure status", () => {
 });
 
 describe("compiled CLI JSON document omissions", () => {
-  // A one-shot command retains no session Evidence, so a selected view would
-  // otherwise reach an owner that accepts it and be silently dropped.
   for (const [command, operation] of [
     ["compare-source-to-bundle", "compare_source_to_bundle"],
     ["trace-application-feature", "trace_application_feature"],
@@ -136,8 +132,6 @@ describe("compiled CLI JSON document omissions", () => {
       expect(result.exitCode).toBe(1);
     });
 
-  // Delivery fields belong beside the document. The endpoints command
-  // reports both misplacements together, while validation points to capture.
   for (const { command, operation, document, hints } of [
     {
       command: "compare-static-and-observed-endpoints",
@@ -185,8 +179,6 @@ describe("compiled CLI JSON document omissions", () => {
 });
 
 describe("compiled CLI JSON document admission order", () => {
-  // The document frame is checked before any Evidence bundle is read, so a
-  // missing bundle cannot hide document errors.
   cliTest(
     "compare-static-and-observed-endpoints refuses a malformed document before reading its bundle",
     async ({ cli }) => {
@@ -218,8 +210,6 @@ describe("compiled CLI JSON document admission order", () => {
 });
 
 describe("compiled CLI JSON document caller paths", () => {
-  // A `file:` spelling is a URL, never resolved against the working directory
-  // (#2577); a caller names such a file as `./file:ref.json`.
   cliTest(
     "compare-source-to-bundle refuses a file URL reference path",
     async ({ cli }) => {

@@ -14,8 +14,6 @@ import {
 } from "../../tests/support/process/observePosixProcess.js";
 import { inspectApktoolClient } from "./ApktoolConfiguration.js";
 
-// The interpreter is the test runtime itself, so its environment (and the
-// ownership run token) is readable on both Linux and macOS.
 it.skipIf(process.platform === "win32")(
   "stops an interpreter launcher and its pipe-holding child when the probe is cancelled",
   async () => {
@@ -47,7 +45,6 @@ it.skipIf(process.platform === "win32")(
         { interval: 25 },
       );
       controller.abort();
-      // A regressed probe never settles; bound the wait so cleanup still runs.
       const outcome = await awaitApktoolOperation(probe, 15_000);
       expect(outcome).toBeInstanceOf(AnalysisCancelledError);
       expect(performance.now() - started).toBeLessThan(15_000);

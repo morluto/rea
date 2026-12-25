@@ -4,6 +4,10 @@ import type { CaptureContext } from "./CdpPageCapture.js";
 import type { CdpTransportEvent } from "./CdpConnection.js";
 import { CdpCaptureEvents } from "./CdpCaptureEvents.js";
 import type { CdpCommand, CdpCommandParams } from "./protocol/CdpCommands.js";
+import {
+  recordCdpFrameTargetCoverage,
+  webPageFrameSections,
+} from "./CdpFrameTargetCoverage.js";
 import { optionalCdpCommand } from "./CdpOptionalCommand.js";
 import {
   CdpCommandRejection,
@@ -11,6 +15,7 @@ import {
   isCdpSessionNotFoundRejection,
 } from "./CdpCommandRejection.js";
 import {
+  admitWorkerTarget,
   parseCdpWorkerTarget,
   workerTargetOwnership,
   type CdpWorkerRelationships,
@@ -21,6 +26,7 @@ import {
   cdpScriptSourceDeadlineOmissionReason,
 } from "./CdpScriptSourceBudget.js";
 import { Budget } from "../domain/budget.js";
+import { err } from "../domain/result.js";
 import { noRuntimeOverrideSentence } from "../domain/browserDeadline.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
@@ -57,7 +63,6 @@ const isUnavailableWorkerCommand = (cause: unknown): boolean =>
   (cause instanceof CdpCommandRejection && cause.code === -32_000) ||
   isCdpSessionNotFoundRejection(cause);
 
-/** A queued read needs current selection both to start and to retain its result. */
 export const readScopedWorkerSource = async (
   selected: () => boolean,
   read: () => Promise<{ readonly scriptSource: string } | undefined>,
@@ -86,7 +91,6 @@ interface WorkerState {
   sources: Map<string, Observation["scripts"][number]>;
 }
 
-/** Owns only REA's worker debugger sessions; never pauses, starts or stops workers. */
 export class CdpWorkerCapture {
   readonly #workers = new Map<string, WorkerState>();
   readonly #sessions = new Map<string, WorkerState>();
@@ -113,6 +117,7 @@ export class CdpWorkerCapture {
     string,
     {
       relationships: CdpWorkerRelationships;
+      url: string;
       reason: ReturnType<typeof exclusionReasonForUrl>;
       attachedToPage: boolean;
     }
@@ -148,7 +153,7 @@ export class CdpWorkerCapture {
     if (this.#failure !== undefined) throw this.#failure;
   }
 
-  async start(): Promise<void> {
+  async start(frameIds: ReadonlySet<string>): Promise<void> {
     this.pageEvents.completeness.attachLimited("workers");
     this.#removeListener = this.context.connection.onEvent((event) => {
       try {
@@ -173,7 +178,7 @@ export class CdpWorkerCapture {
       if (attached === undefined)
         this.pageEvents.completeness.unavailable("workers");
     }
-    await this.#inventory();
+    await this.#inventory(frameIds);
     for (const id of this.context.input.worker_target_ids ?? []) {
       const worker = this.#workers.get(id);
       if (worker === undefined)
@@ -195,8 +200,6 @@ export class CdpWorkerCapture {
         );
         this.#attach(worker, sessionId);
       } catch (cause: unknown) {
-        // A correlated rejection created no session. A lost or unusable reply
-        // can leave an attachment that this capture cannot detach.
         if (!(cause instanceof CdpCommandRejection))
           this.requireTransportClose();
         throw cause;
@@ -205,8 +208,8 @@ export class CdpWorkerCapture {
     await this.#settle(this.#pendingLifecycle);
   }
 
-  async drain(): Promise<void> {
-    await this.#inventory();
+  async drain(frameIds: ReadonlySet<string>): Promise<void> {
+    await this.#inventory(frameIds);
     this.#admissionClosed = true;
     await this.#settle(this.#pendingLifecycle);
     await this.#settle(this.#pendingSources);
@@ -215,8 +218,6 @@ export class CdpWorkerCapture {
   finish(frameIds: ReadonlySet<string>): Worker[] {
     this.#stopped = true;
     this.check();
-    // Child discovery requires an armed observer, even for frames attached
-    // after drain sealed the lifecycle queue.
     for (const frame of this.#frames.values()) {
       if (frame.autoAttach) continue;
       this.pageEvents.completeness.unavailable("workers");
@@ -242,16 +243,22 @@ export class CdpWorkerCapture {
       return false;
     };
     for (const [id, denied] of this.#deniedTargets) {
-      if (
-        denied.attachedToPage ||
-        this.#controlled.has(id) ||
-        inScope(denied.relationships)
-      ) {
-        if (denied.reason === "disallowed_origin")
-          this.pageEvents.completeness.exclude("workers", denied.reason);
-        else
-          this.pageEvents.completeness.unavailable("workers", denied.reason, 1);
-      }
+      const ownership =
+        denied.attachedToPage || this.#controlled.has(id)
+          ? "selected"
+          : workerTargetOwnership(
+              denied.relationships,
+              this.context.target.id,
+              frameIds,
+            );
+      const scope = admitWorkerTarget(
+        { ownership, url: denied.url },
+        err(denied.reason),
+      );
+      if (scope.ok) continue;
+      if (ownership === "selected" && scope.error !== "disallowed_origin")
+        this.pageEvents.completeness.unavailable("workers", scope.error, 1);
+      else this.pageEvents.completeness.exclude("workers", scope.error);
     }
     const workers: Worker[] = [];
     for (const worker of this.#workers.values()) {
@@ -277,7 +284,6 @@ export class CdpWorkerCapture {
           "not_approved",
           worker.sources.size,
         );
-      // A session detach ends observation, even if the target later disappears.
       const domains = worker.detached ? undefined : worker.domainsDuringWindow;
       if (worker.detached && observation.ownership !== "unknown")
         worker.events.completeness.unavailable("workers");
@@ -331,8 +337,6 @@ export class CdpWorkerCapture {
     this.#abort.abort(OwnerCancellation.ownerClosed);
     await Promise.all([...this.#pendingLifecycle, ...this.#pendingSources]);
     if (this.#removeListener === undefined) return;
-    // Optional domain shutdown is followed by session detachment. An unconfirmed
-    // child detach requires the outer owner to close, rather than reuse, its socket.
     const signal = AbortSignal.timeout(1000);
     const send = async <M extends CdpCommand>(
       method: M,
@@ -342,7 +346,7 @@ export class CdpWorkerCapture {
       try {
         await this.context.connection.send(method, params, sessionId, signal);
       } catch {
-        // Detaching the session below releases its enabled domains.
+        return;
       }
     };
     const detach = async (sessionId: string): Promise<void> => {
@@ -386,7 +390,7 @@ export class CdpWorkerCapture {
     }
   }
 
-  async #inventory(): Promise<void> {
+  async #inventory(frameIds: ReadonlySet<string>): Promise<void> {
     const result = await optionalCdpCommand(
       {
         connection: this.context.connection,
@@ -396,6 +400,14 @@ export class CdpWorkerCapture {
       "Target.getTargets",
       {},
       this.limitations,
+    );
+    recordCdpFrameTargetCoverage(
+      result.ok ? result.value.targetInfos : undefined,
+      this.context.target.id,
+      frameIds,
+      this.pageEvents.completeness,
+      this.limitations,
+      webPageFrameSections,
     );
     if (!result.ok) {
       if (result.error._tag === "CdpMalformedReply")
@@ -430,8 +442,6 @@ export class CdpWorkerCapture {
 
   #excludeUrl(value: string | undefined, count: number | null = 1): void {
     const reason = exclusionReasonForUrl(value);
-    // Only a known foreign HTTP origin proves exclusion from this scope.
-    // An unattributed worker or frame may still contain page-related workers.
     if (reason !== "disallowed_origin")
       this.pageEvents.completeness.unavailable("workers");
     this.pageEvents.completeness.exclude("workers", reason, count);
@@ -473,6 +483,7 @@ export class CdpWorkerCapture {
     if (url === undefined) {
       this.#deniedTargets.set(id, {
         relationships: { openerTargetId: openerId, parentFrameId },
+        url: target.url,
         reason: exclusionReasonForUrl(target.url),
         attachedToPage:
           attachedToPage ||
@@ -726,7 +737,6 @@ export class CdpWorkerCapture {
     }
     const previous = worker.sources.get(script.scriptId);
     if (this.#admissionClosed && previous === undefined) {
-      // The capture still observes events, but the source queue is sealed.
       worker.events.completeness.drop("scripts");
       if (
         this.context.input.include_script_sources &&
@@ -795,8 +805,6 @@ export class CdpWorkerCapture {
       this.signal,
       this.context.input.command_timeout_ms,
     ));
-    // Successive bursts share the time and byte allowances. Idle observation
-    // between bursts does not consume the source collection deadline.
     budget.beginCollection();
     const read = async (worker: WorkerState, scriptId: string) => {
       if (
@@ -848,8 +856,6 @@ export class CdpWorkerCapture {
             continue;
           }
           if (result.reply === undefined) {
-            // Undefined from the optional command means method-not-found.
-            // Cache that capability per session, preserving per-script failures.
             if (!worker.detached)
               this.#unavailableSourceSessions.add(worker.sessionId);
             item.source = sourceExcluded(
@@ -927,7 +933,6 @@ export class CdpWorkerCapture {
         );
       }
       if (version.targetId === undefined) {
-        // A running controlled worker without a target cannot be reconciled with inventory.
         if (version.runningStatus === "running") {
           if (clients === null || this.#controlsPage(clients) === true)
             this.pageEvents.completeness.unavailable("workers");
@@ -951,8 +956,6 @@ export class CdpWorkerCapture {
         continue;
       }
 
-      // A missing first snapshot records a permanent discovery gap. Later
-      // incomplete updates need neither revoke prior clients nor rescan history.
       if (clients === null && !this.#versionsByTarget.has(id))
         this.pageEvents.completeness.unavailable("workers");
       const lifecycle: Observation["lifecycle"][number] = {
@@ -962,8 +965,6 @@ export class CdpWorkerCapture {
         version_status: cdpStringValue(version.status) ?? null,
         controls_page: this.#controlsPage(clients),
       };
-      // Retain every client snapshot with its transition. A later frame
-      // attachment can resolve historical control even after another version.
       const versions = this.#versionsByTarget.get(id) ?? [];
       versions.push({ clients, lifecycle });
       this.#versionsByTarget.set(id, versions);
@@ -1000,10 +1001,6 @@ export class CdpWorkerCapture {
     for (const [id, versions] of this.#versionsByTarget) {
       let current: boolean | null = null;
       let observedControl = false;
-      // Client IDs can arrive before their iframe attachment. Resolve that
-      // recorded relationship when the owned frame becomes known, without
-      // inventing another protocol version event. Detachment preserves the
-      // historical observation while stopping later out-of-scope ingestion.
       for (const version of versions) {
         const controls = this.#controlsPage(version.clients);
         if (controls === true) version.lifecycle.controls_page = true;
@@ -1104,7 +1101,6 @@ export class CdpWorkerCapture {
       (worker.enabled && (resumeDomain === undefined || this.#admissionClosed))
     )
       return;
-    // #queue serializes setup. Only a scope interruption leaves a stage to resume.
     delete worker.resumeDomain;
     worker.enabled = true;
     let stage: CdpCommand = "Target.setAutoAttach";
@@ -1140,7 +1136,6 @@ export class CdpWorkerCapture {
           worker.sessionId,
           worker.item.observation.limitations,
         );
-        // A late acknowledgement cannot establish coverage inside the window.
         if (result !== undefined && !this.#admissionClosed)
           worker.domainsDuringWindow.add(domain);
         if (result === undefined && domain !== "Runtime")
@@ -1185,8 +1180,6 @@ export class CdpWorkerCapture {
     this.#lifecycleWork.push(work);
     if (this.#runningLifecycle) return;
     this.#runningLifecycle = true;
-    // Allocate one runner, not one command/timer/promise per attachment. Source
-    // reads have their own serialized runner so neither lane blocks the other.
     this.#track(this.#pendingLifecycle, async () => {
       try {
         for (

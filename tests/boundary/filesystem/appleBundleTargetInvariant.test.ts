@@ -6,35 +6,18 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
-import {
-  InternalInvariantError,
-  invariantViolation,
-} from "../../../src/domain/internalInvariant.js";
+import { InternalInvariantError } from "../../../src/domain/internalInvariant.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/**
- * No input reaches an invariant site today, so the shared binary plist
- * decoder is replaced with one that reports a broken internal assumption.
- */
 const decoder = vi.hoisted(() => ({ broken: false }));
 
 vi.mock(
-  "../../../src/domain/apple/binaryPlistMaterializer.js",
+  import("../../../src/domain/apple/binaryPlistMaterializer.js"),
   async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../../../src/domain/apple/binaryPlistMaterializer.js")
-      >();
-    return {
-      ...actual,
-      decodeBinaryPropertyList: (
-        ...args: Parameters<typeof actual.decodeBinaryPropertyList>
-      ) => {
-        if (decoder.broken)
-          throw invariantViolation("Binary plist source plan is missing");
-        return actual.decodeBinaryPropertyList(...args);
-      },
-    };
+    const actual = await importOriginal();
+    const { mockBinaryPlistInvariant } =
+      await import("../../fixtures/plistDecodeInvariant.js");
+    return mockBinaryPlistInvariant(actual, decoder);
   },
 );
 

@@ -354,9 +354,6 @@ it.each(["json", "sse", "sse-cr"] as const)(
       connectionDependencies: { maxMessageBytes: limit },
     });
     await connection.connect();
-    // Every message fits; an SSE stream totals more than the limit. The
-    // CR-only stream ends with a comment line because the SDK parser holds a
-    // final CR until it knows no LF follows.
     expect(await connection.call("first", {})).toEqual("x".repeat(size));
     size = 2 * limit;
     const failure = await connection
