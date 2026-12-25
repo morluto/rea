@@ -26,13 +26,7 @@ beforeEach(() => {
   ownership = createOwnership();
 });
 
-const launcher: ProcessTableEntry = {
-  pid: 100,
-  parentPid: 1,
-  processGroupId: 100,
-  state: "S",
-  command: "fixture",
-};
+const launcher: ProcessTableEntry = row(100, 1, 100, "fixture");
 const nonSignalingObserver = (
   listProcesses: ProcessOwnershipHost["listProcesses"],
 ): ProcessOwnershipHost => ({
@@ -90,16 +84,7 @@ describe("owned process-group cleanup validation: ownership and lineage", () => 
   it("fails closed when a descendant in another process group lacks the token", async () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
-        Promise.resolve([
-          launcher,
-          {
-            pid: 101,
-            parentPid: 100,
-            processGroupId: 101,
-            state: "S",
-            command: "child-session",
-          },
-        ]),
+        Promise.resolve([launcher, row(101, 100, 101, "child-session")]),
       environment: (pid) =>
         Promise.resolve({
           REA_PROCESS_RUN_ID: pid === 100 ? "run-token" : "other-run",
@@ -167,13 +152,9 @@ describe("owned process-group cleanup validation: ownership and lineage", () => 
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
         Promise.resolve(
-          [100, 101, 102].map((pid) => ({
-            pid,
-            parentPid: pid === 100 ? 1 : 100,
-            processGroupId: 100,
-            state: "S",
-            command: "fixture",
-          })),
+          [100, 101, 102].map((pid) =>
+            row(pid, pid === 100 ? 1 : 100, 100, "fixture"),
+          ),
         ),
       environment,
       signalGroup,
@@ -207,13 +188,9 @@ describe("owned process-group cleanup liveness rechecks", () => {
       "malformed_procargs_trailing_entries",
       "malformed_procargs_private-data",
     ];
-    const members = reasons.map((_, index) => ({
-      pid: 100 + index,
-      parentPid: 100,
-      processGroupId: 100,
-      state: "S",
-      command: "fixture",
-    }));
+    const members = reasons.map((_, index) =>
+      row(100 + index, 100, 100, "fixture"),
+    );
     const signalGroup = vi.fn();
     const adapter: ProcessOwnershipHost = {
       listProcesses: async () => members,
@@ -232,13 +209,9 @@ describe("owned process-group cleanup liveness rechecks", () => {
     expect(signalGroup).not.toHaveBeenCalled();
   });
   it("rechecks all unreadable members after the token phase in one fresh snapshot", async () => {
-    const members = [100, 101, 102, 103].map((pid) => ({
-      pid,
-      parentPid: pid === 100 ? 1 : 100,
-      processGroupId: 100,
-      state: "S",
-      command: "fixture",
-    }));
+    const members = [100, 101, 102, 103].map((pid) =>
+      row(pid, pid === 100 ? 1 : 100, 100, "fixture"),
+    );
     const tokenReads: number[] = [];
     const listProcesses = vi.fn(async () => {
       if (tokenReads.length > 0)
@@ -274,13 +247,9 @@ describe("owned process-group cleanup liveness rechecks", () => {
   it.each([false, true])(
     "retains mismatches and fails closed when the liveness recheck fails: %s",
     async (recheckFails) => {
-      const members = [100, 101, 102].map((pid) => ({
-        pid,
-        parentPid: pid === 100 ? 1 : 100,
-        processGroupId: 100,
-        state: "S",
-        command: "fixture",
-      }));
+      const members = [100, 101, 102].map((pid) =>
+        row(pid, pid === 100 ? 1 : 100, 100, "fixture"),
+      );
       const listProcesses = vi
         .fn<ProcessOwnershipHost["listProcesses"]>()
         .mockResolvedValueOnce(members);
@@ -873,13 +842,7 @@ describe("owned process-group cleanup validation: exited members", () => {
 });
 
 describe("owned process-group cleanup token batches", () => {
-  const root = {
-    pid: 100,
-    parentPid: 1,
-    processGroupId: 100,
-    state: "S",
-    command: "fixture",
-  };
+  const root = row(100, 1, 100, "fixture");
 
   it("batches validation and falls back only for a missing member row", async () => {
     const child = { ...root, pid: 101, parentPid: root.pid };
