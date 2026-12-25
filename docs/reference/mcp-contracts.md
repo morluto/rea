@@ -2081,6 +2081,11 @@ reported only when its owning ledger confirms it; an inline result with
 observation cannot fit the MCP response, its corresponding `_omitted` detail
 reports the delivery limit. Cleanup failure and other completed source failures
 remain visible separately.
+When a client cancels a completed `compare_artifacts` or
+`compare_wasm_interfaces` request during finalization, typed cancellation
+remains the primary error. If a source write fails, the write error appears in
+`details.secondary_failures`. The completed comparison uses the same
+source-closure recovery.
 A composite request that completes one argument's observation before another
 step fails reports it in `details.argument_observations` as
 `{argument, observation}`, named by the composite's input field, beside the
