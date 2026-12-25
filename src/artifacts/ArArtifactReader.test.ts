@@ -505,6 +505,21 @@ it("preserves earlier entries when a later member is truncated", async () => {
   ]);
 });
 
+it("reports declared and available bytes for a truncated member", async () => {
+  const result = await inspect(
+    arFile(arMember("first.o/", "ok"), arMember("truncated.o/", "x", 30)),
+  );
+  expect([...result.contents]).toEqual([["first.o", "ok"]]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "Truncated ar member at byte 70: the header declares 30 byte(s) of member data, but only 2 byte(s) are available in the 132-byte file.",
+      ],
+    },
+  ]);
+});
+
 it("reports a cut BSD name as invalid instead of over the name limit", async () => {
   const result = await inspect(
     arFile(arMember("first.o/", "ok"), arMember("#1/6", "x", 7)),
