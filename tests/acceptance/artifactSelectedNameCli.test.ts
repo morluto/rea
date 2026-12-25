@@ -74,6 +74,35 @@ cliTest.for([
   },
 );
 
+cliTest(
+  "leaves out-of-order Git LFS extensions to ordinary format detection",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-lfs-order-");
+    const path = join(root, "texture.ktx2");
+    const oid = `sha256:${"a".repeat(64)}`;
+    await writeFile(
+      path,
+      `version https://git-lfs.github.com/spec/v1\next-2-a ${oid}\next-1-b ${oid}\noid ${oid}\nsize 261536\n`,
+    );
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const call = await cli.sharedMcpCall!();
+    const reply = await call("inspect_artifact", { path });
+    for (const error of [result.json, parseMcpToolError(reply).error]) {
+      expect(error).toMatchObject({
+        code: "target_unavailable",
+        details: { path, constraint: "file_format_rejected" },
+      });
+      expect(error).not.toHaveProperty("details.diagnostics.git_lfs");
+      expect(error).not.toMatchObject({
+        remediation: { action: expect.stringContaining("materialized file") },
+      });
+    }
+  },
+);
+
 cliTest.for([
   "https://git-lfs.github.com/spec/v1",
   "https://hawser.github.com/spec/v1",
