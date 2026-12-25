@@ -25,8 +25,9 @@ const legacyActions = (bytes: Buffer): number => {
     if (flags & 0xc0) return -1;
     at = afterMatrix(bytes, at + 4);
     if (flags & 0x10) at = afterFilters(bytes, at);
+    if (at < 0) return -1;
     if (flags & 0x20) at++;
-    if (at < 0 || at > bytes.length) return -1;
+    if (at > bytes.length) return -1;
   }
   return -1;
 };
