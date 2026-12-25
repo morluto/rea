@@ -127,6 +127,20 @@ describe("DefineButton2 records without actions", () => {
       ok: true,
     });
   });
+
+  it.each([
+    ["one reserved bit", 0x02],
+    ["every reserved bit", 0xfe],
+  ])("rejects %s in the DefineButton2 header", (_, reserved) => {
+    expect(decodeButton2([5, 0, reserved, 0, 0, 0])).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it("accepts the TrackAsMenu header bit", () => {
+    expect(decodeButton2([5, 0, 1, 0, 0, 0])).toMatchObject({ ok: true });
+  });
 });
 
 describe("DefineButton2 records before actions", () => {
