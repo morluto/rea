@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { analyzeCommonJsStaticFixture } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import type { JavaScriptStaticPathContext } from "./javascriptStaticAnalysisTypes.js";
 
 it.each([
@@ -495,6 +496,20 @@ it("retains Worker URL references through their separate URL-aware producer", ()
       .map(({ specifier, expression }) => ({ specifier, expression })),
   ).toEqual([{ specifier, expression: null }]);
   expect(analysis.role_paths).toEqual([]);
+});
+
+it("removes URL userinfo from a browser Worker specifier", () => {
+  const analysis = analyzeJavaScriptStaticSource(`
+    new Worker(new URL("https://fixture-user:fixture-value@cdn.example/worker.js?v=1", import.meta.url));
+  `);
+
+  expect(
+    analysis.references
+      .filter(({ kind }) => kind === "worker")
+      .map(({ specifier, expression }) => ({ specifier, expression })),
+  ).toEqual([
+    { specifier: "https://cdn.example/worker.js?v=1", expression: null },
+  ]);
 });
 
 it.each([

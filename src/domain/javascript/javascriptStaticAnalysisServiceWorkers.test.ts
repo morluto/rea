@@ -63,6 +63,19 @@ describe("service-worker API identity", () => {
     },
   );
 
+  it("removes URL userinfo from an extracted specifier", () => {
+    expect(
+      serviceWorkers(
+        'navigator.serviceWorker.register(new URL("https://fixture-user:fixture-value@cdn.example/sw.js?v=1", import.meta.url));',
+      ),
+    ).toEqual([
+      {
+        specifier: "https://cdn.example/sw.js?v=1",
+        expression: null,
+      },
+    ]);
+  });
+
   it("does not invalidate registration for an unrelated member write", () => {
     const expression =
       'navigator.serviceWorker.register(new URL("./sw.js", import.meta.url))';

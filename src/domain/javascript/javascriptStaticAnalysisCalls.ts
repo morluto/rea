@@ -320,7 +320,7 @@ const moduleUrlSpecifier = (
     !pathname.startsWith("/") &&
     !/%(?![0-9a-f]{2})/iu.test(pathname) &&
     stripQueryAndFragment(htmlUrlText(specifier)) === pathname
-    ? specifier
+    ? removeTransportCredentials(specifier)
     : undefined;
 };
 
