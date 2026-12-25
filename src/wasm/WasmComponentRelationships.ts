@@ -25,97 +25,109 @@ export class RelationshipBudget {
 
 type CoreBinding = DecodedComponent["lowers"][number]["satisfies"][number];
 type Defining = { readonly index: number; readonly origin: IndexOrigin };
-
-const memoizedWalk = <T>(
-  step: (index: number) => { readonly next: number } | { readonly done: T },
-): ((index: number) => T | undefined) => {
-  const resolved = new Map<number, T | undefined>();
-  return (start) => {
-    const path: number[] = [];
-    const visiting = new Set<number>();
-    let current = start;
-    let result: T | undefined;
-    for (;;) {
-      if (resolved.has(current)) {
-        result = resolved.get(current);
-        break;
-      }
-      if (visiting.has(current)) break;
-      visiting.add(current);
-      path.push(current);
-      const outcome = step(current);
-      if ("done" in outcome) {
-        result = outcome.done;
-        break;
-      }
-      current = outcome.next;
-    }
-    for (const index of path) resolved.set(index, result);
-    return result;
-  };
-};
-
-const exportOrigin = (spaces: ComponentIndexSpaces, sort: ComponentSort) =>
-  memoizedWalk<Defining | undefined>((index) => {
-    const origin = spaces.origin(sort, index);
-    if (origin === undefined) return { done: undefined };
-    return origin.kind === "export"
-      ? { next: origin.of }
-      : { done: { index, origin } };
-  });
-
-const inlineExportLookup = (
-  spaces: ComponentIndexSpaces,
-  instanceSort: "instance" | "core instance",
-  memberSort: ComponentSort,
-): ((instance: number, name: string) => number | undefined) => {
-  const byInstance = new Map<number, Map<string, number>>();
-  const definingInstance = exportOrigin(spaces, instanceSort);
-  return (instance, name) => {
-    const defining = definingInstance(instance);
-    if (defining?.origin.kind !== "inline-exports") return undefined;
-    if (!byInstance.has(defining.index)) {
-      byInstance.set(
-        defining.index,
-        new Map(
-          defining.origin.exports
-            .filter(({ sort }) => sort === memberSort)
-            .reverse()
-            .map((entry) => [entry.name, entry.index] as const),
-        ),
-      );
-    }
-    return byInstance.get(defining.index)?.get(name);
-  };
-};
-
-const definingResolver = (
-  spaces: ComponentIndexSpaces,
+type DefinitionResolver = (
   sort: ComponentSort,
-): ((index: number) => Defining | undefined) => {
-  const inlineExport = inlineExportLookup(spaces, "instance", sort);
-  return memoizedWalk<Defining | undefined>((index) => {
-    const origin = spaces.origin(sort, index);
-    if (origin === undefined) return { done: undefined };
-    if (origin.kind === "export") return { next: origin.of };
-    const next =
-      origin.kind === "alias-export"
-        ? inlineExport(origin.instance, origin.name)
-        : undefined;
-    return next === undefined ? { done: { index, origin } } : { next };
-  });
+  index: number,
+) => Defining | undefined;
+type DefinitionLink = {
+  readonly sort: ComponentSort;
+  readonly index: number;
+  readonly member?: string;
 };
+type InlineExports = Extract<IndexOrigin, { kind: "inline-exports" }>;
+const unresolvedAlias = Symbol("unresolved component alias");
+type Resolution = Defining | null | typeof unresolvedAlias;
 
-const coreFuncResolver = (
-  spaces: ComponentIndexSpaces,
-): ((index: number) => number | undefined) => {
-  const inlineExport = inlineExportLookup(spaces, "core instance", "core func");
-  return memoizedWalk<number>((index) => {
-    const origin = spaces.origin("core func", index);
-    if (origin?.kind !== "alias-core-export") return { done: index };
-    const next = inlineExport(origin.instance, origin.name);
-    return next === undefined ? { done: index } : { next };
-  });
+const definingResolver = (spaces: ComponentIndexSpaces): DefinitionResolver => {
+  const bySort = new Map<ComponentSort, Map<number, Resolution>>();
+  const members = new WeakMap<InlineExports, Map<string, number>>();
+  const cache = (sort: ComponentSort) => {
+    let entries = bySort.get(sort);
+    if (entries === undefined) {
+      entries = new Map();
+      bySort.set(sort, entries);
+    }
+    return entries;
+  };
+  const inlineMember = (
+    instance: InlineExports,
+    sort: ComponentSort,
+    name: string,
+  ): number | undefined => {
+    let entries = members.get(instance);
+    if (entries === undefined) {
+      entries = new Map();
+      for (const item of instance.exports) {
+        const key = `${item.sort}:${item.name}`;
+        if (!entries.has(key)) entries.set(key, item.index);
+      }
+      members.set(instance, entries);
+    }
+    return entries.get(`${sort}:${name}`);
+  };
+
+  return (startSort, startIndex) => {
+    const start = cache(startSort);
+    if (!start.has(startIndex)) {
+      const pending: {
+        readonly sort: ComponentSort;
+        readonly definition: Defining;
+        link: DefinitionLink;
+      }[] = [];
+      const visit = (sort: ComponentSort, index: number): void => {
+        const origin = spaces.origin(sort, index);
+        let link: DefinitionLink | undefined;
+        if (origin?.kind === "export") link = { sort, index: origin.of };
+        if (origin?.kind === "alias-export")
+          link = {
+            sort: "instance",
+            index: origin.instance,
+            member: origin.name,
+          };
+        if (origin?.kind === "alias-core-export")
+          link = {
+            sort: "core instance",
+            index: origin.instance,
+            member: origin.name,
+          };
+        if (origin === undefined) cache(sort).set(index, null);
+        else if (link === undefined) cache(sort).set(index, { index, origin });
+        else {
+          cache(sort).set(index, unresolvedAlias);
+          pending.push({ sort, definition: { index, origin }, link });
+        }
+      };
+      visit(startSort, startIndex);
+      for (
+        let frame = pending.at(-1);
+        frame !== undefined;
+        frame = pending.at(-1)
+      ) {
+        const link = frame.link;
+        const found = cache(link.sort).get(link.index);
+        if (found === undefined) {
+          visit(link.sort, link.index);
+          continue;
+        }
+        let value = found;
+        if (link.member !== undefined && found !== unresolvedAlias) {
+          const target =
+            found?.origin.kind === "inline-exports"
+              ? inlineMember(found.origin, frame.sort, link.member)
+              : undefined;
+          if (target !== undefined) {
+            frame.link = { sort: frame.sort, index: target };
+            continue;
+          }
+          value = frame.definition;
+        }
+        cache(frame.sort).set(frame.definition.index, value);
+        pending.pop();
+      }
+    }
+    const result = start.get(startIndex);
+    return result === unresolvedAlias ? undefined : (result ?? undefined);
+  };
 };
 
 const append = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
@@ -129,9 +141,8 @@ const importKey = (module: string, name: string): string =>
 
 const moduleInterfaces = (
   component: DecodedComponent,
-  spaces: ComponentIndexSpaces,
+  resolveDefinition: DefinitionResolver,
 ) => {
-  const declaringModule = exportOrigin(spaces, "core module");
   const imports = new Map<number, Set<string>>();
   const exports = new Map<number, Set<string>>();
   for (const module of component.core_modules) {
@@ -156,7 +167,7 @@ const moduleInterfaces = (
   }
   const lookup =
     (entries: ReadonlyMap<number, Set<string>>) => (index: number) => {
-      const definition = declaringModule(index);
+      const definition = resolveDefinition("core module", index);
       return definition === undefined
         ? undefined
         : entries.get(definition.index);
@@ -183,6 +194,7 @@ const coreImportBindings = (
   component: DecodedComponent,
   interfaces: ModuleInterfaces,
   canonicalCoreFunc: (index: number) => number | undefined,
+  canonicalCoreInstance: (index: number) => number | undefined,
   budget: RelationshipBudget,
 ): ((coreFunc: number) => CoreBinding[]) => {
   const providers = new Map<number, { instance: number; name: string }[]>();
@@ -200,13 +212,17 @@ const coreImportBindings = (
         if (defining !== undefined)
           append(providers, defining, { instance: index, name: exported.name });
       }
-    } else
-      for (const argument of instance.args)
-        append(consumers, argument.instance, {
-          instance: index,
-          module: instance.module,
-          argument: argument.name,
-        });
+    } else {
+      for (const argument of instance.args) {
+        const source = canonicalCoreInstance(argument.instance);
+        if (source !== undefined)
+          append(consumers, source, {
+            instance: index,
+            module: instance.module,
+            argument: argument.name,
+          });
+      }
+    }
   }
   return (coreFunc) => {
     const bindings: CoreBinding[] = [];
@@ -231,14 +247,13 @@ const coreImportBindings = (
 };
 
 const coreSource = (
-  spaces: ComponentIndexSpaces,
+  resolveDefinition: DefinitionResolver,
   interfaces: ModuleInterfaces,
-  coreFunc: number | undefined,
+  coreFunc: number,
 ): DecodedComponent["lifts"][number]["core_source"] => {
-  if (coreFunc === undefined) return null;
-  const origin = spaces.origin("core func", coreFunc);
+  const origin = resolveDefinition("core func", coreFunc)?.origin;
   if (origin?.kind !== "alias-core-export") return null;
-  const instance = spaces.origin("core instance", origin.instance);
+  const instance = resolveDefinition("core instance", origin.instance)?.origin;
   const module = instance?.kind === "core-instantiate" ? instance.module : null;
   const declared = module === null ? undefined : interfaces.exports(module);
   return {
@@ -274,15 +289,21 @@ export const resolveCanonRelationships = (
   spaces: ComponentIndexSpaces,
   budget: RelationshipBudget,
 ): Pick<DecodedComponent, "lifts" | "lowers"> => {
-  const definingFunc = definingResolver(spaces, "func");
-  const definingInstance = definingResolver(spaces, "instance");
-  const canonicalCoreFunc = coreFuncResolver(spaces);
-  const interfaces = moduleInterfaces(component, spaces);
+  const resolveDefinition = definingResolver(spaces);
+  const definingFunc = (index: number) => resolveDefinition("func", index);
+  const definingInstance = (index: number) =>
+    resolveDefinition("instance", index);
+  const canonicalCoreFunc = (index: number) =>
+    resolveDefinition("core func", index)?.index;
+  const canonicalCoreInstance = (index: number) =>
+    resolveDefinition("core instance", index)?.index;
+  const interfaces = moduleInterfaces(component, resolveDefinition);
   const exportedAs = exportNamesByFunc(component, definingFunc);
   const bindingsOf = coreImportBindings(
     component,
     interfaces,
     canonicalCoreFunc,
+    canonicalCoreInstance,
     budget,
   );
   const lifts: DecodedComponent["lifts"] = [];
@@ -299,11 +320,7 @@ export const resolveCanonRelationships = (
         func,
         core_func: canon.core_func,
         type: canon.type,
-        core_source: coreSource(
-          spaces,
-          interfaces,
-          canonicalCoreFunc(canon.core_func),
-        ),
+        core_source: coreSource(resolveDefinition, interfaces, canon.core_func),
         exported_as: func === null ? [] : (exportedAs.get(func) ?? []),
       };
       budget.charge(lift);

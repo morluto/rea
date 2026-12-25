@@ -545,49 +545,186 @@ describe("decodeWasmComponent relationship resolution", () => {
     });
   });
 
-  it("checks the declaring module interface for lifts and lowers through a module re-export", async () => {
+  it.each([1, 4096])(
+    "traces a lowered import through %i nested instance aliases",
+    async (depth) => {
+      const aliases = Array.from({ length: depth }, (_, level) => {
+        const child = level * 2;
+        return [
+          section(
+            5,
+            vec([0x01, ...vec([...externName("child"), 0x05, ...u32(child)])]),
+          ),
+          section(6, vec([0x05, 0x00, ...u32(child + 1), ...name("child")])),
+        ];
+      });
+      const decoded = await decodeWasmComponent(
+        component(
+          section(7, vec([0x40, ...vec(), 0x01, 0x00])),
+          section(10, vec([...externName("f"), 0x01, ...u32(0)])),
+          section(
+            5,
+            vec([0x01, ...vec([...externName("g"), 0x01, ...u32(0)])]),
+          ),
+          ...aliases.flat(),
+          section(6, vec([0x01, 0x00, ...u32(depth * 2), ...name("g")])),
+          section(8, vec([0x01, 0x00, ...u32(1), ...vec()])),
+        ),
+      );
+      expect(decoded.components[0]?.lowers[0]).toMatchObject({
+        func: 1,
+        component_source: { kind: "import", name: "f" },
+      });
+      expect(decoded.notDecoded).toEqual([]);
+    },
+  );
+
+  it("leaves a cyclic inline-instance alias unresolved", async () => {
     const decoded = await decodeWasmComponent(
       component(
         section(
+          5,
+          vec([0x01, ...vec([...externName("child"), 0x05, ...u32(1)])]),
+        ),
+        section(
+          6,
+          vec(
+            [0x05, 0x00, ...u32(0), ...name("child")],
+            [0x01, 0x00, ...u32(1), ...name("f")],
+          ),
+        ),
+        section(
+          8,
+          vec(
+            [0x01, 0x00, ...u32(0), ...vec()],
+            [0x01, 0x00, ...u32(0), ...vec()],
+          ),
+        ),
+      ),
+    );
+    expect(
+      decoded.components[0]?.lowers.map(
+        ({ component_source }) => component_source,
+      ),
+    ).toEqual([null, null]);
+  });
+
+  it.each(["re-export", "inline instance alias"])(
+    "checks the declaring module interface for lifts and lowers through a module %s",
+    async (source) => {
+      const moduleAlias =
+        source === "re-export"
+          ? [
+              section(
+                11,
+                vec([...externName("reexport"), 0x00, 0x11, ...u32(0), 0x00]),
+              ),
+            ]
+          : [
+              section(
+                5,
+                vec(
+                  [
+                    0x01,
+                    ...vec([...externName("module"), 0x00, 0x11, ...u32(0)]),
+                  ],
+                  [0x01, ...vec([...externName("child"), 0x05, ...u32(0)])],
+                ),
+              ),
+              section(
+                6,
+                vec(
+                  [0x05, 0x00, ...u32(1), ...name("child")],
+                  [0x00, 0x11, 0x00, ...u32(2), ...name("module")],
+                ),
+              ),
+            ];
+      const decoded = await decodeWasmComponent(
+        component(
+          section(
+            1,
+            coreModule(
+              section(2, vec([...name("env"), ...name("log"), 0x00, 0x00])),
+              section(7, vec([...name("run"), 0x00, ...u32(0)])),
+            ),
+          ),
+          ...moduleAlias,
+          section(10, vec([...externName("f"), 0x01, ...u32(0)])),
+          section(8, vec([0x01, 0x00, ...u32(0), ...vec()])),
+          section(
+            2,
+            vec(
+              [0x01, ...vec([...name("log"), 0x00, ...u32(0)])],
+              [0x00, ...u32(1), ...vec([...name("env"), 0x12, ...u32(0)])],
+            ),
+          ),
+          section(6, vec([0x00, 0x00, 0x01, ...u32(1), ...name("run")])),
+          section(8, vec([0x00, 0x00, ...u32(1), ...vec(), ...u32(0)])),
+        ),
+      );
+      const root = decoded.components[0];
+      expect(root?.core_instances[1]).toMatchObject({ module: 1 });
+      expect(root?.lifts[0]?.core_source).toMatchObject({
+        name: "run",
+        core_module: 1,
+        declared_by_module: true,
+      });
+      expect(root?.lowers[0]?.satisfies).toEqual([
+        {
+          core_instance: 1,
+          core_module: 1,
+          import_module: "env",
+          import_name: "log",
+          declared_by_module: true,
+        },
+      ]);
+    },
+  );
+
+  it("keeps lift and lower sources through core instance re-exports", async () => {
+    const reexportInstance = (label: string, index: number) =>
+      section(11, vec([...externName(label), 0x00, 0x12, ...u32(index), 0x00]));
+    const decoded = await decodeWasmComponent(
+      component(
+        section(7, vec([0x40, ...vec(), 0x01, 0x00])),
+        section(
           1,
           coreModule(
+            section(1, vec([0x60, ...vec(), ...vec()])),
             section(2, vec([...name("env"), ...name("log"), 0x00, 0x00])),
             section(7, vec([...name("run"), 0x00, ...u32(0)])),
           ),
         ),
-        section(
-          11,
-          vec([...externName("reexport"), 0x00, 0x11, ...u32(0), 0x00]),
-        ),
         section(10, vec([...externName("f"), 0x01, ...u32(0)])),
         section(8, vec([0x01, 0x00, ...u32(0), ...vec()])),
+        section(2, vec([0x01, ...vec([...name("log"), 0x00, ...u32(0)])])),
+        reexportInstance("provider", 0),
         section(
           2,
-          vec(
-            [0x01, ...vec([...name("log"), 0x00, ...u32(0)])],
-            [0x00, ...u32(1), ...vec([...name("env"), 0x12, ...u32(0)])],
-          ),
+          vec([0x00, ...u32(0), ...vec([...name("env"), 0x12, ...u32(1)])]),
         ),
-        section(6, vec([0x00, 0x00, 0x01, ...u32(1), ...name("run")])),
+        reexportInstance("consumer", 2),
+        section(6, vec([0x00, 0x00, 0x01, ...u32(3), ...name("run")])),
         section(8, vec([0x00, 0x00, ...u32(1), ...vec(), ...u32(0)])),
       ),
     );
     const root = decoded.components[0];
-    expect(root?.core_instances[1]).toMatchObject({ module: 1 });
-    expect(root?.lifts[0]?.core_source).toMatchObject({
-      name: "run",
-      core_module: 1,
-      declared_by_module: true,
-    });
     expect(root?.lowers[0]?.satisfies).toEqual([
       {
-        core_instance: 1,
-        core_module: 1,
+        core_instance: 2,
+        core_module: 0,
         import_module: "env",
         import_name: "log",
         declared_by_module: true,
       },
     ]);
+    expect(root?.lifts[0]?.core_source).toEqual({
+      core_instance: 3,
+      core_module: 0,
+      name: "run",
+      declared_by_module: true,
+    });
+    expect(decoded.notDecoded).toEqual([]);
   });
 
   it("follows export chains longer than any fixed hop limit", async () => {
