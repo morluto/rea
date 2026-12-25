@@ -397,8 +397,9 @@ class Ext4Tree {
       return;
     }
     const stored = segments.filter(({ offset }) => offset !== null);
-    const first = segments[0];
-    const contiguous = segments.length === 1 && stored.length === 1;
+    const firstStored = stored[0];
+    const empty = segments.length === 0;
+    const contiguous = segments.length === 1 && firstStored !== undefined;
     if (!contiguous) this.content.assembled.set(adapterKey, inode);
     if (inode.encrypted) this.#contents.add(`${node.path}: encrypted`);
     else this.expansion.add(inode.size);
@@ -406,19 +407,18 @@ class Ext4Tree {
       kind: "file",
       declaredSize: inode.size,
       encrypted: inode.encrypted,
-      byteOffset: first?.offset ?? null,
-      ...(contiguous || first === undefined || first.offset === null
+      byteOffset: firstStored?.offset ?? null,
+      ...(contiguous || firstStored === undefined
         ? {}
-        : { byteLength: first.length }),
-      limitations: contiguous || first === undefined ? [] : [ASSEMBLED],
-      layout:
-        first === undefined
-          ? "empty"
-          : contiguous
-            ? "contiguous"
-            : stored.length === segments.length
-              ? "fragmented"
-              : "sparse",
+        : { byteLength: firstStored.length }),
+      limitations: contiguous || empty ? [] : [ASSEMBLED],
+      layout: empty
+        ? "empty"
+        : contiguous
+          ? "contiguous"
+          : stored.length === segments.length
+            ? "fragmented"
+            : "sparse",
     });
   }
 
@@ -519,7 +519,7 @@ class Ext4Tree {
 }
 
 const ASSEMBLED =
-  "ext4 file bytes are assembled from separated extents or holes; source_location covers only the first stored run.";
+  "ext4 file bytes are assembled from separated extents or holes; source_location covers only the first stored run when one exists.";
 
 const volumeLimitations = (
   { blockCount, blockSize, features, state }: Ext4Superblock,

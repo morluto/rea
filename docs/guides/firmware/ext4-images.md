@@ -40,9 +40,9 @@ A file with several hard links is listed once at each path, with the same
 writes only regular files. FIFOs, sockets and device nodes are reported as
 omissions.
 
-A hole, or space that was reserved but never written, reads as zeros. For a
-`fragmented` or `sparse` file, `source_location` covers only the first stored
-run.
+A hole, or space that was reserved but never written, reads as zeros.
+For a `fragmented` or `sparse` file with stored data, `source_location` covers
+only the first stored run.
 
 `compare_artifacts` reports changes to `mode`, `uid` and `gid`.
 

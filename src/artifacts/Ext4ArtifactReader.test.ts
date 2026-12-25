@@ -113,6 +113,10 @@ it.each(layouts)("lists and reads files stored with $name", async (options) => {
   ]);
   expectContent(image.contents.get("build.prop"), text);
   expectContent(image.contents.get("empty"), Buffer.alloc(0));
+  expect(image.entries.get("empty")).toMatchObject({
+    byteOffset: null,
+    formatMetadata: { layout: "empty" },
+  });
   expectContent(image.contents.get("bin/tool"), large);
   expectContent(image.contents.get("bin/copy"), large);
   expect(image.entries.get("bin/tool")).toMatchObject({
@@ -149,7 +153,7 @@ it.each([
     name: "a hole before the data",
     data: { size: 3000, runs: [{ start: 2, data: block(1) }] },
     expected: Buffer.concat([Buffer.alloc(2048), block(1)]).subarray(0, 3000),
-    layout: "sparse",
+    firstStoredLength: 952,
   },
   {
     name: "blocks reserved but never written",
@@ -161,20 +165,25 @@ it.each([
       ],
     },
     expected: Buffer.concat([block(1), Buffer.alloc(2048)]),
-    layout: "sparse",
+    firstStoredLength: 1024,
   },
   {
     name: "only a hole",
     data: { size: 5000, runs: [] },
     expected: Buffer.alloc(5000),
-    layout: "sparse",
+    firstStoredLength: undefined,
   },
-])("reads a file with $name", async ({ data, expected, layout }) => {
+])("reads a file with $name", async ({ data, expected, firstStoredLength }) => {
   const { bytes } = buildExt4Image([{ path: "file", data }]);
   const image = await listing(bytes);
   expectContent(image.contents.get("file"), expected);
-  expect(image.entries.get("file")).toMatchObject({
-    formatMetadata: { layout },
+  const entry = image.entries.get("file");
+  expect(entry?.byteOffset).toBe(
+    firstStoredLength === undefined ? null : bytes.indexOf(block(1)),
+  );
+  expect(entry?.byteLength).toBe(firstStoredLength);
+  expect(entry).toMatchObject({
+    formatMetadata: { layout: "sparse" },
     limitations: [expect.stringContaining("separated extents or holes")],
   });
 });
