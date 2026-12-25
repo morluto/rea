@@ -356,7 +356,6 @@ const moduleUrlCredentialsDependOnBase = (specifier: string): boolean => {
     (absolute.username === "" && absolute.password === "")
   )
     return false;
-  // A same-scheme base can make apparent credentials part of a local path.
   const relative = URL.parse(specifier, `${absolute.protocol}//base.invalid/`);
   return (
     relative !== null && relative.username === "" && relative.password === ""
