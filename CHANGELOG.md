@@ -329,6 +329,8 @@
 
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.
 
+- Skip MCP HTTP initialization when the client disconnects during a session drain or transport connection.
+
 - Stop sizing complete Evidence links when an MCP call is cancelled during summary or error delivery. Retained records stay available to other requests.
 
 - Reject trailing bytes after XAR member zlib streams in macOS package inspection and streaming reads. Thanks @Plastic-time.
