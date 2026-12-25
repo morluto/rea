@@ -609,6 +609,22 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     expect(await confirmedTableOffsets(file)).not.toContain(0);
   });
 
+  it("does not count a later revision's pointers into an earlier one as the earlier one's evidence", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    for (let index = 0; index < 12; index += 1) {
+      file.writeUInt16LE(0xb510, 0x1000 + 38 * index);
+      file.writeUInt32LE(0x08007001 + 38 * index, 0x2680 + 4 * index);
+    }
+    expect(await confirmedTableOffsets(file)).toEqual([0x2000]);
+  });
+
+  it("keeps a program that repeats its stack pointer and Reset outside a table", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    image.writeUInt32LE(0x20008000, 0x100);
+    image.copy(image, 0x104, 4, 8);
+    expect(await confirmedTableOffsets(image)).toEqual([0]);
+  });
+
   it("places a program whose own data looks like another vector table", async () => {
     const irregular = (factor: number) => (index: number) =>
       8 + ((Math.imul(index + 1, factor) >>> 20) % 48) * 2;
@@ -628,6 +644,8 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     for (const [index, slot] of [1, 2, 3, 11, 14, 15].entries())
       image.writeUInt32LE(late[index]!, lookalike + slot * 4);
     image.writeUInt32LE(late[5]!, 4);
+    expect(await confirmedTableOffsets(image)).toEqual([]);
+    image.copy(image, 0x180, pointers, pointers + 24 * 4);
     expect(await confirmedTableOffsets(image)).toEqual([0]);
 
     const second = buildLinkedImage({
@@ -779,11 +797,12 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
 
   it("places a program among more than a thousand records that look like tables", async () => {
     const program = buildLinkedImage({ base: 0x08020000 });
-    const image = Buffer.alloc(program.length + 2048 * 128, 0);
+    const recordsAt = Math.ceil(program.length / 128) * 128;
+    const image = Buffer.alloc(recordsAt + 2048 * 128, 0);
     program.copy(image);
     for (let record = 0; record < 2048; record += 1)
       for (const [slot, word] of [0x20008000, 0x00000201, 0x00000301].entries())
-        image.writeUInt32LE(word, program.length + record * 128 + slot * 4);
+        image.writeUInt32LE(word, recordsAt + record * 128 + slot * 4);
     const candidate = await vectorTableCandidate(image);
     expect(candidate?.load_base_candidates?.[0]).toMatchObject({
       table_file_offset: 0,

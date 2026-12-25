@@ -374,7 +374,7 @@ const EMPTY_INSTRUCTION_CENSUS: InstructionCensusOutcome = {
 };
 
 const uncheckedPointersLimitation = (needed: number, allowed: number): string =>
-  `Checking every Cortex-M load address in this file needs ${String(needed)} pointer comparisons, and max_pointer_comparisons is ${String(allowed)}, so a Cortex-M program in it can be missing here. ${
+  `Checking every Cortex-M load address in the examined bytes needs ${String(needed)} pointer comparisons, and max_pointer_comparisons is ${String(allowed)}, so a Cortex-M program there can be missing here. ${
     needed <= MAX_FIRMWARE_ARCH_POINTER_COMPARISONS
       ? `Raise max_pointer_comparisons to ${String(needed)}`
       : `That is above the maximum of ${String(MAX_FIRMWARE_ARCH_POINTER_COMPARISONS)}, so lower max_scan_bytes`

@@ -17,6 +17,7 @@ const YIELD_BYTES = 1024 * 1024;
 const YIELD_PAIRS = 1 << 22;
 const YIELD_BASES = 1 << 20;
 const YIELD_HANDLERS = 1 << 16;
+const NEARBY_BASES = 16;
 
 export interface VectorTableCode {
   readonly tableOffset: number;
@@ -31,14 +32,11 @@ export interface FunctionPointerEvidence {
   readonly bestOtherBase: number;
 }
 
-interface ProgramAtBase {
-  readonly evidence: FunctionPointerEvidence;
-  readonly functionOffsets: readonly number[];
-  readonly matchesByChance: number;
-}
-
 export interface PointerCheck {
-  readonly programsByRegion: ReadonlyMap<number, readonly ProgramAtBase[]>;
+  readonly programsByRegion: ReadonlyMap<
+    number,
+    readonly FunctionPointerEvidence[]
+  >;
   readonly comparisonsNeeded: number;
 }
 
@@ -79,6 +77,12 @@ const isHandlerStart = (first: number, second: number): boolean =>
 const halfwordAt = (bytes: Buffer, offset: number): number =>
   offset + 2 <= bytes.length ? readUint16At(bytes, offset, true) : 0;
 
+const isFunctionStartAt = (bytes: Buffer, offset: number): boolean =>
+  isPushWithReturnAddress(
+    halfwordAt(bytes, offset),
+    halfwordAt(bytes, offset + 2),
+  );
+
 const forEachFunctionStart = async (
   bytes: Buffer,
   visit: (offset: number) => void,
@@ -86,13 +90,7 @@ const forEachFunctionStart = async (
 ): Promise<void> => {
   for (let offset = 0; offset + 2 <= bytes.length; offset += 2) {
     if (offset % YIELD_BYTES === 0) await breathe(checkActive);
-    if (
-      isPushWithReturnAddress(
-        readUint16At(bytes, offset, true),
-        halfwordAt(bytes, offset + 2),
-      )
-    )
-      visit(offset);
+    if (isFunctionStartAt(bytes, offset)) visit(offset);
   }
 };
 
@@ -177,26 +175,6 @@ const readPointers = async (
   return pointers;
 };
 
-const functionOffsetsAt = (
-  bytes: Buffer,
-  pointers: RegionPointers,
-  regionOffset: number,
-): readonly number[] => {
-  const offsets: number[] = [];
-  for (const offsetInRegion of pointers.offsetsInRegion()) {
-    const offset = regionOffset + offsetInRegion;
-    if (
-      offset >= 0 &&
-      isPushWithReturnAddress(
-        halfwordAt(bytes, offset),
-        halfwordAt(bytes, offset + 2),
-      )
-    )
-      offsets.push(offset);
-  }
-  return offsets;
-};
-
 const standsOut = (matches: number, others: number): boolean =>
   matches >= MIN_FUNCTION_START_MATCHES &&
   matches >= others * MIN_LEAD_OVER_NEXT_BASE;
@@ -207,7 +185,7 @@ const findPrograms = async (
   pointers: RegionPointers,
   startsByStepClass: readonly Uint32Array[],
   checkActive?: () => void,
-): Promise<readonly ProgramAtBase[]> => {
+): Promise<readonly FunctionPointerEvidence[]> => {
   const regionStart = region * REGION_BYTES;
   const first =
     Math.floor(Math.max(0, regionStart - bytes.length) / BASE_STEP_BYTES) *
@@ -252,14 +230,10 @@ const findPrograms = async (
     ) + 1,
   );
   return programs.map(({ base, atFunctionStart }, index) => ({
-    evidence: {
-      base,
-      examined: pointers.count,
-      atFunctionStart,
-      bestOtherBase: ranked[index === 0 ? 1 : 0]?.atFunctionStart ?? 0,
-    },
-    functionOffsets: functionOffsetsAt(bytes, pointers, regionStart - base),
-    matchesByChance: ranked[programs.length]?.atFunctionStart ?? 0,
+    base,
+    examined: pointers.count,
+    atFunctionStart,
+    bestOtherBase: ranked[index === 0 ? 1 : 0]?.atFunctionStart ?? 0,
   }));
 };
 
@@ -269,7 +243,10 @@ export const checkFunctionPointers = async (
   maxComparisons: number,
   checkActive?: () => void,
 ): Promise<PointerCheck> => {
-  const programsByRegion = new Map<number, readonly ProgramAtBase[]>();
+  const programsByRegion = new Map<
+    number,
+    readonly FunctionPointerEvidence[]
+  >();
   if (regions.size === 0) return { programsByRegion, comparisonsNeeded: 0 };
   const starts = await readFunctionStarts(bytes, checkActive);
   const cheapestFirst = [...(await readPointers(bytes, regions, checkActive))]
@@ -309,6 +286,8 @@ const handlersLandOnCode = (
   return onCode >= handlers.length * HANDLERS_ON_CODE_SHARE;
 };
 
+const HARD_FAULT_OFFSET = 12;
+
 const readResetClaims = async (
   bytes: Buffer,
   tables: readonly VectorTableCode[],
@@ -319,18 +298,23 @@ const readResetClaims = async (
   );
   for (
     let offset = 0;
-    offset + 8 <= bytes.length;
+    offset + HARD_FAULT_OFFSET + 4 <= bytes.length;
     offset += VECTOR_TABLE_STEP_BYTES
   ) {
     if (offset % YIELD_BYTES === 0) await breathe(checkActive);
-    if (!isCortexMSramPointer(readUint32At(bytes, offset, true))) continue;
-    const reset = readUint32At(bytes, offset + 4, true);
-    if (reset % 2 === 1) claims.get(reset - 1)?.push(offset);
+    if (
+      isCortexMSramPointer(readUint32At(bytes, offset, true)) &&
+      readUint32At(bytes, offset + HARD_FAULT_OFFSET, true) % 2 === 1
+    )
+      claims.get(readUint32At(bytes, offset + 4, true) - 1)?.push(offset);
   }
   return claims;
 };
 
-const indexAfter = (offsets: readonly number[], offset: number): number => {
+const firstAfter = (
+  offsets: readonly number[],
+  offset: number,
+): number | undefined => {
   let low = 0;
   let high = offsets.length;
   while (low < high) {
@@ -338,20 +322,51 @@ const indexAfter = (offsets: readonly number[], offset: number): number => {
     if ((offsets[middle] ?? 0) > offset) high = middle;
     else low = middle + 1;
   }
-  return low;
+  return offsets[low];
 };
 
-const ownsReset = (
-  { evidence, functionOffsets, matchesByChance }: ProgramAtBase,
-  { tableOffset, resetCode }: VectorTableCode,
-  nextClaim: number,
-): boolean =>
-  nextClaim >= resetCode - evidence.base ||
-  standsOut(
-    indexAfter(functionOffsets, nextClaim) -
-      indexAfter(functionOffsets, tableOffset),
-    matchesByChance,
-  );
+const supportsBaseAlone = async (
+  bytes: Buffer,
+  { start, end }: { readonly start: number; readonly end: number },
+  base: number,
+  checkActive?: () => void,
+): Promise<boolean> => {
+  const targets = new Set<number>();
+  for (let offset = start; offset + 4 <= end; offset += 4) {
+    if (offset % YIELD_BYTES === 0) await breathe(checkActive);
+    const word = readUint32At(bytes, offset, true);
+    const target = word - 1 - base;
+    if (word % 2 === 1 && target >= start && target < end) targets.add(target);
+  }
+  const matchesAt = async (shift: number): Promise<number> => {
+    if (targets.size > YIELD_HANDLERS) await breathe(checkActive);
+    let matches = 0;
+    for (const target of targets) {
+      const at = target + shift;
+      if (at >= start && at < end && isFunctionStartAt(bytes, at)) matches += 1;
+    }
+    return matches;
+  };
+  const own = await matchesAt(0);
+  if (!standsOut(own, 0)) return false;
+  for (let step = 1; step <= NEARBY_BASES; step += 1)
+    for (const shift of [-step * BASE_STEP_BYTES, step * BASE_STEP_BYTES])
+      if (!standsOut(own, await matchesAt(shift))) return false;
+  return true;
+};
+
+const tablesByRegion = (
+  tables: readonly VectorTableCode[],
+): ReadonlyMap<number, readonly VectorTableCode[]> => {
+  const byRegion = new Map<number, VectorTableCode[]>();
+  for (const table of tables) {
+    const region = memoryRegion(table.resetCode);
+    const known = byRegion.get(region);
+    if (known === undefined) byRegion.set(region, [table]);
+    else known.push(table);
+  }
+  return byRegion;
+};
 
 export const placeVectorTables = async (
   bytes: Buffer,
@@ -360,44 +375,46 @@ export const placeVectorTables = async (
   checkActive?: () => void,
 ): Promise<ReadonlyMap<number, FunctionPointerEvidence>> => {
   const resetClaims = await readResetClaims(bytes, tables, checkActive);
+  const inRegion = tablesByRegion(tables);
   const canHoldTable = (address: number, resetCode: number): boolean =>
     memoryRegion(address) === memoryRegion(resetCode) &&
     (address % VECTOR_TABLE_ALIGNMENT_BYTES === 0 || tables.length === 1);
   const fitting = new Map<number, FunctionPointerEvidence[]>();
   let untilYield = 0;
-  for (const [region, programs] of programsByRegion) {
-    const inRegion = tables.filter(
-      ({ resetCode }) => memoryRegion(resetCode) === region,
-    );
-    for (const program of programs) {
-      const { evidence } = program;
+  for (const [region, programs] of programsByRegion)
+    for (const evidence of programs) {
+      const { base } = evidence;
       const onCode: VectorTableCode[] = [];
-      for (const table of inRegion) {
+      for (const table of inRegion.get(region) ?? []) {
         untilYield -= table.handlers.length;
         if (untilYield < 0) {
           await breathe(checkActive);
           untilYield = YIELD_HANDLERS;
         }
-        if (handlersLandOnCode(bytes, table, evidence.base)) onCode.push(table);
+        if (handlersLandOnCode(bytes, table, base)) onCode.push(table);
       }
-      for (const [at, table] of onCode.entries()) {
-        const { tableOffset, resetCode } = table;
-        const sameReset = resetClaims.get(resetCode) ?? [];
-        const nextClaim = Math.min(
+      for (const [at, { tableOffset, resetCode }] of onCode.entries()) {
+        if (!canHoldTable(base + tableOffset, resetCode)) continue;
+        const rival = Math.min(
           onCode[at + 1]?.tableOffset ?? Infinity,
-          sameReset[indexAfter(sameReset, tableOffset)] ?? Infinity,
+          firstAfter(resetClaims.get(resetCode) ?? [], tableOffset) ?? Infinity,
         );
         if (
-          canHoldTable(evidence.base + tableOffset, resetCode) &&
-          ownsReset(program, table, nextClaim)
+          rival < resetCode - base &&
+          !(await supportsBaseAlone(
+            bytes,
+            { start: tableOffset, end: rival },
+            base,
+            checkActive,
+          ))
         )
-          fitting.set(tableOffset, [
-            ...(fitting.get(tableOffset) ?? []),
-            evidence,
-          ]);
+          continue;
+        fitting.set(tableOffset, [
+          ...(fitting.get(tableOffset) ?? []),
+          evidence,
+        ]);
       }
     }
-  }
   return new Map(
     [...fitting].flatMap(([tableOffset, [only, ...others]]) =>
       only === undefined || others.length > 0

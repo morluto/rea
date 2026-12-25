@@ -60,10 +60,10 @@ Every call runs six static byte detectors over the examined prefix
     these hold for exactly one: its Reset and at least 80% of its handlers land on
     code, its own address is in the same memory region and 128-byte aligned (a
     file's only table may be unaligned), and the code belongs to this table's
-    program. A second table between it and its Reset can mean another revision's
-    code. That is another table whose handlers land there, or any stack pointer
-    followed by the same Reset. REA then accepts the base only when enough of the
-    matched functions lie before that second table.
+    program. A second table between it and its Reset can mean that the code is
+    another revision's. It counts even when it is damaged, as long as its stack
+    pointer, Reset and HardFault entries remain. REA then accepts the base only when the
+    bytes before that second table support it on their own.
     `function_pointers` gives the matches, and the most that any other base has. This finds firmware that starts after a bootloader or
     a SoftDevice, such as `0x8004000` or `0x26000`, or behind an update header.
   - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
@@ -76,7 +76,9 @@ Every call runs six static byte detectors over the examined prefix
   Tables with counts come first. All counts come from the examined bytes, so raise
   `max_scan_bytes` when the file is longer. REA cannot place small programs with
   few function pointers, programs whose handlers come before their table, or
-  tables whose offset is not a multiple of 32. The check compares every possible
+  tables whose offset is not a multiple of 32. When a file holds the start of one
+  revision and then another whose first words are erased, the base fits the code
+  of the second. The check compares every possible
   pointer with every function start that could match it. When that needs more than
   `max_pointer_comparisons`, `limitations` gives the number to raise it to and
   coverage is `partial`.
