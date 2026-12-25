@@ -98,6 +98,9 @@ shown by `nix profile list`.
 
 When you run setup from a Nix profile or the NixOS system path, REA
 registers that executable directly if it can verify the packaged launcher.
+If you start setup through a symlink to the profile's `bin` directory,
+REA saves the command in the selected profile. Removing the directory
+link later leaves the saved command usable.
 Running setup from the same package in the Nix store keeps the verified
 profile command. A different package can still trigger a refresh.
 The client follows the active generation's CLI and Node.js together after
@@ -161,8 +164,16 @@ guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
 the saved MCP command with an empty tool search path, inspects an ELF file
 and checks that updates stay with Nix. A second user checks the per-user
 launcher. A third user runs setup through a temporary symlink, removes
-it and switches between two local packages with `nix profile`. The saved
-commands must still work after the switch and rollback.
+it and runs `nix profile upgrade rea` against a local test flake. The
+saved commands must still work after the upgrade and rollback. The
+guest uses `--impure` to select prebuilt packages from its offline store.
+A normal installation does not need that flag.
+The guest also activates a NixOS specialisation with a different REA
+package and returns to the booted system. The first user's saved MCP
+command must launch the selected package after each switch.
+A fourth user removes an XDG profile entry before uninstalling REA.
+The guest checks that rolling back the profile lets `rea uninstall` remove
+the three client registrations while preserving an unrelated server.
 The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
@@ -179,6 +190,9 @@ rea.homeModules.default
 The module adds REA to `home.packages` and leaves your client files alone.
 Set `programs.rea.package` to use a different derivation. With Home Manager
 inside NixOS, import `rea.homeModules.default` in the user's home module.
+With `home-manager.useUserPackages = true`, check that `command -v rea`
+selects `/etc/profiles/per-user/$USER/bin/rea` before running setup.
+The saved command follows that user's packages when you rebuild NixOS.
 
 You can also add the package directly. Pass the input to your home
 module with `extraSpecialArgs = { inherit rea; };`.
@@ -221,6 +235,11 @@ your agents, run `rea uninstall` while the saved launcher still works.
 This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
 across clients. It leaves the Nix package installed.
 
+If you enabled Nix's `use-xdg-base-directories` setting, the profile
+launcher is under `$XDG_STATE_HOME/nix/profile/bin`. With no custom state
+directory, use `~/.local/state/nix/profile/bin`. Run uninstall from the
+same profile you used for setup.
+
 For a personal installation, check the entry name with `nix profile list`
 and run `nix profile remove rea` if the name is `rea`. For a declarative
 installation, remove the module setting or per-user package and rebuild.
@@ -253,218 +272,74 @@ unpacked files. If an asset is missing, check both the source file list in
 
 ## Review setup changes
 
-`rea setup` first offers the supported agents in a multi-select. Existing REA
-registrations and clients detected on this computer are selected by default;
-nothing is written until you approve the reviewed plan. Clients whose
-configuration location is unresolved stay unselected. Clients without a
-detected configuration can still be selected. If you continue with no client
-selected, setup asks you to confirm, because no agent will be able to use REA.
-Explicit `--client` flags skip this question.
+Setup preselects agents it detects or has already registered. Select the ones
+you want to use. It adds REA to those agents and installs the bundled workflow
+unless you choose `--skill=false`. With no agent selected, setup can install
+just the [shared skill](#skill-destinations).
 
-Setup adds MCP access for selected clients. It installs REA's bundled workflow
-with those integrations by default; use `--skill=false` to omit it. If no agent
-is selected, setup offers the workflow separately for agents that run REA from
-the terminal, installed in `~/.agents/skills`, with No as the default. Hopper is a separate optional choice: setup shows its proposed
-installation or connection and requires its own explicit approval. It can also
-save verified paths for an existing Ghidra installation.
+The plan shows which files will change, where backups go, and any steps you
+need to take yourself. Hopper installation needs separate approval. Setup can
+also save paths for an existing Ghidra installation. Press Ctrl-C before
+approval to leave the plan unapplied.
 
-After selection, review the plan and approve before REA writes files or
-installs Hopper. The terminal review lists each change, the file or folder it
-touches, any backup it keeps, anything to do first (such as quitting Claude
-Desktop), and the download sources and commands of software it installs. `rea setup --dry-run --json` with the same choices reports each
-action's full detail, including the registration command, detected provider
-environment, and package integrity. The approval view also shows known manual
-completion steps for selected clients, such as Grok Bot's hosted connector.
-Approving the local changes does not complete those manual steps. You can cancel
-at any prompt.
+Setup keeps unrelated settings and valid overrides. It stops before writing
+if the configuration is unsafe or it cannot verify that an existing `rea`
+entry belongs to REA. For an old npm cache path, follow the
+[stale registration repair](#repair-a-stale-package-runner-registration).
+If a file changes while setup is running, check the
+reported path and rerun setup. After an interrupted or failed apply, read the
+reported outcomes before retrying. Setup keeps the first `.rea.backup` and names
+the recovery copy when it needs to save newer bytes. Quit clients before
+editing their configuration.
 
-Before applying changes, REA checks your current configuration. The plan lists:
+After approval, follow the completion message. It tells you which agents to
+restart, which already work, and whether an analysis tool is missing.
 
-- an existing Hopper installation, a verified existing Ghidra installation, or the official Hopper package it proposes to install;
-- each detected agent configuration path;
-- each selected REA skill destination that needs installation;
-- external software, network origins, integrity evidence, and package-manager
-  commands.
-
-Malformed or unsafe existing configuration blocks the whole transaction before
-Hopper installation or any file write. Declining or pressing Ctrl-C before
-approval leaves the plan unapplied. If you interrupt an approved setup, read
-its reported outcomes and backup paths before retrying. Client configuration
-files and bundled skill files have separate
-publication and recovery paths; the guarantees in this paragraph apply to
-client configuration. See [skill destinations](#skill-destinations) for skill
-rollback limits. Agent configuration writes preserve unrelated entries and comments,
-create backups, stage changes in a private directory, and verify their result.
-Before publication, they refuse detected changes to the selected configuration.
-Replacement uses an explicit destination under the selected canonical parent;
-it does not follow a newly inserted destination symlink. First-run setup uses
-an exclusive hard link and fails without overwriting a newly created destination;
-filesystems without hard-link support cannot publish a first-run configuration.
-Setup and uninstall retain an existing `.rea.backup` rather than replacing the
-first snapshot.
-If that snapshot differs from the current configuration, setup and uninstall
-preserve a verified `.rea.backup.<sha256>.recovery` copy of the current bytes
-before editing; setup also previews it. Both snapshots remain available.
-When an edit made a backup, a failed uninstall update or restore, and a failed
-setup readback or rollback, name the backup path that holds the bytes from just
-before that edit.
-If setup cannot verify a newly created configuration, it retains the file and
-reports manual recovery instead of deleting a pathname that may have changed.
-For an existing configuration, setup and uninstall recovery refuse a detected
-replacement or edit and name the recovery backup. Quit clients before editing their configuration;
-these checks do not lock out another writer modifying the same file in place,
-or exclude pathname changes between the final check and publication.
-Setup refreshes an existing `rea` registration only when its launcher proves REA
-ownership. Foreign or unresolved launcher identity blocks setup before any
-backup or write, including an OpenCode legacy entry that migration would remove.
-Review the existing launcher and manually rename or remove that registration to
-approve replacing it. A launcher of another installed `rea-agents` package or
-runtime remains owned with a stale state, and setup migrates it to the selected
-installation; a path that cannot be resolved remains unknown. Cordis uses
-its stable REA entry ID instead of launcher identity.
-Setup also retains valid environment overrides in REA's existing server entry,
-such as `REA_MCP_OUTPUT_SCHEMA_PROFILE`,
-`REA_MCP_MAX_RESPONSE_BYTES`, and `REA_MCP_TOOL_FAMILIES`.
-Detected provider settings replace only matching environment keys.
-Setup manages REA's launcher, selected provider settings, and recommended timeout
-defaults. Codex approval policies, tool selections, and other caller-owned server
-settings are preserved. Known malformed policy values block setup before it
-writes the configuration or a backup; see
-[Codex settings preservation](client-configuration.md#codex-and-devin).
-Setup and doctor report a malformed REA environment map or invalid runtime
-setting before setup writes files. Repair the named setting in the client
-configuration; setup does not silently discard the rest of the map.
-This includes malformed loader/exclusion JSON arrays and a Ghidra compiler
-specification without its required language identifier. Valid overrides keep
-their original strings, including empty Hopper arguments. DeepSeek Harness
-`!!js` environment expressions remain unevaluated and preserved; registration
-alignment does not verify the runtime values those expressions will produce.
-For layered OpenCode files, each file's values are checked before merging, while
-setting dependencies are checked against the effective merged environment.
-Setup preserves each layer's overrides instead of copying inherited settings
-into the file it updates.
-
-After setup, REA reports which agents can use it and which analysis tools are
-ready, then names the next step: restart the agents it changed, open an agent
-that was already connected, or run setup again to choose an agent. If no tool
-for compiled programs is ready, setup suggests Ghidra when the computer
-passes the host check and REA confirms that Ghidra is missing. Setup
-also suggests Hopper where its installer is available.
-The same advice appears in `--json` as `nextStep.addAnalysisTool`.
-An unsupported or unknown host can still finish connecting an agent.
-Failed steps and diagnostics remain in terminal history.
-
-Select exact clients in scripts with repeatable `--client` flags. Each explicit
-client skips interactive selection. Use `--all-detected` only when you intend
-to configure every detected supported client. Combining `--client` with
-`--all-detected` configures both the explicitly selected and detected clients,
-even when an explicit client is not detected. Each client is configured once.
-`--skill=false` omits the workflow, and `--dry-run` returns a read-only plan
-with status `planned` and exit code 0:
+To preview specific changes, repeat `--client` for each agent:
 
 ```bash
 rea setup --client codex --client cursor --skill=false --dry-run
 ```
 
-Prompt UI and progress are written to stderr so stdout remains available for
-structured results and pipelines. `NO_COLOR=1` disables color. Use
-`--accessible` for sequential, vertically rendered yes/no prompts. Implicit
-interactive setup requires stdin, stdout, and stderr to all be terminals; when
-any stream is redirected, setup stays non-interactive. Declining or cancelling
-returns status `cancelled` with exit code 0.
+For scripts, `rea setup --json` reports the plan without applying it and
+includes a compact `.doctor` summary. Use `--yes --client <client-id>` to
+apply to named clients, or `--yes --all-detected` for every detected
+client. Using both scope options combines them. With neither scope flag,
+`--yes` selects only existing REA-owned registrations. Add
+`--install-hopper` to approve a Hopper install in a script.
 
-For automation, `rea setup --json` reports the plan and a compact `.doctor`
-readiness projection without applying it. Use `rea doctor --json` for full
-health diagnostics and canonical tool catalog details. Pair
-`--yes` with explicit scope such as `--client codex`, or use
-`--all-detected` when the broad scope is intended. Without a scope flag,
-`--yes` is limited to existing REA-owned registrations; it does not select all
-detected clients. An unapproved actual apply reports `needs_confirmation` and
-exits 1. Installing missing Hopper non-interactively additionally requires
-`--install-hopper`:
-
-```bash
-rea setup --yes --all-detected --install-hopper --json
-```
-
-Client configuration writes detect changes to the file read by setup, including
-when a matching recovery backup already exists. A detected conflict reports
-`reason: "conflict"` and preserves the newer file; review it and rerun setup.
-Rollback likewise requires the file identity and content installed by that
-transaction. Requests for the same resolved path are serialized within one REA
-process. These checks do not provide an operating-system compare-and-swap or
-coordinate arbitrary external writers, so avoid editing client configuration
-while setup is applying it.
+Setup writes prompts and progress to stderr. Use `--accessible` for
+sequential yes/no prompts or `NO_COLOR=1` to turn off color. Redirecting any
+standard stream disables implicit interactive setup. A dry run reports
+`planned` and a declined or cancelled plan reports `cancelled`, both with
+exit code 0. A required approval that was never given reports
+`needs_confirmation` and exits 1.
 
 ### Skill destinations
 
-The bundled skill is installed in each selected client's personal skill directory.
-See [client configuration](client-configuration.md) for client-specific roots,
-profiles, and environment overrides. A mixed selection checks each distinct
-destination and plans only the copies that need installation; a destination
-whose installed files already match the bundled skill adds no install action.
-Setup still validates every selected destination. After setup completes,
-`doctor.scope.skill_clients` lists the selected skill clients. Selecting the skill
-without a client uses `~/.agents/skills`.
-Setup leaves existing skill copies in other locations untouched.
-Setup refuses symbolic links at the selected skill directory or its managed
-`references` directory, matching uninstall and update's ownership rules. Use a
-regular skill directory, or select `--skill=false` to configure the client
-registration without installing the bundled skill. A non-directory ancestor is
-reported as `ENOTDIR`; preserve the blocking file and correct the directory path
-before rerunning setup.
-The final selected directories are checked before approval and again before
-setup changes any client or Hopper installation. Unselected client destinations
-do not block other setup choices. Doctor reports linked or non-directory skill
-paths as `unmanaged`, names the affected paths, and provides those alternatives;
-an unreadable skill identity remains `unknown`. Uninstall retains and reports
-files it cannot safely remove, including their ownership manifest.
+Setup installs the skill in each selected client's personal skill directory.
+With no client selected, the standalone skill goes to `~/.agents/skills`.
+See [client configuration](client-configuration.md#skill-selection-and-maintenance)
+for client-specific paths and repair steps.
 
-The skill installer preserves byte-exact backups of changed existing files,
-including invalid UTF-8, BOMs, and permission modes, and verifies each published
-file through its owned descriptor. Before publication it checks the selected
-file identity; first installation uses an exclusive hard link and refuses a
-concurrently created destination. Filesystems without hard-link support cannot
-publish a first-install skill file.
+Use `--skill-client` to choose skill destinations separately from MCP
+registrations. Repeat it to include several destinations. For example, this
+previews a Codex registration and a Claude Code skill:
 
-Rollback restores an existing file only while its published identity, state,
-and bytes still match that installation attempt. A recovery backup preserves
-the original bytes; it does not authorize overwriting a later user edit or
-replacement. Conflicts report the affected paths and recovery backups. If a
-newly created skill file cannot be verified, setup retains it and reports manual
-recovery rather than deleting by pathname. Staging cleanup failures remain
-owned and retryable, and setup does not report installation success while
-cleanup is unresolved.
+```bash
+rea setup --client codex --skill-client claude_code --dry-run
+```
 
-These checks do not lock out another writer modifying the same inode or exclude
-pathname changes between the last check and publication. Avoid editing managed
-skill files or running another installer while setup applies them.
+Add `--skill-client codex` to include the Codex skill. To refresh just the
+Claude Code skill, run `rea setup --skill-client claude_code --yes --json`.
+Use `rea doctor --skill --json` to check the installed copies.
+`doctor.scope.skill_clients` shows which copies setup checked, and
+`identity.skill.state` reports readiness.
 
-`rea setup --skill-client claude_code --yes --json` refreshes and verifies the
-selected skill destination independently of MCP registration selection. The
-final `doctor.scope.skill_clients` records which skill destinations were
-checked; `doctor.scope.clients` continues to describe required registrations.
-An unselected shared skill does not affect a client-only refresh.
-
-When you combine `--client` and `--skill-client`, the latter sets the whole
-list of skill destinations. For example, `rea setup --client codex
---skill-client claude_code --dry-run` previews a Codex registration and a
-Claude Code skill. To include the Codex skill too, add `--skill-client codex`.
-Leave out `--skill=false` when you want any skills installed, since it skips
-even explicitly selected destinations.
-
-`doctor --skill --json` verifies the selected copies against the bundled
-instructions and references. Consumers should use `identity.skill.state`,
-`installed_version`, and `installed_tool_count` for skill readiness. Catalog
-identity is available at `identity.catalog`.
-
-Setup records MCP registrations that launch the installation performing setup
-directly: its absolute JavaScript runtime and entry script, followed by `mcp`
-(see [MCP Registry](#mcp-registry)). Client starts therefore run that
-installation instead of resolving a package. In the same plan, setup installs
-the matching skill and on-demand references. It sets a 30-second minimum
-`startup_timeout_sec` for Codex and Grok Build. Codex also receives a
-`tool_timeout_sec` derived from known provider startup plus operation headroom.
+A symlink or a path blocked by a regular file can prevent setup from writing a
+selected skill. Use a regular skill directory or rerun with `--skill=false`
+to register the client alone. If installation reports a conflict or failed
+recovery, check the named files and backups before retrying.
 
 ## Limit REA to one project or agent profile
 
@@ -610,111 +485,44 @@ with the default profile with `CLAUDE_CONFIG_DIR` unset. For local scope, run
 
 ## Check readiness for your task
 
-Run `rea doctor` when you need diagnosis. It reads host prerequisites and agent
-configuration without changing them. Without options, it audits every detected
-registration, the installed skill and optional analysis engines; its overall
-`healthy` value can be false while your chosen workflow works. An audit-wide
-report lists its checks once, in `checks`, and has no `scope_checks`. A passing
-provider check in `providerInspections[].checks` has
-`classification: "healthy"` and `code: null`; only a failing one carries a
-failure class. A top-level check can pass with `classification: "unknown"`,
-such as `registration_environment:<client>` when doctor cannot establish what
-the client passes. `--filter-output` applies to an unhealthy report as to a
-healthy one, including inside the `--full-output` envelope, which still has
-`ok: false`, and the exit status is still 1:
-`rea doctor --filter-output healthy --json` prints `false`. JSON Lines output
-frames an unhealthy report whole as an error record.
+Run `rea doctor` to check your installation without changing it. Pick the
+checks you need, or ask your agent to run them.
 
-Doctor's `providerInspections` are host-level engine and registration checks,
-not a readiness row for every advertised MCP adapter surface. `tools/list`
-remains the complete stable catalog. Call `binary_session` with `{}` before
-choosing an operation; it works before a target is opened, and
-`result.tool_availability` reports per-operation availability, reasons and
-client requirements for the current session state. It does not guarantee that
-a particular caller-supplied input will be valid. See
+| What to check                      | Command                                                  |
+| ---------------------------------- | -------------------------------------------------------- |
+| One analysis engine                | `rea doctor --provider ghidra --json`                    |
+| One agent registration             | `rea doctor --client codex --json`                       |
+| Installed workflow instructions    | `rea doctor --skill --json`                              |
+| Agent and analysis engine together | `rea doctor --client qwen_code --provider ghidra --json` |
+
+See the [client IDs](#supported-agents) and [available providers](cli.md#choose-a-provider).
+To check a desktop build workflow, use `--provider desktop_build` with the
+client you selected.
+
+Without a scope option, doctor checks all detected clients and optional
+engines, including ones you never set up. If the full report is unhealthy,
+check `configured_scope.failing_checks` for problems with the parts you set
+up. The `configured_scope.command` field gives you a command to rerun those
+checks. In an explicit scope, `scope_checks` determine `healthy` and the exit
+status. `--target` adds a target check. Use a scope option as well to limit
+the rest of the report.
+
+When you select one client, provider checks use settings from its saved
+registration. If the registration points to a missing Ghidra installation,
+check the `ghidra-installation` row for the path and remediation. An
+`unknown` registration environment check can mean the client file omits an
+environment setting present in your terminal. That check alone does not make
+the report unhealthy. Preview
+`rea setup --client <client-id> --skill=false --dry-run` from that terminal
+to see whether setup can save the setting.
+
+To check what the running agent can actually use, call `binary_session`
+through that agent and read `result.tool_availability`. See
 [MCP discovery](../reference/mcp-contracts.md#identity-and-discovery).
 
-Select the part you want to check:
-
-| Task                                | Readiness check                                                            |
-| ----------------------------------- | -------------------------------------------------------------------------- |
-| Static JavaScript/Electron analysis | Run `rea analyze-javascript-application PATH --json` directly.             |
-| One analysis engine                 | `rea doctor --provider ghidra --json` (or `hopper`, `ida`, `jadx`, `kuna`) |
-| One agent registration              | `rea doctor --client codex --json` (see [client IDs](#supported-agents))   |
-| Installed workflow instructions     | `rea doctor --skill --json`                                                |
-| Desktop app environment builds      | `rea doctor --provider desktop_build --client claude_code --json`          |
-
-A scoped report has `scope.mode: "explicit"`. Its `scope_checks` determine
-`healthy` and the exit status. Other checks appear in `informational_checks`;
-`environment_healthy` summarizes the full audit. `--target` adds a target check,
-but the report remains audit-wide unless a scope option is also supplied.
-
-If a workflow requires both an agent registration and Ghidra, check them
-together. For example, a working Qwen Code registration can pass the first
-check even when its saved `GHIDRA_INSTALL_DIR` points to a missing directory.
-
-```sh
-rea doctor --client qwen_code --json
-rea doctor --client qwen_code --provider ghidra --json
-```
-
-In that case, the second command exits 1. Look through `scope_checks` for
-`ghidra-installation`. The row named `ghidra` can show the configured path
-and `ok: true` while `ghidra-installation` reports `config_drift`. Verify
-the installation directory recorded by the client before changing its
-registration.
-
-Without a scope option, `healthy` also counts clients and providers you never
-set up, so a working setup can report `healthy: false`. The audit-wide report
-then includes `configured_scope`: the registered clients (any registration state
-except missing or manual), the configured or discovered providers, and the skill
-when any selected copy is installed, even partially. Its `healthy` is judged
-from the facts the matching explicit scope collects, so a single client's
-recorded provider settings and that client's skill copies apply rather than the
-terminal's, and it becomes false when doctor's own cleanup fails.
-`failing_checks` lists the checks that make it unhealthy, with their detail and
-remediation, and is empty when it is healthy. `argv` holds the exact arguments
-of the `rea doctor` invocation that reports that scope, starting with
-`npx -y rea-agents@<version>` or `bunx rea-agents@<version>`, pinned to the
-running release, when doctor was launched that way, and passing a target as
-one `--target=<path>` argument. `command` is the same invocation quoted for
-PowerShell on Windows and for POSIX shells elsewhere. `configured_scope` is
-omitted when no client or provider is set up.
-
-With one selected client, the Hopper, ilspycmd, Ghidra, IDA, JADX and Kuna
-checks use its recorded environment over the terminal it inherits. If Doctor cannot read the registration or resolve
-a setting a provider needs, the affected check reports `unknown`. For Ghidra,
-IDA, JADX and Kuna, the provider's available value is also `null`; its configured
-value is `null` when the configuration setting itself is unknown. A missing
-registration still uses terminal settings for setup. Doctor validates
-`REA_HOPPER_STARTUP_TIMEOUT_MS` independently of launcher discovery and reports
-an unresolved value in the selected registration as `unknown`. A client-started
-server may receive a different environment, which doctor cannot observe. When an available
-provider relies on a setting that a registration's file does not record, or
-records with other text, doctor adds a non-blocking
-`registration_environment:<client>` check with `classification: "unknown"`. The
-setting names appear in that registration's `provider_settings`. Selecting the
-client or an affected provider places the check in `scope_checks`; it never
-changes `healthy`, because the client may still pass the setting on. Preview
-`rea setup --client <client-id> --skill=false --dry-run` from that terminal and
-approve it to record the settings, then restart the client. To see what the
-running server can use, call `binary_session` in the client and read
-`result.tool_availability`. For Hopper, only an explicit `HOPPER_LAUNCHER_PATH`
-is compared.
-
-An invalid `REA_LOG_LEVEL` fails every scope, including one client or the
-installed skill, because the executable rejects it before any command. A
-selected client also fails for every other setting that MCP startup rejects,
-including `REA_GHIDRA_STARTUP_TIMEOUT_MS` and `REA_HOPPER_STARTUP_TIMEOUT_MS`.
-Those settings still fail a selected provider and the audit-wide result. A
-skill-only report leaves them informational.
-
-Follow the remediation for the failed check. If a native target has several
-available providers, choose one with `--provider` on the CLI or `provider_id`
-on `open_binary`. A `capability_unavailable` failure carries
-`details.selection_reason`: `ambiguous` asks you to choose from
-`details.candidate_ids`, while `provider_unavailable` asks you to repair the
-selected engine. See [provider selection](cli.md#choose-a-provider).
+If more than one engine can open a native target, choose one with
+`--provider` on the CLI or `provider_id` in `open_binary`. See
+[provider selection](cli.md#choose-a-provider).
 
 ### Linux owned-process prerequisite
 
@@ -743,65 +551,31 @@ their own status. `open_binary` keeps the refusal described above.
 
 ## Diagnose, update, and remove
 
-`rea doctor --json` is strictly read-only. `rea update` updates only the npm or Bun global installation that owns the running CLI. Source checkouts and package-runner copies must be updated through the mechanism that owns them; a fresh package-runner invocation can use `npx rea-agents@latest` or `bunx rea-agents@latest`.
+Use `rea doctor --json` to diagnose an installation. Use `rea update` for an
+npm or Bun global installation. For other installations, follow
+[the update instructions for your installation](#update-the-owning-installation).
 
-Choose the removal scope before running a command.
+- Run `rea uninstall` to remove REA-owned user registrations and managed skills.
+- Run `rea uninstall --project DIR` to remove REA-owned registrations from
+  supported project files in that directory. This keeps user registrations,
+  ancestor files and skills in place.
+- Run `rea uninstall --purge-data` to remove user registrations and managed
+  skills and clear REA's default caches and state. This option applies to
+  user scope only. REA keeps a custom `REA_KUNA_CACHE_DIR` and retains cache
+  paths that are symlinks.
+  This includes the compiled Ghidra bridge cache at
+  `~/Library/Caches/rea/ghidra-bridge` on macOS or
+  `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge` on Linux.
 
-- To remove REA-owned user registrations and managed skills, run
-  `rea uninstall`. Running it from a project directory still selects the
-  user scope and leaves project registrations in place.
-- To remove REA-owned registrations from supported project files in one
-  directory, run `rea uninstall --project DIR`. Replace `DIR` with the path
-  to that directory. This can affect several clients. It leaves user
-  registrations, ancestor files and skills in place.
-- To also clear REA caches and state during user-level removal, run
-  `rea uninstall --purge-data`. You cannot combine
-  `--project` with `--purge-data`.
+Uninstall keeps the installed package, analysis engines, Node.js, saved
+provider settings, Evidence, captures, unrelated skills and other MCP servers.
+If uninstall reports a registration as `retained`, check the saved launcher.
+If you already removed the package, restore it at the same path and rerun
+`rea uninstall`. REA leaves registrations it cannot verify in place.
 
-A client item marked `retained` can mean REA could not verify the saved
-launcher. Check the registered command and its permissions. If you removed
-the package first, restore the launcher at the same path and rerun
-`rea uninstall`. A custom server that also uses the name `rea` stays in place.
-
-Uninstall preserves Hopper, Node.js, Evidence files, captures, unrelated skills
-and other MCP servers. Uninstall and `--purge-data` leave the saved provider
-settings file `rea.json` in place and can run when it is malformed. Purging
-removes REA's legacy cache and state under
-`~/.rea`, the default Kuna cache (`~/Library/Caches/rea/kuna` on macOS or
-`${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), the macOS process-inspection
-helper cache (`~/Library/Caches/rea/process-helper`), and Linux Hopper release
-archives under `${XDG_CACHE_HOME:-~/.cache}/rea/hopper-releases`. Other cache
-namespaces remain intact. A caller-selected `REA_KUNA_CACHE_DIR` is retained
-and reported because REA cannot establish ownership of its entire contents.
-Lexically equivalent spellings of that default directory, including a trailing
-separator, a `.` segment, or a repeated separator, share its purge result.
-The comparison preserves POSIX `..` traversal and literal backslashes.
-A client configuration that is malformed, unreadable, or at an unsafe
-path stops the operation before anything is removed when that client's
-product applicability is established or unresolved. Shared registration
-storage such as `~/.agents/mcp.json` whose product cannot be established
-(for example when FreeBuff and ZCode discovery directories are absent) is
-retained unchanged and does not block other REA removals, including cache
-and state deletion with `--purge-data`. A client that fails while being
-updated stops the remaining removals. Uninstall reports each candidate
-`configuration_path` with its outcome. A client with multiple files keeps
-their individual `actions` alongside its aggregate status and detail,
-including earlier removals when a later file fails. The paths name
-the discovered configuration candidates, not resolved physical file identities.
-If resource cleanup remains incomplete, uninstall reports a failed
-`uninstall_cleanup` item alongside the completed removals, with a structured
-`cleanup` observation naming the outstanding resources. An embedded host retains
-the exact cleanup owners: retrying that host's `close()` updates previously
-returned cleanup observations when release is confirmed. A new CLI invocation
-does not inherit those owners; inspect the reported resources before proceeding.
-For JSON clients, uninstall removes every repeated `rea` member in the effective
-server table only when each registration is REA-owned. An unowned earlier
-member, or an unowned OpenCode V1 entry that removing V2 would expose, stops
-preflight before any
-removal. Repeats inside an inactive earlier copy of the server table stay
-unchanged. A purge path that is a
-symbolic link is retained and reported rather than followed. Uninstall checks
-REA's managed shared and Claude Code personal skill locations. See the
+If uninstall reports malformed or unreadable client configuration, fix the
+named file and retry. After a partial failure, check the outcome of each
+client or file and the reported recovery backups before retrying. See the
 [CLI guide](cli.md#output-and-exit-status) for exit statuses.
 
 ### Missing dependencies in an npx installation

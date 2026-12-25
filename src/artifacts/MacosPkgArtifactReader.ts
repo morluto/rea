@@ -76,6 +76,7 @@ import {
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarTocChecksumFailure } from "./macosPkg/XarTocChecksum.js";
 import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
@@ -611,6 +612,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     };
     const limitations: string[] = [...extentLimitations];
     const unexposedExtents: string[] = [];
+    const checksumFailure = await xarTocChecksumFailure({
+      handle,
+      fileSize: initial.size,
+      heapOffset: header.heapOffset,
+      compressedToc,
+      checksum: toc.value.checksum,
+      signal,
+    });
+    if (checksumFailure !== undefined) unexposedExtents.push(checksumFailure);
     if (metadata.signature.present)
       limitations.push(
         "XAR table of contents signature is reported and not verified.",
@@ -1223,8 +1233,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       return undefined;
     const recordRefusal = (refusal: MacosPkgRefusal): void => {
       metadata.refusals.push(
-        refusal.code === "oversize" &&
-          !refusal.message.includes("artifact_limits.expanded_bytes")
+        refusal.code === "oversize"
           ? {
               ...refusal,
               message: `${refusal.message}; raise artifact_limits.expanded_bytes to admit larger ${larger}`,

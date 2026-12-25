@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its event sounds, binary data and ActionScript blocks from the movie and
+list its vector shapes, event sounds, binary data and ActionScript blocks from the movie and
 its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
 (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
@@ -251,7 +251,8 @@ This shows the assignment. It does not establish that the handler ran.
 Function, method and constructor calls retain their arguments in call order.
 For example, a discarded method result may appear as
 `(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
-before looking up the callee. The reader accepts literal arguments and stops
+before looking up the callee. The reader accepts literal arguments and
+`this`, so a startup call can appear as `(Board)["main"](this);`. It stops
 when printing a call could reorder reads or side effects.
 
 With `ActionNewMethod`, an empty name or the value `undefined` selects
@@ -294,17 +295,43 @@ can share one body. When an arm jumps just past the next case’s selector
 pop, it falls through to that case without a `break`. A jump to the pop
 itself would discard the selector twice and stays unsupported.
 
+MTASC can instead save the selector in register zero. The first test
+uses the value left on the stack and subsequent tests read the saved
+register. REA keeps the assignment before the switch and prints the
+cases in bytecode order. The default can precede another case. When all
+cases return or throw, a shared fallback stays after the switch.
+
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
-register parameter gets a positional label such as `arg1`. In SWF 7 and
-later, the first unconditional write to a free function register gives it
-a name such as `register2`. A store leaves the saved value on the stack.
+register parameter gets a positional label such as `arg1`. The first
+unconditional write to a free function register gives it a name such as
+`register2`. REA also follows these writes in SWF 6 movies where MTASC
+emits `DefineFunction2`. In a function with local registers, a store
+to slot 0 is local. A zero in the parameter table still means the argument
+has no assigned register. REA skips the listing if a generated name
+would hide a parameter. In SWF 6, this includes names that differ
+only by case, such as `Register2` and `register2`.
+A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
 
-The reader declines untracked reads, writes to preloaded values, global
-registers and name collisions. It also stops when name-based access to a
+SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
+a value after a store in the same action list. A startup
+script can save a value in `register0` without sharing that binding with a
+nested function or another script. A generated name can also be a property
+on the timeline. REA skips the listing if a member access would collide
+with the name or if a computed timeline key could refer to it.
+
+A class initializer can assign its constructor to a register and a member
+in one expression, such as `(_global)["Board"] = (register0 = function() {});`.
+The receiver and key are evaluated before the constructor. A direct
+function call such as `ASSetPropFlags(register1, null, 1);` can use a
+previously saved prototype. If a guard skips the assignment, REA does
+not assume the new register has a value after the guard.
+
+The reader declines untracked reads, writes to preloaded values and name
+collisions. It also stops when name-based access to a
 register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
@@ -424,6 +451,10 @@ preserve AVM2 signed integer arithmetic. When the same register already
 supplied the receiver or index of an assignment, a temporary can keep
 that earlier operand across the update.
 
+An initializer can look up a class before preparing a field's value inside
+an `if`. A temporary saves that receiver while the code updates a local.
+The final `initproperty` must use the same register at the end of the guard.
+
 When a call immediately follows a copied update, the listing saves its
 callee, receiver and earlier arguments before changing the register.
 In `fn(value, value--)`, both arguments use the old value. The function
@@ -488,7 +519,10 @@ to `f` happens before the conversion of `a`.
 
 For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
 `AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
-The listing keeps this operation in a branch condition or a direct return.
+The listing shows this operation in a branch condition, a return or a
+local assignment. A Boolean conversion stays visible. For example,
+`var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
+before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
 reads its value.
 
@@ -817,28 +851,37 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A `lookupswitch` can produce a `switch` when each arm returns, throws
-or jumps to the same instruction after the last arm. A jump appears as
+A `lookupswitch` can produce a `switch` when an arm returns, throws,
+falls through or jumps to a shared exit after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
 continues at that instruction once, so a fallback return or a shared
 call stays outside the switch. The last arm can end there after a
-statement without a jump if its operand stack is empty. Earlier arms
-cannot fall through to another label. An arm can contain
+statement without a jump if its operand stack is empty. Earlier arms can
+fall through to the next label after a statement when the stack is empty
+and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
-that arm, before the next label or shared exit. A conditional
-return or throw stays inside its guard. Any jump skipped after that
+that arm, before the next label or shared exit. In the last arm, a guard
+can also end at a shared exit, including the final void return, when
+an earlier `break` proves its target. REA ignores a redundant jump after
+a guarded return or throw if the jump lands immediately at that exit.
+A conditional return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 In nested switches, a skipped jump can also land on the enclosing arm's
 own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
-through the inner table returns or throws. Labels must stay inside the
-enclosing arm. More than 32 nested switches returns `limited`.
+through the inner table returns or throws. An inner `break` resumes the
+enclosing arm at a shared continuation. Inner labels and that continuation
+must stay strictly inside the enclosing arm. More than 32 nested switches
+returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
+A case can have a loop of its own. The loop body and test must both fit
+before the next case or shared exit, and the test must branch back to
+the loop's label.
 
 ### Reconstruction limits
 
@@ -848,20 +891,75 @@ statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
 
+### Extract vector shapes
+
+At matching paths, artifact comparison checks the tag code and character
+ID. It ignores the shape’s offset. An unreadable ID stays unknown,
+even when both shapes are missing one.
+
+Each top-level `DefineShape`, `DefineShape2`, `DefineShape3` or
+`DefineShape4` tag has an occurrence in definition order. If REA can
+convert the first shape, select `shapes/1.svg` by its `occurrence_id`.
+Its `character_id` identifies the symbol inside the movie.
+
+The SVG represents the shape in its local coordinate system. The view box
+uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
+and its size uses 20 twips per logical pixel. Straight and quadratic edges,
+solid fills, alpha, winding rules and simple round strokes are supported.
+For linear and radial gradients, REA maps the
+[gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
+through the shape's matrix. `DefineShape4` can also specify a focal point,
+repeat or reflect the gradient, and interpolate in linear RGB. The SVG
+viewer determines the final color interpolation.
+The SVG omits placement, animation and effects. Its `source_location` is
+null. The normalized offsets refer to the original tag and its payload.
+
+For a shape that needs another paint style, has incomplete geometry or
+exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
+tag payload, starting with the character ID. The `conversion` field reports
+`unsupported`, `malformed` or `limited` respectively. Styles and records
+share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
+share the media allowance described below.
+
+For a limited shape, `conversion_limits` lists each control that blocked
+the next operation. Each entry gives its `parameter`, the `effective`
+maximum and the `required_at_least` value for that operation. Increase the
+listed fields in `artifact_limits` and rerun inspection. The full shape
+may need more room. The byte counts include earlier media, and the
+expansion count also includes the decoded body of a compressed movie.
+
 ### Extract event sounds
 
 A `DefineSound` tag (14) has one occurrence named by its character ID.
 Use its `occurrence_id` with the extraction command above. For example,
 `audio/42.mp3` contains the stored MP3 frames. The two-byte signed
 `seek_samples` count belongs to the SWF header for that sound and appears
-in `format_metadata`. Other formats keep their sound data in `audio/42.bin`.
+in `format_metadata`.
+
+For 8-bit PCM or little-endian 16-bit PCM, `audio/42.wav` wraps the
+original samples in a WAV header. `wave_rate_hz` gives the rate in that
+header. The normalized payload offset still points to the samples in the
+movie. The generated file has no physical `source_location`.
+
+For [Flash ADPCM](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=187),
+REA decodes 2- to 5-bit codes into signed 16-bit WAV samples. Stereo
+channels have independent predictors. Each packet starts with a fresh
+sample and step index. If the packet size does not match the declared
+sample count or the sound does not declare 16-bit samples, the original
+encoded data stays available as a `.bin` file.
+
+Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
+their original sound data in `audio/42.bin`. The same fallback applies
+when generating a WAV would exceed the movie's shared media allowance.
+That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
+remaining after decompressing the movie.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
 Artifact comparison checks these fields and `seek_samples` at matching
-logical paths. A codec may ignore some of these fields. REA does not validate individual MP3
-frames or apply playback effects. Only an uncompressed FWS movie gives
-these bytes a physical `source_location`.
+logical paths. A codec may ignore some of these fields. REA does not
+validate individual MP3 frames or apply playback effects. Only stored
+media in an uncompressed FWS movie gets a physical `source_location`.
 
 ### Extract binary data
 
@@ -886,6 +984,13 @@ dense and associative arrays, sealed and dynamic objects, dates, XML,
 and string, trait and object references. A `byte-array` value is hexadecimal.
 An externalizable class needs an application-specific decoder. The reader
 omits the preview when it encounters one.
+
+[AMF3 vectors and dictionaries](https://rtmp.veriskope.com/pdf/amf3-file-format-spec.pdf#page=12)
+store their element or pair count in `value`. A vector keeps its `fixed`
+flag. An object vector also keeps the declared `type_name`. A dictionary
+keeps its `weak_keys` flag. To read dictionary pair zero, select its direct
+children with `key` 0 and 1. Each subsequent pair uses the next two
+positions. Keys can themselves be objects or references.
 
 REA only reads packet data. It never visits a target URI or interprets XML.
 A packet can contain up to 4,096 values with up to 32 levels below the
@@ -993,8 +1098,9 @@ The script accepts one file up to 8 MiB and a normalized movie up to
 16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
 browser and supplies the movie from memory. The page runs offline, with
 host scripting, network access and downloads disabled. The preview has a
-20-second timeout and closes the browser on exit. Ruffle may render
-differently from Flash Player. Movies that need external assets or user
+20-second timeout and closes the browser on exit. The preview requests
+WebGL because Ruffle's Canvas renderer can darken translucent bitmaps.
+Ruffle may render differently from Flash Player. Movies that need external assets or user
 input may show a blank or incomplete frame.
 
 ## Limits

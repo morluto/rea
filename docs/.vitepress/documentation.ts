@@ -593,6 +593,7 @@ export const documentationSections = [
         "/evtx-archives",
         "guides/data/",
       ),
+      guideAtRoute("Saved .NET traces", "/dotnet-traces", "guides/data/"),
     ],
   },
   {

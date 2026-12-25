@@ -654,7 +654,7 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
     "vendor_ramdisk/same",
     "vendor_ramdisk/same-3",
   ]);
-  expect(result.value.unexposedSectionBytes).toBe(false);
+  expect(result.value.unexposedLayoutBytes).toBe(false);
   const uncovered = parsed(
     buildVendorBootImage({
       version: 4,
@@ -769,7 +769,27 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
       originalImageSize: image.length,
       vbmetaOffset: image.length,
       undecodedTrailingBytes: 0,
+      reservedNonZero: false,
       limitations: [],
+    },
+  });
+  const reservedDirty = Buffer.from(happy);
+  reservedDirty[reservedDirty.length - 28] = 0x5a;
+  reservedDirty[reservedDirty.length - 1] = 0x01;
+  const dirtyOffset = reservedDirty.length - 28;
+  expect(
+    inspectFooter(
+      reservedDirty.length,
+      reservedDirty.subarray(reservedDirty.length - 64),
+    ),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      present: true,
+      reservedNonZero: true,
+      limitations: [
+        `2 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(dirtyOffset)}, were not decoded.`,
+      ],
     },
   });
   const bare = inspectFooter(image.length, image.subarray(image.length - 64));
