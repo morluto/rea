@@ -33,6 +33,11 @@ export const ANALYSIS_VIEW_PROJECTION_REQUEST: WebNetworkProjectionRequest = {
   parameter: "view.max_projection_bytes",
 };
 
+export const ENDPOINT_COMPARISON_PROJECTION_REQUEST = {
+  operation: "compare_static_and_observed_endpoints",
+  parameter: "max_projection_bytes",
+} as const satisfies WebNetworkProjectionRequest;
+
 export const webNetworkProjectionLimit = (
   parameter: string,
   effectiveBytes: number,
