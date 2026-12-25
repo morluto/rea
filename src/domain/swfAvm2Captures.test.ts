@@ -842,3 +842,17 @@ it("preserves NaN in a subtraction", () => {
     source: "var x = (NaN - arg1);\nreturn AVM2.newfunction(1);",
   });
 });
+it("keeps a string concatenation captured from parameter text", () => {
+  expect(
+    read({
+      signature: [1, 0, 2, 0, 2],
+      body: initializer(0xd1, 0x2c, 3, 0xa0),
+      maxStack: 3,
+      constantPool: namePool("x", "String", 22, ["-x"]),
+      bodyTraits: typedSlot,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: 'var x = (arg1 + "-x");\nreturn AVM2.newfunction(1);',
+  });
+});

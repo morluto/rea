@@ -15,12 +15,14 @@ import {
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
 import { tarFixture } from "../fixtures/tar.js";
+import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import {
   ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
   androidVbmetaDescriptorCountOverflow,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
+import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
@@ -54,6 +56,10 @@ interface ReaderCase {
   readonly raised: ArtifactReaderLimitsInput;
   readonly parameter: string;
   readonly value: number;
+  readonly expansion?: {
+    readonly bytes: number;
+    readonly boundary: "capacity" | "memory";
+  };
 }
 
 const readers: readonly ReaderCase[] = [
@@ -78,6 +84,7 @@ const readers: readonly ReaderCase[] = [
 
   {
     format: "bun-standalone",
+    expansion: { bytes: 43, boundary: "capacity" },
     create: () =>
       elfAppendedBunPayload(
         bunModuleGraphPayload({
@@ -112,7 +119,13 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "node-sea",
-    create: () => nodeSeaElf({ execArgv: ["", ""] }),
+    expansion: { bytes: 11, boundary: "memory" },
+    create: () =>
+      nodeSeaElf({
+        main: "first",
+        assets: [{ name: "data", body: "second" }],
+        execArgv: ["", ""],
+      }),
     lower: { node_sea: { argument_count: 1 } },
     raised: { node_sea: { argument_count: 2 } },
     parameter: "artifact_limits.node_sea.argument_count",
@@ -129,6 +142,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "deno-standalone",
+    expansion: { bytes: 8, boundary: "capacity" },
     create: () =>
       denoElf(
         buildDenoSection({
@@ -146,6 +160,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "wxapkg",
+    expansion: { bytes: 7, boundary: "memory" },
     create: () =>
       buildWxapkg([
         { path: "/app.js", data: "app" },
@@ -154,6 +169,22 @@ const readers: readonly ReaderCase[] = [
     lower: { wxapkg: { table_bytes: 1 } },
     raised: { wxapkg: { table_bytes: 4096 } },
     parameter: "artifact_limits.wxapkg.table_bytes",
+    value: 1,
+  },
+  {
+    format: "iso9660",
+    expansion: { bytes: 25, boundary: "capacity" },
+    create: () =>
+      buildIso9660Image({
+        files: [
+          { path: "first.bin", bytes: Buffer.alloc(5) },
+          { path: "second.bin", bytes: Buffer.alloc(7) },
+          { path: "dir/last.bin", bytes: Buffer.alloc(13) },
+        ],
+      }).bytes,
+    lower: { iso9660: { directory_bytes: 1 } },
+    raised: { iso9660: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.iso9660.directory_bytes",
     value: 1,
   },
   {
@@ -166,6 +197,14 @@ const readers: readonly ReaderCase[] = [
     lower: { tar: { metadata_bytes: 1 } },
     raised: { tar: { metadata_bytes: 4096 } },
     parameter: "artifact_limits.tar.metadata_bytes",
+    value: 1,
+  },
+  {
+    format: "ubi-image",
+    create: () => twoVolumeUbiImage(),
+    lower: { ubi_image: { eraseblock_count: 1 } },
+    raised: { ubi_image: { eraseblock_count: 16 } },
+    parameter: "artifact_limits.ubi_image.eraseblock_count",
     value: 1,
   },
   {
@@ -182,6 +221,46 @@ const readers: readonly ReaderCase[] = [
     value: 1,
   },
 ];
+
+for (const { format, create, expansion } of readers) {
+  if (expansion === undefined) continue;
+  test(`reports an exact ${format} expansion budget for a single retry`, async ({
+    cli,
+    workspace,
+  }) => {
+    const path = workspace.path("carrier.bin");
+    await writeFile(path, await create());
+    const inspect = (expanded_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify({ expanded_bytes }),
+        ],
+      });
+    const refused = await inspect(1);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        boundary: expansion.boundary,
+        reader_limit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 1,
+          required_value: expansion.bytes,
+          can_increase: true,
+        },
+      },
+    });
+    const recovered = await inspect(expansion.bytes);
+    expect(recovered.exitCode, recovered.stderr).toBe(0);
+    expect(readInspection(recovered.json).inventory.manifest.root_format).toBe(
+      format,
+    );
+  });
+}
 
 test("rejects malformed directory dimensions before suggesting a budget increase", async ({
   cli,
@@ -257,6 +336,15 @@ for (const reader of readers)
         },
       },
     });
+    if (reader.format === "zip") {
+      expect(refused.json).toHaveProperty(
+        "details.reader_limit.lower_bound",
+        5,
+      );
+      expect(refused.json).not.toHaveProperty(
+        "details.reader_limit.required_value",
+      );
+    }
     const recovered = await cli.run({
       arguments: [
         ...command,

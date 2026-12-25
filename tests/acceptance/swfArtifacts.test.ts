@@ -355,6 +355,81 @@ cliTest(
 );
 
 cliTest(
+  "decodes a complete AMF packet and leaves adjacent application bytes alone",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-amf-");
+    const valid = Buffer.from(
+      "00000000000100044c69737400022f31000000020101",
+      "hex",
+    );
+    const path = join(root, "sample.swf");
+    const packet = valid.subarray(0, valid.length - 1);
+    await writeFile(path, movie([binary(4, valid), binary(5, packet)], "CWS"));
+    const response = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
+    const inventory = readInventory(response.json);
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    await call("open_binary", { path });
+    const result = await call("inspect_artifact", {});
+    expect(readInventory(result.structuredContent)).toEqual(inventory);
+    expect(inventory.occurrences[1]?.format_metadata).toMatchObject({
+      amf: {
+        version: 0,
+        messages: [
+          {
+            target_uri: "List",
+            response_uri: "/1",
+            values: [{ kind: "boolean", value: true }],
+          },
+        ],
+      },
+    });
+    expect(inventory.occurrences[2]?.format_metadata).not.toHaveProperty("amf");
+  },
+);
+
+cliTest(
+  "extracts payloads from a movie with bytes appended after it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-appended-");
+    const payload = Buffer.from("plain data");
+    const bytes = movie([binary(3, payload)], "CWS");
+    const path = join(root, "appended.swf");
+    await writeFile(path, Buffer.concat([bytes, Buffer.from("PK")]));
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inventory = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    ).substeps[0]?.evidence;
+    expect(inventory?.normalized_result).toMatchObject({
+      coverage: { status: "unknown" },
+      occurrences: [
+        { logical_path: "." },
+        { logical_path: "binary-data/3.bin" },
+      ],
+    });
+    expect(inventory?.limitations).toContain(
+      `2 byte(s) after the SWF movie, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+    );
+
+    const output = join(root, "extracted");
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", path, "--output-root", output, "--json"],
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    expect(
+      (await readFile(join(output, "binary-data/3.bin"))).equals(payload),
+    ).toBe(true);
+  },
+);
+
+cliTest(
   "refuses truncated ZWS input, broken framing and excessive SWF sizes",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-refusal-");
@@ -362,18 +437,15 @@ cliTest(
     const aboveDefault = Buffer.from(valid);
     aboveDefault.writeUInt32LE(64 * 1024 * 1024 + 1, 4);
     const invalidTag = movie([tag(87, Buffer.from([1, 0]))]);
+    const shortLength = movie([tag(12, Buffer.from([7, 0]))]);
+    shortLength.writeUInt32LE(shortLength.length - 3, 4);
     const unsupported = (failureKind: string) => ({
       code: "unsupported_target",
       details: { format: "swf", failure_kind: failureKind },
     });
     for (const [name, bytes, expected, flags] of [
       ["zws", movie([], "ZWS").subarray(0, -1), unsupported("truncated"), []],
-      [
-        "trailing",
-        Buffer.concat([valid, Buffer.from([1])]),
-        unsupported("malformed"),
-        [],
-      ],
+      ["short-length", shortLength, unsupported("malformed"), []],
       ["short-binary-tag", invalidTag, unsupported("malformed"), []],
       [
         "tag-budget",

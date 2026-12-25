@@ -81,7 +81,7 @@ import {
 import {
   accountZipTailRegion,
   readZipTailBoundaries,
-  type ZipTailAccount,
+  type ZipTailBoundaries,
 } from "../domain/zip/zipTailRegion.js";
 import { ZIP_CENTRAL_HEADER } from "../domain/zip/zipCentralHeader.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
@@ -381,13 +381,18 @@ export class ZipArtifactReader implements ArtifactReader {
             this.expandedBytes ??
               artifactExpansionBudgetBytes(this.#source.size),
           ));
-          if (!budget.tryCharge(metadata.declaredSize))
+          if (!budget.tryCharge(metadata.declaredSize)) {
+            const declared =
+              BigInt(budget.used) + BigInt(metadata.declaredSize);
             throw artifactReaderLimitFailure(
               "artifact_limits.expanded_bytes",
               budget.maximum,
               "bytes",
-              BigInt(budget.used) + BigInt(metadata.declaredSize),
+              records.length === declaredEntries
+                ? declared
+                : { lowerBound: declared },
             );
+          }
         }
         if (
           stored !== undefined &&
@@ -608,17 +613,25 @@ export const zipMemberCoverage = (
 };
 
 const zipTailLimitations = (
-  tail: ZipTailAccount | undefined,
-): readonly string[] =>
-  tail === undefined
-    ? [
-        "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
-      ]
-    : tail.unaccountedRanges === 0
-      ? []
-      : [
-          `ZIP listing does not account for ${String(tail.unaccountedBytes)} byte(s) in ${String(tail.unaccountedRanges)} range(s) after the central directory records, first at offset ${String(tail.firstUnaccountedOffset)}; another archive or payload may exist there.`,
-        ];
+  boundaries: ZipTailBoundaries | undefined,
+): readonly string[] => {
+  if (boundaries === undefined)
+    return [
+      "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
+    ];
+  const { commentShortfall } = boundaries;
+  const tail = accountZipTailRegion(boundaries);
+  const limitations: string[] = [];
+  if (commentShortfall !== undefined)
+    limitations.push(
+      `ZIP end of central directory comment is truncated with ${String(commentShortfall.availableBytes)} of ${String(commentShortfall.requiredBytes)} declared bytes available.`,
+    );
+  if (tail.unaccountedRanges > 0)
+    limitations.push(
+      `ZIP listing does not account for ${String(tail.unaccountedBytes)} byte(s) in ${String(tail.unaccountedRanges)} range(s) after the central directory records, first at offset ${String(tail.firstUnaccountedOffset)}; another archive or payload may exist there.`,
+    );
+  return limitations;
+};
 
 export const zipReaderListingCoverage = async (
   reader: {
@@ -664,13 +677,7 @@ export const zipReaderListingCoverage = async (
           read,
         );
   const tail =
-    directoryOffset === undefined
-      ? []
-      : zipTailLimitations(
-          boundaries === undefined
-            ? undefined
-            : accountZipTailRegion(boundaries),
-        );
+    directoryOffset === undefined ? [] : zipTailLimitations(boundaries);
   return {
     status:
       members.status === "complete" && tail.length === 0

@@ -27,6 +27,46 @@ export const swfMetadataSchema = z.strictObject({
   ),
 });
 
+const amfValue = z.strictObject({
+  parent: z.int().nonnegative().nullable(),
+  key: z.union([z.string(), z.int().nonnegative()]).nullable(),
+  kind: z.enum([
+    "number",
+    "boolean",
+    "string",
+    "null",
+    "undefined",
+    "object",
+    "typed-object",
+    "array",
+    "ecma-array",
+    "date",
+    "xml",
+    "reference",
+  ]),
+  value: z.union([z.string(), z.number(), z.boolean()]).nullable(),
+});
+export type SwfAmfValue = z.infer<typeof amfValue>;
+
+const amfPacket = z.strictObject({
+  version: z.literal(0),
+  headers: z.array(
+    z.strictObject({
+      name: z.string(),
+      must_understand: z.boolean(),
+      values: z.array(amfValue),
+    }),
+  ),
+  messages: z.array(
+    z.strictObject({
+      target_uri: z.string(),
+      response_uri: z.string(),
+      values: z.array(amfValue),
+    }),
+  ),
+});
+export type SwfAmfPacket = z.infer<typeof amfPacket>;
+
 export const swfBinaryDataMetadataSchema = z.strictObject({
   kind: z.literal("swf-binary-data"),
   character_id: z.int().min(1).max(0xffff),
@@ -34,6 +74,7 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   nested_swf_signature: swfSignatureSchema.nullable(),
+  amf: amfPacket.exactOptional(),
 });
 
 const swfScriptSourceSchema = z.union([

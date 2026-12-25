@@ -11,8 +11,8 @@ export class AbcCursor {
 
   readDebug(op: 0xef | 0xf0 | 0xf1, strings: readonly string[]): void {
     if (op === 0xef) {
-      this.byte();
-      this.uint();
+      if (this.byte() === 1) this.index(strings, false);
+      else this.uint();
       this.byte();
       this.uint();
     } else if (op === 0xf0) this.uint();
