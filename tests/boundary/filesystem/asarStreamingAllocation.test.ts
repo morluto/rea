@@ -457,8 +457,6 @@ it.skipIf(process.platform === "win32")(
         if (path !== archive && snapshotRoot === undefined) {
           const root = dirname(path);
           snapshotRoot = root;
-          // This fixture deliberately reports an unrecoverable close outcome.
-          // Remove its retained snapshot only after testing reader ownership.
           onTestFinished(() => rm(root, { recursive: true, force: true }));
         }
         return openFile(path, flags);
@@ -474,8 +472,6 @@ it.skipIf(process.platform === "win32")(
           },
           async close() {
             closeCount += 1;
-            // Model Node's invalidated-descriptor rejection without leaking a
-            // native descriptor in the test process.
             await handle.close();
             throw closeFailure;
           },

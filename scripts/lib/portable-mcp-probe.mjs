@@ -6,8 +6,6 @@ import {
 } from "./verifier-mcp-owner.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
-// The portable verifier launches this helper through its command owner, so
-// the SDK's server and descendants remain in the same owned process family.
 const [mode, serialized] = process.argv.slice(2);
 assert.ok(mode === "pipe" || mode === "analysis", "Expected an MCP probe mode");
 const { input_path, ...invocation } = JSON.parse(serialized);

@@ -3,7 +3,6 @@
 const testKey = new TextEncoder().encode("12345678901234567890");
 let importedKey;
 
-/** Generate a code with the public test key and a 30-second time step. */
 export async function generateExampleCode(seconds, digits = 6) {
   if (
     !Number.isSafeInteger(seconds) ||
@@ -14,7 +13,6 @@ export async function generateExampleCode(seconds, digits = 6) {
       "Use a nonnegative integer time and six or eight digits.",
     );
   }
-  // Share one import, but let a failed import be retried by the next call.
   importedKey ??= crypto.subtle
     .importKey("raw", testKey, { name: "HMAC", hash: "SHA-1" }, false, ["sign"])
     .catch((cause) => {

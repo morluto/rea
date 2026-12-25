@@ -29,7 +29,6 @@ const failure = (bytes: Buffer, limits: Partial<BamlLimits> = {}) => {
   throw new Error("decoded");
 };
 
-/** A window whose code-behind class names its root, with a bound text block. */
 const windowDocument = () =>
   bamlDocument(
     baml.assemblyInfo(1, "App, Version=1.0.0.0"),
@@ -167,7 +166,6 @@ it("keys dictionary values and resolves their static resources", () => {
   const brush = knownType("System.Windows.Media.SolidColorBrush");
   const style = knownType("System.Windows.Style");
   const button = knownType("System.Windows.Controls.Button");
-  // Each value's position counts from the first record after the keys.
   const first = baml.elementStart(brush);
   const firstValue = Buffer.concat([
     first,
@@ -220,6 +218,193 @@ it("keys dictionary values and resolves their static resources", () => {
     },
   ]);
   expect(document.coverage.status).toBe("complete");
+});
+
+it("keys the values of a dictionary that has no deferred key section", () => {
+  const style = knownType("System.Windows.Style");
+  const button = knownType("System.Windows.Controls.Button");
+  const keyElement = Buffer.concat([
+    baml.keyElementStart(knownType("System.Windows.Markup.StaticExtension"), 0),
+    baml.constructorParametersStart(),
+    baml.text("local:Keys.Accent"),
+    baml.constructorParametersEnd(),
+    baml.keyElementEnd(),
+  ]);
+  const value = (...keys: Buffer[]) => [
+    baml.elementStart(style),
+    ...keys,
+    baml.elementEnd(),
+  ];
+  const source = bamlDocument(
+    baml.stringInfo(0, "Accent"),
+    baml.attributeInfo(0, style, 0, "Resources"),
+    baml.elementStart(style),
+    baml.complexStart(0),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    ...value(baml.keyString(0, 0)),
+    ...value(baml.keyType(button, 0)),
+    ...value(keyElement),
+    ...value(baml.keyType(button, 0), keyElement),
+    ...value(keyElement, baml.keyType(button, 0)),
+    ...value(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  const document = decode(source);
+  expect(
+    document.elements
+      .filter(({ parent, role }) => parent === 1 && role !== "key")
+      .map(({ key }) => key),
+  ).toEqual([
+    "Accent",
+    "{x:Type System.Windows.Controls.Button}",
+    "{x:Static local:Keys.Accent}",
+    "{x:Static local:Keys.Accent}",
+    "{x:Type System.Windows.Controls.Button}",
+    null,
+  ]);
+  expect(document.elements.slice(0, 2).map(({ key }) => key)).toEqual([
+    null,
+    null,
+  ]);
+  expect(document.coverage.status).toBe("complete");
+  expect(document.limitations).toEqual([]);
+});
+
+it.each(["inline", "deferred"])(
+  "keeps the nested type argument of %s dictionary keys",
+  (placement) => {
+    const keyElement = (typeName: string, valuePosition: number) =>
+      Buffer.concat([
+        baml.keyElementStart(
+          knownType("System.Windows.ComponentResourceKey"),
+          valuePosition,
+        ),
+        baml.constructorParametersStart(),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+        baml.constructorParametersStart(),
+        baml.text(typeName),
+        baml.constructorParametersEnd(),
+        baml.elementEnd(),
+        baml.text("Accent"),
+        baml.constructorParametersEnd(),
+        baml.keyElementEnd(),
+      ]);
+    const start = baml.elementStart(
+      knownType("System.Windows.Media.SolidColorBrush"),
+    );
+    const end = baml.elementEnd();
+    const second = start.length + end.length;
+    const values =
+      placement === "inline"
+        ? ["local:First", "local:Second"].flatMap((name) => [
+            start,
+            keyElement(name, 0),
+            end,
+          ])
+        : [
+            baml.deferable(
+              keyElement("local:First", 0),
+              keyElement("local:Second", second),
+              start,
+              end,
+              start,
+              end,
+            ),
+          ];
+    const document = decode(
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+        ...values,
+        baml.elementEnd(),
+      ),
+    );
+    expect(
+      document.elements.flatMap(({ key }) => (key === null ? [] : [key])),
+    ).toEqual([
+      "{ComponentResourceKey {x:Type local:First}, Accent}",
+      "{ComponentResourceKey {x:Type local:Second}, Accent}",
+    ]);
+    expect(document.coverage.status).toBe("complete");
+  },
+);
+
+it("does not report an element inside a key's property as a positional argument", () => {
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(
+        0,
+        knownType("System.Windows.ComponentResourceKey"),
+        0,
+        "TypeInTargetAssembly",
+      ),
+      baml.elementStart(knownType("System.Windows.Style")),
+      baml.keyElementStart(knownType("System.Windows.ComponentResourceKey"), 0),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.keyElementEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+});
+
+it("counts nested key arguments against max_text_bytes", () => {
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const depth = 200;
+  const nested = (...records: Buffer[]) =>
+    Array.from({ length: depth }, () => records).flat();
+  const document = bamlDocument(
+    baml.elementStart(knownType("System.Windows.Style")),
+    baml.keyElementStart(extension, 0),
+    baml.constructorParametersStart(),
+    ...nested(baml.elementStart(extension), baml.constructorParametersStart()),
+    ...nested(baml.constructorParametersEnd(), baml.elementEnd()),
+    baml.constructorParametersEnd(),
+    baml.keyElementEnd(),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(depth + 2);
+  expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 65536 },
+  });
+});
+
+it("counts keys recorded inside dictionary values against max_text_bytes", () => {
+  const style = knownType("System.Windows.Style");
+  const document = bamlDocument(
+    baml.stringInfo(0, "Wide".repeat(64)),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    ...Array.from({ length: 20 }, () => [
+      baml.elementStart(style),
+      baml.keyString(0, 0),
+      baml.elementEnd(),
+    ]).flat(),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(21);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
+it("marks a dictionary key outside every element as unbalanced", () => {
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const attribute = decode(
+    bamlDocument(baml.stringInfo(0, "Accent"), baml.keyString(0, 0)),
+  );
+  expect(attribute.elements).toEqual([]);
+  expect(attribute.coverage.status).toBe("partial");
+  const element = decode(
+    bamlDocument(baml.keyElementStart(extension, 0), baml.keyElementEnd()),
+  );
+  expect(element.elements.map(({ key }) => key)).toEqual([null]);
+  expect(element.coverage.status).toBe("partial");
 });
 
 it("spells markup extensions and their references", () => {
@@ -334,10 +519,42 @@ it("decodes binary-serialized values by their known serializer", () => {
     ["#FF112233", "System.Windows.Markup.XamlBrushSerializer"],
     [null, "System.Windows.Markup.XamlPathDataSerializer"],
   ]);
-  expect(document.coverage.status).toBe("complete");
+  expect(document.coverage.status).toBe("partial");
   expect(document.limitations).toEqual([
     "1 binary-serialized value(s), such as path geometry or point collections, are named by serializer and not decoded.",
   ]);
+});
+
+it("reports complete coverage when every binary-serialized value decodes", () => {
+  const color = Buffer.alloc(5);
+  color[0] = 1;
+  color.writeUInt32LE(0xff112233, 1);
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(4, knownType("System.Windows.Setter"), 0, "Property"),
+      baml.elementStart(knownType("System.Windows.Setter")),
+      baml.propertyCustom(
+        4,
+        knownSerializer("System.Windows.Markup.DependencyPropertyConverter"),
+        Buffer.from(
+          Int16Array.of(knownProperty("UIElement.Visibility")).buffer,
+        ),
+      ),
+      baml.propertyCustom(
+        knownProperty("UIElement.Focusable"),
+        knownSerializer("System.ComponentModel.BooleanConverter"),
+        Buffer.of(1),
+      ),
+      baml.propertyCustom(
+        knownProperty("Panel.Background"),
+        knownSerializer("System.Windows.Markup.XamlBrushSerializer"),
+        color,
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.coverage.status).toBe("complete");
+  expect(document.limitations).toEqual([]);
 });
 
 it("keeps an undeclared ID visible and marks coverage partial", () => {
@@ -404,6 +621,21 @@ it("refuses input that is not a complete BAML 0.96 stream", () => {
   });
 });
 
+it("reports a short MSBAML header as truncated", () => {
+  expect(failure(bamlHeader().subarray(0, 20))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 20, requiredBytes: 28 },
+  });
+  expect(failure(bamlHeader().subarray(0, 12))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 12, requiredBytes: 16 },
+  });
+});
+
 it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
     kind: "limit",
@@ -416,9 +648,6 @@ it("stops at its record and element budgets", () => {
 });
 
 it("names WPF's known IDs as the pinned dotnet/wpf source numbers them", () => {
-  // Literal IDs from KnownTypes.cs (KnownElements order) and
-  // Baml2006KnownTypes.cs (property cases) at dotnet/wpf bddc4298, written
-  // here independently of the generated table.
   const document = decode(
     bamlDocument(
       baml.elementStart(-254),
@@ -523,7 +752,6 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     baml.elementStart(knownType("System.Windows.Media.SolidColorBrush")),
     baml.elementEnd(),
   ]);
-  // A key one byte inside its value never meets an element start.
   expect(
     failure(
       bamlDocument(
@@ -537,7 +765,6 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     kind: "malformed",
     field: "DefAttributeKey.valuePosition",
   });
-  // Deferred content that claims more bytes than the document holds.
   const oversized = bamlDocument(
     baml.elementStart(dictionary),
     baml.deferable(value),
@@ -549,4 +776,27 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     kind: "malformed",
     field: "DeferableContentStart",
   });
+});
+
+it("counts the next byte needed at the end of a BAML stream or in a size prefix", () => {
+  const prefix = Buffer.concat([bamlHeader(), baml.documentStart()]);
+  expect(failure(prefix)).toMatchObject({
+    kind: "truncated",
+    field: "DocumentEnd",
+    offset: prefix.length,
+    extent: { availableBytes: 0, requiredBytes: 1 },
+  });
+  for (const size of [
+    Buffer.alloc(0),
+    Buffer.of(0x80),
+    Buffer.of(0x80, 0x80),
+  ]) {
+    const bytes = Buffer.concat([prefix, Buffer.of(5), size]);
+    expect(failure(bytes)).toMatchObject({
+      kind: "truncated",
+      field: "record.size",
+      offset: prefix.length + 1,
+      extent: { availableBytes: size.length, requiredBytes: size.length + 1 },
+    });
+  }
 });

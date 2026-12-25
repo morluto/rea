@@ -46,7 +46,7 @@ import {
   renamedBook,
   type Book,
 } from "../../../tests/fixtures/environmentStateWrites.js";
-import { seededUuid } from "../../domain/analysisView/environmentStateWriteValues.js";
+import { seededUuid } from "../../domain/environment/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ReplayArguments } from "./environmentReplay.js";
 import { servedCatalog } from "./environmentState.js";
@@ -57,14 +57,12 @@ import {
   environmentToolDefinitions,
 } from "./environmentTools.js";
 
-/** The book the first served create of "New Book" makes: the next id, one second past the served clock's start. */
 const NEW_BOOK = book(3, "New Book", bookClock(13));
 const CREATE_NEW_BOOK = { body: { name: "New Book" } };
 
 const entityOf = (books: Served, id: string) =>
   books.store.snapshot().rea_state.entities.find((entity) => entity.id === id);
 
-/** Load what data/get reports back through data/add: the state must come back byte for byte. */
 const expectReloadsUnchanged = (books: Served): void => {
   const before = books.snapshot();
   expect(books.store.replace(JSON.parse(before)).ok).toBe(true);
@@ -362,6 +360,120 @@ describe("served updates and deletes", () => {
     expectReloadsUnchanged(books);
   });
 
+  it("withholds a delete when a numeric receipt could be the count", () => {
+    const books = servedFrom([
+      ...BOOK_INIT_ROWS,
+      ["DELETE", "/api/books/1", { deletedCount: 1 }, 200],
+      ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+    ]);
+    expect(books.state.writes.get("delete_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unconfirmed",
+    });
+  });
+
+  it("does not treat a numeric update count as a book id", () => {
+    const first = { id: 1, title: "Sun" };
+    const second = { id: 2, title: "Moon" };
+    const changed = { id: 1, title: "Cloud" };
+    const books = servedFrom([
+      ["GET", "/api/books", [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
+      ["PATCH", "/api/books/1", { affectedRows: 1 }, 200, { title: "Cloud" }],
+      ["GET", "/api/books/1", changed],
+      ["GET", "/api/books", [changed, second]],
+      ["PATCH", "/api/books/1", { affectedRows: 1 }, 200, { title: "Sun" }],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books", [first, second]],
+    ]);
+    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unconfirmed",
+    });
+  });
+
+  it.each([
+    [2, true],
+    [1, false],
+  ] as const)(
+    "checks a second numeric receipt of %i against a different target",
+    (value, served) => {
+      const books = servedFrom([
+        ...BOOK_INIT_ROWS,
+        ["DELETE", "/api/books/1", { removed: 1 }, 200],
+        ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+        ["DELETE", "/api/books/2", { removed: value }, 200],
+        ["GET", "/api/books/2", BOOK_NOT_FOUND, 404],
+      ]);
+      expect(books.state.writes.get("delete_books_by_id")?.served).toBe(served);
+      if (served)
+        expect(books.answer("delete_books_by_id", { id: "2" }).body).toEqual({
+          removed: 2,
+        });
+    },
+  );
+
+  it("rejects a later conflicting receipt after two matching targets", () => {
+    const a = { id: 1, title: "Sun" };
+    const b = { id: 2, title: "Moon" };
+    const c = { id: 3, title: "Sky" };
+    const books = servedFrom([
+      ["GET", "/api/books", [a, b, c]],
+      ["GET", "/api/books/1", a],
+      ["GET", "/api/books/2", b],
+      ["GET", "/api/books/3", c],
+      ["DELETE", "/api/books/1", { removed: 1 }, 200],
+      ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+      ["DELETE", "/api/books/2", { removed: 2 }, 200],
+      ["GET", "/api/books/2", BOOK_NOT_FOUND, 404],
+      ["DELETE", "/api/books/3", { removed: 1 }, 200],
+      ["GET", "/api/books/3", BOOK_NOT_FOUND, 404],
+    ]);
+    expect(books.state.writes.get("delete_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unconfirmed",
+    });
+  });
+
+  it("still substitutes a string identity in a single receipt", () => {
+    const books = servedFrom([
+      ...BOOK_INIT_ROWS,
+      ["DELETE", "/api/books/1", { removed: "1" }, 200],
+      ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+    ]);
+    expect(books.answer("delete_books_by_id", { id: "2" }).body).toEqual({
+      removed: "2",
+    });
+  });
+
+  it.each([
+    ["10", "9"],
+    ["010", "009"],
+    [10, 9],
+  ] as const)(
+    "preserves the count format after deleting one of %j books",
+    (total, remaining) => {
+      const items = Array.from({ length: 10 }, (_, i) => ({
+        id: i + 1,
+        title: `Book ${String(i + 1)}`,
+      }));
+      const books = servedFrom([
+        ["GET", "/api/books", { items, total }],
+        ...items.map(
+          (book) => ["GET", `/api/books/${String(book.id)}`, book] as const,
+        ),
+        ["DELETE", "/api/books/1", null, 204],
+        ["GET", "/api/books", { items: items.slice(1), total: remaining }],
+      ]);
+      expect(books.answer("delete_books_by_id", { id: "2" }).status).toBe(204);
+      expect(books.answer("get_books").body).toEqual({
+        items: items.filter((book) => book.id !== 2),
+        total: remaining,
+      });
+    },
+  );
+
   it("removes a deleted book; a later read answers the recorded 404 as a missing entity", () => {
     const books = servedFrom();
     expect(books.answer("delete_books_by_id", { id: "2" })).toMatchObject({
@@ -386,7 +498,6 @@ describe("served updates and deletes", () => {
   it("answers an update or delete of a missing book with a recorded 404, else refuses it", () => {
     const books = servedFrom();
     const before = books.snapshot();
-    // The update recorded no absence, so it answers the item view's; the delete answers its own.
     expect(
       books.answer("patch_books_by_id", { id: "99", body: { name: "Ghost" } }),
     ).toMatchObject({
@@ -535,7 +646,6 @@ describe("field selections beside replayed reads", () => {
   });
 
   it("replays a field selection a replayed read gave, beside a variant key and a checked line giving it too", () => {
-    // One read asking for a book's name answered it whole; another left the id out.
     const books = servedFrom([
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books/1", FIRST_BOOK],
@@ -582,7 +692,6 @@ describe("write coverage limits", () => {
       books.answer("post_books", { body: { name } }).body;
     expect(create("Fifth Book")).toMatchObject({ asset: "99-99" });
     expect(create("Sixth Book")).toMatchObject({ asset: "100-00" });
-    // Loading what data/get wrote clears the sequence counter, so the held numbers alone carry it on.
     const { rea_state } = books.store.snapshot();
     expect(books.store.replace({ rea_state }).ok).toBe(true);
     expect(create("Seventh Book")).toMatchObject({ asset: "100-01" });
@@ -713,7 +822,6 @@ describe("values the application assigns", () => {
 describe("clock spellings per view", () => {
   it("lists a created book with the list's clock spelling and reads it back with the item's", () => {
     const books = servedFrom(OFFSET_LIST_ROWS);
-    // The served clock starts after the sixth recorded exchange.
     const created = book(3, "New Book", bookClock(7));
     books.answer("post_books", CREATE_NEW_BOOK);
     expect(books.answer("get_books").body).toEqual(
@@ -802,7 +910,6 @@ describe("refusals", () => {
     const shelved = { ...SECOND_BOOK, tags: ["a"] };
     const renamed = renamedBook(FIRST_BOOK, "Renamed Book", 3);
     const retagged = { ...shelved, tags: ["x"], updated_at: bookClock(5) };
-    // The rename the plan was built from shows no tags, which the first book never had.
     const books = servedFrom([
       ["GET", "/api/books", [FIRST_BOOK, shelved]],
       ["GET", "/api/books/1", FIRST_BOOK],
@@ -840,7 +947,6 @@ describe("refusals", () => {
   });
 });
 
-/** Items whose `rank` is a collection sequence, with a recorded create at `recorded`. */
 const rankedItems = (initial: readonly [number, number], recorded: number) => {
   const item = (id: number, rank: number) => ({
     id,
@@ -891,7 +997,6 @@ describe("generated values", () => {
     expect(
       acrossZero.answer("post_items", { body: { name: "n5" } }).body,
     ).toMatchObject({ id: 4, rank: 1 });
-    // The value after a stored negative rank stays on that sequence.
     const negative = rankedItems([-4, -3], -2);
     expect(
       negative.answer("post_items", { body: { name: "n4" } }).body,
@@ -907,7 +1012,6 @@ describe("generated values", () => {
     const created = books.answer("post_books", CREATE_NEW_BOOK);
     books.answer("post_books", { body: { name: "Another Book" } });
     expect(books.store.replace(initial).ok).toBe(true);
-    // Had the sequence and clock run on, this create would take id 5 one second later.
     expect(books.answer("post_books", CREATE_NEW_BOOK).body).toEqual(
       created.body,
     );
@@ -922,7 +1026,6 @@ describe("served catalog", () => {
     const described = new Map(
       catalog.value.tools.map((tool) => [tool.name, tool]),
     );
-    // The export write targets no state type, so it is not served.
     expect([...described.keys()].sort()).toEqual([
       "delete_books_by_id",
       "get_books",
@@ -1207,7 +1310,6 @@ describe("list queries", () => {
     expect(listed({ q: "NEW" }).ids).toEqual([created["id"]]);
     expect(listed({ sort: "-id" }).ids).toEqual([created["id"], 2, 1]);
     expect(listed({ sort: "-id", shelf: "a" }).ids).toEqual([1]);
-    // A value the flag never recorded, or a parameter the query has no role for, replays as before.
     expect(listed({ include: "none" }).state).toMatchObject({
       source: "recording",
       reason: "unrecorded-request",
@@ -1229,7 +1331,6 @@ describe("list queries", () => {
     expect(books.answer("get_books")).toMatchObject({
       body: bookPage([FIRST_BOOK, SECOND_BOOK, created]),
     });
-    // The partial page is a query line here: its page and total come from the state, which now holds three books.
     expect(books.answer("get_books", { page: "1", size: "1" })).toMatchObject({
       body: { ...partial, totalElements: 3 },
       state: { membership: "query" },
@@ -1247,7 +1348,6 @@ describe("path values", () => {
   const BETA = orgBook(2, "acme2", "Beta");
   const GAMMA = orgBook(3, "my org1", "Gamma");
   const DELTA = orgBook(4, "acme2", "Delta");
-  /** Books under two organisations, one whose name the paths percent-encode, and a create under each. */
   const ROWS: readonly TimedCaptureRow[] = [
     ["GET", "/api/orgs/my%20org1/books", [ALPHA]],
     ["GET", "/api/orgs/acme2/books", [BETA]],
@@ -1288,7 +1388,6 @@ describe("path values", () => {
 
 describe("collections a create chooses", () => {
   const orgBook = (id: number, name: string): Book => ({ id, name });
-  /** One organisation listed under two spellings and another organisation, each with a create. */
   const ROWS: readonly TimedCaptureRow[] = [
     ["GET", "/api/orgs/%61cme1/books", [orgBook(1, "Alpha")]],
     ["GET", "/api/orgs/acme1/books", [orgBook(2, "Beta")]],
@@ -1400,7 +1499,6 @@ describe("values the state started with", () => {
     org,
     name,
   });
-  /** Books under two organisations, one spelled `first` in its paths, with creates and a delete the lists confirm. */
   const twoOrgs = (first: string, org: string) => {
     const alpha = orgBook(1, org, "Alpha");
     const beta = orgBook(2, "acme2", "Beta");
@@ -1515,7 +1613,6 @@ describe("values the state started with", () => {
     const beta = orgBook(2, "acme2", "Beta");
     const gamma = orgBook(3, "my org1", "Gamma");
     const delta = orgBook(4, "acme2", "Delta");
-    // The state starts before the first create, when the encoded organisation's list was empty.
     const books = servedFrom([
       ["GET", "/api/orgs/my%20org1/books", []],
       ["GET", "/api/orgs/acme2/books", [beta]],
@@ -1544,13 +1641,35 @@ describe("values the state started with", () => {
 });
 
 describe("paged lines", () => {
+  it("confirms an update from a read-back whose recorded list exceeds its count", () => {
+    const changed = renamedBook(FIRST_BOOK, "Captured edition", 3);
+    const books = servedFrom([
+      ["GET", "/api/books?count=1", [FIRST_BOOK, SECOND_BOOK]],
+      ["GET", "/api/books/1", FIRST_BOOK],
+      ["GET", "/api/books/2", SECOND_BOOK],
+      ["PATCH", "/api/books/1", changed, 200, { name: "Captured edition" }],
+      ["GET", "/api/books?count=1", [changed, SECOND_BOOK]],
+    ]);
+    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
+      served: true,
+    });
+    expect(
+      books.answer("patch_books_by_id", {
+        id: "1",
+        body: { name: "Next edition" },
+      }),
+    ).toMatchObject({
+      body: { name: "Next edition" },
+      state: { source: "state", view: "update" },
+    });
+  });
+
   it("answers a requested page the collection has outgrown from its recording, and a call with no query from the state", () => {
     const books = servedFrom([
       ["GET", "/api/books?limit=2", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
       ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }],
-      // The application answers the same page with two books; serving would not answer it from the state.
       ["GET", "/api/books?limit=2", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
     ]);
@@ -1611,7 +1730,7 @@ describe("paged lines", () => {
     });
   });
 
-  it.each(["offset", "start", "_start"])(
+  it.each(["offset", "start", "_start", "skip"])(
     "does not list an entity a confirmed create adds on an empty ?%s=1 page",
     (name) => {
       const alpha = { id: 1, name: "Alpha", org: "1" };
@@ -1641,25 +1760,34 @@ describe("paged lines", () => {
     },
   );
 
-  it("answers a zero limit a whole line recorded empty from that recording once a create fills its collection", () => {
-    const alpha = { id: 1, name: "Alpha", org: "1" };
-    const beta = { id: 2, name: "Beta", org: "2" };
-    const books = servedFrom([
-      ["GET", "/api/orgs/1/books", [alpha]],
-      ["GET", "/api/orgs/1/books/1", alpha],
-      ["GET", "/api/orgs/2/books?limit=0", []],
-      ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
-      ["GET", "/api/orgs/2/books/2", beta],
-    ]);
-    books.answer("post_orgs_books_by_id", { id: "2", body: { name: "Gamma" } });
-    // Only a recording that listed items under it shows that zero lists every entity.
-    expect(
-      books.answer("get_orgs_books_by_id", { id: "2", limit: "0" }),
-    ).toMatchObject({
-      body: [],
-      state: { source: "recording", reason: "page-exceeded" },
-    });
-  });
+  it.each(["limit", "take", "itemsPerPage", "count"])(
+    "replays an empty %s=0 page after a create fills the collection",
+    (name) => {
+      const alpha = { id: 1, name: "Alpha", org: "1" };
+      const beta = { id: 2, name: "Beta", org: "2" };
+      const books = servedFrom([
+        ["GET", "/api/orgs/1/books", [alpha]],
+        ["GET", "/api/orgs/1/books/1", alpha],
+        ["GET", `/api/orgs/2/books?${name}=0`, []],
+        ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
+        ["GET", "/api/orgs/2/books/2", beta],
+      ]);
+      books.answer("post_orgs_books_by_id", {
+        id: "2",
+        body: { name: "Gamma" },
+      });
+      expect(
+        books.answer("get_orgs_books_by_id", { id: "2", [name]: "0" }),
+      ).toMatchObject({
+        body: [],
+        state: { source: "recording", reason: "page-exceeded" },
+      });
+      expect(books.answer("get_orgs_books_by_id", { id: "2" })).toMatchObject({
+        body: [{ name: "Gamma" }],
+        state: { source: "state", membership: "all" },
+      });
+    },
+  );
 
   it("keeps a range's bound beside a zero size its recording shows unbounded", () => {
     const books = servedFrom([
@@ -1814,7 +1942,6 @@ describe("creates read under another path", () => {
     expect(
       notes.answer("post_drafts_publish", { body: { title: "Delta" } }),
     ).toMatchObject({ status: 201 });
-    // The capture's own create is not in the initial state, so the served one takes the next id.
     const delta = { id: 1003, title: "Delta" };
     expect(notes.answer("get_notes_by_id", { id: "1003" }).body).toEqual(delta);
     expect(notes.answer("get_notes").body).toEqual([alpha, beta, delta]);
@@ -1837,7 +1964,6 @@ describe("creates read under another path", () => {
       ["GET", "/api/projects/11/notes", [alpha, beta, gamma]],
     ]);
     const before = notes.snapshot();
-    // No read showed where project 12's publish creates, so it is not put into project 11.
     expect(
       notes.refusal("post_projects_publish_by_id", {
         id: "12",
@@ -1883,7 +2009,6 @@ describe("path values of creates read under another path", () => {
       served: true,
       collection: `${group}/notes`,
     });
-    // Project 12's group 5 is another source, though the group value matches.
     expect(
       notes.refusal(publish.name, {
         [project!]: "12",
@@ -1897,7 +2022,6 @@ describe("path values of creates read under another path", () => {
     const [alpha, beta, gamma] = linkedCreateNotes("my org1");
     const other = { id: 2001, title: "Other", project: "my org2" };
     const project = "/api/projects/my%20org1";
-    // A second project makes the project segment a path parameter.
     const notes = servedFrom([
       ["GET", "/api/projects/my%20org2/notes", [other]],
       ["GET", "/api/projects/my%20org2/notes/2001", other],
@@ -1934,7 +2058,6 @@ describe("path values of creates read under another path", () => {
     const delta = { id: 1004, title: "Delta" };
     const other = { id: 2001, title: "Other" };
     const project = "/api/projects/team1";
-    // A second project makes the project segment a path parameter.
     const notes = servedFrom([
       ["GET", "/api/projects/team2/notes", [other]],
       ["GET", "/api/projects/team2/notes/2001", other],
@@ -1944,7 +2067,6 @@ describe("path values of creates read under another path", () => {
       ["POST", `${project}/publish`, { id: 1003 }, 201, { title: "Gamma" }],
       ["GET", `${project}/notes/1003`, gamma],
       ["GET", `${project}/notes`, [alpha, beta, gamma]],
-      // `team%2531` decodes once to `team%31`, another project than `team1`.
       [
         "POST",
         "/api/projects/team%2531/publish",
@@ -1960,7 +2082,6 @@ describe("path values of creates read under another path", () => {
   });
 });
 
-/** A card whose token is a NanoID and whose edit info a create stamps, created at exchange 3 and read back. */
 const tokenCard = (id: number, token: string, at: string) => ({
   id,
   name: `Card ${String(id)}`,
@@ -2000,7 +2121,6 @@ const CARD_ROWS: readonly TimedCaptureRow[] = [
   ],
 ];
 
-/** Notes whose update sends html the application stores nowhere and derives the excerpt from, and sends back the clock it read. */
 const note = (id: number, title: string, excerpt: string) => ({
   id,
   title,
@@ -2123,7 +2243,6 @@ describe("served values an application stamps", () => {
     expect((answered.body as { updated_at: string }).updated_at).not.toBe(
       bookClock(3),
     );
-    // Without the member the value derives from, the update keeps the excerpt the note holds.
     expect(
       notes.answer("patch_notes_by_id", {
         id: "2",
@@ -2138,7 +2257,6 @@ describe("path fields of creates read under another path", () => {
   it("fills a linked create's path field from its exemplar decoded once, whichever accepted spelling the call uses", () => {
     const [alpha, beta, gamma] = linkedCreateNotes("team%31");
     const other = { id: 2001, title: "Other", project: "team2" };
-    // The recorded segment `team%2531` names the project `team%31`.
     const project = "/api/projects/team%2531";
     for (const spelling of ["team%2531", "team%31"]) {
       const notes = servedFrom([
@@ -2194,4 +2312,33 @@ describe("array fields a view lists sorted", () => {
       tags: ["beta", "omega"],
     });
   });
+});
+
+describe("served document patches answered with the patch", () => {
+  const document = (theme: string) => ({ theme, lang: "en" });
+  const settings = () =>
+    servedFrom([
+      ["GET", "/api/settings", document("light")],
+      ["PATCH", "/api/settings", { theme: "dark" }, 200, { theme: "dark" }],
+      ["GET", "/api/settings", document("dark")],
+    ]);
+
+  it("serves the recorded patch and its read", () => {
+    const served = settings();
+    expect(
+      served.answer("patch_settings", { body: { theme: "dark" } }).body,
+    ).toEqual({ theme: "dark" });
+    expect(served.answer("get_settings").body).toEqual(document("dark"));
+  });
+
+  it.each([{ body: { theme: "blue" } }, { body: {} }, {}])(
+    "refuses %j without changing the stored document",
+    (args) => {
+      const served = settings();
+      const before = served.snapshot();
+      expect(served.call("patch_settings", args).ok).toBe(false);
+      expect(served.snapshot()).toBe(before);
+      expect(served.answer("get_settings").body).toEqual(document("light"));
+    },
+  );
 });

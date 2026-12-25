@@ -103,14 +103,10 @@ export const requireMcpOutput = (
   if (contract.name !== operation)
     throw new Error(`${operation} received the ${contract.name} contract`);
   const text = jsonValue(result);
-  // parse on a contract union widens to every contract's output; the guard
-  // above bound this contract to the operation's name.
   const output = /** @type {ToolOutput<NamedToolContract<N>>} */ (
     contract.outputSchema.parse(text)
   );
   if (result.structuredContent !== undefined) {
-    // The producer emits both representations from the same JSON value.
-    // Compare before schema projection can discard disagreeing source fields.
     if (!isDeepStrictEqual(text, result.structuredContent))
       throw new Error(`${operation} text and structured results disagree`);
   }

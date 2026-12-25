@@ -10,7 +10,6 @@ workspaceCliTest(
   async ({ cli, workspace }) => {
     const registration = workspace.path("missing-ida.json");
     const target = await workspace.write("target.elf", elf(2, 1, 62));
-    // The readiness owner is the oracle for the repair the caller receives.
     const config = parseConfig({ REA_IDA_MCP_CONFIG: registration });
     if (!config.ok) throw config.error;
     const ida = new IdaProvider(config.value, {}, () => {

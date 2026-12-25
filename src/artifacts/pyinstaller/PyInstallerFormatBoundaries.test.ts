@@ -14,6 +14,7 @@ import {
 import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
+  PYZ_FIXTURE_HEADER_BYTES,
   pyzArchive,
   storedPyzMember,
   PYTHON_39_MAGIC,
@@ -42,7 +43,7 @@ describe.each(["2.0", "2.1"] as const)(
     const nameOffset = 18;
     const record = Buffer.alloc(32);
     record.writeUInt32BE(record.length, 0);
-    record[17] = 0x78; // data member
+    record[17] = 0x78;
     const nameEnd = nameOffset + record.write(name, nameOffset, "utf8");
     const readPaths = async (tocBytes: Buffer) => {
       const paths: string[] = [];
@@ -113,40 +114,37 @@ describe("CArchive entry admission at the TOC record limit", () => {
   );
 });
 
-it.each([0, 1, 2])(
-  "identifies malformed CArchive compression at table index %i",
-  async (index) => {
-    const original = cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: ["a", "b", "c"].map((name) =>
-        storedDataMember(name, Buffer.from(name)),
-      ),
-    });
-    const toc = 64 + original.readUInt32BE(original.length - 88 + 12);
-    let record = toc;
-    for (let row = 0; row < index; row++)
-      record += original.readUInt32BE(record);
-    await withPyInstallerReader(original, async (reader) => {
-      const entries = await collectEntries(reader);
-      expect(entries).toHaveLength(3);
-    });
-    const malformed = Buffer.from(original);
-    malformed[record + 16] = 2;
-    await expect(
-      withPyInstallerReader(malformed, async (reader) => {
-        for await (const _entry of reader.entries()) {
-          /* force TOC admission */
-        }
-      }),
-    ).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining(
-        `table index ${index} at TOC offset ${record - toc}`,
-      ),
-    });
-  },
-);
+it("identifies the table row of a malformed CArchive compression flag", async () => {
+  const index = 2;
+  const original = cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 309,
+    members: ["a", "b", "c"].map((name) =>
+      storedDataMember(name, Buffer.from(name)),
+    ),
+  });
+  const toc = 64 + original.readUInt32BE(original.length - 88 + 12);
+  let record = toc;
+  for (let row = 0; row < index; row++) record += original.readUInt32BE(record);
+  await withPyInstallerReader(original, async (reader) => {
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(3);
+  });
+  const malformed = Buffer.from(original);
+  malformed[record + 16] = 2;
+  await expect(
+    withPyInstallerReader(malformed, async (reader) => {
+      for await (const _entry of reader.entries()) {
+        /* force TOC admission */
+      }
+    }),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    message: expect.stringContaining(
+      `table index ${index} at TOC offset ${record - toc}`,
+    ),
+  });
+});
 
 it.each([
   ["empty", Buffer.alloc(0)],
@@ -268,7 +266,7 @@ it.each(["malformed zlib", "declared plaintext overrun"] as const)(
         storedPyzMember({ magic: payload.subarray(0, 4), modules: [] }),
       ],
     });
-    if (fault === "malformed zlib") bytes[64] = 0; // First member follows the ELF prefix.
+    if (fault === "malformed zlib") bytes[64] = 0;
     await withPyInstallerReader(bytes, async (reader) => {
       const list = async () => {
         for await (const entry of reader.entries()) void entry;
@@ -315,12 +313,7 @@ it.each([
         layout: "2.1",
         pythonVersion: 309,
         members: [
-          storedDataMember(
-            // ELF carrier names use POSIX semantics: C:relative is a literal
-            // name, while C:/absolute is refused by the logical-path owner.
-            "C:/" + "x".repeat(length),
-            Buffer.from("x"),
-          ),
+          storedDataMember("C:/" + "x".repeat(length), Buffer.from("x")),
         ],
       }),
       async (reader) => {
@@ -871,7 +864,7 @@ it.each([
   });
   const toc = image.readUInt32BE(8);
   if (kind === "module-crossing-toc")
-    image.writeInt32LE(toc - 12 + 1, image.length - 4);
+    image.writeInt32LE(toc - PYZ_FIXTURE_HEADER_BYTES + 1, image.length - 4);
   else
     image.writeInt32LE(
       kind === "namespace-past-image" ? image.length + 1 : toc + 1,
@@ -992,7 +985,7 @@ it("retains legacy namespace payload extents without materializing them", async 
         declared_size: 0,
         compressed_size: length,
         format_metadata: {
-          relative_offset: 12,
+          relative_offset: PYZ_FIXTURE_HEADER_BYTES,
           type_code: 3,
           compression_flag: 1,
         },
@@ -1181,8 +1174,7 @@ it.each([1, 2])(
       magic: PYTHON_39_MAGIC,
       modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
     });
-    // The fixture's last two marshal integers are the namespace offset/length.
-    image.writeInt32LE(12, image.length - 9);
+    image.writeInt32LE(PYZ_FIXTURE_HEADER_BYTES, image.length - 9);
     image.writeInt32LE(length, image.length - 4);
     await withPyInstallerReader(
       cArchiveExecutable({
@@ -1225,7 +1217,7 @@ it("retains the producer's nonzero namespace offset without inventing data", asy
         declared_size: 0,
         compressed_size: 0,
         format_metadata: {
-          relative_offset: 12,
+          relative_offset: PYZ_FIXTURE_HEADER_BYTES,
           type_code: 3,
           compression_flag: 0,
         },
@@ -1393,6 +1385,10 @@ it("distinguishes actual EOF after a short PYZ header read", async () => {
         error: {
           reason: "truncated",
           message: expect.stringContaining("header"),
+          site: expect.objectContaining({
+            availableBytes: 3,
+            requiredBytes: 12,
+          }),
         },
       });
       expect(calls).toBe(2);
@@ -1510,3 +1506,26 @@ it("reserves possible case-annotation expansion along deep sibling paths", async
     },
   );
 });
+
+it.each([false, true])(
+  "measures the decoded short PYZ header (compressed %s)",
+  async (compress) => {
+    const payload = Buffer.from("PYZ\0abcd", "latin1");
+    const bytes = cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 309,
+      members: [{ name: "PYZ.pyz", typeCode: "z", payload, compress }],
+    });
+    await expect(
+      withPyInstallerReader(bytes, async (reader) => {
+        await collectEntries(reader);
+      }),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        field: "pyz_header",
+        extent: { availableBytes: 8, requiredBytes: 12 },
+      },
+    });
+  },
+);

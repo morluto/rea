@@ -1,4 +1,3 @@
-/** One host owns these exact close capabilities; a released peer stays released. */
 export class CapabilityScope {
   readonly #pending = new Map<string, () => Promise<void>>();
   #accepting = true;
@@ -15,7 +14,6 @@ export class CapabilityScope {
     return value;
   }
 
-  /** Join concurrent closes, retaining only failed owners for the next retry. */
   close(): Promise<void> {
     this.#accepting = false;
     this.#closing ??= Promise.allSettled(

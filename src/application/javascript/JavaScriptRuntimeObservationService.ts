@@ -23,7 +23,6 @@ import {
   javascriptRuntimeTargetListSchema,
 } from "../../domain/javascript/javascriptRuntimeObservation.js";
 
-/** List targets exposed by the explicitly selected loopback Inspector. */
 export const listJavaScriptRuntimeTargets = async (
   provider: JavaScriptRuntimeObservationPort | undefined,
   input: ListJavaScriptRuntimeTargetsInput,
@@ -53,7 +52,6 @@ export const listJavaScriptRuntimeTargets = async (
   );
 };
 
-/** Observe one attach-only Inspector target selected by the request. */
 export const observeJavaScriptRuntime = async (
   provider: JavaScriptRuntimeObservationPort | undefined,
   input: ObserveJavaScriptRuntimeInput,
@@ -116,7 +114,6 @@ export const observeJavaScriptRuntime = async (
   );
 };
 
-/** Shape-valid observations still must identify the caller-selected request. */
 const runtimeSelectionFailure = (
   input: ObserveJavaScriptRuntimeInput,
   report: JavaScriptRuntimeObservation,

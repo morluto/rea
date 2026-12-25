@@ -3,7 +3,6 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { SqliteDatabaseService } from "../../../src/application/sqlite/SqliteDatabaseService.js";
@@ -23,6 +22,7 @@ import {
   createSqliteDatabaseFixture,
   SQLITE_NATIVE_LIMITS_AVAILABLE,
 } from "../../fixtures/sqlite/database.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -56,7 +56,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         descriptorCleanup.handles.push(handle);
         const close = handle.close.bind(handle);
         handle.close = async () => {
-          // FileHandle.close also asks attached streams to close the invalidated handle.
           if (handle.fd < 0) {
             await close();
             return;
@@ -111,19 +110,7 @@ const fixture = async (
             spawn.arguments[2] ?? "",
           ],
         });
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        arguments: spawn.arguments.map((argument, index) =>
-          index === 1
-            ? fileURLToPath(
-                new URL(
-                  "../../../dist/sqlite/SqliteDatabaseWorker.js",
-                  import.meta.url,
-                ),
-              )
-            : argument,
-        ),
-      });
+      return launchSqliteWorker(spawn);
     },
     async () => {
       const root = await PrivateRuntimeRoot.create({ parent: workspace.root });
@@ -386,8 +373,6 @@ it("retains reply-read cancellation and retries the failed reply descriptor clos
       },
     },
   };
-  // Windows cannot remove a private root while the reply descriptor is open;
-  // the retained cancellation is then reported as the root cleanup's cause.
   expect(projectAnalysisError(result.error)).toMatchObject(
     process.platform === "win32"
       ? {

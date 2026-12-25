@@ -2,7 +2,6 @@ import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnec
 import { structured, text } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
@@ -23,9 +22,8 @@ import { createManagedBinarySession } from "../../../src/composition/binary.js";
 import { startMcpTransport } from "../../../src/main/transport.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import { fileURLToPath } from "node:url";
 import {
   createSqliteDatabaseFixture,
   SQLITE_NATIVE_LIMITS_AVAILABLE,
@@ -41,7 +39,10 @@ import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCap
 import { unsupportedTarget } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { JavaScriptRuntimeObservationPort } from "../../../src/ports/javascript/JavaScriptRuntimeObservationPort.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  linkFixtureClient,
+  connectFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<void> }> = [];
 
@@ -54,20 +55,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const runtimeRoot = phaseGate();
     const provider = new SqliteDatabaseProvider(
       process.env,
-      (spawn) =>
-        spawnOwnedProviderProcess({
-          ...spawn,
-          arguments: spawn.arguments.map((argument, index) =>
-            index === 1
-              ? fileURLToPath(
-                  new URL(
-                    "../../../dist/sqlite/SqliteDatabaseWorker.js",
-                    import.meta.url,
-                  ),
-                )
-              : argument,
-          ),
-        }),
+      launchSqliteWorker,
       async () => {
         const root = await PrivateRuntimeRoot.create({
           parent: workspace.root,
@@ -81,15 +69,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       { kind: "session", session },
       { sqliteDatabase: new SqliteDatabaseService(provider) },
     );
-    const client = new Client(
-      { name: "sqlite-admission", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "sqlite-admission",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const inspection = client.callTool({
         name: "inspect_sqlite_database",
         arguments: { path: database.path, table: "records", columns: ["id"] },
@@ -112,7 +96,6 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         normalized_result: { rows: { columns: ["id"], returned_rows: 3 } },
       });
       expect(await closing).toMatchObject({ ok: true });
-      // Engine cleanup waits for admission but preserves the completed fact.
       expect(session.evidenceById(evidenceId)?.evidence_id).toBe(evidenceId);
       expect(closed).toBe(true);
     } finally {
@@ -134,20 +117,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     let removalAllowed = false;
     const provider = new SqliteDatabaseProvider(
       process.env,
-      (spawn) =>
-        spawnOwnedProviderProcess({
-          ...spawn,
-          arguments: spawn.arguments.map((argument, index) =>
-            index === 1
-              ? fileURLToPath(
-                  new URL(
-                    "../../../dist/sqlite/SqliteDatabaseWorker.js",
-                    import.meta.url,
-                  ),
-                )
-              : argument,
-          ),
-        }),
+      launchSqliteWorker,
       async () => {
         const root = await PrivateRuntimeRoot.create({
           parent: workspace.root,
@@ -169,18 +139,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       { kind: "session", session },
       { sqliteDatabase: new SqliteDatabaseService(provider) },
     );
-    const client = new Client(
-      {
-        name: "sqlite-retained-observation",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "sqlite-retained-observation",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const result = await client.callTool({
         name: "inspect_sqlite_database",
         arguments: { path: database.path, table: "records", columns: ["id"] },
@@ -410,16 +373,12 @@ it("closes the bound Go, IL2CPP and web-capture services and retries failed shut
       },
     },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "bound-service-lifecycle", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const result = await client.callTool({
       name: "inspect_go_binary",
       arguments: { path: "/tmp/go-fixture" },

@@ -24,7 +24,6 @@ it("whole executable copying rejects pre-copy replacement and retains captured b
       ok: false,
       error: { userMessage: expect.stringContaining("changed before launch") },
     });
-    // A failed copy remains in the owned session directory; use a new destination.
     const capturedPath = join(root, "captured-image");
     await writeFile(source, selected);
     const captured = await resources.run(() =>

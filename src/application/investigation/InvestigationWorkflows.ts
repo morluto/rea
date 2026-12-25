@@ -11,7 +11,9 @@ import {
 } from "../../domain/changedBehavior.js";
 import { buildCallPath } from "../../domain/callPath.js";
 import { correlateStaticAndRuntime } from "../../domain/staticRuntimeCorrelation.js";
-import { verifyReconstruction } from "../../domain/reconstructionVerification.js";
+import { verifyReconstructionSteps } from "../../domain/reconstructionVerification.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { reconstructionVerificationInputSchema } from "../../domain/reconstructionVerificationSchemas.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import {
@@ -140,7 +142,6 @@ const finish = (
     : unknown;
 };
 
-/** Compose exact existing dossiers without starting a provider or resending payloads. */
 export const buildCallPathEvidence = retainedEvidenceWorkflow(
   "build_call_path",
   callPathRequestSchema,
@@ -160,9 +161,6 @@ export const buildCallPathEvidence = retainedEvidenceWorkflow(
         parameters: {
           start: input.start.address,
           goal: input.goal.address,
-          // Omission and an explicit count preference are different requests, so
-          // record one only when the caller selected it. The effective default is
-          // applied by buildCallPath, where the count is consumed.
           ...(input.max_paths === undefined
             ? {}
             : { max_paths: input.max_paths }),
@@ -189,7 +187,6 @@ export const buildCallPathEvidence = retainedEvidenceWorkflow(
   },
 );
 
-/** Aggregate caller-selected comparisons and preserve their exact source closure. */
 export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
   "find_changed_behavior",
   changedBehaviorInputSchema,
@@ -228,7 +225,6 @@ export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
   },
 );
 
-/** Keep correlation hypotheses explicit while resolving record transport centrally. */
 export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   "correlate_static_and_runtime",
   staticRuntimeCorrelationRequestSchema,
@@ -269,18 +265,14 @@ export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   },
 );
 
-/**
- * Verify a reconstruction specification against the session's immutable
- * Evidence bundle. The verification reads the bundle in place, so it retains
- * no sources; its links name the exact session records it relied on.
- */
-export const verifyReconstructionEvidence = (
+export const verifyReconstructionEvidence = async (
   input: unknown,
   reader: Pick<
     EvidenceReader,
     "evidenceForAnalysis" | "immutableEvidenceBundle"
   >,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
+  signal: AbortSignal,
+): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
   const parsed = reconstructionVerificationInputSchema.safeParse(input);
   if (!parsed.success)
     return err(
@@ -292,10 +284,20 @@ export const verifyReconstructionEvidence = (
       ),
     );
   try {
-    const result = verifyReconstruction(
+    const steps = verifyReconstructionSteps(
       parsed.data.specification,
       reader.immutableEvidenceBundle(),
     );
+    let step = steps.next();
+    while (!step.done) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) {
+        steps.return(undefined as never);
+        return err(cancelledBy("verify_reconstruction", signal));
+      }
+      step = steps.next();
+    }
+    const result = step.value;
     return finish(
       reader,
       [],

@@ -48,8 +48,6 @@ it.each(["procedure_callees", "xrefs"] as const)(
         operation,
         operation === "xrefs" ? { address: "0x3000" } : { procedure: "0x1000" },
       );
-      // Observe the actual shared-slot request rather than using a sleep to
-      // guess whether the reference query reached its admission boundary.
       await expect
         .poll(() => grants.filter(({ owner }) => owner === budget).length)
         .toBe(2);

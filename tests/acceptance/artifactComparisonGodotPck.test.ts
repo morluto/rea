@@ -23,8 +23,6 @@ const member = (evidence: Evidence) => {
 it("pairs a Godot PCK member across stored res:// spellings", async () => {
   const { inspect, compare } = await connectPackComparison();
 
-  // Godot 4.3 exports store res:// paths and 4.4.1 exports do not. Godot
-  // looks both up by the same simplified path, which logical_path holds.
   const prefixed = await inspect("prefixed.pck", {
     path: "res://scenes/main.gd",
     data: "extends Node\n",
@@ -90,8 +88,6 @@ it("compares encryption and declared MD5 without claiming content equality", asy
       dimensions: ["availability"],
     },
   ]);
-  // An all-zero MD5 is not a declared claim. The one-sided claim is the
-  // metadata difference; the reader's note is not compared.
   const unclaimed = await inspect("unclaimed.pck", {
     path: script.path,
     data: "ciphertext D!",
@@ -106,8 +102,6 @@ it("compares encryption and declared MD5 without claiming content equality", asy
       dimensions: ["metadata", "availability"],
     },
   ]);
-  // Claims that differ declare different content, but REA cannot verify
-  // them, so the difference is known and the content change is not.
   const edited = await encrypted(
     "edited.pck",
     "ciphertext C!",

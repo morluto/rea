@@ -14,14 +14,6 @@ import {
   bindArtifactFileCleanup,
 } from "./ArtifactFileOperation.js";
 
-/**
- * Translate one artifact boundary failure while retaining cleanup evidence. A
- * broken internal assumption is a REA defect, not an artifact read failure, so
- * it is rethrown for the provider adapter to report.
- *
- * A format owner's refusal of the bytes becomes the target failure of `path`,
- * the target the caller selected, whichever member the reader was reading.
- */
 export const translateArtifactFailure = (
   operation: string,
   path: string,
@@ -40,18 +32,12 @@ export const translateArtifactFailure = (
       );
     return error;
   }
-  // Keep typed Evidence and other analysis failures instead of reducing them to I/O.
   if (cause instanceof AnalysisError) return cause;
   return new ArtifactOperationError(operation, "io", undefined, undefined, {
     cause,
   });
 };
 
-/**
- * Translate a reader failure of the operation rather than of its target, such
- * as a cancellation or a cleanup failure. A format owner's refusal is a
- * target failure and needs {@link translateArtifactFailure} with its path.
- */
 export const translateArtifactOperationFailure = (
   operation: string,
   cause: ArtifactReaderFailure,
@@ -107,11 +93,6 @@ export const translateArtifactOperationFailure = (
   return error;
 };
 
-/**
- * The target failure a reader's format owner raised, as the refusal of
- * `path`, with the reader's cleanup and completed observation. Undefined when
- * `cause` is not a format owner's refusal.
- */
 export const artifactReaderTargetFailure = (
   operation: string,
   path: string,
@@ -127,10 +108,6 @@ export const artifactReaderTargetFailure = (
       })
     : undefined;
 
-/**
- * The operation reason of a reader failure that carries no target failure.
- * A target reason without the owner's facts is a reader defect.
- */
 export const artifactOperationReason = (
   cause: ArtifactReaderFailure,
 ): ArtifactOperationError["reason"] => {

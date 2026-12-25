@@ -35,6 +35,7 @@ import {
   elfCompressedBody,
   elfDebugImage,
   elfImage,
+  frameUnit,
   gnuZdebugBody,
   macho64,
   namedUnit,
@@ -75,6 +76,62 @@ const manyProductiveFrames = (count: number): Buffer => {
     frame.copy(bytes, index * frame.length);
   return bytes;
 };
+
+it("reports a zero attribute name without decoding facts from its malformed table", async () => {
+  const result = await inspect(
+    elfDebugImage({
+      abbrev: compileUnitAbbrev([
+        { name: 0, form: 0x0b },
+        { name: 0x03, form: 0x08 },
+      ]),
+      info: compileUnit({
+        attributes: [Buffer.from([0x7f]), Buffer.from("main.c\0")],
+      }),
+    }),
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value).toMatchObject({
+    total_units: 1,
+    coverage: { status: "complete", reason: null },
+    units: [
+      {
+        die_complete: false,
+        name: { state: "unknown", value: null },
+        issues: [
+          {
+            code: "abbrev_malformed",
+            detail: expect.any(String),
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("keeps a zero form incomplete and accepts an unknown nonzero attribute", async () => {
+  for (const attribute of [
+    { name: 0x25, form: 0 },
+    { name: 0x2001, form: 0x0b },
+  ]) {
+    const valid = attribute.form !== 0;
+    const result = await inspect(
+      elfDebugImage({
+        abbrev: compileUnitAbbrev([attribute, { name: 0x03, form: 0x08 }]),
+        info: compileUnit({
+          attributes: [Buffer.from([0x7f]), Buffer.from("main.c\0")],
+        }),
+      }),
+    );
+    if (!result.ok) throw result.error;
+    const unit = result.value.units[0]!;
+    expect(unit.die_complete).toBe(valid);
+    expect(unit.name).toEqual({
+      state: valid ? "present" : "unknown",
+      value: valid ? "main.c" : null,
+    });
+    expect(unit.issues.length === 0).toBe(valid);
+  }
+});
 
 it("cancels a many-frame compressed DWARF section", async () => {
   const plain = Buffer.alloc(32, 0x61);
@@ -140,6 +197,28 @@ it("reads a little-endian ELF unit and refuses architecture on a thin file", asy
       issues: [{ path: ["architecture"] }],
     });
   }
+});
+
+it("pages units through next_offset until the last page", async () => {
+  const units = ["a.c", "b.c", "c.c"].map((name) => namedUnit({ name }));
+  const image = elfDebugImage({
+    info: Buffer.concat(units.map(({ info }) => info)),
+    abbrev: units[0]!.abbrev,
+  });
+  const first = await inspect(image, { limit: 2 });
+  if (!first.ok) throw first.error;
+  expect(first.value.total_units).toBe(3);
+  expect(first.value.units.map((unit) => unit.name.value)).toEqual([
+    "a.c",
+    "b.c",
+  ]);
+  expect(first.value.page).toEqual({ offset: 0, limit: 2, next_offset: 2 });
+  const next = first.value.page.next_offset;
+  if (next === null) throw new Error("Expected a next page");
+  const last = await inspect(image, { offset: next, limit: 2 });
+  if (!last.ok) throw last.error;
+  expect(last.value.units.map((unit) => unit.name.value)).toEqual(["c.c"]);
+  expect(last.value.page).toEqual({ offset: 2, limit: 2, next_offset: null });
 });
 
 it("reads a big-endian ELF unit", async () => {
@@ -357,13 +436,10 @@ it("bounds individual PE long names with max_structure_bytes before decoding", a
     },
   ]);
 
-  // Admitted under the default 16 MiB max_structure_bytes (no 65,536-byte fixed cap).
   const admitted = await inspect(image);
   if (!admitted.ok) throw admitted.error;
   expect(admitted.value.debug_info).toBe("absent");
 
-  // Refused before decoding when max_structure_bytes (even above 2 * 65,536) is
-  // below the 200,000-byte UTF-16 reservation.
   const decode = vi.spyOn(Buffer.prototype, "toString");
   try {
     const refused = await inspect(image, { max_structure_bytes: 150_000 });
@@ -398,7 +474,6 @@ it("bounds individual PE long names with max_structure_bytes before decoding", a
     decode.mockRestore();
   }
 
-  // Raising max_structure_bytes admits the same image.
   const raised = await inspect(image, { max_structure_bytes: 200_000 });
   if (!raised.ok) throw raised.error;
   expect(raised.value.debug_info).toBe("absent");
@@ -466,9 +541,6 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
     { name: "/32", body: named.info },
     { name: ".debug_abbrev", body: named.abbrev },
   ]);
-  // With PointerToSymbolTable == 0 and NumberOfSymbols == 0, offset 0 holds
-  // "MZ\0\0" (0x00005A4D = 23117). Padding the image past 23117 bytes and
-  // placing ".debug_info\0" at DOS header offset 32 must not resolve /32.
   const zeroCount = Buffer.alloc(Math.max(base.length, 0x5a4d + 4));
   base.copy(zeroCount);
   zeroCount.write(".debug_info\0", 32, "latin1");
@@ -477,8 +549,6 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
   zeroCount.writeUInt32LE(0, pe + 16);
   const readZeroCount = await inspect(zeroCount);
 
-  // With PointerToSymbolTable == 0 and NumberOfSymbols == 1, 0 + 18 lands in
-  // the DOS header at offset 18; it must still be rejected as unavailable.
   const nonZeroCount = Buffer.from(
     peImage([
       { name: "/4", body: named.info },
@@ -506,16 +576,12 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
     });
   }
 
-  // A normal PE with PointerToSymbolTable == 0 and only short section names
-  // remains valid and reports debug_info as absent.
   const shortOnly = await inspect(
     peImage([{ name: ".text", body: Buffer.alloc(4) }]),
   );
   if (!shortOnly.ok) throw shortOnly.error;
   expect(shortOnly.value.debug_info).toBe("absent");
 
-  // A valid PE with PointerToSymbolTable > 0 and NumberOfSymbols > 0 still
-  // resolves the COFF string table immediately after the symbol table.
   const withSymbol = peImage([
     { name: ".debug_info", body: named.info },
     { name: ".debug_abbrev", body: named.abbrev },
@@ -622,7 +688,6 @@ it("charges failed decompression attempts against the shared allowance", async (
   const bytes = Buffer.alloc(allowance);
   for (const gnu of [false, true]) {
     const body = gnu ? gnuZdebugBody(bytes) : elfCompressedBody(bytes, "zlib");
-    // Corrupt the checksum after the stream has produced its output.
     body[body.length - 1] = body[body.length - 1]! ^ 1;
     const image = elfImage({
       sections: Array.from({ length: 32 }, () => ({
@@ -662,7 +727,6 @@ it("charges valid empty streams against the shared allowance", async () => {
 
 it("charges zero-output streams with bad checksums against the shared allowance", async () => {
   const empty = elfCompressedBody(Buffer.alloc(0), "zlib");
-  // Insert non-final empty stored blocks after the ELF and zlib headers.
   const blocks = Buffer.alloc(5 * 2048);
   for (let at = 0; at < blocks.length; at += 5)
     blocks.set([0, 0, 0, 0xff, 0xff], at);
@@ -890,7 +954,6 @@ it("reads units from an unmapped Mach-O __DWARF segment", async () => {
       { name: "__debug_abbrev", body: named.abbrev },
     ],
   });
-  // LC_SEGMENT_64 retains its file range but has no VM mapping or protections.
   bytes.writeBigUInt64LE(0n, 32 + 32);
   bytes.writeUInt32LE(0, 32 + 56);
   bytes.writeUInt32LE(0, 32 + 60);
@@ -912,7 +975,7 @@ it("reports unread .debug_info copies as partial and groups repeated omissions",
   expect(read.value.coverage).toEqual({
     status: "partial",
     reason:
-      "3 further .debug_info section(s) were not read, so total_units covers the first only.",
+      "3 further .debug_info section(s) were not read, so total_units covers only the copy that was read.",
   });
   expect(
     read.value.omissions.filter(({ name }) => name === ".debug_info"),
@@ -920,9 +983,202 @@ it("reports unread .debug_info copies as partial and groups repeated omissions",
     {
       name: ".debug_info",
       reason:
-        "Duplicate section; the first file-backed copy was read (3 sections)",
+        "Duplicate section; another file-backed copy was read (3 sections)",
     },
   ]);
+});
+
+it("reads the .debug_info outside a section group before grouped copies", async () => {
+  const grouped = namedUnit({ name: "grouped.c" });
+  const named = namedUnit({ name: "compiled.c" });
+  const read = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_info", body: named.info },
+        { name: ".debug_abbrev", body: named.abbrev },
+      ],
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.units.map((unit) => unit.name.value)).toEqual([
+    "compiled.c",
+  ]);
+  expect(read.value.coverage).toEqual({
+    status: "partial",
+    reason:
+      "2 further .debug_info section(s) were not read, so total_units covers only the copy that was read.",
+  });
+});
+
+it("keeps companion section selection for an ELF object with only grouped info", async () => {
+  const grouped = namedUnit({ version: 5, name: "grouped.cpp" });
+  const read = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info", body: grouped.info, flags: 0x200n },
+        { name: ".debug_abbrev", body: grouped.abbrev, flags: 0x200n },
+        { name: ".debug_abbrev", body: compileUnitAbbrev([]) },
+      ],
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.units).toMatchObject([
+    {
+      unit_type: 1,
+      name: { state: "present", value: "grouped.cpp" },
+      producer: { state: "present", value: "clang" },
+    },
+  ]);
+  expect(read.value.coverage.status).toBe("complete");
+});
+
+it("reports DWARF 4 type unit sections it does not read as partial", async () => {
+  const named = namedUnit({ name: "types.c" });
+  const types = frameUnit(Buffer.alloc(24, 1));
+  const unread = (names: string) =>
+    `Type units in ${names} were not read, so total_units does not count them.`;
+  const cases: readonly [Buffer, string, string][] = [
+    [
+      elfDebugImage(named, { extra: [{ name: ".debug_types", body: types }] }),
+      ".debug_types",
+      "Type units in this section are not read",
+    ],
+    [
+      elfDebugImage(named, {
+        extra: [
+          { name: ".zdebug_types", body: gnuZdebugBody(types) },
+          { name: ".zdebug_types", body: gnuZdebugBody(types) },
+        ],
+      }),
+      ".zdebug_types",
+      "Type units in this section are not read (2 sections)",
+    ],
+    [
+      peImage([
+        { name: ".debug_info", body: named.info },
+        { name: ".debug_abbrev", body: named.abbrev },
+        { name: ".debug_types", body: types },
+      ]),
+      ".debug_types",
+      "Type units in this section are not read",
+    ],
+    [
+      macho64({
+        cpuType: CPU_ARM64,
+        sections: [
+          { name: "__debug_info", body: named.info },
+          { name: "__debug_abbrev", body: named.abbrev },
+          { name: "__debug_types", body: types },
+        ],
+      }),
+      "__debug_types",
+      "Type units in this section are not read",
+    ],
+    [
+      macho64({
+        cpuType: CPU_ARM64,
+        sections: [
+          { name: "__debug_info", body: named.info },
+          { name: "__debug_abbrev", body: named.abbrev },
+          { name: "__zdebug_types", body: gnuZdebugBody(types) },
+        ],
+      }),
+      "__zdebug_types",
+      "Type units in this section are not read",
+    ],
+  ];
+  for (const [image, name, reason] of cases) {
+    const read = await inspect(image);
+    if (!read.ok) throw read.error;
+    expect(read.value.units.map((unit) => unit.name.value)).toEqual([
+      "types.c",
+    ]);
+    expect(read.value.total_units).toBe(1);
+    expect(read.value.coverage).toEqual({
+      status: "partial",
+      reason: unread(name),
+    });
+    expect(read.value.limitations).toContain(unread(name));
+    expect(read.value.omissions).toContainEqual({ name, reason });
+  }
+});
+
+it("reports type units beside an unread or absent .debug_info", async () => {
+  const types = frameUnit(Buffer.alloc(24, 1));
+  const split = await inspect(
+    elfImage({
+      sections: [
+        { name: ".debug_info.dwo", body: namedUnit().info },
+        { name: ".debug_types.dwo", body: types },
+      ],
+    }),
+  );
+  if (!split.ok) throw split.error;
+  expect(split.value.coverage).toEqual({
+    status: "partial",
+    reason:
+      "Type units in .debug_types.dwo were not read, so total_units does not count them. Split DWARF section .debug_info.dwo is not read",
+  });
+  const named = namedUnit();
+  const copies = await inspect(
+    elfDebugImage(named, {
+      extra: [
+        { name: ".debug_info", body: named.info },
+        { name: ".debug_types", body: types },
+      ],
+    }),
+  );
+  if (!copies.ok) throw copies.error;
+  expect(copies.value.coverage).toEqual({
+    status: "partial",
+    reason:
+      "Type units in .debug_types were not read, so total_units does not count them. 1 further .debug_info section(s) were not read, so total_units covers only the copy that was read.",
+  });
+  const alone = await inspect(
+    elfImage({ sections: [{ name: ".debug_types", body: types }] }),
+  );
+  if (!alone.ok) throw alone.error;
+  expect(alone.value.debug_info).toBe("absent");
+  expect(alone.value.coverage.status).toBe("partial");
+});
+
+it("keeps coverage complete when a type unit section stores no bytes", async () => {
+  const named = namedUnit();
+  const images = [
+    elfDebugImage(named, {
+      extra: [{ name: ".debug_types", body: Buffer.alloc(0) }],
+    }),
+    elfDebugImage(named, {
+      extra: [{ name: ".debug_types", body: Buffer.alloc(24), type: 8 }],
+    }),
+    peImage([
+      { name: ".debug_info", body: named.info },
+      { name: ".debug_abbrev", body: named.abbrev },
+      { name: ".debug_types", body: Buffer.alloc(0) },
+    ]),
+    ...[
+      { segment: "__TEXT", body: Buffer.alloc(24) },
+      { flags: 1, body: Buffer.alloc(24) },
+      { body: Buffer.alloc(0) },
+    ].map((types) =>
+      macho64({
+        cpuType: CPU_ARM64,
+        sections: [
+          { name: "__debug_info", body: named.info },
+          { name: "__debug_abbrev", body: named.abbrev },
+          { name: "__debug_types", ...types },
+        ],
+      }),
+    ),
+  ];
+  for (const image of images) {
+    const read = await inspect(image);
+    if (!read.ok) throw read.error;
+    expect(read.value.coverage).toEqual({ status: "complete", reason: null });
+    expect(JSON.stringify(read.value.omissions)).not.toContain("debug_types");
+  }
 });
 
 it("reads Mach-O compressed line strings under the 16-byte name and only from __DWARF", async () => {

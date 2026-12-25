@@ -31,6 +31,7 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("aggregates comparison Evidence and records an approved runtime gap", async () => {
   const { session, server, client } = await connected();
@@ -161,7 +162,6 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
         typeof message.params.progressToken === "number")
     ) {
       if (preparationToken === undefined) {
-        // The first request cannot advance until this notification is released.
         preparationToken = message.params.progressToken;
         await callPathPreparation.hold();
       } else if (message.params.progressToken !== preparationToken) {
@@ -638,14 +638,10 @@ const connected = async (analysis?: AnalysisOperationPort) => {
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "investigation-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "investigation-test",
+    version: "1",
+  });
   return { session, server, client };
 };
 

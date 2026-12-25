@@ -41,7 +41,6 @@ const doctorState = async (home: string) =>
     })
   ).find(({ client }) => client === "lm_studio");
 
-/** An installed LM Studio home; the pointer and cache layouts are opt-in. */
 const installedHome = async (layout: "default" | "pointer" | "cache") => {
   const home = await createTestTempDirectory("rea-lm-studio-");
   let directory = join(home, ".lmstudio");

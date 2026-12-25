@@ -1,32 +1,10 @@
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { socketResourceOperations } from "./javascriptSocketResource.fixture.js";
 
-/**
- * `tls.connect` builds its secure context before it opens a socket, so a
- * `secureProtocol` Node refuses throws from the call itself and no socket exists.
- *
- * Measured on Node 24.22.1:
- *
- *   secureProtocol "TLS_method", "TLSv1_2_client_method", "SSLv23_method" -> socket
- *   secureProtocol "bogus" / "" / "SSLv3_method" / "TLSv1_3_method" /
- *   "tls_method" / "TLS_METHOD"            -> THREW ERR_TLS_INVALID_PROTOCOL_METHOD
- *   secureProtocol 5 / true / {} / null    -> socket (only a string is checked)
- *   { secureProtocol: "TLS_method", minVersion: "TLSv1.2" }
- *   { secureProtocol: 5, maxVersion: "TLSv1.3" }
- *                                          -> THREW ERR_TLS_PROTOCOL_VERSION_CONFLICT
- *   { secureProtocol: "TLS_method", minVersion: null }  -> socket
- *   { secureProtocol: 0, minVersion: "TLSv1.2" }        -> socket
- *   a truthy secureContext beside any of these           -> socket
- *
- * `net` ignores the member entirely.
- */
 const acquisitionsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import tls from "node:tls";\nimport net from "node:net";\nfunction g(p, ctx) { ${body}; }`,
-  )
-    .resourceOperations.filter(({ kind }) => kind === "acquire")
-    .map(({ kind, method }) => ({ kind, method }));
+  socketResourceOperations(body, "p, ctx");
 
 it.each([
   [

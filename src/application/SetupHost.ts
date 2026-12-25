@@ -1,6 +1,5 @@
 import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   isClientConfigurationCleanupFailure,
   retryClientConfigurationCleanup,
@@ -18,10 +17,8 @@ import {
   currentClientRegistrationCommand,
   defaultClientRegistrationBlocker,
 } from "./ClientRegistrationIdentity.js";
-import {
-  SUPPORTED_NODE_VERSION_PROSE,
-  supportsNodeVersion,
-} from "../domain/runtimeVersion.js";
+import { supportsNodeVersion } from "../domain/runtimeSupport.js";
+import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import {
   runDoctor,
   systemDoctorHost,
@@ -118,13 +115,11 @@ export const filterClientsNeedingConfigure = async (
   return detectedClients.filter((_, index) => needs[index]);
 };
 
-/** Refuse a Node.js runtime REA does not support before any setup work. */
 export const hostRemediation = (host: SetupHost): string | undefined =>
   supportsNodeVersion(host.nodeVersion)
     ? undefined
     : `Install ${SUPPORTED_NODE_VERSION_PROSE} and rerun setup.`;
 
-/** Production setup effects for Hopper, agent configuration, and the canonical skill directory. */
 export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -175,6 +170,7 @@ export const systemSetupHost = (
   ]);
   return {
     platform,
+    architecture: doctorHost.architecture,
     homeDirectory,
     ...(platform === "linux"
       ? {
@@ -260,7 +256,6 @@ export const systemSetupHost = (
               download: result.download,
               distribution: result.distribution,
             });
-            // A failed vendor request is already described by its owned facts.
             const detail =
               result.download !== undefined
                 ? undefined
@@ -315,7 +310,7 @@ export const systemSetupHost = (
           cleanup.admit(publisher);
         }
       }),
-    detectedClients: () => detectClients(homeDirectory, platform, environment),
+    detectedClients: detectClients,
     supportedClients: () =>
       resolveSupportedClients(
         homeDirectory,
@@ -480,18 +475,11 @@ const configurationCleanupError = (
   return error;
 };
 
-/** Detect supported agents from their config files or stable installation markers. */
-export const detectClients = async (
-  home: string,
-  platform: NodeJS.Platform = HOST_PLATFORM.platform,
-  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+const detectClients = async (
+  candidates: readonly SetupClient[],
 ): Promise<readonly SetupClient[]> => {
   const detected: SetupClient[] = [];
-  for (const candidate of await resolveSupportedClients(
-    home,
-    platform,
-    environment,
-  )) {
+  for (const candidate of candidates) {
     if (
       candidate.configPathError !== undefined ||
       candidate.registrationApplicability === true
@@ -513,7 +501,6 @@ const exists = async (path: string): Promise<boolean> => {
     await access(path);
     return true;
   } catch (cause: unknown) {
-    // best-effort cleanup: optional host probing; absence means unavailable.
     void cause;
     return false;
   }

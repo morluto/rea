@@ -4,22 +4,34 @@ import { dexDescriptorSchema } from "./dexTypes.js";
 
 const count = z.int().nonnegative().safe();
 
-/** One original ACC_NATIVE declaration, before decompiler class deduplication. */
 export const androidNativeDeclarationSchema = z.strictObject({
   source_index: count,
   class_name: z.string().min(1),
   method_name: z.string().min(1),
   descriptor: dexDescriptorSchema,
   dex_entry: z.string().min(1),
-  /** Central-directory ordinal; duplicate names are explicitly unsupported. */
   dex_entry_index: count,
-  /** Class-definition ordinal within this DEX. */
   class_index: count,
-  /** Method-reference index in the originating DEX. */
   method_index: count,
+  declared_as: z.literal("jna-interface").exactOptional(),
 });
 
-/** Split requirements the bridge reads from the root manifest, or why they are unknown. */
+export const androidJnaRegistrationSchema = z.strictObject({
+  class_names: z.array(z.string().min(1)),
+  other_class_sources: z.array(z.string().min(1)),
+  mapping: z.enum(["direct", "interface"]),
+  call_site: z.strictObject({
+    class_name: z.string().min(1),
+    method_name: z.string().min(1),
+    descriptor: dexDescriptorSchema,
+    dex_entry: z.string().min(1),
+    code_unit_offset: count,
+  }),
+  library_names: z.array(z.string()),
+  other_name_sources: z.array(z.string().min(1)),
+  custom_options: z.boolean(),
+});
+
 export const androidManifestSplitsSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("observed"),
@@ -29,10 +41,10 @@ export const androidManifestSplitsSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unknown"), reason: z.string().min(1) }),
 ]);
 
-/** Scope is standard root classes*.dex members, never runtime-loaded code. */
 export const androidNativeDeclarationsSchema = z.strictObject({
   scope: z.literal("apk-root-dex-declarations"),
   methods: z.array(androidNativeDeclarationSchema),
+  jna_registrations: z.array(androidJnaRegistrationSchema),
   coverage: z.strictObject({
     status: coverageStatusSchema,
     dex_entries: count,
@@ -41,7 +53,6 @@ export const androidNativeDeclarationsSchema = z.strictObject({
     examined_methods: count,
   }),
   unknowns: z.array(z.string()),
-  /** Root manifest split requirements; required splits can carry native libraries. */
   manifest_splits: androidManifestSplitsSchema,
 });
 

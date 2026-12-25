@@ -25,7 +25,6 @@ import {
 } from "../../domain/engineCloseReport.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 
-/** Synthetic identity for a deterministic provider set. */
 const compositeProviderIdentity = (
   identities: readonly ProviderIdentity[],
 ): ProviderIdentity => ({
@@ -37,7 +36,6 @@ const compositeProviderIdentity = (
   version: null,
 });
 
-/** A retained error needs only the release records, not the clients being closed. */
 const allClientsReleased = (releases: readonly AnalysisCleanupRelease[]) => ({
   get cleanupReleased(): boolean {
     return releases.every((release) => release.cleanupReleased);
@@ -73,8 +71,6 @@ const closeCompositeClients = (
     const failures = outcomes.flatMap(({ providerId, release, result }) =>
       result.ok ? [] : [{ providerId, release, error: result.error }],
     );
-    // A child that released its engine reports it now, even when a sibling
-    // fails: a retry skips that released child and could not report it.
     const report = engineCloseReportOf(...outcomes.map(({ result }) => result));
     if (failures.length === 0) return ok(report);
     if (failures.length === 1) {
@@ -152,7 +148,6 @@ const executeCompositeHealth = async (
   });
 };
 
-/** Deterministically route disjoint operations without eagerly starting children. */
 export class CompositeProvider implements AnalysisProvider {
   readonly #identity: ProviderIdentity;
   readonly #capabilities: readonly CapabilityDescriptor[];
@@ -260,6 +255,12 @@ export class CompositeProvider implements AnalysisProvider {
             )
           : clientFor(provider).execute(operation, parameters, options);
       },
+      sessionResets: () =>
+        [...clients.values()]
+          .flatMap((client) => client.sessionResets?.() ?? [])
+          .sort((left, right) =>
+            compareUnicodeCodePoints(left.provider_id, right.provider_id),
+          ),
       runtimeLineageSnapshots: () =>
         [...clients.values()]
           .flatMap((client) => client.runtimeLineageSnapshots?.() ?? [])
@@ -272,6 +273,10 @@ export class CompositeProvider implements AnalysisProvider {
           .sort((left, right) =>
             compareUnicodeCodePoints(left.provider.id, right.provider.id),
           ),
+      pendingCommandStops: () =>
+        [...clients.values()].flatMap(
+          (client) => client.pendingCommandStops?.() ?? [],
+        ),
       reuseReadiness: () => {
         if (closed) return "blocked";
         const states = [...clients.values()].map(

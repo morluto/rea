@@ -8,17 +8,11 @@ import {
 
 type ToolName = (typeof TOOL_CONTRACTS)[number]["name"];
 
-/** Advertised tool listing shape needed for contract validation. */
 export interface AdvertisedMcpTool {
   readonly name: string;
   readonly inputSchema?: unknown;
 }
 
-/**
- * Assert every named operation is advertised and its input schema compiles,
- * accepts the contract's own examples, and rejects unknown input. The server
- * may present a compacted form of the contract schema.
- */
 export const assertAdvertisedMcpContracts = (
   operationNames: readonly ToolName[],
   tools: readonly AdvertisedMcpTool[],

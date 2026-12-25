@@ -10,6 +10,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { MCUBOOT_INLINE_TLV_LIMIT } from "../domain/firmware/mcuboot.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { buildMcubootImage } from "../domain/firmware/mcuboot.fixture.js";
 import {
   createTestTempDirectory,
@@ -158,8 +159,6 @@ it.each([
 ] as const)(
   "reads the $algorithm key hash of an image signed with $key",
   async ({ algorithm, digestType, signatureType, signature }) => {
-    // MCUboot hashes the header, payload and protected TLVs, which is the
-    // whole image when the unprotected TLV area is omitted.
     const digest = createHash(algorithm)
       .update(buildMcubootImage({ omitUnprotectedTlv: true }))
       .digest();
@@ -306,8 +305,6 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
 });
 
 it("lists a pure Ed25519 signature once and keeps its sig-pure flag as a TLV record", async () => {
-  // imgtool sign --pure --public-key-format full writes the SHA-512 image
-  // digest, then sig-pure, the public key and the signature.
   const digest = createHash("sha512")
     .update(buildMcubootImage({ omitUnprotectedTlv: true }))
     .digest();
@@ -371,8 +368,9 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
       value: Buffer.from([i & 0xff]),
     }),
   );
+  const padding = Buffer.alloc(64 * 1024 + 16, 0xff);
   const swapTrailer = Buffer.concat([
-    Buffer.alloc(16, 0xff),
+    padding,
     Buffer.from([0x77, 0xc2, 0x95, 0xf3]),
   ]);
   const swapImage = buildMcubootImage({
@@ -385,7 +383,21 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
   );
   try {
     const { coverage } = await collectEntriesWithCoverage(swapReader);
-    expect(coverage).toMatchObject([{ status: "unknown" }]);
+    const imageEnd = swapImage.length - swapTrailer.length;
+    const firstNonErased = imageEnd + padding.length;
+    expect(coverage).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining(
+            `${String(swapTrailer.length)} trailing byte(s) starting at offset ${String(imageEnd)}`,
+          ),
+          expect.stringContaining(
+            `first non-erased byte at file offset ${String(firstNonErased)}`,
+          ),
+        ]),
+      },
+    ]);
     expect(swapReader.formatMetadata()).toMatchObject({
       trailing_bytes: swapTrailer.length,
       trailing_erased_only: false,
@@ -396,6 +408,82 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
     );
   } finally {
     await swapReader.close();
+  }
+});
+
+it.each<readonly [string, number, (padding: Buffer) => void, number | null]>([
+  ["0xff erased fill", 64, () => undefined, null],
+  ["0x00 build fill", 64, (padding) => void padding.fill(0, 0, 32), null],
+  ["no padding", 32, () => undefined, null],
+  [
+    "a value inside erased fill",
+    64,
+    (padding) => void padding.write("KEY", 4),
+    36,
+  ],
+  [
+    "a value after a zero start",
+    64,
+    (padding) => void padding.fill(0, 0, 31),
+    63,
+  ],
+  [
+    "a value in the first padding byte",
+    64,
+    (padding) => void padding.fill(0x41, 0, 1),
+    32,
+  ],
+])(
+  "accounts for MCUboot header padding: %s",
+  async (_name, headerSize, mutate, firstOffset) => {
+    const image = buildMcubootImage({ headerSize, includeSha256: false });
+    mutate(image.subarray(32));
+    const reader = new McubootArtifactReader(
+      await writeMcuboot("padding.bin", image),
+    );
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map(({ path }) => path)).toEqual([
+        "payload.bin",
+        "tlv.bin",
+      ]);
+      expect(coverage).toEqual([
+        firstOffset === null
+          ? { status: "complete", limitations: [] }
+          : {
+              status: "unknown",
+              limitations: [
+                `The 32 byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(firstOffset)}. These bytes are not exposed as entries.`,
+              ],
+            },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("fails a file cut inside the unprotected TLV info header", async () => {
+  const cut = Buffer.concat([
+    buildMcubootImage({ omitUnprotectedTlv: true }),
+    Buffer.from([0x07, 0x69]),
+  ]);
+  const reader = new McubootArtifactReader(
+    await writeMcuboot("short-tlv-info.bin", cut),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "mcuboot",
+        field: "image_tlv_info",
+        offset: cut.length - 2,
+        extent: { availableBytes: cut.length, requiredBytes: cut.length + 2 },
+      },
+    });
+  } finally {
+    await reader.close();
   }
 });
 
@@ -430,7 +518,6 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
   const badProtectedTot = buildMcubootImage({
     protectedTlvs: [{ type: 0x50, value: Buffer.alloc(4) }],
   });
-  // Overwrite ih_protect_tlv_size to 16 while the 0x6908 header still says 12.
   badProtectedTot.writeUInt16LE(16, 10);
   const r3 = new McubootArtifactReader(
     await writeMcuboot("bad-prot.bin", badProtectedTot),
@@ -443,7 +530,6 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await r3.close();
   }
 
-  // Malformed header field preserves structured offset and field through artifactParseFailure
   const badHdrSize = buildMcubootImage();
   badHdrSize.writeUInt16LE(16, 8);
   const r4 = new McubootArtifactReader(
@@ -463,7 +549,6 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await r4.close();
   }
 
-  // Standard SHA-384 (0x11) mismatch fails under integrity_policy: "fail", and summaryRootMetadata bounds samples
   const badSha384 = buildMcubootImage({
     includeSha256: false,
     unprotectedTlvs: [
@@ -513,4 +598,50 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
   } finally {
     await r5Lenient.close();
   }
+});
+
+it("reports a file cut inside the MCUboot magic as truncated", async () => {
+  const magic = Buffer.from([0x3d, 0xb8, 0xf3]);
+  for (const length of [1, 2, 3]) {
+    const bytes = magic.subarray(0, length);
+    expect(
+      recognizeArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "mcuboot" });
+    await expect(
+      scanCanonicalArtifactInventory(
+        await writeMcuboot(`cut-magic-${String(length)}.bin`, bytes),
+      ),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "mcuboot",
+        offset: 0,
+        field: "image_header",
+        extent: { availableBytes: length, requiredBytes: 32 },
+      },
+    });
+  }
+});
+
+it("keeps MCUboot magic prefixes that are not the whole file unrecognized", () => {
+  const complete = Buffer.from([0x3d, 0xb8, 0xf3]);
+  expect(
+    recognizeArtifactFormat({
+      prefix: complete,
+      fileSize: 64,
+      espFlashLayout: false,
+    })?.format,
+  ).not.toBe("mcuboot");
+  expect(
+    recognizeArtifactFormat({
+      prefix: Buffer.from([0x3d, 0xb9]),
+      fileSize: 2,
+      espFlashLayout: false,
+    })?.format,
+  ).not.toBe("mcuboot");
 });

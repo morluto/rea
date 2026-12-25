@@ -7,6 +7,7 @@ import {
 } from "./analysisViewPageBudget.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
+import { compareUtf16Strings, sortedPrefix } from "../canonicalOrdering.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   applicationNodeSchema,
@@ -24,7 +25,6 @@ const propertyScalarSchema = z.union([
   z.null(),
 ]);
 
-/** Exact selection over retained locations, node kinds and property values. */
 const javascriptFactsWhereSchema = z
   .strictObject({
     paths: z
@@ -48,7 +48,6 @@ const javascriptFactsWhereSchema = z
   })
   .default({});
 
-/** A homogeneous batch over exact retained observation locations and node kinds. */
 export const javascriptFactsViewRequestSchema = z.strictObject({
   kind: z.literal("javascript-facts"),
   where: javascriptFactsWhereSchema,
@@ -67,7 +66,6 @@ export const javascriptFactsViewRequestSchema = z.strictObject({
   limit: z.number().int().positive().default(64),
 });
 
-/** Original identities and provenance, with only caller-selected properties. */
 export const javascriptFactRowSchema = applicationNodeSchema
   .pick({ node_id: true, kind: true, identity: true })
   .extend(
@@ -82,7 +80,6 @@ export const javascriptFactRowSchema = applicationNodeSchema
     available_property_keys: z.array(propertyKeySchema).exactOptional(),
   });
 
-/** Distinct retained property-value combinations, counted without materializing rows. */
 export const javascriptFactGroupsViewRequestSchema = z.strictObject({
   kind: z.literal("javascript-fact-groups"),
   where: javascriptFactsWhereSchema,
@@ -96,7 +93,6 @@ export const javascriptFactGroupsViewRequestSchema = z.strictObject({
   limit: z.number().int().positive().default(256),
 });
 
-/** One distinct combination; rows are ordered by the canonical JSON of their group_by values. */
 export const javascriptFactGroupRowSchema = z.strictObject({
   properties: applicationNodeObservationSchema.shape.properties,
   observation_count: z.int().positive(),
@@ -108,6 +104,12 @@ type FactGroupsRequest = z.infer<typeof javascriptFactGroupsViewRequestSchema>;
 type FactRow = z.infer<typeof javascriptFactRowSchema>;
 type FactGroupRow = z.infer<typeof javascriptFactGroupRowSchema>;
 type FactWhere = FactRequest["where"];
+const FACT_SCAN_BATCH_SIZE = 512;
+
+const factScanCheckpoint = (cooperative: boolean) => {
+  let visited = 0;
+  return () => cooperative && ++visited % FACT_SCAN_BATCH_SIZE === 0;
+};
 
 const observationPath = (
   observation: ApplicationNode["observations"][number],
@@ -139,14 +141,20 @@ const factsIndexes = new WeakMap<
   { readonly nodes: readonly ApplicationNode[]; readonly index: FactsIndex }
 >();
 
-const buildFactsIndex = (nodes: readonly ApplicationNode[]): FactsIndex => {
+function* buildFactsIndexSteps(
+  nodes: readonly ApplicationNode[],
+  cooperative: boolean,
+): Generator<void, FactsIndex> {
+  const checkpoint = factScanCheckpoint(cooperative);
   const all: FactEntry[] = [];
   const byKind = new Map<string, number[]>();
   const byPath = new Map<string, number[]>();
   const byKindAndPath = new Map<string, Map<string, number[]>>();
   for (const node of nodes) {
+    if (checkpoint()) yield;
     let kindPaths = byKindAndPath.get(node.kind);
     for (const observation of node.observations) {
+      if (checkpoint()) yield;
       const ordinal = all.length;
       all.push({ node, observation });
       appendToMapList(byKind, node.kind, ordinal);
@@ -162,12 +170,13 @@ const buildFactsIndex = (nodes: readonly ApplicationNode[]): FactsIndex => {
     }
   }
   return { all, byKind, byPath, byKindAndPath };
-};
+}
 
-const getFactsIndex = (
+function* getFactsIndexSteps(
   nodes: readonly ApplicationNode[],
   cacheOwner: object | undefined,
-): FactsIndex | undefined => {
+  cooperative = false,
+): Generator<void, FactsIndex | undefined> {
   if (
     cacheOwner === undefined ||
     !isImmutableJsonSnapshot(cacheOwner) ||
@@ -176,10 +185,10 @@ const getFactsIndex = (
     return undefined;
   const cached = factsIndexes.get(cacheOwner);
   if (cached !== undefined && cached.nodes === nodes) return cached.index;
-  const index = buildFactsIndex(nodes);
+  const index = yield* buildFactsIndexSteps(nodes, cooperative);
   factsIndexes.set(cacheOwner, { nodes, index });
   return index;
-};
+}
 
 const projectFactProperties = (
   properties: FactRow["properties"],
@@ -270,7 +279,6 @@ const seekBucketOffsets = (
   return { cursors, skipped };
 };
 
-/** Merge sorted, disjoint buckets by canonical observation ordinal. */
 const mergeBucketOrdinals = (
   buckets: readonly (readonly number[])[],
   cursors: Uint32Array,
@@ -422,14 +430,12 @@ const projectIndexedFacts = (
 
 type PropertyFilter = readonly (readonly [string, ReadonlySet<unknown>])[];
 
-/** Values are JSON scalars, so set membership is exact JSON equality. */
 const propertyFilter = (where: FactWhere): PropertyFilter | null => {
   if (where.properties === undefined) return null;
   const byKey = new Map<string, ReadonlySet<unknown>>();
   for (const { key, values } of where.properties) {
     const listed = new Set<unknown>(values);
     const existing = byKey.get(key);
-    // Repeated keys must all hold; intersect their allowed values.
     byKey.set(
       key,
       existing === undefined
@@ -463,13 +469,14 @@ const factSelection = (where: FactWhere) => {
   return { paths, kinds, properties };
 };
 
-/** Every observation matching the exact selection, in retained graph order. */
-const forEachMatchingFact = (
+function* scanMatchingFactSteps(
   nodes: readonly ApplicationNode[],
   index: FactsIndex | undefined,
   { paths, kinds, properties }: NonNullable<ReturnType<typeof factSelection>>,
   visit: (node: ApplicationNode, observation: FactEntry["observation"]) => void,
-): void => {
+  cooperative = false,
+): Generator<void, void> {
+  const checkpoint = factScanCheckpoint(cooperative);
   const accept: typeof visit =
     properties === null
       ? visit
@@ -482,11 +489,17 @@ const forEachMatchingFact = (
       accept(node, observation);
     const buckets = collectMatchingBuckets(index, kinds, paths);
     if (buckets === undefined) {
-      for (const entry of index.all) acceptEntry(entry);
+      for (const entry of index.all) {
+        acceptEntry(entry);
+        if (checkpoint()) yield;
+      }
       return;
     }
     if (buckets.length <= 1) {
-      for (const ordinal of buckets[0] ?? []) acceptEntry(index.all[ordinal]!);
+      for (const ordinal of buckets[0] ?? []) {
+        acceptEntry(index.all[ordinal]!);
+        if (checkpoint()) yield;
+      }
       return;
     }
     const nextOrdinal = mergeBucketOrdinals(
@@ -497,13 +510,17 @@ const forEachMatchingFact = (
       let ordinal = nextOrdinal();
       ordinal !== undefined;
       ordinal = nextOrdinal()
-    )
+    ) {
       acceptEntry(index.all[ordinal]!);
+      if (checkpoint()) yield;
+    }
     return;
   }
   for (const node of nodes) {
+    if (checkpoint()) yield;
     if (kinds !== null && !kinds.has(node.kind)) continue;
     for (const observation of node.observations) {
+      if (checkpoint()) yield;
       if (paths !== null) {
         const path = observationPath(observation);
         if (path === null || !paths.has(path)) continue;
@@ -511,15 +528,15 @@ const forEachMatchingFact = (
       accept(node, observation);
     }
   }
-};
+}
 
-/** One scan, O(page) retained rows; never materialize a whole node or graph. */
-export const projectJavaScriptFacts = (
+export function* projectJavaScriptFactSteps(
   nodes: readonly ApplicationNode[],
   view: FactRequest,
   cacheOwner?: object,
   pageEnvelope?: JsonValue,
-): { readonly rows: FactRow[]; readonly total: number } => {
+  cooperative = false,
+): Generator<void, { readonly rows: FactRow[]; readonly total: number }> {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
@@ -527,7 +544,7 @@ export const projectJavaScriptFacts = (
     pageEnvelope === undefined
       ? undefined
       : createRowByteBudget(pageEnvelope, "retain");
-  const index = getFactsIndex(nodes, cacheOwner);
+  const index = yield* getFactsIndexSteps(nodes, cacheOwner, cooperative);
   if (index !== undefined && selection.properties === null)
     return projectIndexedFacts(
       index,
@@ -539,27 +556,49 @@ export const projectJavaScriptFacts = (
     );
   const rows: FactRow[] = [];
   let total = 0;
-  forEachMatchingFact(nodes, index, selection, (node, observation) => {
-    total += 1;
-    if (
-      total <= view.offset ||
-      rows.length >= view.limit ||
-      (budget !== undefined && !budget.canAdmitMore())
-    )
-      return;
-    const row = buildFactRow(
-      node,
-      observation,
-      keys,
-      view.include_available_property_keys,
-    );
-    if (budget === undefined || budget.admit(row as unknown as JsonValue))
-      rows.push(row);
-  });
+  yield* scanMatchingFactSteps(
+    nodes,
+    index,
+    selection,
+    (node, observation) => {
+      total += 1;
+      if (
+        total <= view.offset ||
+        rows.length >= view.limit ||
+        (budget !== undefined && !budget.canAdmitMore())
+      )
+        return;
+      const row = buildFactRow(
+        node,
+        observation,
+        keys,
+        view.include_available_property_keys,
+      );
+      if (budget === undefined || budget.admit(row as unknown as JsonValue))
+        rows.push(row);
+    },
+    cooperative,
+  );
   return { rows, total };
+}
+
+export const projectJavaScriptFacts = (
+  nodes: readonly ApplicationNode[],
+  view: FactRequest,
+  cacheOwner?: object,
+  pageEnvelope?: JsonValue,
+): { readonly rows: FactRow[]; readonly total: number } => {
+  const steps = projectJavaScriptFactSteps(
+    nodes,
+    view,
+    cacheOwner,
+    pageEnvelope,
+  );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
-/** Keep only the sorted prefix needed by a shallow page. */
 const factGroupPage = <Group>(
   groups: ReadonlyMap<string, Group>,
   { offset, limit }: FactGroupsRequest,
@@ -567,34 +606,19 @@ const factGroupPage = <Group>(
   if (offset >= groups.size || limit === 0) return [];
   const end = Math.min(groups.size, offset + limit);
   const compare = ([left]: [string, Group], [right]: [string, Group]) =>
-    left < right ? -1 : left > right ? 1 : 0;
-  if (end === 1) {
-    let first: [string, Group] | undefined;
-    for (const entry of groups)
-      if (first === undefined || compare(entry, first) < 0) first = entry;
-    return first === undefined ? [] : [first];
-  }
-  // For deep pages the usual sort avoids repeatedly ordering a large prefix.
-  if (end > groups.size / 4)
-    return [...groups].sort(compare).slice(offset, end);
-
-  const candidates: [string, Group][] = [];
-  for (const entry of groups) {
-    candidates.push(entry);
-    if (candidates.length < end * 2) continue;
-    candidates.sort(compare);
-    candidates.length = end;
-  }
-  return candidates.sort(compare).slice(offset, end);
+    compareUtf16Strings(left, right);
+  return end === 1 || end <= groups.size / 4
+    ? sortedPrefix(groups, end, compare).slice(offset)
+    : [...groups].sort(compare).slice(offset, end);
 };
 
-/** Count distinct selected property combinations over every matching observation. */
-export const projectJavaScriptFactGroups = (
+export function* projectJavaScriptFactGroupSteps(
   nodes: readonly ApplicationNode[],
   view: FactGroupsRequest,
   cacheOwner?: object,
   pageEnvelope?: JsonValue,
-): { readonly rows: FactGroupRow[]; readonly total: number } => {
+  cooperative = false,
+): Generator<void, { readonly rows: FactGroupRow[]; readonly total: number }> {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.group_by)];
@@ -607,13 +631,12 @@ export const projectJavaScriptFactGroups = (
       lastNodeId: string;
     }
   >();
-  forEachMatchingFact(
+  yield* scanMatchingFactSteps(
     nodes,
-    getFactsIndex(nodes, cacheOwner),
+    yield* getFactsIndexSteps(nodes, cacheOwner, cooperative),
     selection,
     (node, observation) => {
       const { properties } = observation;
-      // Key order follows group_by, so canonical JSON identifies the combination.
       const identity = canonicalJson(
         keys.map((key) =>
           Object.hasOwn(properties, key) ? [properties[key]] : [],
@@ -630,15 +653,15 @@ export const projectJavaScriptFactGroups = (
         });
       else {
         existing.observations += 1;
-        // Matching facts follow graph order, where each node ID is unique and
-        // all observations for that node are contiguous.
         if (existing.lastNodeId !== node.node_id) {
           existing.nodeCount += 1;
           existing.lastNodeId = node.node_id;
         }
       }
     },
+    cooperative,
   );
+  if (cooperative && groups.size > FACT_SCAN_BATCH_SIZE) yield;
   const budget =
     pageEnvelope === undefined
       ? undefined
@@ -655,4 +678,4 @@ export const projectJavaScriptFactGroups = (
       rows.push(row);
   }
   return { rows, total: groups.size };
-};
+}

@@ -26,6 +26,7 @@ import {
 } from "../../fixtures/javascriptRuntimeReconciliation.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { waitFor } from "../../support/testWait.js";
+// distinct-adapter: CLI checks endpoint-scoped Electron Evidence contracts, structured argument issue details and CLI-specific refusal paths. MCP boundary checks failed JavaScript inventory cleanup through shutdown retries, completed Electron facts after final detach, untrusted ASAR byte gating and owned JavaScript analysis effects.
 
 const cliProcesses = createTestProcessRegistry();
 const cli = createTestCli(cliProcesses);
@@ -108,7 +109,6 @@ it("reports rejected Electron CLI arguments with structured issue details", asyn
       operation: "list_electron_targets",
       issues: [
         {
-          // Projected from its contract, so the issue names the CLI key.
           path: ["endpoint"],
           reason: "invalid_value",
         },
@@ -133,7 +133,6 @@ it("reports rejected Electron CLI arguments with structured issue details", asyn
   });
 });
 
-// On Windows child.kill("SIGINT") terminates the process without a console signal.
 it.skipIf(process.platform === "win32")(
   "forwards SIGINT through Electron page inspection and completes target cleanup",
   async () => {

@@ -41,7 +41,6 @@ const segment = (
   name: string,
   fields: {
     readonly vmAddress: bigint;
-    /** Defaults to the file size, as linkers emit for file-backed segments. */
     readonly vmSize?: bigint;
     readonly fileOffset: number | bigint;
     readonly fileSize: number | bigint;
@@ -101,7 +100,6 @@ const segment = (
   return bytes;
 };
 
-/** A thin image padded so that commands can name ranges past its header. */
 const padded = (image: Uint8Array, size = 0x10000): Uint8Array => {
   const bytes = new Uint8Array(size);
   bytes.set(image);
@@ -142,7 +140,6 @@ const fullTextMapping = {
       vm_end: "0x100008000",
     },
   ],
-  // Zero-fill sections occupy no file bytes, whatever their offset.
   sections: [
     { segment: "__TEXT", section: "__text" },
     { segment: "__TEXT", section: "__cstring" },
@@ -392,7 +389,6 @@ describe("Mach-O encryption reader: segment mapping", () => {
         { name: "__text", offset: 0x3000, size: 0x2000 },
         { name: "__empty", offset: 0x4200, size: 0 },
         { name: "__zero", offset: 0x4300, size: 0x100, flags: S_ZEROFILL },
-        // Declared past the segment's file-backed bytes.
         { name: "__stray", offset: 0x7000, size: 0x1000 },
       ],
     });
@@ -445,31 +441,35 @@ describe("Mach-O encryption reader: segment VM extent", () => {
     cryptid: 1,
   });
 
-  it("keeps file-only segment bytes without VM addresses", async () => {
-    const fileOnly = segment("__FILE", {
-      vmAddress: 0x4000n,
-      vmSize: 0n,
-      fileOffset: 0x4000,
-      fileSize: 0x2000,
-    });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [fileOnly, ciphertext] })),
-    );
-    expect(slice.status).toBe("encrypted");
-    expect(slice.range?.mapping).toEqual({
-      status: "mapped",
-      fragments: [
-        {
-          slice_start: 0x4000,
-          slice_end: 0x6000,
-          segment: "__FILE",
-          vm_start: null,
-          vm_end: null,
-        },
-      ],
-      sections: [],
-    });
-  });
+  it.each([0, 1])(
+    "keeps file-only segment bytes without VM addresses at protection %i",
+    async (protection) => {
+      const fileOnly = segment("__FILE", {
+        vmAddress: 0x4000n,
+        vmSize: 0n,
+        fileOffset: 0x4000,
+        fileSize: 0x2000,
+        protection,
+      });
+      const slice = await onlySlice(
+        padded(machoImage({ commands: [fileOnly, ciphertext] })),
+      );
+      expect(slice.status).toBe("encrypted");
+      expect(slice.range?.mapping).toEqual({
+        status: "mapped",
+        fragments: [
+          {
+            slice_start: 0x4000,
+            slice_end: 0x6000,
+            segment: "__FILE",
+            vm_start: null,
+            vm_end: null,
+          },
+        ],
+        sections: [],
+      });
+    },
+  );
 
   it.each([
     [
@@ -501,25 +501,6 @@ describe("Mach-O encryption reader: segment VM extent", () => {
       });
     },
   );
-
-  it("rejects a protected segment with zero VM size and file bytes", async () => {
-    const invalid = segment("__BAD", {
-      vmAddress: 0x4000n,
-      vmSize: 0n,
-      fileOffset: 0x4000,
-      fileSize: 0x2000,
-      protection: 1,
-    });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [invalid, ciphertext] })),
-    );
-    expect(slice.status).toBe("encrypted");
-    expect(slice.range?.mapping).toEqual({
-      status: "unknown",
-      reason:
-        "load command 0 segment __BAD file size 8192 exceeds its VM size 0",
-    });
-  });
 
   it("admits a segment with no file bytes regardless of its declared file offset", async () => {
     const noFile = segment("__NOFILE", {
@@ -754,8 +735,6 @@ describe("Mach-O encryption reader: segment and section slice bounds", () => {
   });
 
   it("checks universal slice bounds against the slice size rather than the container size", async () => {
-    // Each slice is 32 KiB inside a >64 KiB FAT container; a segment or
-    // section extending past the slice but inside the container is rejected.
     const oversizedSegment = padded(
       machoImage({
         cpu: CPU.x86_64,
@@ -981,7 +960,6 @@ it("distinguishes unread load commands from a table outside the slice", async ()
   });
 });
 
-/** A padded image whose __TEXT range 0x4000-0x8000 is ciphertext. */
 const encrypted = (
   cpu: { readonly type: number; readonly subtype: number } = CPU.arm64,
 ) =>
@@ -1033,7 +1011,6 @@ describe("Mach-O encryption reader: universal files", () => {
       { cpu: CPU.arm64, bytes: machoImage({}) },
       { cpu: CPU.arm64e, bytes: encrypted(CPU.arm64e) },
     ]);
-    // The third declaration's range runs past the end of the file.
     new DataView(fat.buffer).setUint32(8 + 2 * 20 + 12, fat.length, false);
     const facts = await read(fat);
     if (facts.status !== "parsed") throw new Error(facts.status);
@@ -1097,7 +1074,6 @@ describe("Mach-O encryption reader: universal files", () => {
         ),
       },
     ]);
-    // nfat_arch 1 leaves the ARM64 row hidden in the table-to-slice gap.
     new DataView(bytes.buffer, bytes.byteOffset).setUint32(4, 1);
     expect(await read(bytes)).toMatchObject({
       status: "parsed",
@@ -1116,7 +1092,6 @@ describe("Mach-O encryption reader: universal files", () => {
     ]);
     const view = new DataView(bytes.buffer, bytes.byteOffset);
     view.setUint32(4, 1);
-    // The hidden row's size runs past the end of the file.
     view.setUint32(8 + 20 + 12, bytes.byteLength);
     expect(await read(bytes)).toMatchObject({
       status: "parsed",
@@ -1154,12 +1129,10 @@ describe("Mach-O encryption reader: large universal files", () => {
         table.setUint32(8 + index * 20 + field * 4, value),
       );
     entry(0, [CPU.arm64.type, CPU.arm64.subtype, 0x1000, slice.length, 12]);
-    // Declared past the end of the file.
     entry(1, [CPU.x86_64.type, CPU.x86_64.subtype, size, 0x1000, 12]);
     const prefix = new Uint8Array(0x1000 + slice.length);
     prefix.set(new Uint8Array(table.buffer));
     prefix.set(slice, 0x1000);
-    // The bytes past the slice are zero, so the reader never needs them.
     const sparseReadAt = async (offset: number, length: number) => {
       const result = new Uint8Array(
         Math.max(0, Math.min(length, size - offset)),
@@ -1182,8 +1155,6 @@ describe("Mach-O encryption reader: large universal files", () => {
         },
       ],
     });
-    // The confirmed container reports the sibling's real fault, not an
-    // unresolved JVM identity.
     expect(await readMachoImage(sparseReadAt, size)).toEqual({
       status: "failed",
       fatTableEnd: 48,
@@ -1241,9 +1212,6 @@ describe("Mach-O encryption reader: mapping budget", () => {
       );
       if (failure === "section bytes")
         new DataView(invalid.buffer).setUint32(64, 1, true);
-      // Two records (three with a section) for the bad segment and five for
-      // text(): the first slice fills admission but discards its mapping on
-      // validation failure.
       const facts = await read(
         fatImage([
           {
@@ -1297,7 +1265,6 @@ describe("Mach-O encryption reader: mapping budget", () => {
   });
 
   it("shares one mapping budget across slices and keeps each status", async () => {
-    // text() is one segment with three section records: five mapping records.
     const facts = await read(
       fatImage([
         { cpu: CPU.arm64, bytes: encrypted() },

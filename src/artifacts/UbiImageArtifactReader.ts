@@ -1,8 +1,14 @@
+import { addAbortListener } from "node:events";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 
+import {
+  DEFAULT_UBI_IMAGE_READER_LIMITS,
+  type UbiImageReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import type {
   UbiImageMetadata,
   UbiVolumeMetadata,
@@ -12,6 +18,8 @@ import {
   assertArtifactReadActive,
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
+  artifactFormatFailure,
+  artifactReaderLimitFailure,
   copyArtifactEntry,
   malformedArtifactFor,
   assertProducedEntry,
@@ -32,6 +40,7 @@ import {
   parseUbiImage,
   ubiVolumeExtractRefusalLimitation,
   UBI_PEB_COUNT_LIMIT,
+  UBI_PEB_SIZE_LIMIT,
   type UbiImage,
   type UbiImageParseError,
   type UbiLebRange,
@@ -46,18 +55,26 @@ type UbiEntry = ArtifactEntry & {
   readonly formatMetadata: UbiVolumeMetadata;
 };
 
-/** Inventory UBI volumes and reassemble them from their logical eraseblocks. */
 export class UbiImageArtifactReader implements ArtifactReader {
   readonly format = "ubi-image" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #entries = new Map<string, UbiEntry>();
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #limits: UbiImageReaderLimits;
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #image: UbiImage | undefined;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    limits: UbiImageReaderLimits = DEFAULT_UBI_IMAGE_READER_LIMITS,
+  ) {
     this.#source = new ArtifactFileSource(path, LABEL, admitted);
+    this.#limits = limits;
   }
 
   formatMetadata(): UbiImageMetadata | undefined {
@@ -80,17 +97,12 @@ export class UbiImageArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
-      status:
-        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
+      status: this.#image?.coverage ?? "unknown",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
@@ -174,6 +186,7 @@ export class UbiImageArtifactReader implements ArtifactReader {
       size,
       createExactArtifactRead(FORMAT, handle, size, signal),
       {
+        limits: this.#limits,
         checkpoint: async (yieldControl) => {
           if (yieldControl) await setImmediate();
           this.#assertOpen(signal);
@@ -222,7 +235,7 @@ function volumeStream(
         try {
           while (true) {
             const result = await chunks.next();
-            if (signal.aborted || result.done) break;
+            if (isAborted(signal) || result.done) break;
             yield result.value;
           }
         } catch (cause) {
@@ -244,7 +257,6 @@ function volumeStream(
       return;
     }
     const { stream, closed } = active;
-    // The inner stream settles its descriptor read even while delivery is paused.
     abortFailure = closed.then(() => {
       const physical = stream.errored;
       return physical === null || physical === cancelled()
@@ -255,9 +267,11 @@ function volumeStream(
     });
     void abortFailure.then((failure) => source.destroy(failure));
   };
-  signal.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () => signal.removeEventListener("abort", onAbort));
-  if (signal.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
+  else {
+    const subscription = addAbortListener(signal, onAbort);
+    source.once("close", () => subscription[Symbol.dispose]());
+  }
   return source;
 }
 
@@ -267,16 +281,29 @@ const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
   switch (failure.kind) {
     case "limit": {
       const parserLimit = failure.failure.limit;
+      if (parserLimit.name === UBI_PEB_SIZE_LIMIT)
+        return artifactReaderLimitFailure(
+          "artifact_limits.ubi_image.eraseblock_bytes",
+          parserLimit.maximum,
+          "bytes",
+          parserLimit.required,
+        );
+      if (parserLimit.name === UBI_PEB_COUNT_LIMIT)
+        return artifactReaderLimitFailure(
+          "artifact_limits.ubi_image.eraseblock_count",
+          parserLimit.maximum,
+          "count",
+          parserLimit.required,
+        );
       return new ArtifactReaderFailure("limit", failure.message, {
         boundary: "capacity",
         cause: failure,
         parserLimit,
         fixedAllowance: {
           kind: "parser",
-          name: `The ${parserLimit.name} allowance`,
+          name: "The UBI static payload CRC bytes allowance",
           limit: parserLimit.maximum,
-          unit:
-            parserLimit.name === UBI_PEB_COUNT_LIMIT ? "eraseblocks" : "bytes",
+          unit: "bytes",
         },
       });
     }
@@ -284,6 +311,8 @@ const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
       return new ArtifactReaderFailure("unavailable", failure.message, {
         cause: failure,
       });
+    case "truncated":
+      return artifactFormatFailure(failure.failure, { cause: failure });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
@@ -310,7 +339,6 @@ const volumeFacts = (volume: UbiVolume) => ({
   extractable: volume.extractRefusal === null,
 });
 
-/** The returned entry, without the reader's private LEB mapping. */
 const publicEntry = ({ volume: _volume, ...entry }: UbiEntry): ArtifactEntry =>
   entry;
 

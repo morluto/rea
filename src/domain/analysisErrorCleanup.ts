@@ -11,28 +11,36 @@ import {
   composedCallerGuidance,
 } from "./analysisErrorPresentation.js";
 
-/**
- * Preserve the original lifecycle failure alongside incomplete cleanup. The
- * composite waits for an owner to bind its completion; compose with
- * `analysisErrorWithCleanupDependencies` when the parts own it.
- */
 export const analysisErrorWithCleanupFailure = (
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
+  {
+    cleanupPresentation = cleanup,
+    cause,
+  }: {
+    readonly cleanupPresentation?: AnalysisError;
+    readonly cause?: AggregateError | undefined;
+  } = {},
 ): AnalysisError =>
   new ProviderAdapterError(
-    cleanup instanceof ProviderAdapterError ? cleanup.providerId : "rea",
+    cleanupPresentation instanceof ProviderAdapterError
+      ? cleanupPresentation.providerId
+      : "rea",
     operation,
     {
       cleanupPrimary: primary,
-      cause: new AggregateError(
-        [primary, cleanup],
-        "Analysis failed and cleanup remains incomplete.",
-        { cause: primary },
-      ),
-      // A retry offer belongs to the owner of the composed resources, if any.
-      ...composedCallerGuidance({ message: primary, remediation: cleanup }),
+      cause:
+        cause ??
+        new AggregateError(
+          [primary, cleanup],
+          "Analysis failed and cleanup remains incomplete.",
+          { cause: primary },
+        ),
+      ...composedCallerGuidance({
+        message: primary,
+        remediation: cleanupPresentation,
+      }),
       ...(primary.capturedOutput === undefined
         ? {}
         : { capturedOutput: primary.capturedOutput }),
@@ -41,8 +49,8 @@ export const analysisErrorWithCleanupFailure = (
         : { partialObservation: primary.partialObservation }),
       cleanup: {
         reason:
-          cleanup.cleanup?.reason ??
-          analysisErrorUserMessage(cleanup, "invocation"),
+          cleanupPresentation.cleanup?.reason ??
+          analysisErrorUserMessage(cleanupPresentation, "invocation"),
         resources: [
           ...new Set([
             ...(primary.cleanupIncomplete ? primary.cleanupResources : []),
@@ -58,52 +66,56 @@ export const analysisErrorWithCleanupFailure = (
             ? {}
             : { capturedOutput: "omit" as const }),
         },
-        cleanup_error: { error: cleanup },
+        cleanup_error: { error: cleanupPresentation },
       }),
     },
   );
 
-/**
- * Compose a failure with the cleanup failure that followed it. The composite
- * has no cleanup record of its own: it completes once the primary's and the
- * cleanup's records both report release, each read from its owner.
- */
-export const analysisErrorWithCleanupDependencies = (
+export function analysisErrorWithCleanupDependencies<
+  Failure extends AnalysisError,
+>(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation: string,
+  compose: (primary: AnalysisError, cleanup: AnalysisError) => Failure,
+): Failure;
+export function analysisErrorWithCleanupDependencies(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation?: string,
+  compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
+): AnalysisError;
+export function analysisErrorWithCleanupDependencies(
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
   compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
-): AnalysisError => {
+): AnalysisError {
   const failure =
     compose?.(primary, cleanup) ??
     analysisErrorWithCleanupFailure(primary, cleanup, operation);
-  // An existing envelope already owns its dependencies. New projections
-  // must follow both source errors without acquiring either owner again.
   return failure === cleanup || failure === primary
     ? failure
     : failure.bindCleanupDependencies([primary, cleanup]);
-};
+}
 
-/**
- * Compose a failure with a close rejection whose completion may be unknown. A
- * rejection without a live cleanup record has unknown completion, not
- * confirmed release, so the composite binds its parts only while the rejection
- * is live. Otherwise it keeps its own pending record and never reads as
- * complete.
- */
 export const analysisErrorWithCloseRejection = (
   primary: AnalysisError,
   rejection: AnalysisError,
   operation = "close_binary",
-): AnalysisError =>
-  rejection.cleanupIncomplete
-    ? analysisErrorWithCleanupDependencies(primary, rejection, operation)
-    : analysisErrorWithCleanupFailure(primary, rejection, operation);
+  cause?: AggregateError,
+): AnalysisError => {
+  const failure = analysisErrorWithCleanupFailure(
+    primary,
+    rejection,
+    operation,
+    { cause },
+  );
+  return rejection.cleanupIncomplete
+    ? failure.bindCleanupDependencies([primary, rejection])
+    : failure;
+};
 
-/**
- * Compose two close rejections. Each may have unknown completion, so the
- * composite binds them only while both are live.
- */
 export const analysisErrorWithCloseRejections = (
   first: AnalysisError,
   second: AnalysisError,
@@ -113,12 +125,6 @@ export const analysisErrorWithCloseRejections = (
     ? analysisErrorWithCloseRejection(first, second, operation)
     : analysisErrorWithCleanupFailure(first, second, operation);
 
-/**
- * Compose several cleanup failures into one provider cleanup failure. It lists
- * the parts' distinct resources and completes once every part reports release. Pass
- * `causes` to keep failures that are not AnalysisErrors in the aggregate
- * cause; only `failures` own completion.
- */
 export const providerCleanupErrorFromFailures = (
   providerId: string,
   failures: readonly AnalysisError[],
@@ -143,7 +149,6 @@ export const providerCleanupErrorFromFailures = (
     },
   ).bindCleanupDependencies(failures);
 
-/** Compose rejected closes and follow known resource ownership independently of completion. */
 export const providerCleanupErrorFromCloseRejections = (
   providerId: string,
   rejections: readonly {
@@ -192,8 +197,6 @@ export const providerCleanupErrorFromCloseRejections = (
   );
   if (owners.length === rejections.length)
     return aggregate.bindCleanupDependencies(owners);
-  // Unconfirmed closes keep the aggregate pending. Known owners still account
-  // for their own resources as those resources are released.
   if (owners.length > 0)
     aggregate.bindCleanupResourceOwner({
       get cleanupResources() {
@@ -203,26 +206,26 @@ export const providerCleanupErrorFromCloseRejections = (
   return aggregate;
 };
 
-/**
- * Follow an existing live owner's cleanup completion from a wrapper error while
- * keeping its released resource history empty once that owner finishes. If the
- * owner is not live (`!owner.cleanupIncomplete`), any pending cleanup on the
- * wrapper stays unknown.
- */
 export const withInheritedCleanupOwnership = <Failure extends AnalysisError>(
   failure: Failure,
-  owner: AnalysisError,
+  ...owners: [AnalysisError, ...AnalysisError[]]
 ): Failure =>
-  owner.cleanupIncomplete ? failure.bindCleanupDependencies([owner]) : failure;
+  owners.some((owner) => owner.cleanupIncomplete)
+    ? failure.bindCleanupDependencies(owners)
+    : failure;
 
-/** Delegate both cleanup completion and live resource reporting to `owner`. */
+export const withProjectedCleanupResources = <Failure extends AnalysisError>(
+  failure: Failure,
+  owner: AnalysisError,
+  projection: Pick<AnalysisError, "cleanupResources">,
+): Failure => failure.bindCleanupDependencies([owner], projection);
+
 export const withDelegatedCleanupOwner = <Failure extends AnalysisError>(
   failure: Failure,
   owner: AnalysisError,
 ): Failure =>
   failure.bindCleanupDependencies([owner]).bindCleanupResourceOwner(owner);
 
-/** Retain `cleanup` as a secondary failure and follow its cleanup completion. */
 export const withSecondaryCleanupFailure = <Failure extends AnalysisError>(
   primary: Failure,
   cleanup: AnalysisError,

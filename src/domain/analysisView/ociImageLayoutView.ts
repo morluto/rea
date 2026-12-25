@@ -5,7 +5,6 @@ import { completeSummaryView } from "./analysisViewBase.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
-/** Layout identity and counts; index rows, images and blobs stay in the complete parent. */
 export const ociImageLayoutSummarySchema = ociImageLayoutSchema
   .pick({
     artifact: true,
@@ -20,7 +19,6 @@ export const ociImageLayoutSummarySchema = ociImageLayoutSchema
     limitation_count: z.int().nonnegative(),
   });
 
-/** Summarize retained OCI image-layout facts without reopening the directory. */
 export const projectOciImageLayoutView = createSummaryReportProjector(
   ociImageLayoutSchema,
   "OCI image layout Evidence supports the summary view.",

@@ -585,10 +585,6 @@ it("retains, removes, or marks registrations unverified according to each commit
   ]);
 });
 
-// Without a subframe in the initial tree, discovery starts with full
-// coverage, so only the unverified navigation can mark it limited. A frame
-// first seen through a same-document navigation has no known loader, so a
-// later commit cannot prove its tools belong to the new document.
 it.each([
   ["no loader", {}, true, "committed"],
   ["a known loader", { loaderId: "loader-A" }, false, "committed"],

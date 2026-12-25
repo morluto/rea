@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { appendFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import {
+  setImmediate as turn,
+  setTimeout as delay,
+} from "node:timers/promises";
 
 import {
   IDLE_CACHE_DIR_ENV,
   MAX_IDLE_RELEASE_MS,
   defaultIdleCacheDirectory,
   parseIdleReleaseMs,
-  runIdleFront,
-} from "./mcp-idle-front.mjs";
+} from "./mcp-idle-catalog.mjs";
+import { runIdleFront } from "./mcp-idle-front.mjs";
 
-// A minimal MCP stdio server. It records every start in START_LOG and lets a
-// test steer it through tool arguments. Like REA, it rejects an initialize
-// without a protocol version and a call made before any handshake.
 const FAKE_BACKEND = `
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.START_LOG, "start\\n");
@@ -71,8 +72,7 @@ after(async () => {
   await rm(workspace, { recursive: true, force: true });
 });
 
-/** Drive one front session the way an MCP client does. */
-const openSession = ({ idleReleaseMs = 60_000, name }) => {
+const openSession = ({ idleReleaseMs = 60_000, name, cache = "cache" }) => {
   const startLog = join(workspace, `${name}.starts`);
   appendFileSync(startLog, "");
   const input = new PassThrough();
@@ -99,7 +99,7 @@ const openSession = ({ idleReleaseMs = 60_000, name }) => {
       args: [backendScript],
       env: { ...process.env, START_LOG: startLog, REA_TEST_SESSION: "shared" },
     },
-    cacheDirectory: join(workspace, "cache"),
+    cacheDirectory: join(workspace, cache),
     input,
     output,
     writeStderr: (text) => stderr.push(text),
@@ -111,17 +111,16 @@ const openSession = ({ idleReleaseMs = 60_000, name }) => {
     input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     return answered;
   };
-  const initialize = async () => {
+  const initialize = async (protocolVersion = "2025-06-18") => {
     const reply = await request("initialize", {
-      protocolVersion: "2025-06-18",
+      protocolVersion,
       capabilities: {},
       clientInfo: { name: "test", version: "1" },
     });
     input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
     return reply;
   };
-  // The stateless (2026-07-28) style Claude Code uses: a probe, then requests
-  // that carry their own protocol facts.
+
   const meta = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
     "io.modelcontextprotocol/clientCapabilities": { roots: {} },
@@ -167,25 +166,22 @@ test("parseIdleReleaseMs accepts whole milliseconds within the timer range", () 
     assert.equal(parsed.enabled, false, raw);
     assert.match(parsed.warning, /REA_MCP_IDLE_RELEASE_MS/, raw);
   }
-  // Node turns larger delays into 1 ms, which would release at once.
+
   assert.match(parseIdleReleaseMs("2147483648").warning, /largest/);
 });
 
 test("defaultIdleCacheDirectory stays in a per-user location", () => {
   assert.equal(
-    defaultIdleCacheDirectory(
-      { LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" },
-      "win32",
-    ),
-    join("C:\\Users\\a\\AppData\\Local", "rea", "mcp-idle-front"),
+    defaultIdleCacheDirectory({ LOCALAPPDATA: workspace }, "win32"),
+    join(workspace, "rea", "mcp-idle-front"),
   );
   assert.equal(
-    defaultIdleCacheDirectory({ HOME: "/home/a" }, "linux"),
-    join("/home/a", ".cache", "rea", "mcp-idle-front"),
+    defaultIdleCacheDirectory({ HOME: workspace }, "linux"),
+    join(workspace, ".cache", "rea", "mcp-idle-front"),
   );
   assert.equal(
-    defaultIdleCacheDirectory({ HOME: "/Users/a" }, "darwin"),
-    join("/Users/a", "Library", "Caches", "rea", "mcp-idle-front"),
+    defaultIdleCacheDirectory({ HOME: workspace }, "darwin"),
+    join(workspace, "Library", "Caches", "rea", "mcp-idle-front"),
   );
   assert.equal(
     defaultIdleCacheDirectory({ [IDLE_CACHE_DIR_ENV]: workspace }, "linux"),
@@ -247,7 +243,7 @@ test("a backend that dies mid-call answers the call with an error", async () => 
   assert.ok(
     session.stderr.some((line) => line.includes("stopped unexpectedly")),
   );
-  // The session survives; the next call gets a fresh backend.
+
   assert.match((await callTool(session, {})).result.content[0].text, /^pid /);
   await session.close();
 });
@@ -260,7 +256,7 @@ test("a changed catalog is forwarded live and never replaces the cached baseline
   const grown = await session.request("tools/list");
   assert.equal(grown.result.tools.length, 2);
   await delay(400);
-  // After release the client is told to list again and gets the baseline.
+
   const changedNotices = session.notifications.filter(
     (method) => method === "notifications/tools/list_changed",
   );
@@ -304,4 +300,264 @@ test("a client that probes and then initializes gets a real handshake", async ()
   assert.equal((await session.initialize()).result.serverInfo.name, "fake");
   assert.match((await callTool(session, {})).result.content[0].text, /^pid /);
   await session.close();
+});
+
+test("a discovery probe does not select the cached initialization version", async () => {
+  for (const protocolVersion of ["2025-11-25", "2025-06-18"]) {
+    const session = openSession({ name: "version-" + protocolVersion });
+    try {
+      await session.discover();
+      assert.equal(
+        (await session.initialize(protocolVersion)).result.protocolVersion,
+        protocolVersion,
+      );
+    } finally {
+      await session.close();
+    }
+  }
+});
+
+const settle = async () => {
+  await turn();
+  await turn();
+};
+const wire = (frame) => JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n";
+
+const controlled = (t, stuck = false) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const children = [];
+  const replies = [];
+  const errors = [];
+  output.setEncoding("utf8");
+  output.on("data", (line) => replies.push(JSON.parse(line)));
+  const spawn = () => {
+    const child = new EventEmitter();
+    children.push(child);
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = () => false;
+    child.once("exit", () => {
+      child.exitCode = 0;
+    });
+    child.finish = () => {
+      if (child.exitCode === undefined) child.emit("exit", 0, null);
+      child.stdout.end();
+      child.emit("close", 0, null);
+    };
+    child.requests = [];
+    child.stdin.on("data", (chunk) =>
+      child.requests.push(JSON.parse(chunk.toString())),
+    );
+    child.stdin.on("finish", () => {
+      if (!stuck) child.finish();
+    });
+    return child;
+  };
+  const done = runIdleFront({
+    input,
+    output,
+    spawn,
+    backend: { command: "fixture", args: [], env: {} },
+    cacheDirectory: workspace,
+    idleReleaseMs: 50,
+    writeStderr: (text) => errors.push(text),
+  });
+  const send = async (id, method = "tools/call", params = {}) => {
+    input.write(wire({ id, method, params }));
+    await settle();
+  };
+  const advance = async (ms) => {
+    t.mock.timers.tick(ms);
+    await settle();
+  };
+  t.after(async () => {
+    input.end();
+    await settle();
+    if (stuck) {
+      for (const child of children) {
+        if (!child.stdout.writableEnded) child.finish();
+        await settle();
+      }
+    }
+    await done;
+  });
+  return { send, advance, children, replies, errors };
+};
+
+test("each direction releases its cancelled ID without releasing an unrelated call", async (t) => {
+  const { send, advance, children } = controlled(t);
+  await send(1);
+  await send(2);
+  const child = children[0];
+  child.stdout.write(wire({ id: 1, method: "roots/list" }));
+  await send(undefined, "notifications/cancelled", { requestId: 1 });
+  assert.equal(child.requests.at(-1).method, "notifications/cancelled");
+  await advance(100);
+  assert.equal(child.stdin.writableEnded, false);
+  child.stdout.write(wire({ id: 2, result: {} }));
+  await advance(100);
+  assert.equal(child.stdin.writableEnded, false);
+  child.stdout.write(
+    wire({ method: "notifications/cancelled", params: { requestId: 1 } }),
+  );
+  await advance(100);
+  assert.equal(child.stdin.writableEnded, true);
+  await send(3);
+  assert.equal(children.length, 2);
+});
+
+test("drains the last reply before failing unanswered calls", async (t) => {
+  const { send, children, replies } = controlled(t);
+  await send(1);
+  await send(2);
+  const child = children[0];
+  child.emit("exit", 0, null);
+  child.stdout.write(wire({ id: 1, result: {} }));
+  child.finish();
+  await settle();
+  assert.deepEqual(
+    replies.map(({ id }) => id),
+    [1, 2],
+  );
+  assert.deepEqual(replies[0].result, {});
+  assert.match(replies[1].error.message, /stopped/);
+});
+
+test("a failed stop refuses more work until the child actually closes", async (t) => {
+  const { send, advance, children, replies, errors } = controlled(t, true);
+  await send(1);
+  const child = children[0];
+  child.stdout.write(wire({ id: 1, result: {} }));
+  await advance(51);
+  assert(child.stdin.writableEnded);
+  await send(2);
+  await advance(35_001);
+  assert.equal(children.length, 1);
+  assert.equal(replies[1]?.id, 2);
+  assert.match(replies[1].error.message, /still cleaning up/);
+  assert(errors.some((message) => message.includes("did not accept")));
+  assert(!errors.some((message) => message.includes("released idle")));
+  child.finish();
+  await send(3);
+  assert.equal(children.length, 2);
+  assert.equal(children[1].requests[0].id, 3);
+});
+
+test("a failed reader reports pending work and retires only that child", async (t) => {
+  const { send, children, replies } = controlled(t);
+  await send("slow");
+  children[0].stdout.destroy(new Error("read failed"));
+  await settle();
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].id, "slow");
+  assert.match(replies[0].error.message, /read failed/);
+  assert(children[0].stdin.writableEnded);
+  await send("later");
+  assert.equal(children.length, 2);
+});
+
+test("does not start work cancelled before forwarding", async (t) => {
+  const { send, children, replies } = controlled(t);
+  await Promise.all([
+    send(5),
+    send(undefined, "notifications/cancelled", { requestId: 5 }),
+  ]);
+  assert.equal(children.length, 0);
+  assert.deepEqual(replies, []);
+  await send(6);
+  assert.deepEqual(
+    children[0].requests.map((request) => request.id),
+    [6],
+  );
+});
+test("cancelling an unsent call cannot start another backend after shutdown", async (t) => {
+  const { send, advance, children, replies } = controlled(t, true);
+  await send(1);
+  const child = children[0];
+  child.stdout.write(wire({ id: 1, result: {} }));
+  await advance(55);
+  await send(2);
+  await send(undefined, "notifications/cancelled", { requestId: 2 });
+  child.finish();
+  await settle();
+  assert.equal(children.length, 1);
+  assert.deepEqual(
+    replies.map((r) => r.id),
+    [1],
+  );
+  await send(3);
+  assert.deepEqual(
+    children[1].requests.map((request) => request.id),
+    [3],
+  );
+});
+test("invalid stored handshake and listing shapes restart discovery", async () => {
+  const cache = "damaged";
+  const first = openSession({ name: "seed", cache });
+  try {
+    await first.initialize();
+    await first.request("tools/list");
+  } finally {
+    await first.close();
+  }
+  const dir = join(workspace, cache);
+  const [file] = await readdir(dir);
+  const path = join(dir, file);
+  const saved = JSON.parse(await readFile(path, "utf8"));
+  for (const [i, invalid] of [
+    { initialize: null },
+    { lists: null },
+    { lists: { "tools/list {}": false } },
+  ].entries()) {
+    await writeFile(path, JSON.stringify({ ...saved, ...invalid }));
+    const next = openSession({ name: "damaged-" + i, cache });
+    try {
+      assert.equal((await next.initialize()).result.serverInfo.name, "fake");
+      assert.equal(
+        (await next.request("tools/list")).result.tools[0].name,
+        "echo",
+      );
+      assert.equal(await next.starts(), 1);
+    } finally {
+      await next.close();
+    }
+  }
+});
+
+test("keeps a restarted runtime while it checks a cached listing", async (t) => {
+  const { send, advance, children, replies } = controlled(t);
+  const response = (child, request, result = {}) =>
+    child.stdout.write(wire({ id: request.id, result }));
+  const init = { protocolVersion: "2025-06-18", capabilities: {} };
+  await send(1, "initialize", init);
+  const seed = children[0];
+  response(seed, seed.requests[0], init);
+  await settle();
+  await send(2, "tools/list");
+  response(seed, { id: 2 }, { tools: [] });
+  await advance(60);
+  assert.equal(seed.stdin.writableEnded, true);
+  await send(3, "tools/list");
+  assert.deepEqual(replies.at(-1), {
+    jsonrpc: "2.0",
+    id: 3,
+    result: { tools: [] },
+  });
+  assert.equal(children.length, 1);
+  await send(4);
+  const next = children[1];
+  response(next, next.requests[0], init);
+  await settle();
+  const check = next.requests.find((r) => r.method === "tools/list");
+  assert(check);
+  response(next, { id: 4 });
+  await advance(80);
+  assert.equal(next.stdin.writableEnded, false);
+  response(next, check, { tools: [{ name: "new" }] });
+  await settle();
+  assert.equal(replies.at(-1).method, "notifications/tools/list_changed");
+  await advance(60);
+  assert.equal(next.stdin.writableEnded, true);
 });

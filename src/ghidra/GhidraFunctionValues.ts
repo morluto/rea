@@ -1,6 +1,10 @@
 import { GHIDRA_FUNCTION_OPERATIONS } from "./GhidraFunctionOperations.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
 import { addressDistance } from "../domain/native/addressCoordinate.js";
+import {
+  referenceRangeSize,
+  validateReferenceRange,
+} from "../domain/native/procedureReferences.js";
 import { procedureInfoSchema } from "../domain/native/procedureInfo.js";
 import { nativeSymbolMetadataSchema } from "../domain/native/nativeSymbol.js";
 import { unavailableNativeFactSchema } from "../domain/native/nativeFactAvailability.js";
@@ -64,13 +68,11 @@ import {
   ghidraFunctionIdentitySchema as dossierProcedureIdentity,
 } from "./GhidraInventoryValues.js";
 
-/** One function-analysis operation implemented by the packaged Java bridge. */
 export type GhidraFunctionOperation =
   (typeof GHIDRA_FUNCTION_OPERATIONS)[number];
 
 const operationSet: ReadonlySet<string> = new Set(GHIDRA_FUNCTION_OPERATIONS);
 
-/** Narrow an application operation to the Ghidra function-analysis surface. */
 export const isGhidraFunctionOperation = (
   operation: string,
 ): operation is GhidraFunctionOperation => operationSet.has(operation);
@@ -110,12 +112,13 @@ const inputSchemas = {
     .object({
       ...directProcedure,
       direction: z.enum(["incoming", "outgoing"]).default("outgoing"),
+      size: referenceRangeSize,
     })
-    .strict(),
+    .strict()
+    .superRefine(validateReferenceRange),
   xrefs: z.object({ document, address: ghidraInputAddressSchema }).strict(),
 } satisfies Readonly<Record<GhidraFunctionOperation, z.ZodType>>;
 
-/** Validate and default one function request before it crosses the socket. */
 export const parseGhidraFunctionInput = (
   operation: GhidraFunctionOperation,
   value: Readonly<Record<string, JsonValue>>,
@@ -134,6 +137,7 @@ export const parseGhidraFunctionInput = (
     : err(
         analysisInputErrorFromIssues(operation, parsed.error.issues, value, {
           cause: parsed.error,
+          schema: inputSchemas[operation],
         }),
       );
 };
@@ -157,11 +161,6 @@ const referenceEdge = z
     kind: referenceKind,
   })
   .strict();
-/**
- * The target of incoming references selected by an explicit address outside
- * every function, such as an import address-table slot: its primary symbol
- * when one exists, and no function classification or body.
- */
 const nonFunctionTarget = z.strictObject({
   address: nativeAddressObservationSchema,
   name: z.string().min(1),
@@ -181,8 +180,31 @@ const procedureReferences = z
         reason: z.string(),
       }),
     ),
+    range: z
+      .strictObject({
+        start: nativeAddressObservationSchema,
+        end: nativeAddressObservationSchema,
+      })
+      .exactOptional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.range === undefined) return;
+    const { start, end } = value.range;
+    const inRange = (address: string) =>
+      addressDistance(start, address) !== null &&
+      addressDistance(address, end) !== null;
+    if (
+      value.direction !== "incoming" ||
+      !inRange(value.procedure.address) ||
+      !value.references.every(({ target_address }) => inRange(target_address))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["range"],
+        message: "References do not match the selected range",
+      });
+  });
 const procedureInfo = procedureInfoSchema
   .safeExtend({
     name: z.string().min(1),
@@ -305,8 +327,6 @@ const ghidraFunctionInstructionWindow = functionInstructionWindowSchema
   .extend({ procedure: procedureIdentity })
   .strict();
 
-// Ghidra emits containment exactly for an interior listing address. The shared
-// schema keeps it optional: other statuses have no container.
 const ghidraInstruction = nativeInstructionSchema
   .superRefine((value, context) => {
     if (
@@ -424,7 +444,6 @@ export interface ParsedGhidraFunctionResult {
   readonly relationshipCoverage?: RelationshipCoverage;
 }
 
-/** Require exact, bounded Java-bridge function output before creating Evidence. */
 export const parseGhidraFunctionResult = (
   operation: GhidraFunctionOperation,
   value: JsonValue,
@@ -470,8 +489,6 @@ export const parseGhidraFunctionResult = (
   const parsed = resultSchemas[operation].safeParse(observation.value);
   return parsed.success
     ? ok({
-        // `observation.value` comes from an admitted JsonValue and `resultSchemas[operation]`
-        // outputs fresh plain objects/arrays whose fields are all JSON-safe.
         value: parsed.data as JsonValue,
         limitations: observation.limitations,
         ...(observation.cache_policy === undefined
@@ -483,7 +500,6 @@ export const parseGhidraFunctionResult = (
         ...(observation.selection === undefined
           ? {}
           : {
-              // Generic locations retain coordinates but not their mapping roles.
               rawResult: value,
               locations: [
                 {

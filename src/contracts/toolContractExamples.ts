@@ -8,13 +8,13 @@ import {
   PROCESS_CAPTURE_RECONSTRUCTION,
 } from "./investigationExamples.js";
 
-/** Canonical examples for contracts whose required inputs have no defaults. */
 export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
   ...UNKNOWN_CONTRACT_EXAMPLES,
   ...INVESTIGATION_EXAMPLES,
   inspect_byte_entropy: { path: "/artifacts/firmware.bin" },
+  inspect_file_strings: { path: "/artifacts/unknown.dat" },
   goto_address: { address: "0x1000" },
   procedure_address: { procedure: "main" },
   procedure_assembly: { procedure: "main" },
@@ -32,6 +32,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   read_bytes: { address: "0x1000", length: 16 },
   search_bytes: { pattern: "48 8B ?? ?? 89" },
   search_instructions: { scalar: "0x5a827999" },
+  derive_byte_signature: { address: "0x1000" },
   address_to_file_offset: { address: "0x1000" },
   procedure_references: { procedure: "main" },
   procedure_pseudo_code: { procedure: "main" },
@@ -44,6 +45,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   set_comment: { address: "0x1000", comment: "validated entry point" },
   set_inline_comment: { address: "0x1000", comment: "calls parser" },
   unset_bookmark: { address: "0x1000" },
+  batch_decompile: { addresses: ["0x1000"] },
   get_call_graph: { address: "0x1000" },
   find_xrefs_to_name: { name: "malloc" },
   analyze_function: { procedure: "main" },
@@ -94,7 +96,6 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
           evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
         },
       },
-      // The same artifact inspected twice: a family, without inventing bytes.
       {
         label: "left-repeat",
         evidence: {

@@ -62,8 +62,6 @@ const scenario = browserScenarioSchema.parse({
   capture: { after_each_step: ["url"], at_end: [], events: [] },
 });
 
-// Controlled session failures exercise the real provider and cleanup owner;
-// this fixture opens no browser process or profile directory.
 class RetrySession implements BrowserScenarioSessionPort {
   readonly mode = "launch";
   readonly processOwnership = "provider-owned";
