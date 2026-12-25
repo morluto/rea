@@ -22,7 +22,7 @@ const CSS_WORKLETS = ["paintWorklet", "layoutWorklet", "animationWorklet"];
 
 const AUDIO_CONTEXTS = ["AudioContext", "OfflineAudioContext"];
 
-const CSS_WORKLET_PROTOTYPES = ["Worklet"];
+const GLOBAL_WORKLET_PROTOTYPES = ["Worklet"];
 
 const AUDIO_WORKLET_PROTOTYPES = ["AudioWorklet", "Worklet"];
 
@@ -74,6 +74,23 @@ const isCssWorkletReceiver = (
         "addModule",
       ]),
   );
+
+const isSharedStorageWorkletReceiver = (
+  callee: t.Node,
+  bindings: JavaScriptSemanticAnalysisState,
+): boolean =>
+  isUnmodifiedGlobalReference(callee, bindings, [
+    "sharedStorage",
+    "worklet",
+    "addModule",
+  ]) &&
+  !ambientPathMayHaveChanged(bindings, [
+    "global",
+    "sharedStorage",
+    "worklet",
+    "__proto__",
+    "addModule",
+  ]);
 
 const audioContextMayHaveChanged = (
   index: Pick<JavaScriptBindingIndex, "mayObserve">,
@@ -150,11 +167,15 @@ const isWorkletModuleLoad = (
     semanticStaticPropertyName(callee.property, callee.computed) !== "addModule"
   )
     return false;
-  const css = isCssWorkletReceiver(node.callee, bindings);
-  const receiver = css
+  const global =
+    isCssWorkletReceiver(node.callee, bindings) ||
+    isSharedStorageWorkletReceiver(node.callee, bindings);
+  const receiver = global
     ? true
     : isAudioWorkletReceiver(node, callee, bindings, index);
-  const prototypes = css ? CSS_WORKLET_PROTOTYPES : AUDIO_WORKLET_PROTOTYPES;
+  const prototypes = global
+    ? GLOBAL_WORKLET_PROTOTYPES
+    : AUDIO_WORKLET_PROTOTYPES;
   if (
     receiver === false ||
     inheritedAddModuleMayHaveChanged(callee, bindings, prototypes)
