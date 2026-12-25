@@ -560,12 +560,11 @@ it("keeps every translated README and authored guide on the documentation lane",
   });
 });
 
-it("runs documentation verification when only its published-route verifier changes", async () => {
-  expect(
-    await classifyPaths(["scripts/verify-documentation-routes.mjs"]),
-  ).toMatchObject({
-    docs: true,
-  });
+it.each([
+  "scripts/documentation-routes.mjs",
+  "scripts/verify-documentation-routes.mjs",
+])("runs documentation verification when %s changes", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({ docs: true });
 });
 
 it.each(["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"])(
