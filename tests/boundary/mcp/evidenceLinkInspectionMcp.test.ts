@@ -14,6 +14,11 @@ import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComp
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
 import { sortByStringKey } from "../../../src/domain/canonicalOrdering.js";
+import {
+  compactEvidenceBundleSummarySchema,
+  compactEvidenceLinkInspectionSchema,
+} from "../../../src/domain/compactEvidencePage.js";
+import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
@@ -145,7 +150,7 @@ const connect = async (
     evidenceBundleSummarySchema.parse(
       await resultOf({ detail: "summary", ...args }),
     );
-  return { client, session, reply, links, summary };
+  return { client, session, reply, resultOf, links, summary };
 };
 
 const exactly = (record_: { readonly evidence_id: string }) => ({
@@ -676,6 +681,112 @@ it("pages reconvergent closures from overlapping roots without hiding a missing 
   });
 });
 
+it("stops while grouping repeated metadata in an unpaged summary and retries the same records", async () => {
+  const provider = { ...GHIDRA, name: "入口".repeat(8192) };
+  const records = [1, 2].map((index) =>
+    createEvidence(TARGET, provider, {
+      operation: "analyze_function",
+      parameters: { index },
+      result: { index },
+    }),
+  );
+  const bundle = createEvidenceBundle(records);
+  const options = { detail: "summary", compact: true } as const;
+  const controller = new AbortController();
+  setImmediate(() => controller.abort(new Error("cancelled grouping")));
+  const cancelled = await inspectEvidenceBundle(
+    bundle,
+    options,
+    controller.signal,
+  );
+  expect(cancelled).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisCancelledError),
+  });
+  const retry = await inspectEvidenceBundle(
+    bundle,
+    options,
+    new AbortController().signal,
+  );
+  if (!retry.ok) throw retry.error;
+  const page = compactEvidenceBundleSummarySchema.parse(retry.value);
+  expect(page.groups.map((group) => group.provider)).toEqual([provider]);
+  expect(page.records).toEqual(
+    bundle.records.map(({ evidence_id }) => ({ evidence_id, group: 0 })),
+  );
+});
+
+it("round-trips compact summary and link pages without changing retained evidence", async () => {
+  const filters = { operation: "analyze_function" };
+  const records = Array.from({ length: 12 }, (_, index) =>
+    createEvidence(TARGET, GHIDRA, {
+      ...filters,
+      parameters: { index },
+      result: {
+        procedure: { address: "0x40", name: index % 2 ? "入口" : null },
+      },
+      evidenceLinks: [leaf.evidence_id, source.evidence_id],
+    }),
+  );
+  const { resultOf, links, summary } = await connect({
+    records: [leaf, ...records],
+  });
+  const before = await resultOf({ detail: "complete" });
+  for (const [detail, field, read] of [
+    ["summary", "records", summary],
+    ["links", "rows", links],
+  ] as const) {
+    const args = {
+      filters,
+      offset: 1,
+      limit: 10,
+      ...(detail === "links" ? { link_status: "all" } : {}),
+    };
+    const original = await read(args);
+    const compact = await resultOf({ detail, ...args, compact: true });
+    const parsed =
+      detail === "summary"
+        ? compactEvidenceBundleSummarySchema.parse(compact)
+        : compactEvidenceLinkInspectionSchema.parse(compact);
+    const refs = "records" in parsed ? parsed.records : parsed.rows;
+    const { groups, ...page } = parsed;
+    expect(groups).toHaveLength(2);
+    expect({
+      ...page,
+      kind: original.kind,
+      [field]: refs.map(({ evidence_id, group }) => ({
+        evidence_id,
+        ...groups[group],
+      })),
+    }).toStrictEqual(original);
+    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(original)),
+    );
+    expect(await read({ ...args, compact: true, limit: 1 })).toStrictEqual(
+      await read({ ...args, limit: 1 }),
+    );
+  }
+  expect(await resultOf({ detail: "complete" })).toStrictEqual(before);
+});
+
+it("keeps the original shape when groups would enlarge a page", async () => {
+  const targets = Array.from({ length: 16 }, (_, n) => record(`target_${n}`));
+  const { links, summary } = await connect({
+    records: [
+      record(
+        "first",
+        targets.map(({ evidence_id }) => evidence_id),
+      ),
+      record("second", [targets[0]!.evidence_id]),
+    ],
+  });
+  expect(await summary({ compact: true })).toStrictEqual(await summary({}));
+  expect(await links({ compact: true })).toStrictEqual(await links({}));
+  expect(await links({ compact: true, link_status: "retained" })).toStrictEqual(
+    await links({ link_status: "retained" }),
+  );
+});
+
 it("counts a repeated link once in every delivery", async () => {
   const repeated = record("trace_feature", [
     source.evidence_id,
@@ -937,9 +1048,11 @@ it("updates referrer membership after atomic import and leaves no rows after res
   });
 });
 
-it("refuses link selections outside link delivery and names a smaller page", async () => {
+it("refuses incompatible delivery options and names a smaller page", async () => {
   const { reply } = await connect();
   for (const [detail, field, value, expected] of [
+    ["complete", "compact", true, "detail: summary or detail: links"],
+    ["records", "compact", true, "detail: summary or detail: links"],
     ["summary", "traversal", "direct", "detail: links"],
     ["records", "link_status", "all", "detail: links"],
     ["complete", "traversal", "retained-closure", "detail: links"],
@@ -964,7 +1077,13 @@ it("refuses link selections outside link delivery and names a smaller page", asy
     ).toMatchObject({
       code: "invalid_request",
       details: {
-        issues: [expect.objectContaining({ path: [field], expected })],
+        issues: [
+          expect.objectContaining({
+            path: [field],
+            reason: "invalid_value",
+            expected,
+          }),
+        ],
       },
     });
   expect(
