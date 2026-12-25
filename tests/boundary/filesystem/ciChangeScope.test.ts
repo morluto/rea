@@ -2381,10 +2381,11 @@ it.each<[string, string, string, Record<string, boolean>]>([
 );
 
 it("keeps a dependency change on the shared runtime checks", async () => {
+  const before = { name: "fixture", scripts: { "verify:evm": verifyEvm } };
   expect(
     await classifyPackage(
-      JSON.stringify({ name: "fixture" }),
-      JSON.stringify({ name: "fixture", dependencies: { example: "1.0.0" } }),
+      JSON.stringify(before),
+      JSON.stringify({ ...before, dependencies: { example: "1.0.0" } }),
     ),
   ).toMatchObject({ ...noHosts, runtime: true });
 });
