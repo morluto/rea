@@ -126,6 +126,25 @@ describe("rankCatalogToolMatches", () => {
 });
 
 describe("suggestAdvertisedTools", () => {
+  it("keeps only exact advertised spellings before splitting a name into words", () => {
+    const tools = [
+      { name: "trace_feature" },
+      { name: "trace_application_feature" },
+      { name: "trace_feature" },
+      { name: "Trace-Feature" },
+    ];
+    expect(suggestAdvertisedTools("  TRACE-FEATURE ", tools)).toEqual([
+      "Trace-Feature",
+      "trace_feature",
+    ]);
+    expect(suggestAdvertisedTools("trace-feature", tools, 1)).toEqual([
+      "Trace-Feature",
+    ]);
+    expect(suggestAdvertisedTools("TRACE_FEATURE", tools)).toEqual([
+      "trace_feature",
+    ]);
+  });
+
   it("splits unknown names on underscores, hyphens, and whitespace without edit-distance guessing", () => {
     expect(suggestAdvertisedTools("open-binary", SAMPLE_CATALOG)).toEqual([
       "open_binary",
