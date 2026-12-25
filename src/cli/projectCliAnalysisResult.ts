@@ -1,3 +1,5 @@
+import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
+import { directFailureOutcome } from "./directAnalysisFailure.js";
 import type { z } from "zod";
 
 import { recordedControlSchemas } from "../domain/analysisSettingDefinitions.js";
@@ -50,8 +52,9 @@ const projectedCommand = (
   );
 
 export const projectCliAnalysisResult = <Value>(
-  result: Result<Value, JsonValue>,
-): Value | JsonValue => (result.ok ? result.value : result.error);
+  result: DirectAnalysisResult<Value> | Result<Value, JsonValue>,
+): Value | JsonValue =>
+  result.ok ? result.value : directFailureOutcome(result).value;
 
 const orderedOperations = (
   operations: readonly CliCommandOperation[],

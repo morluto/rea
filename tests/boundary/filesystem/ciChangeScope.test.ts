@@ -2091,6 +2091,18 @@ it.each([
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
   ),
+  ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      evm: false,
+    },
+    "src/application/BrowserObservationService.ts",
+    "src/cli/browserCommands.ts",
+  ),
   [
     "scripts/lib/browser-verifier-mcp.mjs",
     {

@@ -162,7 +162,12 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
-    if (this.#switch?.beforeInstruction()) this.#switch = this.#switch.parent;
+    if (
+      this.#switch?.beforeInstruction(
+        this.#arms.length !== 0 || this.#guardJoin !== undefined,
+      )
+    )
+      this.#switch = this.#switch.parent;
     const source = this.source;
     if (this.#guardJoin && source.offset >= this.#guardJoin.target)
       throw new ScriptStop("unsupported", this.#guardJoin.jump);
