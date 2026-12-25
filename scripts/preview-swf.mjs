@@ -1,13 +1,18 @@
-import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, lstat, mkdir, rmdir, unlink } from "node:fs/promises";
+import { open, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
+import {
+  runtime,
+  origin,
+  digest,
+  renderPreview,
+  describePreviewFailure,
+} from "./lib/swf-preview.mjs";
 
 const usage =
   "node scripts/preview-swf.mjs --trusted-movie MOVIE --ruffle DIRECTORY --chromium EXECUTABLE --output NEW_DIRECTORY";
-const runtime = "0.8.0";
 const hashes = new Map([
   [
     "ruffle.js",
@@ -22,8 +27,6 @@ const hashes = new Map([
     "070f9859d2ebe421388cc437ccf950fe98c344850ba91faf340730a00e14df44",
   ],
 ]);
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
 function paths(args) {
   const names = ["trusted-movie", "ruffle", "chromium", "output"];
   const { values, tokens } = parseArgs({
@@ -127,155 +130,6 @@ async function assets(directory) {
   return files;
 }
 
-const origin = "https://preview.invalid/";
-const viewport = { width: 640, height: 400 };
-const documentResponse = {
-  body: '<!doctype html><html><head><script src="/ruffle.js"></script></head><body style="margin:0"></body></html>',
-  contentType: "text/html",
-  headers: {
-    "Content-Security-Policy":
-      "default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; media-src blob:",
-  },
-};
-
-async function play(base64) {
-  const player = globalThis.RufflePlayer.newest().createPlayer();
-  player.style.width = "100vw";
-  player.style.height = "100vh";
-  globalThis.document.body.appendChild(player);
-  const api = player.ruffle();
-  const loaded = new Promise((resolve) =>
-    player.addEventListener("loadeddata", resolve, { once: true }),
-  );
-  await api.load({
-    data: Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
-    autoplay: "off",
-    splashScreen: false,
-    unmuteOverlay: "hidden",
-    contextMenu: "off",
-    preferredRenderer: "canvas",
-    maxExecutionDuration: 1,
-    allowScriptAccess: false,
-    allowFullscreen: false,
-    allowNetworking: "none",
-    openUrlMode: "deny",
-    socketProxy: [],
-  });
-  const trace = [];
-  let truncated = false;
-  let bytes = 0;
-  const encoder = new TextEncoder();
-  api.traceObserver = (message) => {
-    if (truncated) return;
-    if (
-      trace.length >= 128 ||
-      message.length > 8192 ||
-      (bytes += encoder.encode(message).length) > 8192
-    ) {
-      truncated = true;
-      return;
-    }
-    trace.push(message);
-  };
-  await loaded;
-  api.resume();
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  if (!api.metadata) throw new Error("Ruffle did not load the movie");
-  return { trace, truncated };
-}
-
-async function capture(executablePath, files, movie, signal) {
-  signal.throwIfAborted();
-  const browser = await chromium.launch({
-    executablePath,
-    chromiumSandbox: true,
-    headless: true,
-    timeout: 10000,
-    handleSIGINT: false,
-    handleSIGTERM: false,
-    handleSIGHUP: false,
-    args: [
-      "--disable-background-networking",
-      "--disable-extensions",
-      "--mute-audio",
-    ],
-  });
-  let closing;
-  const close = () => {
-    closing = browser.close();
-    void closing.catch(() => undefined);
-  };
-  signal.addEventListener("abort", close, { once: true });
-  try {
-    signal.throwIfAborted();
-    const context = await browser.newContext({
-      viewport,
-      offline: true,
-      serviceWorkers: "block",
-      acceptDownloads: false,
-    });
-    await context.routeWebSocket(/.*/, (socket) => socket.close());
-    files.set(origin, documentResponse);
-    const page = await context.newPage();
-    await context.route("**/*", (route) => {
-      const request = route.request();
-      const url = request.url();
-      const allowed = files.get(url);
-      if (
-        !allowed ||
-        request.method() !== "GET" ||
-        request.frame() !== page.mainFrame() ||
-        request.isNavigationRequest() !== (url === origin)
-      )
-        return route.abort();
-      files.delete(url);
-      return route.fulfill(allowed);
-    });
-    await page.goto(origin);
-    const observed = await page.evaluate(play, movie.toString("base64"));
-    const png = await page.screenshot({ type: "png", timeout: 5000 });
-    signal.throwIfAborted();
-    return { png, observed, browser: browser.version() };
-  } finally {
-    signal.removeEventListener("abort", close);
-    await (closing ?? browser.close());
-  }
-}
-
-async function writeResult(directory, files, signal) {
-  signal.throwIfAborted();
-  await mkdir(directory, { mode: 0o700 });
-  const created = [];
-  try {
-    for (const [name, content] of files) {
-      signal.throwIfAborted();
-      const path = join(directory, name);
-      const file = await open(path, "wx", 0o600);
-      created.push(path);
-      try {
-        await file.writeFile(content, { signal });
-      } finally {
-        await file.close();
-      }
-    }
-    signal.throwIfAborted();
-  } catch (error) {
-    const cleanup = await Promise.allSettled(
-      created.map((path) => unlink(path)),
-    );
-    cleanup.push(...(await Promise.allSettled([rmdir(directory)])));
-    const failures = cleanup.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
-    );
-    if (failures.length)
-      throw new AggregateError(
-        [error, ...failures],
-        "Could not clean up incomplete preview output",
-      );
-    throw error;
-  }
-}
-
 async function preview(args, signal) {
   const { movie, ruffle, output, chromium: executablePath } = paths(args);
   if (
@@ -288,23 +142,9 @@ async function preview(args, signal) {
   const bytes = await readBounded(movie, 8 * 1024 * 1024);
   const normalized = await validate(bytes, signal);
   const files = await assets(ruffle);
-  const result = await capture(executablePath, files, bytes, signal);
-  const report = {
-    movie_sha256: digest(bytes),
-    normalized_sha256: normalized,
-    ruffle: runtime,
-    chromium: result.browser,
-    viewport,
-    frame_sha256: digest(result.png),
-    ...result.observed,
-  };
-  await writeResult(
-    output,
-    [
-      ["frame.png", result.png],
-      ["trace.json", JSON.stringify(report, null, 2) + "\n"],
-    ],
-    signal,
+  await renderPreview(
+    { executablePath, files, bytes, normalized, output, signal },
+    chromium,
   );
 }
 
@@ -326,11 +166,7 @@ if (args.length === 1 && args[0] === "--help") {
   try {
     await preview(args, controller.signal);
   } catch (error) {
-    console.error(
-      controller.signal.aborted
-        ? controller.signal.reason.message
-        : error.message,
-    );
+    console.error(describePreviewFailure(error, controller.signal));
     process.exitCode = 1;
   } finally {
     clearTimeout(timer);
