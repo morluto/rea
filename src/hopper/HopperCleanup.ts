@@ -21,7 +21,7 @@ import {
   type HopperDiagnostic,
   providerCleanupFailure,
 } from "./HopperDiagnostics.js";
-import type { HopperRequestActivity } from "./HopperRequestQueue.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import { parseHopperShutdownReply } from "./HopperReplyContracts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { retainArtifactCommandCleanup } from "../providers/OwnedCommandCleanup.js";
@@ -62,7 +62,7 @@ export interface HopperOwnedResources {
 export interface HopperCleanupInput {
   readonly socket: Socket | undefined;
   readonly resources: HopperOwnedResources;
-  readonly activeRequest: HopperRequestActivity | null;
+  readonly activeRequest: BridgeRequestActivity | null;
   readonly retainDocument: boolean;
   readonly progress: ProgressReporter | undefined;
   readonly logger: Logger;
@@ -522,7 +522,7 @@ const RETAINED_DOCUMENT_CONTINUING_REMEDIATION =
   "Export the Evidence bundle before close_binary clears session records. Let Hopper finish initial analysis or complete its pending dialog, then retry close_binary on this connection so REA can authenticate and close the retained document. If no matching bridge becomes available, manually close the reported document in Hopper, then restart the MCP connection. A helper exit or open:false does not establish that retained cleanup is complete.";
 
 const retainedDocumentRemediation = (
-  activeRequest: HopperRequestActivity | null,
+  activeRequest: BridgeRequestActivity | null,
 ): string =>
   activeRequest === null
     ? "Hopper may still hold the document REA opened, running initial analysis or waiting on a dialog. Let it finish or complete the dialog, then close that document in Hopper, or quit Hopper if it has no other work. This command has ended, so no REA connection remains to close the document."
@@ -534,7 +534,7 @@ const cleanupIssueDetails = (issues: readonly CleanupIssue[]): JsonValue =>
     reason: issue.reason,
   }));
 
-const activityDetails = (activity: HopperRequestActivity): JsonValue => ({
+const activityDetails = (activity: BridgeRequestActivity): JsonValue => ({
   request_id: activity.requestId,
   operation: activity.operation,
   elapsed_ms: activity.elapsedMs,
