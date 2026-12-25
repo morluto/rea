@@ -9,7 +9,9 @@ import {
   type JimageReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { ellipsisExcerpt } from "../domain/excerpt.js";
 import type { JimageMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
+import { JIMAGE_TREE_ROOT_NAMES } from "../domain/jimageFormat.js";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
@@ -42,6 +44,7 @@ const FORMAT = "jimage";
 const CHUNK_BYTES = 64 * 1024;
 const COMPRESSED_HEADER_BYTES = 29;
 const COMPRESSED_MAGIC = 0xcafefafa;
+const MAX_SHOWN_NAME = 64;
 
 interface JimageEntry {
   readonly entry: ArtifactEntry;
@@ -257,8 +260,12 @@ export class JimageArtifactReader implements ArtifactReader {
     fileSize: number,
     signal?: AbortSignal,
   ): Promise<number> {
-    const length = index.treeRoot.length * 4;
-    if (length === 0 || length > fileSize - header.indexBytes) return 0;
+    const length = JIMAGE_TREE_ROOT_NAMES.length * 4;
+    if (
+      index.treeRoot.length !== JIMAGE_TREE_ROOT_NAMES.length ||
+      length > fileSize - header.indexBytes
+    )
+      return 0;
     const tail = new BinaryReader(
       await readArtifactFileBytes(
         FORMAT,
@@ -311,7 +318,7 @@ export class JimageArtifactReader implements ArtifactReader {
     const decompressor = index.stringAt(reader.u32(20));
     const single = Number(reader.word(12, 64)) === resource.size;
     if (decompressor === "zip" && single) return encodedBytes;
-    const limitation = `Resources stored with the jimage ${JSON.stringify(decompressor)} decompressor${single ? "" : " on top of another one"} were listed, but REA does not decode them, so their contents and digests are unknown.`;
+    const limitation = `Resources stored with the jimage ${JSON.stringify(ellipsisExcerpt(decompressor, MAX_SHOWN_NAME))} decompressor${single ? "" : " on top of another one"} were listed, but REA does not decode them, so their contents and digests are unknown.`;
     throw new ArtifactEntryContentUnavailable(
       `jimage resource ${resource.path} was not decoded`,
       limitation,
@@ -354,14 +361,23 @@ export class JimageArtifactReader implements ArtifactReader {
         { cause },
       );
     const inflater = createInflate();
+    let readFailure: { readonly cause: unknown } | undefined;
+    const encoded = this.#storedChunks(
+      handle,
+      resource.offset + COMPRESSED_HEADER_BYTES,
+      encodedBytes,
+      signal,
+    );
     const pumping = pipeline(
       Readable.from(
-        this.#storedChunks(
-          handle,
-          resource.offset + COMPRESSED_HEADER_BYTES,
-          encodedBytes,
-          signal,
-        ),
+        (async function* () {
+          try {
+            yield* encoded;
+          } catch (cause: unknown) {
+            readFailure = { cause };
+            throw cause;
+          }
+        })(),
       ),
       inflater,
     );
@@ -378,6 +394,7 @@ export class JimageArtifactReader implements ArtifactReader {
       if (delivered !== resource.size || inflater.bytesWritten !== encodedBytes)
         throw damaged();
     } catch (cause) {
+      if (readFailure !== undefined) throw readFailure.cause;
       this.#assertOpen(signal);
       if (cause instanceof ArtifactReaderFailure) throw cause;
       throw damaged(cause);

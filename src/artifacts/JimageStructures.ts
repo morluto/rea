@@ -24,7 +24,6 @@ import {
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 
 const FORMAT = "jimage";
-const MAX_NAME_BYTES = 64 * 1024;
 const KNOWN_ATTRIBUTES = Math.max(...Object.values(JIMAGE_LOCATION_ATTRIBUTES));
 
 export const jimageFormatFailure = malformedArtifactFor(FORMAT, FORMAT);
@@ -146,18 +145,21 @@ const locationAttributes = (
   }
 };
 
-const stringTable = (strings: Buffer): ((offset: number) => string) => {
+const stringTable = (
+  strings: Buffer,
+  charge: (bytes: number) => void,
+): ((offset: number) => string) => {
   const decoded = new Map<number, string>();
   return (offset) => {
     const known = decoded.get(offset);
     if (known !== undefined) return known;
-    const bounded = strings.subarray(offset, offset + MAX_NAME_BYTES + 1);
-    const length = bounded.indexOf(0);
-    if (length < 0)
+    const end = offset > strings.length ? -1 : strings.indexOf(0, offset);
+    if (end < 0)
       throw jimageFormatFailure(
-        `the string at ${String(offset)} is outside its table, unterminated or longer than ${String(MAX_NAME_BYTES)} bytes`,
+        `the string at ${String(offset)} is outside its table or unterminated`,
       );
-    const text = decodeJvmModifiedUtf8(bounded.subarray(0, length));
+    charge(64 + (end - offset) * 2);
+    const text = decodeJvmModifiedUtf8(strings.subarray(offset, end));
     if (text === null)
       throw jimageFormatFailure(
         `the string at ${String(offset)} is not valid modified UTF-8`,
@@ -238,7 +240,8 @@ export const readJimageIndex = async (
       limits.directory_bytes,
       "bytes",
     );
-  budget.charge(header.indexBytes, exhausted);
+  const charge = (bytes: number): void => budget.charge(bytes, exhausted);
+  charge(header.indexBytes);
   const index = await readArtifactFileBytes(
     FORMAT,
     handle,
@@ -252,7 +255,7 @@ export const readJimageIndex = async (
   const locationsStart = slots + header.tableLength * 4;
   const stringsStart = locationsStart + header.locationsBytes;
   const locations = index.subarray(locationsStart, stringsStart);
-  const stringAt = stringTable(index.subarray(stringsStart));
+  const stringAt = stringTable(index.subarray(stringsStart), charge);
   const resources: JimageResource[] = [];
   const modules = new Set<string>();
   const extents: JimageExtent[] = [];
@@ -267,7 +270,7 @@ export const readJimageIndex = async (
     if (attributes.length === 0) continue;
     const record = locationRecord(attributes, stringAt, header.indexBytes);
     const { module, name, offset, storedSize } = record;
-    budget.charge(512 + (module.length + name.length) * 24, exhausted);
+    charge(512 + (module.length + name.length) * 24);
     if (attributes.length > KNOWN_ATTRIBUTES + 1) unknownAttributes++;
     if (offset + storedSize > fileSize)
       throw jimageTruncatedFailure(

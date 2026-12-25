@@ -1,6 +1,6 @@
 import { text } from "node:stream/consumers";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -11,6 +11,7 @@ import {
 import { buildJimage, type JimageMember } from "../../tests/fixtures/jimage.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { DEFAULT_JIMAGE_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import { openRegularFile } from "../filesystem/RegularFile.js";
 import type { ArtifactReaderTraversal } from "../resources/index.js";
 import { JimageArtifactReader } from "./JimageArtifactReader.js";
 
@@ -170,6 +171,74 @@ describe("JimageArtifactReader", () => {
       (await inventory(buildJimage(members, { tree: true, treeRoot: [1, 2] })))
         .coverage?.limitations,
     ).toEqual([expect.stringContaining("8 byte(s) in 1 range(s)")]);
+  });
+
+  it("needs both lookup roots before it accounts for the trailing record", async () => {
+    const image = buildJimage(members, { tree: true });
+    const renamed = Buffer.from(image);
+    renamed.write("x", image.indexOf("/modules\0") + 1);
+    expect((await inventory(renamed)).coverage).toEqual({
+      status: "unknown",
+      limitations: [expect.stringContaining("8 byte(s) in 1 range(s)")],
+    });
+  });
+
+  it("charges every decoded name, including decompressor names, to the directory budget", async () => {
+    const name = "d".repeat(3000);
+    const image = buildJimage([
+      { module: "app", path: "A.class", data: "x", decompressor: name },
+    ]);
+    const directory_bytes = image.length + 4000;
+    await withReader(
+      image,
+      async (reader) => {
+        const [entry] = await collectEntries(reader);
+        await expect(reader.open(entry!)).rejects.toMatchObject({
+          readerLimit: { parameter: "artifact_limits.jimage.directory_bytes" },
+        });
+      },
+      { ...DEFAULT_JIMAGE_READER_LIMITS, directory_bytes },
+    );
+    await withReader(image, async (reader) => {
+      const [entry] = await collectEntries(reader);
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        reason: "unavailable",
+        limitation: expect.stringContaining(`"${"d".repeat(64)}…"`),
+      });
+    });
+  });
+
+  it("reads names of any length its table holds", async () => {
+    const path = "p".repeat(70_000);
+    expect(
+      (await inventory(buildJimage([{ module: "app", path, data: "x" }])))
+        .contents,
+    ).toEqual({ [`app/${path}`]: "x" });
+  });
+
+  it("keeps a failed read of compressed content when cancellation overlaps it", async () => {
+    const path = await createTestTempFile(
+      "rea-jimage-",
+      "modules",
+      buildJimage([{ path: "a", data: "bytes", decompressor: "zip" }]),
+    );
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = new JimageArtifactReader(path, admitted);
+    const controller = new AbortController();
+    const failure = new Error("member read failed");
+    try {
+      const [entry] = await collectEntries(reader);
+      const stream = await reader.open(entry!, controller.signal);
+      vi.spyOn(admitted.handle, "read").mockImplementation((async () => {
+        controller.abort(new Error("caller cancelled"));
+        throw failure;
+      }) as typeof admitted.handle.read);
+      await expect(text(stream)).rejects.toBe(failure);
+    } finally {
+      vi.restoreAllMocks();
+      await reader.close();
+      await admitted.handle.close();
+    }
   });
 
   it("names the damaged part of a cut or inconsistent image", async () => {
