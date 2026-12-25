@@ -105,7 +105,7 @@ export const inspectEvidenceBundle = async (
     offset: options.offset,
     limit: options.limit,
   };
-  if (signal === undefined || options.traversal !== "retained-closure")
+  if (signal === undefined)
     return ok(inspectEvidenceLinks(source, options.filters, linkOptions));
   const steps = inspectEvidenceLinkSteps(
     source,
