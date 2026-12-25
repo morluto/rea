@@ -1,3 +1,4 @@
+import type { FilesystemImageSource } from "../filesystemImage.js";
 import { truncatedInput } from "../parseFailure.js";
 import {
   EXT4_FORMAT,
@@ -100,18 +101,12 @@ class SegmentJoiner {
   }
 }
 
-export interface Ext4VolumeSource {
-  readonly fileSize: number;
-  readonly read: (offset: number, length: number) => Promise<Buffer>;
-  readonly chargeMapping: (bytes: number) => void;
-}
-
 export class Ext4Volume {
   readonly #inodeTables = new Map<number, number>();
 
   constructor(
     readonly superblock: Ext4Superblock,
-    private readonly source: Ext4VolumeSource,
+    private readonly source: FilesystemImageSource,
   ) {}
 
   async inode(number: number): Promise<Ext4Inode> {

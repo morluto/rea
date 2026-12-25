@@ -53,6 +53,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "ubi-image": "archive",
   romfs: "archive",
   ext4: "archive",
+  erofs: "archive",
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",
