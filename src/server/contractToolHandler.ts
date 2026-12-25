@@ -311,7 +311,9 @@ export type DerivedAcquisition = (
   sources: DerivedSources,
 ) => Promise<
   Result<
-    () => Result<InvestigationWorkflowExecution, AnalysisError>,
+    () =>
+      | Result<InvestigationWorkflowExecution, AnalysisError>
+      | Promise<Result<InvestigationWorkflowExecution, AnalysisError>>,
     AnalysisError
   >
 >;
@@ -351,8 +353,8 @@ export const createDerivedToolHandler =
               const derived = await runDerivedOperation(
                 context,
                 contract.name,
-                () => {
-                  const result = derive();
+                async () => {
+                  const result = await derive();
                   if (!result.ok) throw result.error;
                   return result.value;
                 },

@@ -282,7 +282,7 @@ export const bindSessionDerivedTools = ({
         resources,
       });
       return sources.ok
-        ? ok(() => bundleComparisonExecution(sources.value))
+        ? ok(() => bundleComparisonExecution(sources.value, signal))
         : sources;
     },
   },
