@@ -19,7 +19,7 @@ import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { readClipActions } from "./swfClipActions.js";
-import { readSwfSound, type SwfSound } from "./swfSound.js";
+import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
@@ -545,6 +545,7 @@ const parseMovie = (
       body,
       sourceEnd,
       limits,
+      expandedBytes,
     );
     return !movie.ok &&
       movie.error.kind === "truncated" &&
@@ -586,6 +587,7 @@ const readMovie = (
   body: Buffer,
   sourceEnd: number,
   limits: SwfReaderLimits,
+  expandedBytes: number,
 ): SwfResult<SwfMovie> => {
   if (body.length !== size - HEADER_BYTES)
     return malformed(
@@ -600,6 +602,12 @@ const readMovie = (
   const tags = readTags(reader, firstTag, version, limits);
   if (!tags.ok) return tags;
   const frameRate = reader.u16(stageBytes);
+  const media = new Budget(
+    Math.min(
+      limits.movie_bytes,
+      signature === "FWS" ? expandedBytes : expandedBytes - body.length,
+    ),
+  );
   const normalizedSha = createHash("sha256")
     .update("FWS")
     .update(source.subarray(3, HEADER_BYTES))
@@ -623,7 +631,9 @@ const readMovie = (
     },
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
-    sounds: [...tags.value.sounds.values()],
+    sounds: Array.from(tags.value.sounds.values(), (sound) =>
+      exportSwfSound(sound, media),
+    ),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

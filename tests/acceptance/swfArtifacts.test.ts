@@ -418,6 +418,7 @@ cliTest(
         ]),
       ),
       tag(12, Buffer.of(7, 0)),
+      tag(14, Buffer.of(43, 0, 0x38, 3, 0, 0, 0, 0, 128, 255)),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -449,7 +450,14 @@ cliTest(
       expect(inventory.occurrences.map((row) => row.logical_path)).toContain(
         "scripts/1.avm1",
       );
-      if (!entry) throw new Error("Missing sound");
+      const wave = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/43.wav",
+      );
+      expect(wave).toMatchObject({
+        source_location: null,
+        format_metadata: { wave_rate_hz: 22050 },
+      });
+      if (!entry || !wave) throw new Error("Missing sound");
       const opened = await call("open_binary", { path });
       expect(opened.isError).not.toBe(true);
       const inspected = await call("inspect_artifact", {});
@@ -457,9 +465,12 @@ cliTest(
       const output = join(root, signature);
       const extracted = await call("extract_artifact", {
         output_root: output,
-        occurrence_ids: [entry.occurrence_id],
+        occurrence_ids: [entry.occurrence_id, wave.occurrence_id],
       });
       expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+      const wavBytes = await readFile(join(output, wave.logical_path));
+      expect(wavBytes.toString("ascii", 0, 4)).toBe("RIFF");
+      expect([...wavBytes.subarray(44)]).toEqual([0, 128, 255, 0]);
       expect(
         (await readFile(join(output, entry.logical_path))).equals(frames),
       ).toBe(true);

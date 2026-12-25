@@ -857,14 +857,25 @@ A `DefineSound` tag (14) has one occurrence named by its character ID.
 Use its `occurrence_id` with the extraction command above. For example,
 `audio/42.mp3` contains the stored MP3 frames. The two-byte signed
 `seek_samples` count belongs to the SWF header for that sound and appears
-in `format_metadata`. Other formats keep their sound data in `audio/42.bin`.
+in `format_metadata`.
+
+For 8-bit PCM or little-endian 16-bit PCM, `audio/42.wav` wraps the
+original samples in a WAV header. `wave_rate_hz` gives the rate in that
+header. The normalized payload offset still points to the samples in the
+movie. The generated file has no physical `source_location`.
+
+Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
+their original sound data in `audio/42.bin`. The same fallback applies
+when generating a WAV would exceed the movie's shared media allowance.
+That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
+remaining after decompressing the movie.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
 Artifact comparison checks these fields and `seek_samples` at matching
-logical paths. A codec may ignore some of these fields. REA does not validate individual MP3
-frames or apply playback effects. Only an uncompressed FWS movie gives
-these bytes a physical `source_location`.
+logical paths. A codec may ignore some of these fields. REA does not
+validate individual MP3 frames or apply playback effects. Only stored
+media in an uncompressed FWS movie gets a physical `source_location`.
 
 ### Extract binary data
 

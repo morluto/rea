@@ -91,6 +91,7 @@ export const swfSoundMetadataSchema = z.strictObject({
   sample_bits: z.literal([8, 16]),
   channels: z.literal([1, 2]),
   sample_count: z.int().min(0).max(0xffff_ffff),
+  wave_rate_hz: z.literal([5512, 11025, 22050, 44100]).exactOptional(),
   seek_samples: z.int().min(-32768).max(32767).nullable(),
 });
 export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;
