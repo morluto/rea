@@ -68,8 +68,6 @@ it.each([
   { kind: 5 },
   { kind: 23 },
   { qname: 13 },
-  { namespace: uri + "/" },
-  { namespace: "https://adobe.com/AS3/2006/builtin" },
   { namespace: "", method: uri + ".toUpperCase" },
   { namespace: "", method: "AS3::toUpperCase" },
   { method: "name.with.dots" },
@@ -84,4 +82,68 @@ it("keeps an ordinary public method unqualified", () => {
     status: "inferred",
     source: "return AVM2.coerce_s((text).toUpperCase());",
   });
+});
+
+const custom = { namespace: "haxe:IMap", method: "get" };
+const key = 'AVM2.qname(1, "haxe:IMap", "get")';
+it.each([
+  [
+    [0xd1, 0x24, 5, 0x46, 1, 1, 0x48],
+    `return AVM2.callproperty(text, ${key}, 5);`,
+  ],
+  [[0xd1, 0x24, 6, 0x4f, 1, 1, 0x47], `AVM2.callpropvoid(text, ${key}, 6);`],
+  [[0xd1, 0x66, 1, 0x48], `return AVM2.getproperty(text, ${key});`],
+  [[0xd1, 0x20, 0x61, 1, 0x47], `AVM2.setproperty(text, ${key}, null);`],
+  [[0xd1, 0x20, 0x68, 1, 0x47], `AVM2.initproperty(text, ${key}, null);`],
+  [[0xd1, 0x6a, 1, 0x48], `return AVM2.deleteproperty(text, ${key});`],
+  [[0xd1, 0x4a, 1, 0, 0x48], `return AVM2.constructprop(text, ${key});`],
+  [
+    [0x5d, 1, 0x66, 1, 0x48],
+    `return AVM2.getproperty(AVM2.findpropstrict(1), ${key});`,
+  ],
+] as const)(
+  "preserves the URI, pool index and operand order of a named namespace %#",
+  (code, source) => {
+    expect(infer(code, custom)).toEqual({ status: "inferred", source });
+    expect(infer(code, { ...custom, parameter: "AVM2" })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it.each([uri + "/", "https://adobe.com/AS3/2006/builtin", 'game."world"\n'])(
+  "quotes a non-builtin namespace without turning it into a qualifier %#",
+  (namespace) => {
+    const method = namespace.startsWith("game") ? "draw.frame" : "toUpperCase";
+    expect(infer(upper, { namespace, method })).toEqual({
+      status: "inferred",
+      source: `return AVM2.coerce_s(AVM2.callproperty(text, AVM2.qname(1, ${JSON.stringify(namespace)}, "${method}")));`,
+    });
+  },
+);
+
+it("keeps explicit namespaces out of lexical names, attributes and unrelated scopes", () => {
+  for (const code of [
+    [0x60, 1, 0x48],
+    [0x5d, 2, 0x66, 1, 0x48],
+  ]) {
+    expect(infer(code, custom)).toMatchObject({ status: "unsupported" });
+  }
+  expect(infer(upper, { ...custom, qname: 13 })).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer([0xd1, 0x46, 1, 1, 0x48], custom)).toEqual({
+    status: "malformed",
+    offset: 1,
+  });
+});
+
+it("bounds repeated escaped namespace references", () => {
+  const accesses = Array.from({ length: 15 }, () => [0xd1, 0x4f, 1, 0]).flat();
+  expect(infer([...accesses, 0x47], custom)).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    infer([...accesses, 0x47], { namespace: "\0".repeat(100) }),
+  ).toMatchObject({ status: "limited" });
 });

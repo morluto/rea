@@ -553,6 +553,12 @@ several possible namespaces, the listing can show
 multiname index and the string is the local name. The listing leaves the
 selected namespace, type names and direct `getlex` lookups unresolved.
 
+An explicit namespace can distinguish two methods with the same local
+name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), key)`
+calls the method named by ABC pool entry 1. The two strings retain the
+namespace URI and local name, even if either contains a dot. The URI
+does not identify a package or establish the type of `map`.
+
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
 `AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
@@ -580,8 +586,7 @@ name uses brackets, as in `(items)["each"](callback);` or
 explicit receiver and the empty package namespace. A dot inside a single
 name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
-package or qualifier, or another explicit namespace on a receiver, can
-prevent reconstruction.
+package or qualifier can prevent reconstruction.
 
 A method can set the default XML namespace with a string from the constant
 pool (`dxns`) or a value from the stack (`dxnslate`). For example, the
@@ -820,6 +825,8 @@ that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
+In nested switches, a skipped jump can also land on the enclosing arm's
+own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
 through the inner table returns or throws. Labels must stay inside the
@@ -843,6 +850,22 @@ Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
+
+When the entire payload is an [AMF0 packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+with at least one message, `format_metadata.amf` lists its headers and messages.
+Each body has its own `values` array in wire order. A child points to its
+parent by zero-based index and has a property name or array position in
+`key`. A reference points to another entry in the same array. This keeps
+repeated keys and cycles intact. A typed object carries its class name and
+a date carries milliseconds since the Unix epoch. Negative zero and
+non-finite numbers use strings.
+
+REA only reads packet data. It never visits a target URI or interprets XML.
+A packet can contain up to 4,096 values with up to 32 levels below the
+root. Packets and their combined JSON previews must fit a separate
+`symbol_bytes` allowance for the movie. If a packet is unsupported,
+incomplete or too large, the occurrence still contains the original bytes
+and omits `amf`.
 
 The `.swf` suffix requires all three signature bytes. A two-byte prefix
 can still identify a truncated SWF when inspected separately. For example,
