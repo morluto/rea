@@ -130,7 +130,7 @@ mcpTest(
         (await client.callTool({ name: "close_binary", arguments: {} }))
           .isError,
       ).not.toBe(true);
-      expect(await readFile(path)).toEqual(source);
+      expect((await readFile(path)).equals(source)).toBe(true);
       const truncated = join(directory, "truncated.psx");
       await writeFile(truncated, psxExe({ textBytes: 0, textSize: 0x1000 }));
       const partial = await client.callTool({
