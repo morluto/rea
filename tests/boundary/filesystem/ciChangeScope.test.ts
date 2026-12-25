@@ -2144,7 +2144,12 @@ it.each([
     { code: true, ghidra_bridge: true, runtime: true, package: false },
     "src/ghidra/GhidraClient.ts",
     "src/providers/BridgeRuntimeRoots.ts",
+    "src/providers/BridgeStartupCoordinator.ts",
   ),
+  [
+    "src/providers/BridgeStartupCoordinator.test.ts",
+    { code: true, ghidra_bridge: false, runtime: false, package: false },
+  ],
   [
     "bridge/ghidra/Example.java",
     {

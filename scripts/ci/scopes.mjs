@@ -929,6 +929,7 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraJavaProperties.ts",
     "src/ghidra/GhidraReleasePolicy.ts",
     "src/providers/BridgeRuntimeRoots.ts",
+    "src/providers/BridgeStartupCoordinator.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
     "scripts/verify-real-ghidra-xtensa.mjs",
     "scripts/verify-ghidra-prototype-conflicts.mjs",
