@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -17,7 +16,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { windowsObservationAuthority } from "../../fixtures/windowsNativeObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const HOST_RESTRICTED_TOOLS = [
   ["inspect_packet_capture", "linux"],
@@ -69,17 +68,10 @@ const connect = async (
       ...options,
     },
   );
-  const client = new Client(
-    {
-      name: "host-restricted-availability",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "host-restricted-availability",
+    version: "1",
+  });
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = await client.callTool({ name, arguments: args });
     const text = z

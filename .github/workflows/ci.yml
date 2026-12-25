@@ -878,7 +878,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
         run: >-
           node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -895,6 +895,8 @@ jobs:
         if: >-
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
+        env:
+          NODE_OPTIONS: "--max-semi-space-size=32"
         run: >-
           node node_modules/vitest/vitest.mjs --merge-reports
           --reporter=minimal --silent=false

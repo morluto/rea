@@ -209,11 +209,18 @@ function packBranchPair(loc, row, code, convert) {
   return [loc, left, right, code];
 }
 
+function copyRange(start, end) {
+  return {
+    start: { line: start.line, column: start.column },
+    end: { line: end.line, column: end.column },
+  };
+}
+
 function unpackIfBranch(row, convert) {
   if (row === omittedRange) return;
   const loc = convert(row);
   if (!loc) return;
-  const first = { start: { ...loc.start }, end: { ...loc.end } };
+  const first = copyRange(loc.start, loc.end);
   return {
     loc,
     type: "if",
@@ -278,10 +285,7 @@ function unpackBinaryBranch(row, convert) {
   const end = entries.at(-1).end;
   if (!validRange(start?.line, start?.column, end?.line, end?.column)) return;
   return {
-    loc: {
-      start: { line: start.line, column: start.column },
-      end: { line: end.line, column: end.column },
-    },
+    loc: copyRange(start, end),
     type: "binary-expr",
     locations: entries,
     line: start.line,

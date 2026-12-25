@@ -1570,6 +1570,44 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   expect(await xml("merged.xml")).toBe(reference);
 });
 
+it("keeps JUnit times in decimal seconds at Vitest's rounding boundaries", async () => {
+  const { default: Reporter } =
+    await import("../../../scripts/ci/junit-reporter.mjs");
+  const root = await createTestTempDirectory("rea-ci-junit-time-");
+  const durations = [
+    0, 0.000001, 0.00099999, 0.001, 1.2345670000001, 1.234567049, 1.23456705,
+    1.234567051, 999.99999999, 1000, 1234567.89,
+  ];
+  const tasks = durations.map((duration, i) => ({
+    name: String(i),
+    type: "test",
+    mode: "run",
+    annotations: [],
+    benchmarks: [],
+    result: { state: "pass", duration },
+  }));
+  const reporter = new Reporter();
+  reporter.onInit({
+    config: { root, outputFile: { junit: "times.xml" } },
+    logger: { log() {} },
+  });
+  const task = { type: "suite", filepath: join(root, "times.test.js"), tasks };
+  await reporter.onTestRunEnd([{ task }], []);
+  const xml = await readFile(join(root, "times.xml"), "utf8");
+  const times = Array.from(
+    xml.matchAll(/<testcase [^>]* time="([^"]+)"/gu),
+    (match) => match[1],
+  );
+  expect(times).toEqual(
+    durations.map((ms) =>
+      (ms / 1000).toLocaleString("en-US", {
+        useGrouping: false,
+        maximumFractionDigits: 10,
+      }),
+    ),
+  );
+});
+
 async function expectLocationReuse(
   provider: { mergeReports(reports: string[]): void | Promise<void> },
   pair: string[],

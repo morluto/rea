@@ -160,6 +160,19 @@ it.each([
   expect(blankComments(source, tokenize(source).comments)).toBe(expected);
 });
 
+it("keeps tokens after the last comment and blanks its entire span", () => {
+  const suffix = "\nconst result = 42";
+  for (const prefix of ["// note", "/* note */", "/* outer // inner */"]) {
+    const source = prefix + suffix;
+    expect(blankComments(source)).toBe(" ".repeat(prefix.length) + suffix);
+    expect(tokenize(source).tokens.at(-1)).toEqual({
+      kind: "number",
+      text: "42",
+      start: source.length - 2,
+    });
+  }
+});
+
 it("blanks line and block comments in place", () => {
   const source =
     "/* --pool-policy 😀\n   block */ const a = 1; // --pool-policy\n// --pool-policy\nconst b = 2;";

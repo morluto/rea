@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
@@ -13,7 +12,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const scope = {
   pid: 123,
@@ -49,11 +48,10 @@ const connectNativeUi = async () => {
     });
   const session = createTestBinarySession(new NativeUiProvider({}, "darwin"));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-ui-facts", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "native-ui-facts",
+    version: "1",
+  });
   onTestFinished(async () => {
     factory.mockRestore();
     try {
@@ -63,8 +61,6 @@ const connectNativeUi = async () => {
       await session.close();
     }
   });
-  await server.connect(st);
-  await client.connect(ct);
   expect(
     (await client.callTool({ name: "open_binary", arguments: { path } }))
       .isError,
