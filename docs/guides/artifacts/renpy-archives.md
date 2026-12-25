@@ -30,10 +30,12 @@ Each member's `format_metadata` (`kind: "renpy-archive-entry"`) gives its index,
 stored name and segment count.
 
 A member is listed as `unnamed/<index>.bin` when it has an unsafe name such as
-`../file`, a name already used (ignoring case and Unicode composition), or a name
-that would make one path both a file and a folder. The same applies to a name with
-more than 64 parts, and to names that would add more than 262,144 folders. The
-directory is `unnamed-2` and so on when the archive already uses `unnamed`.
+`../file` or one with an unpaired surrogate, a name already used (ignoring case
+and Unicode composition), or a name that would make one path both a file and a
+folder. The same applies to a name with more than 64 parts, a part over 255
+bytes or more than 2,048 bytes in all, and to names that would add more than
+262,144 folders. The directory is `unnamed-2` and so on when the archive already
+uses `unnamed`.
 
 When names spell one folder with different letter case, such as `Images` and
 `images`, their members share the spelling that appears first. The stored name

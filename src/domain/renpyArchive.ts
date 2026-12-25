@@ -181,7 +181,7 @@ export const layoutRenpyArchive = async (
   );
   if (renamed > 0)
     limitations.push(
-      `${String(renamed)} Ren'Py archive member(s) have a repeated, conflicting, unsafe or too deeply nested name and are listed by index.`,
+      `${String(renamed)} Ren'Py archive member(s) have a repeated, conflicting, unsafe, too long or too deeply nested name and are listed by index.`,
     );
   for (const extent of await paddingExtents(extents, isPadding))
     extents.push(extent);

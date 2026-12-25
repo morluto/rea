@@ -16,8 +16,23 @@ describe("member path claims", () => {
     ["a file named like a directory", ["a/b/c.txt", "A/B"]],
     ["an unsafe name", ["kept", "../up"]],
     ["an empty segment", ["kept", "a//b"]],
+    ["a lone surrogate", ["kept", "a/\udcff.png"]],
+    ["a segment over 255 UTF-8 bytes", ["kept", `a/${"\u00e9".repeat(128)}`]],
+    [
+      "a path over 2,048 bytes",
+      ["kept", `${"a".repeat(250)}/`.repeat(8) + "b".repeat(41)],
+    ],
   ])("refuses %s", (_name, names) => {
     expect(claimAll(names)).toEqual([names[0], undefined]);
+  });
+
+  it("keeps the longest names it allows", () => {
+    const names = [
+      `a/${"\u00e9".repeat(127)}b`,
+      `${"a".repeat(250)}/`.repeat(8) + "b".repeat(40),
+      "\u{1f600}.png",
+    ];
+    expect(claimAll(names)).toEqual(names);
   });
 
   it("keeps files that share directories", () => {
