@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
+import { createPngChunkReader, readPngHeaderDimensions } from "./pngHeader.js";
 import {
   embeddedImages,
   splitImagePayload,
@@ -530,6 +531,149 @@ it.each([35, 90] as const)(
     expect(image.alpha?.bytes.equals(alpha)).toBe(true);
   },
 );
+
+const opacityImage = (alpha: Buffer, code: 35 | 90 = 35) =>
+  swfTag(code, splitImagePayload(code, embeddedImages().jpeg, alpha));
+const sixPixels = Buffer.of(0, 51, 102, 153, 204, 255);
+const sixCompressed = deflateSync(sixPixels);
+const maskOf = (
+  data: Buffer,
+  expanded?: number,
+  maximum = DEFAULT_SWF_READER_LIMITS.movie_bytes,
+) => {
+  const result = decode(data, data.length, expanded, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: maximum,
+  });
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value.images[0]!;
+};
+
+it.each([35, 90] as const)(
+  "exports exact grayscale samples from tag %i",
+  (code) => {
+    const image = maskOf(swfMovie([opacityImage(sixCompressed, code)]));
+    expect(image.alpha?.bytes).toEqual(sixCompressed);
+    expect(image.alpha?.metadata).toMatchObject({
+      encoding: "zlib",
+      conversion: "png",
+    });
+    expect(image.alphaPng?.metadata).toEqual({
+      ...image.alpha!.metadata,
+      encoding: "png",
+    });
+    const bytes = image.alphaPng!.bytes;
+    expect(readPngHeaderDimensions(bytes)).toEqual({ width: 3, height: 2 });
+    const chunk = createPngChunkReader(bytes);
+    expect(bytes.subarray(24, 26)).toEqual(Buffer.of(8, 0));
+    const pixels = chunk(33);
+    if (!pixels.ok) throw new Error(pixels.error);
+    expect(pixels.value.type).toBe("IDAT");
+    expect(inflateSync(pixels.value.data)).toEqual(
+      Buffer.of(0, 0, 51, 102, 0, 153, 204, 255),
+    );
+    expect(chunk(pixels.value.nextOffset)).toMatchObject({
+      ok: true,
+      value: { type: "IEND", nextOffset: bytes.length },
+    });
+  },
+);
+
+it.each([
+  deflateSync(sixPixels.subarray(1)),
+  deflateSync(Buffer.alloc(7)),
+  sixCompressed.subarray(0, -1),
+  Buffer.concat([sixCompressed, Buffer.of(1)]),
+  Buffer.concat([sixCompressed, sixCompressed]),
+  Buffer.of(0, 1, 2, 3),
+])(
+  "preserves invalid compressed opacity data without generating a mask %#",
+  (alpha) => {
+    const image = maskOf(swfMovie([opacityImage(alpha)]));
+    expect(image.alpha?.bytes).toEqual(alpha);
+    expect(image.alpha?.metadata.conversion).toBe("malformed");
+    expect(image.alphaPng).toBeUndefined();
+    expect(image.bytes).toEqual(embeddedImages().jpeg);
+  },
+);
+
+it.each(["FWS", "CWS"] as const)(
+  "charges opacity, scanlines and encoded output once for %s",
+  (signature) => {
+    const tag = opacityImage(sixCompressed);
+    const data = swfMovie([tag], signature);
+    const inflated = signature === "FWS" ? 0 : swfMovie([tag]).length - 8;
+    const png = maskOf(data).alphaPng!;
+    expect(png).toBeDefined();
+    const minimum = inflated + 6 + 8 + png.bytes.length;
+    for (const [effective, required] of [
+      [inflated + 5, inflated + 6],
+      [inflated + 13, inflated + 14],
+      [minimum - 1, minimum],
+    ] as const) {
+      const image = maskOf(data, effective);
+      expect(image.alphaPng).toBeUndefined();
+      expect(image.alpha?.metadata).toMatchObject({
+        conversion: "limited",
+        conversion_limits: [
+          {
+            parameter: "artifact_limits.expanded_bytes",
+            effective,
+            required_at_least: required,
+          },
+        ],
+      });
+    }
+    expect(maskOf(data, minimum).alphaPng?.bytes).toEqual(png.bytes);
+  },
+);
+
+it("bounds the decoded mask using the declared dimensions before inflation", () => {
+  const jpeg = Buffer.from(embeddedImages().jpeg);
+  const frame = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
+  expect(frame).toBeGreaterThan(0);
+  jpeg.fill(255, frame + 5, frame + 9);
+  const data = swfMovie([
+    swfTag(35, splitImagePayload(35, jpeg, sixCompressed)),
+  ]);
+  const image = maskOf(data, data.length, data.length);
+  expect(image.alpha?.metadata).toMatchObject({
+    conversion: "limited",
+    conversion_limits: [
+      {
+        parameter: "artifact_limits.swf.movie_bytes",
+        effective: data.length,
+        required_at_least: 65535 ** 2,
+      },
+      {
+        parameter: "artifact_limits.expanded_bytes",
+        effective: data.length,
+        required_at_least: 65535 ** 2,
+      },
+    ],
+  });
+  expect(image.alpha?.bytes).toEqual(sixCompressed);
+});
+
+it("shares the opacity allowance across tags, including failed inflations", () => {
+  const tags = [
+    opacityImage(deflateSync(Buffer.alloc(7))),
+    opacityImage(sixCompressed, 90),
+  ];
+  const data = swfMovie(tags);
+  const parsed = decode(data, data.length, 11);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(
+    parsed.value.images.map((entry) => entry.alpha?.metadata.conversion),
+  ).toEqual(["malformed", "limited"]);
+  expect(parsed.value.images[1]!.alpha?.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: 11,
+      required_at_least: 12,
+    },
+  ]);
+});
 
 it.each([35, 90] as const)(
   "accepts an embedded PNG or GIF without a second plane in tag %i",

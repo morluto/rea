@@ -567,7 +567,22 @@ cliTest(
     const alpha = inventory.occurrences.find(
       (entry) => entry.logical_path === "images/1.alpha.zlib",
     );
-    if (!photo || !alpha) throw new Error("Expected both parts of the image");
+    const mask = inventory.occurrences.find(
+      (entry) => entry.logical_path === "images/1.alpha.png",
+    );
+    if (!photo || !alpha || !mask)
+      throw new Error("Expected the image, opacity data and mask");
+    expect(mask).toMatchObject({
+      format_metadata: {
+        kind: "swf-image-alpha",
+        width: 3,
+        height: 2,
+        encoding: "png",
+        conversion: "png",
+        character_id: 37,
+      },
+      source_location: null,
+    });
     expect(photo).toMatchObject({
       logical_path: "images/1.jpeg",
       format_metadata: { tag_code: 90, deblock_raw: 128 },
@@ -595,12 +610,14 @@ cliTest(
     const output = join(root, "opacity");
     const result = await call("extract_artifact", {
       output_root: output,
-      occurrence_ids: [alpha.occurrence_id],
+      occurrence_ids: [alpha.occurrence_id, mask.occurrence_id],
     });
     expect(result.isError, JSON.stringify(result)).not.toBe(true);
     expect(
       (await readFile(join(output, alpha.logical_path))).equals(opacity),
     ).toBe(true);
+    const png = await readFile(join(output, mask.logical_path));
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     await expect(
       readFile(join(output, photo.logical_path)),
     ).rejects.toMatchObject({ code: "ENOENT" });
