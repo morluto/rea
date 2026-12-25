@@ -95,6 +95,7 @@ import {
 } from "./webNetworkApiSurfaceView.js";
 import { projectProcedurePseudocodeView } from "./procedurePseudocodeView.js";
 import { projectNativeFunctionView } from "./nativeFunctionView.js";
+import { projectEvmInstructionsView } from "./evmInstructionsView.js";
 import { projectEvmInterfaceView } from "./evmInterfaceView.js";
 import { projectArtifactInventoryView } from "./artifactInventoryView.js";
 import { projectManagedArtifactView } from "./managedArtifactView.js";
@@ -249,6 +250,7 @@ const retainedViewProjectors: {
   inspect_wasm_artifact: projectWasmArtifactView,
   inspect_macho: projectMachoView,
   decode_interface_builder: projectInterfaceBuilderView,
+  inspect_evm_instructions: projectEvmInstructionsView,
   inspect_evm_interface: projectEvmInterfaceView,
   inspect_managed_artifact: projectManagedArtifactView,
   inspect_managed_members: projectManagedMemberView,
