@@ -40,10 +40,12 @@ export class Avm2Switch {
     input: AbcCursor,
     loopTest?: number,
     readonly parent?: Avm2Switch,
+    suspended?: Avm2Switch,
   ) {
-    this.#depth = parent ? parent.#depth + 1 : 1;
+    const outer = parent ?? suspended;
+    this.#depth = outer ? outer.#depth + 1 : 1;
     if (this.#depth > 32) throw new ScriptStop("limited", source.offset);
-    this.#end = parent ? (parent.#boundary ?? parent.#end) : loopTest;
+    this.#end = parent ? parent.armEnd : loopTest;
     this.#arms = readTargets(input, source.offset);
     if (this.#end !== undefined && this.#arms.at(-1)![0] >= this.#end)
       throw new ScriptStop("unsupported", source.offset);
@@ -65,8 +67,12 @@ export class Avm2Switch {
     );
   }
 
+  get armEnd() {
+    return this.#boundary ?? this.#end;
+  }
+
   checkBranch(input: AbcCursor, target: number) {
-    const end = this.#boundary ?? this.#end ?? input.reader.bytes.length - 1;
+    const end = this.armEnd ?? input.reader.bytes.length - 1;
     if (
       target <= input.offset ||
       target > end ||
