@@ -50,7 +50,9 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ): Promise<PositionalArtifactEntries<MqlProgramMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
-    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
+    const read = createExactArtifactRead(this.format, handle, fileSize, () =>
+      this.assertOpen(signal),
+    );
     let layout: MqlProgramLayout;
     try {
       const header = parseMqlProgramHeader(
@@ -103,7 +105,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
       ranges,
       budget: expansionBudget,
       read,
-      assertOpen: () => this.assertOpen(signal),
     });
     const limitations = [...layout.limitations];
     for (const [place, stats] of [

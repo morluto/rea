@@ -16,6 +16,7 @@ import {
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
+import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { readClipActions } from "./swfClipActions.js";
 import { readButton } from "./swfButton.js";
@@ -383,6 +384,7 @@ class SwfTags {
   }
 
   binaryData(): SwfBinaryData[] {
+    const packetBytes = new Budget(this.limits.symbol_bytes);
     return Array.from(
       this.binary,
       ([id, { tagOffset, payloadOffset, bytes }]) => ({
@@ -393,6 +395,7 @@ class SwfTags {
           normalized_tag_offset: HEADER_BYTES + tagOffset,
           normalized_payload_offset: HEADER_BYTES + payloadOffset,
           nested_swf_signature: swfSignature(bytes) ?? null,
+          ...readAmfPacket(bytes, packetBytes),
         },
         bytes,
       }),

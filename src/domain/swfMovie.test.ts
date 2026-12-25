@@ -415,6 +415,32 @@ describe("SWF decoding at the edges", () => {
     });
   });
 
+  it("adds AMF packet metadata without changing the extracted binary data", () => {
+    const packet = Buffer.from(
+      "00000000000100034f757400022f31000000050200026f6b",
+      "hex",
+    );
+    const result = decode(swfMovie([swfBinaryData(7, packet)], "CWS"));
+    if (!result.ok) throw new Error(result.error.message);
+    const entry = result.value.binaryData[0]!;
+    expect(packet.equals(entry.bytes)).toBe(true);
+    expect(entry.metadata).toMatchObject({
+      kind: "swf-binary-data",
+      character_id: 7,
+      amf: {
+        version: 0,
+        headers: [],
+        messages: [
+          {
+            target_uri: "Out",
+            response_uri: "/1",
+            values: [{ parent: null, key: null, kind: "string", value: "ok" }],
+          },
+        ],
+      },
+    });
+  });
+
   it("merges a character's names across SymbolClass tags", () => {
     const result = decode(
       swfMovie([
