@@ -117,7 +117,7 @@ A complete first header with a bad checksum is malformed. Neither failure
 produces an inventory. After the first valid header, the reader keeps what
 it has read and reports `unknown` coverage instead of refusing:
 
-- A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A later header that fails its checksum, has no ustar magic and is not a volume label, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
 - A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
