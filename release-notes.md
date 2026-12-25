@@ -2885,6 +2885,7 @@
 * **tests:** reuse Node bytecode across Linux CLI startup import probes ([#23537](https://github.com/morluto/rea/issues/23537)) ([77dec7a](https://github.com/morluto/rea/commit/77dec7aae9007a5ba5b2d9c946a24c40ba80529f))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **tests:** reuse the cold compiler cache fixture across invalidation cases ([#23320](https://github.com/morluto/rea/issues/23320)) ([d3d1847](https://github.com/morluto/rea/commit/d3d18474c7d6dfa0670f41ea5896c8169ad008d2))
+* **tests:** reuse the default release checkpoint ancestry ([#24141](https://github.com/morluto/rea/issues/24141)) ([2016137](https://github.com/morluto/rea/commit/201613758a2c66b2029e8736dfa0286becdb5506))
 * **tests:** reuse the shell dispatcher for CI GitHub fixtures ([#23868](https://github.com/morluto/rea/issues/23868)) ([1b48f4d](https://github.com/morluto/rea/commit/1b48f4d2bc125b4aeb2f2871faaca06ebd910077))
 * **tests:** reuse the shell dispatcher for installer fixtures ([#23861](https://github.com/morluto/rea/issues/23861)) ([311aebc](https://github.com/morluto/rea/commit/311aebc112eb64a18df27b2f0742caba348ca7cf))
 * **tests:** reuse the YAML package in generated skill fixtures ([#24134](https://github.com/morluto/rea/issues/24134)) ([97eb5b1](https://github.com/morluto/rea/commit/97eb5b1ff9afa9993ee666706370aa5391fdf459))
