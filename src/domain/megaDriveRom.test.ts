@@ -180,6 +180,25 @@ it("reports a checksum mismatch and keeps a matching bounded sum", () => {
   expect(past.limitations.join("\n")).toContain("longer than");
 });
 
+it("bounds the checksum window by the declared ROM range at a shifted start", () => {
+  const image = megaDriveRom({
+    imageBytes: 0x400,
+    romStart: 0x200,
+    romEnd: 0x4ff,
+    checksum: 0,
+  });
+  let expected = 0;
+  for (let offset = 0x200; offset < 0x300; offset += 2)
+    expected =
+      (expected + ((image[offset]! << 8) | image[offset + 1]!)) & 0xffff;
+  image.writeUInt16BE(expected, 0x18e);
+  const rom = decodeBytes(image);
+  expect(rom.metadata.checksum.computed).toBe(expected);
+  expect(rom.metadata.checksum.summed_bytes).toBe(0x100);
+  expect(rom.metadata.checksum.matches).toBe(true);
+  expect(rom.limitations.join("\n")).not.toContain("past the image");
+});
+
 it("flags ROM and RAM ranges that disagree with the image", () => {
   const reversed = decodedRom({ romStart: 0x1000, romEnd: 0x10 });
   const text = reversed.limitations.join("\n");

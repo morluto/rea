@@ -542,12 +542,15 @@ const parseMegaDriveImage = (
   const romBusStart = busAddress(romStart);
   const romBusEnd = busAddress(romEnd);
   const romOrdered = busOrdered(romStart, romEnd);
+  const declaredBytes = romOrdered
+    ? BigInt(romBusEnd) - BigInt(romBusStart) + 1n
+    : null;
   if (!romOrdered)
     note(
       `Declared ROM end 0x${romEnd.toString(16)} is before ROM start 0x${romStart.toString(16)}.`,
     );
   else {
-    const declared = BigInt(romBusEnd) - BigInt(romBusStart) + 1n;
+    const declared = declaredBytes!;
     const imageBytes = BigInt(image.length);
     if (declared > imageBytes)
       note(
@@ -595,7 +598,9 @@ const parseMegaDriveImage = (
       `External RAM end 0x${externalEnd.toString(16)} is before its start 0x${externalStart.toString(16)}.`,
     );
 
-  const summed = megaDriveWordSum(image, romBusEnd);
+  const checksumEnd =
+    declaredBytes === null ? romBusEnd : Number(declaredBytes - 1n);
+  const summed = megaDriveWordSum(image, checksumEnd);
   if (summed.empty)
     note(
       `Declared ROM end 0x${romEnd.toString(16)} is below 0x200, so the checksum window is empty and the computed sum is 0.`,
