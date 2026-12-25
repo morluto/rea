@@ -995,14 +995,21 @@ unknown tiers and requires every canonical scope to be explicitly `true` or
 The aggregate remains cancellable so superseded runs release their slots.
 After successful classification, `Portable tests` starts a runner only when
 the code scope is selected. Every code tier requires its merged report to pass.
-Branch protection
-should require this aggregate, `Static checks`, `Portable tests`, and
-`Conventional PR title`. Title validation runs separately on PR opening,
-reopening, commits, and edits; correcting a title refreshes only this lightweight
-check. It reads title text through an environment variable, executes no PR code,
-and has no token permissions. Its separate concurrency group cannot cancel
-test runs. Fast PR runs cancel superseded feedback for the same PR. Main push
-runs keep one active run and the latest pending run for that branch.
+Branch protection should require this aggregate, `Static checks`,
+`Portable tests`, and `Conventional PR title`.
+
+The title check runs when a PR opens, reopens, receives commits or is edited,
+and when someone submits or dismisses a review. Each event starts an independent
+run. A review event cannot cancel a pending title check or a test run. Editing
+the title alone does not restart the test suite.
+
+The workflow reads the title through an environment variable and runs no code
+from the PR. It has read-only pull request access. Fork PRs need approval of the
+current head commit from someone with write access or higher. The author’s
+own approval does not count. Pushing a new commit requires fresh approval.
+
+Fast PR runs cancel superseded feedback for the same PR. Main push runs keep
+one active run and the latest pending run for that branch.
 Scheduled/manual qualification has a separate concurrency group: active work
 finishes and only the latest pending run is retained. Release qualification uses
 its exact source SHA and cannot be cancelled by newer main pushes. Provider and
@@ -1313,8 +1320,8 @@ REA's flash facts with `image-info`, the decoded table and
 Build once with `npm run build:cached`, then run `npm run verify:javascript:recovery`.
 This focused lane requires Linux x64, util-linux `prlimit`,
 `REA_WAKARU_COMMAND` pointing to the official Wakaru 1.14.0 Linux x64 binary,
-and `REA_JAVASCRIPT_FIXTURE_TOOLS` pointing to an isolated npm prefix containing
-esbuild 0.25.10 and webpack 5.101.3. No global installation is required.
+and `REA_JAVASCRIPT_FIXTURE_TOOLS` pointing to an isolated npm prefix installed
+from the lockfile in `scripts/fixtures/javascript-recovery/`.
 The lane compiles source-owned fixtures, exercises CLI and stdio MCP, verifies
 published bytes and provenance, feeds recovered modules into existing analysis,
 and compares a finite set of known fixture results. A webpack fixture with separate

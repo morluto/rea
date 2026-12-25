@@ -11,7 +11,7 @@ import {
   mayGateTestToDarwin,
   mayGateTestToWindows,
 } from "./darwin-gate-candidates.mjs";
-import { parseTestSelection } from "./test-selection.mjs";
+import { parseTestSelection, SELECTION_CAP } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
 // every one of them. A gate is a Vitest `skipIf`/`runIf` condition, or a
@@ -145,12 +145,13 @@ const readOnlyArrayInitializer = (path) => {
     : undefined;
 };
 
-const processImport = (path) => {
+const namedNodeImport = (path, moduleName) => {
+  if (!path.isIdentifier()) return undefined;
   const binding = path.scope.getBinding(path.node.name);
   if (!binding?.path.isImportSpecifier()) return undefined;
   const declaration = binding.path.parentPath.node;
   if (
-    !["node:process", "process"].includes(declaration.source.value) ||
+    ![`node:${moduleName}`, moduleName].includes(declaration.source.value) ||
     declaration.importKind === "type" ||
     binding.path.node.importKind === "type"
   )
@@ -160,10 +161,10 @@ const processImport = (path) => {
 };
 
 const readsNodeProcess = (path) => {
-  const binding = path.scope.getBinding("process");
-  if (binding === undefined) return true;
+  const binding = path.scope.getBinding(path.node.name);
+  if (binding === undefined) return path.node.name === "process";
   if (binding.path.isImportSpecifier())
-    return processImport(path) === "default";
+    return namedNodeImport(path, "process") === "default";
   if (
     !binding.path.isImportDefaultSpecifier() &&
     !binding.path.isImportNamespaceSpecifier()
@@ -180,10 +181,15 @@ const readsNodeProcess = (path) => {
 const processMemberName = (path) => {
   const { node } = path;
   return node.object.type === "Identifier" &&
-    node.object.name === "process" &&
     readsNodeProcess(path.get("object"))
     ? directMemberName(node)
     : undefined;
+};
+
+const hostValue = (member, platform) => {
+  if (member === "platform") return platform;
+  if (member === "arch" && platform === "win32") return "x64";
+  return UNKNOWN;
 };
 
 const evaluate = (path, platform, values = new Map()) => {
@@ -200,9 +206,8 @@ const evaluate = (path, platform, values = new Map()) => {
     case "BooleanLiteral":
       return node.value;
     case "Identifier": {
-      const imported = processImport(path);
-      if (imported === "platform") return platform;
-      if (imported === "arch" && platform === "win32") return "x64";
+      const imported = namedNodeImport(path, "process");
+      if (imported !== undefined) return hostValue(imported, platform);
       const init = constantInitializer(path);
       if (init === undefined) return UNKNOWN;
       if (values.has(init.node)) return values.get(init.node);
@@ -211,12 +216,8 @@ const evaluate = (path, platform, values = new Map()) => {
       values.set(init.node, value);
       return value;
     }
-    case "MemberExpression": {
-      const member = processMemberName(path);
-      if (member === "platform") return platform;
-      if (member === "arch" && platform === "win32") return "x64";
-      return UNKNOWN;
-    }
+    case "MemberExpression":
+      return hostValue(processMemberName(path), platform);
     case "UnaryExpression": {
       if (node.operator !== "!") return UNKNOWN;
       const value = visit(path.get("argument"));
@@ -249,6 +250,10 @@ const evaluate = (path, platform, values = new Map()) => {
         : UNKNOWN;
     }
     case "CallExpression": {
+      if (node.arguments.length === 0) {
+        const imported = namedNodeImport(path.get("callee"), "os");
+        return hostValue(imported, platform);
+      }
       const { callee } = node;
       if (
         directMemberName(callee) !== "includes" ||
@@ -351,7 +356,6 @@ const isUnconditionalSuiteCallee = (callee) => {
 };
 
 const isUnconditionalSuiteCallback = (path) => {
-  if (!path.isFunction()) return false;
   const call = path.parentPath;
   if (!call.isCallExpression()) return false;
   if (!isUnconditionalSuiteCallee(call.get("callee"))) return false;
@@ -373,11 +377,15 @@ const isUnconditionalSuiteCallback = (path) => {
   });
 };
 
-const isRegisteredOnWindows = (path) => {
+const windowsRegistration = {
+  Function(path) {
+    if (!isUnconditionalSuiteCallback(path)) path.skip();
+  },
+};
+
+const isActiveWindowsBranch = (path) => {
   for (let child = path; child.parentPath !== null; child = child.parentPath) {
     const parent = child.parentPath;
-    if (parent.isFunction() && !isUnconditionalSuiteCallback(parent))
-      return false;
     if (
       (parent.isIfStatement() || parent.isConditionalExpression()) &&
       child.key !== "test"
@@ -428,18 +436,21 @@ const hasPlatformGate = (source, target) => {
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
   let gated = false;
   traverse(tree, {
+    ...(windows && windowsRegistration),
     CallExpression(path) {
-      if (windows && !isRegisteredOnWindows(path)) return;
       const method = calleeMethod(path.node);
+      const gateMethod = method === "skipIf" || method === "runIf";
+      if (!gateMethod && !caseModifiers.has(method)) return;
+      if (windows && !isActiveWindowsBranch(path)) return;
       const [argument] = path.get("arguments");
       if (!argument) return;
-      if (method === "skipIf" || method === "runIf") {
+      if (gateMethod) {
         const gate = { kind: method, condition: argument };
         const targetSkip = skipsOn(gate, target);
         gated =
           (windows ? targetSkip === false : targetSkip !== true) &&
           excludedHosts.every((host) => skipsOn(gate, host) === true);
-      } else if (method === "for" || method === "each") {
+      } else {
         const initializer = windows
           ? readOnlyArrayInitializer
           : constantInitializer;
@@ -483,7 +494,7 @@ export const isDarwinGatedTestSource = (source) =>
 export const isWindowsX64GatedTestSource = (source) =>
   mayGateTestToWindows(source) && hasPlatformGate(source, "win32");
 
-export const darwinGatedTests = (root) => {
+const platformGatedTests = (root, platformName, isGatedSource) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts"], {
     cwd: root,
     encoding: "utf8",
@@ -502,18 +513,26 @@ export const darwinGatedTests = (root) => {
     }
     let isGated;
     try {
-      isGated = isDarwinGatedTestSource(source);
+      isGated = isGatedSource(source);
     } catch (cause) {
       throw new Error(`Could not parse ${path}`, { cause });
     }
     if (!isGated) continue;
     if (/\s/u.test(path))
-      throw new Error(`Darwin-gated test path contains whitespace: ${path}`);
+      throw new Error(
+        `${platformName}-gated test path contains whitespace: ${path}`,
+      );
     projectForTest(path);
     gated.push(path);
   }
   return gated.sort();
 };
+
+export const darwinGatedTests = (root) =>
+  platformGatedTests(root, "Darwin", isDarwinGatedTestSource);
+
+export const windowsX64GatedTests = (root) =>
+  platformGatedTests(root, "Windows", isWindowsX64GatedTestSource);
 
 const main = () => {
   const command = process.argv[2];
@@ -522,18 +541,33 @@ const main = () => {
     command === "--confirm-selected-windows"
   ) {
     const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
-    if (selection.mode !== "selected")
-      throw new Error("Expected a selected test inventory");
     if (command === "--confirm-selected-windows") {
-      const files = selection.files.filter((path) =>
-        isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
-      );
-      const inventory = files.length
-        ? JSON.stringify({ ...selection, files })
-        : "";
-      console.log(`selection=${inventory}`);
+      const files =
+        selection.mode === "full"
+          ? windowsX64GatedTests(process.cwd())
+          : selection.files.filter((path) =>
+              isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
+            );
+      const inventory =
+        files.length > SELECTION_CAP
+          ? {
+              version: selection.version,
+              mode: "full",
+              reason: "Confirmed Windows tests exceed the selection cap",
+            }
+          : files.length
+            ? parseTestSelection({
+                ...selection,
+                mode: "selected",
+                files,
+                shards: 1,
+              })
+            : null;
+      console.log(`selection=${inventory ? JSON.stringify(inventory) : ""}`);
       return;
     }
+    if (selection.mode !== "selected")
+      throw new Error("Expected a selected test inventory");
     const gated = selection.files.find((path) =>
       isDarwinGatedTestSource(readFileSync(path, "utf8")),
     );

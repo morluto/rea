@@ -92,6 +92,20 @@ provider stays bound to the target; runtime failure never selects another
 provider automatically. The contracts below describe Ghidra observations,
 not equivalence with another engine's pseudocode or analysis database.
 
+## Compiled bridge cache
+
+Ghidra compiles REA's Java bridge when a session starts. On Linux and macOS, REA
+keeps the compiled classes in `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge`
+(`~/Library/Caches/rea/ghidra-bridge` on macOS) and copies them into later
+sessions, so only the first start compiles them. The cache holds no target data.
+
+REA compiles the bridge again when the bridge sources, a library in the Ghidra
+installation, the Ghidra release or the JDK changes. It keeps the eight most
+recently used builds. If the directory is missing, unwritable, or writable by
+other accounts, the session starts without the cache. You can delete the
+directory at any time; `rea uninstall --purge-data` also removes it. Windows
+sessions compile the bridge on every start.
+
 ## Request payload ceiling
 
 Ghidra requests use `REA_BRIDGE_MAX_REQUEST_BYTES`: default 16 MiB, with a
@@ -161,10 +175,19 @@ is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit values are 1..2047 MiB to
 avoid overflow in Ghidra's signed integer byte conversion. Omission or runtime
 `null` preserves the installed provider's default. Changes apply before the
 next native decompile, and native option changes clear its old cached function
-state. A failed decompile preserves the original diagnostic and reports the
-effective payload allowance; payload recovery applies only when that diagnostic
+state. A failed decompile preserves the original diagnostic. REA reports the
+effective payload allowance and how to raise it only when that diagnostic
 identifies payload exhaustion. Raising these controls does not raise the MCP
 client's deadline or receive buffer.
+
+`Low-level Error: PTRSUB off of non structured pointer type` is a defect in
+Ghidra's decompiler that no REA setting changes. Ghidra 12.2 is known to fail
+this way when one variable is used as both a structure pointer and a function
+pointer ([ghidra#10375](https://github.com/NationalSecurityAgency/ghidra/issues/10375)).
+`analyze_function` still returns the function's assembly, callers, callees,
+references and basic blocks. In a session that allows annotations, changing the
+function's structure-pointer parameters to `void *` with the
+`annotate_native_function` `signature` field and decompiling again may avoid it.
 
 ## C text for signatures and type definitions
 
@@ -485,7 +508,7 @@ profile stages before retrying their retained descriptors.
 | Instruction fast path   | `read_function_instructions` returns every raw Listing instruction for the requested function without invoking the decompiler or whole-program name/string inventories.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Calls and references    | Callers include procedures that call a Ghidra thunk of the selected function, such as an ELF PLT entry. The thunk itself is omitted. Its callees include its target. If a call into a thunk's interior has no listed caller, caller coverage reports the omission. Typed references preserve exact ReferenceManager types and call/jump/data/read/write/indirect/computed/conditional/terminal/external facts. Synthetic entry references without memory sources are omitted explicitly. In `procedure_callees`, a decoded call without a recorded destination makes coverage `partial`. For computed calls with recorded targets, coverage can be `complete` while `relationship_coverage.discovery.callees.status` is `unknown`. Its reason lists up to four such sites. Other results may omit `discovery`. |
 | CFG                     | Dossiers use `BasicBlockModel` and retain only non-call successors inside the function body. CFG topology is address-normalized for comparison; provider-specific block construction remains a declared difference.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| P-code value flow       | Function dossiers include up to 3,000 high-p-code operations, at most 64 inputs per operation, and 12,000 def-use edges. Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning.                                                                                                                                                                                     |
+| P-code value flow       | Function dossiers include high-p-code operations and def-use edges within the [value-flow budgets](#decompiler-and-value-flow-budgets). Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning.                                                                                                                                                                      |
 | Result extent           | Function instruction scans and native API boundary observations remain complete. P-code flow is the explicit bounded exception; its count fields distinguish exact retained counts from lower-bound or known-omitted counts. Caller cancellation and provider failures remain distinct.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Parameter lists         | `native_api.parameter_list.basis` is `signature` when Ghidra fixes HighFunction inputs from a non-default signature: an empty one as a void-input lock, or every valid parameter type-locked. Otherwise it is `recovered`, and the decompiler may have omitted parameters. `variadic` is the HighFunction prototype's varargs flag; no storage is reported for the variable arguments, and `inspect_native_api` lists them as a residual unknown. `false` reports the selected prototype, not proof that the source function is fixed-arity. `signature_source` names the signature's origin, which may be analysis or an import, so a `signature` basis is not source-level proof.                                                                                                                            |
 
@@ -673,6 +696,39 @@ page. These blocks are never searched. Cancellation returns a typed error.
 See [Active request cancellation](#active-request-cancellation) for session
 behavior.
 Hopper byte search remains unavailable until its implementation is verified.
+
+## Byte signatures
+
+`derive_byte_signature`
+(`rea derive-byte-signature PATH 0x401000 --provider ghidra`) builds a pattern
+for the instructions at an address and compares it with all loaded, initialized,
+non-overlay memory. Use it to find the same code in another build, where
+addresses have shifted. See
+[Find a function in another build](../guides/native/native-investigation.md#find-a-function-in-another-build).
+
+The signature starts at the address and grows one instruction at a time, from
+`min_length` (default 16 bytes) until nothing else matches. It stops at
+`max_length` (default 64) or at the end of the function. If other places still
+match, `status` is `ambiguous`, `competing` lists up to 100 of them, and
+`limited_by` says which end was reached.
+
+Bits that encode an address stay open, because they change when code or data
+moves. `variable_bytes` gives the reason for each range:
+
+- `relocation`: the image has a relocation there.
+- `absolute_address`: the instruction contains the full address.
+- `pc_relative`: the instruction contains a distance to the target, as in most
+  calls and branches.
+- `address_part`: the instruction contains part of an address, such as an ARM64
+  `adrp` page or the offset added to it.
+
+Other numbers stay fixed. Ghidra reports which bits belong to an operand, so a
+register in the same operand can be open too. When only part of a byte is fixed,
+`mask` is set; pass it to `search_bytes` with `pattern`.
+
+An address built from two shifted halves, such as MIPS `lui` or ARM `movt`, can
+keep its upper half fixed. The signature is still correct for this image, but it
+may find nothing in a build that moved the data.
 
 ## Instruction search
 

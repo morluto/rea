@@ -13,7 +13,6 @@ import {
   artifactFormatFailure,
   truncatedArtifact,
 } from "../../resources/index.js";
-import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
   resolveArtifactReaderLimits,
   type ArtifactReaderLimits,
@@ -27,7 +26,10 @@ import {
   type EspFlashSelection,
 } from "../../domain/firmware/espFlashLocation.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
-import { isTruncatedQualcommMbnSelection } from "../../domain/artifactFormatRecognition.js";
+import {
+  isTruncatedQualcommMbnSelection,
+  recognizeArchiveHeader,
+} from "../../domain/artifactFormatRecognition.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import { isTruncatedRiffXma2Selection } from "../../domain/mediaAssetFormats.js";
 import {
@@ -59,7 +61,6 @@ import {
 import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
 import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
 import {
-  hasZipSignature,
   hasTrailingZipArchive,
   zipRootPackageFormat,
 } from "../../domain/zipPackageFormat.js";
@@ -526,8 +527,12 @@ const classifyRootFormat = async (
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
       jvmClass,
     };
-  if (nesContainerFormat(evidence.prefix) !== undefined)
-    return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  const header = recognizeArchiveHeader({
+    prefix: evidence.prefix,
+    fileSize: archiveBytes,
+  });
+  if (header?.state === "recognized" && header.format !== "zip")
+    return { admission: header.format, rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const mzTruncation = dosMzFixedHeaderTruncation(
     evidence.prefix,
     archiveBytes,
@@ -544,7 +549,7 @@ const classifyRootFormat = async (
     { prefix: evidence.prefix, fileSize: archiveBytes },
   );
   const lower = classificationPath.toLowerCase();
-  if (hasZipSignature(evidence.prefix))
+  if (header?.format === "zip")
     return {
       admission: zipRootPackageFormat(lower),
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
@@ -638,6 +643,8 @@ const classifyRootFormat = async (
     nativeFormat: asRootNativeFormat(format),
     malformedPe: content.malformedPe === true,
   };
+  if ((format === "file" || format === "unknown") && header?.format === "ines")
+    return { admission: "ines", rootNativeFacts };
   if (
     format === "file" &&
     isTruncatedQualcommMbnSelection(

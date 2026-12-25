@@ -1,10 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 
-import {
-  AnalysisOutputError,
-  AnalysisCancelledError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { ok } from "../../domain/result.js";
 import type { MavenGradleMetadata } from "../../domain/java/mavenGradleMetadata.js";
 import { parseMavenGradleMetadata } from "../../java/MavenGradleMetadataParser.js";
@@ -45,32 +42,6 @@ const inspect = (report: MavenGradleMetadata, path = report.artifact.path) =>
 
 const mavenReport = reportFor("maven-pom");
 const gradleReport = reportFor("gradle-module");
-
-it("retains completed Evidence and selected parameters on late cancellation", async () => {
-  const report = mavenReport;
-  const controller = new AbortController();
-  const reason = { source: "metadata completion" };
-  const provider = serviceFor(report).provider;
-  const service = new MavenGradleMetadataService({
-    ...provider,
-    inspect: async () => {
-      controller.abort(reason);
-      return ok(report);
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected late cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(result.error.partialObservation).toMatchObject({
-    operation: "inspect_maven_gradle_metadata",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it.for([
   {

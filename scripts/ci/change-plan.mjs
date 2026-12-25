@@ -45,12 +45,17 @@ const FIXTURE_SOURCES = [
 const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
+  "scripts/ci/coverage-blob-reporter.mjs",
+  "scripts/ci/coverage-files-reporter.mjs",
+  "scripts/ci/coverage-merge-provider.mjs",
+  "scripts/ci/coverage-ranges.mjs",
   "scripts/ci/failure-report.d.mts",
   "scripts/ci/failure-report.mjs",
   "scripts/ci/github-api.d.mts",
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
+  "scripts/ci/junit-reporter.mjs",
   ...PR_CI_HEALTH_INPUTS,
   "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
@@ -109,8 +114,17 @@ const DOCS_CHECK_SCRIPTS = [
   "test:local",
   "verify:docs:routes",
 ];
-const matchesAny = (file, patterns) =>
-  patterns.some((pattern) => matchesGlob(file, pattern));
+const literalTopDirectory = (path) =>
+  path.includes("..") ? undefined : /^[a-z0-9_-]+\//u.exec(path)?.[0];
+
+const matchesAny = (file, patterns) => {
+  const directory = literalTopDirectory(file);
+  return patterns.some((pattern) => {
+    const required = literalTopDirectory(pattern);
+    if (directory && required && directory !== required) return false;
+    return matchesGlob(file, pattern);
+  });
+};
 
 const isTestFile = (file) =>
   /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
@@ -134,24 +148,23 @@ const selectTypedLintFiles = (files, listCheckedOutFiles) => {
     : null;
 };
 
-const changedDarwinCandidates = (repository, head, files) => {
+const readChangedTests = (repository, head, files) => {
   const changedTests = files.filter((file) =>
     /^(src|tests)\/.*\.test\.ts$/u.test(file),
   );
-  if (changedTests.length === 0) return [];
+  if (changedTests.length === 0) return new Map();
   const present = new Set(repository.listFiles(head, []));
-  return darwinCandidates(
-    repository.readFiles(
-      head,
-      changedTests.filter((file) => present.has(file)),
-    ),
+  return repository.readFiles(
+    head,
+    changedTests.filter((file) => present.has(file)),
   );
 };
 
-const darwinCandidates = (sources) =>
-  [...sources]
-    .filter(([, source]) => mayGateTestToDarwin(source))
-    .map(([file]) => file);
+const gatedTestCandidates = (sources, mayGateTest) => [
+  ...new Set(
+    sources.filter(([, source]) => mayGateTest(source)).map(([file]) => file),
+  ),
+];
 
 const owningLanes = (file, namedOnly = false) =>
   Object.entries(CI_LANES)
@@ -328,6 +341,7 @@ export function planChanges(request, repository) {
         file,
       ) ||
       file.startsWith("docs/") ||
+      file === "scripts/documentation-routes.mjs" ||
       file === "scripts/verify-documentation-routes.mjs" ||
       file.startsWith(".github/ISSUE_TEMPLATE/")
     ) {
@@ -415,7 +429,7 @@ export function planChanges(request, repository) {
     }
   };
   let files = [];
-  let changedAppleTests = [];
+  let changedTests = new Map();
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -462,8 +476,8 @@ export function planChanges(request, repository) {
       if (commentsOnly)
         reasons.push("Verified standalone TypeScript comment removals");
       else for (const file of files) classifyFile(file, base, head);
-      if (!commentsOnly && !selected.apple)
-        changedAppleTests = changedDarwinCandidates(repository, head, files);
+      if (!commentsOnly)
+        changedTests = readChangedTests(repository, head, files);
     }
     if (event === "schedule") selected.code = true;
   }
@@ -497,34 +511,28 @@ export function planChanges(request, repository) {
     },
   });
   const selectedSources =
-    testSelection.mode === "selected" && (!selected.apple || !selected.package)
+    testSelection.mode === "selected"
       ? repository.readFiles("HEAD", testSelection.files)
       : new Map();
+  const candidateSources = [...changedTests, ...selectedSources];
   const appleCandidates = selected.apple
     ? []
-    : [
-        ...new Set([
-          ...changedAppleTests,
-          ...darwinCandidates(selectedSources),
-        ]),
-      ];
+    : gatedTestCandidates(candidateSources, mayGateTestToDarwin);
   if (appleCandidates.length > 0) {
     selected.apple = true;
     reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
   }
-  const windowsTestFiles = selected.package
-    ? []
-    : [...selectedSources]
-        .filter(([, source]) => mayGateTestToWindows(source))
-        .map(([file]) => file)
-        .sort();
+  const windowsTestFiles = gatedTestCandidates(
+    candidateSources,
+    mayGateTestToWindows,
+  ).sort();
   if (windowsTestFiles.length > 0)
     reasons.push(
       `Affected Windows test candidates: ${windowsTestFiles.length}`,
     );
   const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    fastPullRequest && selected.code
+    fastPullRequest && (selected.code || selected.website)
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {

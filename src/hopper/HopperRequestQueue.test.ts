@@ -305,7 +305,22 @@ it("honors elapsed deadlines on reply and dequeue before their timers run", asyn
   const next = queue.run(3, "echo", {}, {});
   clock.mockReturnValue(20);
 
+  expect(queue.activity()).toEqual({
+    requestId: 1,
+    operation: "echo",
+    callerState: "waiting",
+    elapsedMs: 20,
+    queuedRequests: 2,
+  });
   expect(queue.accept(1, ok("late"))).toBe(true);
+  clock.mockReturnValue(23);
+  expect(queue.activity()).toEqual({
+    requestId: 3,
+    operation: "echo",
+    callerState: "waiting",
+    elapsedMs: 3,
+    queuedRequests: 0,
+  });
   await expect(active).resolves.toMatchObject({
     ok: false,
     error: { _tag: "HopperTimeoutError", requestId: 1, providerState: "busy" },
@@ -359,6 +374,46 @@ it("cancels callers despite stopped abort propagation while keeping the wire ser
   expect(sent).toEqual([1, 3]);
   queue.accept(3, ok("done"));
   await expect(next).resolves.toEqual(ok("done"));
+});
+
+it("releases pending callers when progress closes the bridge before a send", async () => {
+  vi.useFakeTimers();
+  const sent: number[] = [];
+  const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+  const controller = new AbortController();
+  const options = { signal: controller.signal, timeoutMs: 100 };
+  const active = queue.run(1, "first", {}, options);
+  const failure = new HopperProtocolError("closed");
+  const next = queue.run(
+    2,
+    "next",
+    {},
+    {
+      ...options,
+      progress: {
+        report: () => {
+          if (queue.activity()?.requestId === 2) queue.failAll(failure);
+          return Promise.resolve();
+        },
+      },
+    },
+  );
+  const waiting = queue.run(3, "waiting", {}, options);
+  expect(queue.accept(1, ok(null))).toBe(true);
+  await expect(active).resolves.toEqual(ok(null));
+  for (const result of await Promise.all([next, waiting])) {
+    if (result.ok) throw new Error("Expected teardown");
+    expect(result.error).toBe(failure);
+  }
+  expect(sent).toEqual([1]);
+  expect(queue.activity()).toBeNull();
+  expect(queue.hasQueued(3)).toBe(false);
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
+  const retry = queue.run(4, "retry", {}, {});
+  expect(sent).toEqual([1, 4]);
+  queue.accept(4, ok(null));
+  await expect(retry).resolves.toEqual(ok(null));
 });
 
 it("drains synchronous failures without reentering the sender", async () => {

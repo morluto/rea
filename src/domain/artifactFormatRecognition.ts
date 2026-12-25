@@ -1,8 +1,6 @@
 import { hasBamlHeader } from "./managed/baml.js";
-import {
-  LABVIEW_RSRC_MAGIC,
-  startsWithLabviewRsrcMagic,
-} from "./labview/labviewArtifact.js";
+import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
+import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
   ANDROID_BOOT_MAGIC,
@@ -56,6 +54,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasAnvilRegionHeader } from "./anvilRegion.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -74,10 +73,7 @@ import {
   UNITYFS_SIGNATURE,
 } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
-import {
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "./windows/prefetchFormat.js";
+import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -88,17 +84,23 @@ import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
   hasDevicetreeMagic,
+  hasDevicetreeMagicOnly,
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
-import { arArchiveKind } from "./arFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
+import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
-import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
+import {
+  hasTarMarkerInShortFile,
+  hasTruncatedTarHeader,
+  recognizeTarPrefix,
+} from "./tarFormat.js";
 import {
   endsInsideDdsMagic,
   endsInsideGlbMagic,
@@ -120,9 +122,12 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
+  "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -162,11 +167,20 @@ type Recognition<Format extends ArtifactFormatId> =
       readonly reason: string;
     };
 
-export type ArtifactFormatRecognition = NonNullable<
+type ArtifactClaim = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
-> & {
+>;
+
+type IndexedRefusal = Extract<ArtifactClaim, { state: "refused" }> & {
   readonly index: number;
 };
+
+interface RecognitionCursor {
+  readonly index: number;
+  readonly fallback?: IndexedRefusal;
+}
+
+export type ArtifactFormatRecognition = ArtifactClaim & RecognitionCursor;
 
 type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
   input: ArtifactRecognitionInput,
@@ -218,26 +232,34 @@ const megaDriveLayout = (
     ? layout
     : undefined;
 };
-const hasLabviewRsrcHeader = (prefix: Buffer, fileSize: number): boolean =>
-  prefix.length >= Math.min(fileSize, LABVIEW_RSRC_MAGIC.length) &&
-  startsWithLabviewRsrcMagic(prefix);
 
-export const ARTIFACT_FORMAT_RECOGNIZERS = [
-  ({ prefix, fileSize }) => {
-    if (nesContainerFormat(prefix) === undefined) return undefined;
+export const recognizeArchiveHeader = ({
+  prefix,
+  fileSize,
+}: Pick<ArtifactRecognitionInput, "prefix" | "fileSize">) => {
+  const tar = recognizeTarPrefix(prefix);
+  if (tar?.state === "recognized" || hasTruncatedTarHeader(prefix, fileSize))
+    return { state: "recognized", format: "tar" } as const;
+  if (hasZipSignature(prefix))
+    return { state: "recognized", format: "zip" } as const;
+  if (nesContainerFormat(prefix) !== undefined) {
     const layout = parseInesLayout(prefix, fileSize);
     return layout.ok ||
       (layout.error.kind === "truncated" && layout.error.field === "header")
-      ? { state: "recognized", format: "ines" }
-      : { state: "refused", format: "ines", reason: layout.error.detail };
-  },
+      ? ({ state: "recognized", format: "ines" } as const)
+      : ({
+          state: "refused",
+          format: "ines",
+          reason: layout.error.detail,
+        } as const);
+  }
+  return tar === undefined ? undefined : ({ ...tar, format: "tar" } as const);
+};
+
+export const ARTIFACT_FORMAT_RECOGNIZERS = [
+  recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  when("zip", hasZipSignature),
-  ({ prefix, fileSize }) =>
-    recognizeTarPrefix(prefix, fileSize) === undefined
-      ? undefined
-      : { state: "recognized", format: "tar" },
   ({ prefix, fileSize }) =>
     hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
       ? { state: "recognized", format: "godot-pck" }
@@ -268,12 +290,6 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasRomfsMagic(prefix, fileSize)
       ? { state: "recognized", format: "romfs" }
       : undefined,
-  ({ prefix }) => {
-    const reason = tarHeaderRefusal(prefix);
-    return reason === undefined
-      ? undefined
-      : { state: "refused", format: "tar", reason };
-  },
   ({ prefix, fileSize }) =>
     hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
       ? { state: "recognized", format: "dds" }
@@ -319,10 +335,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasNsoMagic(prefix, fileSize)
       ? { state: "recognized", format: "nso" }
       : undefined,
-  ({ prefix, fileSize }) =>
-    hasNroMagic(prefix, fileSize)
-      ? { state: "recognized", format: "nro" }
-      : undefined,
+  ({ prefix, fileSize }) => {
+    if (!hasNroMagic(prefix, fileSize)) return undefined;
+    const ar = recognizeArPrefix(prefix);
+    return {
+      state: "recognized",
+      format: ar?.hasMemberHeader ? ar.format : "nro",
+    };
+  },
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
     (fileSize < ANDROID_BOOT_MAGIC.length &&
@@ -402,10 +422,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
   when("fit", hasFitImagesNode),
-  when(
-    "windows-prefetch",
-    (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
-  ),
+  ({ prefix, fileSize }) =>
+    recognizesPrefetchCapture(prefix, fileSize)
+      ? { state: "recognized", format: "windows-prefetch" }
+      : undefined,
   ({ prefix, fileSize }) =>
     swfSignature(prefix) !== undefined ||
     truncatedSwfSignature(prefix, fileSize) !== undefined
@@ -437,6 +457,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasEvtxHeader(prefix, fileSize)
       ? { state: "recognized", format: "evtx" }
       : undefined,
+  when("nettrace", hasNetTraceHeader),
+  when("windows-minidump", hasWindowsMinidumpSignature),
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
@@ -446,8 +468,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWindowsShortcutHeader(prefix, fileSize)
       ? { state: "recognized", format: "windows-shortcut" }
       : undefined,
-  when("deb", hasDebPackageHeader),
-  when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+  ({ prefix }) => {
+    const ar = recognizeArPrefix(prefix);
+    return ar === undefined
+      ? undefined
+      : { state: "recognized", format: ar.format };
+  },
   ({ prefix, fileSize }) =>
     hasDotnetResourcesHeader(prefix, fileSize)
       ? { state: "recognized", format: "dotnet-resources" }
@@ -465,7 +491,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const observed = observePythonBytecodePrefix(prefix);
     return observed.state === "framed" && observed.identity !== null;
   }),
-  ({ prefix }) => {
+  ({ prefix, fileSize }) => {
+    if (hasDevicetreeMagicOnly(prefix, fileSize))
+      return { state: "recognized", format: "devicetree" };
     if (!hasDevicetreeMagic(prefix)) return undefined;
     try {
       readDevicetreeHeader(prefix);
@@ -505,11 +533,22 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,
+  ({ prefix, fileSize }) =>
+    hasDelphiMapHeader(prefix, fileSize)
+      ? { state: "recognized", format: "delphi-map" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasTarMarkerInShortFile(prefix, fileSize)
+      ? { state: "recognized", format: "tar" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAnvilRegionHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "anvil-region" }
+      : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
-export type RecognizedArtifactFormat = NonNullable<
-  ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
->["format"];
+export type RecognizedArtifactFormat = ArtifactClaim["format"];
 
 export const isTruncatedQualcommMbnSelection = (
   selectedPath: string,
@@ -522,13 +561,25 @@ export const isTruncatedQualcommMbnSelection = (
 
 export const recognizeArtifactFormat = (
   input: ArtifactRecognitionInput,
-  from = 0,
+  cursor?: RecognitionCursor,
 ): ArtifactFormatRecognition | undefined => {
-  for (let index = from; index < ARTIFACT_FORMAT_RECOGNIZERS.length; index++) {
-    const recognition = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
-    if (recognition !== undefined) return { ...recognition, index };
+  let fallback = cursor?.fallback;
+  for (
+    let index = cursor?.index ?? 0;
+    index < ARTIFACT_FORMAT_RECOGNIZERS.length;
+    index++
+  ) {
+    const claim = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
+    if (claim === undefined) continue;
+    if (claim.state === "refused") {
+      fallback ??= { ...claim, index };
+      continue;
+    }
+    if (claim.state === "needs-input" && fallback !== undefined)
+      return { ...claim, index, fallback };
+    return { ...claim, index };
   }
-  return undefined;
+  return fallback;
 };
 
 /**
@@ -544,16 +595,10 @@ export const recognizeBoundedArtifactFormat = (
     readonly xmlPlistSignature: boolean;
   },
 ): Exclude<RecognizedArtifactFormat, "esp-flash-image"> | undefined => {
-  for (
-    let recognition = recognizeArtifactFormat(input);
-    recognition !== undefined;
-    recognition = recognizeArtifactFormat(input, recognition.index + 1)
-  ) {
-    if (
-      recognition.state === "recognized" &&
-      recognition.format !== "esp-flash-image"
-    )
-      return recognition.format;
+  for (const recognize of ARTIFACT_FORMAT_RECOGNIZERS) {
+    const claim = recognize(input);
+    if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
+      return claim.format;
   }
   return input.xmlPlistSignature ? "plist" : undefined;
 };
@@ -568,13 +613,9 @@ export const recognizeBoundedArtifactFormat = (
 export const recognizesArtifactPrefix = (
   prefix: Buffer,
   fileSize: number,
-): boolean => {
-  const input = { prefix, fileSize };
-  for (
-    let recognition = recognizeArtifactFormat(input);
-    recognition !== undefined;
-    recognition = recognizeArtifactFormat(input, recognition.index + 1)
-  )
-    if (recognition.state === "recognized") return true;
-  return false;
-};
+): boolean =>
+  recognizeBoundedArtifactFormat({
+    prefix,
+    fileSize,
+    xmlPlistSignature: false,
+  }) !== undefined;

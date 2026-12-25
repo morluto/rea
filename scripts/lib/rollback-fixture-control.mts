@@ -15,6 +15,7 @@ import {
   type VerifierCommands,
 } from "./verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./verifier-command-interruption.mjs";
+import { VerifierCommandExitError } from "./verifier-command-owner.mjs";
 import { VerifierFixture } from "./verifier-fixture.mjs";
 import {
   createVerifierRun,
@@ -78,13 +79,22 @@ const observeOsBuild = async (
   commands: VerifierCommands,
   signal: AbortSignal,
 ) => {
-  if (process.platform !== "darwin")
-    return { source: "kernel_version", value: version() };
-  const build = await commands.exec("/usr/bin/sw_vers", ["-buildVersion"], {
-    timeout: 5_000,
-    signal,
-  });
-  return { source: "sw_vers", value: build.stdout.trim() };
+  const source = process.platform === "darwin" ? "sw_vers" : "kernel_version";
+  try {
+    const output =
+      source === "sw_vers"
+        ? (
+            await commands.exec("/usr/bin/sw_vers", ["-buildVersion"], {
+              timeout: 5_000,
+              signal,
+            })
+          ).stdout
+        : version();
+    return { source, value: output.trim() || null };
+  } catch (cause) {
+    if (!(cause instanceof VerifierCommandExitError)) throw cause;
+    return { source, value: null };
+  }
 };
 
 export const runRollbackFixtureControl = async () => {
@@ -135,6 +145,7 @@ export const runRollbackFixtureControl = async () => {
     await completion;
     const after = await observeFixture(marker, pid, identity);
     const osBuild = await observeOsBuild(commands, interruption.signal);
+    const hasOsBuild = osBuild.value !== null;
 
     return {
       schema_version: 1,
@@ -154,8 +165,10 @@ export const runRollbackFixtureControl = async () => {
         "keychain",
         "quarantine",
         "credential_cleanup",
+        ...(hasOsBuild ? [] : ["os_build"]),
       ],
       passed:
+        hasOsBuild &&
         before.file.state === "present" &&
         before.process.state === "present" &&
         after.file.state === "absent" &&

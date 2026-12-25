@@ -451,6 +451,73 @@ describe("supabase-js client SDK static endpoint detection", () => {
     }
   });
 
+  it("keeps table and rpc endpoints when the chain uses newer postgrest-js filters and modifiers", () => {
+    const client = `
+      import { createClient } from "@supabase/supabase-js";
+      const db = createClient("https://demo.supabase.co", "sb_publishable_x");
+    `;
+    const columnFilters = [
+      `eq("a", 1)`,
+      `likeAllOf("a", ["x%"])`,
+      `likeAnyOf("a", ["x%"])`,
+      `ilikeAllOf("a", ["x%"])`,
+      `ilikeAnyOf("a", ["x%"])`,
+      `regexMatch("a", "^x")`,
+      `regexIMatch("a", "^x")`,
+      `isDistinct("a", null)`,
+      `notIn("a", [1, 2])`,
+    ];
+    const modifiers = [
+      `maxAffected(1)`,
+      `stripNulls()`,
+      `setHeader("x-trace", "1")`,
+      `retry(false)`,
+    ];
+    for (const call of [...columnFilters, ...modifiers]) {
+      const columns = columnFilters.includes(call) ? ["a"] : [];
+      const found = sdkEndpoints(`${client}
+        await db.from("items").select("*").${call};
+        await db.from("items").delete().eq("id", 1).${call};
+        await db.rpc("archive", { p: 1 }).${call};
+      `).map(({ value, method, mechanism, argument_keys }) => ({
+        value,
+        method,
+        mechanism,
+        argument_keys: argument_keys ?? [],
+      }));
+      expect(found, call).toHaveLength(3);
+      expect(found, call).toEqual(
+        expect.arrayContaining([
+          {
+            value: "https://demo.supabase.co/rest/v1/items",
+            method: "GET",
+            mechanism: "sdk:supabase-js:from.select",
+            argument_keys: columns,
+          },
+          {
+            value: "https://demo.supabase.co/rest/v1/items",
+            method: "DELETE",
+            mechanism: "sdk:supabase-js:from.delete",
+            argument_keys: [...columns, "id"],
+          },
+          {
+            value: "https://demo.supabase.co/rest/v1/rpc/archive",
+            method: "POST",
+            mechanism: "sdk:supabase-js:rpc",
+            argument_keys: ["p"],
+          },
+        ]),
+      );
+    }
+
+    expect(
+      sdkEndpoints(`${client}
+        await db.from("items").select("*").notASupabaseMethod("a");
+        await db.rpc("archive", { p: 1 }).notASupabaseMethod("a");
+      `),
+    ).toEqual([]);
+  });
+
   it("rejects foreign query/client packages and uncorroborated table builders, while keeping local @/ path aliases and rejecting unimported bundle rpc", () => {
     const foreignSource = `
       import knex from "knex";

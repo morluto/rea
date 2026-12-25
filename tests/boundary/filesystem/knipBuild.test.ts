@@ -8,8 +8,11 @@ import { executeWorkflowFixture } from "../../support/workflowGit.js";
 it("checks the same imports again after the missing build outputs appear", async () => {
   const cwd = await createTestTempDirectory("rea-knip-build-");
   await copyFile("package.json", join(cwd, "package.json"));
-  await mkdir(join(cwd, "scripts"));
-  for await (const script of glob("scripts/*knip*.mjs"))
+  await mkdir(join(cwd, "scripts/ci"), { recursive: true });
+  for await (const script of glob([
+    "scripts/*knip*.mjs",
+    "scripts/ci/coverage-*.mjs",
+  ]))
     await copyFile(script, join(cwd, script));
   await writeFile(
     join(cwd, "index.js"),

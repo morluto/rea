@@ -104,6 +104,10 @@ export class InvestigationRecords
     return this.#evidence.immutableBundle();
   }
 
+  snapshotEvidenceBundle(operation: string, signal?: AbortSignal) {
+    return this.#evidence.snapshotBundle(operation, signal);
+  }
+
   mergeEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportDelta, AnalysisError> {
@@ -177,8 +181,18 @@ export class InvestigationRecords
     return this.#evidence.listUnknownsPage(query);
   }
 
-  listUnresolvedUnknownIds(prefix: string): string[] {
-    return this.#evidence.listUnresolvedUnknownIds(prefix);
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>> {
+    return this.#evidence.listUnknownsPageForRequest(query, signal);
+  }
+
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    return this.#evidence.listUnresolvedUnknownIds(prefix, signal);
   }
 
   verifyUnknownResolution(unknownId: string) {

@@ -90,8 +90,8 @@ completes. Cleanup retries keep both the observations and the exact file owner.
 | `REA_KUNA_COMMAND`            | none (required)                                                                                                                         | Absolute path of the `kuna` executable.                                                                                                                                                  |
 | `REA_KUNA_CACHE_DIR`          | `~/Library/Caches/rea/kuna` (macOS), `$XDG_CACHE_HOME/rea/kuna` (Linux; `~/.cache/rea/kuna` when `XDG_CACHE_HOME` is unset or relative) | Absolute directory REA owns for project exports. Kuna's own spec cache also lives here, not in your Kuna cache.                                                                          |
 | `REA_KUNA_CACHE_MAX_BYTES`    | 4 GiB                                                                                                                                   | Size cap; least recently used exports are evicted above it.                                                                                                                              |
-| `REA_KUNA_PROJECT_TIMEOUT_MS` | 30 minutes                                                                                                                              | Deadline for whole-program inventory/export, reference and string scans.                                                                                                                 |
-| `REA_KUNA_TIMEOUT_MS`         | 120 s                                                                                                                                   | Deadline for one single-function decompile, and for the inventory run REA makes when the export ends without one.                                                                        |
+| `REA_KUNA_PROJECT_TIMEOUT_MS` | 30 minutes                                                                                                                              | Deadline for project export, graph, reference, and string scans.                                                                                                                         |
+| `REA_KUNA_TIMEOUT_MS`         | 120 s                                                                                                                                   | Deadline for a standalone function decompile or inventory.                                                                                                                               |
 | `REA_KUNA_JOBS`               | 1                                                                                                                                       | `decompile-project --jobs`. 1 is Kuna's reference answer; more jobs finish sooner but lose callee-first prototypes, and change about 40–60% of function bodies on the measured binaries. |
 
 Pseudocode read from a parallel project export includes a prototype-context
@@ -119,6 +119,31 @@ Kuna's inventory gives some entries aliases, such as ELF versioned-symbol names 
 
 Typed procedure references, basic blocks, raw-memory tools, annotations and type recovery are not available from this provider. Use another provider for those operations.
 
+## Use your own function map
+
+Kuna finds function boundaries itself. On a stripped or hand-written image it can split one function in two, or miss an entry and merge two functions into one body. If you already know the boundaries, for example from `.pdata`, a symbol file or an earlier analysis, pass them when you open the target:
+
+```bash
+rea list-procedures /absolute/path/app.exe --provider kuna \
+  --function-bounds /absolute/path/map.txt
+```
+
+In MCP, set `open_binary.function_bounds_path` to the map's absolute path. The map has one range per line:
+
+```text
+# START-END (END is exclusive) or START+SIZE, then an optional =NAME
+0x140001000-0x140001030=parse_header
+0x140001040+18
+```
+
+- Each range is exactly one function. Kuna refuses the whole map if a line does not parse or two ranges overlap.
+- Kuna still looks for functions outside the map. `--function-bounds-only` (`function_bounds_only: true`) leaves those out, so the inventory is the map, and other addresses are refused.
+- `list_procedures` and `search_procedures` record the map in `raw_result.function_bounds`: its SHA-256, how many ranges it lists, how many functions Kuna found outside it and how many starts it dropped inside it.
+- REA records the map's SHA-256 when the target opens and gives Kuna a private copy that matches it. If you edit the map, open the target again; a different map gets its own project export.
+- `xrefs` and strings do not use the map. Kuna's reference scan walks the code from its own function starts, and each `xrefs` answer says so.
+
+A map needs Kuna 1.1021 or later, which is newer than the release REA verifies. Other providers refuse a target opened with a map.
+
 ## How answers are produced
 
 The first text or assembly request in a session looks for this target's export in the cache. `list_documents` reads the selected path without initializing analysis. Inventory, function lookup, string queries, call relationships and xrefs do not start a C export. A data-name lookup starts it only when the address is absent from the function inventory. The export is keyed by the target's SHA-256, the Kuna executable's SHA-256, its version, `--jobs`, and any selected `KUNA_SPECS` or `SLEIGHHOME` path together with the content digest committed in the analysis profile. No selected specification keeps the key used when those variables are unset.
@@ -134,7 +159,11 @@ The first text or assembly request in a session looks for this target's export i
 
 Pseudocode, assembly, `analyze_function` and data-name answers record where their text came from in `raw_result.source`: `single-function`, or `project-export` with the cache directory. `procedure_pseudo_code` and `procedure_assembly` answers from the export also name the file, byte span and the file's SHA-256. Combined `analyze_function` answers retain both facet records in `raw_result.source.files`, each with its file, digest and byte span. Both texts come from one export; losing that project retries the complete report. Listings and procedure lookups carry no `raw_result`; omitted [Mach-O data entries](#mach-o-data-entries) are reported in their limitations. Agents can open or search the export's `.c` and `.asm` there directly when that is cheaper than calling a tool per function. Text read that way is target-derived, like any decompiler output, but it bypasses the untrusted-content marker that REA's tool results carry.
 
-The background export belongs to the session. `close_binary`, or the end of a CLI command, cancels it unless another session still waits for it. A one-shot CLI decompile therefore answers from a single-function run; any request that needs the export, such as `procedure_assembly` or `analyze_function`, keeps it.
+The session owns the background export. `close_binary` or the end of a CLI
+command cancels the export unless another session still needs it. A one-shot
+CLI decompile can use a single-function run while the export builds. Check
+`raw_result.source` to see which path supplied the result. Requests such as
+`procedure_assembly` and `analyze_function` wait for the export.
 
 The assembly label index is scanned once per export reader. Cancelling a request stops its wait without interrupting other readers; closing the session aborts and drains the shared scan before releasing its files.
 

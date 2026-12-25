@@ -126,6 +126,13 @@ import {
 import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
+  swfSoundMetadataSchema,
+  swfImageAlphaMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -135,6 +142,10 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import {
+  anvilChunkMetadataSchema,
+  anvilRegionMetadataSchema,
+} from "./formatMetadata/anvilRegionMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
@@ -204,6 +215,13 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitMetadataSchema,
   fitImageMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
+  swfSoundMetadataSchema,
+  swfImageAlphaMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -234,6 +252,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  anvilRegionMetadataSchema,
+  anvilChunkMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
   luaBytecodeMetadataSchema,
@@ -283,7 +303,7 @@ const declarationsByKind: {
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
-    "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+    "index and declared_offset are layout; md5_status and the encryption flag repeat occurrence facts; the delta flag says how to read the stored bytes, which content comparison covers; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
@@ -489,6 +509,10 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "anvil-region":
+    "Its table facts come from the region file's own bytes, which content comparison covers.",
+  "anvil-chunk":
+    "Coordinates and compression restate the entry's path, and its sector range is layout; the timestamp comes from the region file's table, which the file's content comparison covers.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",
@@ -546,7 +570,93 @@ const declarationsByKind: {
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  "swf-script": {
+    declaration: ({
+      tag_code,
+      init_sprite_id,
+      timeline,
+      clip,
+      button,
+      abc_flags,
+      abc_name,
+    }) => ({
+      tag_code,
+      init_sprite_id,
+      timeline: timeline ?? null,
+      clip: clip ?? null,
+      button: button ?? null,
+      abc_flags,
+      abc_name,
+    }),
+  },
   "swf-binary-data": declaredFields("symbol_names"),
+  "swf-image": {
+    declaration: ({ tag_code, character_id, deblock_raw }) => ({
+      tag_code,
+      character_id,
+      ...(tag_code === 90 ? { deblock_raw: deblock_raw ?? null } : {}),
+    }),
+    unreadable: ({ character_id, tag_code, deblock_raw }) => {
+      const fields = character_id === null ? ["character_id"] : [];
+      if (tag_code === 90 && deblock_raw === undefined)
+        fields.push("deblock_raw");
+      return fields;
+    },
+  },
+  "swf-image-alpha": declaredFields(
+    "tag_code",
+    "character_id",
+    "width",
+    "height",
+  ),
+  "swf-shape": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
+  "swf-sound-block": {
+    ...declaredFields(
+      "header_code",
+      "sprite_id",
+      "frame",
+      "sound_format",
+      "rate_code",
+      "sample_bits",
+      "channels",
+      "samples_per_block",
+      "latency_seek",
+      "sample_count",
+      "seek_samples",
+    ),
+    unreadable: ({ sound_format, sample_count, seek_samples }) => {
+      if (sound_format !== 2 || seek_samples !== null) return [];
+      return sample_count === null
+        ? ["sample_count", "seek_samples"]
+        : ["seek_samples"];
+    },
+  },
+  "swf-sound-stream": declaredFields(
+    "header_code",
+    "sprite_id",
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "samples_per_block",
+    "latency_seek",
+    "first_frame",
+    "last_frame",
+    "block_count",
+    "sample_count",
+  ),
+  "swf-sound": declaredFields(
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "sample_count",
+    "seek_samples",
+  ),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",

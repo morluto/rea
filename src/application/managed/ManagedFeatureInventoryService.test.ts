@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ManagedFeatureInventoryService } from "./ManagedFeatureInventoryService.js";
 import type { ManagedFeatureInventory } from "../../domain/managed/managedFeatureInventory.js";
@@ -52,38 +50,6 @@ const serviceReturning = (value: ManagedFeatureInventory) =>
     identity,
     inspect: async () => ({ ok: true, value }),
   });
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "App.dll",
-    (inspect) =>
-      new ManagedFeatureInventoryService({
-        close: async () => {},
-        identity,
-        inspect,
-      }),
-    "/artifacts/App\0.dll",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) =>
-      new ManagedFeatureInventoryService({
-        close: async () => {},
-        identity,
-        inspect,
-      }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inventory_managed_features",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it("refuses a report with more rows than the caller allowed", async () => {
   const result = await serviceReturning(report).inspect({

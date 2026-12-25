@@ -96,10 +96,43 @@ Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
 
+[`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
+`max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
+accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
+the named parameter for the next call. The file limit reports the observed
+length as `required_value` when it is a safe integer. Fact collection stops
+at the first excess, so it omits `required_value`.
+
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
+
+`inspect_nettrace` counts every event but lists at most `max_events` (default
+and maximum 20,000, which bounds retained Evidence) from the zero-based
+`offset`. `page.next_offset` continues. It lists at most 10,000 event types,
+1,000 providers, 1,000 threads with lost events and 1,000 diagnostics. A
+`listing-limit-reached` or `diagnostic-limit-reached` diagnostic reports a
+shortened list. Totals still cover the whole file unless a
+`tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
+types, 4,194,304 characters of their names and 100,000 capture threads. Entries
+past those limits are left out and coverage is `partial`. The optional
+`max_exception_payload_bytes` accepts 1 byte through 4 MiB and bounds the
+source bytes examined for runtime exception payloads on the page. If a
+payload exceeds the remaining allowance, its event reports
+`byte-budget-exceeded` and retains the recorded offset and length.
+
+`inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
+`1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
+(default `32`, range `1..4096`, per slice in universal binaries), and
+`max_fuses` (default `65536`, range `1..262144`, decoded fuses across all
+slices). Exceeding any budget returns `details.limit`
+(`control_kind: "parameter"`, `applies_at: "next_call"`, `retryable: false`)
+instead of a `fixed_ceiling` refusal. File-size refusals include the observed
+file length as `required_value` when it is a safe integer;
+`max_sentinels_per_slice` and `max_fuses` stop at the first excess and omit
+`required_value`. See
+[Electron fuse state](../electron-fuses.md#unknown-and-multiple-sentinels).
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
@@ -158,7 +191,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `max_output_bytes`/`max_output_files`, and `block_size` or `length`).
 `inspect_devicetree` bounds its estimated decoded representation with
 `max_decoded_bytes` (default 32 MiB, at most 256 MiB).
-`inspect_elf_dependencies`, `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
 `inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
@@ -174,11 +207,19 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
+`inspect_windows_minidump` reports `details.limit` for `max_file_bytes`,
+`max_entries` and `max_name_bytes`. The name budget counts cumulative UTF-16LE
+source bytes decoded for recorded module names.
+
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
+
+`inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
+
+`inspect_apk_signature` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_output_bytes`, `max_signing_block_pairs`, `max_v1_signature_entries`, `max_v1_signers`, `max_signers`, `max_lineage_nodes` and `max_scheme_elements`). Exact checks (`max_file_bytes`, `max_v1_signers` and the exact serialized `max_output_bytes` check) include `required_value`; early-stop scans and the conservative pre-materialization output estimate omit it. Omitted budget parameters stay omitted from Evidence `parameters`. See [APK signature schemes](../apk-signature.md#bounds-and-errors).
 
 ### Native table structure budget
 
@@ -243,6 +284,11 @@ The identity pass has a fixed whole-file ceiling: 4 GiB minus one byte for the
 PE readers and `inspect_macho_function_starts` (their file offsets are 32-bit),
 and 512 MiB for hardening and exports. A file above it is a `file-size`
 refusal naming that fixed allowance, which `max_file_bytes` does not raise.
+When the measured file size fits a JavaScript safe integer,
+`details.reported_limits.observed_file_bytes` gives that size separately from
+the read budget. The same field records the file size for `inspect_plist`,
+`inspect_evtx_archive` and `inspect_nettrace` size refusals. A plist that grows
+past its allowance during a read reports the size observed after the read.
 
 Those readers also report `details.limit` for their per-call inventory budgets:
 `inspect_pe_imports` `max_dlls`, `max_functions` and `max_text_bytes` (decoded
@@ -358,13 +404,22 @@ are runtime-wide, not scoped to a target or an individual connection.
 AgentEnv guest-file admission derives its wire allowance from a quarter of the
 current V8 heap, divided among three simultaneous answer copies. When the
 base64 answer and file envelopes exceed it, `details.refusal.kind` is
-`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
-`derivation` records the heap-quarter source, observed bytes and copy count.
+`host_capacity`. Its `representation` is `wire`. The `effective_value` and
+`required_value` count wire bytes. The `derivation` records the heap-quarter
+source, observed bytes and copy count.
 The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
 Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
 when the resulting allowance covers the answer. This is a launch-derived
 capacity, not a fixed release ceiling or an `update_analysis_settings` control.
 Incorrect guest size reports keep their separate correction guidance.
+
+`measure_build_task` and `check_build_task` read the local task and verifier
+files under the same allowance before starting a solve or recording.
+For these reads, `representation` is `file`. The required size counts bytes
+in the named file, before any encoding.
+Sizes above JavaScript's safe integer range are exact decimal strings.
+Choose a smaller exported bundle or restart REA with a larger Node heap.
+Waiting for another analysis to finish cannot change this allowance.
 
 Check the ASAR inventory error before raising a limit. When
 `inspect_artifact` reports `details.format: "asar"`, `field: "header"` and
@@ -491,13 +546,9 @@ same effective setting so readiness changes along with repair and reset.
 
 ## Agent result budget
 
-`delivery.agent_result_budget_bytes` is a delivery budget, not an admission
-limit. It defaults to 32,768 compact JSON bytes. Claude Code moves MCP
-results above 25,000 tokens out of context, and dense JSON (addresses,
-digests, identifiers) measured about 2.9 bytes per token there, so the
-default is about 11,000 tokens: under half the cap, with room for the
-delivery facts. Token figures in delivery facts use an estimate of 3 bytes
-per token, not a tokenizer measurement. The budget applies to tools with a
+`delivery.agent_result_budget_bytes` sizes the inline result. It defaults to
+32,768 compact JSON bytes. Delivery facts estimate token counts at three
+bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
 session summarizes only when it retains Evidence and advertises
@@ -580,14 +631,13 @@ the delivery facts describe how to recover the complete result:
   from another session, or cleared by `reset_investigation`) is refused with
   `-32602`. A record whose escaped read is too large for one response on
   the connection (`REA_MCP_MAX_RESPONSE_BYTES`, or REA's single-string
-  limit) gets no link, and a read of it is refused with `-32600` and
-  `data.next`, the cursor. `data.constraint` names the limit it crossed:
+  limit) gets no link, and a read of it is refused with `-32600`.
+  `data.next` names a paging call or bundle export when the session offers
+  that recovery. Bundle export requires a destination path. `data.constraint`
+  names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
-  read use the same check. Claude Code 2.1 shows the link
-  to the model as one line, about 70 tokens, and never reads it by itself;
-  when the model reads it, Claude Code saves a large read to a file and
-  shows a preview.
+  read use the same check.
 - On the CLI, an over-budget result can include `summary` and `delivery`.
   When the summary exceeds the budget, the output omits `summary` and keeps
   the delivery facts and any bundle receipt. Follow `delivery.next` when
@@ -765,8 +815,13 @@ name ("The romfs filename byte allowance"), 16 MiB of aggregate expanded
 logical, source and resolved hard link target paths ("The romfs expanded path
 allowance"), and 16 MiB of
 aggregate raw bytes for retained symlink targets ("The romfs symlink target
-byte allowance"). This release has no runtime override for them. Regular file bytes share
-`artifact_limits.expanded_bytes`. See
+byte allowance"). This release has no runtime override for them.
+
+Regular file bytes share `artifact_limits.expanded_bytes`. A complete romfs
+inventory reports the total as `required_value`. With incomplete coverage,
+`lower_bound` counts only regular files with a known size and an available
+data range. Increasing the byte allowance cannot recover unvisited entries
+or repair an invalid directory. See
 [Linux romfs images](../guides/firmware/romfs-images.md).
 
 Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
@@ -795,7 +850,7 @@ It has four variants. Each one projects under `details.refusal` with the
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fixed_ceiling`      | `fixedAllowanceOptions(name, kind, { limit, unit, narrowing })`, or an artifact reader's `artifactFixedLimitFailure(allowance, outcome)` | `allowance`, `allowance_kind`, `limit`, `unit`, `narrowing`                                                                                         |
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
-| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity: { effectiveBytes, requiredBytes, derivation, recovery: "node-heap-startup" }` | `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                                                 |
+| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity` with the byte representation, both sizes, derivation and startup recovery     | `representation`, `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                               |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
 Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
@@ -828,6 +883,9 @@ reads counted before a refusal, omits it and reports the bound in
 - A per-call control without a backing setting has only the per-call route.
 - When the control is already at its maximum, or `required_value` is above it,
   the recovery asks for a narrower request instead.
+- When a per-call control without a backing setting is above the largest value
+  that fits, as with the `inspect_file_strings` window `length`, the recovery
+  reads "Pass a smaller `<parameter>`" and gives the range that fits.
 - On the CLI, the per-call step names the command's flag and command; MCP
   names the contract field and tool.
 
@@ -971,14 +1029,13 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
-`inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
-`android_sparse_image`, `android_super_image`, `android_vbmeta`,
-`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
-`artifact_limits`. Their controls apply when
-recognition or inventory encounters that format. Supplying a policy does not
-assert the format is present. Unsupported keys are rejected. Each group follows
-one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
+`inspect_artifact` and `extract_artifact` accept per-format controls in
+`artifact_limits`. For the complete list of groups and keys, check the
+advertised input schema or the
+[artifact reader limit definitions](https://github.com/morluto/rea/blob/main/src/domain/artifactReaderLimits.ts).
+A group applies when recognition or inventory encounters its format.
+The reader rejects unknown keys and uses the format's defaults for omitted
+values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
@@ -986,13 +1043,22 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
-[Android DTBO partition images](../android-dtbo.md) and
+[Android DTBO partition images](../android-dtbo.md),
+[UBI images](../guides/firmware/ubi-images.md) and
 [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot
 count and byte reservation, and the total table records examined across
 copies. The defaults are four slots, 2 MiB, and 8,192 records.
+
+`artifact_limits.ubi_image` bounds the physical eraseblock size search window
+and static-evidence span (`eraseblock_bytes`, default 16 MiB, range 1 byte to
+64 MiB) and the physical eraseblock count (`eraseblock_count`, default 262,144,
+range 1 to 1,048,576). A refusal reports `details.reader_limit` for that
+parameter; within its maximum (`can_increase: true`), raise it on the next
+call to retry without restarting REA. The static payload CRC budget
+remains derived from twice the admitted image length.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
@@ -1015,13 +1081,32 @@ MetaTrader EX4 and EX5 readers (every resource record is charged, including
 records that share one payload), FIT readers (every image is charged, including
 images linked to one range by `image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
-fixed 128 MiB in-memory inflation ceiling), and the zlib body of
-[Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
-readable logical occurrences. Amiga Hunk does not use
+fixed 128 MiB in-memory inflation ceiling), and the decoded bodies of
+[compressed Flash movies](../guides/artifacts/swf-artifacts.md#limits),
+including repeated readable logical occurrences. For CWS (zlib) and ZWS
+(LZMA), the required body size is the declared movie length minus the
+eight-byte SWF header. Stored FWS movies have no expansion charge. All
+three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not use
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
+
+When a reader admits a declared total of stored member bytes, a refusal
+reports `boundary: capacity`. This includes each Android DTBO payload and
+the declared output length of an Android sparse image. Work that charges
+decoded copies, such as byte-swapped Nintendo 64 images, or measures
+inflating output, such as tar, reports `boundary: memory`. Both use the
+same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
+distinguish an exact retry size from a lower bound.
+
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+count the declared bytes of readable members before returning entries. ISO 9660
+counts files in every directory of the selected tree and skips interleaved
+contents it cannot read. Two entries that share a stored range both count.
+If the total exceeds the budget, `reader_limit.required_value` gives the byte
+count needed to retry the listing. Directory, path and metadata limits can
+stop the listing before the total is known.
 
 Mega Drive and Genesis ROM inventory admits a linear image of at most 8 MiB
 (`The Mega Drive ROM byte ceiling`, 8388608 bytes) and an SMD copier dump of
@@ -1064,6 +1149,18 @@ partial and names that count, the unexamined remainder, and recovery through
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
 and `inspect_android_jni_bindings`.
+
+For `artifact_limits.expanded_bytes`, Godot PCK reports the total of all
+validated plaintext member declarations, including repeated ranges. ZIP
+can stop before reading every directory entry. If it stops early,
+`details.reader_limit.lower_bound` includes the first member that would
+exceed the budget. More members may follow, so a retry at that value can
+still fail. A refusal at the final entry reports `required_value` instead.
+Stored tar reads, gzip tar decoding and streamed XAR decoding in macOS
+packages also report `lower_bound` when a chunk exceeds the remaining
+allowance. The count includes that chunk. The reader stops before delivering
+it, so the final size is unknown. The two fields are mutually exclusive.
+A lower bound above the supported maximum rules out a larger budget.
 
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and

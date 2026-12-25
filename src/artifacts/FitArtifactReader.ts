@@ -101,13 +101,23 @@ const fitCoverage = async (
   for (const image of undecodable)
     for (const limitation of image.limitations)
       if (!limitations.includes(limitation)) limitations.push(limitation);
+  const { memoryReservations } = structure;
+  if (memoryReservations !== null) {
+    const { count, firstOffset } = memoryReservations;
+    const noun = count === 1 ? "reservation" : "reservations";
+    limitations.push(
+      `The FIT devicetree contains ${String(count)} memory ${noun} starting at offset ${String(firstOffset)} outside the FIT image inventory. Use inspect_devicetree to list them.`,
+    );
+  }
   const interiorGaps = await unexposedInteriorGaps(carrier, structure);
-  limitations.push(...interiorGaps);
+  limitations.push(...structure.unassignedLimitations, ...interiorGaps);
   const trailing = await unexposedTrailingBytes(carrier, structure, fileSize);
   if (trailing !== undefined) limitations.push(trailing);
   return {
     status:
       undecodable.length === 0 &&
+      memoryReservations === null &&
+      structure.unassignedLimitations.length === 0 &&
       interiorGaps.length === 0 &&
       trailing === undefined
         ? "complete"
@@ -200,8 +210,12 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       this.#path,
       initial.size,
     );
-    const sizes = structure.images.map(({ size }) => size);
-    admitRepeatedStoredRanges(sizes, initial.size, this.#expandedBytes);
+    admitRepeatedStoredRanges(
+      structure.images,
+      (image) => image.size,
+      initial.size,
+      this.#expandedBytes,
+    );
     const entries: PositionalArtifactEntry[] = [];
     const limitations = [...structure.limitations];
     let index = 0;

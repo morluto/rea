@@ -41,6 +41,7 @@ import {
 } from "../../domain/native/binaryHardening.js";
 import {
   assertArtifactReadActive,
+  readAdmittedRange,
   readFailureError,
 } from "../../resources/index.js";
 import {
@@ -105,10 +106,16 @@ export const readMachoHardeningFromHandle = async (
   maxTableEntries?: number,
 ): Promise<BinaryHardeningImage[]> => {
   assertArtifactReadActive(signal);
+  const checkedSource: ByteSource = {
+    size: source.size,
+    ...(source.prefix === undefined ? {} : { prefix: source.prefix }),
+    readRange: (offset, length) =>
+      readAdmittedRange("Mach-O hardening", source, offset, length),
+  };
   const readAt: ReadAt = async (offset, length) => {
     assertArtifactReadActive(signal);
     if (offset < 0) return Buffer.alloc(0);
-    return readByteSourceSlice(source, offset, length);
+    return readByteSourceSlice(checkedSource, offset, length);
   };
   const fileSize = source.size;
   const container = await readMachoContainer(readAt, fileSize);

@@ -87,8 +87,8 @@ decoded bytes.
   codec with its encoded and decoded extents; compressed bytes are not treated as
   PTX text. A declared decoded length beyond the exact integer range of
   `decoded_size` keeps the encoded range and reports the exact length in a
-  limitation. Kernel decoding reports `capacity` for a selected entry with a
-  supported codec.
+  limitation. Kernel decoding reports `capacity` when a selected entry with
+  a supported codec exceeds the effective decode budget.
 - **CCOB signature.** Only the exact four bytes `CCOB` are accepted;
   high-bit-corrupted bytes are not decoded as ASCII.
 - **CCOB v1** stores no total size, so the completed zlib or Zstd stream
@@ -111,7 +111,9 @@ of those magics is refused the same way, with the minimum header size as
 A longer file that differs inside a magic stays `unsupported`. An
 unsupported CCOB version remains
 `unsupported`; a short Clang bundle directory after a complete header stays
-`malformed`.
+`malformed`. For CUDA fatbins and CCOB v2/v3 with a complete header but a
+short declared payload, `field: "payload"` locates the payload start and the
+byte counts exclude the header.
 
 The declared decoded length bounds decompression. An understated length can
 stop decoding before the codec completes, leaving any subsequent recovery extent
@@ -179,7 +181,10 @@ Kernel representations have different meanings:
     unknown shared-memory declarations keep their known facts with an unknown
     value, explicit limitations and partial coverage.
 - **CUBIN** identifies CUDA entry symbols and reads numeric `nv.info` records,
-  including V2 kernel-parameter sizes, and native section declarations. Global
+  including V2 kernel-parameter sizes, and native section declarations. A
+  kernel whose `nv.info` section has no parameter-area record (parameter info,
+  bank, offsets or size), as nvcc emits for a kernel without parameters,
+  reports zero parameters and zero parameter bytes. Global
   register declarations also cover compilers that leave the older text-section
   register field empty. Conflicting register declarations keep the physical
   count unknown, preserve the kernel's other facts, and mark object, report and

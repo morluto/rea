@@ -1,5 +1,6 @@
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import { blocksProcessStart } from "../config/processStart.js";
+import { doctorShellArgument } from "./DoctorShellArgument.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
 import { isDesktopBuildInformationalCheck } from "./DesktopBuildDoctor.js";
@@ -105,20 +106,10 @@ export const configuredDoctorScope = (
     healthy: judged.healthy,
     argv,
     command: argv
-      .map((argument) => shellArgument(argument, input.platform))
+      .map((argument) => doctorShellArgument(argument, input.platform))
       .join(" "),
     failing_checks: judged.scopeChecks.filter(({ ok }) => !ok),
   };
-};
-
-const shellArgument = (value: string, platform: NodeJS.Platform): string => {
-  if (platform === "win32")
-    return /^(?!@)[\w./:@%+=-]+$/u.test(value)
-      ? value
-      : `'${value.replaceAll("'", "''")}'`;
-  return /^[\w./:@%+=,-]+$/u.test(value)
-    ? value
-    : `'${value.replaceAll("'", "'\\''")}'`;
 };
 
 export const normalizeDoctorScope = (
