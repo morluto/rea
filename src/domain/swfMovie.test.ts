@@ -519,6 +519,93 @@ it("keeps the WAV allowance for the next stream after a duplicate PCM block", ()
   expect(next?.joined?.bytes.subarray(44)).toEqual(Buffer.of(3, 4));
 });
 
+const stereoAdpcm = [0x80, 0, 0, 0, 0, 1, 0xfc];
+
+it("starts each ADPCM stream block with its own predictors and ignores the header average", () => {
+  const blocks = [stereoAdpcm, [0x80, 0, 0x40, 0xff, 0xfe, 0]];
+  const movie = swfMovie(streamSamples(0x1f, ...blocks));
+  const decoded = decode(movie, movie.length, 56);
+  if (!decoded.ok) throw new Error(decoded.error.message);
+  const stream = decoded.value.soundStreams[0]!;
+  expect(stream.joined?.metadata).toMatchObject({
+    sound_format: 1,
+    samples_per_block: 8,
+    sample_count: 3,
+    block_count: 2,
+    wave_rate_hz: 44100,
+  });
+  const bytes = stream.joined!.bytes;
+  expect(bytes.readUInt32LE(40)).toBe(12);
+  expect(
+    Array.from({ length: 6 }, (_, index) => bytes.readInt16LE(44 + 2 * index)),
+  ).toEqual([0, 0, 11, -11, 1, -2]);
+  expect(stream.blocks.map((block) => [...block.bytes])).toEqual(blocks);
+  const low = decode(movie, movie.length, 55);
+  if (!low.ok) throw new Error(low.error.message);
+  expect(low.value.soundStreams[0]?.joined).toBeUndefined();
+  const retained = low.value.soundStreams[0]!.blocks;
+  expect(retained.map((block) => [...block.bytes])).toEqual(blocks);
+  expect(retained[0]?.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: 55,
+      required_at_least: 56,
+    },
+  ]);
+  expect(retained[1]?.metadata.conversion_limits).toBeUndefined();
+});
+
+it("keeps the WAV allowance for the next stream after an ambiguous ADPCM block", () => {
+  const first = [0x80, 0, 0];
+  const ambiguous = [0x80, 0, 0, 0];
+  const movie = swfMovie([
+    ...streamSamples(0x1e, first, ambiguous),
+    ...streamSamples(0x1e, [0x80, 0, 0x40]),
+  ]);
+  const parsed = decode(movie, movie.length, 46);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const [skipped, next] = parsed.value.soundStreams;
+  expect(skipped?.joined).toBeUndefined();
+  expect(skipped?.blocks.map((block) => [...block.bytes])).toEqual([
+    first,
+    ambiguous,
+  ]);
+  expect(skipped?.blocks[0]?.metadata.conversion_limits).toBeUndefined();
+  expect(next?.joined?.bytes.subarray(44)).toEqual(Buffer.of(1, 0));
+});
+
+it("accounts for partial and complete packets in the same block", () => {
+  const block = Array<number>(4107).fill(0);
+  block[0] = 0x80;
+  const parsed = decode(swfMovie(streamSamples(0x1f, block)));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const track = parsed.value.soundStreams[0]?.joined;
+  expect(track?.metadata.sample_count).toBe(4097);
+  expect(track?.bytes.readUInt32LE(40)).toBe(4097 * 4);
+  block.pop();
+  const short = decode(swfMovie(streamSamples(0x1f, block)));
+  if (!short.ok) throw new Error(short.error.message);
+  expect(short.value.soundStreams[0]?.joined).toBeUndefined();
+});
+
+it.each([
+  [0x1e, [0x80, 0, 0, 0]],
+  [0x1e, [0x40, 0, 0, 0]],
+  [0x1e, [0x80, 0]],
+  [0x1e, []],
+  [0x1c, [0x80, 0, 0]],
+] as const)(
+  "preserves only the blocks for ambiguous, incomplete or inconsistent ADPCM %#",
+  (flags, bytes) => {
+    const original = [[0x80, 0, 0], [...bytes]];
+    const decoded = decode(swfMovie(streamSamples(flags, ...original)));
+    if (!decoded.ok) throw new Error(decoded.error.message);
+    const stream = decoded.value.soundStreams[0]!;
+    expect(stream.joined).toBeUndefined();
+    expect(stream.blocks.map((block) => [...block.bytes])).toEqual(original);
+  },
+);
+
 it("leaves split frames, native 16-bit PCM and empty PCM as blocks", () => {
   const parsed = decode(
     swfMovie([
