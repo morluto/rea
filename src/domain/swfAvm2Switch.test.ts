@@ -1548,3 +1548,61 @@ it.each([
     expect(infer(code).status).not.toBe("inferred");
   },
 );
+
+const conditionalTable = (offset = 0) => continued([0xc2, 1], 2 + offset, []);
+
+it("closes the switch before its guard when they share a continuation", () => {
+  const code = [...condition(conditionalTable()), ...traceCall, 0x47];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it("keeps a table in the matching arm of a comparison chain inside a loop", () => {
+  const yes = [...conditionalTable(), ...jump(2)];
+  const body = [...condition(yes), 0xc3, 1, ...traceCall];
+  expect(infer(whileBody(body))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    switch (arg1) {",
+      "      default:",
+      "        break;",
+      "      case 0:",
+      "        arg1 = int(int(arg1) + 1);",
+      "    }",
+      "  } else {",
+      "    arg1 = int(int(arg1) - 1);",
+      "  }",
+      '  trace("hello");',
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps the selector and both table boundaries inside the guard", () => {
+  const body = conditionalTable();
+  for (const code of [
+    condition(conditionalTable(2)),
+    condition(body, body.length - 2),
+    [0xd1, ...condition(body)],
+    condition([...conditionalTable(), 0xd1]),
+  ]) {
+    expect(infer([...code, 0xc3, 1, 0xd1, 0x48])).toMatchObject({
+      status: "unsupported",
+    });
+  }
+});

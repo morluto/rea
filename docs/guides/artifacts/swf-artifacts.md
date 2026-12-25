@@ -934,6 +934,11 @@ inside the enclosing arm. The final cases of two nested switches can
 resume at the same instruction when earlier cases in both switches jump
 to it. More than 32 nested switches returns `limited`.
 
+A switch table can appear inside an `if` branch or a comparison in a
+sparse switch. Its labels must stay inside that branch. If the switch and
+the branch end at the same instruction, the listing closes the switch
+first and shows the shared code once.
+
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.

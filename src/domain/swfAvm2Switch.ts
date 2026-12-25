@@ -37,14 +37,15 @@ export class Avm2Switch {
     readonly source: ScriptExpressions,
     readonly strings: readonly string[],
     input: AbcCursor,
-    loopTest?: number,
+    readonly guardDepth: number,
+    blockEnd?: number,
     readonly parent?: Avm2Switch,
     suspended?: Avm2Switch,
   ) {
     const outer = parent ?? suspended;
     this.#depth = outer ? outer.#depth + 1 : 1;
     if (this.#depth > 32) throw new ScriptStop("limited", source.offset);
-    this.#end = parent ? parent.armEnd : loopTest;
+    this.#end = parent ? parent.armEnd : blockEnd;
     this.#arms = readTargets(input, source.offset);
     if (this.#end !== undefined && this.#arms.at(-1)![0] >= this.#end)
       throw new ScriptStop("unsupported", source.offset);
