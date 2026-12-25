@@ -211,6 +211,8 @@ describe("source to bundle digest changes", () => {
         source_map_sha256: HASH.artifact,
         original_source: "webpack://fixture/./src/modified.ts",
         source_sha256: HASH.unchanged,
+        source_index: 0,
+        declaration_index: 0,
       },
       observations: [
         {
@@ -534,6 +536,8 @@ const sourceMapNode = (
       source_map_sha256: HASH.artifact,
       original_source: sourceName,
       source_sha256: digest,
+      source_index: 0,
+      declaration_index: 0,
     },
     observations: [
       {

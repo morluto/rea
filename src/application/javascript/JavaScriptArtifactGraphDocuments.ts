@@ -144,6 +144,8 @@ export const addJavaScriptSourceMapOriginals = (
                 original_source: reference.source_name,
                 source_root: reference.source_root,
                 source_sha256: original.content_sha256,
+                source_index: original.source_index,
+                declaration_index: original.declaration_index,
               },
         observations: [
           {

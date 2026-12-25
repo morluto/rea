@@ -336,6 +336,8 @@ it("requires every source-map observation to agree with the original source iden
         source_map_sha256: APPLICATION_GRAPH_DIGESTS.asar,
         original_source: "webpack:///src/editor.ts",
         source_sha256: digest,
+        source_index: 0,
+        declaration_index: 0,
       },
       observations,
     });

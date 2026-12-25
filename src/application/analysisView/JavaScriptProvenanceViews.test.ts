@@ -101,6 +101,8 @@ const comparison = () => {
       original_source: "src/main.ts",
       source_root: "",
       source_sha256: "2".repeat(64),
+      source_index: 0,
+      declaration_index: 0,
     },
     observations: [
       {

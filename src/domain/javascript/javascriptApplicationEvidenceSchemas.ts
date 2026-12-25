@@ -428,6 +428,8 @@ export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
     original_source: z.string(),
     source_root: z.string().nullable(),
     source_sha256: digestSchema.nullable(),
+    source_index: z.int().min(0),
+    declaration_index: z.int().min(0),
   }),
   z.strictObject({
     strategy: z.literal("canonical-path"),

@@ -53,6 +53,8 @@ async function runUnicodeSourceMapComparison(
       source_map_sha256: "1".repeat(64),
       original_source: decomposedSource,
       source_sha256: "3".repeat(64),
+      source_index: 0,
+      declaration_index: 0,
     },
     observations: [
       {

@@ -27,8 +27,27 @@ export type JavaScriptSourceMapReference = z.infer<
   typeof javascriptSourceMapReferenceSchema
 >;
 
+const TRANSPORT_URL_SCHEMES: ReadonlySet<string> = new Set([
+  "ftp",
+  "http",
+  "https",
+  "ws",
+  "wss",
+]);
+
+const isTransportReference = (value: string): boolean => {
+  const trimmed = value.trimStart();
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//u.exec(trimmed)?.[1];
+  return scheme === undefined
+    ? trimmed.startsWith("//")
+    : TRANSPORT_URL_SCHEMES.has(scheme.toLowerCase());
+};
+
 const withoutUserinfo = (value: string): string =>
-  stripRecordedTransportUrlUserInfo(value) ?? removeTransportCredentials(value);
+  isTransportReference(value)
+    ? (stripRecordedTransportUrlUserInfo(value) ??
+      removeTransportCredentials(value))
+    : value;
 
 export const resolveJavaScriptSourceMapReference = (
   sourceName: string | null,

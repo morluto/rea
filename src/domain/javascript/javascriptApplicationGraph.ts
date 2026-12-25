@@ -151,6 +151,10 @@ const sourceMapObservationMatchesIdentity = (
     evidence.artifact.sha256 === identity.source_map_sha256 &&
     reference.source_name === identity.original_source &&
     reference.source_root === identity.source_root &&
+    (properties.source_index === undefined ||
+      properties.source_index === identity.source_index) &&
+    (properties.declaration_index === undefined ||
+      properties.declaration_index === identity.declaration_index) &&
     evidence.location.available &&
     evidence.location.value.kind === "artifact-path" &&
     reference.map_path === evidence.location.value.path

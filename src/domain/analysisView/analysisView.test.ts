@@ -1277,6 +1277,8 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
                 original_source: "",
                 source_map_sha256: "c".repeat(64),
                 source_sha256: null,
+                source_index: 0,
+                declaration_index: 0,
               }
             : kind === "javascript-module"
               ? {

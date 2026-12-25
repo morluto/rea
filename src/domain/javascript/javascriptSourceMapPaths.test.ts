@@ -27,6 +27,18 @@ describe("source map declared references", () => {
     });
   });
 
+  it("keeps producer-defined virtual source names unchanged", () => {
+    expect(
+      resolveJavaScriptSourceMapReference(
+        "webpack://@scope/pkg/src/index.ts",
+        null,
+        "app.js.map",
+      ),
+    ).toMatchObject({
+      source_name: "webpack://@scope/pkg/src/index.ts",
+    });
+  });
+
   it("keeps package-like source paths unchanged", () => {
     expect(
       resolveJavaScriptSourceMapReference("pkg@1.0/app.ts", null, "app.js.map"),
