@@ -209,13 +209,18 @@ const strokeStyle = (
   };
 };
 
-const styles = (input: ShapeReader, work: Budget, stroke: boolean) => {
+const styles = (
+  input: ShapeReader,
+  work: Budget,
+  stroke: boolean,
+  base: number,
+) => {
   const count = input.count();
   reserve(work, count);
   return Array.from({ length: count }, (_, index): Paint =>
     stroke
-      ? strokeStyle(input, work, index)
-      : paintStyle(input, work, "fill", index),
+      ? strokeStyle(input, work, base + index)
+      : paintStyle(input, work, "fill", base + index),
   );
 };
 
@@ -226,14 +231,16 @@ const select = (styles: Paint[], index: number) => {
   return paint;
 };
 
-const readEdges = (
-  input: ShapeReader,
-  work: Budget,
-  fills: Paint[],
-  strokes: Paint[],
-) => {
-  const fillBits = input.bits(4);
-  const lineBits = input.bits(4);
+function* layers(input: ShapeReader, work: Budget) {
+  let fills = styles(input, work, false, 0);
+  let strokes = styles(input, work, true, 0);
+  let fillBits = input.bits(4);
+  let lineBits = input.bits(4);
+  let fillBase = 0,
+    strokeBase = 0;
+  let leftId = 0,
+    rightId = 0,
+    lineId = 0;
   let x = 0,
     y = 0;
   let left: Paint | undefined,
@@ -244,15 +251,28 @@ const readEdges = (
     if (!input.bits(1)) {
       const flags = input.bits(5);
       if (!flags) break;
-      if (flags & 16) throw new ShapeStop("unsupported");
       if (flags & 1) {
         const width = input.bits(5);
         x = input.signed(width);
         y = input.signed(width);
       }
-      if (flags & 2) left = select(fills, input.bits(fillBits));
-      if (flags & 4) right = select(fills, input.bits(fillBits));
-      if (flags & 8) line = select(strokes, input.bits(lineBits));
+      if (flags & 2) leftId = input.bits(fillBits);
+      if (flags & 4) rightId = input.bits(fillBits);
+      if (flags & 8) lineId = input.bits(lineBits);
+      if (flags & 16) {
+        if (input.code === 2) throw new ShapeStop("unsupported");
+        yield { fills, strokes };
+        input.align();
+        fillBase += fills.length;
+        strokeBase += strokes.length;
+        fills = styles(input, work, false, fillBase);
+        strokes = styles(input, work, true, strokeBase);
+        fillBits = input.bits(4);
+        lineBits = input.bits(4);
+      }
+      left = select(fills, leftId);
+      right = select(fills, rightId);
+      line = select(strokes, lineId);
       continue;
     }
     const from = `${x} ${y}`;
@@ -278,7 +298,8 @@ const readEdges = (
     line?.edges.push({ from, to, control });
   }
   input.finish();
-};
+  yield { fills, strokes };
+}
 
 const segment = (edge: Edge) =>
   edge.control ? `Q${edge.control} ${edge.to}` : `L${edge.to}`;
@@ -335,9 +356,6 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   add(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w / 20}" height="${h / 20}" viewBox="${x} ${y} ${w} ${h}" fill-rule="${nonzero ? "nonzero" : "evenodd"}">\n`,
   );
-  const fills = styles(input, work, false);
-  const strokes = styles(input, work, true);
-  readEdges(input, work, fills, strokes);
   const draw = (paints: Paint[], path: typeof lines) => {
     for (const paint of paints) {
       if (!paint.edges.length) continue;
@@ -346,11 +364,13 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
       add('"/>\n');
     }
   };
-  for (const group of [fills, strokes]) {
-    for (const paint of group) if (paint.edges.length) paint.define?.(add);
+  for (const { fills, strokes } of layers(input, work)) {
+    for (const group of [fills, strokes]) {
+      for (const paint of group) if (paint.edges.length) paint.define?.(add);
+    }
+    draw(fills, contours);
+    draw(strokes, lines);
   }
-  draw(fills, contours);
-  draw(strokes, lines);
   add("</svg>\n");
   return Buffer.from(chunks.join(""));
 };

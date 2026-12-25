@@ -89,7 +89,10 @@ import {
   type JavaScriptApplicationAnalysisResult,
 } from "../javascript/javascriptApplicationAnalysis.js";
 import { projectBinaryLayoutView } from "./binaryLayoutView.js";
-import { projectJavaScriptApplicationView } from "./javascriptApplicationView.js";
+import {
+  projectJavaScriptApplicationView,
+  projectJavaScriptApplicationViewSteps,
+} from "./javascriptApplicationView.js";
 import {
   createApiSurfaceAccumulator,
   projectWebNetworkApiSurfaceView,
@@ -157,6 +160,29 @@ const safeParseJavaScriptParent = (
   }
 };
 
+const readJavaScriptParent = createAnalysisViewResultReader({
+  safeParse: safeParseJavaScriptParent,
+});
+
+export function* prepareJavaScriptFactGroupsProjector(
+  parent: AnalysisViewParent,
+  view: Extract<
+    AnalysisViewRequest,
+    { readonly kind: "javascript-fact-groups" }
+  >,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (parent.operation !== "analyze_javascript_application") return undefined;
+  const analysis = readJavaScriptParent(parent);
+  if (!analysis.ok) return () => analysis;
+  const result = yield* projectJavaScriptApplicationViewSteps(
+    parent,
+    analysis.value,
+    view,
+    true,
+  );
+  return () => result;
+}
+
 const unsupportedParent = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -201,10 +227,12 @@ const retainedViewProjectors: {
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,
   ),
-  analyze_javascript_application: parsed(
-    { safeParse: safeParseJavaScriptParent },
-    projectJavaScriptApplicationView,
-  ),
+  analyze_javascript_application(parent, view) {
+    const analysis = readJavaScriptParent(parent);
+    return analysis.ok
+      ? projectJavaScriptApplicationView(parent, analysis.value, view)
+      : analysis;
+  },
   analyze_function: parsed(functionDossierSchema, projectNativeFunctionView),
   inspect_web_network_capture: projectWebNetworkCaptureView,
   inspect_pcap_capture: projectPcapCaptureView,

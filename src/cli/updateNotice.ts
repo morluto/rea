@@ -53,8 +53,9 @@ export interface AvailableUpdate {
 const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
 
 const updateRegistry = (environment: UpdateEnvironment) => {
-  const registry =
-    variable(environment, "npm_config_registry") || DEFAULT_REGISTRY;
+  let registry = DEFAULT_REGISTRY;
+  for (const [name, value] of Object.entries(environment.variables))
+    if (value && name.toLowerCase() === "npm_config_registry") registry = value;
   const base = registry.endsWith("/") ? registry : `${registry}/`;
   return {
     base,

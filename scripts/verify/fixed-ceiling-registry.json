@@ -377,6 +377,13 @@
       "reason": "An executable extent above Number.MAX_SAFE_INTEGER cannot be represented exactly."
     }
   },
+  "src/ghidra/GhidraFileArtifacts.ts": {
+    "\"the Ghidra profile file size limit\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Profile reads apply fixed byte limits to individual inputs, including seed files and extension archives. These limits have no per-call control."
+    }
+  },
   "src/ghidra/GhidraInstallationProperties.ts": {
     "\"The Ghidra installation-properties read allowance\"": {
       "class": "protocol",
