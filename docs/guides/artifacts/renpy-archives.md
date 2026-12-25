@@ -35,6 +35,10 @@ that would make one path both a file and a folder. The same applies to a name wi
 more than 64 parts, and to names that would add more than 262,144 folders. The
 directory is `unnamed-2` and so on when the archive already uses `unnamed`.
 
+When names spell one folder with different letter case, such as `Images` and
+`images`, their members share the spelling that appears first. The stored name
+stays in the metadata.
+
 Some indexes split a file over several ranges or keep its first bytes in the
 index. These members are listed, but their bytes are not extracted. They have no
 `source_location`, because no single range holds the file. `declared_size` is also
