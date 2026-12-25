@@ -79,9 +79,15 @@ export const jsonSyntaxFailure = (
   );
 };
 
+export interface JsonInputField {
+  readonly key: string;
+  readonly message: string | undefined;
+}
+
 export const jsonInputError = (
   operation: string,
   { error, cause, location }: JsonInputFailure,
+  field?: JsonInputField,
 ): AnalysisInputError =>
   new AnalysisInputError(
     operation,
@@ -97,10 +103,10 @@ export const jsonInputError = (
     },
     [
       {
-        path: [],
+        path: field === undefined ? [] : [field.key],
         reason: "invalid_format",
         expected: "JSON",
-        message: error,
+        message: field?.message ?? error,
         ...(location === undefined ? {} : { observed: location }),
       },
     ],

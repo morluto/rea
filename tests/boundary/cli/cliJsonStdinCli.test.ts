@@ -12,6 +12,39 @@ const probe = pathToFileURL(
   resolve("tests/fixtures/cliJsonStdinProbe.mjs"),
 ).href;
 
+cliTest(
+  "keeps the JSON location and guidance for a named input",
+  async ({ cli }) => {
+    const result = await cli.run({
+      arguments: [
+        "compare-process-captures",
+        '{\n"label":"private-value"\n"next":true}',
+        "{}",
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.stdout).not.toContain("private-value");
+    expect(result.json).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringMatching(/line 3, column 1.*comma/iu),
+      details: {
+        issues: [
+          {
+            path: ["left"],
+            reason: "invalid_format",
+            expected: "JSON",
+            message: expect.stringContaining("capture Evidence JSON"),
+            observed: { line: 3, column: 1 },
+          },
+        ],
+      },
+    });
+    expect(result.json).not.toHaveProperty("input_path");
+    expect(result.json).not.toHaveProperty("error");
+  },
+);
+
 cliTest.for(["inline", "file", "stdin"] as const)(
   "locates the first syntax error in %s JSON without echoing the request",
   async (source, { cli }) => {

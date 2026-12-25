@@ -10,7 +10,7 @@ import {
   logCliOutcome,
 } from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -416,25 +416,16 @@ export const readJsonInputs = async (
       text,
       description.contract.name,
       signal,
+      { inlineField: { key, message: runtimeJson } },
     );
     if (!parsed.ok)
       return {
         ok: false,
-        error:
-          parsed.kind !== "invalid-inline"
-            ? cliOutcomeFromResult(parsed)
-            : cliFailureOutcome(
-                new AnalysisInputError(description.contract.name, undefined, [
-                  {
-                    path: [key],
-                    reason: "invalid_format",
-                    expected: "JSON",
-                    ...(runtimeJson === undefined
-                      ? {}
-                      : { message: runtimeJson }),
-                  },
-                ]),
-              ),
+        error: cliFailureOutcome(
+          parsed.kind === "invalid-inline"
+            ? parsed.error.analysis
+            : parsed.error,
+        ),
       };
     decoded[key] = parsed.value;
     if (checkJsonInput === undefined) continue;

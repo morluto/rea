@@ -260,7 +260,12 @@ describe("CLI JSON input", () => {
     expect(await parseCliJsonInput("{", "test-input")).toMatchObject({
       ok: false,
       kind: "invalid-inline",
-      error: { analysis: { _tag: "AnalysisInputError" } },
+      error: {
+        analysis: {
+          _tag: "AnalysisInputError",
+          issues: [{ path: [], observed: { line: 1, column: 2 } }],
+        },
+      },
     });
     expect(await parseCliJsonInput(missing, "test-input")).toMatchObject({
       ok: false,
