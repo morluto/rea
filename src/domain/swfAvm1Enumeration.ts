@@ -6,6 +6,17 @@ const pushNull = [0x96, 1, 0, 2];
 const jumpIfEqual = [0x49, 0x9d, 2, 0];
 const keyTest = Buffer.from([...storeKey, ...pushNull, ...jumpIfEqual]);
 
+const drainKeys = Buffer.from([
+  ...pushNull,
+  0x49,
+  0x12,
+  0x9d,
+  2,
+  0,
+  0xf5,
+  0xff,
+]);
+
 export const readAvm1Enumeration = (
   reader: BinaryReader,
   step: number,
@@ -34,8 +45,23 @@ export const readAvm1Enumeration = (
     reader.u8(define) !== 0x3c
   )
     return stop();
+  const drain = exit - drainKeys.length;
+  const cleanup =
+    drain >= define + 6 &&
+    reader.range(drain, drainKeys.length, "key cleanup").equals(drainKeys)
+      ? drain
+      : undefined;
+  const back = (cleanup ?? exit) - 5;
+  if (
+    reader.u8(back) !== 0x99 ||
+    reader.u16(back + 1) !== 2 ||
+    back + 5 + reader.i16(back + 3) !== step
+  )
+    return stop();
   return {
     binding,
+    back,
+    cleanup,
     key: reader.range(binding + 3, size - 2, "key name"),
     body: define + 1,
     exit,
