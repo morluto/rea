@@ -29,11 +29,13 @@ import {
 import { Zip64TailReader } from "./Zip64TailReader.js";
 import { zipMemberSize } from "./boundedZipMember.js";
 import type { JarManifestMetadata } from "../domain/formatMetadata/jarMetadata.js";
+import type { JavaCardCapMetadata } from "../domain/formatMetadata/javaCardCapMetadata.js";
 import { isJarManifestName } from "../domain/java/jarManifest.js";
 import {
   observeZipJarManifest,
   type ZipJarManifest,
 } from "./zipJarManifest.js";
+import { ZipJavaCardComponents } from "./zipJavaCardCap.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -335,10 +337,10 @@ export class ZipArtifactReader implements ArtifactReader {
     }
   >();
   readonly #memberCount: number;
-  #jarManifest: JarManifestMetadata | undefined;
+  #rootMetadata: JarManifestMetadata | JavaCardCapMetadata | undefined;
 
-  formatMetadata(): JarManifestMetadata | undefined {
-    return this.#jarManifest;
+  formatMetadata(): JarManifestMetadata | JavaCardCapMetadata | undefined {
+    return this.#rootMetadata;
   }
 
   constructor(
@@ -391,6 +393,8 @@ export class ZipArtifactReader implements ArtifactReader {
     let prefixedMembers = 0;
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
+    const javaCard =
+      this.format === "zip" ? new ZipJavaCardComponents() : undefined;
     const enumeration = this.#directoryRecords(signal);
     this.#enumerations.add(enumeration);
     try {
@@ -414,6 +418,7 @@ export class ZipArtifactReader implements ArtifactReader {
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
         if (metadata.sourcePath !== undefined) prefixedMembers += 1;
+        javaCard?.add(entry, metadata.path);
         if (
           metadata.kind === "file" &&
           !metadata.encrypted &&
@@ -477,7 +482,12 @@ export class ZipArtifactReader implements ArtifactReader {
         );
         this.#assertOpen(signal);
         await this.#source.verify();
-        this.#jarManifest = { ...observed, stored_name_overrides: "recorded" };
+        this.#rootMetadata = { ...observed, stored_name_overrides: "recorded" };
+      }
+      if (javaCard !== undefined) {
+        this.#rootMetadata = await javaCard.observe(signal);
+        this.#assertOpen(signal);
+        await this.#source.verify();
       }
       options?.onCoverage?.(coverage);
     } finally {
