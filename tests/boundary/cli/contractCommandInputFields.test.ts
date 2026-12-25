@@ -1,4 +1,4 @@
-import { CliOutcome, cliFailureOutcome } from "../../../src/cliLogging.js";
+import { CliOutcome, cliFailureFromDocument } from "../../../src/cliLogging.js";
 import { registerContractDocumentCommand } from "../../../src/cli/contractDocumentCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import {
@@ -77,7 +77,7 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
       received.push(admitted.ok ? admitted.value : "refused");
       return admitted.ok
         ? new CliOutcome({})
-        : cliFailureOutcome({ refused: admitted.error.issues.length });
+        : cliFailureFromDocument({ refused: admitted.error.issues.length });
     },
   );
   registerContractCommand(
@@ -146,7 +146,7 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
       received.push(admitted.ok ? admitted.value : "refused");
       return admitted.ok
         ? new CliOutcome({})
-        : cliFailureOutcome({ refused: admitted.error.issues.length });
+        : cliFailureFromDocument({ refused: admitted.error.issues.length });
     },
   );
   registerContractDocumentCommand(

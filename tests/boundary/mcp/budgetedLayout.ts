@@ -13,7 +13,12 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 export const connectBudgetedLayout = async (
   name: string,
-  inspect: (layout: BinaryLayout) => Result<BinaryLayout, AnalysisError> = ok,
+  inspect: (
+    layout: BinaryLayout,
+    signal?: AbortSignal,
+  ) =>
+    | Result<BinaryLayout, AnalysisError>
+    | Promise<Result<BinaryLayout, AnalysisError>> = ok,
   delivery?: ToolResultDelivery,
 ) => {
   const fixture = analysisViewLayoutFixture();
@@ -39,7 +44,8 @@ export const connectBudgetedLayout = async (
           return this.inspect(input, options);
         },
         identity: BINARY_LAYOUT_TEST_PROVIDER,
-        inspect: () => Promise.resolve(inspect(layout)),
+        inspect: (_input, options) =>
+          Promise.resolve(inspect(layout, options?.signal)),
       }),
     },
   );
@@ -56,5 +62,5 @@ export const connectBudgetedLayout = async (
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  return { client, target: { path: layout.artifact.path } };
+  return { client, session, target: { path: layout.artifact.path } };
 };

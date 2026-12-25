@@ -1218,7 +1218,7 @@ describe("direct analysis composed snapshot replay", () => {
       if (scenario.tool === "trace_feature")
         expect(parseEvidence(first).analysis_profile?.parameters).toMatchObject(
           {
-            workflow_revision: 9,
+            workflow_revision: 11,
             source_limitations: "provider-operation-caveats-v1",
           },
         );

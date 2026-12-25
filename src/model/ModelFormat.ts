@@ -39,7 +39,12 @@ export function rejectModel(
   throw malformedInput(MODEL_FORMAT, message, site);
 }
 
-export type ModelContainer = "gguf" | "safetensors" | "pickle" | "zip";
+export type ModelContainer =
+  | "gguf"
+  | "safetensors"
+  | "safetensors-index"
+  | "pickle"
+  | "zip";
 
 const GGUF_MAGIC = Buffer.from("GGUF");
 const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 3, 4]);
@@ -62,6 +67,8 @@ export const classifyModelPrefix = (
   const zip = head.equals(ZIP_LOCAL_HEADER);
   if (!pickle && !zip) {
     rejectCutZipSignature(head, size);
+    if (!prefix.includes(0) && /^[\t\n\r ]*\{/u.test(prefix.toString("latin1")))
+      return "safetensors-index";
     return "safetensors";
   }
   if (size >= 9 && prefix.length >= 9) {
@@ -100,7 +107,7 @@ const rejectCutZipSignature = (head: Buffer, size: number): void => {
 export const rejectForeignZip = (detail: string): never => {
   throw unsupportedInput(
     MODEL_FORMAT,
-    `${detail}; inspect_model_artifact reads GGUF, safetensors, PyTorch checkpoints and pickle streams`,
+    `${detail}; inspect_model_artifact reads GGUF, safetensors files and shard indexes, PyTorch checkpoints and pickle streams`,
   );
 };
 

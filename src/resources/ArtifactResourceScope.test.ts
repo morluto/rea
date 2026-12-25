@@ -1,7 +1,10 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import {
   withArtifactFileHandle,
   bindArtifactFileCleanup,
@@ -47,31 +50,37 @@ const leaseOwner = (
   lease,
 });
 
-it("waits for admitted operations and shares concurrent close", async () => {
+it("waits for an admitted operation after cancellation and shares concurrent close", async () => {
   const scope = new ArtifactResourceScope();
   const admitted = phaseGate();
   const order: string[] = [];
+  const controller = new AbortController();
   const operation = scope.run(async () => {
     await admitted.hold();
     order.push("operation finished");
-  });
+  }, controller.signal);
+  const result = observeOutcome(operation);
   scope.addCloseHook(async () => {
     order.push("scope closed");
   });
   try {
     await admitted.reached(operation, "scope admission");
+    controller.abort(new Error("cancel admitted owner"));
     const close = Promise.all([scope.close(), scope.close()]);
     await expect(scope.run(async () => undefined)).rejects.toMatchObject({
       reason: "unavailable",
       message: expect.stringContaining("closed"),
     });
     admitted.release();
-    await Promise.all([operation, close]);
+    await Promise.all([
+      expect(result).resolves.toEqual({ ok: true, value: undefined }),
+      close,
+    ]);
     expect(order).toEqual(["operation finished", "scope closed"]);
   } finally {
     admitted.release();
     try {
-      await operation;
+      await result;
     } finally {
       await scope.close();
     }

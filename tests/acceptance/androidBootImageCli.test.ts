@@ -372,6 +372,18 @@ cliTest(
         required: 1632,
       },
       {
+        name: "header-page",
+        bytes: buildBootImage({
+          version: 0,
+          kernel: Buffer.alloc(0),
+          ramdisk: Buffer.alloc(0),
+        }).subarray(0, page - 1),
+        offset: 0,
+        field: "header",
+        available: page - 1,
+        required: page,
+      },
+      {
         name: "components",
         bytes: components.subarray(0, dataEnd - 100),
         offset: page,

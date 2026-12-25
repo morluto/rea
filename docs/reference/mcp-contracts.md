@@ -107,8 +107,10 @@ A client that supports resources can read the complete JSON in one
 `resources/read` call. Use the `complete-evidence` link or
 `rea://evidence/<evidence_id>`. The content matches the joined
 `evidence-json` pages. When the connection budget prevents a complete read,
-use the `inspect_analysis_view` call in `error.data.next`. To save Evidence
-locally, use `export_evidence_bundle`.
+`error.data.next` identifies the available recovery. Use the supplied
+`inspect_analysis_view` arguments to page the record, or supply a destination
+path when it names `export_evidence_bundle`. If the catalog exposes neither
+tool, the error omits `next` and the record remains retained in the session.
 
 For a file-backed bundle, import it once if the tool is available and the
 whole bundle belongs in the investigation. Then page the record by retained
@@ -236,6 +238,17 @@ APK signing block is accounted for, as is all-zero padding under 4 KiB that
 aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
+Windows PowerShell 5.1 (`Compress-Archive`) writes ZIP folder separators as
+backslashes. When REA inspects or extracts a `zip` whose member record names a
+FAT host, a member name that has backslashes and no `/` is read with `/`, so
+`sub\x.txt` becomes `sub/x.txt`. A limitation counts those names, and
+`source_path` keeps the recorded one. If the resulting path needs a folder where
+another member is a file, the archive is refused, as it is for names with `/`.
+REA keeps the backslash in names from other hosts, in JARs, APKs and other
+formats with their own package reader, in an absolute name, in one that would
+then contain an empty, `.` or `..` part, in a nonempty member whose name ends
+with one, and in a name without a declared encoding when the byte can end a
+multibyte character.
 Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
 unclaimed prefix, including an inert launch script. The prefix remains part of
 the root identity and unaccounted-byte coverage; it is never executed. Zip64
@@ -478,6 +491,27 @@ Malformed provider replies return `unreadable_output` for
 `resolve_containing_procedure` before successful-result projection;
 cancellation and incomplete cleanup remain errors.
 
+In a Mach-O target, code does not refer to the text of an Objective-C `@"literal"`
+directly. It refers to a CFString record in `__cfstring`, and that record points
+to the text. When a reference to a matched string comes from data outside every
+procedure, `trace_feature` reads the bytes around it. If they form a CFString
+record, the trace also lists the references to that record. These rows keep the
+string as `target_address` and add
+`via: {kind: "cfstring", record_address}`; direct references have no `via`.
+`xrefs` still lists only references to the address it is given. If the provider
+cannot read bytes, a residual unknown says that such uses are not listed.
+
+A linker can store one string inside another. For example, code that prints
+`"connection refused"` can point into `"network connection refused"`, and Ghidra
+lists only the longer string. With Ghidra, `trace_feature` also looks for
+references to the later bytes of each matched string. It lists those where the
+text from that byte on still contains the query, and adds
+`via: {kind: "string_interior", byte_offset}`. String terminators and offsets
+inside encoded characters are excluded. For other encodings, REA checks the
+recorded bytes and reports unreadable strings as a coverage limitation.
+For references to any byte, use `procedure_references` with
+`direction: "incoming"` and `size`.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -503,6 +537,12 @@ continuation, the response names `export_evidence_bundle` when the session
 tool family is available. Pass a destination path to export the full session.
 Complete bundle exports stream canonical JSON into an atomically published file.
 
+If a tool fails and the error itself exceeds the response budget, REA
+uses the same recovery choices for the retained error. Check
+`details.reported_limits.next_operation` for an available tool.
+If the catalog omits both paging and bundle export, the error stays in the
+session and the response includes its Evidence reference without a next call.
+
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
 This marks completion of the MCP exchange; Evidence coverage, partial facts
@@ -522,6 +562,20 @@ were 8.2 MB for `list_names` and 3.6 MB for `trace_feature` with `error`. Summar
 count, provider identity, analysis-profile digest, original query, parent Evidence
 ID, limitations and explicit unknown discovery coverage. Delivery detail is excluded from provider arguments
 and original Evidence identity.
+
+If a complete `trace_feature` response exceeds the transport limit and the
+session offers retained views, follow `details.reported_limits.continuation`.
+The first page shows matches and counts for matches, references and unknowns.
+If the first match would exceed the page allowance, the continuation requests
+a summary with those counts. If the query itself is too large for the summary,
+the continuation pages the exact Evidence JSON instead. If a match page or
+summary cannot be saved because investigation storage is full, follow
+`details.reported_limits.fallback_continuation` to page the exact JSON without
+storing another record. Use the same source with
+`kind: "native-feature-trace"` and `collection: "matches"`, `"references"`
+or `"unknowns"` for individual rows. Each collection has its own offsets.
+Use `kind: "evidence-json"` to read the exact record in parts, including a
+match too large to deliver in one response.
 
 Read selected rows with `inspect_analysis_view`:
 
@@ -701,6 +755,14 @@ session unchanged while following offsets. If a metadata page exceeds the
 response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
+
+For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
+`inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact` or
+`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
+as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
+order. Group indexes start at zero on each page. Otherwise the original
+format is returned. Filters, counts and pagination are unchanged.
 
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
@@ -1064,9 +1126,10 @@ record paging, and resource limits.
 
 Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
 recorded events and their providers, and reports events the recorder dropped.
-It does not decode payloads or contact a running process. See
+Set `max_exception_payload_bytes` to decode runtime exception payloads on the
+selected page. The reader never contacts a running process. See
 [saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
-loss and coverage.
+payloads, loss and coverage.
 
 ## Retained application Evidence inputs
 
@@ -2048,6 +2111,11 @@ reported only when its owning ledger confirms it; an inline result with
 observation cannot fit the MCP response, its corresponding `_omitted` detail
 reports the delivery limit. Cleanup failure and other completed source failures
 remain visible separately.
+When a client cancels a completed `compare_artifacts` or
+`compare_wasm_interfaces` request during finalization, typed cancellation
+remains the primary error. If a source write fails, the write error appears in
+`details.secondary_failures`. The completed comparison uses the same
+source-closure recovery.
 A composite request that completes one argument's observation before another
 step fails reports it in `details.argument_observations` as
 `{argument, observation}`, named by the composite's input field, beside the
@@ -2218,7 +2286,7 @@ analysis of captured sources starts an owned worker and transfers source through
 private temporary files. Its network and session effects remain declared, and
 the worker does not execute the captured application code.
 
-## Static Ghidra bytes and source mappings
+## Static bytes and source mappings
 
 `read_bytes` returns initialized analysis memory, including loader fixups, rather
 than live process memory. Check `returned_bytes` and `complete` before decoding:
@@ -2598,8 +2666,8 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./` or a
-trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+normalization changes its spelling, including Unicode NFC, a leading `./`,
+Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed
@@ -2614,9 +2682,12 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
+SWF audio blocks (`swf-sound-block`),
+SWF audio streams (`swf-sound-stream`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
+SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
@@ -2922,12 +2993,25 @@ the selected input profile.
 
 Loaded definitions retain their original names, complete configured schemas,
 annotations, handlers and client approval rules. Loading does not execute an
-analysis, open a target, or initialize the deferred analysis runtime. A batch
+analysis, open a target, or initialize the deferred analysis runtime. Stdio
+servers using the recorded catalog also defer analysis when a tool-family
+selection and on-demand discovery are both active. A batch
 emits one list-change notification; repeating it emits none. Loaded tools remain
 available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
-that names the `discover_tools` call with that exact name; a tool excluded from
-the server keeps the SDK's `disabled` refusal.
+that names the `discover_tools` call to load it. If an exact name belongs to
+an excluded family, both the direct call and `discover_tools` explain how to
+include that family. Ask the user before changing the selection. When one focused
+pack covers the current selection and all the missing families, REA
+suggests it. For example, with only `session` selected, asking for
+`inspect_web_page` and `inspect_electron_page` together suggests `web`.
+If no single focused pack fits, REA gives a setup command with the current
+families and just the missing ones. For example, if you selected
+`managed,session` and need `inspect_analysis_view`, the command uses
+`--tool-families managed,session,application`.
+
+A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
+alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 
@@ -3019,10 +3103,13 @@ The catalog profile is independent of this selection.
 | `web`      | `browser,electron,javascript-runtime,session` |
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
+| `evidence` | `application,session`                         |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
+The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
+so the agent can page through supported results from a saved bundle.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

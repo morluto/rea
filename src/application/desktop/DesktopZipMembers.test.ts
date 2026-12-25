@@ -4,7 +4,7 @@ import { DESKTOP_VIEW_DEFAULTS } from "../../domain/desktop/desktopViewPolicy.js
 import { zipArchive } from "../../domain/desktop/zipArchive.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { scanZipDirectory } from "../../domain/desktop/zipDirectory.js";
-import { readZipMemberBytes } from "./DesktopZipView.js";
+import { readZipMemberBytes, readZipView } from "./DesktopZipView.js";
 
 it("returns the inflated bytes of a deflate member", async () => {
   const text = "kept-value";
@@ -26,6 +26,16 @@ it("returns a deflate member marked with the MS-DOS directory bit", async () => 
   if (!read.ok) return;
   expect(read.value.map((member) => member.name)).toEqual(["profile.txt"]);
   expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
+});
+
+it("reads a member whose local header omits its CRC32", async () => {
+  const archive = zipArchive([{ name: "profile.txt", data: "kept-value" }]);
+  archive.writeUInt32LE(0, 14);
+  const read = await readZipMemberBytes(archive);
+  expect(read.ok && read.value.map(({ name }) => name)).toEqual([
+    "profile.txt",
+  ]);
+  expect(JSON.stringify(await readZipView(archive))).toContain("kept-value");
 });
 
 it("refuses a local member the central directory does not list", async () => {

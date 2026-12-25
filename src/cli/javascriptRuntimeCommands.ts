@@ -1,4 +1,4 @@
-import { cliOutcomeFromProjection, cliFailureOutcome } from "../cliLogging.js";
+import { cliOutcomeFromResult, cliFailureOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
 import type { JavaScriptRuntimeObservationPort } from "../ports/javascript/JavaScriptRuntimeObservationPort.js";
@@ -58,7 +58,7 @@ export const registerJavaScriptRuntimeObservationCommands = (
         contract.name,
         signal,
         "V8 Inspector resources",
-      ).then(cliOutcomeFromProjection);
+      ).then(cliOutcomeFromResult);
     };
   const endpoint = {
     name: "endpoint",
