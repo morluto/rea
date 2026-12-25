@@ -1,3 +1,9 @@
+import {
+  mediaLimit,
+  reserve,
+  stoppedBy,
+  type SwfMediaBudgets,
+} from "./swfMedia.js";
 import { BinaryReader } from "./binaryContainer.js";
 import type {
   SwfImageMetadata,
@@ -107,12 +113,17 @@ const imageFormat = (image: Buffer, version: number) => {
   return;
 };
 
+export interface SwfImageRecord {
+  readonly code: 21 | 35 | 90;
+  readonly bytes: Buffer;
+  readonly tagOffset: number;
+  readonly payloadOffset: number;
+}
+
 export const readSwfImage = (
-  code: 21 | 35 | 90,
-  bytes: Buffer,
-  tagOffset: number,
-  payloadOffset: number,
+  { code, bytes, tagOffset, payloadOffset }: SwfImageRecord,
   version: number,
+  budgets: SwfMediaBudgets,
 ): SwfImage => {
   const reader = new BinaryReader(bytes, true, "swf");
   const character_id = bytes.length < 2 ? null : reader.u16(0) || null;
@@ -124,11 +135,15 @@ export const readSwfImage = (
     normalized_payload_offset: payloadOffset,
     ...(code === 90 && bytes.length >= 8 ? { deblock_raw: reader.u16(6) } : {}),
   } as const;
-  const raw = (conversion: "malformed" | "unsupported"): SwfImage => ({
+  const raw = (
+    conversion: "malformed" | "unsupported" | "limited",
+    limits?: SwfImageMetadata["conversion_limits"],
+  ): SwfImage => ({
     bytes,
     metadata: {
       ...metadata,
       conversion,
+      ...(limits ? { conversion_limits: limits } : {}),
       image_format: null,
       width: null,
       height: null,
@@ -151,14 +166,24 @@ export const readSwfImage = (
   const size = imageSize(image, format);
   if (!size) return raw("malformed");
   const { strayMarkersAt, ...dimensions } = size;
+  let output = image;
+  if (strayMarkersAt !== undefined) {
+    const length = image.length - strayMarkers.length;
+    try {
+      reserve(budgets.output, length, mediaLimit);
+    } catch (cause) {
+      return raw("limited", stoppedBy(cause, budgets));
+    }
+    output = Buffer.concat(
+      [
+        image.subarray(0, strayMarkersAt),
+        image.subarray(strayMarkersAt + strayMarkers.length),
+      ],
+      length,
+    );
+  }
   return {
-    bytes:
-      strayMarkersAt === undefined
-        ? image
-        : Buffer.concat([
-            image.subarray(0, strayMarkersAt),
-            image.subarray(strayMarkersAt + strayMarkers.length),
-          ]),
+    bytes: output,
     metadata: {
       ...metadata,
       ...dimensions,

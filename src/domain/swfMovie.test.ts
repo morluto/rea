@@ -1205,6 +1205,50 @@ it.each([
   },
 );
 
+it.each(["FWS", "CWS"] as const)(
+  "charges only assembled JPEGs before their masks in %s",
+  (signature) => {
+    const { jpeg } = embeddedImages();
+    const joined = withStrayMarkers(jpeg, jpegSegments(jpeg).frame);
+    const payload = splitImagePayload(90, joined, sixCompressed);
+    const movie = swfMovie(
+      [
+        swfTag(21, Buffer.concat([Buffer.of(1, 0), STRAY_MARKERS, jpeg])),
+        swfTag(21, Buffer.concat([Buffer.of(2, 0), joined])),
+        swfTag(90, payload),
+      ],
+      signature,
+    );
+    const images = (expanded: number) => {
+      const result = decode(movie, movie.length, expanded);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value.images;
+    };
+    const inflated = signature === "FWS" ? 0 : movie.readUInt32LE(4) - 8;
+    const minimum = inflated + 2 * jpeg.length;
+    const [leading, first, last] = images(minimum - 1);
+    expect(leading?.bytes).toEqual(jpeg);
+    expect(first?.bytes).toEqual(jpeg);
+    expect(last?.bytes).toEqual(payload);
+    expect(last?.metadata).toMatchObject({
+      conversion: "limited",
+      deblock_raw: 128,
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: minimum - 1,
+          required_at_least: minimum,
+        },
+      ],
+    });
+    expect(last?.alpha).toBeUndefined();
+    const exact = images(minimum)[2]!;
+    expect(exact.bytes).toEqual(jpeg);
+    expect(exact.alpha?.bytes).toEqual(sixCompressed);
+    expect(exact.alpha?.metadata.conversion).toBe("limited");
+  },
+);
+
 it("skips leading stray JPEG markers in SWF 9", () => {
   const { jpeg } = embeddedImages();
   const { movie, image } = imageOf(
