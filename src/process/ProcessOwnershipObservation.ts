@@ -1,5 +1,6 @@
 import { readProcessInspectionFile } from "./ProcessInspectionFile.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { linuxCompatiblePlatform } from "./LinuxCompatibleHost.js";
 import {
   describeSystemPs,
   PROCESS_INVENTORY_PS_ARGUMENTS,
@@ -1150,7 +1151,7 @@ const procfsEntryVanished = (cause: unknown): boolean =>
   (cause.code === "ENOENT" || cause.code === "ESRCH");
 
 export const createSystemProcessOwnershipHost = (
-  platform: NodeJS.Platform,
+  hostPlatform: NodeJS.Platform,
   hostEnvironment: NodeJS.ProcessEnv = process.env,
   options: {
     readonly darwinCompiler?: DarwinProcessReaderCompiler;
@@ -1159,9 +1160,10 @@ export const createSystemProcessOwnershipHost = (
     readonly linuxPsLocations?: readonly string[];
   } = {},
 ): ProcessOwnershipHost => {
+  const platform = linuxCompatiblePlatform(hostPlatform, hostEnvironment);
   const selectPs = () =>
     resolveSystemPs(
-      platform,
+      hostPlatform,
       options.linuxPsLocations === undefined
         ? {}
         : { linuxLocations: options.linuxPsLocations },
@@ -1882,7 +1884,11 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
       admissionCode !== undefined
         ? processOwnershipAdmissionRecovery(admissionCode, "linux")
         : isMissing || typeof rawCode === "number"
-          ? LINUX_PROCESS_OWNERSHIP_REMEDIATION
+          ? isMissing &&
+            options.ps?.source === "path" &&
+            options.ps.checkedLocations.length === 0
+            ? "Install a procps-compatible ps in REA's PATH, then retry."
+            : LINUX_PROCESS_OWNERSHIP_REMEDIATION
           : processOwnershipAdmissionRecovery(
               "baseline_unavailable",
               "linux",

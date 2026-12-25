@@ -29,18 +29,29 @@ it.each([
 ] as const)("selects Linux ps from %j", async (executable, command, source) => {
   await expect(
     resolveSystemPs("linux", { isExecutable: present(...executable) }),
-  ).resolves.toEqual({ command, source });
+  ).resolves.toEqual({
+    command,
+    source,
+    ...(source === "path"
+      ? { checkedLocations: [binPs, usrBinPs, nixPs] }
+      : {}),
+  });
 });
 
 it.each([
   ["darwin", [], binPs, "system"],
   ["freebsd", [binPs], "ps", "path"],
+  ["android", [binPs], "ps", "path"],
 ] as const)(
   "selects ps on %s",
   async (platform, executable, command, source) => {
     await expect(
       resolveSystemPs(platform, { isExecutable: present(...executable) }),
-    ).resolves.toEqual({ command, source });
+    ).resolves.toEqual({
+      command,
+      source,
+      ...(source === "path" ? { checkedLocations: [] } : {}),
+    });
   },
 );
 
@@ -48,9 +59,17 @@ it("names the executable or the fixed locations tried before PATH", () => {
   expect(describeSystemPs({ command: usrBinPs, source: "system" })).toContain(
     usrBinPs,
   );
-  const fallback = describeSystemPs({ command: "ps", source: "path" });
-  for (const detail of ["PATH", binPs, usrBinPs, nixPs])
-    expect(fallback).toContain(detail);
+  const fallback = describeSystemPs({
+    command: "ps",
+    source: "path",
+    checkedLocations: ["/fixture/sbin/ps"],
+  });
+  expect(fallback).toBe(
+    "ps from REA's PATH (none of /fixture/sbin/ps is executable)",
+  );
+  expect(
+    describeSystemPs({ command: "ps", source: "path", checkedLocations: [] }),
+  ).toBe("ps from REA's PATH");
 });
 
 it.runIf(process.platform === "darwin")(
