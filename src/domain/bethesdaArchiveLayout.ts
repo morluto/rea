@@ -63,6 +63,7 @@ export interface Extent {
 export class ArchiveInput {
   readonly #maxTableBytes: number;
   readonly #maxFiles: number;
+  #tablesEnd = 0;
 
   constructor(
     readonly fileSize: number,
@@ -87,18 +88,24 @@ export class ArchiveInput {
           },
         },
       );
-    this.admitTableBytes(length);
+    const tablesEnd = Math.max(this.#tablesEnd, offset + length);
+    this.#admitTotal(tablesEnd);
+    this.#tablesEnd = tablesEnd;
     return this.source.read(offset, length);
   }
 
   async tableTail(offset: number): Promise<Buffer> {
     return this.source.read(
       offset,
-      Math.min(this.fileSize - offset, this.#maxTableBytes),
+      Math.min(this.fileSize - offset, this.#maxTableBytes - this.#tablesEnd),
     );
   }
 
-  admitTableBytes(length: number): void {
+  admitTailBytes(length: number): void {
+    this.#admitTotal(this.#tablesEnd + length);
+  }
+
+  #admitTotal(length: number): void {
     if (length > this.#maxTableBytes)
       throw decodeLimit(
         BETHESDA_ARCHIVE_FORMAT,
@@ -132,21 +139,31 @@ export const finishLayout = (
   metadata: BethesdaArchiveMetadata,
 ): BethesdaArchiveLayout => {
   const limitations = [...tableLimitations];
+  const names = records.map((record) => decodeName(record.name));
   const used = new Set<string>();
+  const storedPaths = names.map(({ name }) => {
+    const path = name?.replaceAll("\\", "/");
+    const key = path?.toLowerCase();
+    if (
+      path === undefined ||
+      key === undefined ||
+      used.has(key) ||
+      !path.split("/").every(isPortablePathSegment)
+    )
+      return undefined;
+    used.add(key);
+    return path;
+  });
+  const fallbackDirectory = unusedDirectory(used);
   const renamed: string[] = [];
   const refused = new Map<string, number>();
-  const entries = records.map((record): BethesdaArchiveEntry => {
-    const decoded = decodeName(record.name);
-    const portable = decoded.name?.replaceAll("\\", "/");
-    const usable =
-      portable !== undefined &&
-      portable.split("/").every(isPortablePathSegment) &&
-      !used.has(portable.toLowerCase());
-    const path = usable
-      ? portable
-      : `unnamed/${String(record.index).padStart(6, "0")}.bin`;
-    used.add(path.toLowerCase());
-    if (!usable) renamed.push(path);
+  const entries = records.map((record, position): BethesdaArchiveEntry => {
+    const decoded = names[position]!;
+    const storedPath = storedPaths[position];
+    const path =
+      storedPath ??
+      `${fallbackDirectory}/${String(record.index).padStart(6, "0")}.bin`;
+    if (storedPath === undefined) renamed.push(path);
     const unavailable =
       record.issue ??
       (record.compression === "lz4" || record.compression === "xmem"
@@ -185,6 +202,15 @@ export const finishLayout = (
       `${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) starting at offset ${String(gaps.firstOffset)} belong to no Bethesda archive table or member.`,
     );
   return { entries, limitations, metadata };
+};
+
+const unusedDirectory = (used: ReadonlySet<string>): string => {
+  const roots = new Set<string>();
+  for (const path of used) roots.add(path.split("/", 1)[0]!);
+  let name = "unnamed";
+  for (let suffix = 2; roots.has(name); suffix++)
+    name = `unnamed-${String(suffix)}`;
+  return name;
 };
 
 const decodeName = (

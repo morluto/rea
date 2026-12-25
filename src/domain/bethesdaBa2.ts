@@ -159,10 +159,10 @@ class LengthPrefixedNames {
   next(): Buffer | undefined {
     const start = this.consumed + 2;
     if (start > this.available) return undefined;
-    this.archive.admitTableBytes(start);
+    this.archive.admitTailBytes(start);
     const end = start + archiveReader(this.bytes).u16(this.consumed);
     if (end > this.available) return undefined;
-    this.archive.admitTableBytes(end);
+    this.archive.admitTailBytes(end);
     this.consumed = end;
     return this.bytes.subarray(start, end);
   }

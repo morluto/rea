@@ -130,6 +130,10 @@ it("inventories and extracts members through the registered workflows", async ()
       ["a/packed.bin", "bethesda-archive-entry"],
     ]),
   );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "a/packed.bin")
+      ?.source_location?.length,
+  ).toBe(deflateSync(LARGE).length);
 
   const resourceScope = new ArtifactResourceScope();
   try {

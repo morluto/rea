@@ -228,7 +228,9 @@ const bsaName = (
 ): Buffer | undefined => {
   if (file === undefined) {
     if (embedded === undefined) return undefined;
-    return directory === undefined || /[\\/]/u.test(embedded.toString("latin1"))
+    return directory === undefined ||
+      directory.length === 0 ||
+      /[\\/]/u.test(embedded.toString("latin1"))
       ? embedded
       : Buffer.concat([directory, SEPARATOR, embedded]);
   }
@@ -247,7 +249,10 @@ class ZeroTerminatedNames {
 
   next(): Buffer | undefined {
     const end = this.bytes.indexOf(0, this.#offset);
-    if (end === -1) return undefined;
+    if (end === -1) {
+      this.#offset = this.bytes.length;
+      return undefined;
+    }
     const name = this.bytes.subarray(this.#offset, end);
     this.#offset = end + 1;
     return name;

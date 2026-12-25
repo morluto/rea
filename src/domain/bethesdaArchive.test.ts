@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { recognizeBoundedArtifactFormat } from "./artifactFormatRecognition.js";
 import {
@@ -80,6 +80,37 @@ describe("BSA layout", () => {
       ["meshes/b.nif", 6],
       ["scripts/c.pex", 10],
     ]);
+  });
+
+  it("keeps an embedded name in the root directory", async () => {
+    const layout = await parse(
+      bsaFixture([{ path: "root.txt", content: TEXT }], { flags: 0x101 }),
+    );
+    expect(layout.limitations).toEqual([]);
+    expect(layout.entries[0]?.path).toBe("root.txt");
+  });
+
+  it("searches a name table without a terminator once", async () => {
+    const files = FILES.map((file) => ({ ...file, content: Buffer.alloc(0) }));
+    const bytes = bsaFixture(files);
+    const nameBytes = "a.nif b.nif c.pex ".length;
+    bytes.fill("x", bytes.length - nameBytes);
+    const search = vi.spyOn(Buffer.prototype, "indexOf");
+    try {
+      const layout = await parse(bytes);
+      expect(search.mock.calls.filter(([value]) => value === 0)).toEqual([
+        [0, 0],
+        [0, nameBytes],
+        [0, nameBytes],
+      ]);
+      expect(layout.entries.map((entry) => entry.sourcePath)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      search.mockRestore();
+    }
   });
 
   it("ignores the embedded name flag in version 103", async () => {
@@ -183,6 +214,23 @@ describe("BA2 layout", () => {
     expect(layout.limitations[0]).toContain("missing, repeated or unsafe name");
   });
 
+  it.each([
+    ["the same file", "unnamed\\000001.bin"],
+    ["the same directory in another case", "Unnamed\\other.txt"],
+    ["a file with the directory's name", "unnamed"],
+  ])("avoids stored names when it lists by index: %s", async (_name, path) => {
+    const layout = await parse(
+      ba2Fixture([
+        { path, content: TEXT },
+        { path: "..\\evil.dll", content: TEXT },
+      ]),
+    );
+    expect(layout.entries.map((entry) => entry.path)).toEqual([
+      path.replaceAll("\\", "/"),
+      "unnamed-2/000001.bin",
+    ]);
+  });
+
   it("keeps LZ4 members unread in version 3", async () => {
     const layout = await parse(
       ba2Fixture([{ ...FILES[0]!, compressed: true }], {
@@ -223,7 +271,19 @@ describe("Bethesda archive allowances", () => {
     });
   });
 
-  it("bounds the BA2 name table on its own", async () => {
+  it("bounds the BA2 records and names together", async () => {
+    const bytes = ba2Fixture(FILES);
+    const names = FILES.reduce((sum, { path }) => sum + 2 + path.length, 0);
+    const total = 24 + FILES.length * 36 + names;
+    await expect(parse(bytes, { maxTableBytes: total })).resolves.toBeDefined();
+    await expect(
+      parse(bytes, { maxTableBytes: total - 1 }),
+    ).rejects.toMatchObject({
+      failure: { kind: "limit", limit: { required: total } },
+    });
+  });
+
+  it("bounds a long BA2 name", async () => {
     const long = [{ path: `a\\${"b".repeat(200)}`, content: TEXT }];
     await expect(
       parse(ba2Fixture(long), { maxTableBytes: 60 }),

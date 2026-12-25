@@ -118,6 +118,7 @@ export class BethesdaArchiveArtifactReader extends PositionalArtifactReader<
       compressedSize:
         entry.metadata.compression === "none" ? null : entry.storedSize,
       byteOffset: entry.offset,
+      byteLength: entry.storedSize,
       executable: false,
       encrypted: false,
       declaredIntegrity: null,

@@ -33,7 +33,8 @@ stored, name hash bytes and compression. A name that is not valid UTF-8 is read
 as Windows-1252, and `stored_name_hex` keeps its original bytes.
 
 A member with no name, an unsafe name such as `..\file`, or a name already used
-(ignoring case) is listed as `unnamed/<index>.bin`. Its stored name stays in the
+(ignoring case) is listed as `unnamed/<index>.bin`, or under
+`unnamed-2` and so on when the archive already uses that name. Its stored name stays in the
 metadata.
 
 | Stored as                         | Result                                    |
