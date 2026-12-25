@@ -2208,6 +2208,13 @@ it.each([
     },
   ],
   [
+    "src/domain/sourceMapLimits.ts",
+    {
+      web_source_map: true,
+      web_runtime: false,
+    },
+  ],
+  [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
       browser: true,
