@@ -57,7 +57,14 @@ const movieRegions = (movie: SwfMovie) => {
         region(`${base}/${String(entry.metadata.frame)}.bin`, entry),
       );
       return stream.joined
-        ? [region(base + ".mp3", stream.joined, true), ...blocks]
+        ? [
+            region(
+              base + (stream.joined.metadata.wave_rate_hz ? ".wav" : ".mp3"),
+              stream.joined,
+              true,
+            ),
+            ...blocks,
+          ]
         : blocks;
     }),
     ...movie.sounds.map((entry) =>

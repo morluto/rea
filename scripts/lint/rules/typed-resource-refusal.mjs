@@ -1,6 +1,6 @@
 import { countedFindings, readBaseline } from "./counted-findings.mjs";
 
-const baseline = readBaseline("./typed-resource-refusal-baseline.json");
+const counts = readBaseline("./typed-resource-refusal-baseline.json");
 
 const TYPED_KEYS = new Set([
   "fixedAllowance",
@@ -26,7 +26,7 @@ const isTyped = (options) => {
   );
 };
 
-export default {
+export const createRule = (baseline) => ({
   meta: {
     type: "problem",
     docs: {
@@ -55,4 +55,6 @@ export default {
       "Program:exit": findings.report,
     };
   },
-};
+});
+
+export default createRule(counts);

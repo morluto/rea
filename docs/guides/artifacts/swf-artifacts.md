@@ -296,6 +296,9 @@ that writes back to the same register can appear as `register2++` or `register2-
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
+For example, `other = (i - (-1));` increments the numeric value of `i`
+without writing back to `i`. Subtraction converts a string such as `"2"`
+to a number even if the movie has replaced the global `Number` function.
 
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
@@ -410,7 +413,9 @@ cannot be reconstructed, the reader withholds the entire listing.
 
 A `swap` exchanges the two top values on the stack. When two calls or
 getters supply those values, the listing saves their results in evaluation
-order before using them in reverse order. If a branch or an earlier
+order before using them in reverse order. When a value precedes a scope
+search, the listing can save the value and then look up the receiver
+for an immediate write to the same property. If a branch or an earlier
 operand prevents a safe rewrite, the method stays unsupported.
 
 Each entry in `methods` gives a method index and its code range in the
@@ -663,8 +668,10 @@ must fit inside the same arm. Inside the loop, forward branches can form
 nested conditions, alternatives and conditional expressions.
 A guarded jump to the test appears as `continue`. A jump out of the
 body appears as `break` only when all such jumps reach the instruction
-immediately after the branch back to the body. Other branches in the
-body must finish by the start of the test. The test itself can contain
+immediately after the branch back to the body. A conditional jump
+straight to that exit keeps the condition on the `break`. A guarded
+jump can have debug records before the next statement. Other branches
+in the body must finish by the start of the test. The test itself can contain
 choices, including a short-circuit call such as
 `while (ready ? check() : false)`. These paths must each supply one
 value and rejoin before the branch back to the body. A nested loop
@@ -1059,6 +1066,12 @@ and last frames, block count and total sample count.
 For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
+
+For 8-bit or little-endian 16-bit PCM, `audio/streams/1.wav` combines the
+blocks in order when each contains whole sample frames. REA counts the
+stored frames to set `sample_count`. The file uses the same WAV rates and
+shared media allowance as event sounds. Native-endian 16-bit PCM, partial
+sample frames and empty streams stay as blocks.
 
 For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
 The file omits SWF block headers. It does not apply seek counts, insert

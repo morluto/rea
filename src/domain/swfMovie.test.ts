@@ -430,7 +430,7 @@ it.each([
   },
 );
 
-it("does not produce an empty or non-MP3 stream file", () => {
+it("does not produce an empty or unsupported stream file", () => {
   const parsed = decode(
     swfMovie([
       mp3StreamHead,
@@ -439,6 +439,91 @@ it("does not produce an empty or non-MP3 stream file", () => {
       swfTag(SHOW_FRAME),
       swfTag(45, Buffer.of(14, 0x6f, 1, 0)),
       swfTag(19, Buffer.of(5, 6)),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.soundStreams.map((s) => s.joined)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+const streamSamples = (flags: number, ...samples: number[][]) => [
+  swfTag(45, Buffer.of(15, flags, 8, 0)),
+  ...samples.flatMap((sample) => [
+    swfTag(19, Buffer.from(sample)),
+    swfTag(SHOW_FRAME),
+  ]),
+];
+it.each([
+  [0x30, 1, 8, 5512, [[0, 127], [255]]],
+  [0x08, 1, 8, 22050, [[5], [6, 7]]],
+  [0x3f, 2, 16, 44100, [[1, 2, 3, 4], [], [5, 6, 7, 8, 9, 10, 11, 12]]],
+] as const)(
+  "builds one WAV header for complete blocks of PCM %#",
+  (flags, channels, bits, rate, blocks) => {
+    const movie = swfMovie(streamSamples(flags, ...blocks.map((b) => [...b])));
+    const samples = blocks.flat();
+    const padded = samples.length + (samples.length % 2);
+    const parsed = decode(movie, movie.length, 44 + padded);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const track = parsed.value.soundStreams[0]?.joined;
+    if (!track) throw new Error("Missing PCM stream");
+    expect(track.metadata).toMatchObject({
+      wave_rate_hz: rate,
+      sample_count: 3,
+      block_count: blocks.length,
+      latency_seek: null,
+    });
+    const bytes = track.bytes;
+    expect(bytes.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(bytes.length).toBe(44 + padded);
+    expect(bytes.readUInt32LE(24)).toBe(rate);
+    expect(bytes.readUInt16LE(22)).toBe(channels);
+    expect(bytes.readUInt16LE(34)).toBe(bits);
+    expect(bytes.readUInt32LE(40)).toBe(samples.length);
+    expect([...bytes.subarray(44, 44 + samples.length)]).toEqual(samples);
+    if (padded !== samples.length) expect(bytes.at(-1)).toBe(0);
+    const low = decode(movie, movie.length, 43 + padded);
+    if (!low.ok) throw new Error(low.error.message);
+    expect(low.value.soundStreams[0]?.joined).toBeUndefined();
+    const [first, ...rest] = low.value.soundStreams[0]!.blocks;
+    expect(first?.metadata.conversion_limits).toEqual([
+      {
+        parameter: "artifact_limits.expanded_bytes",
+        effective: 43 + padded,
+        required_at_least: 44 + padded,
+      },
+    ]);
+    expect(rest).toHaveLength(blocks.length - 1);
+    for (const block of rest)
+      expect(block.metadata.conversion_limits).toBeUndefined();
+  },
+);
+
+it("keeps the WAV allowance for the next stream after a duplicate PCM block", () => {
+  const movie = swfMovie([
+    swfTag(18, Buffer.of(15, 0x30, 1, 0)),
+    swfTag(19, Buffer.of(1)),
+    swfTag(19, Buffer.of(2)),
+    ...streamSamples(0x30, [3, 4]),
+  ]);
+  const parsed = decode(movie, movie.length, 46);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const [incomplete, next] = parsed.value.soundStreams;
+  expect(incomplete?.joined).toBeUndefined();
+  expect(incomplete?.blocks[0]?.bytes).toEqual(Buffer.of(1));
+  expect(incomplete?.blocks[0]?.metadata.conversion_limits).toBeUndefined();
+  expect(next?.joined?.bytes.subarray(44)).toEqual(Buffer.of(3, 4));
+});
+
+it("leaves split frames, native 16-bit PCM and empty PCM as blocks", () => {
+  const parsed = decode(
+    swfMovie([
+      ...streamSamples(0x3f, [1, 2], [3, 4]),
+      ...streamSamples(0x0f, [1, 2, 3, 4]),
+      ...streamSamples(0x30, []),
     ]),
   );
   if (!parsed.ok) throw new Error(parsed.error.message);

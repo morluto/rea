@@ -198,7 +198,11 @@ export const createCliCompletions = (
     const isValue = (index: number) =>
       optionValueIndices.has(commandIndices[index]!);
     if (before.some((word, index) => word === "--" && !isValue(index))) {
-      if (shell === "zsh" && environment._COMPLETE_ZSH_FILE_FALLBACK === "1")
+      if (shell === "nushell") write("null");
+      else if (
+        shell === "zsh" &&
+        environment._COMPLETE_ZSH_FILE_FALLBACK === "1"
+      )
         write(ZSH_FILE_FALLBACK_MARKER);
       return true;
     }
