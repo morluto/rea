@@ -144,8 +144,9 @@ changes `slot_count` from 2 to 3.
 - Architectural slot names (`Reset`, `HardFault`, `SysTick`,
   `MachineTimerInterrupt`) carry `name_basis: "architecture_manual"`.
 - External IRQs matched through `svd_xml` carry `name_basis: "explicit_profile"`
-  and `peripheral_name`; duplicate IRQ numbers in an SVD file keep `name: null`
-  and list `ambiguous_profile_names`.
+  and `peripheral_name`. An interrupt name declared under several peripherals
+  keeps its name with `peripheral_name: null`; an IRQ number declared with
+  different names keeps `name: null` and lists `ambiguous_profile_names`.
 - Unmapped external IRQs keep `name: null` (`name_basis: "observed_slot"`).
 - On RISC-V, whether the CPU uses `mtvec` in `DIRECT` or `VECTORED` mode at
   runtime is determined by `csrw mtvec` code rather than the table bytes alone.

@@ -577,6 +577,45 @@ describe("vector table size and SVD duplicate rules", () => {
       "UART:ERR",
     ]);
   });
+
+  it("names a slot whose one interrupt is declared by several peripherals", () => {
+    const svd = parseSvdInterruptMap(`<device><peripherals>
+      <peripheral><name>TIM1</name><interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt></peripheral>
+      <peripheral><name>TIM9</name><interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt></peripheral>
+    </peripherals></device>`);
+    if (!svd.ok) throw new Error(svd.error.message);
+    const buf = Buffer.alloc((16 + 25) * 4, 0);
+    buf.writeUInt32LE(0x20004000, 0);
+    buf.writeUInt32LE(0x08000101, 4);
+    buf.writeUInt32LE(0x08000201, (16 + 24) * 4);
+    const parsed = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/shared.bin",
+        sha256: "f".repeat(64),
+        bytes: buf.length,
+      },
+      architecture: "armv7e-m",
+      baseAddressHex: "0x08000000",
+      vectorTableOffset: 0,
+      maxEntries: 64,
+      tableBytes: buf,
+      svdSupplied: true,
+      svdMap: svd.value.byIrq,
+      svdSkipped: svd.value.skipped,
+    });
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.arm_entries[16 + 24]).toMatchObject({
+      irq_number: 24,
+      name: "TIM1_BRK_TIM9",
+      name_basis: "explicit_profile",
+      peripheral_name: null,
+      ambiguous_profile_names: [],
+    });
+    expect(parsed.value.svd_interrupts).toMatchObject({
+      mapped_irq_count: 1,
+      ambiguous_irq_count: 0,
+    });
+  });
 });
 
 describe("stored vector-table slot counts", () => {

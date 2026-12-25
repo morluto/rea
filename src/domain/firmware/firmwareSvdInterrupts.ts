@@ -191,12 +191,12 @@ export const parseSvdInterruptMap = (
 
   const lookup = new Map<number, SvdIrqLookupEntry>();
   for (const [irqNumber, acc] of rawByIrq.entries()) {
-    if (acc.items.length === 1) {
-      const only = acc.items[0]!;
+    const first = acc.items[0]!;
+    if (acc.items.every((c) => c.interruptName === first.interruptName)) {
       lookup.set(irqNumber, {
         irqNumber,
-        primaryName: only.interruptName,
-        primaryPeripheral: only.peripheralName,
+        primaryName: first.interruptName,
+        primaryPeripheral: acc.items.length === 1 ? first.peripheralName : null,
         ambiguousNames: [],
       });
     } else {
