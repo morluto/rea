@@ -381,6 +381,36 @@ describe("shared JSON size measurement", () => {
     expect(jsonTextCodeUnits([row, row])).toBe(expected.length);
   });
 
+  it("reuses a wrapped snapshot without caching its mutable siblings", () => {
+    const leaf = { label: "雪😀\n" };
+    const snapshot = freezeJsonSnapshot([leaf, leaf]);
+    let reads = 0;
+    const sibling = Object.freeze({
+      get label() {
+        return ++reads === 1 ? "a" : "second";
+      },
+    });
+    const value = [snapshot, sibling, sibling, snapshot];
+    const text = JSON.stringify([
+      snapshot,
+      { label: "a" },
+      { label: "second" },
+      snapshot,
+    ]);
+    const keys = vi.spyOn(Object, "keys");
+    try {
+      const bytes = jsonByteLength(value);
+      const visits = keys.mock.calls.filter(([item]) => item === leaf).length;
+      expect(bytes).toBe(Buffer.byteLength(text));
+      expect(reads).toBe(2);
+      expect(visits).toBe(1);
+    } finally {
+      keys.mockRestore();
+    }
+    reads = 0;
+    expect(jsonTextCodeUnits(value)).toBe(text.length);
+  });
+
   it("replaces a completed branch when another object occupies its depth", () => {
     const row = { id: 1 };
     const other = { id: "雪", flags: [true, false] };

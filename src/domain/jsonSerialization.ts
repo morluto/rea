@@ -87,8 +87,8 @@ const measureJson = (
 ): number => {
   const ancestors = new Set<object>();
   const frames: ContainerFrame[] = [];
-  const measured: { value: object; start: number; size: number }[] | undefined =
-    isImmutableJsonSnapshot(root) ? [] : undefined;
+  const measured: { value: object; start: number; size: number }[] = [];
+  let enclosingSnapshot: ContainerFrame | undefined;
   let size = 0;
   let pending = root;
   while (true) {
@@ -97,17 +97,22 @@ const measureJson = (
     else if (isValidJsonScalar(pending)) size += String(pending).length;
     else {
       const depth = frames.length;
-      const previous = measured?.[depth];
+      const previous = measured[depth];
       if (previous !== undefined && previous.value === pending) {
         size += previous.size;
       } else {
         const frame = openContainer(pending, depth, ancestors, false);
         frames.push(frame);
-        if (previous !== undefined) {
+        if (
+          enclosingSnapshot === undefined &&
+          isImmutableJsonSnapshot(frame.value)
+        )
+          enclosingSnapshot = frame;
+        if (enclosingSnapshot !== undefined && previous !== undefined) {
           previous.value = frame.value;
           previous.start = size;
-        } else if (measured !== undefined) {
-          measured.push({ value: frame.value, start: size, size: 0 });
+        } else if (enclosingSnapshot !== undefined) {
+          measured[depth] = { value: frame.value, start: size, size: 0 };
         }
         size += 2;
       }
@@ -123,8 +128,11 @@ const measureJson = (
         pending = frame.memberItem;
         break;
       }
-      const entry = measured?.[frame.depth];
-      if (entry !== undefined) entry.size = size - entry.start;
+      if (enclosingSnapshot !== undefined) {
+        const entry = measured[frame.depth]!;
+        entry.size = size - entry.start;
+        if (frame === enclosingSnapshot) enclosingSnapshot = undefined;
+      }
       ancestors.delete(frame.value);
       frames.pop();
     }
