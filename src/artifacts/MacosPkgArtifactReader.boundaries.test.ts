@@ -11,6 +11,7 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import {
+  assembleXar,
   buildComponentPackage,
   buildProductArchive,
   buildXar,
@@ -106,5 +107,39 @@ describe("XAR table of contents checksum", () => {
     expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual(
       control.occurrences.map((row) => row.logical_path),
     );
+  });
+
+  it("reports incomplete coverage for a checksum declaration with no size", async () => {
+    const content = Buffer.from('<pkg-info identifier="org.example.pkg"/>');
+    const length = String(content.length);
+    const file = `<file id="1"><name>PackageInfo</name><type>file</type><data><offset>0</offset><length>${length}</length><size>${length}</size></data></file>`;
+    const inspect = async (
+      name: string,
+      declaration: string,
+      algorithm: number,
+    ) =>
+      scanCanonicalArtifactInventory(
+        await fixture(
+          assembleXar(file, content, {
+            checksumAlgorithmId: algorithm,
+            tocChecksum: { xml: declaration, bytes: Buffer.alloc(0) },
+          }),
+          name,
+        ),
+      );
+    const absent = await inspect("absent.pkg", "", 0);
+    const malformed = await inspect(
+      "malformed-checksum.pkg",
+      '<checksum style="sha1"><offset>0</offset></checksum>',
+      1,
+    );
+    expect(absent.coverage.status).toBe("complete");
+    expect(malformed.coverage.status).toBe("unknown");
+    expect(malformed.limitations).toContain(
+      "The XAR TOC checksum could not be checked because its heap offset or size is missing or invalid.",
+    );
+    expect(
+      malformed.occurrences.map(({ logical_path }) => logical_path),
+    ).toEqual(absent.occurrences.map(({ logical_path }) => logical_path));
   });
 });

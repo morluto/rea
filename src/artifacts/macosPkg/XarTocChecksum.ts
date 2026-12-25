@@ -28,6 +28,8 @@ export const xarTocChecksumFailure = async ({
   readonly signal: AbortSignal | undefined;
 }): Promise<string | undefined> => {
   if (checksum === null) return undefined;
+  if (checksum.state === "invalid_extent")
+    return "The XAR TOC checksum could not be checked because its heap offset or size is missing or invalid.";
   const { algorithm, offset, size } = checksum;
   if (
     DIGEST_BYTES.get(algorithm) !== size ||
