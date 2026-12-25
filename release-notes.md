@@ -4669,6 +4669,7 @@
 * follow the host in the Hopper doctor and SQLite view fixtures ([#19484](https://github.com/morluto/rea/issues/19484)) ([757a639](https://github.com/morluto/rea/commit/757a63968c8578fc65378a14ea6bf0c42925d5e1))
 * **freebuff:** share the disabled registration fixture ([#19370](https://github.com/morluto/rea/issues/19370)) ([c41fbf1](https://github.com/morluto/rea/commit/c41fbf182ffeba4b4b80976738d1264cf3b31eb2))
 * **frida:** mark the CLI and MCP boundary suites as distinct adapters ([#20798](https://github.com/morluto/rea/issues/20798)) ([697c849](https://github.com/morluto/rea/commit/697c8491b945045049ba7df4b5450762dc514958))
+* **frida:** share session setup in the manager suite ([#24167](https://github.com/morluto/rea/issues/24167)) ([08bc97d](https://github.com/morluto/rea/commit/08bc97da6f8214abfc180110b88a14e9290f5abd))
 * **gdb:** repair two checks that could not fail ([#24157](https://github.com/morluto/rea/issues/24157)) ([e337583](https://github.com/morluto/rea/commit/e337583bd2e21097500948676b603aaa2aac8fc3))
 * **ghidra:** compare exact reference caveats in one table ([#24159](https://github.com/morluto/rea/issues/24159)) ([7342620](https://github.com/morluto/rea/commit/7342620c93b9c267280b12269c9ffe33359c49ba))
 * **ghidra:** force new work before the decompile deadline checks ([#24007](https://github.com/morluto/rea/issues/24007)) ([dfa529a](https://github.com/morluto/rea/commit/dfa529a0e7bab6e5d6c423dc47f0133babf997a9))
