@@ -30,7 +30,10 @@ import { ok, type Result } from "../domain/result.js";
 import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ToolResultEncoding } from "./toolResultEncoding.js";
-import type { OverflowRecovery } from "./ToolResultDelivery.js";
+import type {
+  OverflowNextCall,
+  OverflowRecovery,
+} from "./ToolResultDelivery.js";
 import { logToolExecution } from "./toolLogging.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
@@ -228,6 +231,7 @@ export class ForwardedValue {
   constructor(
     readonly value: JsonValue,
     readonly content: readonly Readonly<Record<string, JsonValue>>[],
+    readonly next?: OverflowNextCall,
   ) {}
 }
 
@@ -296,6 +300,7 @@ export const createValueToolHandler =
                 ok(value.value),
                 contract,
                 value.content,
+                value.next,
               )
             : server.delivery.toCallToolResult(ok(value), contract);
       },
@@ -311,7 +316,9 @@ export type DerivedAcquisition = (
   sources: DerivedSources,
 ) => Promise<
   Result<
-    () => Result<InvestigationWorkflowExecution, AnalysisError>,
+    () =>
+      | Result<InvestigationWorkflowExecution, AnalysisError>
+      | Promise<Result<InvestigationWorkflowExecution, AnalysisError>>,
     AnalysisError
   >
 >;
@@ -351,8 +358,8 @@ export const createDerivedToolHandler =
               const derived = await runDerivedOperation(
                 context,
                 contract.name,
-                () => {
-                  const result = derive();
+                async () => {
+                  const result = await derive();
                   if (!result.ok) throw result.error;
                   return result.value;
                 },

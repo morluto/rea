@@ -14,7 +14,17 @@ const selectedFormat = (target: BinaryTarget): TargetFormatHint | undefined =>
 
 export const targetSelectionInputs = (
   target: BinaryTarget,
-): TargetSelectionInputs => {
+): TargetSelectionInputs => ({
+  ...loadSelectionInputs(target),
+  ...(target.functionBounds === undefined
+    ? {}
+    : {
+        function_bounds_path: target.functionBounds.path,
+        ...(target.functionBounds.only ? { function_bounds_only: true } : {}),
+      }),
+});
+
+const loadSelectionInputs = (target: BinaryTarget): TargetSelectionInputs => {
   if (target.format === "intel-hex-program") {
     const { variant, vectorAddress } = target.intelHex.selection;
     return {

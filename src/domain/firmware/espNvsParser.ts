@@ -13,6 +13,7 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   DEFAULT_ESP_NVS_MAX_DECODED_BYTES,
+  ESP_NVS_ENTRY_BYTES,
   ESP_NVS_ENTRY_COUNT,
   ESP_NVS_ENTRY_DATA_OFFSET,
   ESP_NVS_ENTRY_TABLE_OFFSET,
@@ -114,6 +115,7 @@ interface PageWalkAccumulator {
   undecodedPageCount: number;
   hasIllegalSlots: boolean;
   hasDirtyEmptyPage: boolean;
+  hasUnmarkedSlotData: boolean;
 }
 
 const recordAnomaly = (acc: PageWalkAccumulator, message: string): void => {
@@ -126,6 +128,11 @@ const entryDecodedBytes = (entry: PendingNvsEntry): number =>
   entry.key.length * 2 +
   (entry.value_text?.length ?? 0) * 2 +
   (entry.blob_preview_hex?.length ?? 0) * 2;
+
+const firstWrittenByte = (bytes: Uint8Array): number | undefined => {
+  const index = bytes.findIndex((byte) => byte !== 0xff);
+  return index === -1 ? undefined : index;
+};
 
 const undecodedReason = (
   state: EspNvsPageState,
@@ -141,14 +148,39 @@ const undecodedReason = (
   return "its state is not an ESP-IDF page state";
 };
 
+interface NvsPageLocation {
+  readonly pageBytes: Buffer;
+  readonly bitmap: Uint8Array;
+  readonly pageIndex: number;
+  readonly pageFileOffset: number;
+}
+
+const recordUnmarkedSlotData = (
+  { pageBytes, bitmap, pageIndex, pageFileOffset }: NvsPageLocation,
+  acc: PageWalkAccumulator,
+): void => {
+  let slots = 0;
+  let firstByte: number | undefined;
+  for (let slot = 0; slot < ENTRIES_PER_PAGE; slot += 1) {
+    if (readBitmapSlotState(bitmap, slot) !== "empty") continue;
+    const start = ESP_NVS_ENTRY_DATA_OFFSET + slot * ESP_NVS_ENTRY_BYTES;
+    const written = firstWrittenByte(
+      pageBytes.subarray(start, start + ESP_NVS_ENTRY_BYTES),
+    );
+    if (written === undefined) continue;
+    slots += 1;
+    firstByte ??= pageFileOffset + start + written;
+  }
+  if (firstByte === undefined) return;
+  acc.hasUnmarkedSlotData = true;
+  recordAnomaly(
+    acc,
+    `Page ${String(pageIndex)} at offset 0x${pageFileOffset.toString(16)} holds data in ${String(slots)} slot(s) that its entry-state bitmap marks empty, the first at offset 0x${firstByte.toString(16)}; those slots were not decoded.`,
+  );
+};
+
 const walkPageEntries = (
-  page: {
-    readonly pageBytes: Buffer;
-    readonly bitmap: Uint8Array;
-    readonly pageIndex: number;
-    readonly seqNo: number;
-    readonly pageFileOffset: number;
-  },
+  page: NvsPageLocation & { readonly seqNo: number },
   acc: PageWalkAccumulator,
 ): { readonly inconsistentItems: number; readonly consistentItems: number } => {
   const { pageBytes, bitmap, pageIndex, seqNo, pageFileOffset } = page;
@@ -228,6 +260,7 @@ const walkPageEntries = (
     }
     slotIdx += Math.max(1, decoded.consumedSlots);
   }
+  recordUnmarkedSlotData(page, acc);
   return { inconsistentItems, consistentItems };
 };
 
@@ -265,11 +298,12 @@ const decodeSinglePage = (
       illegal_slot_count: tallies.illegal,
       inconsistent_item_count: 0,
     });
-    if (tallies.empty !== ENTRIES_PER_PAGE) {
+    const written = firstWrittenByte(pageBytes);
+    if (written !== undefined) {
       acc.hasDirtyEmptyPage = true;
       recordAnomaly(
         acc,
-        `Page ${String(pageIndex)} at offset 0x${pageFileOffset.toString(16)} is uninitialized but its entry-state bitmap marks ${String(ENTRIES_PER_PAGE - tallies.empty)} slot(s) used.`,
+        `Page ${String(pageIndex)} at offset 0x${pageFileOffset.toString(16)} is uninitialized but not erased: the first byte other than 0xff is at offset 0x${(pageFileOffset + written).toString(16)}, and its entry-state bitmap marks ${String(ENTRIES_PER_PAGE - tallies.empty)} slot(s) used.`,
       );
     }
     return;
@@ -487,6 +521,7 @@ export const parseEspNvsPartition = async (
       undecodedPageCount: 0,
       hasIllegalSlots: false,
       hasDirtyEmptyPage: false,
+      hasUnmarkedSlotData: false,
     };
 
     for (let p = 0; p < pageCount; p += 1) {
@@ -551,9 +586,9 @@ export const parseEspNvsPartition = async (
     if (acc.hasIllegalSlots)
       coverage.recordOmission("illegal NVS bitmap slots");
     if (acc.hasDirtyEmptyPage)
-      coverage.recordOmission(
-        "uninitialized pages with non-empty slot bitmaps",
-      );
+      coverage.recordOmission("uninitialized pages that are not erased");
+    if (acc.hasUnmarkedSlotData)
+      coverage.recordOmission("data in slots marked empty");
     if (hasMissingChunks) coverage.recordOmission("missing NVS blob chunks");
     if (hasCrcMismatch) coverage.recordOmission("NVS entry CRC mismatch");
     if (hasUnresolvedNamespace)

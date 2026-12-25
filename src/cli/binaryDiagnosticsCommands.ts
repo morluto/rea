@@ -87,6 +87,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_delphi_map"),
+    callerPathHelp(
+      "Look up recorded symbols or source lines in a local Delphi MAP",
+      "Local UTF-8 MAP file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/delphiMap.js")
+        ).createDelphiMapService(),
+      "rea-delphi-map",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("identify_native_toolchain"),
     {
       description:
@@ -403,6 +419,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/peImports.js")
         ).createPeImportsService(),
       "rea-pe-imports",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_windows_minidump"),
+    callerPathHelp(
+      "Inspect streams, threads and modules in a recorded Windows minidump",
+      "Local Windows minidump (.dmp) file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/windowsMinidump.js")
+        ).createWindowsMinidumpService(),
+      "rea-windows-minidump",
     ),
   );
   registerContractCommand(

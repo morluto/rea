@@ -13,7 +13,7 @@ import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHarden
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { open, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -319,6 +319,8 @@ it("reports a NuGet package changed after hashing when its ZIP decode fails", as
   const path = await selectedImage();
   const bytes = await nugetNupkgFixture();
   await writeFile(path, bytes);
+  const beforeRewrite = new Date("2000-01-01T00:00:00Z");
+  await utimes(path, beforeRewrite, beforeRewrite);
   fault.blockNew = false;
   const enumerate = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
