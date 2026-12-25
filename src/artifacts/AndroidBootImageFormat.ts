@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { logicalPathNfc } from "../domain/artifactIdentity.js";
 import type { Result } from "../domain/result.js";
@@ -1164,22 +1165,18 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
     formatError(
       `AVB original image size ${originalImageSize} ends before boot image components at ${input.dataEnd}`,
     );
-  const reserved = tail.subarray(36, AVB_FOOTER_SIZE);
-  let reservedNonzeroCount = 0;
-  let firstReservedNonzeroOffset: number | null = null;
-  for (let index = 0; index < reserved.length; index += 1) {
-    if (reserved[index] !== 0) {
-      reservedNonzeroCount += 1;
-      firstReservedNonzeroOffset ??=
-        input.fileSize - AVB_FOOTER_SIZE + 36 + index;
-    }
-  }
-  const limitations =
-    firstReservedNonzeroOffset === null
-      ? []
-      : [
-          `${String(reservedNonzeroCount)} nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(firstReservedNonzeroOffset)}, were not decoded.`,
-        ];
+  const reserved = new NonzeroByteCounts();
+  const reservedStart = 36;
+  reserved.observe(
+    tail.subarray(reservedStart, AVB_FOOTER_SIZE),
+    input.fileSize - AVB_FOOTER_SIZE + reservedStart,
+  );
+  const reservedNonZero = reserved.firstNonzero !== undefined;
+  const limitations = reservedNonZero
+    ? [
+        `${String(reserved.nonzeroBytes)} nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(reserved.firstNonzero)}, were not decoded.`,
+      ]
+    : [];
   return {
     present: true,
     footerSize: AVB_FOOTER_SIZE,
@@ -1189,7 +1186,7 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
     vbmetaOffset,
     vbmetaSize,
     undecodedTrailingBytes: 0,
-    reservedNonZero: firstReservedNonzeroOffset !== null,
+    reservedNonZero,
     limitations,
   };
 };
