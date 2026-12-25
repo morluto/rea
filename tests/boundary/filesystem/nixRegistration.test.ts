@@ -140,3 +140,56 @@ it("follows a relative launcher link from its real directory", () => {
     path: profileLauncher,
   });
 });
+
+it.each(["rea", "rea-agents"])(
+  "follows a directory link to the selected profile's %s",
+  (bin) => {
+    const root = "/profiles/example";
+    const location = root + "/selected profile";
+    const packageRoot = store + "-rea-agents-7.2.0";
+    const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
+    const launcher = location + "/bin/" + bin;
+    const alias = root + "/tools/bin/" + bin;
+    fixture.links.set(root + "/tools", root + "/tools");
+    fixture.links.set(root + "/tools/bin", "../active");
+    fixture.links.set(root + "/active", location + "/bin");
+    fixture.links.set(location, store + "-profile");
+    for (const path of [
+      launcher,
+      alias,
+      root + "/active/" + bin,
+      packageRoot + "/bin/" + bin,
+    ])
+      fixture.links.set(path, script);
+    fixture.files.set(
+      packageRoot + "/lib/node_modules/rea-agents/package.json",
+      JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+    );
+    fixture.files.set(script, `#!${node}\n`);
+    expect(nixRegistrationLauncher(alias, node, "linux")).toEqual({
+      kind: "profile",
+      path: launcher,
+    });
+    expect(nixRegistrationLauncher(alias, node, "darwin")).toBeUndefined();
+    expect(
+      nixRegistrationLauncher(
+        alias,
+        node.replace("24.24.0", "24.25.0"),
+        "linux",
+      ),
+    ).toBeUndefined();
+    fixture.links.set(alias, store + "-other/bin/rea");
+    expect(nixRegistrationLauncher(alias, node, "linux")).toBeUndefined();
+  },
+);
+
+it("stops a directory link cycle before reaching an unrelated launcher", () => {
+  const root = "/profiles/cycle";
+  fixture.links.set(root + "/links", root + "/more");
+  fixture.links.set(root + "/more", root + "/links");
+  for (const dir of ["links", "more"])
+    fixture.links.set(root + "/" + dir + "/rea", store + "-other/entry");
+  expect(
+    nixRegistrationLauncher(root + "/links/rea", node, "linux"),
+  ).toBeUndefined();
+});

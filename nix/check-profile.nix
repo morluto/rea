@@ -199,6 +199,26 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
     .mcpServers.rea | .command == $node and .args == [$cli, "mcp"]
   ' .claude.json
   unlink result
+  export HOME="$TMPDIR/directory-link"
+  mkdir -p "$HOME/.local"
+  cd "$HOME"
+  ln -s ${profile} .nix-profile
+  ln -s ../.nix-profile/bin .local/bin
+  cli="$HOME/.local/bin/rea" setup --skill=false --yes > setup.json
+  setupEditors "$HOME/.local/bin/rea-agents" > editors.json
+  unlink .local/bin
+  cli="$HOME/.nix-profile/bin/rea"
+  editorCli="$HOME/.nix-profile/bin/rea-agents"
+  jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
+  jq -e --arg cli "$editorCli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .cursor/mcp.json
+  grep -Fx "command = \"$editorCli\"" .codex/config.toml
+  ln -sfn ${homePath} .nix-profile
+  setup --skill=false --yes > again.json
+  setupEditors "$editorCli" > editors-again.json
+  for file in again.json editors-again.json; do
+    jq -e '.status == "ready" and .appliedActions == []' "$file"
+  done
+
   export HOME="$TMPDIR/numbered"
   mkdir "$HOME"
   cd "$HOME"

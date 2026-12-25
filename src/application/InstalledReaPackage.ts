@@ -153,6 +153,17 @@ const nixLauncher = (
   }
 };
 
+const linkTarget = (path: string): string | undefined => {
+  try {
+    const target = readlinkSync(path);
+    return isAbsolute(target)
+      ? target
+      : join(realpathSync(dirname(path)), target);
+  } catch {
+    return undefined;
+  }
+};
+
 export const nixRegistrationLauncher = (
   path: string | undefined,
   interpreter: string,
@@ -176,14 +187,18 @@ export const nixRegistrationLauncher = (
     const launcher = nixLauncher(current, interpreter);
     if (launcher !== undefined) return launcher;
     seen.add(current);
-    try {
-      const target = readlinkSync(current);
-      current = isAbsolute(target)
-        ? target
-        : join(realpathSync(dirname(current)), target);
-    } catch {
-      return undefined;
+    const bin = linkTarget(dirname(current));
+    if (bin !== undefined) {
+      const throughBin = join(bin, basename(current));
+      const script = resolvedScript(current);
+      if (script !== undefined && script === resolvedScript(throughBin)) {
+        current = throughBin;
+        continue;
+      }
     }
+    const target = linkTarget(current);
+    if (target === undefined) return undefined;
+    current = target;
   }
   return undefined;
 };
