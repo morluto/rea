@@ -256,6 +256,7 @@ const buildErlangBeamReport = (
   payloads: ReadonlyMap<string, RetainedBeamChunk>,
   artifact: ErlangBeam["artifact"],
   input: InspectErlangBeamInput,
+  paddingLimitations: readonly string[],
 ): ErlangBeam => {
   const utf8AtomChunk = payloads.get("AtU8");
   const legacyAtomChunk = payloads.get("Atom");
@@ -320,7 +321,7 @@ const buildErlangBeamReport = (
   const codeChunk = payloads.get("Code");
   const code = codeChunk === undefined ? null : parseCode(codeChunk);
   const trailingBytes = fileSize - formEnd;
-  const unexamined: string[] = [];
+  const unexamined: string[] = [...paddingLimitations];
   if (trailingBytes > 0)
     unexamined.push(
       `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
@@ -409,6 +410,7 @@ export const parseErlangBeamFromHandle = async (
   const formEnd = 8 + formSize;
   const chunks: ErlangBeam["chunks"] = [];
   const payloads = new Map<string, RetainedBeamChunk>();
+  const paddingLimitations: string[] = [];
   let at = 12;
   while (at < formEnd) {
     requireRange(
@@ -453,6 +455,26 @@ export const parseErlangBeamFromHandle = async (
     }
     if (payload !== undefined)
       payloads.set(name, { payload, payloadLength: size, offset: at });
+    const padding = padded - payloadOffset - size;
+    if (padding > 0) {
+      const paddingBytes = await readAdmittedRange(
+        "BEAM",
+        handle,
+        payloadOffset + size,
+        padding,
+      );
+      let nonzero = 0;
+      let first = -1;
+      for (let index = 0; index < paddingBytes.length; index += 1)
+        if (paddingBytes[index] !== 0) {
+          nonzero += 1;
+          if (first < 0) first = index;
+        }
+      if (nonzero > 0)
+        paddingLimitations.push(
+          `BEAM chunk at offset ${String(at)} (${name}) has ${String(nonzero)} nonzero padding ${nonzero === 1 ? "byte" : "bytes"} in its ${String(padding)}-byte alignment padding (first at offset ${String(payloadOffset + size + first)}); those bytes were not decoded.`,
+        );
+    }
     chunks.push({
       index: chunks.length,
       name,
@@ -473,5 +495,6 @@ export const parseErlangBeamFromHandle = async (
     payloads,
     artifact,
     input,
+    paddingLimitations,
   );
 };

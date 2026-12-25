@@ -95,9 +95,11 @@ it("streams bounded Code and opaque payload reads and keeps the last Code header
     [40, 8],
     [codeStart, window],
     [codeStart + window, 123],
+    [codeEnd, 1],
     [opaqueStart - 8, 8],
     [opaqueStart, window],
     [opaqueStart + window, 3],
+    [opaqueStart + opaque.length, 1],
   ]);
 });
 
@@ -372,6 +374,25 @@ it("discloses bytes that trail the declared FOR1 form", async () => {
   expect(single.limitations.at(-1)).toBe(
     `The declared FOR1 form ends at offset ${String(valid.length)}; 1 trailing byte was not examined.`,
   );
+});
+
+it("reports nonzero alignment padding as unknown coverage", async () => {
+  const clean = await parse(
+    erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]),
+  );
+  expect(clean.coverage.status).toBe("complete");
+
+  const bytes = erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]);
+  bytes[21] = 0x7f;
+  bytes[23] = 0x01;
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations.at(-1)).toBe(
+    "BEAM chunk at offset 12 (Test) has 2 nonzero padding bytes in its 3-byte alignment padding (first at offset 21); those bytes were not decoded.",
+  );
+  expect(report.chunks[0]).toMatchObject({
+    payload: { location: { offset: 20, bytes: 1 }, bytes: 1 },
+  });
 });
 
 it("rejects a short remainder inside the BEAM form", async () => {
