@@ -24,6 +24,14 @@ const SAMPLE_SVD = `<?xml version="1.0" encoding="utf-8"?>
       <interrupt><name>TIM2_IRQ</name><value>28</value></interrupt>
     </peripheral>
     <peripheral>
+      <name>TIM1</name>
+      <interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt>
+    </peripheral>
+    <peripheral>
+      <name>TIM9</name>
+      <interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt>
+    </peripheral>
+    <peripheral>
       <name>CAN1</name>
       <interrupt><name>CAN1_SCE</name><value>22</value></interrupt>
     </peripheral>
@@ -53,6 +61,7 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     buf.writeUInt32LE(0xdeadbeef, 32);
     buf.writeUInt32LE(0x08000500, 15 * 4);
     buf.writeUInt32LE(0x08000601, (16 + 28) * 4); // IRQ 28 -> TIM2_IRQ
+    buf.writeUInt32LE(0x08000801, (16 + 24) * 4);
     buf.writeUInt32LE(0x08000701, (16 + 20) * 4); // IRQ 20 -> ambiguous in SVD
     buf.writeUInt32LE(0x08000301, (16 + 5) * 4); // IRQ 5 -> unmapped, shares Default_Handler
 
@@ -102,6 +111,13 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
       peripheral_name: "TIM2",
       target_code_address: "0x8000600",
     });
+    expect(report.arm_entries[16 + 24]).toMatchObject({
+      irq_number: 24,
+      name: "TIM1_BRK_TIM9",
+      name_basis: "explicit_profile",
+      peripheral_name: null,
+      ambiguous_profile_names: [],
+    });
     expect(report.arm_entries[16 + 20]).toMatchObject({
       irq_number: 20,
       name: null,
@@ -118,7 +134,7 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     });
     expect(report.svd_interrupts).toEqual({
       supplied: true,
-      mapped_irq_count: 1,
+      mapped_irq_count: 2,
       ambiguous_irq_count: 1,
       unmapped_active_irq_count: 1,
     });
@@ -576,45 +592,6 @@ describe("vector table size and SVD duplicate rules", () => {
       "UART:IRQ",
       "UART:ERR",
     ]);
-  });
-
-  it("names a slot whose one interrupt is declared by several peripherals", () => {
-    const svd = parseSvdInterruptMap(`<device><peripherals>
-      <peripheral><name>TIM1</name><interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt></peripheral>
-      <peripheral><name>TIM9</name><interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt></peripheral>
-    </peripherals></device>`);
-    if (!svd.ok) throw new Error(svd.error.message);
-    const buf = Buffer.alloc((16 + 25) * 4, 0);
-    buf.writeUInt32LE(0x20004000, 0);
-    buf.writeUInt32LE(0x08000101, 4);
-    buf.writeUInt32LE(0x08000201, (16 + 24) * 4);
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/shared.bin",
-        sha256: "f".repeat(64),
-        bytes: buf.length,
-      },
-      architecture: "armv7e-m",
-      baseAddressHex: "0x08000000",
-      vectorTableOffset: 0,
-      maxEntries: 64,
-      tableBytes: buf,
-      svdSupplied: true,
-      svdMap: svd.value.byIrq,
-      svdSkipped: svd.value.skipped,
-    });
-    if (!parsed.ok) throw new Error(parsed.error.message);
-    expect(parsed.value.arm_entries[16 + 24]).toMatchObject({
-      irq_number: 24,
-      name: "TIM1_BRK_TIM9",
-      name_basis: "explicit_profile",
-      peripheral_name: null,
-      ambiguous_profile_names: [],
-    });
-    expect(parsed.value.svd_interrupts).toMatchObject({
-      mapped_irq_count: 1,
-      ambiguous_irq_count: 0,
-    });
   });
 });
 
