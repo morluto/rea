@@ -1087,7 +1087,7 @@
 
 - Report a Windows shortcut cut inside its 20-byte HeaderSize and CLSID signature as truncated. Thanks @Plastic-time.
 
-- Stop reporting the random node of a version-1 UUID in a Windows shortcut as a network card address. `mac` is now null for such a UUID. Thanks @Plastic-time.
+- Stop reporting the random node of a version-1 UUID in a Windows shortcut as a network card address. `mac` is now null for such a UUID. [#24593](https://github.com/morluto/rea/pull/24593). Thanks @Plastic-time.
 
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
