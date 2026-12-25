@@ -318,8 +318,6 @@ export const loadWindowsNativeAuthority = (
   }
 };
 
-let cached: WindowsNativeLoadResult | undefined;
-
 const loadPackagedWindowsNativeAuthority = ({
   platform,
   architecture,
@@ -348,15 +346,21 @@ const loadPackagedWindowsNativeAuthority = ({
     loadArtifact: dlopenOnce,
   });
 
-export const systemWindowsNativeAuthority = (
-  host: HostPlatform = HOST_PLATFORM,
-): WindowsNativeLoadResult => {
-  if (host !== HOST_PLATFORM) return loadPackagedWindowsNativeAuthority(host);
-  if (cached?.available === false && cached.retryable === true)
-    cached = undefined;
-  cached ??= loadPackagedWindowsNativeAuthority(host);
-  return cached;
+export const createWindowsNativeAuthorityCache = (
+  load: (host: HostPlatform) => WindowsNativeLoadResult,
+) => {
+  let cached: WindowsNativeLoadResult | undefined;
+  return (host: HostPlatform = HOST_PLATFORM): WindowsNativeLoadResult => {
+    if (host !== HOST_PLATFORM) return load(host);
+    if (cached === undefined || (!cached.available && cached.retryable))
+      cached = load(host);
+    return cached;
+  };
 };
+
+export const systemWindowsNativeAuthority = createWindowsNativeAuthorityCache(
+  loadPackagedWindowsNativeAuthority,
+);
 
 export const requireWindowsNativeAuthority = (): WindowsNativeAuthority => {
   const loaded = systemWindowsNativeAuthority();

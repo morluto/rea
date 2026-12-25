@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import {
+  createWindowsNativeAuthorityCache,
+  loadWindowsNativeAuthority,
+} from "./WindowsNativeLoader.js";
 import {
   WindowsNativeProjectionError,
   projectWindowsNativeArtifact,
@@ -503,6 +508,69 @@ describe("projection file ownership", () => {
 });
 
 describe("projection cleanup retry", () => {
+  it("keeps the authority cache retryable until a refused folder can be verified and cleaned", () => {
+    const { bytes, manifest } = windowsNativeArtifactFixture();
+    const target = targetOf(bytes);
+    const removals: string[] = [];
+    const loads: string[] = [];
+    let refused = false;
+    const env = environment(
+      (name) => report(refused ? exact.replace(user, "SY") : exact)(name),
+      {
+        fs: {
+          ...nodeFs,
+          renameSync: () => {
+            writeFileSync(target, bytes);
+            throw new Error("target already exists");
+          },
+          rmSync: (path, options) => {
+            removals.push(String(path));
+            if (removals.length === 1) throw new Error("locked");
+            nodeFs.rmSync(path, options);
+          },
+        },
+      },
+    );
+    const authority = createWindowsNativeAuthorityCache(() =>
+      loadWindowsNativeAuthority({
+        platform: "win32",
+        architecture: "x64",
+        nodeApiVersion: "8",
+        packageVersion: manifest.packageVersion,
+        readManifest: () => manifest,
+        readArtifact: () => bytes,
+        projectArtifact: (input) => projectWindowsNativeArtifact(input, env),
+        loadArtifact: (path) => {
+          loads.push(path);
+          throw new Error("stop at the load boundary");
+        },
+      }),
+    );
+    expect(authority()).toMatchObject({
+      failureStage: "projection",
+      retryable: true,
+      reason: expect.stringContaining("locked"),
+    });
+    const temporary = removals[0]!;
+    refused = true;
+    const denied = authority();
+    expect(denied).toMatchObject({
+      failureStage: "projection",
+      reason: expect.stringContaining("failed check: owner"),
+    });
+    expect(removals).toEqual([temporary]);
+    expect(readFileSync(temporary).equals(bytes)).toBe(true);
+    expect(loads).toEqual([]);
+    refused = false;
+    const retried = authority();
+    expect(removals).toEqual([temporary, temporary]);
+    expect(nodeFs.existsSync(temporary)).toBe(false);
+    expect(denied).toHaveProperty("retryable", true);
+    expect(retried).toMatchObject({ failureStage: "load" });
+    expect(authority()).toBe(retried);
+    expect(loads).toEqual([target]);
+  });
+
   it("reports both failures and retries only the outstanding removal before writing again", () => {
     const mapped = new Error("target is mapped");
     const locked = new Error("locked");

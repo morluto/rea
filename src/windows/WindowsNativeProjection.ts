@@ -472,7 +472,15 @@ export const projectWindowsNativeArtifact = (
   }
   if (temporary !== undefined)
     removeTemporaryImage(environment.fs, root, temporary, failure);
-  if (failure instanceof WindowsNativeProjectionError) throw failure;
+  if (failure instanceof WindowsNativeProjectionError) {
+    if (failure.retryable || !pendingRemovals.has(target)) throw failure;
+    throw new WindowsNativeProjectionError(
+      failure.check,
+      failure.root,
+      failure.detail,
+      { cause: failure, cleanupPending: true },
+    );
+  }
   if (failure !== undefined)
     throw new WindowsNativeProjectionError(
       "write",
