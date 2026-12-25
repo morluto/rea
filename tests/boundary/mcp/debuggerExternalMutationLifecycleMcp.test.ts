@@ -360,7 +360,7 @@ describe.each([RIZIN, GDB, CUTTER])(
       const delivery = partial.mock.results[0];
       if (delivery?.type !== "return")
         throw new Error("Missing server cancellation result");
-      expect(parseMcpToolError(delivery.value)).toMatchObject({
+      expect(parseMcpToolError(await delivery.value)).toMatchObject({
         error: {
           code: "cancelled",
           details: {

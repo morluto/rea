@@ -86,8 +86,8 @@ const fixture = async () => {
   vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
-  ).mockImplementation(function (this: ToolResultDelivery, ...args) {
-    const result = deliver.apply(this, args);
+  ).mockImplementation(async function (this: ToolResultDelivery, ...args) {
+    const result = await deliver.apply(this, args);
     deliveries.push(result);
     delivery.resolve(result);
     return result;
@@ -639,9 +639,9 @@ it("keeps finished Evidence without preparing a success after cancellation reach
   vi.spyOn(
     ToolResultDelivery.prototype,
     "toEvidenceToolResult",
-  ).mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+  ).mockImplementationOnce(async function (this: ToolResultDelivery, ...args) {
     controller.abort(reason);
-    const result = deliver.apply(this, args);
+    const result = await deliver.apply(this, args);
     prepared.push(result);
     return result;
   });

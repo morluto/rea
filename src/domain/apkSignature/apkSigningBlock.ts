@@ -134,6 +134,7 @@ const parseApkSigningBlockBytes = (
   blockBytes: Uint8Array,
   blockStart: number,
   trailingSize: number,
+  maxPairs = APK_SIGNING_BLOCK_MAX_PAIRS,
 ): Result<ApkSigningBlock, ApkSigningBlockError> => {
   const reader = new BinaryReader(
     Buffer.from(
@@ -167,14 +168,14 @@ const parseApkSigningBlockBytes = (
         offset: blockStart + cursor,
         detail: "pair length out of range",
       });
-    if (pairs.length >= APK_SIGNING_BLOCK_MAX_PAIRS)
+    if (pairs.length >= maxPairs)
       return err(
         decodeLimit(
           "apk-signing-block",
-          `APK Signing Block holds more signing-block-pairs than the ${String(APK_SIGNING_BLOCK_MAX_PAIRS)} limit.`,
+          `APK Signing Block holds more signing-block-pairs than the ${String(maxPairs)} limit.`,
           {
             name: "max_signing_block_pairs",
-            maximum: APK_SIGNING_BLOCK_MAX_PAIRS,
+            maximum: maxPairs,
           },
           { offset: blockStart + cursor },
         ),
@@ -450,6 +451,7 @@ export const parseZipTailFromReader = async (
 export const locateApkSigningBlockFromReader = async (
   source: PrefixedByteSource,
   tail: ZipTail,
+  maxPairs = APK_SIGNING_BLOCK_MAX_PAIRS,
 ): Promise<Result<ApkSigningBlock | null, ApkSigningBlockError>> => {
   const cdOffset = tail.centralDirectoryOffset;
   if (cdOffset < BLOCK_MAGIC.length) return ok(null);
@@ -487,5 +489,10 @@ export const locateApkSigningBlockFromReader = async (
       detail: "block extends before file start",
     });
   const blockBytes = await source.readRange(blockStart, cdOffset - blockStart);
-  return parseApkSigningBlockBytes(blockBytes, blockStart, trailingSize);
+  return parseApkSigningBlockBytes(
+    blockBytes,
+    blockStart,
+    trailingSize,
+    maxPairs,
+  );
 };

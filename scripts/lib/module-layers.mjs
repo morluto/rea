@@ -265,6 +265,7 @@ export const ENTRY_FILES = Object.freeze(
       erlang: ["BeamProvider.ts", "ErlangBeamProviderIdentity.ts"],
       evm: [
         "SolidityMetadataBindingProvider.ts",
+        "SoliditySourceMapProvider.ts",
         "EvmoleInterfaceProvider.ts",
         "EvmoleProviderIdentity.ts",
       ],

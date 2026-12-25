@@ -1,5 +1,5 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
 import { wasmArtifactModule } from "../composition/wasm.js";
 import { COMPARE_WASM_INTERFACES_CONTRACT } from "../contracts/wasm/wasmComparisonContracts.js";
@@ -42,7 +42,7 @@ export const registerWasmCommands = (
             ? { ok: true, value: result.value.evidence }
             : result;
         },
-      ).then(projectCliAnalysisResult),
+      ).then(cliOutcomeFromProjection),
   );
   const service = wasmArtifactModule.create(environment);
   registerContractCommand(

@@ -14,7 +14,11 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import { buildNro, buildNso } from "../domain/switchExecutable.fixture.js";
+import {
+  buildNro,
+  buildNso,
+  defaultText,
+} from "../domain/switchExecutable.fixture.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 
 const fixture = (bytes: Buffer): Promise<string> =>
@@ -248,6 +252,66 @@ const storedNso = (
 };
 
 const empty = { stored: 0, decoded: 0 };
+
+it.each([
+  { truncateBy: 0, required: 213 },
+  { truncateBy: 1, required: 196 },
+])(
+  "reports the total for every present compressed segment with $truncateBy missing bytes",
+  async ({ truncateBy, required }) => {
+    const data = Buffer.alloc(8, 3);
+    const path = await fixture(
+      buildNso({
+        segments: [defaultText(), Buffer.alloc(64, 2), data],
+        compress: [true, true, true],
+        truncateBy,
+      }),
+    );
+    const reader = new SwitchExecutableArtifactReader(
+      path,
+      "nso",
+      undefined,
+      17,
+    );
+    try {
+      const { entries, coverage } = await collect(reader);
+      expect(coverage?.status).toBe("unknown");
+      expect(entries.map((entry) => entry.path)).toEqual([
+        "text.bin",
+        "rodata.bin",
+        "data.bin",
+      ]);
+      const [text, rodata, last] = entries;
+      if (!text || !rodata || !last) throw new Error("Missing segments");
+      if (truncateBy === 0) {
+        for (let attempt = 0; attempt < 2; attempt++)
+          expect((await buffer(await reader.open(last))).equals(data)).toBe(
+            true,
+          );
+      } else {
+        await expect(reader.open(last)).rejects.toMatchObject({
+          cause: { reason: "truncated" },
+        });
+      }
+      for (const entry of [rodata, text]) {
+        await expect(reader.open(entry)).rejects.toMatchObject({
+          cause: {
+            reason: "limit",
+            boundary: "memory",
+            readerLimit: {
+              parameter: "artifact_limits.expanded_bytes",
+              effective_value: 17,
+              required_value: required,
+              can_increase: true,
+            },
+          },
+        });
+      }
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("refuses a stored range larger than the expansion budget before reading it", async () => {
   const reader = new SwitchExecutableArtifactReader(
