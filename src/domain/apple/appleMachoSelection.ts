@@ -64,6 +64,7 @@ export interface MachoLayout {
   fixups: FixupCommands;
   baseAddress: bigint;
   offset(address: bigint, size?: number): number;
+  isZeroFill(address: bigint, size: number): boolean;
   readCString(address: bigint, maximumBytes?: number): Buffer;
 }
 
@@ -73,19 +74,25 @@ export const parseMachoLayout = (
   bytes: Buffer,
   selected: SelectedNativeImage,
 ): MachoLayout => {
-  if (bytes.length < 4)
-    throw truncatedInput("macho", "Truncated Mach-O header");
   const slice = selected.fileOffset;
   const sliceEnd = slice + selected.bytes.length;
-  if (slice + 4 > sliceEnd)
-    throw truncatedInput("macho", "Truncated Mach-O header");
   const selectedBytes = bytes.subarray(slice, sliceEnd);
+  if (selectedBytes.length < 4)
+    throw truncatedInput("macho", "Truncated Mach-O header", {
+      field: "magic",
+      offset: slice,
+      extent: { availableBytes: selectedBytes.length, requiredBytes: 4 },
+    });
   const declarations = readMachoLoadCommandDeclarations(
     selectedBytes,
     selectedBytes.length,
   );
   if (!declarations.ok)
-    throw truncatedInput("macho", "Truncated Mach-O header");
+    throw truncatedInput("macho", "Truncated Mach-O header", {
+      field: "header",
+      offset: slice,
+      extent: declarations.error.extent,
+    });
   if (declarations.value === null) {
     if (selectedBytes.length < 32)
       throw truncatedInput("macho", "Truncated Mach-O header");
@@ -122,13 +129,20 @@ export const parseMachoLayout = (
       },
     );
   const issue = machoCommandTableIssue(table, selectedBytes.length);
-  if (issue !== null)
-    throw malformedInput(
+  if (issue?.kind === "extent")
+    throw truncatedInput(
       "macho",
-      issue.kind === "extent"
-        ? "Malformed Mach-O command bounds"
-        : issue.message,
+      "Truncated Mach-O load command table in selected image",
+      {
+        field: "load_commands",
+        offset: slice + table.headerSize,
+        extent: {
+          availableBytes: selectedBytes.length - table.headerSize,
+          requiredBytes: table.commandBytes,
+        },
+      },
     );
+  if (issue !== null) throw malformedInput("macho", issue.message);
   const state: LayoutState = {
     slice,
     sliceEnd,
@@ -177,6 +191,14 @@ export const parseMachoLayout = (
       );
     }
   };
+  const isZeroFill = (address: bigint, size: number): boolean => {
+    try {
+      return mappings.isZeroFilled(address, size);
+    } catch (cause) {
+      if (!(cause instanceof BinaryFormatFailure)) throw cause;
+      return false;
+    }
+  };
   const readCString = (address: bigint, maximumBytes?: number): Buffer => {
     offset(address);
     const sliceBytes = sliceEnd - slice;
@@ -213,6 +235,7 @@ export const parseMachoLayout = (
       containerTableSha256: fat?.container_table_sha256 ?? null,
     },
     offset,
+    isZeroFill,
     readCString,
     fixups: { chained, binds, rebases, dylibs },
     baseAddress: state.baseAddress ?? 0n,

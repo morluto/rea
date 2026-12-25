@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { tsImport } from "tsx/esm/api";
 
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
@@ -13,6 +12,7 @@ import { parseEvidence } from "../dist/domain/evidence.js";
 import { createEvidenceBundle } from "../dist/domain/evidenceBundle.js";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 
 const [
   { RECONSTRUCTION_READINESS_EXAMPLE },
@@ -66,12 +66,13 @@ const electronCliEvidence = await runCli([
   "--json",
 ]);
 
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: ["scripts/rea.mjs", "mcp"],
+  arguments: ["scripts/rea.mjs", "mcp"],
   cwd: root,
-  env: environment,
-  stderr: "pipe",
+  hostEnvironment: environment,
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 const client = completeEvidenceClient(
   new Client({

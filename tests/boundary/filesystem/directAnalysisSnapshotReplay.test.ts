@@ -2322,7 +2322,7 @@ it.each([true, false])(
     );
     expect(fresh.ok).toBe(declared);
     if (!fresh.ok)
-      expect(fresh.error, JSON.stringify(fresh.error)).toMatchObject({
+      expect(projectAnalysisError(fresh.error)).toMatchObject({
         code: "capability_unavailable",
       });
     expect(

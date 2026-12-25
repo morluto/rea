@@ -6,7 +6,12 @@ import type {
   SwfAmfValue,
 } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
-import { Amf3Values, InvalidPacket } from "./swfAmf3.js";
+import {
+  Amf3Values,
+  InvalidPacket,
+  type Collection,
+  type Packed,
+} from "./swfAmf3.js";
 
 class AmfReader {
   #offset = 2;
@@ -65,6 +70,7 @@ class AmfReader {
     const refs: number[] = [];
     const amf3 = new Amf3Values({
       byte: () => this.#byte(),
+      boolean: () => this.#boolean(),
       double: () => this.#double(),
       text: (length) => this.#text(length),
       hex: (length) => {
@@ -79,17 +85,17 @@ class AmfReader {
       parent: number | null,
       key: SwfAmfValue["key"],
       depth: number,
-      useAmf3 = false,
+      source: "amf0" | "amf3" | Packed = "amf0",
     ): void => {
       if (depth > 32 || !this.#values.tryCharge(1)) throw new InvalidPacket();
       const index = values.length;
-      const marker = this.#byte();
-      const encoded = useAmf3 || marker === 17;
+      const marker = source === "amf0" ? this.#byte() : 17;
       const put = (
         kind: SwfAmfValue["kind"],
         value: SwfAmfValue["value"] = null,
+        collection?: Collection,
       ) => {
-        for (const field of [key, value]) {
+        for (const field of [key, value, collection?.type_name]) {
           if (
             typeof field === "string" &&
             !this.#strings.tryCharge(Buffer.byteLength(field))
@@ -101,12 +107,16 @@ class AmfReader {
           key,
           kind,
           value,
-          ...(encoded ? { encoding: 3 as const } : {}),
+          ...(marker === 17 ? { encoding: 3 as const } : {}),
+          ...collection,
         });
       };
-      if (encoded)
-        return amf3.read(useAmf3 ? marker : this.#byte(), index, put, (field) =>
-          read(index, field, depth + 1, true),
+      if (source === "int") return put("integer", this.#word() | 0);
+      if (source === "uint") return put("integer", this.#word());
+      if (source === "double") return put("number", this.#double());
+      if (marker === 17)
+        return amf3.read(this.#byte(), index, put, (field, packed) =>
+          read(index, field, depth + 1, packed ?? "amf3"),
         );
       switch (marker) {
         case 0:

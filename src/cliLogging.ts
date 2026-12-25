@@ -25,9 +25,9 @@ type CliFailure =
     }
   | { readonly kind: "completedReport" | "command" };
 
-export class CliOutcome {
+export class CliOutcome<Value = unknown> {
   constructor(
-    readonly value: unknown,
+    readonly value: Value,
     readonly failure?: CliFailure,
   ) {}
 
@@ -87,10 +87,15 @@ export const cliOperationFailurePayload = (
   return undefined;
 };
 
+export const cliNestedAnalysisFailure = (
+  projection: AnalysisErrorProjection,
+): CliOutcome<JsonValue> =>
+  new CliOutcome({ error: projection }, canonicalFailure(projection));
+
 export const cliAnalysisFailure = (
   projection: AnalysisErrorProjection,
   errorLabel?: string,
-): CliOutcome =>
+): CliOutcome<JsonValue> =>
   new CliOutcome(
     errorLabel === undefined
       ? projection
@@ -117,7 +122,7 @@ export const cliOutcomeFromResult = (
 export const cliFailureOutcome = (
   failure: CliCommandFailure,
   errorLabel?: string,
-): CliOutcome => {
+): CliOutcome<JsonValue> => {
   if (failure instanceof AnalysisError)
     return cliAnalysisFailure(projectAnalysisError(failure), errorLabel);
   const projection = cliOperationFailurePayload(failure);

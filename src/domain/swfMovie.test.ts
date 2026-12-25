@@ -13,6 +13,7 @@ import {
 import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
 import type { Result } from "./result.js";
 import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
+import { BinaryReader } from "./binaryContainer.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
 const END = 0;
@@ -310,6 +311,79 @@ describe("SWF tag stream", () => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
   });
 });
+
+const pcm = (flags: number, frames: number, samples: number[], id = 1) =>
+  swfTag(14, Buffer.from([id, 0, flags, frames, 0, 0, 0, ...samples]));
+
+it.each([
+  [0x00, 1, 8, 5512],
+  [0x34, 1, 8, 11025],
+  [0x39, 2, 8, 22050],
+  [0x3f, 2, 16, 44100],
+] as const)(
+  "exports PCM declaration %# with frame-aligned WAV chunks",
+  (flags, channels, bits, hz) => {
+    const width = (bits / 8) * channels;
+    const samples = Array.from(
+      { length: width * 3 },
+      (_, i) => (i * 137) % 256,
+    );
+    const parsed = decode(swfMovie([pcm(flags, 3, samples)]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const { bytes, metadata } = parsed.value.sounds[0]!;
+    expect(metadata).toMatchObject({
+      wave_rate_hz: hz,
+      channels,
+      sample_count: 3,
+      sample_bits: bits,
+    });
+    const field = new BinaryReader(bytes, true, "wav");
+    const expectedLength = 44 + samples.length + (samples.length % 2);
+    expect(bytes.length).toBe(expectedLength);
+    expect(bytes.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(field.u32(4)).toBe(expectedLength - 8);
+    expect(bytes.toString("ascii", 8, 16)).toBe("WAVEfmt ");
+    expect(field.u32(16)).toBe(16);
+    expect(field.u16(20)).toBe(1);
+    expect(field.u16(22)).toBe(channels);
+    expect(field.u32(24)).toBe(hz);
+    expect(field.u32(28)).toBe(hz * width);
+    expect(field.u16(32)).toBe(width);
+    expect(field.u16(34)).toBe(bits);
+    expect(bytes.toString("ascii", 36, 40)).toBe("data");
+    expect(field.u32(40)).toBe(samples.length);
+    expect([...bytes.subarray(44, 44 + samples.length)]).toEqual(samples);
+    if (samples.length % 2) expect(bytes.at(-1)).toBe(0);
+  },
+);
+
+it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
+  const parsed = decode(
+    swfMovie([
+      pcm(0x0e, 1, [9, 1]),
+      pcm(0x3f, 1, [9, 1], 2),
+      pcm(0x30, 1, [9, 1], 3),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  for (const { metadata, bytes } of parsed.value.sounds) {
+    expect(metadata).not.toHaveProperty("wave_rate_hz");
+    expect([...bytes]).toEqual([9, 1]);
+  }
+});
+
+it.each(["FWS", "CWS"] as const)(
+  "shares the %s expansion allowance between sounds",
+  (signature) => {
+    const tags = [pcm(0x30, 1, [15]), pcm(0x30, 1, [16], 2)];
+    const movie = swfMovie(tags, signature);
+    const headerCharge = signature === "CWS" ? swfMovie(tags).length - 8 : 0;
+    const parsed = decode(movie, movie.length, headerCharge + 46);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.sounds.map((s) => s.bytes.length)).toEqual([46, 1]);
+    expect(parsed.value.sounds[1]?.metadata).not.toHaveProperty("wave_rate_hz");
+  },
+);
 
 it("keeps the original sound data and compares its declarations separately from its location", () => {
   const bytes = Buffer.from([0x1d, 0x46]);
