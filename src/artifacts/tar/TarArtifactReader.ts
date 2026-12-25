@@ -16,7 +16,6 @@ import {
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
@@ -28,6 +27,7 @@ import {
 } from "../../resources/index.js";
 import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import { chargeStreamedExpansion } from "../artifactExpansionAdmission.js";
 import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
   GzipTarStream,
@@ -177,16 +177,8 @@ export class TarArtifactReader implements ArtifactReader {
   }
 
   #charge = (bytes: number): void => {
-    const budget = this.#inflation;
-    budget.charge(bytes, () =>
-      artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        budget.maximum,
-        "bytes",
-        undefined,
-        "memory",
-      ),
-    );
+    const refusal = chargeStreamedExpansion(this.#inflation, bytes);
+    if (refusal !== undefined) throw refusal;
   };
 
   async #prepare(signal?: AbortSignal): Promise<void> {

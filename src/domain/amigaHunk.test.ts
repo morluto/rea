@@ -266,7 +266,14 @@ it("keeps symbol names and debug presence", () => {
       ],
     }),
   );
-  expect(file.limitations).toEqual([]);
+  expect(file.limitations).toEqual([
+    {
+      kind: "padding",
+      offset: 35,
+      detail:
+        "2 nonzero byte(s) after Amiga Hunk name terminators, the first at offset 35, are not part of any reported name.",
+    },
+  ]);
   expect(file.hunks[0]).toMatchObject({
     name: "ab",
     symbols: [
