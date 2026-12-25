@@ -102,6 +102,40 @@ void testMissingExpectedTrusteeRefusal() {
          "missing current-user trustee reports observed readback with ERROR_ACCESS_DENIED");
 }
 
+void testCreatedPrivateDaclReadback() {
+  struct Snapshot {
+    rea::PrivateDaclReadback readback;
+  };
+  const auto run = [](rea::PrivateDaclReadback initial, rea::PrivateDaclReadback after,
+                      int expectedRepairs) {
+    int reads = 0;
+    int repairs = 0;
+    const auto observed = rea::readCreatedPrivateDacl(
+        [&] {
+          ++reads;
+          return Snapshot{repairs == 0 ? initial : after};
+        },
+        [&] {
+          expect(reads == 1, "repair follows the initial read");
+          ++repairs;
+        });
+    expect(repairs == expectedRepairs, "only a present unprotected DACL needs a repair");
+    expect(reads == 1 + expectedRepairs, "only a repair takes a second snapshot");
+    return observed.readback;
+  };
+  const rea::PrivateDaclReadback protectedAcl{true, 2, true, false};
+  const rea::PrivateDaclReadback inheriting{true, 3, false, false};
+  const rea::PrivateDaclReadback absent{};
+  expect(run(protectedAcl, absent, 0).protectedDacl, "keep the original protected snapshot");
+  expect(!run(absent, protectedAcl, 0).hasAcl, "a missing DACL cannot trigger a repair");
+  const auto repaired = run(inheriting, protectedAcl, 1);
+  expect(repaired.protectedDacl && repaired.aceCount == 2, "verify the replacement DACL");
+  expect(!run(inheriting, inheriting, 1).protectedDacl,
+         "a failed repair is visible without a retry");
+  expect(!run(inheriting, absent, 1).hasAcl,
+         "a missing replacement DACL remains absent");
+}
+
 }
 
 int main() {
@@ -110,6 +144,7 @@ int main() {
   testUnprotectedRootRefusal();
   testUnrelatedPrincipalRefusal();
   testMissingExpectedTrusteeRefusal();
+  testCreatedPrivateDaclReadback();
   if (failures != 0) {
     std::cerr << failures << " assertion(s) failed\n";
     return EXIT_FAILURE;

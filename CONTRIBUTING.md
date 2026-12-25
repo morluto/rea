@@ -287,6 +287,12 @@ system=$(nix eval --impure --raw --expr builtins.currentSystem)
 nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
 ```
 
+The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
+Linux for pull requests that change the flake, its toolchain and dependency
+pins, or the profile launcher. Each runner checks the flake and boots the
+[NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
+For other changes, run the workflow manually on the branch you want to check.
+
 When updating Node.js, replace both Linux archive names and hashes in
 `nix/node-archives.json` using the
 release checksums for the version in `.nvmrc`. For each Linux arm64 and x64

@@ -59,7 +59,7 @@ const publish = (
           detail: undefined,
           evidenceOutput: undefined,
         },
-      ),
+      ).then(({ value }) => value),
     retention === undefined ? {} : { retention },
   ) as Promise<unknown> as Promise<{
     readonly details: Record<string, unknown>;
