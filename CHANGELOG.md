@@ -38,6 +38,8 @@
 
 - Return structured JSON or JSONL errors for invalid `rea completions` commands. [#23723](https://github.com/morluto/rea/issues/23723).
 
+- Return an error in the requested output format when `rea --schema` is missing a command. [#24291](https://github.com/morluto/rea/pull/24291). Thanks @ShuaixinHuang.
+
 - Preserve array, object and empty-string option defaults as readable JSON in `rea --llms-full`. [#24288](https://github.com/morluto/rea/pull/24288). Thanks @XiaoBinGan.
 
 - Identify the decoded table position of an invalid UnityFS node path without reporting it as a file offset.
