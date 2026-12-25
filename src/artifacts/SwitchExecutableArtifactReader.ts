@@ -334,6 +334,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
       );
+    for (const { offset, size } of header.nonzeroReservedHeaderRanges)
+      limitations.push(
+        `NSO reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
+      );
     const mod0Offset =
       textPrefix === undefined ? null : parseTextMod0Offset(textPrefix);
     return executableReport(header, entries, limitations, {
