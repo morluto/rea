@@ -18,6 +18,8 @@
 - Keep the exports of an Android native library when its JNI table scan reaches a limit. Before, large Rust libraries were reported as failed. [#4447](https://github.com/morluto/rea/issues/4447).
 - List the code that uses an Objective-C `@"literal"` in `trace_feature` and `rea trace`. Before, the trace stopped at the data record between the code and the text. [#5344](https://github.com/morluto/rea/issues/5344).
 
+- List code in `trace_feature` and `rea trace` that uses the end of a longer string, with Ghidra. The trace excludes terminators and offsets inside encoded characters. [#8569](https://github.com/morluto/rea/issues/8569).
+
 - Find a known function in another build. `derive_byte_signature` (`rea derive-byte-signature`) builds a unique byte pattern with address bytes left open, ready for `search_bytes`. Ghidra only. [#4395](https://github.com/morluto/rea/issues/4395).
 
 - Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.

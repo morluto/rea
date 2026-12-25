@@ -490,6 +490,17 @@ string as `target_address` and add
 `xrefs` still lists only references to the address it is given. If the provider
 cannot read bytes, a residual unknown says that such uses are not listed.
 
+A linker can store one string inside another. For example, code that prints
+`"connection refused"` can point into `"network connection refused"`, and Ghidra
+lists only the longer string. With Ghidra, `trace_feature` also looks for
+references to the later bytes of each matched string. It lists those where the
+text from that byte on still contains the query, and adds
+`via: {kind: "string_interior", byte_offset}`. String terminators and offsets
+inside encoded characters are excluded. For other encodings, REA checks the
+recorded bytes and reports unreadable strings as a coverage limitation.
+For references to any byte, use `procedure_references` with
+`direction: "incoming"` and `size`.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
