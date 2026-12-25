@@ -2321,6 +2321,7 @@
 * **artifacts:** reuse shared inventory page metadata ([#20016](https://github.com/morluto/rea/issues/20016)) ([e1f2745](https://github.com/morluto/rea/commit/e1f27459bcb4b60c27ecfd1d3daae0132a3172a6))
 * **artifacts:** reuse validated comparison inventories ([#20283](https://github.com/morluto/rea/issues/20283)) ([13fec81](https://github.com/morluto/rea/commit/13fec816dbae74b8343561e634423a430b1d78ee))
 * **artifacts:** reuse validated inventory pages in sealed inspections ([#19583](https://github.com/morluto/rea/issues/19583)) ([29b7e08](https://github.com/morluto/rea/commit/29b7e08bf1607f1cb8216be708d175a885619e89))
+* **artifacts:** share bounded padding scans for Mach-O and MQL ([#23633](https://github.com/morluto/rea/issues/23633)) ([8383a7a](https://github.com/morluto/rea/commit/8383a7ac667196caa391ace61c56a57f74e20d17))
 * **artifacts:** share Evidence file reads during comparison ([#20067](https://github.com/morluto/rea/issues/20067)) ([332080d](https://github.com/morluto/rea/commit/332080da1497be958510a1984a256a863405cbf1))
 * **artifacts:** skip content probes for confirmed empty members ([#20325](https://github.com/morluto/rea/issues/20325)) ([be9ad22](https://github.com/morluto/rea/commit/be9ad22c9c4d179e563c253e4a2861d8ba4071f6))
 * **artifacts:** skip impossible Image4 prefixes ([#20323](https://github.com/morluto/rea/issues/20323)) ([253b12b](https://github.com/morluto/rea/commit/253b12b8168408466268eae2837b8f179d6452b8))
