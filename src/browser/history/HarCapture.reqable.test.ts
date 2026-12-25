@@ -73,6 +73,14 @@ it.each([
     pointer: "/log/entries/0/time",
   },
   {
+    fact: "null status text",
+    entry: {
+      ...unanswered,
+      response: { ...unanswered.response, statusText: null },
+    },
+    pointer: "/log/entries/0/response/statusText",
+  },
+  {
     fact: "null media type",
     entry: {
       ...answered,
@@ -97,23 +105,29 @@ it.each([
   expect(() => decode([entry])).toThrow(expect.objectContaining({ pointer }));
 });
 
-it.each(["status text", "media type"])(
-  "refuses a missing %s from another producer",
-  (field) => {
-    const entry = field === "status text" ? unanswered : untyped;
-    const text = JSON.stringify({
-      log: {
-        ...log,
-        entries: [
-          {
-            ...entry,
-            time: 0,
-            timings: log.entries[0]!.timings,
-            serverIPAddress: "192.0.2.1",
-          },
-        ],
-      },
-    });
-    expect(() => decodeHarCapture(text, [])).toThrow(/required/u);
+it.each([
+  {
+    fact: "status text",
+    entry: { ...answered, response: { ...untitledResponse, status: 0 } },
   },
-);
+  {
+    fact: "time",
+    entry: {
+      ...answered,
+      time: -1,
+      response: { ...answered.response, status: 0 },
+    },
+  },
+])("names a missing $fact on its own", ({ entry }) => {
+  const [record] = decode([entry]).records;
+  expect(record?.reported).toEqual(entry);
+  expect(record?.limitations.join(" ")).toContain(OMISSION_LIMITATION);
+});
+
+it("refuses a missing media type from another producer", () => {
+  const creator = { name: "Proxyman", version: "6.7.0" };
+  const text = JSON.stringify({ log: { ...log, creator, entries: [untyped] } });
+  expect(() => decodeHarCapture(text, [])).toThrow(
+    expect.objectContaining({ pointer: "/log/entries/0/response/content" }),
+  );
+});
