@@ -978,6 +978,11 @@ solid or gradient paint. Matching endpoints can stay open. A stroke
 with scaling disabled on both axes uses a fixed width in pixels.
 Different caps at opposite ends, pixel hinting and scaling on just one
 axis require the raw shape.
+
+A new [style table](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=129)
+starts a drawing layer. REA draws each layer's fills before its strokes.
+A fill in a later layer can cover a stroke in an earlier one.
+
 For linear and radial gradients, REA maps the
 [gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
 through the shape's matrix. `DefineShape4` can also specify a focal point,
