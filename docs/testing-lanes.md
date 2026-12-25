@@ -691,6 +691,20 @@ this is not a Windows lane. It passed on Ghidra 12.2 with JDK 25 on macOS
 arm64; Linux has not been exercised.
 The lane uses the [supported Ghidra and JDK installation](getting-started/installation.md#ghidra).
 
+`npm run verify:ghidra:superh` needs no assembler: its 268-byte big-endian
+SH-2E fixture is source-owned annotated hex in the verifier, opened with
+`architecture_variant: "sh-2e"` and `base_address: "0x0"` and no entry. On
+Linux or macOS it verifies the `SuperH:BE:32:SH-2A` BinaryLoader import, the
+reset PC read from vector 0, the segments load image with its vector words, a
+task reached only through a code-pointer table, an FPU `fadd` that only the
+SH-2A decoder knows, the `bsr` call reference, decompilation through address
+and file offset, real CLI/stdio MCP load-image parity, the seeding limitation
+in results, rejection of an odd entry, an out-of-range base and a misaligned
+vector table without replacing the active session, and runtime cleanup. Windows
+Ghidra P0 does not admit superh. Recorded on Ghidra 12.2 with JDK 25 on Linux;
+macOS has not been exercised.
+The lane uses the [supported Ghidra and JDK installation](getting-started/installation.md#ghidra).
+
 `npm run verify:ghidra:raw` uses a generated ARM little-endian headerless image
 through the compiled CLI and stdio MCP server. With the
 [supported Ghidra and JDK installation](getting-started/installation.md#ghidra),

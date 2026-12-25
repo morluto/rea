@@ -7,13 +7,18 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import {
   ARCHITECTURE_VARIANT_NAMES,
+  ARCHITECTURE_VARIANTS,
   type ArchitectureVariant,
 } from "../domain/architectureVariant.js";
 import {
   admittedRawLoad,
+  superhVectorTableWords,
   vectorTableWords,
 } from "../domain/rawBinary.fixture.js";
-import { GHIDRA_VARIANT_LANGUAGES } from "./GhidraRawBinaryLanguage.js";
+import {
+  GHIDRA_SH_CODE_POINTER_SEEDING,
+  GHIDRA_VARIANT_LANGUAGES,
+} from "./GhidraRawBinaryLanguage.js";
 import { silentLogger } from "../logger.js";
 import {
   ghidraProfileConfig as configFor,
@@ -45,6 +50,7 @@ const LEGACY_RAW_LOADS = [
   ["arm64", "0x80000"],
   ["m68k", "0x1000"],
   ["8051", "0x0"],
+  ["superh", "0x0"],
 ] as const;
 
 const RAW_LOAD_KEYS = ["raw_load", "entry_context", "processor_labels"];
@@ -197,7 +203,11 @@ describe("M-profile raw-binary analysis profile", () => {
       expect(legacy.parameters).not.toHaveProperty(key);
   });
 
-  it.each(ARCHITECTURE_VARIANT_NAMES)(
+  it.each(
+    ARCHITECTURE_VARIANT_NAMES.filter(
+      (name) => ARCHITECTURE_VARIANTS[name].architecture === "arm",
+    ),
+  )(
     "commits the %s decoder, Thumb entry context and raw_load",
     async (variant) => {
       const committed = await profile(reset(variant));
@@ -287,4 +297,82 @@ describe("M-profile raw-binary analysis profile", () => {
     expect(coordinates(movedBase)).not.toEqual(coordinates(base));
     expect(coordinates(v8m)).not.toEqual(coordinates(base));
   });
+});
+
+describe("SuperH raw-binary analysis profile", () => {
+  const ghidra = () =>
+    new GhidraProvider(configFor({}), silentLogger, {}, host);
+  const profile = async (rawLoad: RawBinaryLoad) => {
+    const resolved = await ghidra().resolveAnalysisProfile({
+      path: "/tmp/rom.bin",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "raw-binary",
+      architecture: "superh",
+      availableArchitectures: ["superh"],
+      rawLoad,
+    });
+    if (!resolved.ok) throw resolved.error;
+    if (resolved.value.profile === null) throw new Error("expected a profile");
+    return resolved.value.profile;
+  };
+  const reset = (variant: ArchitectureVariant) =>
+    admittedRawLoad(
+      {
+        architecture: "superh",
+        architectureVariant: variant,
+        entryPoint: undefined,
+        baseAddress: "0x0",
+        fileBytes: 0x1000,
+      },
+      superhVectorTableWords(0x400, 0xffff8000),
+    );
+
+  it("commits code-pointer seeding on a legacy superh load", async () => {
+    const legacy = await profile(
+      admittedRawLoad({
+        architecture: "superh",
+        entryPoint: "0x0",
+        fileBytes: 8,
+      }),
+    );
+    expectCommittedProfile(legacy);
+    expect(legacy.parameters).toMatchObject({
+      language_id: "SuperH:BE:32:SH-2",
+      entry_point: "0x0",
+      code_pointer_seeding: GHIDRA_SH_CODE_POINTER_SEEDING,
+    });
+    for (const key of RAW_LOAD_KEYS)
+      expect(legacy.parameters).not.toHaveProperty(key);
+  });
+
+  it.each(
+    ARCHITECTURE_VARIANT_NAMES.filter(
+      (name) => ARCHITECTURE_VARIANTS[name].architecture === "superh",
+    ),
+  )(
+    "commits the %s decoder, seeding and raw_load without an entry context",
+    async (variant) => {
+      const committed = await profile(reset(variant));
+      expectCommittedProfile(committed);
+      expect(committed.parameters).toMatchObject({
+        language_id: GHIDRA_VARIANT_LANGUAGES[variant],
+        compiler_spec_id: "default",
+        processor_labels: "not-applied",
+        code_pointer_seeding: GHIDRA_SH_CODE_POINTER_SEEDING,
+        raw_load: {
+          version: 1,
+          base_address: "0x0",
+          architecture_variant: variant,
+          vector_table_address: "0x0",
+          entries: [{ address: "0x400", role: "reset", basis: "vector-table" }],
+        },
+      });
+      expect(committed.parameters).not.toHaveProperty("entry_context");
+      const raw = committed.parameters.raw_load as {
+        entries: Record<string, unknown>[];
+      };
+      expect(raw.entries[0]).not.toHaveProperty("isa_mode");
+    },
+  );
 });

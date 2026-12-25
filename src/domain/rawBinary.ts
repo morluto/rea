@@ -30,6 +30,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "m68k",
   "8051",
+  "superh",
 ] as const satisfies readonly BinaryArchitecture[];
 
 const RAW_BINARY_ARCHITECTURE_LIST = new Intl.ListFormat("en", {
@@ -179,11 +180,11 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
-        architecture === "m68k"
+        architecture === "m68k" ||
+        architecture === "superh"
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
-const VECTOR_TABLE_ALIGNMENT = 128n;
 const VECTOR_TABLE_READ_BYTES = 8;
 const VECTOR_TABLE_READ_LAST = BigInt(VECTOR_TABLE_READ_BYTES - 1);
 const selectionRejected = (
@@ -262,7 +263,13 @@ export const admitRawBinary = (input: {
     base = parsed.value;
   }
   if (entry !== undefined) {
-    if (variant !== undefined) {
+    if (variant !== undefined && variant.isaMode === undefined) {
+      if (entry.value % 2n !== 0n)
+        return selectionRejected(
+          `raw-binary ${variant.name} entry_point ${entry.canonical} must be 2-byte aligned`,
+          "entry_point",
+        );
+    } else if (variant !== undefined && variant.isaMode !== undefined) {
       if (entry.value % 2n !== 0n) {
         const codeAddress = hexAddress(entry.value - 1n);
         return selectionRejected(
@@ -296,9 +303,12 @@ export const admitRawBinary = (input: {
             }
           : undefined,
       );
-    else if (architecture.data === "m68k" && entry.value % 2n !== 0n)
+    else if (
+      (architecture.data === "m68k" || architecture.data === "superh") &&
+      entry.value % 2n !== 0n
+    )
       return selectionRejected(
-        `raw-binary m68k entry_point ${entry.canonical} must be 2-byte aligned`,
+        `raw-binary ${architecture.data} entry_point ${entry.canonical} must be 2-byte aligned`,
         "entry_point",
       );
   }
@@ -320,7 +330,12 @@ export const admitRawBinary = (input: {
     baseAddress: start.canonical,
     ...(variant === undefined
       ? {}
-      : { architectureVariant: variant.name, entryIsaMode: variant.isaMode }),
+      : {
+          architectureVariant: variant.name,
+          ...(variant.isaMode === undefined
+            ? {}
+            : { entryIsaMode: variant.isaMode }),
+        }),
   };
   if (entry !== undefined) {
     if (entry.value < start.value || entry.value > last)
@@ -352,9 +367,11 @@ export const admitRawBinary = (input: {
     if (!parsed.ok) return parsed;
     table = parsed.value;
   }
-  if (table.value % VECTOR_TABLE_ALIGNMENT !== 0n)
+  const layout = variant.vectorTable;
+  const alignment = BigInt(layout.alignment);
+  if (table.value % alignment !== 0n)
     return selectionRejected(
-      `raw-binary vector table at ${table.canonical} must be ${VECTOR_TABLE_ALIGNMENT}-byte aligned, as VTOR requires${
+      `raw-binary vector table at ${table.canonical} must be ${alignment}-byte aligned${layout.alignmentReason}${
         input.vectorTableAddress === undefined
           ? "; it is at base_address unless vector_table_address is given"
           : ""
@@ -368,7 +385,7 @@ export const admitRawBinary = (input: {
     );
   if (table.value + VECTOR_TABLE_READ_LAST > last)
     return selectionRejected(
-      `raw-binary file ends before the Reset vector at ${hexAddress(table.value + 4n)}; the vector table at ${table.canonical} needs ${VECTOR_TABLE_READ_BYTES} bytes`,
+      `raw-binary file ends before the ${layout.resetWord === 1 ? "Reset vector" : "initial stack pointer"} at ${hexAddress(table.value + 4n)}; the vector table at ${table.canonical} needs ${VECTOR_TABLE_READ_BYTES} bytes`,
       input.vectorTableAddress === undefined ? undefined : tableField,
     );
   return ok({
@@ -380,22 +397,37 @@ export const admitRawBinary = (input: {
           reason: `raw-binary vector table at ${table.canonical} could not be read in full`,
           constraint: "file_format_rejected",
         });
-      const reader = BinaryReader.fromView(words, true, "raw-binary");
-      const stackPointer = hexWord(reader.u32(0));
-      const resetWord = reader.u32(4);
+      const reader = BinaryReader.fromView(
+        words,
+        layout.byteOrder === "little",
+        "raw-binary",
+      );
+      const stackPointer = hexWord(reader.u32(4 * layout.stackPointerWord));
+      const resetWord = reader.u32(4 * layout.resetWord);
+      const resetAddress = hexAddress(
+        table.value + BigInt(4 * layout.resetWord),
+      );
       const reset = hexWord(resetWord);
       const observed = {
         vector_table_address: table.canonical,
         initial_stack_pointer: stackPointer,
         reset_vector: reset,
       };
-      if (resetWord % 2 === 0)
+      if (layout.resetBit0 === "thumb" && resetWord % 2 === 0)
         return selectionRejected(
-          `raw-binary Reset vector ${reset} at ${hexAddress(table.value + 4n)} is even; an M-profile Reset handler runs in Thumb state, so bit 0 must be set`,
+          `raw-binary Reset vector ${reset} at ${resetAddress} is even; an M-profile Reset handler runs in Thumb state, so bit 0 must be set`,
           undefined,
           observed,
         );
-      const code = BigInt(resetWord - 1);
+      if (layout.resetBit0 === "even" && resetWord % 2 !== 0)
+        return selectionRejected(
+          `raw-binary Reset vector ${reset} at ${resetAddress} is odd; ${layout.name} instructions are 2-byte aligned, so the reset PC must be even`,
+          undefined,
+          observed,
+        );
+      const code = BigInt(
+        layout.resetBit0 === "thumb" ? resetWord - 1 : resetWord,
+      );
       if (code < start.value || code > last)
         return selectionRejected(
           `raw-binary Reset vector ${reset} points to ${hexAddress(code)}, outside the image mapped at ${mapped}`,

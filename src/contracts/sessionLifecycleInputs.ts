@@ -82,12 +82,12 @@ export const openBinaryInputSchema = z
     architecture_variant: architectureVariantSchema
       .optional()
       .describe(
-        "ARM M-profile variant of a raw image (raw dumps do not record it), decoded in Thumb state. Requires format=raw-binary, architecture=arm and base_address; an odd entry_point is refused.",
+        "Processor variant of a raw image (raw dumps do not record it): an ARM M profile, decoded in Thumb state (architecture=arm), or SuperH sh-1, sh-2, sh-2e or sh-2a (architecture=superh). Requires format=raw-binary and base_address; an odd entry_point is refused.",
       ),
     vector_table_address: rawBinaryVectorTableAddressSchema
       .optional()
       .describe(
-        "Address of the M-profile vector table (0xhex) when it is not at base_address, such as after a bootloader header. Only when entry_point is omitted.",
+        "Address of the variant's vector table (0xhex) when it is not at base_address, such as after a bootloader header. Only when entry_point is omitted.",
       ),
     flash_offset: espFlashAddressSchema
       .optional()

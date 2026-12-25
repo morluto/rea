@@ -5,9 +5,10 @@ use their own format selection; see [GameCube DOL analysis](../ghidra-dol.md).
 
 REA admits a headerless executable when the caller supplies the CPU family and
 the address where file offset 0 should be mapped. That interpretation is not
-inferred from a `.bin` suffix or from unrecognized bytes. ARM M-profile images
-can also name their profile and take their entry from the vector table; see
-[ARM M-profile images](#arm-m-profile-images).
+inferred from a `.bin` suffix or from unrecognized bytes. ARM M-profile and
+SuperH images can also name their processor variant and take their entry from
+the vector table; see [ARM M-profile images](#arm-m-profile-images) and
+[SuperH images](#superh-images).
 
 ## Open and inspect
 
@@ -35,16 +36,16 @@ The example maps a 32-bit ARM-state image at `0x8000`. For `arm` without
 For Cortex-M firmware, select the Thumb decoder with `architecture_variant`.
 See [ARM M-profile images](#arm-m-profile-images).
 
-`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, or `8051`. `entry_point` is a
+`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, `8051`, or `superh`. `entry_point` is a
 hexadecimal address of the form `0x…`. The complete file is mapped starting at
 that address, and Ghidra seeds an `entry` function there before auto-analysis.
 Raw ARM entries without `architecture_variant` and AArch64 entries must be
 4-byte aligned; an ARM entry with an `architecture_variant` must be 2-byte
-aligned; m68k entries must be 2-byte aligned; x86, x86_64, 6502 and 8051 entries
+aligned; m68k and superh entries must be 2-byte aligned; x86, x86_64, 6502 and 8051 entries
 may be byte-aligned.
 For 6502 and 8051, the entry and complete mapped file must fit within `0x0000..0xffff`;
 images that cross the 16-bit boundary are rejected before provider startup.
-For m68k, the mapping must fit within `0x0..0xffffffff`.
+For m68k and superh, the mapping must fit within `0x0..0xffffffff`.
 `open_binary` and an open `binary_session` return the canonical `entry_point`
 for raw targets so callers can verify the selected mapping directly.
 Omitted `format` keeps header-based detection; architecture and entry without
@@ -52,7 +53,7 @@ Omitted `format` keeps header-based detection; architecture and entry without
 
 Ghidra imports a private snapshot with `BinaryLoader` and these generic
 languages and compiler specifications. Each family has one fixed byte order:
-m68k and 8051 are big-endian and the others are little-endian.
+m68k, 8051 and superh are big-endian and the others are little-endian.
 
 | architecture | language_id           | compiler_spec_id |
 | ------------ | --------------------- | ---------------- |
@@ -63,6 +64,7 @@ m68k and 8051 are big-endian and the others are little-endian.
 | 6502         | `6502:LE:16:default`  | `default`        |
 | m68k         | `68000:BE:32:default` | `default`        |
 | 8051         | `8051:BE:16:default`  | `default`        |
+| superh       | `SuperH:BE:32:SH-2`   | `default`        |
 
 Compiler specifications select analysis conventions; they do not identify the
 original compiler or ABI of a headerless target. Ghidra's x86 languages do not
@@ -180,6 +182,81 @@ image attests that the seeded entry is the only one.
 `npm run verify:ghidra:cortex-m` checks this lane against real Ghidra 12.2
 with source-owned fixtures and LLVM as the decoding oracle; see
 [testing lanes](../testing-lanes.md).
+
+## SuperH images
+
+SH-1, SH-2, SH-2E and SH-2A parts, such as the SH7055 and SH7058 in many engine
+control units, fetch their power-on reset PC and SP from an exception vector
+table at address 0. A ROM read from such a part maps at `0x0`:
+
+```bash
+rea inspect /absolute/path/to/rom.bin --target-format raw-binary --architecture superh --architecture-variant sh-2e --base-address 0x0 --provider ghidra --json
+```
+
+```json
+{
+  "name": "open_binary",
+  "arguments": {
+    "path": "/absolute/path/to/rom.bin",
+    "format": "raw-binary",
+    "architecture": "superh",
+    "architecture_variant": "sh-2e",
+    "base_address": "0x0",
+    "provider_id": "ghidra"
+  }
+}
+```
+
+`architecture_variant` names the SuperH part and selects the Ghidra decoder:
+
+| architecture_variant | Profile | language_id          | compiler_spec_id |
+| -------------------- | ------- | -------------------- | ---------------- |
+| `sh-1`               | SH-1    | `SuperH:BE:32:SH-1`  | `default`        |
+| `sh-2`               | SH-2    | `SuperH:BE:32:SH-2`  | `default`        |
+| `sh-2e`              | SH-2E   | `SuperH:BE:32:SH-2A` | `default`        |
+| `sh-2a`              | SH-2A   | `SuperH:BE:32:SH-2A` | `default`        |
+
+Of Ghidra 12.2's SuperH languages, only SH-2A defines FPU instructions, so
+SH-2E (SH-2 with a single-precision FPU) uses the SH-2A decoder. That decoder
+does not refuse SH-2A-only instructions or double-precision FPU forms, which an
+SH-2E does not execute; `sh-2e` results say so. `sh-2` results note that FPU
+code needs `sh-2e`. Without a variant, `superh` uses SH-2 with the legacy
+inputs: file offset 0 maps at `entry_point`.
+
+The inputs follow the M-profile rules above, with the SuperH table layout:
+
+- Without `entry_point`, REA reads the table at `vector_table_address`, or at
+  `base_address` when that is omitted. Vector 0 is the power-on reset PC and
+  vector 1 the power-on reset SP, both big-endian longwords. The PC is the entry
+  unchanged; the SP is recorded as observed and not validated.
+- The table must be 4-byte aligned, as longword vector reads require, and lie
+  inside the mapped image. A named `vector_table_address` reads a copy, for
+  example one placed after a boot header; the CPU itself reads address 0.
+- REA refuses a reset PC that is odd (SuperH instructions are 16-bit), that
+  points outside the mapped image or into the 8 table bytes it read, or that
+  lies past the end of the file, with the observed words in
+  `details.diagnostics`, as for M-profile.
+- An explicit `entry_point` must be even.
+
+SuperH has one instruction set, so entries carry no `isa_mode` and no context
+register is seeded. `superh.pspec` defines no default labels; the variant load
+still commits `processor_labels: not-applied`, as every variant load does.
+
+SH firmware commonly dispatches tasks through tables of 32-bit code pointers
+that Ghidra's auto-analysis does not follow. Every superh load, with or without
+a variant, commits `code_pointer_seeding: sh-prologue-pointers-v1` to its
+analysis profile. Before auto-analysis, REA's preparation script scans each
+4-byte-aligned longword in initialized memory and seeds a function at each
+value that is even, at least `0x100`, inside the image, and whose target begins
+with `sts.l pr,@-r15` or `mov.l rM,@-r15` and disassembles. It creates
+functions, not entry points, so the load image still attests that the seeded
+entry is the only external entry. This is a heuristic: it can miss tasks with
+other prologues, and a data longword that happens to point at such a word
+becomes a function. Every result of the session states it, and the Ghidra
+script log records the candidate and seeded counts.
+
+`npm run verify:ghidra:superh` checks this lane against real Ghidra 12.2 with a
+source-owned fixture; see [testing lanes](../testing-lanes.md).
 
 ### Identity and Evidence
 
@@ -336,9 +413,14 @@ There is no source-owned `verify:ghidra:8051` lane yet.
   [`inspect_firmware_architecture_candidates`](../guides/firmware/firmware-architecture-candidates.md)
   to inspect ranked CPU, endianness, and Cortex-M base-address candidates
   offline first.
-- Big-endian ARM is unsupported; m68k and 8051 are the big-endian families.
-  `architecture_variant` names only the ARM M profiles; no other processor of a
-  family, such as the 65C02 or ColdFire, can be selected.
+- Big-endian ARM is unsupported; m68k, 8051 and superh are the big-endian
+  families. `architecture_variant` names only the ARM M profiles and SuperH
+  SH-1, SH-2, SH-2E and SH-2A; no other processor of a family, such as the
+  65C02, ColdFire, SH-3 or SH-4, can be selected.
+- A SuperH load maps only the file. On-chip RAM, peripheral registers and cache
+  are not created, and only the power-on reset vectors are read; other
+  exception vectors are neither labels nor entries. Code-pointer seeding is a
+  heuristic, as described in [SuperH images](#superh-images).
 - An M-profile load maps one segment: the file at its base. SRAM, peripheral and
   system blocks are not created, and only the Reset vector is read. Ghidra's
   processor-defined vector labels are not applied, so other vectors are neither

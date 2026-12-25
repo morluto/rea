@@ -233,6 +233,7 @@ export interface GhidraRawBinaryImport {
   readonly entryPoint: string;
   readonly entryContext?: { readonly register: string; readonly value: string };
   readonly applyProcessorLabels?: false;
+  readonly codePointerSeeding?: string;
 }
 
 export interface GhidraHeadlessLauncherOptions {
@@ -1148,6 +1149,7 @@ export const ghidraHeadlessArguments = (
           rawBinary.entryContext === undefined
             ? "language-default"
             : `${rawBinary.entryContext.register}=${rawBinary.entryContext.value}`,
+          rawBinary.codePointerSeeding ?? "none",
         ]),
     ...(gamecubeDol === undefined
       ? []

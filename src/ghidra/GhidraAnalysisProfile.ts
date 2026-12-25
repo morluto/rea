@@ -41,6 +41,7 @@ import {
 import {
   GHIDRA_RAW_ENTRY_CONTEXT,
   ghidraRawBinaryLanguage,
+  ghidraRawCodePointerSeeding,
   ghidraVariantProcessorLabels,
 } from "./GhidraRawBinaryLanguage.js";
 import { isLegacyRawLoad, rawLoadIdentity } from "../domain/rawBinary.js";
@@ -237,6 +238,7 @@ export const resolveGhidraAnalysisProfile = async (
     const processorLabels = ghidraVariantProcessorLabels(
       rawLoad.architectureVariant,
     );
+    const codePointerSeeding = ghidraRawCodePointerSeeding(target.architecture);
     return Promise.resolve(
       ok({
         profile: createProfile({
@@ -257,6 +259,9 @@ export const resolveGhidraAnalysisProfile = async (
           ...(processorLabels === undefined
             ? {}
             : { processor_labels: processorLabels }),
+          ...(codePointerSeeding === undefined
+            ? {}
+            : { code_pointer_seeding: codePointerSeeding }),
           ...analyzerParameters,
         }),
       }),

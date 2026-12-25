@@ -16,7 +16,7 @@ it("documents every architecture variant with its Ghidra decoder", async () => {
   );
   const rows = content
     .split("\n")
-    .filter((line) => /^\|\s*`armv/u.test(line))
+    .filter((line) => /^\|\s*`(?:armv|sh-)/u.test(line))
     .map((line) =>
       line
         .split("|")

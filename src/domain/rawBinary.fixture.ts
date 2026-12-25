@@ -22,6 +22,17 @@ export const vectorTableWords = (
   return words;
 };
 
+export const superhVectorTableWords = (
+  resetPc: number,
+  initialStackPointer: number,
+): Uint8Array => {
+  const words = new Uint8Array(8);
+  const view = new DataView(words.buffer);
+  view.setUint32(0, resetPc, false);
+  view.setUint32(4, initialStackPointer, false);
+  return words;
+};
+
 export const admittedRawLoad = (
   selection: Parameters<typeof admitRawBinary>[0],
   words?: Uint8Array,

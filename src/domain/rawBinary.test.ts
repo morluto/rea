@@ -15,9 +15,15 @@ import {
 import {
   ARCHITECTURE_VARIANT_NAMES,
   ARCHITECTURE_VARIANTS,
+  M_PROFILE_VECTOR_TABLE,
+  SUPERH_VECTOR_TABLE,
   type ArchitectureVariant,
 } from "./architectureVariant.js";
-import { admittedRawLoad, vectorTableWords } from "./rawBinary.fixture.js";
+import {
+  admittedRawLoad,
+  superhVectorTableWords,
+  vectorTableWords,
+} from "./rawBinary.fixture.js";
 
 describe("headerless entry points", () => {
   it("canonicalizes equivalent hex spellings without dropping the source", () => {
@@ -258,63 +264,66 @@ describe("raw-binary 32-bit x86 and 64-bit address boundary checks", () => {
   });
 });
 
-describe("m68k raw-binary admission", () => {
-  it("admits even m68k entries up to the 32-bit address boundary", () => {
-    for (const [entryPoint, fileBytes] of [
-      ["0x0", 8],
-      ["0x1000", 8],
-      ["0xfffffffe", 2],
-    ] as const) {
-      const result = admitRawBinary({
-        architecture: "m68k",
-        entryPoint,
-        fileBytes,
-      });
-      if (!result.ok) throw new Error(result.error.reason);
-      expect(result.value).toEqual({
-        architecture: "m68k",
-        load: {
-          baseAddress: entryPoint,
+describe.each(["m68k", "superh"] as const)(
+  "%s raw-binary admission",
+  (family) => {
+    it("admits even entries up to the 32-bit address boundary", () => {
+      for (const [entryPoint, fileBytes] of [
+        ["0x0", 8],
+        ["0x1000", 8],
+        ["0xfffffffe", 2],
+      ] as const) {
+        const result = admitRawBinary({
+          architecture: family,
           entryPoint,
-          entrySource: { kind: "caller" },
-        },
-      });
-    }
-  });
-  it.each(["0x1", "0x1001", "0x1003", "0xffffffff"])(
-    "rejects the odd m68k entry %s before provider selection",
-    (entryPoint) => {
-      expect(
-        admitRawBinary({ architecture: "m68k", entryPoint, fileBytes: 2 }),
-      ).toEqual({
-        ok: false,
-        error: {
-          reason: `raw-binary m68k entry_point ${entryPoint} must be 2-byte aligned`,
-          constraint: "load_selection_rejected",
-          field: "entry_point",
-        },
-      });
-    },
-  );
-  it.each([
-    ["0x100000000", 2],
-    ["0xfffffffe", 4],
-  ])(
-    "rejects an m68k mapping at %s with %i bytes that exceeds 32 bits",
-    (entryPoint, fileBytes) => {
-      expect(
-        admitRawBinary({ architecture: "m68k", entryPoint, fileBytes }),
-      ).toEqual({
-        ok: false,
-        error: {
-          reason: `raw-binary mapping from ${entryPoint} must fit in the m68k address width`,
-          constraint: "load_selection_rejected",
-          field: "entry_point",
-        },
-      });
-    },
-  );
-});
+          fileBytes,
+        });
+        if (!result.ok) throw new Error(result.error.reason);
+        expect(result.value).toEqual({
+          architecture: family,
+          load: {
+            baseAddress: entryPoint,
+            entryPoint,
+            entrySource: { kind: "caller" },
+          },
+        });
+      }
+    });
+    it.each(["0x1", "0x1001", "0x1003", "0xffffffff"])(
+      "rejects the odd entry %s before provider selection",
+      (entryPoint) => {
+        expect(
+          admitRawBinary({ architecture: family, entryPoint, fileBytes: 2 }),
+        ).toEqual({
+          ok: false,
+          error: {
+            reason: `raw-binary ${family} entry_point ${entryPoint} must be 2-byte aligned`,
+            constraint: "load_selection_rejected",
+            field: "entry_point",
+          },
+        });
+      },
+    );
+    it.each([
+      ["0x100000000", 2],
+      ["0xfffffffe", 4],
+    ])(
+      "rejects a mapping at %s with %i bytes that exceeds 32 bits",
+      (entryPoint, fileBytes) => {
+        expect(
+          admitRawBinary({ architecture: family, entryPoint, fileBytes }),
+        ).toEqual({
+          ok: false,
+          error: {
+            reason: `raw-binary mapping from ${entryPoint} must fit in the ${family} address width`,
+            constraint: "load_selection_rejected",
+            field: "entry_point",
+          },
+        });
+      },
+    );
+  },
+);
 
 describe("raw-binary selection pairing", () => {
   it("requires architecture and entry with format=raw-binary", () => {
@@ -357,7 +366,7 @@ describe("raw-binary admission results", () => {
   // after raw 8051 joined the refusal's family list (substituting the old
   // list back reproduces ccc75843c2abfca5…).
   const ADMISSION_GRID_SHA256 =
-    "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
+    "f0feafa1e6eaf71b8ebd71365a90a8403f1e88cfaa5e3de2ebcbbb4993bad037";
   const PAIRING_GRID_SHA256 =
     "a26d5c49eefdc641524c0f031351778c00c1d367022ffaf40514560507ad9bbb";
   const architectures = [
@@ -579,6 +588,13 @@ describe("raw-binary base address admission", () => {
 
 const vectorWords = vectorTableWords;
 
+const M_PROFILE_VARIANTS = ARCHITECTURE_VARIANT_NAMES.filter(
+  (name) => ARCHITECTURE_VARIANTS[name].vectorTable === M_PROFILE_VECTOR_TABLE,
+);
+const SUPERH_VARIANTS = ARCHITECTURE_VARIANT_NAMES.filter(
+  (name) => ARCHITECTURE_VARIANTS[name].vectorTable === SUPERH_VECTOR_TABLE,
+);
+
 const vectorTableRead = (
   variant: ArchitectureVariant,
   selection: {
@@ -599,10 +615,11 @@ const vectorTableRead = (
   return result.value;
 };
 
-describe.each(ARCHITECTURE_VARIANT_NAMES)(
+describe.each(M_PROFILE_VARIANTS)(
   "raw-binary %s explicit entry admission",
   (variant) => {
-    const { architecture, isaMode } = ARCHITECTURE_VARIANTS[variant];
+    const { architecture } = ARCHITECTURE_VARIANTS[variant];
+    const isaMode = "thumb";
 
     it("admits an even Thumb entry that generic ARM would refuse", () => {
       expect(
@@ -671,10 +688,11 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
   },
 );
 
-describe.each(ARCHITECTURE_VARIANT_NAMES)(
+describe.each(M_PROFILE_VARIANTS)(
   "raw-binary %s vector-table admission",
   (variant) => {
-    const { architecture, isaMode } = ARCHITECTURE_VARIANTS[variant];
+    const { architecture } = ARCHITECTURE_VARIANTS[variant];
+    const isaMode = "thumb";
     const derived = (selection: Parameters<typeof vectorTableRead>[1]) =>
       vectorTableRead(variant, selection);
 
@@ -804,6 +822,138 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
     );
   },
 );
+
+describe.each(SUPERH_VARIANTS)("raw-binary %s admission", (variant) => {
+  const superh = (selection: {
+    readonly entryPoint?: string;
+    readonly vectorTableAddress?: string;
+    readonly baseAddress?: string;
+    readonly fileBytes?: number;
+  }) =>
+    admitRawBinary({
+      architecture: "superh",
+      architectureVariant: variant,
+      baseAddress: "0x0",
+      entryPoint: undefined,
+      fileBytes: 0x1000,
+      ...selection,
+    });
+  const read = (selection: Parameters<typeof superh>[0] = {}) => {
+    const result = superh(selection);
+    if (!result.ok) throw new Error(result.error.reason);
+    if (!("admit" in result.value))
+      throw new Error("expected a vector-table read");
+    return result.value;
+  };
+
+  it("admits an even caller entry with no instruction-set mode", () => {
+    expect(superh({ entryPoint: "0x400" })).toEqual({
+      ok: true,
+      value: {
+        architecture: "superh",
+        load: {
+          baseAddress: "0x0",
+          architectureVariant: variant,
+          entryPoint: "0x400",
+          entrySource: { kind: "caller" },
+        },
+      },
+    });
+  });
+
+  it("refuses an odd caller entry", () => {
+    expect(superh({ entryPoint: "0x401" })).toEqual({
+      ok: false,
+      error: {
+        reason: `raw-binary ${variant} entry_point 0x401 must be 2-byte aligned`,
+        constraint: "load_selection_rejected",
+        field: "entry_point",
+      },
+    });
+  });
+
+  it("reads the reset PC from big-endian vector 0 and the SP from vector 1", () => {
+    const table = read();
+    expect(table).toMatchObject({ fileOffset: 0, byteLength: 8 });
+    expect(table.admit(superhVectorTableWords(0x400, 0xffff8000))).toEqual({
+      ok: true,
+      value: {
+        architecture: "superh",
+        load: {
+          baseAddress: "0x0",
+          architectureVariant: variant,
+          entryPoint: "0x400",
+          entrySource: {
+            kind: "vector-table",
+            address: "0x0",
+            resetVector: "0x00000400",
+            initialStackPointer: "0xffff8000",
+          },
+        },
+      },
+    });
+  });
+
+  it("reads a vector table copy at a 4-byte-aligned address", () => {
+    const table = read({ vectorTableAddress: "0x104" });
+    expect(table.fileOffset).toBe(0x104);
+    expect(table.admit(superhVectorTableWords(0x200, 0))).toMatchObject({
+      ok: true,
+      value: { load: { entryPoint: "0x200" } },
+    });
+  });
+
+  it("refuses a vector table that is not 4-byte aligned", () => {
+    expect(superh({ vectorTableAddress: "0x102" })).toEqual({
+      ok: false,
+      error: {
+        reason:
+          "raw-binary vector table at 0x102 must be 4-byte aligned, as longword vector reads require",
+        constraint: "load_selection_rejected",
+        field: "vector_table_address",
+      },
+    });
+  });
+
+  it("refuses an image too short for both vectors", () => {
+    expect(superh({ fileBytes: 4 })).toMatchObject({
+      ok: false,
+      error: {
+        reason:
+          "raw-binary file ends before the initial stack pointer at 0x4; the vector table at 0x0 needs 8 bytes",
+      },
+    });
+  });
+
+  it.each([
+    [
+      0x401,
+      "raw-binary Reset vector 0x00000401 at 0x0 is odd; SuperH instructions are 2-byte aligned, so the reset PC must be even",
+    ],
+    [
+      0x2000,
+      "raw-binary Reset vector 0x00002000 points to 0x2000, outside the image mapped at 0x0..0xfff",
+    ],
+    [
+      0x4,
+      "raw-binary Reset vector 0x00000004 points to 0x4, inside the vector-table words read at 0x0",
+    ],
+  ] as const)("refuses reset PC %i", (resetPc, reason) => {
+    const result = read().admit(superhVectorTableWords(resetPc, 0xffff8000));
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        reason,
+        constraint: "load_selection_rejected",
+        diagnostics: {
+          vector_table_address: "0x0",
+          initial_stack_pointer: "0xffff8000",
+          reset_vector: `0x${resetPc.toString(16).padStart(8, "0")}`,
+        },
+      },
+    });
+  });
+});
 
 describe("raw-binary variant pairing at admission", () => {
   it("refuses a variant of another family and an unknown variant", () => {
