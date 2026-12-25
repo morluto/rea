@@ -282,8 +282,7 @@ const componentTruncation = (
 
 const requireFileCovers = (
   fileSize: number,
-  headerSize: number,
-  componentStart: number,
+  headerOccupied: number,
   ranges: readonly (BootImageRange | null)[],
 ): number => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
@@ -293,12 +292,12 @@ const requireFileCovers = (
       range === null || range.size === 0
         ? end
         : Math.max(end, endOf(range.offset, range.size)),
-    headerSize,
+    headerOccupied,
   );
   if (dataEnd > fileSize)
     throw componentTruncation(
       `image is truncated: components end at byte ${dataEnd} but the file is ${fileSize} bytes`,
-      componentStart,
+      headerOccupied,
       fileSize,
       dataEnd,
     );
@@ -618,7 +617,7 @@ const parseLegacyBoot = (
     components,
     limitations,
   );
-  const dataEnd = requireFileCovers(fileSize, headerSize, pageSize, components);
+  const dataEnd = requireFileCovers(fileSize, pageSize, components);
   return bootParse({
     structSize,
     imageKind: "boot",
@@ -679,12 +678,7 @@ const parseModernBoot = (
     ["ramdisk", ramdiskSize, null],
     ["signature", signatureSize, null],
   );
-  const dataEnd = requireFileCovers(
-    fileSize,
-    headerSize,
-    BOOT_V3_PAGE_SIZE,
-    components,
-  );
+  const dataEnd = requireFileCovers(fileSize, BOOT_V3_PAGE_SIZE, components);
   return bootParse({
     structSize,
     imageKind: "boot",
@@ -826,12 +820,7 @@ const parseVendorHeader = (
     );
   const section = { offset: sectionOffset, size: vendorRamdiskSize };
   const declared = [...components, section, tableRange];
-  const dataEnd = requireFileCovers(
-    fileSize,
-    headerSize,
-    headerOccupied,
-    declared,
-  );
+  const dataEnd = requireFileCovers(fileSize, headerOccupied, declared);
   if (table !== null)
     requireVendorTableCapacity(table.entryCount, table.entrySize);
   return bootParse({

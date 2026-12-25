@@ -896,3 +896,28 @@ it("refuses an AVB footer with a major version libavb does not support", () => {
     );
   }
 });
+
+const headerOnlyBoot = (version: 0 | 1 | 2 | 3 | 4): Buffer =>
+  buildBootImage({
+    version,
+    kernel: Buffer.alloc(0),
+    ramdisk: Buffer.alloc(0),
+  });
+
+it.each([
+  ["boot v0", headerOnlyBoot(0), 1632, 2048],
+  ["boot v1", headerOnlyBoot(1), 1648, 2048],
+  ["boot v2", headerOnlyBoot(2), 1660, 2048],
+  ["boot v3", headerOnlyBoot(3), 1580, 4096],
+  ["boot v4", headerOnlyBoot(4), 1584, 4096],
+  ["vendor boot v3", buildVendorBootImage({ version: 3 }), 2112, 4096],
+  ["vendor boot v4", buildVendorBootImage({ version: 4 }), 2128, 4096],
+])(
+  "rejects %s ending before its page-aligned header",
+  (_name, image, end, offset) => {
+    expect(failed(image.subarray(0, end))).toMatchObject({
+      kind: "truncated",
+      failure: { field: "components", offset },
+    });
+  },
+);
