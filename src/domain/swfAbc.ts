@@ -74,10 +74,7 @@ const readPools = (
     null as (typeof namespaces)[number] | "multiple",
     () => {
       const count = input.uint();
-      if (count === 1) {
-        const ns = input.index(namespaces);
-        return ns?.kind === 22 ? ns : null;
-      }
+      if (count === 1) return input.index(namespaces);
       let valid = count > 1;
       input.repeat(count, () => {
         if (!input.index(namespaces)) valid = false;
@@ -108,6 +105,7 @@ const readPools = (
         const name = input.index(strings);
         const ns = set ? input.index(namespaceSets) : single;
         if (ns === null || !name) return null;
+        if (set && ns !== "multiple" && ns.kind !== 22) return null;
         if (kind === 13 || kind === 14) {
           budget.charge(16, () => new ScriptStop("limited", input.offset));
           attributeNames.set(id, name);
@@ -167,9 +165,13 @@ const readPools = (
       case 27:
       case 28: {
         const ns = input.index(namespaceSets);
-        if (ns !== "multiple" && ns?.name !== "") break;
-        if (kind === 27 && ns !== "multiple") indexedNames.add(id);
-        else {
+        const publicKey = ns !== "multiple" && ns?.kind === 22 && !ns.name;
+        if (kind === 27 && publicKey) indexedNames.add(id);
+        else if (
+          ns === "multiple" ||
+          publicKey ||
+          (kind === 28 && ns?.kind === 23)
+        ) {
           budget.charge(16, () => new ScriptStop("limited", input.offset));
           lateMultinames.set(id, kind === 27 ? "multinameL" : "multinameLA");
         }

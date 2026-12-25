@@ -843,8 +843,14 @@ For indexed reads, writes and calls such as `(items)[key](value)`, bracket
 notation means the runtime name uses the single public namespace. A read
 that searches several namespaces keeps the pool index and key together,
 as in `AVM2.getproperty(items, AVM2.multinameL(3, key))`. A computed XML
-attribute uses `AVM2.multinameLA(4, key)` instead. The enclosing
+attribute uses `AVM2.multinameLA(4, key)` instead. On a read, the enclosing
 `getproperty` or `getdescendants` tells you where the search starts.
+
+For a write such as `row.@[key] = value`, the listing shows
+`AVM2.setproperty(row, AVM2.multinameLA(4, key), value)`. It evaluates
+the receiver, key and replacement in that order. A deletion such as
+`delete row.@id` uses `AVM2.deleteproperty(row, AVM2.attribute(2, "id"))`.
+Its Boolean result can appear in a condition or a return value.
 
 For `RTQName`, a literal `pushnamespace` can supply the public or built-in
 AS3 namespace. For `RTQNameL`, the key also comes from the stack and the
