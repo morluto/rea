@@ -2188,6 +2188,16 @@ it.each([
     },
   ],
   [
+    "scripts/lib/ownership-ps-trace.mjs",
+    {
+      binary_layout: true,
+      evm: true,
+      recorded_crash: true,
+      browser: false,
+      package: false,
+    },
+  ],
+  [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
       browser: true,

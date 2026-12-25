@@ -62,6 +62,7 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
 const VERIFIER_MCP_OWNER = "scripts/lib/verifier-mcp-owner.mjs";
+const OWNERSHIP_PS_TRACE = "scripts/lib/ownership-ps-trace.mjs";
 const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
@@ -659,6 +660,7 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "scripts/verify-binary-layout.mjs",
     VERIFIER_MCP_OWNER,
+    OWNERSHIP_PS_TRACE,
     "scripts/lib/elf-section-name-fixtures.mjs",
     "scripts/lib/large-result-mcp.mjs",
     "scripts/fixtures/binary-layout*",
@@ -688,6 +690,7 @@ const PATH_SCOPES = {
     "src/resources/ArtifactReader.ts",
     "scripts/verify-evm-interface.mjs",
     VERIFIER_MCP_OWNER,
+    OWNERSHIP_PS_TRACE,
     "scripts/verify-solidity-metadata.mjs",
     "scripts/verify-solidity-source-map.mjs",
     "scripts/fixtures/evm-interface.sol",
@@ -770,6 +773,7 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "scripts/verify-recorded-crash.mjs",
     "scripts/verify/recorded-crash/**",
+    OWNERSHIP_PS_TRACE,
     "scripts/lib/recorded-core-fixtures.py",
     "scripts/fixtures/recorded-crash.c",
     "third_party/pwndbg/**",
