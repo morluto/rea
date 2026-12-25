@@ -1224,6 +1224,7 @@ it.each([
   "false && independent",
   "true || independent",
   "0 ?? independent",
+  "!1 ?? independent",
   "(({}) ?? independent) as unknown",
 ])("keeps literal-inactive query branches independent: %s", (expression) => {
   const facts = analyze(
@@ -1240,6 +1241,8 @@ it.each([
   "true && independent",
   "false || independent",
   "null ?? independent",
+  "void 0 ?? independent",
+  "((void 0) as unknown) ?? independent",
 ])("owns literal-selected query branches: %s", (expression) => {
   const facts = analyze(
     `const independent={path:'/query-data',component:Preview};router.push({pathname:'/users',query:${expression}});`,

@@ -7,6 +7,7 @@ import {
   stringValue,
   semanticMemberChain,
   isObjectPrototypeSetter,
+  isNullishJavaScriptSyntax,
   semanticStaticPropertyName,
   staticJavaScriptTruthiness,
   semanticStaticPropertyKey,
@@ -239,7 +240,9 @@ const isNavigationDataEdge = (node: t.Node, parent: t.Node | null): boolean => {
     if (parent.operator === "||")
       return node === parent.left || truthiness !== true;
     return (
-      node === parent.left || truthiness === undefined || t.isNullLiteral(left)
+      node === parent.left ||
+      truthiness === undefined ||
+      isNullishJavaScriptSyntax(left)
     );
   }
   if (t.isSequenceExpression(parent)) return node === parent.expressions.at(-1);
