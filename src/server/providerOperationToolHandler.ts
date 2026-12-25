@@ -199,7 +199,9 @@ export const createProviderOperationToolHandler =
               error.operation === "close_binary";
             const completedDirectoryInventory =
               pathInspection &&
-              primary.carriesCleanup &&
+              (primary.carriesCleanup ||
+                (primary instanceof ArtifactOperationError &&
+                  primary.reason === "cancelled")) &&
               isDirectoryInventoryEvidence(error.partialObservation);
             const retainPartialInventory =
               completedFileInventory ||

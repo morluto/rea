@@ -9,7 +9,7 @@
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Retrieve a completed file inventory by Evidence ID when MCP `inspect_artifact` reports that its inspection session could not close. [#740](https://github.com/morluto/rea/issues/740).
-- Retrieve completed directory inventory as Evidence when MCP `inspect_artifact` reports that the directory reader could not close. [#740](https://github.com/morluto/rea/issues/740).
+- Keep completed directory inventory recoverable when MCP `inspect_artifact` is cancelled during reader cleanup or reports a reader close failure. [#740](https://github.com/morluto/rea/issues/740).
 
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
 

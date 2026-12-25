@@ -54,6 +54,8 @@ import {
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { mcpTest as it, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -203,6 +205,11 @@ it.for(["retained", "refused"] as const)(
   },
 );
 
+const directoryCleanupFailure = (reason: string) =>
+  new ArtifactReaderFailure("io", reason, {
+    cleanup: { reason, resources: ["directory reader"] },
+  });
+
 it.for([
   { retention: "retained", cleanupPending: true },
   { retention: "refused", cleanupPending: true },
@@ -215,15 +222,15 @@ it.for([
     await writeFile(member, "fixture");
     const session = await createArtifactBinarySession({});
     ownArtifactSession(session, onTestFinished);
-    const failure = (reason: string) =>
-      new ArtifactReaderFailure("io", reason, {
-        cleanup: { reason, resources: ["directory reader"] },
-      });
     const close = vi
       .spyOn(DirectoryArtifactReader.prototype, "close")
-      .mockRejectedValueOnce(failure("initial reader close refusal"));
+      .mockRejectedValueOnce(
+        directoryCleanupFailure("initial reader close refusal"),
+      );
     if (cleanupPending)
-      close.mockRejectedValueOnce(failure("latest reader close refusal"));
+      close.mockRejectedValueOnce(
+        directoryCleanupFailure("latest reader close refusal"),
+      );
     const recordEvidence = session.recordEvidence.bind(session);
     const writer = vi
       .spyOn(session, "recordEvidence")
@@ -310,6 +317,121 @@ it.for([
       });
     } finally {
       writer.mockRestore();
+      close.mockRestore();
+      await mcp.close();
+    }
+  },
+);
+
+it.for(["closed", "recovered", "pending", "incomplete scan"] as const)(
+  "retains only completed directory inventory after cancellation with %s",
+  async (outcome, { mcp, onTestFinished }) => {
+    const root = await createTestTempDirectory("rea-directory-cancel-mcp-");
+    const member = join(root, "member.bin");
+    await writeFile(member, "fixture");
+    const session = await createArtifactBinarySession({});
+    ownArtifactSession(session, onTestFinished);
+    const client = await connect(
+      mcp,
+      session,
+      "directory-inventory-cancellation",
+    );
+    const initialRecords = session.recordsForAnalysis().length;
+    const gate = phaseGate();
+    const controller = new AbortController();
+    const toolCall = observeToolCall("inspect_artifact", { kind: "none" });
+    const enumeration = DirectoryArtifactReader.prototype.entries;
+    let scanSignal: AbortSignal | undefined;
+    const entries = vi
+      .spyOn(DirectoryArtifactReader.prototype, "entries")
+      .mockImplementation(async function* (
+        this: DirectoryArtifactReader,
+        ...args
+      ) {
+        scanSignal = args[0];
+        if (outcome === "incomplete scan") await gate.hold();
+        yield* enumeration.apply(this, args);
+      });
+    const closeReader = DirectoryArtifactReader.prototype.close;
+    const close = vi
+      .spyOn(DirectoryArtifactReader.prototype, "close")
+      .mockImplementationOnce(async function (this: DirectoryArtifactReader) {
+        if (outcome !== "incomplete scan") await gate.hold();
+        if (outcome !== "closed")
+          throw directoryCleanupFailure("initial reader close refusal");
+        await closeReader.call(this);
+      });
+    const pending = outcome === "pending" || outcome === "incomplete scan";
+    if (pending)
+      close.mockRejectedValueOnce(
+        directoryCleanupFailure("latest reader close refusal"),
+      );
+    const request = client
+      .callTool(
+        {
+          name: "inspect_artifact",
+          arguments: {
+            path: root,
+            detail: "complete",
+            artifact_limits: { expanded_bytes: 4096 },
+          },
+        },
+        { signal: controller.signal },
+      )
+      .then(
+        () => "fulfilled",
+        () => "cancelled",
+      );
+    const waiting = new Promise<never>(() => undefined);
+    try {
+      await gate.reached(request, "directory inventory cancellation");
+      controller.abort();
+      await toolCall.cancelled(waiting, "MCP cancellation delivered");
+      expect(scanSignal?.aborted).toBe(true);
+      gate.release();
+      await expect(request).resolves.toBe("cancelled");
+      await toolCall.settled(waiting, "cancelled directory inventory settled");
+      expect(toolCall.replies).toEqual([]);
+      expect(close).toHaveBeenCalledTimes(outcome === "closed" ? 1 : 2);
+      const recorded = session.recordsForAnalysis().slice(initialRecords);
+      await callOk(client, "close_binary");
+      expect(close).toHaveBeenCalledTimes(
+        pending ? 3 : outcome === "closed" ? 1 : 2,
+      );
+      expect(
+        close.mock.contexts.every((owner) => owner === close.mock.contexts[0]),
+      ).toBe(true);
+      await expect(client.ping()).resolves.toEqual({});
+      if (outcome === "incomplete scan") {
+        expect(recorded).toEqual([]);
+        return;
+      }
+      expect(recorded).toHaveLength(1);
+      const inventory = recorded[0]!;
+      await rm(member);
+      const resource = await client.readResource({
+        uri: retainedEvidenceUri(inventory.evidence_id),
+      });
+      const [content] = resource.contents;
+      if (content === undefined || !("text" in content))
+        throw new Error("Expected retained inventory as a text resource");
+      expect(parseEvidence(JSON.parse(content.text))).toMatchObject({
+        evidence_id: inventory.evidence_id,
+        operation: "inventory_artifact",
+        normalized_result: {
+          effective_limits: { expanded_bytes: 4096 },
+          coverage: { status: "complete" },
+          occurrences: expect.arrayContaining([
+            expect.objectContaining({ logical_path: "member.bin" }),
+          ]),
+        },
+      });
+    } finally {
+      controller.abort();
+      gate.release();
+      await request;
+      toolCall.restore();
+      entries.mockRestore();
       close.mockRestore();
       await mcp.close();
     }

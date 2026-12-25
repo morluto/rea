@@ -155,8 +155,7 @@ export class ArtifactProvider implements AnalysisProvider {
           } catch (cause: unknown) {
             if (
               !(cause instanceof ArtifactReaderFailure) ||
-              cause.cleanup === undefined ||
-              cause.reason === "cancelled"
+              (cause.cleanup === undefined && cause.reason !== "cancelled")
             )
               throw cause;
             const inventory = capturedArtifactInventory(
