@@ -2,8 +2,12 @@ import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
 const SURROGATE_CODE_UNIT = /[\uD800-\uDFFF]/;
 
+export const containsSurrogateCodeUnit = (value: string): boolean =>
+  SURROGATE_CODE_UNIT.test(value);
+
 const allBmpStrings = (values: Iterable<string>): boolean => {
-  for (const value of values) if (SURROGATE_CODE_UNIT.test(value)) return false;
+  for (const value of values)
+    if (containsSurrogateCodeUnit(value)) return false;
   return true;
 };
 
@@ -38,7 +42,7 @@ export const sortByStringKey = <
 ): Row[] => {
   let bmp = true;
   for (let index = 0; index < rows.length; index += 1)
-    if (SURROGATE_CODE_UNIT.test(rows[index]![key])) {
+    if (containsSurrogateCodeUnit(rows[index]![key])) {
       bmp = false;
       break;
     }
@@ -86,7 +90,7 @@ export const uniqueSortedBy = <Value>(
   const entries = [...byKey];
   let bmp = true;
   for (let index = 0; index < entries.length; index += 1)
-    if (SURROGATE_CODE_UNIT.test(entries[index]![0])) {
+    if (containsSurrogateCodeUnit(entries[index]![0])) {
       bmp = false;
       break;
     }

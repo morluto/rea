@@ -111,6 +111,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_native_load_image: AGENT_BUDGET,
   inspect_rust_binary: AGENT_BUDGET,
   capture_browser_scenario: AGENT_BUDGET,
+  capture_native_ui_scenario: ANALYSIS_CONTRACT_DETAIL,
   inspect_apk_signature: CONTRACT_DETAIL,
   compare_artifacts: CONTRACT_DETAIL,
   compare_bundles: CONTRACT_DETAIL,

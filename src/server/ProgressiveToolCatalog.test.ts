@@ -8,6 +8,7 @@ import {
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
+import { observeToolCall } from "../../tests/support/mcpToolCallObserver.js";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -66,7 +67,7 @@ const connect = async (
       },
     );
   const session = register("binary_session");
-  register("alpha_sqlite");
+  const alpha = register("alpha_sqlite");
   register("beta_sqlite");
   register("excluded_sqlite").disable();
   for (const name of bulkNames) register(name);
@@ -99,6 +100,7 @@ const connect = async (
     forbidden,
     bulkNames,
     session,
+    alpha,
   };
 };
 
@@ -305,6 +307,89 @@ it("accepts its own advertised name like an already-loaded tool", async () => {
     "discover_tools",
   ]);
   expect(f.changed).toHaveBeenCalledTimes(1);
+});
+
+it("keeps cold tools hidden when their discovery load is cancelled", async () => {
+  const { client, alpha, changed, discover } = await connect();
+  const initial = await client.listTools();
+  const request = {
+    name: "discover_tools",
+    arguments: { names: ["alpha_sqlite", "beta_sqlite"] },
+  };
+  const controller = new AbortController();
+  const reason = new Error("stop after projecting the first cold tool schema");
+  const schema = alpha.inputSchema?.["~standard"].jsonSchema;
+  if (schema === undefined) throw new Error("Missing cold tool input schema");
+  const project = schema.input.bind(schema);
+  const projected = vi
+    .spyOn(schema, "input")
+    .mockImplementationOnce((options) => {
+      const result = project(options);
+      queueMicrotask(() => controller.abort(reason));
+      return result;
+    });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  try {
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const serverSide = new Promise<never>(() => undefined);
+    await observed.cancelled(serverSide, "catalog load cancellation");
+    await observed.settled(serverSide, "cancelled catalog discovery");
+    expect(projected).toHaveBeenCalledTimes(1);
+    const after = await client.listTools();
+    expect({
+      visible: after.tools.map(({ name }) => name).sort(),
+      notifications: changed.mock.calls.length,
+    }).toEqual({
+      visible: initial.tools.map(({ name }) => name).sort(),
+      notifications: 0,
+    });
+    expect(after).toEqual(initial);
+    expect(observed.replies).toEqual([]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    projected.mockRestore();
+  }
+
+  const retried = await discover(request.arguments);
+  expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
+  const page = DISCOVER_TOOLS.outputSchema.parse(retried.structuredContent);
+  const advertised = (await client.listTools()).tools;
+  expect(page.loaded_count).toBe(advertised.length);
+  expect(page.loaded_count).toBe(initial.tools.length + 2);
+  expect(page.tools.map(({ name }) => name)).toEqual(request.arguments.names);
+  for (const tool of page.tools)
+    expect(
+      advertised.find(({ name }) => name === tool.name)?.inputSchema,
+    ).toEqual(tool.input_schema);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it("reports current loaded totals when discovery loads overlap", async () => {
+  const { client, changed, discover } = await connect();
+  const initial = await client.listTools();
+  const responses = await Promise.all([
+    discover({ names: ["alpha_sqlite"] }),
+    discover({ names: ["beta_sqlite"] }),
+  ]);
+  const totals = responses.map((response) => {
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return DISCOVER_TOOLS.outputSchema.parse(response.structuredContent)
+      .loaded_count;
+  });
+  expect(totals.sort((a, b) => a - b)).toEqual([
+    initial.tools.length + 1,
+    initial.tools.length + 2,
+  ]);
+  expect((await client.listTools()).tools).toHaveLength(
+    initial.tools.length + 2,
+  );
+  expect(changed).toHaveBeenCalledTimes(2);
 });
 
 it("rejects every malformed discovery without changing visibility", async () => {

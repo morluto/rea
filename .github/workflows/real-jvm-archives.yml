@@ -9,6 +9,7 @@ on:
       - tests/acceptance/artifactClassification.test.ts
       - src/domain/formatMetadata/jarMetadata.ts
       - src/domain/java/jar*.ts
+      - src/resources/ZipArtifactReader.ts
       - src/resources/zipJarManifest*.ts
   workflow_dispatch:
 

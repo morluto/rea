@@ -354,7 +354,8 @@ export const inferAvm2 = (
       const conversion = conversions.get(op);
       const update = stackUpdates.get(op);
       const value = constants.get(op);
-      if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
+      if (op >= 0x0c && op <= 0x1a)
+        branches.branch(op, input, locals, limits.maxStack);
       else if (value)
         source.push(
           value,
