@@ -839,6 +839,95 @@ it("keeps the live session when the new client left before its initialize was pr
   }
 });
 
+it("does not arm a replacement after its HTTP client leaves during session drain", async () => {
+  const server = createEchoServer(() => undefined);
+  const drainHold = phaseGate();
+  const drain = server.drainRequests.bind(server);
+  const drainRequests = vi
+    .spyOn(server, "drainRequests")
+    .mockImplementationOnce(async (timeoutMs) => {
+      await drainHold.hold();
+      return drain(timeoutMs);
+    });
+  const connect = vi.spyOn(server, "connect");
+  const slot = new McpSessionSlot(server, undefined);
+  const caller = new AbortController();
+  let replacement: Promise<Response> | undefined;
+  try {
+    const open = await slot.handle(initializeRequest());
+    await expect(initializationResult(open)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    replacement = slot.handle(
+      new Request(initializeRequest(), { signal: caller.signal }),
+    );
+    await drainHold.reached(replacement, "previous session drain");
+    caller.abort();
+    drainHold.release();
+
+    const abandoned = await replacement;
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(abandoned.status).toBe(400);
+
+    const next = await slot.handle(initializeRequest());
+    await expect(initializationResult(next)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally {
+    caller.abort();
+    drainHold.release();
+    await Promise.allSettled([replacement]);
+    drainRequests.mockRestore();
+    connect.mockRestore();
+    await slot.close();
+  }
+});
+
+it("does not dispatch initialize after its HTTP client leaves during transport connect", async () => {
+  const server = createEchoServer(() => undefined);
+  const connectHold = phaseGate();
+  const connectServer = server.connect.bind(server);
+  const connect = vi
+    .spyOn(server, "connect")
+    .mockImplementationOnce(async (transport) => {
+      await connectHold.hold();
+      await connectServer(transport);
+    });
+  const dispatch = vi.spyOn(
+    WebStandardStreamableHTTPServerTransport.prototype,
+    "handleRequest",
+  );
+  const slot = new McpSessionSlot(server, undefined);
+  const caller = new AbortController();
+  const pending = slot.handle(
+    new Request(initializeRequest(), { signal: caller.signal }),
+  );
+  try {
+    await connectHold.reached(pending, "transport connect");
+    caller.abort();
+    connectHold.release();
+
+    const abandoned = await pending;
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(abandoned.status).toBe(400);
+
+    const next = await slot.handle(initializeRequest());
+    await expect(initializationResult(next)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  } finally {
+    caller.abort();
+    connectHold.release();
+    await Promise.allSettled([pending]);
+    dispatch.mockRestore();
+    connect.mockRestore();
+    await slot.close();
+  }
+});
+
 it("keeps a session whose transport shutdown failed so the next close retries it", async () => {
   let shutdowns = 0;
   const slot = new McpSessionSlot(
