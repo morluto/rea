@@ -217,7 +217,8 @@ export const bindSessionDerivedTools = ({
   verify_reconstruction: {
     admission: "sdk",
     session,
-    derive: (input) => verifyReconstructionEvidence(input, session),
+    derive: (input, _evidenceForAnalysis, signal) =>
+      verifyReconstructionEvidence(input, session, signal),
   },
   cluster_artifacts: {
     admission: "application",
