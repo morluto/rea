@@ -9,6 +9,7 @@ import {
   swfShape,
   gradientShape,
   layeredShape,
+  morphGradient,
   morphShape,
 } from "../../tests/fixtures/swfShape.js";
 
@@ -2645,7 +2646,81 @@ it.each([46, 84] as const)(
   },
 );
 
+it.each([46, 84] as const)(
+  "keeps gradient matrices, colors and ratios separate in morph tag %i",
+  (code) => {
+    const tag = morphShape(code, { paint: morphGradient(0x10) });
+    const parsed = decode(swfMovie([tag]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const pair = parsed.value.morphs[0]!;
+    expect(pair.map((s) => s.metadata.conversion)).toEqual(["svg", "svg"]);
+    const [start, end] = pair.map((s) => s.bytes.toString());
+    for (const svg of [start, end]) {
+      expect(svg).toContain('<linearGradient id="fill1"');
+      expect(svg).toContain('fill="url(#fill1)"');
+    }
+    expect(start).toContain("matrix(1 0 0 1 0 0)");
+    expect(start).toContain('offset="0" stop-color="#ff0000"');
+    expect(start).toContain(`offset="${192 / 255}" stop-color="#0000ff"`);
+    expect(end).toContain("matrix(1 0 0 1 12 -8)");
+    expect(end).toContain(
+      `offset="${64 / 255}" stop-color="#00ff00" stop-opacity="${128 / 255}"`,
+    );
+    expect(end).toContain('offset="1" stop-color="#ffffff"');
+  },
+);
+
+it.each([0x10, 0x12])(
+  "does not spend the output allowance on an unused morph gradient %i",
+  (kind) => {
+    const plain = morphShape(84, { startFill: 0 });
+    const gradient = morphShape(84, {
+      startFill: 0,
+      paint: morphGradient(kind),
+    });
+    const ref = decode(swfMovie([plain]));
+    if (!ref.ok) throw new Error(ref.error.message);
+    const expected = ref.value.morphs[0]!.map((entry) => entry.bytes);
+    expect(expected).toHaveLength(2);
+    const bytes = expected.reduce((total, item) => total + item.length, 0);
+    const movie = swfMovie([gradient]);
+    const parsed = decode(movie, movie.length, bytes);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const pair = parsed.value.morphs[0]!;
+    expect(pair.map((entry) => entry.metadata.conversion)).toEqual([
+      "svg",
+      "svg",
+    ]);
+    for (const [i, entry] of pair.entries())
+      expect(entry.bytes.equals(expected[i]!)).toBe(true);
+  },
+);
+
+it("gives a morph stroke a separate radial gradient at either width", () => {
+  const tag = morphShape(84, {
+    paint: morphGradient(0x10),
+    strokePaint: morphGradient(0x12),
+  });
+  const parsed = decode(swfMovie([tag]));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const pair = parsed.value.morphs[0]!;
+  expect(pair).toHaveLength(2);
+  for (const [i, shape] of pair.entries()) {
+    const svg = shape.bytes.toString();
+    expect(svg).toContain('<radialGradient id="stroke1"');
+    expect(svg).toContain(
+      `stroke="url(#stroke1)" stroke-width="${i ? 60 : 40}"`,
+    );
+    expect(svg).toContain('fill="url(#fill1)"');
+  }
+});
+
 it.each([
+  [{ paint: morphGradient(0x10, { count: 0 }) }, "malformed"],
+  [{ paint: morphGradient(0x12, { count: 9 }) }, "malformed"],
+  [{ paint: morphGradient(0x10, { first: 240 }) }, "malformed"],
+  [{ strokePaint: morphGradient(0x12, { endLast: 17 }) }, "malformed"],
+  [{ paint: morphGradient(0x13) }, "unsupported"],
   [{ offsetDelta: -1 }, "malformed"],
   [{ offsetDelta: 1 }, "malformed"],
   [{ offsetDelta: 500 }, "malformed"],
@@ -2666,18 +2741,21 @@ it.each([
   expect(entries[0]!.bytes.equals(tag.subarray(6))).toBe(true);
 });
 
-it("refunds the first SVG if the second endpoint exceeds the media allowance", () => {
-  const movie = swfMovie([
-    morphShape(84),
-    morphShape(46, { id: 73, stroke: false }),
-  ]);
-  const ref = decode(movie);
-  if (!ref.ok) throw new Error(ref.error.message);
-  const allowance =
-    ref.value.morphs[0]!.reduce((n, s) => n + s.bytes.length, 0) - 1;
-  const parsed = decode(movie, movie.length, allowance);
-  if (!parsed.ok) throw new Error(parsed.error.message);
-  expect(
-    parsed.value.morphs.map((pair) => pair.map((s) => s.metadata.conversion)),
-  ).toEqual([["limited"], ["svg", "svg"]]);
-});
+it.each([{}, { paint: morphGradient(0x12) }])(
+  "refunds the first SVG when the second endpoint is over budget %#",
+  (options) => {
+    const movie = swfMovie([
+      morphShape(84, options),
+      morphShape(46, { id: 73, stroke: false }),
+    ]);
+    const ref = decode(movie);
+    if (!ref.ok) throw new Error(ref.error.message);
+    const allowance =
+      ref.value.morphs[0]!.reduce((n, s) => n + s.bytes.length, 0) - 1;
+    const parsed = decode(movie, movie.length, allowance);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(
+      parsed.value.morphs.map((pair) => pair.map((s) => s.metadata.conversion)),
+    ).toEqual([["limited"], ["svg", "svg"]]);
+  },
+);
