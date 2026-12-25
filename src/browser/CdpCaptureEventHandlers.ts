@@ -10,7 +10,10 @@ import {
 } from "./CdpScriptContextFacts.js";
 import type { CdpRootNavigation } from "./CdpTargetDocument.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  INLINE_SOURCE_MAP_DECLARATION,
+  sanitizeBrowserUrl,
+} from "../domain/browserObservation.js";
 import type { CdpEventPayload } from "./protocol/CdpEvents.js";
 import { reportedFrameUrl } from "./protocol/CdpFrameTree.js";
 import {
@@ -194,14 +197,18 @@ const sourceMapForScript = (
     };
   }
   if (/^data:/iu.test(rawUrl)) {
-    if (stringByteLength(rawUrl) + stringByteLength("data:") > remainingBytes)
+    if (
+      stringByteLength(rawUrl) +
+        stringByteLength(INLINE_SOURCE_MAP_DECLARATION) >
+      remainingBytes
+    )
       return {
         sourceMapUrl: null,
         sourceMapRawUrl: null,
         budgetExhausted: true,
       };
     return {
-      sourceMapUrl: "data:",
+      sourceMapUrl: INLINE_SOURCE_MAP_DECLARATION,
       sourceMapRawUrl: rawUrl,
       budgetExhausted: false,
     };

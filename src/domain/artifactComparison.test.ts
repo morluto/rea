@@ -876,6 +876,29 @@ it("keeps an unreadable MetaTrader resource name unknown", () => {
   );
 });
 
+it.each([null, 7])("leaves a missing SWF image ID unknown against %s", (id) => {
+  const image = {
+    kind: "swf-image",
+    tag_code: 21,
+    character_id: null,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+    image_format: null,
+    width: null,
+    height: null,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(image, content);
+  const right = recordObservation({ ...image, character_id: id }, content);
+  expect(compareArtifacts(left, right)).toMatchObject(
+    unknownAvailabilityChange(),
+  );
+  expect(compareArtifacts(right, left)).toMatchObject(
+    unknownAvailabilityChange(),
+  );
+});
+
 it("compares NDS CPU entry addresses with identical member content", () => {
   const arm9 = {
     kind: "nds-entry",

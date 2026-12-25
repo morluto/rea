@@ -1028,3 +1028,137 @@ it("keeps a loop between guarded returns outside a switch", () => {
     ].join("\n"),
   });
 });
+
+const guardContinue = (shift = 0) => {
+  const tail = [0xc2, 1];
+  const last = [...condition(jump(4 + tail.length + shift)), ...jump(0)];
+  return whileBody(continued(last, last.length, tail));
+};
+it("continues from a guard in a case without executing the switch successor", () => {
+  expect(infer(guardContinue())).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (arg1) {",
+      "        continue;",
+      "      }",
+      "      break;",
+      "  }",
+      "  arg1 = int(int(arg1) + 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+const nestedContinue = (dead: number[], shift = 0) => {
+  const tail = [0xc2, 1];
+  const rest = [...jump(0), 0xc3, 1, ...jump(0)];
+  const inner = [
+    0xd1,
+    ...table(8, 12 + dead.length),
+    ...jump(dead.length + rest.length + tail.length + shift),
+    ...dead,
+    ...rest,
+  ];
+  return whileBody(continued(inner, inner.length, tail));
+};
+it.each([[], jump(0), jump(4)])(
+  "continues directly from an inner case and validates its unreachable jump %#",
+  (...dead) => {
+    expect(infer(nestedContinue(dead))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      break;",
+        "    case 0:",
+        "      switch (arg1) {",
+        "        default:",
+        "          continue;",
+        "        case 0:",
+        "          break;",
+        "      }",
+        "      arg1 = int(int(arg1) - 1);",
+        "      break;",
+        "  }",
+        "  arg1 = int(int(arg1) + 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it.each([
+  guardContinue(1),
+  guardContinue(-1),
+  nestedContinue([], 1),
+  nestedContinue([], -1),
+  nestedContinue(jump(1)),
+  nestedContinue(jump(5)),
+  nestedContinue([0x02]),
+])("rejects unproven loop targets and dead instructions %#", (...code) => {
+  expect(infer(code).status).not.toBe("inferred");
+});
+
+it("uses the inner break target before the last outer case reaches the loop test", () => {
+  const inner = [
+    0xd1,
+    ...table(11, 15, 19),
+    ...jump(8),
+    ...jump(6),
+    ...jump(0),
+    0xc3,
+    1,
+  ];
+  const result = infer(whileBody(atTest(inner)));
+  if (result.status !== "inferred") throw new Error(result.status);
+  expect(result.source).toContain(
+    "        case 0:\n          continue;\n        case 1:\n          break;\n      }\n      arg1 = int(int(arg1) - 1);\n  }",
+  );
+});
+
+const lastInnerContinue = (shift = 0, join = 0) => {
+  const inner = continued(jump(8 + shift), 4 + join, [0xc3, 1, ...jump(0)]);
+  return whileBody(continued(inner, inner.length, [0xc2, 1]));
+};
+
+it("resumes the parent at the proven exit after a final inner continue", () => {
+  expect(infer(lastInnerContinue())).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      switch (arg1) {",
+      "        default:",
+      "          break;",
+      "        case 0:",
+      "          continue;",
+      "      }",
+      "      arg1 = int(int(arg1) - 1);",
+      "      break;",
+      "  }",
+      "  arg1 = int(int(arg1) + 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  lastInnerContinue(-1),
+  lastInnerContinue(1),
+  lastInnerContinue(0, -1),
+  lastInnerContinue(0, 1),
+])("requires exact destinations for a final inner continue %#", (...code) => {
+  expect(infer(code).status).not.toBe("inferred");
+});

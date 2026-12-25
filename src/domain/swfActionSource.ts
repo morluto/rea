@@ -2,7 +2,11 @@ import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { readAvm1Try } from "./swfAvm1Try.js";
-import { readAvm1Switch } from "./swfAvm1Switch.js";
+import {
+  readAvm1Switch,
+  readRegisterSwitch,
+  type SwitchReaders,
+} from "./swfAvm1Switch.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import {
   type Avm1Operand,
@@ -600,6 +604,7 @@ const braced = (body: string) =>
 interface Block {
   source: string;
   jump?: number;
+  terminal?: boolean;
   step?: { name: string; line: string; body: string };
 }
 
@@ -623,6 +628,24 @@ export const inferAvm1 = (
           ? { ...scope, registers: new Map(scope.registers) }
           : scope;
       const source = new ScriptExpressions(budget);
+      const switchReaders: SwitchReaders = {
+        literal(at, body) {
+          const values = new ScriptExpressions(budget);
+          values.offset = at;
+          readOperands(0x96, body, version, values, pool, bindings);
+          if (
+            values.stack.length !== 1 ||
+            values.stack[0]!.operand === "reference"
+          )
+            throw new ScriptStop("unsupported", at);
+          return values.pop().text;
+        },
+        branch: (from, to) =>
+          translate(from, to, depth + 1, pool, "branch", bindings),
+        fail(status, at) {
+          throw new ScriptStop(status, at);
+        },
+      };
       let cursor = start;
       let testStart = start;
       let testMark = 0;
@@ -647,24 +670,7 @@ export const inferAvm1 = (
           if (source.stack.length !== 1)
             throw new ScriptStop("unsupported", offset);
           const selector = source.pop();
-          const result = readAvm1Switch(reader, offset, end, {
-            literal(at, body) {
-              const values = new ScriptExpressions(budget);
-              values.offset = at;
-              readOperands(0x96, body, version, values, pool, bindings);
-              if (
-                values.stack.length !== 1 ||
-                values.stack[0]!.operand === "reference"
-              )
-                throw new ScriptStop("unsupported", at);
-              return values.pop().text;
-            },
-            branch: (from, to) =>
-              translate(from, to, depth + 1, pool, "branch", bindings),
-            fail(status, at) {
-              throw new ScriptStop(status, at);
-            },
-          });
+          const result = readAvm1Switch(reader, offset, end, switchReaders);
           source.emit(`switch (${selector.text}) {\n${result.body}\n}`);
           cursor = result.join;
           straightLineStart = cursor;
@@ -681,6 +687,8 @@ export const inferAvm1 = (
             throw new ScriptStop("unsupported", offset);
           const keyword = code === 0x2a ? "throw" : "return";
           source.emit(`${keyword} ${source.pop().text};`);
+          if (cursor === end && kind === "branch")
+            return { source: source.finish(), terminal: true };
           continue;
         }
         if (version >= 5 && (code === 0x42 || code === 0x43)) {
@@ -724,8 +732,21 @@ export const inferAvm1 = (
               !bindings.parent || kind === "function",
               next,
             )
-          )
+          ) {
             cursor++;
+          } else if (version >= 6 && body[0] === 0 && next === 0x96) {
+            const result = readRegisterSwitch(
+              reader,
+              cursor,
+              end,
+              switchReaders,
+            );
+            if (result) {
+              const selector = source.pop();
+              source.emit(`switch (${selector.text}) {\n${result.body}\n}`);
+              cursor = result.join;
+            }
+          }
           straightLineStart = cursor;
           continue;
         }

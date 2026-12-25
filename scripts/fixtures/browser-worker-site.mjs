@@ -1,11 +1,20 @@
 import { createServer } from "node:http";
 
 export async function startWorkerSite() {
+  const inlineMap = encodeURIComponent(
+    JSON.stringify({
+      version: 3,
+      sources: ["module.ts"],
+      names: [],
+      mappings: "AAAA",
+    }),
+  );
   const sources = {
     "/worker.js":
       'onmessage=async()=>{console.log("worker fixture message");await fetch("/worker-request");postMessage("done")};postMessage("ready");',
     "/module.js":
-      'export const marker="模块🧪";onmessage=async()=>{await fetch("/module-request")};',
+      'export const marker="模块🧪";onmessage=async()=>{await fetch("/module-request")};' +
+      `\n//# sourceMappingURL=data:application/json,${inlineMap}`,
     "/shared.js":
       'onconnect=e=>{const p=e.ports[0];p.onmessage=async()=>{await fetch("/shared-request");p.postMessage("done")};p.start();p.postMessage("ready")};',
     "/service.js":

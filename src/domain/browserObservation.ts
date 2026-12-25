@@ -291,6 +291,8 @@ export type ListBrowserTargetsInput = z.infer<
 >;
 export type InspectWebPageInput = z.infer<typeof inspectWebPageInputSchema>;
 
+export const INLINE_SOURCE_MAP_DECLARATION = "data:";
+
 export const sanitizedBrowserUrlSchema = z.object({
   url: z.string(),
   origin: z.string().nullable(),

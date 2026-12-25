@@ -1704,7 +1704,7 @@ it("rejects a script identity change while its source read is pending", async ()
   ).toMatchObject({ ok: false, error: { reason: "target_changed" } });
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
-async function fixture(extra: FakeOptions = {}) {
+async function fixture(extra: FakeOptions = {}, workerSourceMapUrl?: string) {
   const browser = await startFakeCdpBrowser({
     ...extra,
     commandResult(command, origin, reads) {
@@ -1802,6 +1802,7 @@ async function fixture(extra: FakeOptions = {}) {
                 executionContextId: 1,
                 hash: "producer",
                 length: source.length,
+                sourceMapURL: workerSourceMapUrl,
               },
             },
           ];
@@ -3728,16 +3729,30 @@ it.each(["target", "script", "source-map"] as const)(
   },
 );
 
-it.each([false, true])(
-  "preserves a permitted worker source-map declaration, present=%s",
-  async (present) => {
-    const { provider, input } = await fixture();
+it.each([
+  { kind: "absent", declaration: undefined, recorded: null },
+  {
+    kind: "external",
+    declaration: "/same.js.map?version=1#source",
+    recorded: "/same.js.map?version=1#source",
+  },
+  {
+    kind: "inline",
+    declaration: "data:application/json,%7B%22version%22%3A3%7D",
+    recorded: "data:",
+  },
+])(
+  "preserves a permitted worker source-map declaration: $kind",
+  async ({ declaration, recorded }) => {
+    const { provider, input, browser } = await fixture({}, declaration);
     const captured = await provider.inspectPage(input);
     if (!captured.ok) throw captured.error;
     const worker = captured.value.workers.find((w) => w.target_id === "own")!;
     const script = worker.observation!.scripts[0]!;
-    const mapUrl = present ? script.url + ".map?version=1#source" : null;
-    script.source_map_url = mapUrl;
+    const mapUrl = recorded?.startsWith("/")
+      ? browser.allowedOrigin + recorded
+      : recorded;
+    expect(script.source_map_url).toBe(mapUrl);
     script.language = "JavaScript";
     const evidence = createBrowserEvidence(
       "inspect_web_page",
@@ -3769,6 +3784,43 @@ it.each([false, true])(
           }),
         }),
       ]),
+    );
+  },
+);
+
+it.each([
+  ["source_map_url", "data:application/json,%7B%7D"],
+  ["url", "data:"],
+] as const)(
+  "rejects inline data in the wrong retained worker field or form: %s",
+  async (field, url) => {
+    const { provider, input } = await fixture();
+    const captured = await provider.inspectPage(input);
+    if (!captured.ok) throw captured.error;
+    const worker = captured.value.workers.find(
+      ({ target_id }) => target_id === "own",
+    )!;
+    worker.observation!.scripts[0]![field] = url;
+    const evidence = createBrowserEvidence(
+      "inspect_web_page",
+      input,
+      captured.value,
+      provider.identity(),
+    );
+    expect(() => selectScriptCapture(evidence)).toThrow(
+      /outside its recorded origin scope/u,
+    );
+    expect(() => parseRuntimeCaptures([evidence])).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            message: expect.stringMatching(
+              /outside its recorded origin scope/u,
+            ),
+          }),
+        ]),
+      }),
     );
   },
 );

@@ -187,14 +187,16 @@ export async function verifyBrowserWorkers(
         JSON.parse(mcpTextValue(response)),
         response.structuredContent,
       );
-      return webPageInspectionSchema.parse(
-        parseEvidence(response.structuredContent).normalized_result,
-      );
+      const evidence = parseEvidence(response.structuredContent);
+      return {
+        evidence,
+        inspection: webPageInspectionSchema.parse(evidence.normalized_result),
+      };
     };
-    const defaultResult = await capture(input);
+    const { inspection: defaultResult } = await capture(input);
     check(defaultResult, site, target, false);
     assert.deepEqual(summarize(defaultResult), summarize(cliResult));
-    const explicit = await capture(
+    const { evidence: explicitEvidence, inspection: explicit } = await capture(
       {
         ...input,
         worker_target_ids: [shared.targetId],
@@ -243,7 +245,7 @@ export async function verifyBrowserWorkers(
         ),
       ),
     );
-    const consoleRedacted = await capture(input, () =>
+    const { inspection: consoleRedacted } = await capture(input, () =>
       page.evaluate(() => globalThis.act()),
     );
     assert.ok(workerConsole(consoleRedacted).length > 0);
@@ -255,7 +257,7 @@ export async function verifyBrowserWorkers(
       ),
     );
     const savedCapture = join(artifacts, "worker-capture.json");
-    await writeFile(savedCapture, JSON.stringify(explicit));
+    await writeFile(savedCapture, JSON.stringify(explicitEvidence));
     const exported = await commands.exec(
       process.execPath,
       [
@@ -291,7 +293,13 @@ export async function verifyBrowserWorkers(
         limitations: worker.observation.limitations,
       })),
     );
+    assert.equal(manifest.source_evidence_id, explicitEvidence.evidence_id);
     assert.equal(exportedWorkers.length, 4);
+    assert.equal(
+      exportedWorkers.find(({ url }) => url === site.origin + "/module.js")
+        ?.source.source_map_url,
+      "data:",
+    );
     for (const script of exportedWorkers) {
       const bytes = await readFile(
         join(
@@ -326,7 +334,7 @@ export async function verifyBrowserWorkers(
           r.response_source?.service_worker_response_source === "cache-storage",
       ),
     );
-    const terminated = await capture(input, () =>
+    const { inspection: terminated } = await capture(input, () =>
       page.evaluate(() => globalThis.worker.terminate()),
     );
     assert.ok(
@@ -334,7 +342,7 @@ export async function verifyBrowserWorkers(
         w.observation.lifecycle.some((e) => e.event === "detached"),
       ),
     );
-    const restarted = await capture(input, () =>
+    const { inspection: restarted } = await capture(input, () =>
       page.evaluate(async () => {
         globalThis.worker = new globalThis.Worker("/worker.js");
         await new Promise((r) => (globalThis.worker.onmessage = r));
@@ -394,7 +402,7 @@ export async function verifyBrowserWorkers(
       ),
       "expected an out-of-process iframe target",
     );
-    const iframeResult = await capture({
+    const { inspection: iframeResult } = await capture({
       ...input,
       allowed_origins: [site.origin, iframeOrigin],
       observation_ms: 100,
@@ -424,7 +432,10 @@ export async function verifyBrowserWorkers(
           s.source.artifact.text === site.sources["/service.js"],
       ),
     );
-    const excludedFrame = await capture({ ...input, observation_ms: 0 });
+    const { inspection: excludedFrame } = await capture({
+      ...input,
+      observation_ms: 0,
+    });
     assert.ok(excludedFrame.workers.every((w) => w.origin !== iframeOrigin));
     await client.ping();
     await cdp.detach();

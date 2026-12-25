@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   browserAllowedOriginsSchema,
   browserWorkerTargetIdsSchema,
+  INLINE_SOURCE_MAP_DECLARATION,
   sanitizeBrowserUrl,
 } from "./browserObservation.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
@@ -157,7 +158,12 @@ export const browserWorkerEvidenceScopeSchema = z
       for (const [scriptIndex, script] of observation.scripts.entries()) {
         for (const field of ["url", "source_map_url"] as const) {
           const url = script[field];
-          if (url === null) continue;
+          if (
+            url === null ||
+            (field === "source_map_url" &&
+              url === INLINE_SOURCE_MAP_DECLARATION)
+          )
+            continue;
           const sanitizedScript = sanitizeBrowserUrl(url);
           if (sanitizedScript.url !== url)
             context.addIssue({
