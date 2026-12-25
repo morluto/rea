@@ -1,3 +1,8 @@
+import {
+  CliOutcome,
+  cliAnalysisFailure,
+  cliOutcomeFromProjection,
+} from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
@@ -144,11 +149,11 @@ const registerReconstructionDocumentCommand = <
     async (input) => {
       const result = await workflow(input);
       return result.ok
-        ? result.value
-        : {
-            error: "Application workflow failed",
-            ...projectAnalysisError(result.error, "invocation"),
-          };
+        ? new CliOutcome(result.value)
+        : cliAnalysisFailure(
+            projectAnalysisError(result.error, "invocation"),
+            "Application workflow failed",
+          );
     },
   );
 
@@ -224,8 +229,6 @@ const registerEvidenceJsonCommand = ({
             : selected;
         },
       );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
+      return cliOutcomeFromProjection(result, "Application workflow failed");
     },
   );

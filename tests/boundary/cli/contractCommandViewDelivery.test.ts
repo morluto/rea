@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerContractDocumentCommand } from "../../../src/cli/contractDocumentCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import {
@@ -39,7 +40,7 @@ const harness = () => {
     },
     async () => {
       opened.push("argv");
-      return {};
+      return new CliOutcome({});
     },
   );
   registerContractCommand(
@@ -58,7 +59,7 @@ const harness = () => {
     },
     async () => {
       opened.push("selects-summary");
-      return {};
+      return new CliOutcome({});
     },
   );
   registerContractCommand(
@@ -83,7 +84,7 @@ const harness = () => {
     },
     async () => {
       opened.push("json-input");
-      return {};
+      return new CliOutcome({});
     },
   );
   registerContractDocumentCommand(
@@ -106,7 +107,7 @@ const harness = () => {
     },
     async () => {
       opened.push("document");
-      return {};
+      return new CliOutcome({});
     },
   );
   const invoke = async (

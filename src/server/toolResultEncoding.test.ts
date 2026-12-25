@@ -8,6 +8,7 @@ import {
   carriesTargetContentMarker,
   encodeToolResult,
   errorTextWireBytes,
+  measureMcpResultWithinBudget,
   mcpResultStringAllowance,
   MCP_RESULT_STRING_LIMIT,
   TARGET_CONTENT_RESULT_META,
@@ -26,8 +27,18 @@ describe("MCP result encoding budget", () => {
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
     { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
   ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {
-    const wire = JSON.stringify(projectedResult(candidate));
+    const result = projectedResult(candidate);
+    const wire = JSON.stringify(result);
     const expected = Buffer.byteLength(wire);
+    expect(measureMcpResultWithinBudget(result, expected)).toEqual({
+      ok: true,
+      bytes: expected,
+    });
+    expect(measureMcpResultWithinBudget(result, expected - 1)).toEqual({
+      ok: false,
+      bytesAtLeast: expected,
+      constraint: "receive-buffer",
+    });
     const encoded = encodeToolResult(candidate, expected);
     if (!encoded.ok) throw new Error("Expected complete encoding");
     expect(encoded.text).toBe(JSON.stringify(candidate));
@@ -99,6 +110,22 @@ describe("MCP result encoding budget", () => {
         _meta: { provenance: { untrusted_content: false } },
       }),
     ).toBe(false);
+  });
+
+  it("stops measuring an over-budget message before reading later tools", () => {
+    const result = {
+      tools: [
+        { name: "first", description: "x".repeat(512) },
+        {
+          get name(): string {
+            throw new Error("read beyond the page budget");
+          },
+        },
+      ],
+    };
+    const measured = measureMcpResultWithinBudget(result, 128);
+    expect(measured.ok).toBe(false);
+    if (!measured.ok) expect(measured.bytesAtLeast).toBeGreaterThan(128);
   });
 
   it("stops before reading the remainder of an oversized result", () => {

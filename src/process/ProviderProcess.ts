@@ -332,6 +332,7 @@ export const spawnOwnedProviderProcess = async (
     processGroupId: pid,
     expectedParentPid: process.pid,
     evidenceOwner: new ProcessOwnershipEvidenceOwner(),
+    ...(platform === "win32" ? {} : { launchGroupHeld: () => unreaped(child) }),
     ...(captureBaseline === undefined
       ? {}
       : { sweepTokenOwnedProcesses: true, captureBaseline }),
@@ -346,12 +347,15 @@ export const spawnOwnedProviderProcess = async (
   };
 };
 
+const unreaped = (child: ChildProcess): boolean =>
+  child.exitCode === null && child.signalCode === null;
+
 const signalUnreapedGroup = (
   child: ChildProcess,
   processGroupId: number,
   signal: NodeJS.Signals,
 ): boolean => {
-  if (child.exitCode !== null || child.signalCode !== null) return false;
+  if (!unreaped(child)) return false;
   try {
     process.kill(-processGroupId, signal);
     return true;
