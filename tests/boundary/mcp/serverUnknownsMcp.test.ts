@@ -1,3 +1,4 @@
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { callOk, structured } from "../../support/mcp/toolResult.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -627,23 +628,24 @@ const startUnknownScan = async () => {
     const paused = phaseGate();
     dispatch.mockClear().mockImplementationOnce(() => paused.hold());
     const pending = run(controller.signal);
-    let drained: Promise<boolean>;
-    try {
+    await withVerifierCleanup(async () => {
       await paused.reached(pending, boundary);
-      drained = server.drainRequests();
       controller.abort(new Error(boundary));
       await expect(pending).rejects.toMatchObject({
         code: "REQUEST_TIMEOUT",
         message: expect.stringContaining(boundary),
       });
-      await observed?.cancelled(drained, boundary);
+      await observed?.cancelled(server.drainRequests(), boundary);
       expect(await server.drainRequests(0)).toBe(false);
       await checkpoint();
-    } finally {
-      paused.release();
-    }
-    await observed?.settled(drained, boundary);
-    expect(await drained).toBe(true);
+    }, [
+      () => paused.release(),
+      () => Promise.allSettled([pending]),
+      () => observed?.settled(server.drainRequests(), boundary),
+      async () => {
+        expect(await server.drainRequests()).toBe(true);
+      },
+    ]);
     await expect(client.ping()).resolves.toEqual({});
     expect(dispatch).toHaveBeenCalledTimes(1);
   };
