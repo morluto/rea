@@ -9,6 +9,7 @@ export const ZIP_CENTRAL_HEADER = {
   nameBytesOffset: 28,
   extraBytesOffset: 30,
   commentBytesOffset: 32,
+  diskStartOffset: 34,
   localHeaderOffset: 42,
 } as const;
 
