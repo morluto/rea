@@ -78,3 +78,9 @@ it("refuses unavailable timings from a Proxyman version that was not observed", 
     expect.objectContaining({ pointer: "/log/entries/0/timings/send" }),
   );
 });
+
+it("refuses a Proxyman entry without a timings object", () => {
+  expect(() => decode("6.7.0", [{ timings: null }])).toThrow(
+    expect.objectContaining({ pointer: "/log/entries/0/timings" }),
+  );
+});
