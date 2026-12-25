@@ -131,6 +131,7 @@ import {
   swfImageMetadataSchema,
   swfShapeMetadataSchema,
   swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -214,6 +215,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfImageMetadataSchema,
   swfShapeMetadataSchema,
   swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -607,6 +609,20 @@ const declarationsByKind: {
         : ["seek_samples"];
     },
   },
+  "swf-sound-stream": declaredFields(
+    "header_code",
+    "sprite_id",
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "samples_per_block",
+    "latency_seek",
+    "first_frame",
+    "last_frame",
+    "block_count",
+    "sample_count",
+  ),
   "swf-sound": declaredFields(
     "sound_format",
     "rate_code",

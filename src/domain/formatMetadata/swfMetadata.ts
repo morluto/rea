@@ -147,6 +147,7 @@ export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;
 
 export const swfSoundBlockMetadataSchema = swfSoundMetadataSchema
   .pick({
+    conversion_limits: true,
     normalized_tag_offset: true,
     normalized_payload_offset: true,
     sound_format: true,
@@ -166,6 +167,29 @@ export const swfSoundBlockMetadataSchema = swfSoundMetadataSchema
     sample_count: z.int().min(0).max(0xffff).nullable(),
   });
 export type SwfSoundBlockMetadata = z.infer<typeof swfSoundBlockMetadataSchema>;
+
+export const swfSoundStreamMetadataSchema = swfSoundBlockMetadataSchema
+  .pick({
+    normalized_header_offset: true,
+    header_code: true,
+    sprite_id: true,
+    rate_code: true,
+    sample_bits: true,
+    channels: true,
+    samples_per_block: true,
+  })
+  .extend({
+    kind: z.literal("swf-sound-stream"),
+    sound_format: z.literal(2),
+    latency_seek: z.int().min(-32768).max(32767),
+    first_frame: z.int().positive(),
+    last_frame: z.int().positive(),
+    block_count: z.int().positive(),
+    sample_count: z.int().nonnegative(),
+  });
+export type SwfSoundStreamMetadata = z.infer<
+  typeof swfSoundStreamMetadataSchema
+>;
 
 const swfScriptSourceSchema = z.union([
   z.strictObject({ status: z.literal("inferred"), source: z.string() }),
