@@ -586,19 +586,27 @@ const declarationsByKind: {
     unreadable: ({ character_id }) =>
       character_id === null ? ["character_id"] : [],
   },
-  "swf-sound-block": declaredFields(
-    "header_code",
-    "sprite_id",
-    "frame",
-    "sound_format",
-    "rate_code",
-    "sample_bits",
-    "channels",
-    "samples_per_block",
-    "latency_seek",
-    "sample_count",
-    "seek_samples",
-  ),
+  "swf-sound-block": {
+    ...declaredFields(
+      "header_code",
+      "sprite_id",
+      "frame",
+      "sound_format",
+      "rate_code",
+      "sample_bits",
+      "channels",
+      "samples_per_block",
+      "latency_seek",
+      "sample_count",
+      "seek_samples",
+    ),
+    unreadable: ({ sound_format, sample_count, seek_samples }) => {
+      if (sound_format !== 2 || seek_samples !== null) return [];
+      return sample_count === null
+        ? ["sample_count", "seek_samples"]
+        : ["seek_samples"];
+    },
+  },
   "swf-sound": declaredFields(
     "sound_format",
     "rate_code",

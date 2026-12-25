@@ -258,7 +258,6 @@ it("keeps the parent stream across sprite definitions and starts a new stream at
 it.each([
   ["missing stream sample count", [swfTag(45, Buffer.of(0x0a, 0x3a, 8))]],
   ["missing MP3 header latency", [swfTag(18, Buffer.of(0x0f, 0x2f, 1, 0, 0))]],
-  ["missing MP3 seek byte", [mp3StreamHead, swfTag(19, Buffer.of(0, 0, 0))]],
   ["duplicate block in one frame", [mp3StreamHead, streamBlock, streamBlock]],
   ["orphan block", [streamBlock]],
   [
@@ -269,11 +268,60 @@ it.each([
     "parent borrowing a sprite header",
     [spriteStream(mp3StreamHead), streamBlock],
   ],
-] as const)("rejects %s", (_, tags) => {
-  expect(outcome(decode(swfMovie(tags)))).toEqual({
-    ok: false,
-    error: malformed,
+] as const)("preserves later entries after %s", (_, tags) => {
+  const result = decode(swfMovie([...tags, swfTag(12, Buffer.of(7, 0))]));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations.length).toBeGreaterThan(0);
+  expect(result.value.scripts[0]?.metadata.tag_code).toBe(12);
+});
+
+it.each([0, 1, 2, 3])("retains an MP3 block with %i prefix bytes", (length) => {
+  const raw = Buffer.of(42, 0, 1).subarray(0, length);
+  const result = decode(
+    swfMovie([mp3StreamHead, swfTag(19, raw), swfTag(SHOW_FRAME), streamBlock]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const blocks = result.value.soundStreams[0]!.blocks;
+  expect(blocks).toHaveLength(2);
+  const first = blocks[0]!;
+  expect(first.bytes.equals(raw)).toBe(true);
+  expect(first.metadata).toMatchObject({
+    frame: 1,
+    normalized_payload_offset: 26,
+    sample_count: length < 2 ? null : 42,
+    seek_samples: null,
   });
+  expect(formatMetadataDeclaration(first.metadata)?.unreadable).toEqual(
+    length < 2 ? ["sample_count", "seek_samples"] : ["seek_samples"],
+  );
+  expect(blocks[1]?.metadata).toMatchObject({
+    frame: 2,
+    sample_count: 576,
+    seek_samples: 3,
+  });
+  expect(result.value.streamLimitations).toHaveLength(1);
+});
+
+it("does not borrow a stale header or repeat the same limitation for every block", () => {
+  const result = decode(
+    swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(0)),
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      streamBlock,
+      mp3StreamHead,
+      streamBlock,
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations).toHaveLength(3);
+  expect(
+    result.value.soundStreams.map((s) => s.blocks.map((b) => b.metadata.frame)),
+  ).toEqual([[1], [3]]);
 });
 
 const TAG_REFUSALS: readonly RefusalCase[] = [

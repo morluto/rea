@@ -985,8 +985,9 @@ frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for
-frame 3. The first number counts `SoundStreamHead` and `SoundStreamHead2`
-tags in definition order across all timelines, starting at 1. A sprite has
+frame 3. The first number counts readable
+`SoundStreamHead` and `SoundStreamHead2` tags in definition order across all
+timelines, starting at 1. A sprite has
 its own stream and frame count. Check `sprite_id` for the sprite's
 character ID. A null value identifies the main timeline.
 
@@ -995,6 +996,13 @@ from one `SoundStreamBlock`. MP3 entries exclude the four bytes for
 `sample_count` and signed `seek_samples`. Read those fields in the block's
 `format_metadata`. The stream header declares an average `samples_per_block`
 and, for MP3, a signed `latency_seek`. A block may contain zero samples.
+
+If an MP3 block has fewer than four bytes, REA keeps the entire block.
+Missing counts are null and artifact comparison marks those fields as
+unreadable. A damaged header ends the previous stream. REA skips blocks
+without a readable header on their timeline and keeps only the first block
+per frame in each stream. These cases mark coverage as `unknown` and leave
+later entries available when the tag boundaries are intact.
 
 ### Extract binary data
 

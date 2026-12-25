@@ -737,6 +737,73 @@ cliTest(
 );
 
 cliTest(
+  "preserves a short MP3 block and the following script when coverage is unknown",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-short-block-");
+    const path = join(root, "short.swf");
+    await writeFile(
+      path,
+      movie([
+        tag(18, Buffer.of(14, 0x2f, 1, 0, 0, 0)),
+        tag(19, Buffer.of(42, 0, 255)),
+        tag(12, Buffer.of(7, 0)),
+        binary(3, Buffer.of(9)),
+      ]),
+    );
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    const observed = await call("inspect_artifact", {});
+    const inventoryOf = (response: unknown) =>
+      artifactInspectionResultSchema.parse(
+        parseEvidence(response).normalized_result,
+      ).substeps[0]!.evidence;
+    const inventory = inventoryOf(inspected.json);
+    const remote = inventoryOf(observed.structuredContent);
+    expect(remote.normalized_result).toEqual(inventory.normalized_result);
+    expect(remote.limitations).toEqual(inventory.limitations);
+    expect(inventory.limitations).toContain(
+      "An SWF MP3 block has an incomplete sample or seek count. Its full payload is exposed as stored.",
+    );
+    const { coverage, occurrences } = artifactInventoryResultSchema.parse(
+      inventory.normalized_result,
+    );
+    expect(coverage.status).toBe("unknown");
+    expect(
+      occurrences.find(
+        (entry) => entry.logical_path === "audio/streams/1/1.bin",
+      ),
+    ).toMatchObject({
+      source_location: { offset: 26, length: 3 },
+      format_metadata: { sample_count: 42, seek_samples: null },
+    });
+    const output = join(root, "local");
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", path, "--output-root", output, "--json"],
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    const mcp = join(root, "remote");
+    const reply = await call("extract_artifact", { output_root: mcp });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    for (const folder of [output, mcp]) {
+      expect([
+        ...(await readFile(join(folder, "audio/streams/1/1.bin"))),
+      ]).toEqual([42, 0, 255]);
+      expect([...(await readFile(join(folder, "scripts/1.avm1")))]).toEqual([
+        7, 0,
+      ]);
+      expect([...(await readFile(join(folder, "binary-data/3.bin")))]).toEqual([
+        9,
+      ]);
+    }
+  },
+);
+
+cliTest(
   "extracts payloads from a movie with bytes appended after it",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-appended-");

@@ -126,17 +126,18 @@ const swfRegions = (
       },
     });
   },
-  describe: (movie) => ({
-    metadata: movie.metadata,
-    regions: movieRegions(movie),
-    coverage: readerCoverageFromLimitations(
-      movie.trailing.bytes === 0
-        ? []
-        : [
-            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
-          ],
-    ),
-  }),
+  describe: (movie) => {
+    const limitations = [...movie.streamLimitations];
+    if (movie.trailing.bytes)
+      limitations.push(
+        `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+      );
+    return {
+      metadata: movie.metadata,
+      regions: movieRegions(movie),
+      coverage: readerCoverageFromLimitations(limitations),
+    };
+  },
 });
 
 export class SwfArtifactReader extends DecodedRegionArtifactReader<SwfMovie> {

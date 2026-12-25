@@ -47,11 +47,12 @@ export class SwfSoundStream {
     tagOffset: number,
     payloadOffset: number,
     bytes: Buffer,
-  ): boolean {
+  ): "ok" | "duplicate" | "short" {
+    if (this.blocks.at(-1)?.metadata.frame === frame) return "duplicate";
     const mp3 = this.header.sound_format === 2;
-    if (mp3 && bytes.length < 4) return false;
+    const short = mp3 && bytes.length < 4;
     const reader = new BinaryReader(bytes, true, "swf");
-    const start = mp3 ? 4 : 0;
+    const start = mp3 && !short ? 4 : 0;
     this.blocks.push({
       metadata: {
         kind: "swf-sound-block",
@@ -59,11 +60,11 @@ export class SwfSoundStream {
         normalized_tag_offset: tagOffset,
         normalized_payload_offset: payloadOffset + start,
         frame,
-        sample_count: mp3 ? reader.u16(0) : null,
-        seek_samples: mp3 ? reader.i16(2) : null,
+        sample_count: mp3 && bytes.length >= 2 ? reader.u16(0) : null,
+        seek_samples: mp3 && !short ? reader.i16(2) : null,
       },
       bytes: bytes.subarray(start),
     });
-    return true;
+    return short ? "short" : "ok";
   }
 }
