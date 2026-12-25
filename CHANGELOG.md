@@ -49,8 +49,6 @@
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
-- Reject incomplete PE import reads before caching a window or diagnosing the target as truncated.
-
 - Finish semantic analysis of minified JavaScript with large groups of variables that alias each other, such as the pdf.js OpenJPEG fallback, instead of stopping at the member-mutation limit. [#2498](https://github.com/morluto/rea/issues/2498).
 
 - Honor JavaScript application cancellation while indexing package manifests, before preload discovery starts a source worker. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -230,6 +228,8 @@
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
 - Find Electron preload scripts and Node calls such as `cp.spawn` behind the import helpers of TypeScript, esbuild and Rolldown. Leave builtin identities unresolved when mutations or calls to unknown code make the original module uncertain. [#23250](https://github.com/morluto/rea/pull/23250). Thanks @ambujone.
+
+- Reject incomplete PE import reads before caching a window or diagnosing the target as truncated.
 
 - Report a missing DLL name when a PE import descriptor has a zero Name RVA, and keep the functions and later descriptors visible. [#20776](https://github.com/morluto/rea/pull/20776). Thanks @Lew1sWong.
 
