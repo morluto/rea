@@ -586,7 +586,7 @@ for (const failure of [
   "output close",
   "output failure",
   "input failure",
-  "input end",
+  "input close",
 ]) {
   test(`a pending restart drops queued work on ${failure}`, async (t) => {
     const { send, advance, children, replies, input, output, done } =
@@ -617,7 +617,7 @@ for (const failure of [
     if (failure === "output close") output.destroy();
     if (failure === "output failure") output.destroy(error);
     if (failure === "input failure") input.destroy(error);
-    if (failure === "input end") input.end();
+    if (failure === "input close") input.destroy();
     await settle();
     const draining = second.stdin.writableEnded;
     respond(second);
@@ -731,4 +731,109 @@ test("a failed handshake retires the worker before the next call", async (t) => 
   second.stdout.write(wire({ id: 2, result: {} }));
   await settle();
   assert.deepEqual(replies.at(-1), { jsonrpc: "2.0", id: 2, result: {} });
+});
+
+test("stdin EOF drains forwarded replies before closing the client", async (t) => {
+  const { send, children, input, replies, done } = controlled(t, true);
+  await send(1);
+  await send(2);
+  const child = children[0];
+  input.end();
+  await settle();
+  assert(child.stdin.writableEnded);
+  child.stdout.write(wire({ id: 2, result: { value: "last" } }));
+  child.finish();
+  assert.equal(await done, 0);
+  assert.deepEqual(
+    replies.map((r) => r.id),
+    [2, 1],
+  );
+  assert.deepEqual(replies[0].result, { value: "last" });
+  assert.match(replies[1].error.message, /stopped/);
+});
+
+test("stdin EOF forwards complete calls waiting for initialization", async (t) => {
+  const { children, input, replies, done } = controlled(t, true);
+  const init = { protocolVersion: "2025-06-18", capabilities: {} };
+  input.end(
+    wire({ id: 1, method: "initialize", params: init }) +
+      wire({ id: 2, method: "tools/call", params: {} }),
+  );
+  await settle();
+  const child = children[0];
+  assert.equal(children.length, 1);
+  assert.equal(child.stdin.writableEnded, false);
+  child.stdout.write(wire({ id: child.requests[0].id, result: init }));
+  await settle();
+  assert.deepEqual(
+    child.requests.map((r) => r.method),
+    ["initialize", "notifications/initialized", "tools/call"],
+  );
+  assert(child.stdin.writableEnded);
+  child.stdout.write(wire({ id: 2, result: { value: "reply" } }));
+  child.finish();
+  assert.equal(await done, 0);
+  assert.deepEqual(
+    replies.map((r) => r.id),
+    [1, 2],
+  );
+  assert.deepEqual(replies[1].result, { value: "reply" });
+});
+
+test("an output failure interrupts an EOF drain", async (t) => {
+  const { send, children, input, output, done, replies, errors } = controlled(
+    t,
+    true,
+  );
+  await send(1);
+  input.end();
+  await settle();
+  const child = children[0];
+  assert(child.stdin.writableEnded);
+  output.destroy(new Error("reply channel lost"));
+  await settle();
+  child.stdout.write(wire({ id: 1, result: {} }));
+  child.finish();
+  assert.equal(await done, 1);
+  assert.deepEqual(replies, []);
+  assert.equal(
+    errors.filter((s) => s.includes("reply channel lost")).length,
+    1,
+  );
+});
+
+test("an input pipe ending with a tool call keeps the worker reply", async () => {
+  const session = openSession({ name: "eof-tool" });
+  const called = session.statelessRequest("tools/call", {
+    name: "echo",
+    arguments: { ms: 10 },
+  });
+  assert.equal(await session.close(), 0);
+  const reply = await Promise.race([called, turn()]);
+  assert.match(reply?.result?.content[0].text ?? "", /^pid /);
+});
+
+test("a stalled EOF drain reports the outstanding call only once", async (t) => {
+  const { send, input, advance, children, errors, replies, done } = controlled(
+    t,
+    true,
+  );
+  await send(1);
+  const child = children[0];
+  input.end();
+  await settle();
+  assert(child.stdin.writableEnded);
+  await advance(35_001);
+  assert.equal(await done, 1);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].id, 1);
+  assert.match(replies[0].error.message, /timed out/);
+  child.stdout.write(wire({ id: 1, result: {} }));
+  child.finish();
+  await settle();
+  assert.equal(replies.length, 1);
+  assert.equal(
+    errors.filter((s) => s.includes("cleanup did not finish")).length,
+    1,
+  );
 });

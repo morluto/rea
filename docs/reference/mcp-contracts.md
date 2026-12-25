@@ -2062,6 +2062,10 @@ connection open while the runtime drains and exits. If shutdown takes longer
 than 35 seconds, a request that needs the runtime gets an error. Retry after
 cleanup finishes. A replacement starts only after the old process closes.
 
+When the client finishes writing to stdin, the connection forwards complete
+requests already received and relays the runtime's replies. An input error or
+a broken output stream interrupts forwarding and starts cleanup immediately.
+
 The connection can answer `ping` locally and reuse cached `initialize`,
 `server/discover`, `tools/list`, `prompts/list`, `resources/list` and
 `resources/templates/list` results. Other requests start the runtime as needed.

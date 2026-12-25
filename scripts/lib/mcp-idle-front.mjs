@@ -61,6 +61,7 @@ class IdleFront {
   }
 
   async run() {
+    let exitCode = 0;
     const exit = new Promise((resolve) => {
       const disconnect = (failure) => {
         if (this.clientClosed) return;
@@ -68,18 +69,32 @@ class IdleFront {
         this.pendingClientRequests.clear();
         if (this.backend)
           this.failBackendRequests(this.backend, "client disconnected");
-        if (failure !== undefined) this.writeStderr(text(failure) + "\n");
-        resolve(failure === undefined ? 0 : 1);
+        if (failure !== undefined) {
+          exitCode = 1;
+          this.writeStderr(text(failure) + "\n");
+        }
+        resolve();
       };
       this.output.on("error", disconnect);
       this.output.once("close", () => disconnect());
-      readFrames(this.input, (line) => this.onClientLine(line), disconnect);
+      readFrames(
+        this.input,
+        (line) => this.onClientLine(line),
+        (failure, eof) => {
+          if (eof) void this.forwardChain.then(resolve, disconnect);
+          else disconnect(failure);
+        },
+      );
     });
-    const exitCode = await exit;
+    await exit;
     this.input.destroy?.();
     const stopped = this.stopBackend();
     await this.forwardChain;
-    return (await stopped) ? exitCode : 1;
+    const closed = await stopped;
+    if (!closed && this.backend)
+      this.failBackendRequests(this.backend, "cleanup timed out");
+    this.clientClosed = true;
+    return closed ? exitCode : 1;
   }
 
   onClientLine(line) {

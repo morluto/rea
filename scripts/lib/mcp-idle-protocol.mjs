@@ -19,10 +19,10 @@ export const readFrames = (
 ) => {
   let buffered = "";
   let ended = false;
-  const end = (failure) => {
+  const end = (failure, eof = false) => {
     if (ended) return;
     ended = true;
-    onEnd(failure);
+    onEnd(failure, eof);
   };
   stream.setEncoding?.("utf8");
   stream.on("data", (chunk) => {
@@ -42,7 +42,7 @@ export const readFrames = (
       start = finish + 1;
     }
   });
-  stream.on("end", () => end(undefined));
+  stream.on("end", () => end(undefined, true));
   stream.on("close", () => end(undefined));
   stream.on("error", end);
 };
