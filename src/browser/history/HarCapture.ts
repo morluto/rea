@@ -47,9 +47,10 @@ export const decodeHarCapture = (
   const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
-  const { firefoxOmissions, negativeTimings } = adaptations;
+  const { firefoxOmissions, negativeTimings, unavailableTimings } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
+  const unavailableTimingEntries = new Set(unavailableTimings?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -120,6 +121,12 @@ export const decodeHarCapture = (
         ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
           ? [
               `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(unavailableTimings !== undefined &&
+        unavailableTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${unavailableTimings.producer} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
