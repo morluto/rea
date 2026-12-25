@@ -138,6 +138,14 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
+    name: "a tag past the declared length of a longer file",
+    bytes: declaring(
+      swfMovie([swfTag(SHOW_FRAME, Buffer.of(7, 0))]),
+      FWS.length + 1,
+    ),
+    expected: malformed,
+  },
+  {
     name: "a zlib stream shorter than the declared length",
     bytes: declaring(CWS, FWS.length + 1),
     expected: malformed,

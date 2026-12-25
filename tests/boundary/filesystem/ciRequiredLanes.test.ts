@@ -44,25 +44,10 @@ const workflow = async (filename?: string) =>
     })
     .parse(await readWorkflow(filename));
 
-it("reuses the selected build and saves no npm cache in provider lanes", async () => {
+it("tunes only warm Linux ARM64 provider installs and reuses the selected build without saving npm caches", async () => {
   const { runs } = z
-    .object({
-      runs: z.object({
-        steps: z.array(
-          z.object({
-            uses: z.string().optional(),
-            with: z.record(z.string(), z.unknown()).optional(),
-          }),
-        ),
-      }),
-    })
-    .parse(
-      parse(
-        await readRepoFile(
-          "../../../.github/actions/prepare-provider-verification/action.yml",
-        ),
-      ),
-    );
+    .object({ runs: z.object({ steps: stepsSchema }) })
+    .parse(await action("prepare-provider-verification"));
   const stepUsing = (action: string) =>
     runs.steps.find(({ uses }) => uses === action)?.with;
   expect(stepUsing("./.github/actions/npm-cache")?.save ?? "false").toBe(
@@ -71,6 +56,33 @@ it("reuses the selected build and saves no npm cache in provider lanes", async (
   expect(stepUsing("./.github/actions/portable-build-cache")).toEqual({
     build_cache_artifact: "${{ inputs.build_cache_artifact }}",
   });
+  const install = runs.steps.find(({ run }) => run?.includes("npm ci"));
+  expect(install?.env?.CACHE_HIT).toBe(
+    "${{ steps.npm-cache.outputs.cache-hit }}",
+  );
+  const run = z.string().parse(install?.run);
+  const limit = "--max-old-space-size=768";
+  for (const [os, arch, hit, workers, options] of [
+    ["Linux", "ARM64", "true", "1", `--max-semi-space-size=16 ${limit}`],
+    ["Linux", "ARM64", "false", "2", limit],
+    ["Linux", "X64", "true", "2", limit],
+    ["macOS", "ARM64", "true", "2", limit],
+  ] as const) {
+    const { stdout } = await executeWorkflowFixture(
+      "bash",
+      ["-ec", 'npm() { echo "$*|$UV_THREADPOOL_SIZE|$NODE_OPTIONS"; }\n' + run],
+      {
+        env: {
+          RUNNER_OS: os,
+          RUNNER_ARCH: arch,
+          CACHE_HIT: hit,
+          UV_THREADPOOL_SIZE: "2",
+          NODE_OPTIONS: limit,
+        },
+      },
+    );
+    expect(stdout.trim()).toBe(`ci|${workers}|${options}`);
+  }
 });
 
 const action = async (name: string): Promise<unknown> =>

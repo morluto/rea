@@ -139,7 +139,7 @@ export const logCliCommand = <Value>(
 export const logCliResult = (
   logger: Logger,
   command: string,
-  errorLabel: string,
+  errorLabel: string | undefined,
   execute: () => Promise<Result<unknown, unknown>>,
 ): Promise<CliOutcome> =>
   logCliOutcome(logger, command, async () =>

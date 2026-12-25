@@ -14,13 +14,18 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "inspects and extracts optional ZIP64 through CLI and MCP without changing source identity",
+  "inspects and extracts optional ZIP64 with a split-disk marker in its comment through CLI and MCP without changing source identity",
   async ({ cli }) => {
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("a.txt", new TextReader("alpha\n"), { level: 0 });
     await writer.add("b.txt", new TextReader("bravo\n"), { level: 0 });
+    const comment = Buffer.alloc(22);
+    comment.writeUInt32LE(0x06054b50);
+    comment.writeUInt16LE(1, 4);
+    comment.writeUInt32LE(0xffffffff, 12);
     const { bytes } = optionalZip64Archive(await writer.close(), {
       firstRecordBytes: 76,
+      comment,
     });
     const original = Buffer.from(bytes);
     const root = await createTestTempDirectory("rea-optional-zip64-cli-");
