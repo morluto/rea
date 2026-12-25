@@ -44,6 +44,7 @@ import {
   carriesTargetContentMarker,
   encodeSuccessToolResult,
   encodeToolResult,
+  encodeToolResultCooperatively,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
   mcpResultStringAllowance,
@@ -819,14 +820,20 @@ export class ToolResultDelivery {
     }
     const linkBytes = link === undefined ? 0 : contentBlockBytes(link);
     let structuredContent = { error: projected };
+    const failureResult: CallToolResult = {
+      content: [],
+      structuredContent,
+      isError: true,
+      ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
+    };
     const encode = (content: typeof structuredContent) =>
-      encodeToolResult(
+      encodeToolResultCooperatively(
         content,
         this.resultBudgetBytes - linkBytes,
-        "error-text",
-        targetContent,
+        { representations: "error-text", targetContent, signal },
       );
-    let encoded = encode(structuredContent);
+    let encoded = await encode(structuredContent);
+    if (encoded === undefined) return failureResult;
     if (!encoded.ok) {
       let candidateProjection = projected;
       const rawCandidates = [
@@ -854,7 +861,8 @@ export class ToolResultDelivery {
         if (compact === undefined) continue;
         candidateProjection = compact;
         const content = { error: compact };
-        const compactEncoded = encode(content);
+        const compactEncoded = await encode(content);
+        if (compactEncoded === undefined) return failureResult;
         if (compactEncoded.ok) {
           structuredContent = content;
           encoded = compactEncoded;
@@ -863,6 +871,7 @@ export class ToolResultDelivery {
       }
     }
     const result: CallToolResult = {
+      ...failureResult,
       content: encoded.ok
         ? [
             { type: "text", text: encoded.text },
@@ -870,8 +879,6 @@ export class ToolResultDelivery {
           ]
         : [],
       structuredContent,
-      isError: true,
-      ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
     };
     projectedErrorEncodings.set(
       result,
