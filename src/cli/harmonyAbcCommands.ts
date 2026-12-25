@@ -16,7 +16,6 @@ const CLASS_NAME = {
     'HarmonyOS class name, mangled "Lpkg/Name;" or demangled "pkg/Name"',
 };
 
-/** One-shot HarmonyOS Ark bytecode CLI commands backed by the same workflows as MCP. */
 export const registerHarmonyAbcCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -220,7 +219,6 @@ export const registerHarmonyAbcCommands = (
         path: ABC_PATH,
         class_name: CLASS_NAME,
         method_name: { description: 'Root method name, or "constructor"' },
-        // `--format` is the global output format; this field selects the graph.
         format: {
           name: "graphFormat",
           description:

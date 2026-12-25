@@ -69,7 +69,6 @@ it("inspects a staged snapshot and closes the producer session", async () => {
   expect(calls.at(-1)?.operation).toBe("abc_close");
   const evidence = execution;
   expect(evidence.subject).toMatchObject({ format: "abc" });
-  // The producer saw a private staged copy, not the caller's path.
   const stagedPath = (execution.rawResult as { load: { path: string } }).load
     .path;
   expect(stagedPath).not.toBe(fixture.targetPath);
@@ -190,7 +189,6 @@ it("executes every named operation against the producer surface", async () => {
     const execution = await run(fixture, request);
     expect(execution.result).toMatchObject({ coverage: expect.any(String) });
   }
-  // The fake engine created the export directory as the producer would.
   await access(join(output, "_GLOBAL.js"), constants.R_OK);
   const calls = await fakeXpandaCalls(fixture.callsPath);
   expect(calls.filter(({ method }) => method === "initialize")).toHaveLength(1);
@@ -249,7 +247,6 @@ it("refuses an existing export directory without calling the producer", async ()
   expect((result.error as AnalysisInputError).issues[0]?.path).toEqual([
     "output_directory",
   ]);
-  // No producer call was made for a refused destination.
   expect(
     (await fakeXpandaCalls(fixture.callsPath)).filter(
       ({ method }) => method === "tools/call",
@@ -276,8 +273,6 @@ it("maps producer input errors without poisoning the retained bridge", async () 
   expect((failure as AnalysisInputError).issues[0]?.path).toEqual([
     "class_name",
   ]);
-  // The producer answered coherently, so the bridge stays and the next
-  // operation must not pay for a restart.
   await setFakeXpandaBehavior(fixture.behaviorPath, {});
   const execution = await run(fixture, {
     operation: "list_harmony_abc_classes",
@@ -341,10 +336,8 @@ it("cancels a hung producer call and stops the owned bridge", async () => {
   );
   expect(failure).toBeInstanceOf(AnalysisCancelledError);
   expect((failure as AnalysisError).cause).toBeInstanceOf(Error);
-  // The bridge is retired after a fatal hang: its process must be gone.
   const pid = Number((await fakeXpandaCalls(fixture.callsPath))[0]?.pid);
   await expect.poll(() => processHasStopped(pid)).toBe(true);
-  // A fresh bridge serves the next caller.
   await setFakeXpandaBehavior(fixture.behaviorPath, {});
   const execution = await run(fixture, {
     operation: "inspect_harmony_abc",
@@ -374,7 +367,6 @@ it("retires an idle bridge and serves the next caller from a fresh one", async (
     input: { path: fixture.targetPath },
   });
   const firstPid = Number((await fakeXpandaCalls(fixture.callsPath))[0]?.pid);
-  // Idle retirement stops the owned producer process without a close call.
   await expect.poll(() => processHasStopped(firstPid)).toBe(true);
   const execution = await run(fixture, {
     operation: "inspect_harmony_abc",

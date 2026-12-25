@@ -23,7 +23,6 @@ export interface XpandaFixture {
   readonly provider: XpandaProvider;
 }
 
-/** Create a fake xpanda checkout, an .abc target and a provider wired to both. */
 export const xpandaFixture = async (
   behavior: FakeXpandaBehavior = {},
   options: {
@@ -31,7 +30,6 @@ export const xpandaFixture = async (
     readonly environment?: Readonly<Record<string, string>>;
     readonly idleRetireMs?: number;
     readonly publication?: XpandaPublicationHooks;
-    /** Wrap the fixture launcher to observe or fail owned process cleanup. */
     readonly launcher?: (base: OwnedMcpLauncher) => OwnedMcpLauncher;
   } = {},
 ): Promise<XpandaFixture> => {
@@ -45,9 +43,6 @@ export const xpandaFixture = async (
       version: options.version ?? "2.1.0",
     }),
   );
-  // The production launch command runs `node --import tsx src/mcp/server.ts`
-  // with cwd at the checkout; the injected launcher swaps that invocation for
-  // the fake engine script executed directly.
   await writeFile(join(root, "src", "mcp", "server.ts"), "// producer entry\n");
   await writeFile(
     join(root, "node_modules", "tsx", "package.json"),
@@ -58,8 +53,6 @@ export const xpandaFixture = async (
   await writeFile(behaviorPath, JSON.stringify(behavior));
   const callsPath = join(root, "calls.jsonl");
   const targetPath = join(root, "module.abc");
-  // PANDA magic prefix keeps the target structurally honest; the fake engine
-  // never parses bytes, but admission hashing does.
   await writeFile(targetPath, "PANDA\0\0\0fake-ark-bytecode");
   const environment: Record<string, string> = {
     REA_XPANDA_ROOT: root,
@@ -94,13 +87,11 @@ export const xpandaFixture = async (
   };
 };
 
-/** Replace the scripted behavior of an existing fake checkout. */
 export const setFakeXpandaBehavior = (
   behaviorPath: string,
   behavior: FakeXpandaBehavior,
 ): Promise<void> => writeFile(behaviorPath, JSON.stringify(behavior));
 
-/** Requests the fake engine recorded, oldest first. */
 export const fakeXpandaCalls = async (
   callsPath: string,
 ): Promise<readonly Record<string, unknown>[]> => {

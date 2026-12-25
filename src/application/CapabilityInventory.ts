@@ -101,14 +101,13 @@ export type AvailabilityPolicy = {
   readonly recordedCrashEnabled?: boolean;
   readonly firmwareInspectionEnabled?: boolean;
   readonly firmwareExtractionEnabled?: boolean;
-  /** Caller-supplied xpanda checkout configured for HarmonyOS Ark bytecode. */
   readonly harmonyAbcEnabled?: boolean;
   readonly androidAnalysisAvailability?: ProviderAvailability;
   readonly adbAnalysisAvailability?: ProviderAvailability;
   readonly apktoolAnalysisAvailability?: ProviderAvailability;
   readonly jebAnalysisAvailability?: JebAnalysisAvailability;
-  readonly jvmAnalysisAvailability?: ProviderAvailability;
   readonly harmonyAbcAvailability?: HarmonyAbcAnalysisAvailability;
+  readonly jvmAnalysisAvailability?: ProviderAvailability;
   readonly javascriptRecoveryEnabled?: boolean;
   readonly webModuleResolutionEnabled?: boolean;
   readonly browserObservationEnabled?: boolean;
@@ -693,12 +692,6 @@ const workflowAvailabilityFor = (
   return null;
 };
 
-export const UNCONFIGURED_JADX_REMEDIATION = toolSetupRemediation(
-  "jadx",
-  "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
-);
-
-/** Readiness and per-operation surface from the configured xpanda checkout. */
 const harmonyAbcOperationAvailability = (
   policy: AvailabilityPolicy,
   operation: string,
@@ -724,6 +717,11 @@ const harmonyAbcOperationAvailability = (
         remediation: `The configured xpanda checkout does not advertise ${operation}. Update the caller-supplied checkout to a release that provides it; rea doctor --provider xpanda reports the observed surface.`,
       };
 };
+
+export const UNCONFIGURED_JADX_REMEDIATION = toolSetupRemediation(
+  "jadx",
+  "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+);
 
 const firmwareRemediation = (
   operation: "inspect_firmware_regions" | "extract_firmware",

@@ -1,15 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/**
- * Scripted fake of the xpanda MCP stdio server. Reply shapes follow real
- * xpanda 2.1.0 responses captured against its md5.abc sample; unmodeled
- * commands are refused so producer-contract drift fails loudly. The fake
- * reads its behavior from `<behavior>.json` and appends one line per request
- * to `<calls>.jsonl`. REA launches the engine with no inherited PATH beyond
- * its own host environment, so the script is plain JavaScript executed by
- * the test's Node binary directly.
- */
 const SCRIPT = String.raw`
 const fs = require("node:fs");
 const behaviorPath = process.env.REA_TEST_XPANDA_BEHAVIOR;
@@ -410,7 +401,6 @@ export interface FakeXpandaBehavior {
   readonly abc_search_strings?: "ok" | "error" | "hang";
 }
 
-/** Write the fake engine script and return its path. */
 export const writeFakeXpandaServer = async (
   directory: string,
 ): Promise<string> => {

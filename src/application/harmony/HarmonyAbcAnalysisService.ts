@@ -23,7 +23,6 @@ const budgetSchema = z.object({
   analysis_timeout_ms: z.number().int().min(1).exactOptional(),
 });
 
-/** Shared CLI/MCP validation and Evidence composition for HarmonyOS .abc files. */
 export class HarmonyAbcAnalysisService {
   constructor(readonly provider: HarmonyAbcAnalysisPort) {}
 
@@ -31,7 +30,6 @@ export class HarmonyAbcAnalysisService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Execute an explicit operation and preserve its producing identity. */
   async execute(
     operation: HarmonyAbcOperation,
     input: unknown,
@@ -58,8 +56,6 @@ export class HarmonyAbcAnalysisService {
           "HarmonyOS Ark bytecode execution did not bind its source artifact",
         ),
       );
-    // Providers own normalized facts. Check only fresh execution metadata here,
-    // without reparsing potentially large decompilation content.
     const budget = budgetSchema.safeParse(execution.result);
     if (
       !budget.success ||

@@ -544,7 +544,6 @@ import type { ProcessCaptureCleanupReport } from "./process/processCapture.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 import type { AnalysisRetryClass } from "./analysisErrorClassification.js";
 import type { Evidence } from "./evidence.js";
-
 export type PartialObservationEnvelope =
   | {
       readonly kind: "omitted-observation";

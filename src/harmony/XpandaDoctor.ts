@@ -13,11 +13,9 @@ import {
   XPANDA_VERIFIED_VERSION,
 } from "./XpandaRelease.js";
 
-/** Settings a registration may carry; only those the caller set explicitly. */
 export const XPANDA_DOCTOR_SETTINGS = ["REA_XPANDA_ROOT"] as const;
 const REGISTRATION_SETTINGS = XPANDA_DOCTOR_SETTINGS;
 
-/** Classification of one tagged configuration failure. */
 const failureClassification = (
   failure: XpandaConfigurationFailure,
   configured: boolean,
@@ -30,10 +28,6 @@ const failureClassification = (
         ? "config_drift"
         : "missing_analysis_engine";
 
-/**
- * Project xpanda readiness into the doctor contract without starting the
- * bridge; the producer runtime itself is validated by the first operation.
- */
 export const inspectXpandaProvider = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   options: {

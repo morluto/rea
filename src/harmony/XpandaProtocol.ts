@@ -7,14 +7,6 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { XPANDA_PROVIDER_ID } from "./XpandaRelease.js";
 
-/**
- * Producer-owned response contract of the xpanda MCP surface. JSON tool
- * results are parsed and validated here; the two text-shaped tools keep
- * producer rendering verbatim behind strictly parsed header lines, so REA
- * never reinterprets disassembly or decompilation content.
- */
-
-/** One MCP tool result envelope: producer text plus its error flag. */
 const envelopeSchema = z.object({
   content: z
     .array(z.object({ type: z.literal("text"), text: z.string() }))
@@ -22,7 +14,6 @@ const envelopeSchema = z.object({
   isError: z.boolean().optional(),
 });
 
-/** Extract the producer text or fail typed when the producer reported an error. */
 export const parseXpandaEnvelope = (
   operation: string,
   upstream: string,
@@ -47,11 +38,6 @@ export const parseXpandaEnvelope = (
   return text;
 };
 
-/**
- * Map the producer's single error channel (isError text) onto REA's tagged
- * error algebra. The producer's messages are preserved as issue text or
- * diagnostics; REA never substitutes a different failure story.
- */
 export const classifyProducerError = (
   operation: string,
   upstream: string,
@@ -64,8 +50,6 @@ export const classifyProducerError = (
     ? text.slice("ERROR: ".length)
     : text;
   if (upstream === "abc_load") {
-    // Every abc_load failure is about the selected bytes: bad magic,
-    // checksum mismatch (possibly encrypted) or an unreadable file.
     return new AnalysisInputError(
       operation,
       {
@@ -90,7 +74,6 @@ export const classifyProducerError = (
     ]);
   }
   if (reason.includes("方法未找到")) {
-    // The producer names the class's available methods in this message.
     return new AnalysisInputError(operation, { userMessage: reason.trim() }, [
       {
         path: ["method_name"],
@@ -109,8 +92,6 @@ export const classifyProducerError = (
     ]);
   }
   if (reason.includes("反汇编失败")) {
-    // Unimplemented conditional-jump instructions: a producer capability
-    // boundary, not caller input. Disassembly or degraded output applies.
     return new AnalysisCapabilityUnavailableError(
       XPANDA_PROVIDER_ID,
       operation,
@@ -124,8 +105,6 @@ export const classifyProducerError = (
     );
   }
   if (reason.includes("fileId")) {
-    // REA loads before every operation, so an unknown fileId is an adapter
-    // sequencing violation rather than caller input.
     return new ProviderAdapterError(XPANDA_PROVIDER_ID, operation, {
       diagnostics: {
         upstream_operation: upstream,
@@ -146,7 +125,6 @@ export const classifyProducerError = (
 const producerInteger = z.number().int().min(0);
 const producerBoolean = z.boolean();
 
-/** abc_load: header facts and a class-name preview. */
 export const xpandaLoadSchema = z.object({
   fileId: z.string().min(1),
   path: z.string().min(1),
@@ -161,7 +139,6 @@ export const xpandaLoadSchema = z.object({
   previewTruncated: producerBoolean,
 });
 
-/** abc_load on a .hap container: the package entry inventory, not bytecode facts. */
 export const xpandaHapLoadSchema = z.object({
   kind: z.literal("hap"),
   fileId: z.string().min(1),
@@ -179,7 +156,6 @@ export const xpandaHapLoadSchema = z.object({
 
 export type XpandaHapLoad = z.infer<typeof xpandaHapLoadSchema>;
 
-/** A loaded producer session: .abc facts (2.x has no `kind`) or a .hap package. */
 export const xpandaSessionSchema = z.union([
   xpandaHapLoadSchema,
   xpandaLoadSchema,
@@ -187,11 +163,9 @@ export const xpandaSessionSchema = z.union([
 
 export type XpandaSession = z.infer<typeof xpandaSessionSchema>;
 
-/** Whether a loaded session is a .hap container rather than an .abc file. */
 export const isHapLoad = (load: XpandaSession): load is XpandaHapLoad =>
   "kind" in load && load.kind === "hap";
 
-/** abc_list_classes: one page of the demangled class inventory. */
 export const xpandaClassListSchema = z.object({
   fileId: z.string().min(1),
   total: producerInteger,
@@ -209,7 +183,6 @@ export const xpandaClassListSchema = z.object({
   ),
 });
 
-/** abc_export: whole-file decompilation written to disk. */
 export const xpandaExportSchema = z.object({
   fileId: z.string().min(1),
   outDir: z.string().min(1),
@@ -221,7 +194,6 @@ export const xpandaExportSchema = z.object({
   filesTruncated: producerBoolean,
 });
 
-/** abc_search_strings: one page of string-pool matches. */
 export const xpandaStringMatchesSchema = z.object({
   fileId: z.string().min(1),
   poolSize: producerInteger,
@@ -234,17 +206,13 @@ export const xpandaStringMatchesSchema = z.object({
   ),
 });
 
-/** Strict header of decompilation text results (2.x and 3.x producers). */
 const DECOMPILE_HEADER_PREFIX = "// xpanda-mcp ";
-/** Character count the producer caps a single-class transfer at. */
 export const XPANDA_DECOMPILE_TRANSFER_CAP = 50_000;
-/** Producer comment appended to a decompilation that produced nothing. */
 const EMPTY_DECOMPILE_MARKER =
   "// 反编译结果为空(该类可能没有 func_main_0 入口或反编译失败)";
 
 export interface XpandaDecompile {
   readonly className: string;
-  /** The method a 3.x method-scoped decompilation names, else null. */
   readonly methodName: string | null;
   readonly simplified: boolean;
   readonly degraded: boolean;
@@ -254,12 +222,6 @@ export interface XpandaDecompile {
   readonly content: string;
 }
 
-/**
- * Read the producer's header tokens. 2.x writes
- * `class=X simplified=… degraded=… chars=N[ TRUNCATED]`; 3.x appends
- * `lines=… cached=… offset=… returned=… truncated=…` and, for method-scoped
- * decompilation, `method=…` after the class.
- */
 const parseDecompileHeader = (
   operation: string,
   headerLine: string,
@@ -306,11 +268,6 @@ const parseDecompileHeader = (
   return { fields, legacyTruncated };
 };
 
-/**
- * Parse decompilation output. When the producer did not truncate, the
- * declared character count must match the transferred payload exactly; a
- * mismatch means the transfer lost bytes and fails instead of guessing.
- */
 export const parseXpandaDecompile = (
   operation: string,
   text: string,
@@ -394,8 +351,6 @@ export const parseXpandaDecompile = (
       },
     });
   if (payloadTruncated && !legacyCapTruncation) {
-    // 3.x pages long output; the header names the complete character count,
-    // so a page must still be a prefix no longer than that count.
     if (content.length === 0 || content.length > declared)
       throw new ProviderAdapterError(XPANDA_PROVIDER_ID, operation, {
         diagnostics: {
@@ -418,10 +373,8 @@ export const parseXpandaDecompile = (
   };
 };
 
-/** Strict header of abc_disassemble_method's text result. */
 const DISASSEMBLE_HEADER =
   /^method: (.+)  vregs=(\d+) args=(\d+)  blocks=(\d+)\n/u;
-/** Producer markers that the rendered listing was cut short. */
 const DISASSEMBLE_TRUNCATION_MARKERS = [
   "已按 maxInstructions=",
   "输出已截断",
@@ -436,11 +389,6 @@ export interface XpandaDisassembly {
   readonly text: string;
 }
 
-/**
- * Parse abc_disassemble_method output: header facts are parsed, the block
- * listing is preserved verbatim because instruction rendering belongs to the
- * producer.
- */
 export const parseXpandaDisassembly = (
   operation: string,
   text: string,
@@ -469,7 +417,6 @@ export const parseXpandaDisassembly = (
   };
 };
 
-/** abc_get_class: one class's metadata tables. */
 const xpandaAccessFlags = z.string().min(1);
 export const xpandaClassMetadataSchema = z.object({
   fileId: z.string().min(1),
@@ -513,7 +460,6 @@ export const xpandaClassMetadataSchema = z.object({
   ),
 });
 
-/** abc_search_symbols: one page of class/method/field matches. */
 export const xpandaSymbolSearchSchema = z.object({
   fileId: z.string().min(1),
   total: producerInteger,
@@ -537,7 +483,6 @@ export const xpandaSymbolSearchSchema = z.object({
   ),
 });
 
-/** abc_search_code: one page of decompiled-source matches. */
 export const xpandaCodeSearchSchema = z.object({
   fileId: z.string().min(1),
   pattern: z.string(),
@@ -568,7 +513,6 @@ export const xpandaCodeSearchSchema = z.object({
   hint: z.string().optional(),
 });
 
-/** abc_xrefs: one page of class/method/field/string references. */
 export const xpandaXrefsSchema = z.object({
   fileId: z.string().min(1),
   targetType: z.enum(["class", "method", "field", "string"]),
@@ -602,7 +546,6 @@ export const xpandaXrefsSchema = z.object({
   hint: z.string().optional(),
 });
 
-/** abc_call_graph: nodes, edges and an optional Mermaid rendering. */
 export const xpandaCallGraphSchema = z.object({
   fileId: z.string().min(1),
   root: z.object({
@@ -633,7 +576,6 @@ export const xpandaCallGraphSchema = z.object({
   mermaid: z.string().optional(),
 });
 
-/** hap_read_abc: the extracted .abc entry registered as an abc session. */
 export const xpandaHapAbcSchema = z.object({
   abcFileId: z.string().min(1),
   entry: z.string().min(1),
@@ -646,7 +588,6 @@ export const xpandaHapAbcSchema = z.object({
   hint: z.string().optional(),
 });
 
-/** hap_resources: one page of the package resource table. */
 export const xpandaHapResourcesSchema = z.object({
   fileId: z.string().min(1),
   format: z.enum(["Restool", "RestoolV2"]),

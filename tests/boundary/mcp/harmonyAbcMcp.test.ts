@@ -11,7 +11,6 @@ import { tempRoot, xpandaFixture } from "../providers/harmony/xpandaFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-/** Valid arguments for every named operation, bound to one fake target. */
 const argumentsFor = (
   name: (typeof HARMONY_ABC_TOOL_CONTRACTS)[number]["name"],
   target: string,
@@ -173,7 +172,6 @@ it("reports unavailable HarmonyOS capability without a configured checkout", asy
   });
   const server = createServer(
     { kind: "session", session },
-    // No harmonyAbcAnalysis and no REA_XPANDA_ROOT in this test process.
     { environment: {} },
   );
   const client = new Client(

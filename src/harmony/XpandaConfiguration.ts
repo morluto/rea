@@ -19,13 +19,9 @@ import {
 } from "./XpandaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Caller-supplied xpanda bridge inputs, resolved only when an operation is selected. */
 export interface XpandaConfiguration {
-  /** Absolute, symlink-resolved checkout root. */
   readonly root: string;
-  /** Absolute MCP server entry the bridge launches. */
   readonly serverEntry: string;
-  /** Producer package version declared by the checkout. */
   readonly version: string;
 }
 
@@ -36,7 +32,6 @@ type ConfigurationFailureCode =
   | "version_unresolved"
   | "version_unsupported";
 
-/** One tagged configuration failure; consumers project remediation from the code. */
 export interface XpandaConfigurationFailure {
   readonly code: ConfigurationFailureCode;
   readonly reason: string;
@@ -60,7 +55,6 @@ const failure = (
             : XPANDA_CHECKOUT_REMEDIATION,
   });
 
-/** Parse the producer package version; admits the listed majors and records the exact value. */
 export const admitXpandaVersion = (
   version: unknown,
 ):
@@ -91,10 +85,8 @@ export const admitXpandaVersion = (
   return { status: "admitted", version };
 };
 
-/** Manifest reads are bounded; a package.json never needs to be large. */
 const XPANDA_MANIFEST_READ_BOUND_BYTES = 1024 * 1024;
 
-/** Read the package version without starting any process. */
 const readXpandaVersion = async (
   root: string,
   signal?: AbortSignal,
@@ -129,16 +121,11 @@ const readXpandaVersion = async (
   return ok(admitted.version);
 };
 
-/**
- * Producer entries by checkout layout. 3.x moved the MCP package into a
- * workspace; 2.x kept it at src/mcp. First regular file wins.
- */
 const SERVER_ENTRY_CANDIDATES = [
   ["packages", "xpanda-mcp", "src", "server.ts"],
   ["src", "mcp", "server.ts"],
 ] as const;
 
-/** Verify the checkout layout without starting any process. */
 const inspectXpandaCheckoutLayout = async (
   root: string,
 ): Promise<Result<string, XpandaConfigurationFailure>> => {
@@ -150,9 +137,7 @@ const inspectXpandaCheckoutLayout = async (
         serverEntry = candidate;
         break;
       }
-    } catch {
-      // Try the next layout; only the absence of every entry is an error.
-    }
+    } catch {}
   }
   if (serverEntry === undefined)
     return failure(
@@ -173,7 +158,6 @@ const inspectXpandaCheckoutLayout = async (
   return ok(serverEntry);
 };
 
-/** Resolve the caller-supplied checkout without probing any runtime behavior. */
 export const resolveXpandaConfiguration = async (
   environment: Readonly<Record<string, string | undefined>>,
   options: {
@@ -221,7 +205,6 @@ export const resolveXpandaConfiguration = async (
   });
 };
 
-/** Host observation made without starting the bridge process. */
 export type XpandaAvailability =
   | {
       readonly status: "available";
@@ -234,7 +217,6 @@ export type XpandaAvailability =
       readonly reason: string;
     };
 
-/** Cheap availability probe; starts no process and reads only the checkout. */
 export const inspectXpandaAvailability = async (
   environment: Readonly<Record<string, string | undefined>>,
   options: { readonly platform?: NodeJS.Platform } = {},
@@ -256,12 +238,10 @@ export const inspectXpandaAvailability = async (
   };
 };
 
-/** Every HarmonyOS operation this integration exposes. */
 export const HARMONY_ABC_OPERATIONS = Object.keys(
   harmonyAbcResultSchemas,
 ) as readonly HarmonyAbcOperation[];
 
-/** Operations a 2.x checkout advertises; 3.x added the rest. */
 const XPANDA_LEGACY_OPERATIONS: readonly HarmonyAbcOperation[] = [
   "inspect_harmony_abc",
   "list_harmony_abc_classes",
@@ -271,11 +251,6 @@ const XPANDA_LEGACY_OPERATIONS: readonly HarmonyAbcOperation[] = [
   "search_harmony_abc_strings",
 ];
 
-/**
- * Probe readiness without starting the bridge, including which producer
- * operations the configured major can serve. A 3.x checkout is assumed to
- * provide its advertised surface; a missing tool still fails at execution.
- */
 export const inspectHarmonyAbcAvailability = async (
   environment: Readonly<Record<string, string | undefined>>,
   options: {

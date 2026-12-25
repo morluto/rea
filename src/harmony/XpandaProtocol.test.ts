@@ -16,7 +16,6 @@ import {
   xpandaStringMatchesSchema,
 } from "./XpandaProtocol.js";
 
-/** Real producer reply shapes captured from xpanda 2.1.0 against md5.abc. */
 const DECOMPILE_BODY = "/*\n* class name:L_GLOBAL;\n*/\n(function () {})();\n";
 const GOLDEN = {
   load: {
@@ -121,14 +120,12 @@ describe("xpanda MCP envelope", () => {
   });
 
   it("classifies isError envelopes through the producer error channel", () => {
-    // abc_load failures are input errors on the selected path.
     expect(() =>
       parseXpandaEnvelope("inspect_harmony_abc", "abc_load", {
         content: [{ type: "text", text: "ERROR: Error: boom" }],
         isError: true,
       }),
     ).toThrow(AnalysisInputError);
-    // Unknown producer failures stay adapter errors.
     expect(() =>
       parseXpandaEnvelope("inspect_harmony_abc", "abc_list_classes", {
         content: [{ type: "text", text: "ERROR: Error: boom" }],

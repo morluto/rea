@@ -6,9 +6,7 @@ import { knownCoverageStatusSchema } from "../coverage.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../analysisResourceLimits.js";
 
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-/** Default analysis budget for one xpanda operation, including bridge startup. */
 export const DEFAULT_HARMONY_ABC_ANALYSIS_TIMEOUT_MS = 120_000;
-/** Largest delay supported without overflowing Node timers. */
 export const MAX_HARMONY_ABC_TIMEOUT_MS = MAX_NODE_TIMER_DELAY_MS;
 const timeout = z.number().int().min(1).max(MAX_HARMONY_ABC_TIMEOUT_MS);
 const className = z
@@ -29,7 +27,6 @@ const target = {
     ),
 };
 
-/** Explicit HarmonyOS Ark bytecode analysis intent, independent of engines. */
 export const harmonyAbcInputSchemas = {
   inspect_harmony_abc: z.strictObject(target),
   list_harmony_abc_classes: z.strictObject({
@@ -397,16 +394,13 @@ export const harmonyAbcInputSchemas = {
   }),
 } as const;
 
-/** Supported HarmonyOS Ark bytecode operations. */
 export type HarmonyAbcOperation = keyof typeof harmonyAbcInputSchemas;
-/** Correlated, validated HarmonyOS Ark bytecode request. */
 export type HarmonyAbcRequest = {
   [Name in HarmonyAbcOperation]: {
     operation: Name;
     input: z.infer<(typeof harmonyAbcInputSchemas)[Name]>;
   };
 }[HarmonyAbcOperation];
-/** Validate the operation with its exact input contract. */
 export const harmonyAbcRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_harmony_abc"),
@@ -466,25 +460,20 @@ export const harmonyAbcRequestSchema = z.discriminatedUnion("operation", [
   }),
 ]);
 
-/** Producer facts retained with every observation; identity stays caller-owned. */
 export const harmonyAbcEngineSchema = z.strictObject({
   name: z.literal("xpanda"),
   version: z.string(),
-  /** Absolute path of the caller-supplied xpanda checkout. */
   root_path: z.string(),
-  /** Digest over the engine source tree that answered this operation. */
   engine_sha256: digestSchema,
   source_revision: z.null(),
-  /** Producer ISA table compatibility reported at load time. */
   bytecode_version_support: z.string(),
 });
 
-/** Completed observations retained when bridge cleanup cannot be confirmed. */
-export interface HarmonyAbcPartialObservation {
+export type HarmonyAbcPartialObservation = {
   readonly kind: "harmony-abc";
   readonly result: JsonValue;
   readonly provenance?: JsonValue;
-}
+} & { readonly [key: string]: JsonValue | undefined };
 
 const executionBudget = z.object({
   analysis_timeout_ms: timeout
@@ -501,7 +490,6 @@ const demangledClassRow = z.strictObject({
   external: z.boolean(),
 });
 
-/** Portable results retain producer-reported facts, truncation and unknowns. */
 export const harmonyAbcResultSchemas = {
   inspect_harmony_abc: z.strictObject({
     ...executionBudget.shape,

@@ -84,13 +84,11 @@ type Outcome = Awaited<ReturnType<HarmonyAbcAnalysisPort["execute"]>>;
 
 const IDLE_RETIRE_MS = 60_000;
 
-/** Test and composition seam for publication file operations. */
 export interface XpandaPublicationHooks {
   readonly copyFile?: (source: string, target: string) => Promise<void>;
   readonly remove?: (path: string) => Promise<void>;
 }
 
-/** The typed reason the combined operation signal aborted. */
 const interruptionError = (context: {
   readonly operation: string;
   readonly signal: AbortSignal;
@@ -98,14 +96,11 @@ const interruptionError = (context: {
   readonly timeoutMs: number;
   readonly callerSignal: AbortSignal | undefined;
   readonly shutdown: AbortSignal;
-  /** Producer diagnostics observed when the interruption stopped the work. */
   readonly capturedOutput?: () => AnalysisCapturedOutput | undefined;
 }): AnalysisError => {
   const reason = context.signal.reason;
   const output = context.capturedOutput?.();
   const options = output === undefined ? {} : { capturedOutput: output };
-  // Match the combined signal's first abort reason instead of current flags:
-  // a later deadline must not replace the caller's earlier cancellation.
   if (context.timeout.aborted && reason === context.timeout.reason)
     return xpandaTimeoutError(context.operation, context.timeoutMs, options);
   if (context.shutdown.aborted && reason === context.shutdown.reason)
@@ -122,7 +117,6 @@ const interruptionError = (context: {
   );
 };
 
-/** How long a caller waits behind the provider's serialized request tail. */
 const waitForTurn = (
   predecessor: Promise<void>,
   operation: string,
@@ -148,12 +142,10 @@ interface RetainedBridge {
 
 interface StagedInput {
   readonly lease: AnalysisCleanupLease;
-  /** Private runtime root that owns the staged input and producer exports. */
   readonly rootPath: string;
   readonly stagedPath: string;
   readonly sha256: string;
   readonly size: number;
-  /** Hash descriptors that could not close; joined before the root lease. */
   readonly failedHandles: Map<OwnedFileHandle, string>;
 }
 
@@ -163,7 +155,6 @@ interface EngineFacts {
   readonly version: string;
 }
 
-/** Project a tagged configuration failure onto the operation boundary. */
 const configurationUnavailable = (
   operation: string,
   failure: XpandaConfigurationFailure,
@@ -178,21 +169,12 @@ const configurationUnavailable = (
     },
   );
 
-/**
- * Publish a producer export from the private runtime root. The producer never
- * writes into the caller's directory: REA creates it exclusively, copies only
- * regular files whose resolved paths stay under it, and removes the partial
- * tree when publication fails.
- */
 const publishStagedExport = async (options: {
   readonly source: string;
   readonly destination: string;
   readonly operation: string;
-  /** Files the producer claims it wrote; a mismatch publishes nothing. */
   readonly expectedWritten: number;
-  /** Cancels publication; output is removed before the reason is rethrown. */
   readonly signal: AbortSignal;
-  /** Typed cancellation or deadline failure for the stopped operation. */
   readonly interruption: () => AnalysisError;
   readonly copyFile?: (source: string, target: string) => Promise<void>;
   readonly remove?: (path: string) => Promise<void>;
@@ -205,7 +187,6 @@ const publishStagedExport = async (options: {
     signal,
     interruption,
   } = options;
-  // Admit one normalized spelling for both publication and containment.
   const destination = resolve(requestedDestination);
   const copy =
     options.copyFile ??
@@ -218,8 +199,6 @@ const publishStagedExport = async (options: {
   };
   stop();
   try {
-    // The producer created parents recursively; keep that behavior while
-    // claiming the destination itself exclusively.
     await mkdir(dirname(destination), { recursive: true });
     await mkdir(destination);
   } catch (cause: unknown) {
@@ -281,8 +260,6 @@ const publishStagedExport = async (options: {
       );
     return published;
   } catch (cause: unknown) {
-    // Cancellation or the deadline wins over a publication failure observed
-    // in the same window; either way the partial tree is removed first.
     const primary: AnalysisError | AnalysisOutputError = signal.aborted
       ? interruption()
       : cause instanceof AnalysisError
@@ -307,7 +284,6 @@ const publishStagedExport = async (options: {
   }
 };
 
-/** Keep a completed observation with the cleanup failure that followed it. */
 const completedHarmonyAbcObservation = (
   execution: Awaited<ReturnType<typeof createAnalysisExecution>>,
 ): HarmonyAbcPartialObservation => ({
@@ -322,7 +298,6 @@ const completedHarmonyAbcObservation = (
   }),
 });
 
-/** Bind a staging cleanup failure onto a finished outcome without losing facts. */
 const finishStagedInput = async (
   staged: StagedInput | undefined,
   outcome: Outcome,
@@ -368,13 +343,11 @@ const finishStagedInput = async (
   );
 };
 
-/** One serialized, retained xpanda bridge per REA instance, retired on idle or shutdown. */
 export class XpandaProvider implements HarmonyAbcAnalysisPort {
   #tail: Promise<void> = Promise.resolve();
   #closed = false;
   #closing: Promise<void> | undefined;
   #retained: RetainedBridge | undefined;
-  /** Bridge whose owned stop could not be proven; retried before the next run. */
   #pendingBridge: XpandaBridge | undefined;
   #pendingBridgeResources: readonly string[] = [];
   #idle: NodeJS.Timeout | undefined;
@@ -399,7 +372,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     this.#publication = options.publication ?? {};
   }
 
-  /** Execute one explicit HarmonyOS Ark bytecode operation. */
   async execute(
     request: HarmonyAbcRequest,
     options?: ExecutionOptions,
@@ -414,7 +386,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     this.#tail = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Cancel the caller promptly without letting a later request bypass its predecessor.
     try {
       await waitForTurn(predecessor, request.operation, options?.signal);
     } catch (cause: unknown) {
@@ -438,7 +409,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     }
   }
 
-  /** Cancel queued work, retire the bridge and join its owned cleanup. */
   close(): Promise<void> {
     this.#closed = true;
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
@@ -462,7 +432,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
       }));
   }
 
-  /** Retry a bridge whose previous stop was unproven; execution stays blocked. */
   async #retryPendingBridge(): Promise<AnalysisError | undefined> {
     if (this.#pendingBridge === undefined) return undefined;
     const bridge = this.#pendingBridge;
@@ -481,7 +450,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     }
   }
 
-  /** Stop and prove the retained bridge; retain it when its stop is unproven. */
   async #retire(): Promise<Result<void, AnalysisError>> {
     clearTimeout(this.#idle);
     this.#idle = undefined;
@@ -510,8 +478,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     const generation = ++this.#idleGeneration;
     this.#idle = setTimeout(() => {
       this.#tail = this.#tail.then(async () => {
-        // A request that started after this timer was scheduled owns the
-        // bridge again; its own completion schedules the next idle window.
         if (generation !== this.#idleGeneration) return;
         await this.#retryPendingBridge();
         await this.#retire();
@@ -545,8 +511,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
           readonly version: string;
         }
       | undefined;
-    // Producer coherence errors keep the bridge; transport and deadline
-    // failures poison a serialized single-threaded producer and retire it.
     let bridgeFatal = true;
     let outcome: Outcome;
     try {
@@ -586,7 +550,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
         const retired = await this.#retire();
         if (!retired.ok) return err(retired.error);
       }
-      // Stage before any engine acquisition so invalid inputs never start one.
       staged = await this.#stage(request, signal);
       await this.#admitOperation(request);
       if (this.#retained === undefined) {
@@ -675,8 +638,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
       }
       const parsed =
         harmonyAbcResultSchemas[request.operation].parse(normalized);
-      // Best-effort producer session release; the producer's LRU bounds any
-      // leak, and a failed close stays visible in the retained raw facts.
       let sessionCloseFailed = false;
       let closeCleanup: AnalysisError | undefined;
       try {
@@ -688,8 +649,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
         );
       } catch {
         sessionCloseFailed = true;
-        // A producer that answered with an error keeps the session. A transport
-        // that already failed must not be reused for the next request.
         if (bridge.transport.observedFailure() !== undefined) {
           const retired = await this.#retire();
           if (!retired.ok) closeCleanup = retired.error;
@@ -747,8 +706,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     } catch (cause: unknown) {
       if (cause instanceof AnalysisInputError) bridgeFatal = false;
       const bridge = this.#retained?.bridge;
-      // Completed producer stages stay with the failure: load facts, the last
-      // tool reply, the staged identity and the calls observed so far.
       const partial: HarmonyAbcPartialObservation | undefined =
         loadCompleted === undefined
           ? undefined
@@ -798,11 +755,8 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     return finishStagedInput(staged, outcome, request.operation);
   }
 
-  /** Operation-specific admission that must precede any producer call. */
   async #admitOperation(request: HarmonyAbcRequest): Promise<void> {
     if (request.operation !== "decompile_harmony_abc") return;
-    // The documented contract is an absent directory: the producer creates it
-    // recursively and overwrites per-class files inside it.
     try {
       await stat(request.input.output_directory);
       throw new AnalysisInputError(request.operation, undefined, [
@@ -814,9 +768,11 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
       ]);
     } catch (cause: unknown) {
       if (cause instanceof AnalysisInputError) throw cause;
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw new AnalysisInputError(request.operation, { cause }, [
           {
             path: ["output_directory"],
@@ -827,7 +783,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     }
   }
 
-  /** Copy the selected bytes once into a private root and bind their identity. */
   async #stage(
     request: HarmonyAbcRequest,
     signal: AbortSignal,
@@ -836,7 +791,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     const lease = new AnalysisCleanupLease(() => root.close());
     const failedHandles = new Map<OwnedFileHandle, string>();
     const retainFailedClose = (path: string) => (owner: OwnedFileHandle) => {
-      // A hash descriptor that cannot close joins this input's staged cleanup.
       failedHandles.set(owner, path);
     };
     try {
@@ -908,8 +862,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
       const staged = await stat(stagedPath).catch((cause: unknown) => {
         throw copyFailed(cause);
       });
-      // A file that grew after the size check must not exceed the admitted
-      // bound, and its copied length must still be the selected length.
       if (!staged.isFile() || staged.size !== size)
         throw new AnalysisInputError(
           request.operation,
@@ -963,8 +915,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
       } catch (cause: unknown) {
         if (cause instanceof RegularFileChangedError)
           throw inputChanged(request.input.path);
-        // The reader owns cancellation facts; let failure selection map the
-        // caller abort or timeout instead of claiming the input was bad.
         if (regularFileCancellation(cause) !== undefined) throw cause;
         throw copyFailed(cause);
       }
@@ -992,9 +942,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
         failedHandles,
       };
     } catch (cause: unknown) {
-      // Join failed hash descriptors, then release the root. A cleanup that
-      // still fails keeps its owner on the lease and surfaces as the primary's
-      // cleanup dependency instead of disappearing with the staging failure.
       const closeCauses: unknown[] = [];
       for (const [owner] of failedHandles) {
         try {
@@ -1034,7 +981,6 @@ export class XpandaProvider implements HarmonyAbcAnalysisPort {
     }
   }
 
-  /** Producer call sequence for one admitted operation. */
   async #dispatch(
     request: HarmonyAbcRequest,
     bridge: XpandaBridge,

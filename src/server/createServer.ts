@@ -525,8 +525,7 @@ export const createServer = (
         registerServices({ managedWorkflows: session });
     },
     firmware: () => registerServices({ firmwareAnalysis }),
-    harmony: () =>
-      registerServices({ harmonyAbcAnalysis: harmonyAbc }),
+    harmony: () => registerServices({ harmonyAbcAnalysis: harmonyAbc }),
     uefi: () => registerServices({ uefiAnalysis }),
     android: () =>
       registerServices({

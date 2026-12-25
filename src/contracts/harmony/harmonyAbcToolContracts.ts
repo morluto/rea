@@ -21,7 +21,6 @@ const XPANDA_EXPORT_EFFECTS = toolEffects({
   idempotent: false,
 });
 
-/** Explicit HarmonyOS Ark bytecode analysis, backed by a caller-supplied xpanda checkout. */
 export const HARMONY_ABC_TOOL_CONTRACTS = [
   {
     name: "inspect_harmony_abc",

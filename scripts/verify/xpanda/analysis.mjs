@@ -14,13 +14,6 @@ import {
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { harmonyAbcResultSchemas } from "../../../dist/domain/harmony/harmonyAbcAnalysis.js";
 
-/**
- * Real xpanda lane: the compiled CLI and the SDK-connected stdio MCP server
- * run against a caller-supplied xpanda checkout (bring your own; REA never
- * installs it). The default sample is the checkout's own md5.abc fixture;
- * set REA_XPANDA_TEST_ABC to verify another .abc file.
- */
-
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const xpandaRoot = process.env.REA_XPANDA_ROOT;
 assert.ok(
@@ -32,9 +25,7 @@ const sampleFrom = async (candidates) => {
     try {
       await access(candidate);
       return candidate;
-    } catch {
-      // Try the next documented sample location.
-    }
+    } catch {}
   }
   return undefined;
 };
@@ -61,7 +52,6 @@ const hap = await sampleFrom(
 const entrypoint =
   process.env.REA_XPANDA_ENTRYPOINT ?? resolve(repository, "scripts/rea.mjs");
 const environment = { ...process.env, REA_XPANDA_ROOT: xpandaRoot };
-/** Every CLI and MCP process runs under one owned command tree. */
 const commands = await createVerifierCommands();
 const run = async (arguments_) => {
   const { stdout } = await commands.exec(

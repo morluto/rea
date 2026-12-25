@@ -16,10 +16,8 @@ import {
 } from "./XpandaRelease.js";
 import type { HarmonyAbcOperation } from "../domain/harmony/harmonyAbcAnalysis.js";
 
-/** The producer's initialize identity; the package version differs from it. */
 export const XPANDA_BRIDGE_IDENTITY = { name: "xpanda" } as const;
 
-/** Producer tools each REA operation requires from the configured release. */
 const OPERATION_TOOLS: Readonly<Record<HarmonyAbcOperation, string>> = {
   inspect_harmony_abc: "abc_load",
   list_harmony_abc_classes: "abc_list_classes",
@@ -43,11 +41,6 @@ interface ObservedCall {
   readonly response: JsonValue;
 }
 
-/**
- * One owned bridge connection to the caller-supplied xpanda MCP server.
- * Requests are serialized by the owning provider; the wire protocol stays
- * inside the HarmonyOS adapter.
- */
 export class XpandaBridge {
   readonly transport: OwnedMcpStdioTransport;
   readonly #client = new OwnedMcpClient({
@@ -77,7 +70,6 @@ export class XpandaBridge {
     );
   }
 
-  /** Connect once per bridge process and verify the producer identity. */
   async ensureConnected(context: {
     readonly operation: string;
     readonly signal: AbortSignal;
@@ -109,10 +101,6 @@ export class XpandaBridge {
     }
   }
 
-  /**
-   * Execute one producer tool call inside the operation budget and return
-   * the envelope-checked producer text.
-   */
   async call(
     operation: string,
     name: string,
@@ -120,7 +108,6 @@ export class XpandaBridge {
     context: { readonly signal: AbortSignal; readonly timeoutMs: number },
   ): Promise<string> {
     this.transport.beginOperation();
-    // Keep an explicit bound: omitting it falls back to the SDK's 60-second default.
     const response = await this.#client.callTool(
       { name, arguments: input },
       { timeout: context.timeoutMs, signal: context.signal },
@@ -134,11 +121,6 @@ export class XpandaBridge {
     return parseXpandaEnvelope(operation, name, response);
   }
 
-  /**
-   * Refuse an operation the configured producer does not advertise. Later
-   * majors add tools; REA names the missing tool instead of surfacing an
-   * unknown-tool protocol failure.
-   */
   async requireTool(
     operation: HarmonyAbcOperation,
     context: { readonly signal: AbortSignal; readonly timeoutMs: number },
@@ -163,7 +145,6 @@ export class XpandaBridge {
       );
   }
 
-  /** Producer JSON tool results parsed and validated at this boundary. */
   async callJson<Schema extends { parse: (text: string) => unknown }>(
     operation: string,
     name: string,
@@ -186,14 +167,11 @@ export class XpandaBridge {
     }
   }
 
-  /** Begin one REA request whose producer calls its result will cite. */
   beginRequest(): void {
     this.#observedCalls.length = 0;
-    // Keep every producer stage's diagnostics for the whole request.
     this.transport.beginRequest();
   }
 
-  /** Facts and upstream replies retained if a later request step fails. */
   observedCalls(): readonly ObservedCall[] {
     return [...this.#observedCalls];
   }
@@ -205,12 +183,10 @@ export class XpandaBridge {
     return { name: this.#serverName, version: this.#serverVersion };
   }
 
-  /** Whether the configured checkout established the producer bridge protocol. */
   initialized(): boolean {
     return this.#connected;
   }
 
-  /** Join owned cleanup even if SDK connection teardown itself fails. */
   async close(): Promise<void> {
     try {
       if (this.#connected) await this.#client.close();

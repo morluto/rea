@@ -25,7 +25,6 @@ interface FailureContext {
   readonly timeout: AbortSignal;
   readonly timeoutMs: number;
   readonly signal: AbortSignal | undefined;
-  /** The provider owner's shutdown, which also cancels staged publication. */
   readonly shutdown?: AbortSignal;
   readonly bridge: XpandaBridge | undefined;
   readonly partial?: HarmonyAbcPartialObservation;
@@ -49,7 +48,6 @@ const xpandaTimeoutGuidance = (timeoutMs: number) => ({
     "Raise the operation's analysis_timeout_ms input (whole-file decompilation of large applications is the slowest operation), or decompile a single class instead of the whole file.",
 });
 
-/** The typed deadline failure an operation's timeout boundary reports. */
 export const xpandaTimeoutError = (
   operation: string,
   timeoutMs: number,
@@ -60,7 +58,6 @@ export const xpandaTimeoutError = (
     ...xpandaTimeoutGuidance(timeoutMs),
   });
 
-/** Freeze failure selection now; read diagnostics once after owned finalization. */
 export const captureXpandaFailure = (
   context: FailureContext,
 ): (() => AnalysisError) => {
@@ -108,9 +105,6 @@ const observeXpandaFailure = (
       return { ...diagnostic, cause: reason, kind: "cancelled" };
     return physicalFailure(reason);
   };
-  // Caller reasons are opaque even when they are instances of our own errors.
-  // Only the owning interruption boundary can select this path; a recorded
-  // physical failure keeps precedence over a later abort using the same object.
   if (observed?.kind === "interrupted" && cause === observed.reason)
     return interruptionFailure(observed.reason);
   if (shutdown?.aborted === true && cause === shutdown.reason)

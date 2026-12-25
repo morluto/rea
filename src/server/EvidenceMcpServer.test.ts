@@ -859,7 +859,7 @@ describe("unknown MCP tool remediation", () => {
 
       const decompileMessage = await callUnknownMessage(client, "decompile");
       expect(decompileMessage).toContain(
-        "Closest advertised tools: batch_decompile, decompile_all, decompile_jeb_item, decompile_jvm_artifact, inspect_jvm_decompiler.",
+        "Closest advertised tools: batch_decompile, decompile_all, decompile_harmony_abc, decompile_harmony_abc_class, decompile_harmony_abc_method.",
       );
       expect(decompileMessage).not.toContain("discover_tools");
 
@@ -872,7 +872,7 @@ describe("unknown MCP tool remediation", () => {
       );
       expect(fallbackMessage).toContain("batch_decompile");
       expect(fallbackMessage).toContain("decompile_all");
-      expect(fallbackMessage).toContain("decompile_jvm_artifact");
+      expect(fallbackMessage).toContain("decompile_harmony_abc_class");
       const procedureMessage = await callUnknownMessage(
         client,
         "decompile-procedure",

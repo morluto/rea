@@ -5,7 +5,6 @@ import { XPANDA_LIMITS } from "./XpandaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface XpandaEngineIdentity {
-  /** Digest over the checkout's package.json and src tree, path-framed. */
   readonly sha256: string;
   readonly files: number;
   readonly bytes: number;
@@ -46,8 +45,6 @@ const digestOf = async (
         `The configured xpanda checkout entry ${relativePath} is not a regular file`,
         "unreadable",
       );
-    // Charge the bound before allocation so one oversized file cannot be read
-    // into memory before the scan refuses it.
     if (bytes + entry.size > limits.bytes)
       throw new XpandaEngineScanError(
         `The configured xpanda checkout's source tree exceeds the ${String(limits.bytes)}-byte engine scan bound`,
@@ -86,12 +83,6 @@ const isFile = async (path: string): Promise<boolean> =>
     .then((value) => value.isFile())
     .catch(() => false);
 
-/**
- * List the engine source trees depth-first, then sort for a stable digest.
- * A 2.x checkout keeps its code under `src`; a 3.x checkout keeps each
- * workspace under `packages/<name>/src` with its own manifest. Test fixtures,
- * build output and dependencies stay outside this identity.
- */
 const collectSourcePaths = async (
   root: string,
   limits: { readonly files: number; readonly bytes: number },
@@ -154,12 +145,6 @@ const collectSourcePaths = async (
   );
 };
 
-/**
- * Digest the engine code that will answer operations: the checkout's root
- * package.json plus its src tree (2.x) or each workspace's manifest and src
- * tree (3.x). Loaders, dependencies and the Node runtime are intentionally
- * outside this identity and stay unattested.
- */
 export const hashXpandaEngine = async (
   root: string,
 ): Promise<XpandaEngineIdentity> => {

@@ -2,7 +2,6 @@ import type { HarmonyAbcAnalysisPort } from "../ports/harmony/HarmonyAbcAnalysis
 import type { OwnedMcpLauncher } from "../process/OwnedMcpStdioTransport.js";
 import { XpandaProvider } from "../harmony/XpandaProvider.js";
 
-/** Construct one HarmonyOS Ark bytecode provider without launching a bridge. */
 export const createHarmonyAbcAnalysisProvider = (
   environment: Readonly<Record<string, string | undefined>> = process.env,
   launcher?: OwnedMcpLauncher,
