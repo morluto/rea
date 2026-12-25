@@ -49,7 +49,9 @@ stay available.
 - Data that the image keeps on a separate device (`mkfs.erofs --blobdev`)
 
 An image that uses 48-bit block addresses, compressed metadata, or a feature REA
-does not know is refused as unsupported.
+does not know is refused as unsupported. A compact index whose clusters are larger
+than a block is reported for that file, because no known tool writes one to check
+against.
 
 Coverage is `unknown`, with a limitation that says why, when a directory, file or
 link target cannot be read, when the image is shorter than its superblock
@@ -60,7 +62,7 @@ dm-verity hashes and an AVB footer there.
 
 Set these per call with `artifact_limits.erofs`. The fields and defaults are the
 same as [for ext4 images](ext4-images.md#limits). `mapping_bytes` counts the chunk
-and compression indexes.
+and compression indexes, including the index of data that several files share.
 
 The decoded size of each file counts toward `artifact_limits.expanded_bytes`. See
 [limits and recovery](../../reference/limits-and-recovery.md).

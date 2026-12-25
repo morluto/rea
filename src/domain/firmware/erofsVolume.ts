@@ -70,6 +70,20 @@ export class ErofsVolume {
       : this.#flat(inode);
   }
 
+  async chargeIndex(inode: ErofsInode): Promise<void> {
+    if (inode.layout === EROFS_LAYOUT.chunked) {
+      const { count, entryBytes } = this.#chunkTable(inode);
+      this.source.chargeMapping(count * entryBytes);
+    } else if (
+      inode.layout === EROFS_LAYOUT.compressedFull ||
+      inode.layout === EROFS_LAYOUT.compressedCompact
+    ) {
+      const { map, index } = await this.#clusterIndex(inode);
+      if (!map.wholeFilePacked && inode.size > 0)
+        this.source.chargeMapping(index.bytes);
+    }
+  }
+
   async read(offset: number, length: number, field: string): Promise<Buffer> {
     this.assertPresent(offset, length, field);
     return this.source.read(offset, length);
@@ -77,6 +91,14 @@ export class ErofsVolume {
 
   assertPresent(offset: number, length: number, field: string): void {
     const { fileSize } = this.source;
+    const { blockCount, blockSize } = this.superblock;
+    const filesystemEnd = blockCount * blockSize;
+    if (offset + length > filesystemEnd)
+      throw erofsMalformed(
+        `${field} at bytes ${String(offset)} to ${String(offset + length - 1)} is outside the filesystem, which ends at byte ${String(filesystemEnd)}`,
+        offset,
+        field,
+      );
     if (offset + length > fileSize)
       throw truncatedInput(
         EROFS_FORMAT,
@@ -120,9 +142,33 @@ export class ErofsVolume {
     }
   }
 
+  #chunkTable({ size, union, bodyEnd }: ErofsInode) {
+    const chunkBytes =
+      2 ** (this.superblock.blockBits + (union & CHUNK_BITS_MASK));
+    const indexed = (union & CHUNK_INDEXES) !== 0;
+    const entryBytes = indexed ? 8 : 4;
+    return {
+      chunkBytes,
+      indexed,
+      entryBytes,
+      table: Math.ceil(bodyEnd / entryBytes) * entryBytes,
+      count: Math.ceil(size / chunkBytes),
+    };
+  }
+
+  async #clusterIndex(inode: ErofsInode) {
+    const read: typeof this.read = (...range) => this.#mapping(...range);
+    const map = await readErofsClusterMap(
+      inode,
+      this.superblock.blockBits,
+      read,
+    );
+    return { map, index: new ErofsClusterIndex(inode, map, read) };
+  }
+
   async *#chunks(inode: ErofsInode, from: number): AsyncGenerator<ErofsExtent> {
-    const { blockBits, blockSize, extraDevices } = this.superblock;
-    const { size, union, bodyEnd } = inode;
+    const { blockSize, extraDevices } = this.superblock;
+    const { size, union } = inode;
     if (size === 0) return;
     if ((union & 0xffff & ~KNOWN_CHUNK_BITS) !== 0)
       throw erofsUnsupported(
@@ -130,11 +176,8 @@ export class ErofsVolume {
         inode.offset + 16,
         "chunk_format",
       );
-    const chunkBytes = 2 ** (blockBits + (union & CHUNK_BITS_MASK));
-    const indexed = (union & CHUNK_INDEXES) !== 0;
-    const entryBytes = indexed ? 8 : 4;
-    const table = Math.ceil(bodyEnd / entryBytes) * entryBytes;
-    const count = Math.ceil(size / chunkBytes);
+    const { chunkBytes, indexed, entryBytes, table, count } =
+      this.#chunkTable(inode);
     const deviceMask =
       extraDevices === 0 ? 0 : 2 ** Math.ceil(Math.log2(extraDevices + 1)) - 1;
     let pending: ErofsExtent | undefined;
@@ -180,11 +223,8 @@ export class ErofsVolume {
     from: number,
   ): AsyncGenerator<ErofsExtent> {
     const { size } = inode;
-    const { blockBits, blockSize } = this.superblock;
     if (size === 0) return;
-    const map = await readErofsClusterMap(inode, blockBits, (...range) =>
-      this.#mapping(...range),
-    );
+    const { map, index } = await this.#clusterIndex(inode);
     if (map.wholeFilePacked) {
       yield {
         kind: "packed",
@@ -194,9 +234,6 @@ export class ErofsVolume {
       };
       return;
     }
-    const index = new ErofsClusterIndex(inode, map, blockSize, (...range) =>
-      this.#mapping(...range),
-    );
     const clusterBytes = 2 ** map.clusterBits;
     const lookBack = Math.ceil(LONGEST_DECODED_BYTES / clusterBytes) + 1;
     const begin = Math.max(0, Math.floor(from / clusterBytes) - lookBack);
