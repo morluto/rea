@@ -327,7 +327,7 @@ const parseBlocks = async (
   signal?: AbortSignal,
 ) => {
   if (table.bytes.length < 24)
-    throw unityFsTruncatedFailure("blocks-info table is truncated", {
+    throw unityFsTruncatedFailure("decoded blocks-info table is incomplete", {
       offset: 0,
       field: "blocks-info",
       availableBytes: table.bytes.length,
@@ -410,12 +410,15 @@ const parseNodes = async (
     if (index % 256 === 0) await setImmediate();
     assertArtifactReadActive(signal);
     if (cursor + 20 > table.bytes.length)
-      throw unityFsTruncatedFailure("node fixed fields are truncated", {
-        offset: cursor,
-        field: "node",
-        availableBytes: table.bytes.length - cursor,
-        requiredBytes: 20,
-      });
+      throw unityFsTruncatedFailure(
+        `node fixed fields at offset ${String(cursor)} in the decoded blocks-info table are incomplete`,
+        {
+          offset: cursor,
+          field: "node",
+          availableBytes: table.bytes.length - cursor,
+          requiredBytes: 20,
+        },
+      );
     const offsetBig = table.word(cursor, 64);
     const sizeBig = table.word(cursor + 8, 64);
     const flags = table.u32(cursor + 16);
