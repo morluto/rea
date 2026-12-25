@@ -272,7 +272,10 @@ const parseDeclaredDosMzHeader = (
   } = declarations.value;
   if (headerBytes < DOS_MZ_FIXED_HEADER_BYTES || headerBytes >= imageBytes)
     return err("invalid DOS MZ header size or empty load module");
-  if (imageBytes > fileSize) return err("truncated DOS MZ load module");
+  if (imageBytes > fileSize)
+    return err(
+      `truncated DOS MZ load module: the image ends at byte ${String(imageBytes)} but the file has ${String(fileSize)} bytes`,
+    );
   if (
     relocationCount > 0 &&
     (relocationTableOffset < DOS_MZ_FIXED_HEADER_BYTES ||
@@ -280,7 +283,9 @@ const parseDeclaredDosMzHeader = (
   )
     return err("DOS MZ relocation table lies outside its header");
   if (relocationCount > 0 && tableEnd > bytes.length)
-    return err("truncated DOS MZ relocation table");
+    return err(
+      `truncated DOS MZ relocation table: the table ends at byte ${String(tableEnd)} but only ${String(bytes.length)} bytes were read`,
+    );
   const moduleBytes = imageBytes - headerBytes;
   const relocations = readRelocations(
     bytes,
