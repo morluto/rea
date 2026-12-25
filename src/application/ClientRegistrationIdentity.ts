@@ -555,7 +555,7 @@ const transientLauncherRoots = (
 };
 
 const WINDOWS_SESSION_PATH =
-  /(?:^|[\\/])fnm_multishells[\\/]\d+_\d+(?:[\\/]|$)/iu;
+  /(?:^|[\\/])fnm_multishells[\\/]\d+_\d+(?:_\d{10})?(?:[\\/]|$)/iu;
 
 const persistentWindowsPath = (path: string): string | undefined => {
   if (!WINDOWS_SESSION_PATH.test(path)) return path;
