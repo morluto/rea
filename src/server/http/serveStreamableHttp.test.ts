@@ -1447,6 +1447,62 @@ it("keeps HEAD delivery prompt while joining a retained tee's cleanup on shutdow
   }
 });
 
+it.each(["GET", "HEAD"])(
+  "keeps admission and shutdown available after a %s response source errors",
+  async (method) => {
+    const failure = new Error("response source failed");
+    const pullHold = phaseGate();
+    const cancel = vi.fn();
+    const { served, shutdownHooks } = await start({
+      routes: [
+        { method: "GET", path: "/health", handle: () => new Response("ok") },
+        {
+          method,
+          path: "/broken-source",
+          handle: () =>
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  if (method === "HEAD") controller.error(failure);
+                  else controller.enqueue(new TextEncoder().encode("ready"));
+                },
+                async pull(controller) {
+                  await pullHold.hold();
+                  controller.error(failure);
+                },
+                cancel,
+              }),
+            ),
+        },
+      ],
+    });
+    try {
+      const failed = await fetch(new URL("/broken-source", served.url), {
+        method,
+      });
+      expect(failed.status).toBe(200);
+      if (method === "GET") {
+        const body = failed.arrayBuffer();
+        await pullHold.reached(body, "response source pull");
+        pullHold.release();
+        await expect(body).rejects.toBeInstanceOf(Error);
+      }
+
+      expect(cancel).not.toHaveBeenCalled();
+      const healthy = await fetch(new URL("/health", served.url));
+      expect(healthy.status).toBe(200);
+      await expect(healthy.text()).resolves.toBe("ok");
+
+      await served.close();
+      expect(shutdownHooks()).toBe(1);
+    } finally {
+      pullHold.release();
+      await served.close().catch(() => undefined);
+      servers.splice(servers.indexOf(served), 1);
+    }
+  },
+);
+
 it("retains failed response cleanup and blocks provider teardown and further admission", async () => {
   const failure = new Error("response finalizer failed");
   const { served, shutdownHooks } = await start({
