@@ -28,7 +28,9 @@ import {
 } from "../DirectAnalysisCleanup.js";
 
 export interface ArtifactPathInspectionDependencies {
-  readonly inspectArtifactDirectory: InspectArtifactDirectory;
+  readonly inspectArtifactDirectory: (
+    ...args: [...Parameters<InspectArtifactDirectory>, inventoryOnly?: boolean]
+  ) => ReturnType<InspectArtifactDirectory>;
   readonly createArtifactBinarySession: DirectAnalysisDependencies["createArtifactBinarySession"];
 }
 
@@ -61,6 +63,7 @@ export const executeArtifactPathInspection = async (
   parameters: Readonly<Record<string, JsonValue>>,
   options: ExecutionOptions = {},
   retained?: RetainedResourceScope,
+  inventoryOnly = false,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   runInRetainedArtifactScope(retained, path, async () => {
     const directory = await selectedArtifactDirectory(path);
@@ -70,6 +73,7 @@ export const executeArtifactPathInspection = async (
         parameters,
         options,
         retained,
+        inventoryOnly,
       );
     const session = await dependencies.createArtifactBinarySession();
     return withSessionCleanup(
@@ -122,6 +126,7 @@ export const inventoryArtifactPath = async (
     { integrity_policy: source.integrity_policy },
     signal === undefined ? {} : { signal },
     retained,
+    true,
   );
   if (!execution.ok) return execution;
   const inventory = execution.value.sourceEvidence?.find(
