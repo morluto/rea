@@ -112,6 +112,28 @@ describe("JimageArtifactReader", () => {
     },
   );
 
+  it("does not decode a non-terminal compressed resource as final bytes", async () => {
+    const image = buildJimage([
+      { module: "app", path: "A.class", data: "payload", decompressor: "zip" },
+    ]);
+    const compressedHeader = image.indexOf(
+      Buffer.from([0xfa, 0xfa, 0xfe, 0xca]),
+    );
+    expect(compressedHeader).toBeGreaterThanOrEqual(0);
+    image[compressedHeader + 28] = 0;
+    await withReader(image, async (reader) => {
+      const [entry] = await collectEntries(reader);
+      expect(entry?.path).toBe("app/A.class");
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        reason: "unavailable",
+        limitation: expect.stringContaining(
+          '"zip" decompressor on top of another one',
+        ),
+        traversal: { status: "unknown" },
+      });
+    });
+  });
+
   it.each([
     { decompressor: "compact-cp", named: '"compact-cp" decompressor were' },
     {

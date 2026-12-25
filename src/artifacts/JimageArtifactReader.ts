@@ -316,7 +316,8 @@ export class JimageArtifactReader implements ArtifactReader {
         `compressed resource ${resource.path} has an inconsistent header`,
       );
     const decompressor = index.stringAt(reader.u32(20));
-    const single = Number(reader.word(12, 64)) === resource.size;
+    const terminal = reader.u8(28) === 1;
+    const single = terminal && Number(reader.word(12, 64)) === resource.size;
     if (decompressor === "zip" && single) return encodedBytes;
     const limitation = `Resources stored with the jimage ${JSON.stringify(ellipsisExcerpt(decompressor, MAX_SHOWN_NAME))} decompressor${single ? "" : " on top of another one"} were listed, but REA does not decode them, so their contents and digests are unknown.`;
     throw new ArtifactEntryContentUnavailable(
