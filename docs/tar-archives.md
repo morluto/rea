@@ -7,7 +7,9 @@ which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
 REA checks file bytes regardless of the file name. A tar inventory starts
-with a 512-byte ustar or GNU header with a valid checksum. A validated
+with a 512-byte ustar or GNU header with a valid checksum. It can also start
+with the volume label that GNU `tar -V` writes. That block has typeflag `V`,
+no magic and zeros from the magic field to its end. A validated
 header takes precedence over a ZIP, iNES or PlayStation signature in the
 first member name. If bytes in another archive resemble a damaged tar header,
 REA continues checking the other formats before reporting a tar error.
@@ -39,7 +41,7 @@ pax archive may store a body for it.
 The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 - `compression`: `none` or `gzip`.
-- `dialects`: the header magics seen (`ustar`, `gnu`).
+- `dialects`: the header magics seen (`ustar`, `gnu`). A volume label without a magic counts as `gnu`.
 - `pax_headers` counts pax headers separately. `member_count` counts listed members and excludes traversal omissions.
 - `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
