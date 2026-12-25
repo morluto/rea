@@ -329,7 +329,8 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     ["fast", "true", files, true],
     ["fast", "true", "null", true],
     ["fast", "true", "[]", false],
-    ["fast", "false", files, false],
+    ["fast", "false", '["website/public/assets/guide-search.js"]', true],
+    ["fast", "false", "[]", false],
     ["full", "true", files, false],
     ["warm", "true", files, false],
   ] as const) {

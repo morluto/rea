@@ -530,7 +530,7 @@ export function planChanges(request, repository) {
     );
   const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    fastPullRequest && selected.code
+    fastPullRequest && (selected.code || selected.website)
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {

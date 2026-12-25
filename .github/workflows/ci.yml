@@ -329,7 +329,6 @@ jobs:
       - name: Run typed lint on changed files
         if: >-
           needs.changes.outputs.tier == 'fast' &&
-          needs.changes.outputs.code == 'true' &&
           needs.changes.outputs.typed_lint_files != '[]'
         env:
           CI_TYPED_LINT_FILES: ${{ needs.changes.outputs.typed_lint_files }}

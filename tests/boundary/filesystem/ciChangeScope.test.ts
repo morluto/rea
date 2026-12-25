@@ -2978,6 +2978,30 @@ it("outputs only changed, tracked JS and TS paths for fast PR typed lint", async
   });
 });
 
+it("selects typed lint for website JavaScript without running source CI", async () => {
+  const { directory, base } = await fixture();
+  const script = "website/public/assets/guide-search.js";
+  const html = "website/public/get-started/index.html";
+  const htmlOnly = await change(directory, [html]);
+  expect(
+    await classify(directory, base, htmlOnly, "pull_request"),
+  ).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [],
+  });
+
+  const head = await change(directory, [script]);
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [script],
+  });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    `typed_lint_files=${JSON.stringify([script])}\n`,
+  );
+});
+
 it("requests full typed lint when changed paths exceed the CI output budget", () => {
   const files = Array.from(
     { length: 200 },

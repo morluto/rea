@@ -959,6 +959,8 @@
 
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
 
+- Run type-aware lint on changed website scripts during pull request checks.
+
 - Count type-wrapped authored budget refusals in the fixed-ceiling CI guard. [#21504](https://github.com/morluto/rea/pull/21504). Thanks @XiaoBinGan.
 
 - Report GitHub App installation tokens in the longer `ghs_APPID_JWT` format, including Actions `GITHUB_TOKEN` values, as `github.token` in `rea audit-release-exposure`. Thanks @mvanhorn.
