@@ -34,7 +34,6 @@ import {
   opaqueCodeMayChangeGlobalRead,
   opaqueCodeMayRebindBinding,
   requiredModuleSurfaceTouched,
-  semanticOpaqueGlobalMayHaveChanged,
 } from "./javascriptSemanticEffectLog.js";
 import {
   createGlobalReferenceReader,
@@ -437,9 +436,7 @@ const schedulesWithNonFunctionCallback = (
     if (
       state.scopesById.get(binding.scopeId)?.kind === "program" &&
       javaScriptRuntimeContext(state.program) === "unknown" &&
-      (binding.declarationKinds.has("var") ||
-        (!binding.declarationKinds.has("const") &&
-          semanticOpaqueGlobalMayHaveChanged(value, state)))
+      !binding.declarationKinds.has("const")
     )
       return false;
     if (

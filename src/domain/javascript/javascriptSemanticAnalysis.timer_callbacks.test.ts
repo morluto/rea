@@ -210,6 +210,10 @@ it.each([
 it.each([
   ["indirect eval", 'const run = eval; run("callback = () => {}");'],
   ["a Function call", 'Function("callback = () => {}")();'],
+  [
+    "current-context VM execution",
+    'require("node:vm").runInThisContext("callback = () => {}");',
+  ],
 ] as const)(
   "keeps a mutable classic-script callback after %s",
   (_name, write) => {
