@@ -72,6 +72,81 @@ it("inventories a legacy MBN by content and lists its regions", async () => {
   });
 });
 
+it("reports bytes after the declared MBN image as unknown coverage", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeMbn(
+      "trailing.mbn",
+      Buffer.concat([LEGACY, Buffer.from("trailing")]),
+    ),
+  );
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations.join("\n")).toContain(
+    "8 byte(s) after the declared MBN image at offset 592 were not exposed as entries.",
+  );
+  expect(
+    snapshot.occurrences
+      .map((row) => row.logical_path)
+      .filter((path) => path !== ".")
+      .sort(),
+  ).toEqual([
+    "certificate-chain.bin",
+    "code.bin",
+    "header.bin",
+    "signature.bin",
+  ]);
+});
+
+it("reports bytes after an ELF MBN layout as unknown coverage", async () => {
+  const image = mbnElfWithHashSegment({ loads: 2 });
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn(
+      "trailing.mdt",
+      Buffer.concat([image, Buffer.alloc(64, 0x41)]),
+    ),
+  );
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "header.bin",
+      "hash-table.bin",
+      "signature.bin",
+      "certificate-chain.bin",
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "64 byte(s) after the examined MBN ELF segment and header-table ranges at offset 848 were not exposed as entries.",
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports an ELF MBN load segment past EOF as unknown coverage", async () => {
+  const image = mbnElfWithHashSegment({ loads: 2 });
+  image.writeUInt32LE(100_000, 52 + 2 * 32 + 16);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("past-eof.mdt", image),
+  );
+  try {
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "program header 2 segment range 720+100000 exceeds the 848-byte file",
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("keeps a DOS MZ executable that resembles MBN v3 classified as dos-mz", async () => {
   const dosMz = Buffer.alloc(1536);
   dosMz.set([0x4d, 0x5a], 0);
@@ -168,6 +243,8 @@ it("keeps header.bin and decoded header metadata when an ELF hash table runs pas
           "hash table range 200+96 exceeds the 200-byte file",
           "signature range 296+256 exceeds the 200-byte file",
           "certificate chain range 552+96 exceeds the 200-byte file",
+          "program header 1 segment range 160+488 exceeds the 200-byte file",
+          "program header 2 segment range 656+64 exceeds the 200-byte file",
         ],
       },
     ]);

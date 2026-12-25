@@ -75,6 +75,13 @@ const windowsGit = async (
         ),
       );
     }
+    if (failure.kind === "store_alias")
+      return err(
+        new ConfigurationError(
+          `Kilo project root could not be established because Git was found only as a Microsoft Store app execution alias (${failure.path}), which REA cannot launch. Install a non-Store Git and retry. No client settings were written.`,
+          { cause: failure.cause },
+        ),
+      );
     if (failure.kind === "inspection")
       return err(
         new ConfigurationError(

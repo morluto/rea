@@ -64,10 +64,37 @@ Each entry in `sections` describes one 28-byte `PEFSectionHeader`:
 Out-of-range sections remain listed in metadata and entries with a truncation
 limitation and are refused on `open()`.
 
+### Interpret an in-bounds section with conflicting sizes
+
+`in_bounds` checks whether the stored bytes fit in the file. Check the
+section kind and the size fields separately before using those bytes as
+a memory image.
+
+For example, these sections all have `packed_size: 4` at file offset 80.
+Each has `in_bounds: true` in an 84-byte container and supplies a four-byte
+member. The other sizes explain why the limitations differ.
+
+| Section kind               | `unpacked_size` | `total_size` | Interpretation                                                                         |
+| -------------------------- | --------------- | ------------ | -------------------------------------------------------------------------------------- |
+| `code`                     | 4               | 8            | The extra virtual space alone causes no limitation.                                    |
+| `code`                     | 8               | 8            | The stored and initialized lengths disagree.                                           |
+| `pattern-initialized-data` | 8               | 8            | A shorter stored length is allowed. REA reports that it leaves the opcodes unexpanded. |
+| `pattern-initialized-data` | 8               | 4            | REA also reports that the initialized data exceeds the declared virtual size.          |
+
 ## CFM loader tables
 
-When a `loader` section (`section_kind === 4`) is present and in bounds,
-`loader` decodes the 56-byte `PEFLoaderInfoHeader` and its tables:
+Find the first section with `section_kind: "loader"` or
+`section_kind_code: 4`. REA reads only this loader section, even if
+another one has a complete header.
+
+Check both `in_bounds` and `packed_size`. For example, a 55-byte loader
+section can lie entirely inside the file but fall one byte short of the
+56-byte `PEFLoaderInfoHeader`. The root then reports `loader: null` even
+if a second section contains a valid loader. Check the limitations before
+drawing conclusions about missing imports or exports.
+
+When decoded, `loader` identifies the selected section in `section_index`
+and reports the following fields:
 
 - Entry points: `main_section`/`main_offset`, `init_section`/`init_offset`,
   `term_section`/`term_offset` (`-1` when absent).

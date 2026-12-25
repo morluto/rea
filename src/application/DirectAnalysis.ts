@@ -31,10 +31,7 @@ import {
 } from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
-import {
-  retainAnalysisResultSources,
-  type AnalysisResultWithSources,
-} from "./investigation/recordEvidenceSources.js";
+import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   createInvestigationEvidenceClosureChecker,
   collectInvestigationEvidenceClosure,
@@ -58,7 +55,10 @@ import {
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { stat } from "node:fs/promises";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import {
   requestsStandaloneDecompile,
   requiresNativeSourceAdmissionBeforeReplay,
@@ -81,8 +81,8 @@ import { cancelledBy, CallerAbort } from "../domain/analysisErrorCore.js";
 import type { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
   directAnalysisCleanupFailure,
-  projectDirectAnalysisFailure,
-  projectInvocationFailure,
+  directAnalysisFailure,
+  type DirectAnalysisResult,
   managedAnalysisCleanupFailure,
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
@@ -117,12 +117,12 @@ export const runDirectAnalysis = async (
     readonly includeEvidenceSources?: boolean;
     readonly progress?: ProgressReporter;
   } = {},
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(options.signal, async (signal) => {
     const { admitOneShotOperation } =
       await import("./oneShotOperationInput.js");
     const admitted = admitOneShotOperation(tool, arguments_, signal);
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -180,7 +180,7 @@ export const runProviderAnalysis = async (
         signal: AbortSignal | undefined,
         selection: ArtifactTargetSelection,
       ]
-): Promise<Result<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(signal, async (operationSignal) => {
     const evidenceParameters = { ...arguments_, input_path: path };
     if (isManagedToolName(tool)) {
@@ -191,7 +191,9 @@ export const runProviderAnalysis = async (
         arguments_,
         operationSignal,
       );
-      return evidence.ok ? evidence : err(cliError(evidence.error, path));
+      return evidence.ok
+        ? evidence
+        : directAnalysisFailure(evidence.error, path);
     }
     const admitted =
       tool === "inspect_artifact"
@@ -206,7 +208,7 @@ export const runProviderAnalysis = async (
             arguments_,
             operationSignal,
           );
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -353,7 +355,7 @@ const runAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly espFlash?: EspFlashSelection;
   },
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> => {
+): Promise<DirectAnalysisResult<Evidence>> => {
   const { logger, signal, snapshotPath } = options;
   const evidenceParameters = options.evidenceParameters ?? arguments_;
   let session: BinarySession;
@@ -361,7 +363,7 @@ const runAnalysis = async (
     session = await options.createSession();
   } else {
     const config = dependencies.readConfiguration();
-    if (!config.ok) return err(cliError(config.error));
+    if (!config.ok) return config;
     session = await (
       tool === "inspect_native_dispatch_metadata" && snapshotPath === undefined
         ? dependencies.createNativeDispatchBinarySession
@@ -659,12 +661,12 @@ const runAnalysis = async (
         analysis_snapshot: { ...publishedSnapshot },
       });
     return {
-      ...err(directAnalysisCleanupFailure(result, outcome.cleanupError, path)),
+      ...directAnalysisCleanupFailure(result, outcome.cleanupError, path),
       ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     };
   }
   return {
-    ...(result.ok ? ok(result.value) : err(cliError(result.error, path))),
+    ...(result.ok ? result : directAnalysisFailure(result.error, path)),
     ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
   };
 };
@@ -905,7 +907,9 @@ const inspectBundleResourceInput = async (
   try {
     return ok((await stat(callerPath)).isDirectory());
   } catch (cause: unknown) {
-    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause);
+    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause, {
+      windowsDrivePath: windowsShellDrivePath(path),
+    });
     if (failure !== undefined) return err(failure);
     throw cause;
   }
@@ -959,13 +963,3 @@ const isWorkflowEvidenceTool = (
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";
-
-const cliError = (
-  error: AnalysisError,
-  callerInputPath?: string,
-): JsonValue => ({
-  error: "Analysis failed",
-  ...(callerInputPath === undefined
-    ? projectInvocationFailure(error)
-    : projectDirectAnalysisFailure(error, callerInputPath)),
-});

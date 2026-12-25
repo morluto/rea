@@ -29,6 +29,7 @@ import {
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
+import { jarLookup } from "./java/jarClassSelection.js";
 import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
@@ -552,6 +553,18 @@ const bfltProbes = (
   ];
 };
 
+const jvmExtractionHint = (inventory: ArtifactInventoryResult): string => {
+  if (inventory.manifest.root_format !== "jar")
+    return "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.";
+  const { storedName } = jarLookup(inventory);
+  const hasClassFile = inventory.occurrences.some(
+    (row) => row.entry_kind === "file" && storedName(row)?.endsWith(".class"),
+  );
+  return hasClassFile
+    ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+    : "Use occurrence_ids from the inventory to extract files, then open each extracted file separately.";
+};
+
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
@@ -576,13 +589,7 @@ const zipPackageProbes = (
       (row) => row.parent_occurrence_id !== null && row.entry_kind === "file",
     )
   )
-    probes.push(
-      extractionProbe(
-        format === "jar"
-          ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
-          : "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.",
-      ),
-    );
+    probes.push(extractionProbe(jvmExtractionHint(inventory)));
   return probes;
 };
 
@@ -734,24 +741,48 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "elf",
     "pe",
     "plist",
+    "windows-shortcut",
+    "jvm-class",
+    "sqlite",
+    "evtx",
+    "nettrace",
+    "python-pyc",
   ];
 
 const directoryProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const present = new Set(
-    inventory.occurrences
-      .filter(
-        ({ entry_kind, artifact_format }) =>
-          entry_kind !== "symlink" ||
-          !isJavaScriptApplicationFormat(artifact_format),
-      )
-      .map(({ artifact_format }) => artifact_format),
-  );
-  const members = DIRECTORY_MEMBER_FORMATS.filter((memberFormat) =>
-    present.has(memberFormat),
-  );
-  return uniqueOperations(members.flatMap(directoryMemberProbes));
+  const present = new Set<ArtifactInventoryResult["manifest"]["root_format"]>();
+  let wasmCandidate = false;
+  for (const {
+    entry_kind,
+    artifact_format,
+    logical_path,
+  } of inventory.occurrences) {
+    if (
+      entry_kind === "symlink" &&
+      isJavaScriptApplicationFormat(artifact_format)
+    )
+      continue;
+    present.add(artifact_format);
+    if (
+      entry_kind === "file" &&
+      artifact_format === "file" &&
+      logical_path.toLowerCase().endsWith(".wasm")
+    )
+      wasmCandidate = true;
+  }
+  const probes = DIRECTORY_MEMBER_FORMATS.filter((format) =>
+    present.has(format),
+  ).flatMap(directoryMemberProbes);
+  if (wasmCandidate)
+    probes.push({
+      operation: "inspect_wasm_artifact",
+      rationale:
+        "Validate and inspect a .wasm file from the directory without executing it. The filename alone does not establish a WebAssembly module.",
+      authority: "artifact-bytes",
+    });
+  return uniqueOperations(probes);
 };
 
 const directoryMemberProbes = (
@@ -844,6 +875,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_evtx_archive",
     rationale:
       "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
+  nettrace: {
+    operation: "inspect_nettrace",
+    rationale:
+      "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
   },
   uefi: {
     operation: "inspect_uefi_firmware",

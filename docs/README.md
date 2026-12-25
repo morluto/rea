@@ -192,6 +192,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## EVM contracts
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
+- [Solidity metadata verification](guides/evm/solidity-metadata.md)
 
 ## Databases and recorded packets
 
@@ -201,6 +202,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Packet capture summaries](guides/data/pcap-analysis.md)
 - [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
+- [Saved .NET traces](guides/data/dotnet-traces.md)
 
 ## Audit logs
 
@@ -237,8 +239,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Directory identity](reference/directory-identity.md)
 - [Reconstruction obligation ledgers](reference/reconstruction-obligation-ledgers.md)
 - [Reconstruction coverage](reconstruction-coverage.md)
-- [REA guide](rea-guide.md)
-- [Architecture patterns](architecture-patterns.md)
+- [How REA records evidence](rea-guide.md)
 
 ## Development and verification
 

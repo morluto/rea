@@ -10,16 +10,25 @@ REA preserves ELF class, byte order, `e_type`, raw `e_flags`, a validated
 `PT_INTERP` declaration when present, and inspected `.ARM.attributes`.
 The supported little-endian ELF32 shapes are:
 
-| ELF shape                                          | Ghidra import language                       |
-| -------------------------------------------------- | -------------------------------------------- |
-| EABI5 hard-float ARMv7-A `ET_EXEC`                 | Pinned `ARM:LE:32:v7`, default compiler spec |
-| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP` | Header-selected                              |
-| EABI5 soft-float ARMv5TE `ET_EXEC`                 | Header-selected                              |
-| EABI4 `ET_EXEC`                                    | Header-selected                              |
+| ELF shape                                                                                            | Ghidra import language                       |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| EABI5 hard-float ARMv7-A `ET_EXEC`                                                                   | Pinned `ARM:LE:32:v7`, default compiler spec |
+| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP`                                                   | Header-selected                              |
+| EABI5 soft-float ARMv5TE or ARMv5TEJ, no Application profile, `ET_EXEC` or `ET_DYN` with `PT_INTERP` | Header-selected                              |
+| EABI5 soft-float ARMv7-A, `ET_EXEC` or `ET_DYN` with `PT_INTERP`                                     | Header-selected                              |
+| EABI4 `ET_EXEC`                                                                                      | Header-selected                              |
 
-The ARMv7-A cases require the ARMv7 Application profile. Declarations of
-`Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero
-`Tag_Virtualization_use` still require separate verification. Big-endian
+The ARMv7-A cases require the ARMv7 Application profile. The soft-float
+ARMv5TE and ARMv5TEJ row requires no `Tag_CPU_arch_profile` declaration or the
+NUL `Not Applicable` profile. The soft-float flag also covers builds that use
+VFP instructions but pass floating-point values in integer registers
+(`-mfloat-abi=softfp`).
+
+EABI5 ARMv7-A images may declare hardware divide (`Tag_DIV_use=2`) and the
+TrustZone and virtualization extensions (`Tag_Virtualization_use` 1 to 3), as
+compilers do for Cortex-A7 and Cortex-A15. Both Ghidra languages above decode
+those instructions. Elsewhere these declarations still require separate
+verification, as does nonzero `Tag_T2EE_use` everywhere. Big-endian
 and BE8 images, relocatable objects, `ET_DYN` without `PT_INTERP`, and
 conflicting float ABI flags are refused. An unexamined attributes declaration
 also prevents admission. REA bounds attributes inspection and refuses
@@ -31,15 +40,17 @@ REA performs static analysis of the ELF in a temporary project.
 
 For the hard-float ARMv7-A ET_EXEC shape, REA pins `-processor ARM:LE:32:v7` with the default
 compiler spec and checks the bridge-reported `language_id` after import, the
-same mechanism the DOS lanes use. A caller-selected
-`REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the pin;
-combining the pinned profile with an environment override is a typed refusal
-that asks for a reopen without the override.
+same mechanism the DOS lanes use. On a fresh open, an explicit `REA_GHIDRA_LANGUAGE_ID` selects a configured
+profile, with `REA_GHIDRA_COMPILER_SPEC_ID` when supplied. If a target already has
+a pinned profile, reopen it to resolve a new profile after changing the
+environment override.
 
 The profile records `elf32-exec-le-eabi5-v7-pinned` for the pinned import or
 `elf32-le-header-selected` for the compatibility cases. It includes the
 raw header facts and declared float ABI. Ghidra's compiler specification
-supplies the calling-convention model.
+supplies the calling-convention model. For soft-float images that model places
+typed `float` and `double` parameters and return values in VFP registers, while
+the program passes them in integer registers. Session Evidence says so.
 
 ## Verification
 
@@ -53,8 +64,11 @@ neutralizer when neither can), asserts the pinned language after import, decodes
 instruction-set states, walks a snapshot round-trip, and proves typed
 refusals for EABI3, BE8, v8-A, Realtime-profile, and stripped
 attributes variants plus CLI/MCP parity. The same check decompiles a
-freestanding function in source-owned hard-float PIE and soft-float ARMv5TE
-fixtures, plus an EABI4 header variant of the latter. No third-party binary is analyzed
+freestanding function in source-owned hard-float PIE, soft-float ARMv5TE,
+soft-float ARMv5TEJ PIE and `softfp` ARMv7-A PIE fixtures, plus an EABI4 header
+variant of the ARMv5TE one. For the ARMv7-A PIE and a hard-float `ET_EXEC` built
+for Cortex-A7, it also requires ARM `sdiv` and Thumb-2 `udiv` to decompile as
+divisions, and `hvc` and `smc` to decode. No third-party binary is analyzed
 and no target code is executed. The build tools can be redirected with
 `REA_ARM_CLANG` and `REA_ARM_READELF`; `REA_ARM_OBJCOPY` is optional and, when
 set, is the only objcopy tried: its failure fails the lane. Without it, the

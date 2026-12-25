@@ -22,7 +22,11 @@ import { writeCliProgressLine } from "./cliProgress.js";
 import { ownCliProcessResource } from "./cliResources.js";
 import type { AnalysisCallerLifetime } from "../domain/analysisErrorBase.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import {
+  type CliOutcome,
+  cliFailureOutcome,
+  cliOutcomeFromResult,
+} from "../cliLogging.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
 
@@ -105,7 +109,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
     readonly view?: AnalysisViewRequest;
   },
   host: CliJavaScriptAnalysisHost = processJavaScriptAnalysis,
-): Promise<JsonValue> => {
+): Promise<CliOutcome> => {
   const [{ analyzeJavaScriptApplication }, { javascriptSourceAnalysis }] =
     await Promise.all([
       import("../application/javascript/JavaScriptApplicationService.js"),
@@ -178,7 +182,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
       ? finalized
       : { ok: false as const, error: { error: CLI_ERROR, ...finalized.error } };
     return delivery === undefined
-      ? projectCliAnalysisResult(output)
+      ? cliOutcomeFromResult(output)
       : publishCliAnalysisEvidence(output, {
           ...delivery,
           operation: OPERATION,
@@ -192,9 +196,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
     ? completed
     : { ok: false as const, error: cliError(completed.error) };
   return delivery === undefined
-    ? finalized.ok
-      ? finalized.value
-      : finalized.error
+    ? cliOutcomeFromResult(finalized)
     : publishCliAnalysisEvidence(finalized, {
         ...delivery,
         operation: "analyze_javascript_application",
@@ -265,13 +267,13 @@ export const runJavaScriptApplicationCommand =
     }: ContractCommandContext<{
       readonly sourcePathsJson?: string | undefined;
     }>,
-  ): Promise<JsonValue> => {
+  ): Promise<CliOutcome> => {
     const sourcePaths = await cliJavaScriptSourcePaths(
       input.source_paths,
       cliOptions.sourcePathsJson,
       signal,
     );
-    if (!sourcePaths.ok) return sourcePaths.error;
+    if (!sourcePaths.ok) return cliFailureOutcome(sourcePaths.error);
     return runCliJavaScriptApplicationAnalysis(
       {
         ...input,

@@ -32,11 +32,10 @@ import {
   type PythonWheelRecordRow,
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   hasZipSignature,
-  zipSignatureShortfall,
+  zipPackageTruncation,
 } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
@@ -47,11 +46,12 @@ import {
   throwZipPackageFailure,
   Zip64TailReader,
   ZIP_READER_OPTIONS,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   zipMemberSize,
 } from "../resources/index.js";
 
@@ -87,6 +87,8 @@ export const WHEEL_LIMITATIONS = {
     `${String(omitted)} further RECORD row(s) name no member; rows_without_member lists the first ${String(kept)}, bounded by max_entries.`,
   duplicatePath: (path: string): string =>
     `More than one ZIP member has the logical path ${JSON.stringify(path)}; each was compared with the RECORD row for that path.`,
+  noTags:
+    "No nonempty Tag field was read from WHEEL. The file name's compatibility tags could not be checked.",
   tagMismatch:
     "The compatibility tags in the file name differ from the Tag fields in WHEEL.",
   noRecord:
@@ -137,6 +139,12 @@ const RECORD_STATE_COUNTS: Readonly<
   "not-listed": "not_listed",
   "record-signature": "record_signature",
   "not-verified": "not_verified",
+};
+
+const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
+  const identities = new Set<string>();
+  for (const tag of tags) identities.add(tag.toLowerCase());
+  return identities;
 };
 
 const isRecordAlgorithm = (
@@ -194,25 +202,25 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix)) {
-    const extent = zipSignatureShortfall(source.prefix, source.size);
-    if (extent !== undefined)
-      throw truncatedInput(
-        PYTHON_WHEEL_FORMAT,
-        "Python wheel ends inside its four-byte ZIP signature.",
-        {
-          offset: 0,
-          field: "header",
-          extent,
-        },
-      );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      PYTHON_WHEEL_FORMAT,
+      `Python wheel ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
+  if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected file is not a ZIP archive (Python wheel).",
     );
-  }
+  const zipSource = new RandomAccessZipReader(source, artifact.path);
   const reader = new ZipReader(
-    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -246,18 +254,21 @@ export const parsePythonWheel = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        PYTHON_WHEEL_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => source.readRange(at, length),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      source.size,
+      (at, length) => source.readRange(at, length),
     );
     limitations.push(...listing.limitations);
 
@@ -423,9 +434,12 @@ export const parsePythonWheel = async (
         tags: pythonWheelHeaderValues(fields, "tag"),
       };
       noteRepeated(wheelText.path, repeated);
-      if (filename !== null && wheel.tags.length > 0) {
-        const named = new Set(expandPythonWheelFilenameTags(filename));
-        const declared = new Set(wheel.tags);
+      if (wheel.tags.length === 0) limitations.push(WHEEL_LIMITATIONS.noTags);
+      else if (filename !== null) {
+        const named = compatibilityTagSet(
+          expandPythonWheelFilenameTags(filename),
+        );
+        const declared = compatibilityTagSet(wheel.tags);
         if (
           named.size !== declared.size ||
           [...named].some((tag) => !declared.has(tag))

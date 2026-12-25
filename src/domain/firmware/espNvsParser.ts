@@ -86,15 +86,28 @@ export const hasEspNvsHeader = (
   fileSize % ESP_NVS_PAGE_BYTES === 0 &&
   espNvsPageExtent(prefix) === ESP_NVS_PAGE_BYTES;
 
+interface SequencedEspNvsNamespace {
+  readonly seqNo: number;
+  readonly namespace: EspNvsNamespace;
+}
+
+const isNewerEntryPosition = (
+  seq: number,
+  slot: number,
+  currentSeq: number,
+  currentSlot: number,
+): boolean => seq > currentSeq || (seq === currentSeq && slot > currentSlot);
+
 interface PageWalkAccumulator {
   readonly pages: EspNvsPageSummary[];
   readonly seqByPage: Map<number, number>;
-  readonly namespacesById: Map<number, EspNvsNamespace>;
+  readonly namespacesById: Map<number, SequencedEspNvsNamespace>;
   readonly rawEntries: PendingNvsEntry[];
   readonly blobIndices: RawBlobIndex[];
   readonly blobChunks: RawBlobChunk[];
   readonly anomalies: string[];
   readonly admitDecodedBytes: (bytes: number) => void;
+  readonly refundDecodedBytes: (bytes: number) => void;
   // not-an-allowance: corrupt entry tally
   corruptEntryCount: number;
   // not-an-allowance: tally of pages whose entries were not walked
@@ -164,15 +177,38 @@ const walkPageEntries = (
       acc.corruptEntryCount += 1;
     for (const anomaly of decoded.anomalies) recordAnomaly(acc, anomaly);
     if (decoded.namespaceDef !== undefined) {
-      if (!acc.namespacesById.has(decoded.namespaceDef.id)) {
-        acc.admitDecodedBytes(128 + decoded.namespaceDef.name.length * 2);
+      const {
+        id,
+        name,
+        pageIndex: nsPageIndex,
+        entryIndex,
+      } = decoded.namespaceDef;
+      const existing = acc.namespacesById.get(id);
+      if (
+        existing === undefined ||
+        isNewerEntryPosition(
+          seqNo,
+          entryIndex,
+          existing.seqNo,
+          existing.namespace.entry_index,
+        )
+      ) {
+        const addedBytes =
+          existing === undefined
+            ? 128 + name.length * 2
+            : (name.length - existing.namespace.name.length) * 2;
+        if (addedBytes >= 0) acc.admitDecodedBytes(addedBytes);
+        else acc.refundDecodedBytes(-addedBytes);
+        acc.namespacesById.set(id, {
+          seqNo,
+          namespace: {
+            namespace_id: id,
+            name,
+            page_index: nsPageIndex,
+            entry_index: entryIndex,
+          },
+        });
       }
-      acc.namespacesById.set(decoded.namespaceDef.id, {
-        namespace_id: decoded.namespaceDef.id,
-        name: decoded.namespaceDef.name,
-        page_index: decoded.namespaceDef.pageIndex,
-        entry_index: decoded.namespaceDef.entryIndex,
-      });
     }
     if (decoded.immediateEntry !== undefined) {
       acc.admitDecodedBytes(entryDecodedBytes(decoded.immediateEntry));
@@ -326,7 +362,7 @@ const markSuperseded = (
     }
     const [seq, slot] = order(entry);
     const [currentSeq, currentSlot] = order(current);
-    if (seq > currentSeq || (seq === currentSeq && slot > currentSlot))
+    if (isNewerEntryPosition(seq, slot, currentSeq, currentSlot))
       newest.set(id, entry);
   }
   return entries.map((entry) => {
@@ -339,7 +375,7 @@ const markSuperseded = (
     if (winner === undefined || winner === entry) return entry;
     const [seq, slot] = order(entry);
     const [winnerSeq, winnerSlot] = order(winner);
-    return winnerSeq > seq || (winnerSeq === seq && winnerSlot > slot)
+    return isNewerEntryPosition(winnerSeq, winnerSlot, seq, slot)
       ? { ...entry, superseded: true }
       : entry;
   });
@@ -446,6 +482,7 @@ export const parseEspNvsPartition = async (
       blobChunks: [],
       anomalies: [],
       admitDecodedBytes,
+      refundDecodedBytes: (bytes) => decodedBudget.refund(bytes),
       corruptEntryCount: 0,
       undecodedPageCount: 0,
       hasIllegalSlots: false,
@@ -486,7 +523,8 @@ export const parseEspNvsPartition = async (
     let hasUnresolvedNamespace = false;
     const entries: EspNvsEntry[] = [];
     for (const { keyId: _keyId, ...item } of allUnresolved) {
-      const namespace = acc.namespacesById.get(item.namespace_id)?.name ?? null;
+      const namespace =
+        acc.namespacesById.get(item.namespace_id)?.namespace.name ?? null;
       if (item.completeness === "missing_chunks") hasMissingChunks = true;
       else if (item.completeness === "crc_mismatch") hasCrcMismatch = true;
       if (namespace === null) hasUnresolvedNamespace = true;
@@ -502,9 +540,9 @@ export const parseEspNvsPartition = async (
       );
     }
 
-    const namespaces = [...acc.namespacesById.values()].sort(
-      (a, b) => a.namespace_id - b.namespace_id,
-    );
+    const namespaces = [...acc.namespacesById.values()]
+      .map((entry) => entry.namespace)
+      .sort((a, b) => a.namespace_id - b.namespace_id);
     const coverage = new CoverageAccumulator().recordComplete();
     if (trailingBytes > 0) coverage.recordOmission("trailing unaligned bytes");
     if (acc.undecodedPageCount > 0) coverage.recordOmission("undecoded pages");

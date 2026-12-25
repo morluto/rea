@@ -59,9 +59,9 @@ export const executeProviderOperation = async <
     return err(
       analysisOperationInputErrorFromIssues(
         operation,
-        request.error.issues,
-        input,
         request.error,
+        input,
+        schema,
       ),
     );
   const executed = await provider.execute(request.data, options);

@@ -74,6 +74,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   erlangBeam: { cases: ["tests/acceptance/erlangBeamCli.test.ts"] },
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
+  soliditySourceMap: {
+    cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
+  },
+  solidityMetadata: {
+    cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
+  },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {

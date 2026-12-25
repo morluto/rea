@@ -29,6 +29,26 @@ and the
 [contribution scope](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#contribution-scope)
 for proposals that require a maintainer decision.
 
+## Add or update a recorded walkthrough
+
+Start with the [scenario template in the demo tracker](https://github.com/morluto/rea/issues/778).
+Give the walkthrough one question and a way to check the answer independently.
+For example, if it shows where a function was defined, compare the reported
+file and line with the fixture source. Add a provider variant to the existing
+scenario when it answers the same question.
+
+Record the REA version or commit, host OS and architecture, provider version,
+fixture source and digest, and the public commands or MCP calls you ran. Link
+the expected answer, the observed result and its limits, the measured time and
+resources, and the cleanup result in the scenario entry.
+
+When a command, tool contract, or output field changes, rerun the affected
+steps and check the answer again. A new fixture digest requires checking the
+expected answer against the new fixture first. A change to the REA build,
+provider, or host requires repeating the walkthrough and cleanup on the new
+combination before marking it verified there. Label an older recording with
+its tested versions until a replacement shows the updated workflow.
+
 ## Links and public routes
 
 Use relative links to physical Markdown files so GitHub readers can follow them.

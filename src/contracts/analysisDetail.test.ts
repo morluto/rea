@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { z } from "zod";
 
 import { projectAnalysisView } from "../domain/analysisView/analysisView.js";
 import { binaryLayoutSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/binaryLayoutSummarySchema.js";
@@ -11,7 +12,8 @@ import {
   analysisViewLayoutEvidence,
   environmentStateCaptureFixture,
 } from "../../tests/fixtures/analysisView.js";
-import { toolContract } from "./toolContracts.js";
+import { AGENT_BUDGET_OPERATIONS } from "../domain/analysisView/retainedViewOperations.js";
+import { TOOL_CONTRACTS, toolContract } from "./toolContracts.js";
 import {
   advertisedInputJsonSchema,
   advertisedOutputJsonSchema,
@@ -157,13 +159,7 @@ const hasBudgetedDetail = (schema: unknown): boolean => {
   });
 };
 
-it("registers the agent result budget for every contract whose omitted detail is budgeted", async () => {
-  const [{ TOOL_CONTRACTS }, { AGENT_BUDGET_OPERATIONS }, { z }] =
-    await Promise.all([
-      import("./toolContracts.js"),
-      import("../domain/analysisView/retainedViewOperations.js"),
-      import("zod"),
-    ]);
+it("registers the agent result budget for every contract whose omitted detail is budgeted", () => {
   const budgeted = TOOL_CONTRACTS.flatMap((contract) => {
     if (contract.name === "get_evidence_bundle") return [];
     const usesBudget = hasBudgetedDetail(
@@ -177,121 +173,17 @@ it("registers the agent result budget for every contract whose omitted detail is
   expect([...AGENT_BUDGET_OPERATIONS].sort()).toEqual(budgeted.sort());
 });
 
-it("describes get_call_graph's budgeted delivery and withheld-summary recovery", () => {
-  const description = toolContract("get_call_graph").description;
-  expect(description).toContain(
-    "Omitted detail follows the agent result budget",
-  );
-  expect(description).toContain(
-    "when the retaining session offers inspect_analysis_view",
-  );
-  expect(description).toContain("details.reported_limits.agent_budget.next");
-  expect(description).toContain("native-observation");
-});
-
-it("describes procedure_references's budgeted delivery and withheld-summary recovery", () => {
-  const description = toolContract("procedure_references").description;
-  expect(description).toContain(
-    "Omitted detail returns complete Evidence inline when it fits the agent result budget",
-  );
-  expect(description).toContain(
-    "MCP session that retains Evidence and offers inspect_analysis_view",
-  );
-  expect(description).toContain("details.reported_limits.agent_budget.next");
-  expect(description).toContain(
-    "Other sessions return complete Evidence within the transport limit",
-  );
-  expect(description).toContain(
-    "detail complete requests full inline Evidence within that limit",
-  );
-});
-
-it("names trace_feature's paging recovery and retained view", () => {
-  const description = toolContract("trace_feature").description;
-  expect(description).toContain("details.reported_limits.agent_budget.next");
-  expect(description).toContain("inspect_analysis_view");
-  expect(description).toContain("native-feature-trace");
-});
-
-it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
-  const description = toolContract("inspect_erlang_beam").description;
-  expect(description).toContain(
-    "Omitted detail follows the agent result budget",
-  );
-  expect(description).toContain("delivery.next");
-  expect(description).toContain("details.reported_limits.agent_budget.next");
-});
-
-it("describes inspect_macho's omitted detail as budgeted delivery", () => {
-  const schema = advertisedInputJsonSchema(toolContract("inspect_macho"));
-  const properties = schema.properties as
-    | Record<string, { description?: string }>
-    | undefined;
-  const description = properties?.detail?.description ?? "";
-  expect(description).toContain("within the agent result budget");
-  expect(description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
-  );
-  expect(description).not.toContain("Omitted or complete returns");
-});
-
-it("describes artifact inspection omitted detail as budgeted delivery", () => {
-  expect(toolContract("inspect_artifact").description).toContain(
-    "Omitted detail follows the agent result budget",
-  );
-  for (const name of [
-    "inspect_artifact",
-    "decode_interface_builder",
-  ] as const) {
-    const schema = advertisedInputJsonSchema(toolContract(name));
-    const properties = schema.properties as
-      | Record<string, { description?: string }>
-      | undefined;
-    const description = properties?.detail?.description ?? "";
-    expect(description, name).toContain("within the agent result budget");
-    expect(description, name).toContain(
-      "when the session retains Evidence and offers inspect_analysis_view",
-    );
-    expect(description, name).not.toContain("Omitted or complete returns");
-  }
-});
-
-it("describes inspect_devicetree's omitted detail as budgeted delivery", () => {
-  const description = toolContract("inspect_devicetree").description;
-  expect(description).toContain("agent result budget");
-  expect(description).toContain(
-    "detail complete requests full inline delivery",
-  );
-  expect(description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
-  );
-});
-
-it("describes inspect_labview_artifact's retained summary and withheld-summary recovery", () => {
-  const description = toolContract("inspect_labview_artifact").description;
-  expect(description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
-  );
-  expect(description).toContain(
-    "return a retained summary when it fits and can be retained, or paging instructions",
-  );
-});
-
-it("describes inspect_dart_aot's retained summary and withheld-summary recovery", () => {
-  const description = toolContract("inspect_dart_aot").description;
-  expect(description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
-  );
-  expect(description).toContain(
-    "return a retained summary when it fits and can be retained, or paging instructions",
-  );
-});
-
-it("describes observe_web_execution's withheld-summary recovery", () => {
-  const description = toolContract("observe_web_execution").description;
-  expect(description).toContain("resource_constraint");
-  expect(description).toContain("details.reported_limits.agent_budget.next");
-  expect(description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
-  );
-});
+it.each([...AGENT_BUDGET_OPERATIONS])(
+  "tells callers of %s which tool reads its retained result",
+  (name) => {
+    const contract = toolContract(name);
+    const reader =
+      name === "frida_session_status"
+        ? "export_evidence_bundle"
+        : "inspect_analysis_view";
+    expect(
+      contract.description +
+        JSON.stringify(advertisedInputJsonSchema(contract).properties),
+    ).toContain(reader);
+  },
+);

@@ -276,6 +276,21 @@ it("structures a known external RAM descriptor and reports an unknown type", () 
   expect(present.metadata.external_ram.raw_hex).toHaveLength(24);
   expect(present.complete).toBe(true);
 
+  const eeprom = decodedRom({
+    externalRam: Buffer.from("5241e8400020000100200001", "hex"),
+  });
+  expect(eeprom.metadata.external_ram).toEqual({
+    present: true,
+    raw_hex: "5241e8400020000100200001",
+    type: 0xe8,
+    battery_backed: true,
+    access: null,
+    start: 0x20_0001,
+    end: 0x20_0001,
+  });
+  expect(eeprom.limitations).toEqual([]);
+  expect(eeprom.complete).toBe(true);
+
   const unknown = decodedRom({
     externalRam: megaDriveExternalRam(0x11, 0x20_0000, 0x20_0000),
   });
@@ -337,6 +352,37 @@ it("classifies region letters, one hex digit and other text", () => {
   });
   expect(decodedRom({ regions: "" }).metadata.region_style).toBe("empty");
   expect(decodedRom({ regions: "Z" }).metadata.region_style).toBe("other");
+});
+
+it("reads region letters around leading and inner spaces", () => {
+  for (const [field, letters] of [
+    [" U", ["U"]],
+    ["J U", ["J", "U"]],
+    ["J UE", ["J", "U", "E"]],
+  ] as const) {
+    const decoded = decodedRom({ regions: field });
+    expect(decoded.metadata).toMatchObject({
+      region_style: "letters",
+      region_mask: null,
+      region_characters: letters,
+    });
+    expect(decoded.metadata.region.text).toBe(field);
+  }
+  const spacedHex = decodedRom({ regions: "  E" });
+  expect(spacedHex.metadata).toMatchObject({
+    region_style: "ambiguous",
+    region_mask: 0xe,
+    region_characters: ["E"],
+  });
+  expect(spacedHex.limitations.join("\n")).toContain(
+    "The region field E reads either as the classic region letter E",
+  );
+  expect(decodedRom({ regions: " 4" }).metadata).toMatchObject({
+    region_style: "hex",
+    region_mask: 4,
+    region_characters: ["4"],
+  });
+  expect(decodedRom({ regions: "J Z" }).metadata.region_style).toBe("other");
 });
 
 it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
@@ -414,6 +460,26 @@ it("notes an SMD split flag and still returns one image", () => {
   const smd = decodeBytes(splitFile);
   expect(smd.limitations).toEqual([
     "SMD copier header byte 2 is 0x40, so more split parts follow; the file is still read as one image.",
+  ]);
+  expect(smd.complete).toBe(false);
+  expect(Buffer.from(program(smd)).equals(plain)).toBe(true);
+});
+
+it("notes nonzero reserved bytes in the SMD copier header", () => {
+  const plain = megaDriveRom({ imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES });
+  const intact = interleaveMegaDriveSmd(plain);
+  const knownOnly = Buffer.from(intact);
+  knownOnly[1] = 0x03;
+  knownOnly[10] = 0x06;
+  expect(decodeBytes(knownOnly).limitations).toEqual([]);
+  expect(decodeBytes(knownOnly).complete).toBe(true);
+
+  const filled = Buffer.from(intact);
+  filled.fill(0x41, 11, MEGA_DRIVE_SMD_HEADER_BYTES);
+  filled[3] = 0x41;
+  const smd = decodeBytes(filled);
+  expect(smd.limitations).toEqual([
+    "502 nonzero byte(s) in the reserved bytes of the SMD copier header, the first at file offset 3, were not exposed as entries.",
   ]);
   expect(smd.complete).toBe(false);
   expect(Buffer.from(program(smd)).equals(plain)).toBe(true);

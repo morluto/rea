@@ -7,7 +7,7 @@ import {
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import {
-  hasElfMagic,
+  claimsElfImage,
   BinaryFormatFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
@@ -102,7 +102,7 @@ const inspectSelected = async (
   signal: AbortSignal | undefined,
   structureBytes: number | undefined,
 ): Promise<NativeInitializerInspection> => {
-  if (hasElfMagic(selected.bytes)) {
+  if (claimsElfImage(selected.bytes, container.length)) {
     if (selected.selection !== null)
       throw new BinaryFormatFailure(
         "malformed",

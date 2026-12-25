@@ -1,4 +1,5 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { z } from "zod";
 
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
@@ -23,6 +24,7 @@ const providerStatusSchema = z.object({
     z.object({ provider: z.object({ id: z.string().min(1) }) }),
   ),
 });
+const PROCEDURE_SCAN_BATCH_SIZE = 1_024;
 
 interface CompletionContext {
   readonly arguments?: Readonly<Record<string, string>>;
@@ -41,47 +43,31 @@ export const createPromptCompletionSource = (
   session?: BinarySessionPort,
 ): PromptCompletionSource => ({
   async complete(kind, value, context) {
-    const prefix = normalize(value);
+    const prefix = value === "" ? "" : normalize(value);
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
       return session?.listUnresolvedUnknownIds(prefix) ?? [];
     if (kind === "manifest" || kind === "occurrence")
       return inventoryCandidates(kind, session, prefix);
-    const candidates = await completionCandidates(
-      kind,
-      analysis,
-      session,
-      context,
-    );
-    const matches = candidates.filter(
-      (candidate) =>
-        candidate.length > 0 &&
-        (prefix === "" || normalize(candidate).startsWith(prefix)),
-    );
-    return uniqueSorted(matches);
-  },
-});
-
-const completionCandidates = async (
-  kind: "document" | "procedure" | "provider",
-  analysis: AnalysisOperationPort,
-  session: BinarySessionPort | undefined,
-  context: CompletionContext | undefined,
-): Promise<readonly string[]> => {
-  switch (kind) {
-    case "document":
-      return documentCandidates(analysis, session);
-    case "procedure":
-      return procedureCandidates(
+    const prefixIsAscii = isAscii(prefix);
+    const matchesPrefix = (candidate: string) =>
+      candidate.length > 0 &&
+      matchesCompletionPrefix(candidate, prefix, prefixIsAscii);
+    if (kind === "procedure")
+      return procedureMatches(
         analysis,
         session,
         context?.arguments?.document,
+        matchesPrefix,
       );
-    case "provider":
-      return providerCandidates(session);
-  }
-};
+    const candidates =
+      kind === "document"
+        ? await documentCandidates(analysis, session)
+        : await providerCandidates(session);
+    return uniqueSorted(candidates.filter(matchesPrefix));
+  },
+});
 
 const documentCandidates = async (
   analysis: AnalysisOperationPort,
@@ -99,13 +85,13 @@ const documentCandidates = async (
   return parsed.success ? parsed.data : [];
 };
 
-const procedureCandidates = async (
+const procedureMatches = async (
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
   document: string | undefined,
+  matchesPrefix: (candidate: string) => boolean,
 ): Promise<readonly string[]> => {
-  const addresses = new Set<string>();
-  const addressByName = new Map<string, string | null>();
+  const signal = currentMcpRequestSignal();
   const input =
     document === undefined || document.length === 0 ? {} : { document };
   const result = await completionInventoryLookup(
@@ -114,25 +100,38 @@ const procedureCandidates = async (
     "list_procedures",
     input,
   );
-  if (result === undefined) return [];
-  if (result.ok) {
-    const parsed = listProceduresFact.schema.safeParse(result.value.result);
-    if (parsed.success)
-      for (const { address, value: name } of parsed.data) {
-        addresses.add(address);
-        if (name.length === 0) continue;
-        const previous = addressByName.get(name);
-        addressByName.set(
-          name,
-          previous === undefined || previous === address ? address : null,
-        );
-      }
-  }
+  if (!result?.ok || !Array.isArray(result.value.result)) return [];
 
-  const candidates = [...addresses];
-  for (const [name, address] of addressByName)
-    if (address !== null) candidates.push(name);
-  return candidates;
+  const addresses = new Set<string>();
+  const addressByName = new Map<string, string | null>();
+  const matches: string[] = [];
+  let scanned = 0;
+  for (const row of result.value.result) {
+    if (signal !== undefined && ++scanned % PROCEDURE_SCAN_BATCH_SIZE === 0) {
+      await yieldToEventLoop();
+      if (isAborted(signal)) return [];
+    }
+    const parsed = listProceduresFact.schema.element.safeParse(row);
+    if (!parsed.success) return [];
+    const { address, value: name } = parsed.data;
+    if (!addresses.has(address) && matchesPrefix(address))
+      matches.push(address);
+    addresses.add(address);
+    if (name.length === 0) continue;
+    const previous = addressByName.get(name);
+    addressByName.set(
+      name,
+      previous === undefined || previous === address ? address : null,
+    );
+  }
+  for (const [name, address] of addressByName) {
+    if (signal !== undefined && ++scanned % PROCEDURE_SCAN_BATCH_SIZE === 0) {
+      await yieldToEventLoop();
+      if (isAborted(signal)) return [];
+    }
+    if (address !== null && matchesPrefix(name)) matches.push(name);
+  }
+  return uniqueSorted(matches);
 };
 
 const completionInventoryLookup = async (
@@ -235,6 +234,33 @@ const inventoryIdReader = (kind: "manifest" | "occurrence") => {
 const inventoryIds = {
   manifest: inventoryIdReader("manifest"),
   occurrence: inventoryIdReader("occurrence"),
+};
+
+const asciiPrefixMatches = (candidate: string, prefix: string): boolean => {
+  if (prefix.length > candidate.length) return false;
+  for (let index = 0; index < prefix.length; index += 1) {
+    let code = candidate.charCodeAt(index);
+    if (code >= 0x41 && code <= 0x5a) code += 0x20;
+    if (code !== prefix.charCodeAt(index)) return false;
+  }
+  return true;
+};
+
+const isAscii = (value: string): boolean => {
+  for (let index = 0; index < value.length; index += 1)
+    if (value.charCodeAt(index) > 0x7f) return false;
+  return true;
+};
+
+const matchesCompletionPrefix = (
+  candidate: string,
+  prefix: string,
+  prefixIsAscii: boolean,
+): boolean => {
+  if (prefix === "") return true;
+  return prefixIsAscii && isAscii(candidate)
+    ? asciiPrefixMatches(candidate, prefix)
+    : normalize(candidate).startsWith(prefix);
 };
 
 const normalize = (value: string): string =>

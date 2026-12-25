@@ -779,8 +779,9 @@ it("rejects out-of-file bytes in an unmapped Mach-O segment", async () => {
   );
 });
 
-it("rejects oversized Mach-O file contents when initial protection is set", async () => {
+it("reads Go metadata beside a zero-size Mach-O segment whose initial protection is set", async () => {
   const fixture = createGoBinaryFixture({ format: "macho" });
+  const expected = await readBuildInfo(fixture.bytes);
   addLegacyMapping(fixture.bytes, "macho", {
     address: 0x20000n,
     fileOffset: 3072,
@@ -788,9 +789,7 @@ it("rejects oversized Mach-O file contents when initial protection is set", asyn
     memorySize: 0,
     protection: 3,
   });
-  await expect(readGoFixture(fixture.bytes)).rejects.toThrowError(
-    /addresses or sizes are invalid/i,
-  );
+  expect(await readBuildInfo(fixture.bytes)).toEqual(expected);
 });
 
 const unmappedBuildInfoFixture = (keepMapped: boolean) => {

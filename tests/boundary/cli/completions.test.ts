@@ -17,6 +17,8 @@ const registry = () => {
       dryRun: z.boolean().optional(),
       noDryRun: z.string().optional(),
       procedure: z.string().optional(),
+      provider: z.array(z.enum(["desktop_build", "other"])).default([]),
+      labels: z.array(z.string()).optional(),
       fail_on: z.enum(["warning", "error"]).optional(),
       evidence_output: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
@@ -77,10 +79,29 @@ it("resolves enabled builtin scopes in the same tree as registered commands", ()
   expect(complete(["rea", "mcp"], 2)).toEqual(["add", "doctor"]);
   expect(complete(["rea", ""])).toEqual(["instructions", "mcp", "completions"]);
   expect(complete(["rea", "completions", "b"])).toEqual(["bash"]);
-  expect(complete(["rea", "mcp", "add", "--c"])).toEqual([
-    "--command",
-    "--columns",
-  ]);
+  expect(complete(["rea", "mcp", "add", "--c"])).toEqual(["--command"]);
+});
+
+it("offers only document formats for mcp add", () => {
+  const add = ["rea", "mcp", "add"];
+  const formats = ["toon", "json", "yaml", "md"];
+  expect(complete([...add, "--format", ""])).toEqual(formats);
+  expect(complete([...add, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(
+    completeBash("mcp add --format=c", "c", [
+      "mcp",
+      "add",
+      "--format",
+      "=",
+      "c",
+    ]),
+  ).toBe("");
+  expect(complete([...add, "--filter-output", "clients", "--col"])).toEqual([]);
+  expect(complete([...add, "--fi"])).toEqual(["--filter-output"]);
+  expect(completeInstructions("--col")).toEqual(["--columns"]);
+  expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
 });
 
 it("uses canonical global flag metadata and retains command options and enum hints", () => {
@@ -126,6 +147,76 @@ it("completes canonical and legacy underscore-key options", () => {
   }
   expect(complete([...command, "--fail"])).toEqual(["--fail-on"]);
   expect(complete([...command, "--evidence"])).toEqual(["--evidence_output"]);
+});
+
+it("completes one enum value per occurrence of a repeatable option", () => {
+  expect(completeInstructions("--provider", "")).toEqual([
+    "desktop_build",
+    "other",
+  ]);
+  expect(completeInstructions("--provider", "desk")).toEqual(["desktop_build"]);
+  expect(completeInstructions("--provider=other", "--provider=desk")).toEqual([
+    "--provider=desktop_build",
+  ]);
+  expect(
+    completeBash("instructions --provider=desk", "desk", [
+      "instructions",
+      "--provider",
+      "=",
+      "desk",
+    ]),
+  ).toBe("desktop_build");
+  expect(completeInstructions("--provider=desk=more")).toEqual([]);
+  expect(completeInstructions("--labels=desk")).toEqual([]);
+});
+
+it("distinguishes enum flags from values consumed by a previous option", () => {
+  for (const flag of ["--target-format", "-f"]) {
+    expect(completeInstructions("--procedure", flag, "r")).toEqual([]);
+    expect(completeInstructions("--procedure", flag, flag, "r")).toEqual([
+      "raw-binary",
+    ]);
+  }
+});
+
+it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
+  "keeps %s when it belongs to a command option",
+  (value) => {
+    expect(
+      completeInstructions("--procedure", value, "--target-format", "r"),
+    ).toEqual(["raw-binary"]);
+    expect(
+      completeInstructions("--procedure", value, "--target-format=r"),
+    ).toEqual(["--target-format=raw-binary"]);
+  },
+);
+
+it("does not offer output formats after --format was consumed as text", () => {
+  expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
+  expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);
+});
+
+it("still removes actual global options before resolving the pending flag", () => {
+  expect(
+    complete([
+      "rea",
+      "--format",
+      "json",
+      "instructions",
+      "--help",
+      "--target-format",
+      "r",
+    ]),
+  ).toEqual(["raw-binary"]);
+  expect(
+    completeInstructions(
+      "--format",
+      "json",
+      "--timings",
+      "--target-format",
+      "r",
+    ),
+  ).toEqual(["raw-binary"]);
 });
 
 it("completes whole-word inline values with their option spelling", () => {
@@ -350,6 +441,50 @@ it("refuses a second shell", async () => {
 });
 
 workspaceCliTest(
+  "honors structured output for completion argument errors",
+  async ({ processes, workspace }) => {
+    const run = (args: string[]) =>
+      processes.run(process.execPath, [resolve("scripts/rea.mjs"), ...args], {
+        env: { ...process.env, ...workspace.environment },
+      });
+
+    for (const args of [
+      ["--json", "completions", "bogus"],
+      ["completions", "bogus", "--json"],
+    ]) {
+      const reply = await run(args);
+      expect(reply.exitCode).toBe(1);
+      expect(reply.stderr).toBe("");
+      expect(JSON.parse(reply.stdout)).toEqual({
+        code: "INVALID_SHELL",
+        message: "Unknown shell 'bogus'. Supported: bash, fish, nushell, zsh",
+      });
+    }
+
+    const extraShell = await run(["completions", "bash", "fish", "--json"]);
+    expect(extraShell.exitCode).toBe(1);
+    expect(extraShell.stderr).toBe("");
+    expect(JSON.parse(extraShell.stdout)).toMatchObject({
+      code: "PARSE_ERROR",
+    });
+
+    const lines = await run(["completions", "bogus", "--format", "jsonl"]);
+    expect(lines.exitCode).toBe(1);
+    expect(lines.stderr).toBe("");
+    expect(JSON.parse(lines.stdout)).toMatchObject({
+      type: "error",
+      ok: false,
+      result: { code: "INVALID_SHELL" },
+    });
+
+    const script = await run(["completions", "bash"]);
+    expect(script.exitCode).toBe(0);
+    expect(script.stderr).toBe("");
+    expect(script.stdout).toContain('export COMPLETE="bash"');
+  },
+);
+
+workspaceCliTest(
   "explains zsh completion initialization in public help",
   async ({ processes, workspace }) => {
     const environment = {
@@ -401,6 +536,92 @@ print -r -- "association=\${+_comps[rea]}"
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("association=1\n");
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "uses native Zsh filename completion only when no REA suggestion matches",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("zsh", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Zsh is not installed");
+      throw cause;
+    }
+
+    await Promise.all([
+      workspace.write("sample file.txt", ""),
+      workspace.write("yarrow.txt", ""),
+      workspace.write("inspect-byte-entry.txt", ""),
+      workspace.write("--nonexistent-file.txt", ""),
+      workspace.write(
+        "completion.zsh",
+        `
+rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
+autoload -Uz compinit
+compinit -i -D
+hook=$(rea completions zsh) && eval "$hook" || exit 1
+report_completion() {
+  local -a tokens=( "\${(@Q)\${(z)BUFFER}}" )
+  print -r -- "REA_TAB:\${(j:|:)tokens}:END"
+  BUFFER=''
+  zle accept-line
+}
+zle -N report_completion
+bindkey -e
+bindkey '^X' report_completion
+PS1='rea-test-ready> '
+RPS1=''
+`,
+      ),
+    ]);
+
+    const result = await processes.run(
+      "zsh",
+      [
+        "-f",
+        "-c",
+        `
+zmodload zsh/zpty || exit 1
+zpty rea_session zsh -f || exit 1
+trap 'zpty -d rea_session' EXIT
+zpty -w rea_session 'source ./completion.zsh'
+zpty -r rea_session output '*rea-test-ready> ' || exit 1
+for input in "$@"; do
+  # Tab completes, then Ctrl-X reports the parsed line without running it.
+  zpty -w -n rea_session "$input"$'\\t\\x18'
+  zpty -r rea_session output '*REA_TAB:*:END' || exit 1
+  print -r -- "\${\${output##*REA_TAB:}%:END}"
+done
+`,
+        "zsh",
+        "rea inspect-byte-entropy sam",
+        "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-ent",
+        "rea inspect-byte-entropy --nonexistent",
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          TERM: "xterm",
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trimEnd().split("\n")).toEqual([
+      "rea|inspect-byte-entropy|sample file.txt",
+      "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy",
+      "rea|inspect-byte-entropy|--nonexistent",
+    ]);
   },
 );
 
@@ -472,6 +693,60 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to filenames in Fish without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("fish", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Fish is not installed");
+      throw cause;
+    }
+
+    for (const path of [
+      "sample file.txt",
+      "yaml-backup",
+      "inspect-byte-entropy-draft",
+    ])
+      await workspace.write(path, "fixture");
+    const result = await processes.run(
+      "fish",
+      [
+        "--no-config",
+        "-c",
+        `
+function rea
+    "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" $argv
+end
+rea completions fish | source; or exit 1
+printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
+printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+complete -C 'rea inspect-byte-ent'
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("path=sample file.txt\n");
+    expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("inspect-byte-entropy\t");
+    expect(result.stdout).not.toContain("yaml-backup");
+    expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
   },
 );
 

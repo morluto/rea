@@ -654,7 +654,7 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
     "vendor_ramdisk/same",
     "vendor_ramdisk/same-3",
   ]);
-  expect(result.value.unexposedSectionBytes).toBe(false);
+  expect(result.value.unexposedLayoutBytes).toBe(false);
   const uncovered = parsed(
     buildVendorBootImage({
       version: 4,
@@ -768,13 +768,34 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
       versionMinor: 0,
       originalImageSize: image.length,
       vbmetaOffset: image.length,
+      undecodedTrailingBytes: 0,
+      reservedNonZero: false,
       limitations: [],
+    },
+  });
+  const reservedDirty = Buffer.from(happy);
+  reservedDirty[reservedDirty.length - 28] = 0x5a;
+  reservedDirty[reservedDirty.length - 1] = 0x01;
+  const dirtyOffset = reservedDirty.length - 28;
+  expect(
+    inspectFooter(
+      reservedDirty.length,
+      reservedDirty.subarray(reservedDirty.length - 64),
+    ),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      present: true,
+      reservedNonZero: true,
+      limitations: [
+        `2 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(dirtyOffset)}, were not decoded.`,
+      ],
     },
   });
   const bare = inspectFooter(image.length, image.subarray(image.length - 64));
   expect(bare).toMatchObject({
     ok: true,
-    value: { present: false, limitations: [] },
+    value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
   const short = Buffer.concat([image, Buffer.alloc(10)]);
   const shortFooter = inspectFooter(
@@ -783,11 +804,23 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
   );
   expect(shortFooter.ok).toBe(true);
   if (!shortFooter.ok) return;
+  expect(shortFooter.value.undecodedTrailingBytes).toBe(10);
   expect(shortFooter.value.limitations[0]).toContain("10 trailing bytes");
+  const extra = Buffer.concat([image, Buffer.alloc(128, 0xaa)]);
+  const extraFooter = inspectFooter(
+    extra.length,
+    extra.subarray(extra.length - 64),
+  );
+  expect(extraFooter.ok).toBe(true);
+  if (!extraFooter.ok) return;
+  expect(extraFooter.value.undecodedTrailingBytes).toBe(128);
+  expect(extraFooter.value.limitations[0]).toContain(
+    "128 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  );
   const unpadded = inspectFooter(facts.dataEnd, null);
   expect(unpadded).toMatchObject({
     ok: true,
-    value: { present: false, limitations: [] },
+    value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
   const cut = inspectFooter(facts.dataEnd - 1, null);
   expect(cut).toMatchObject({

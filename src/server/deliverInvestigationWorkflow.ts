@@ -56,7 +56,7 @@ export const deliverInvestigationWorkflow = (
       signal,
     );
   }
-  return server.delivery.toEvidenceToolResult(
+  return server.delivery.toSummarizableEvidenceToolResult(
     evidence,
     contract,
     recorded.ok ? ok(evidence) : recorded,

@@ -1,3 +1,4 @@
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import pino from "pino";
 import { expect, it, vi } from "vitest";
@@ -7,7 +8,9 @@ import { admitOneShotOperation } from "../../../src/application/oneShotOperation
 const registry = () => {
   const run = vi.fn(async () => ({
     ok: false as const,
-    error: { code: "invalid_request", message: "Admitted query control" },
+    error: new AnalysisInputError("search_instructions", {
+      userMessage: "Admitted query control",
+    }),
   }));
   const cli = createCommandCli();
   registerCoreNativeCommands(cli, pino({ enabled: false }), run);

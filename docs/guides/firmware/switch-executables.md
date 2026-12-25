@@ -23,10 +23,12 @@ records:
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.
 - `mod0_offset`: the MOD0 header offset. For NSO it is read from the loaded
-  text at `text+4` and is relative to the start of text; `mod0_present` is
-  `null`. For NRO it is the header field at file offset `0x4`, relative to the
-  start of the file, and `mod0_present` says whether `MOD0` is at that file
-  offset.
+  text at `text+4` and is relative to the start of text, or `null` when the
+  text segment is unavailable or its loaded prefix is shorter than eight
+  bytes; `mod0_present` is `null`. For NRO it is the header field at file
+  offset `0x4`, relative to the start of the file. `mod0_present` reports
+  whether `MOD0` appears at that file offset, and is `null` when the four
+  magic bytes extend past the end of the file.
 - `image_size` (NRO only) and `asset_section`: the `ASET` offset and version,
   or `null` when the NRO has no asset trailer.
 
@@ -36,20 +38,44 @@ memory offset for segments, stored size and whether it is compressed. Entries
 are named `text.bin`, `rodata.bin`, `data.bin`, `assets/icon.jpg`,
 `assets/control.nacp` and `assets/romfs.bin`.
 
+## Locate NRO assets in the original file
+
+Offsets stored in the `ASET` header are relative to the start of the
+asset section. The inventory has already added `asset_section.offset`
+to each of them. Use the member's `format_metadata.file_offset` directly
+when checking extracted bytes against the original NRO.
+
+For example, take a synthetic file with `ASET` at offset 178 and two
+short test payloads immediately after its 56-byte header.
+
+| Member                | Offset stored in `ASET` | `source_location.offset` | Length |
+| --------------------- | ----------------------- | ------------------------ | ------ |
+| `assets/icon.jpg`     | 56                      | 234                      | 4      |
+| `assets/control.nacp` | 60                      | 238                      | 8      |
+
+The eight bytes at file offset 238 are the entire extracted NACP member.
+The member name identifies the declared role. Even complete inventory
+coverage leaves the validity of the NACP contents unconfirmed.
+
 ## Compressed segments and hashes
 
 NSO segments flagged as compressed are raw LZ4 blocks. The reader decodes
-them in memory so it can hash and extract the loaded bytes. The stored
-compressed bytes and the decompressed bytes are both charged to
-`artifact_limits.expanded_bytes` before those buffers are allocated. A
-segment that would exceed the remaining allowance is still listed with its
-declared sizes, its
-`hash_status` is `unavailable`, coverage becomes `unknown`, and the entry
-carries a limitation that names the setting. Opening it reports the content as
-unavailable, with the limit failure as its cause. `artifact_limits.expanded_bytes`
-is a per-call parameter (`update_analysis_settings` does not accept it): pass a
-larger value on the next `inspect_artifact` or `extract_artifact` call, for
-example `rea inspect-artifact main.nso --artifact-limits '{"expanded_bytes":1073741824}' --json`.
+them in memory so it can hash and extract the loaded bytes. Each complete
+compressed segment counts once toward `artifact_limits.expanded_bytes`, for
+both its stored and decoded bytes. The reader checks the remaining allowance
+before allocating either buffer. A segment that does not fit is still listed
+with its declared sizes and `hash_status` set to `unavailable`. Coverage becomes
+`unknown`. Smaller segments that fit remain readable.
+
+The limitation gives the total needed for all compressed segments whose
+stored bytes are present. The same total appears in `reader_limit.required_value`
+on the cause of an open refusal. Truncated segments and uncompressed segments
+contribute nothing to that total. Raising the budget cannot repair bad data.
+
+Pass that total as `artifact_limits.expanded_bytes` on the next
+`inspect_artifact` or `extract_artifact` call. This is a per-call parameter,
+so `update_analysis_settings` does not accept it. For a total of 213 bytes,
+run `rea inspect-artifact main.nso --artifact-limits '{"expanded_bytes":213}' --json`.
 
 For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
 `observed_sha256` is the digest REA computed. `format_metadata.hash_status` is:
@@ -65,7 +91,11 @@ Bytes after the fixed NSO header and the last non-empty stored segment leave
 coverage `unknown`, including NUL bytes. The limitation gives their count and
 starting file offset; segments remain available. [`elf2nso`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nso.c) writes its header
 and three compressed segments without final padding. Qualifying unexplained
-bytes is REA's coverage policy, not a rule enforced by that producer.
+bytes is REA's coverage policy, not a rule enforced by that producer. `elf2nso`
+also writes the segments back to back after the header, so bytes between the
+header, the module name and the stored segments leave coverage `unknown` too;
+the limitation gives their count, the number of ranges and the first file
+offset.
 
 ## Truncated and malformed files
 
@@ -79,7 +109,10 @@ size are refused as malformed.
 A segment or asset whose stored range ends past the end of the file is listed
 with a `truncated` limitation, and opening it is refused while the rest of the
 inventory is kept. An NRO file shorter than its declared image size adds a
-limitation. Bytes after an NRO image that do not start with `ASET`, and an
+limitation. `elf2nro` places each page-rounded segment at its address and ends
+the image at the last segment, so bytes inside the declared image that the
+header and no segment cover leave coverage `unknown`, with the same count,
+range and offset details. Bytes after an NRO image that do not start with `ASET`, and an
 `ASET` header cut short, are reported as uninterpreted; the segments are still
 listed. Bytes beyond the end of a valid ASET header and its declared asset
 ranges also leave coverage `unknown`. The inventory reports that suffix's file

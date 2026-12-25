@@ -392,6 +392,109 @@ describe("Qwen Code effective settings", () => {
       remediation: expect.stringContaining("mcp.excluded"),
     });
   });
+
+  it.each([
+    { user: { allowed: ["other"] }, rule: "mcp.allowed" },
+    { user: { allowed: [] }, rule: "mcp.allowed" },
+    { user: { allowed: ["r.a", "REA"] }, rule: "mcp.allowed" },
+    {
+      user: { allowed: ["other"], excluded: ["rea"] },
+      rule: "mcp.excluded",
+    },
+    { user: { allowed: ["rea"], excluded: ["rea"] }, rule: "mcp.excluded" },
+    { user: { allowed: ["rea"] } },
+    { user: { allowed: ["re*"] } },
+    { user: { allowed: ["rea"] }, defaults: { allowed: ["other"] } },
+    { user: { allowed: ["rea"] }, system: { allowed: [] } },
+    { user: { allowed: ["other"] }, workspace: { allowed: ["r?a"] } },
+  ])(
+    "applies the combined Qwen MCP lists: %j",
+    async ({ user, defaults, system, workspace, rule }) => {
+      const qwen = await qwenSettings(true);
+      const { client, environment, inWorkspace, status, write } = qwen;
+      await write(client.configPath, {
+        mcp: user,
+        mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+      });
+      if (defaults !== undefined) await write(qwen.defaults, { mcp: defaults });
+      if (system !== undefined)
+        await write(environment.QWEN_CODE_SYSTEM_SETTINGS_PATH, {
+          mcp: system,
+        });
+      if (workspace !== undefined)
+        await write(qwen.project, { mcp: workspace });
+      const inspection = await inWorkspace(() =>
+        inspectClientConfiguration(client, {}, command),
+      );
+      if (rule === undefined) {
+        expect(await status()).toMatchObject({ state: "aligned" });
+        expect(inspection).toMatchObject({ status: "already_current" });
+        return;
+      }
+      expect(await status()).toMatchObject({
+        config_path: client.configPath,
+        state: "manual",
+        remediation: expect.stringContaining(rule),
+      });
+      expect(inspection).toMatchObject({
+        status: "invalid",
+        remediation: expect.stringContaining(rule),
+      });
+    },
+  );
+
+  it("names the applied settings file whose MCP allowlist omits REA", async () => {
+    const { client, defaults, environment, project, status, write } =
+      await qwenSettings(true);
+    const registration = {
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    };
+    await write(client.configPath, registration);
+    await write(defaults, { mcp: { allowed: ["other"] } });
+    expect(await status()).toMatchObject({
+      config_path: defaults,
+      state: "manual",
+      remediation: expect.stringContaining(defaults),
+    });
+    await write(project, { mcp: { allowed: ["other"] } });
+    expect(await status()).toMatchObject({
+      config_path: project,
+      state: "manual",
+    });
+    await write(environment.QWEN_CODE_SYSTEM_SETTINGS_PATH, {
+      security: { folderTrust: { enabled: true } },
+    });
+    await write(project, { mcp: { allowed: ["rea"] } });
+    expect(await status()).toMatchObject({
+      config_path: defaults,
+      state: "manual",
+    });
+  });
+
+  it("does not write a registration that the Qwen MCP allowlist blocks", async () => {
+    const { client, inWorkspace, status, write } = await qwenSettings();
+    await write(client.configPath, {
+      mcp: { allowed: [`${"*".repeat(5000)}x`] },
+    });
+    const before = await readFile(client.configPath, "utf8");
+    expect(await status()).toMatchObject({
+      state: "manual",
+      remediation: expect.stringContaining("setup --client qwen_code"),
+    });
+    expect(
+      await inWorkspace(() =>
+        configureClientConfiguration(client, {}, command),
+      ),
+    ).toMatchObject({ status: "failed" });
+    expect(await readFile(client.configPath, "utf8")).toBe(before);
+    await write(client.configPath, { mcp: { allowed: ["rea"] } });
+    expect(
+      await inWorkspace(() =>
+        configureClientConfiguration(client, {}, command),
+      ),
+    ).toMatchObject({ status: "configured" });
+    expect(await status()).toMatchObject({ state: "aligned" });
+  });
 });
 
 describe("Qwen Code profile setup", () => {

@@ -133,11 +133,44 @@ it("reads a regular expression after a for-await statement head", () => {
   }
 });
 
+it("keeps punctuation separate from decimals and compound operators", () => {
+  const source = "@wrap({x:[.5,...xs]}) class C{n=~1;}";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text }) => text)).toEqual(
+    "@ wrap ( { x : [ .5 , ... xs ] } ) class C { n = ~ 1 ; }".split(" "),
+  );
+  for (const { text, start } of tokens)
+    expect(source.slice(start, start + text.length)).toBe(text);
+});
+
 it("keeps division after an await expression", () => {
   const { tokens } = tokenize("const q = await (load()) / 2;");
   expect(
     tokens.some((token) => token.kind === "punct" && token.text === "/"),
   ).toBe(true);
+});
+
+it.each([
+  ["const value = a / b;", "const value = a / b;"],
+  ['const url = "https://example.org";', 'const url = "https://example.org";'],
+  ["a // b", "a     "],
+  ["a /* b */ c", "a         c"],
+])("blanks only comment spans in %s", (source, expected) => {
+  expect(blankComments(source)).toBe(expected);
+  expect(blankComments(source, tokenize(source).comments)).toBe(expected);
+});
+
+it("keeps tokens after the last comment and blanks its entire span", () => {
+  const suffix = "\nconst result = 42";
+  for (const prefix of ["// note", "/* note */", "/* outer // inner */"]) {
+    const source = prefix + suffix;
+    expect(blankComments(source)).toBe(" ".repeat(prefix.length) + suffix);
+    expect(tokenize(source).tokens.at(-1)).toEqual({
+      kind: "number",
+      text: "42",
+      start: source.length - 2,
+    });
+  }
 });
 
 it("blanks line and block comments in place", () => {

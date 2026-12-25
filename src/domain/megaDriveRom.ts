@@ -126,7 +126,7 @@ const EXTERNAL_RAM_TYPES: Readonly<
   Record<
     number,
     {
-      readonly access: "word" | "byte-even" | "byte-odd";
+      readonly access: "word" | "byte-even" | "byte-odd" | null;
       readonly battery: boolean;
     }
   >
@@ -135,6 +135,7 @@ const EXTERNAL_RAM_TYPES: Readonly<
   0xb0: { access: "byte-even", battery: false },
   0xb8: { access: "byte-odd", battery: false },
   0xe0: { access: "word", battery: true },
+  0xe8: { access: null, battery: true },
   0xf0: { access: "byte-even", battery: true },
   0xf8: { access: "byte-odd", battery: true },
 };
@@ -295,14 +296,27 @@ const smdHeaderIsCut = (prefix: Uint8Array, fileSize: number): boolean =>
   prefix[SMD_MARK_OFFSET + 1] === SMD_MARK[1] &&
   smdSegaAgrees(prefix);
 
+const plainSegaIsCut = (prefix: Uint8Array, fileSize: number): boolean => {
+  const magicBytes = fileSize - SYSTEM_OFFSET;
+  return (
+    Number.isSafeInteger(fileSize) &&
+    magicBytes > 0 &&
+    magicBytes < SEGA.length &&
+    prefix.length === fileSize &&
+    SEGA.slice(0, magicBytes).every(
+      (byte, index) => prefix[SYSTEM_OFFSET + index] === byte,
+    )
+  );
+};
+
 export const recognizeMegaDriveRom = (
   prefix: Uint8Array,
   fileSize: number,
 ): MegaDriveLayout | undefined => {
   if (
-    hasSegaAt(prefix, SYSTEM_OFFSET) &&
     Number.isSafeInteger(fileSize) &&
-    fileSize >= prefix.length
+    fileSize >= prefix.length &&
+    (hasSegaAt(prefix, SYSTEM_OFFSET) || plainSegaIsCut(prefix, fileSize))
   )
     return "plain";
   if (plausibleSmd(prefix, fileSize) && smdSegaAgrees(prefix)) return "smd";
@@ -419,7 +433,24 @@ const deinterleaveSmd = (file: Uint8Array): Uint8Array | undefined => {
 interface SmdFacts {
   readonly blocks: number;
   readonly splitFlag: number;
+  readonly reservedNonzero: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
+
+const SMD_KNOWN_HEADER_BYTES = new Set([0, 1, 2, 8, 9, 10]);
+
+const smdReservedNonzero = (file: Uint8Array): SmdFacts["reservedNonzero"] => {
+  let count = 0;
+  let firstOffset = -1;
+  for (let offset = 0; offset < MEGA_DRIVE_SMD_HEADER_BYTES; offset += 1) {
+    if (SMD_KNOWN_HEADER_BYTES.has(offset) || file[offset] === 0) continue;
+    count += 1;
+    if (firstOffset === -1) firstOffset = offset;
+  }
+  return count === 0 ? null : { count, firstOffset };
+};
 
 const parseMegaDriveImage = (
   image: Uint8Array,
@@ -481,25 +512,25 @@ const parseMegaDriveImage = (
 
   const region = readText("region");
   const regionCharacters: string[] = [];
-  for (let index = 0; index < region.text.length; index += 1)
-    regionCharacters.push(region.text.charAt(index));
+  for (const char of region.text) if (char !== " ") regionCharacters.push(char);
+  const regionCode = regionCharacters.join("");
   const lettersOnly =
-    region.text.length > 0 &&
+    regionCode.length > 0 &&
     regionCharacters.every((char) => REGION_LETTERS.has(char));
-  const hexDigit = /^[0-9A-Fa-f]$/u.test(region.text);
+  const hexDigit = /^[0-9A-Fa-f]$/u.test(regionCode);
   let regionStyle: MegaDriveRomMetadata["region_style"];
   let regionMask: number | null = null;
-  if (region.text.length === 0) regionStyle = "empty";
+  if (regionCode.length === 0) regionStyle = "empty";
   else if (lettersOnly && hexDigit) {
     regionStyle = "ambiguous";
-    regionMask = Number.parseInt(region.text, 16);
+    regionMask = Number.parseInt(regionCode, 16);
     note(
-      `The region field ${region.text} reads either as the classic region letter ${region.text} or as the region mask 0x${regionMask.toString(16)}; the header does not say which form it uses.`,
+      `The region field ${regionCode} reads either as the classic region letter ${regionCode} or as the region mask 0x${regionMask.toString(16)}; the header does not say which form it uses.`,
     );
   } else if (lettersOnly) regionStyle = "letters";
   else if (hexDigit) {
     regionStyle = "hex";
-    regionMask = Number.parseInt(region.text, 16);
+    regionMask = Number.parseInt(regionCode, 16);
   } else regionStyle = "other";
 
   const modem = readText("modem");
@@ -597,6 +628,10 @@ const parseMegaDriveImage = (
   if (smd !== undefined && (smd.splitFlag & SMD_SPLIT_FOLLOWS) !== 0)
     note(
       `SMD copier header byte 2 is 0x${smd.splitFlag.toString(16)}, so more split parts follow; the file is still read as one image.`,
+    );
+  if (smd?.reservedNonzero != null)
+    note(
+      `${String(smd.reservedNonzero.count)} nonzero byte(s) in the reserved bytes of the SMD copier header, the first at file offset ${String(smd.reservedNonzero.firstOffset)}, were not exposed as entries.`,
     );
 
   const metadata = {
@@ -700,6 +735,7 @@ export const decodeMegaDriveRom = (
   return parseMegaDriveImage(image, "smd", {
     blocks: image.length / MEGA_DRIVE_SMD_BLOCK_BYTES,
     splitFlag: bytes[2] ?? 0,
+    reservedNonzero: smdReservedNonzero(bytes),
   });
 };
 

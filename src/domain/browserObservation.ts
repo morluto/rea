@@ -353,8 +353,11 @@ export const browserUrlTargetIdentity = (
 
 export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
 
-export const sanitizeEndpointCandidate = (value: string): string | null => {
-  const stripped = stripRecordedTransportUrlUserInfo(value);
+export const sanitizeEndpointCandidate = (
+  value: string,
+  credentialBaseUrl?: string,
+): string | null => {
+  const stripped = stripRecordedTransportUrlUserInfo(value, credentialBaseUrl);
   if (stripped !== null) return stripped;
   const absolute = URL.parse(value);
   return absolute === null ? null : credentialFreeHref(absolute);
