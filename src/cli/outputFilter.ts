@@ -160,14 +160,7 @@ export const applyCliOutputFilter = (
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
     if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
-      return projectArraySlices(
-        value,
-        paths.flatMap((path) => {
-          const first = path[0];
-          if (first === undefined || !("key" in first)) return [path];
-          return expandImplicitArrayPath(value, path);
-        }),
-      );
+      return projectArraySlices(value, paths, "row");
     const selected: unknown[] = [];
     for (const item of value) {
       const projection = applyCliOutputFilter(item, paths);
@@ -197,27 +190,6 @@ export const applyCliOutputFilter = (
     );
   }
   return projectObjectPaths(value, paths);
-};
-
-const expandImplicitArrayPath = (
-  value: unknown,
-  path: OutputFilterPath,
-): readonly OutputFilterPath[] => {
-  if (Array.isArray(value))
-    return value.flatMap((item, index) =>
-      expandImplicitArrayPath(item, path).map((tail) => [
-        { start: index, end: index + 1 },
-        ...tail,
-      ]),
-    );
-  const first = path[0];
-  return typeof value === "object" &&
-    value !== null &&
-    first !== undefined &&
-    "key" in first &&
-    Object.hasOwn(value, first.key)
-    ? [path]
-    : [];
 };
 
 const projectObjectPaths = (
@@ -255,7 +227,7 @@ const projectChildPaths = (
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
     paths.some((path) => path[0] !== undefined && !("key" in path[0]))
-    ? projectArraySlices(value, paths)
+    ? projectArraySlices(value, paths, "index")
     : projectObjectPaths(value, paths);
 };
 
@@ -266,9 +238,36 @@ interface FilterInterval {
   readonly order: number;
 }
 
+const selectImplicitRows = (
+  source: readonly unknown[],
+  key: string,
+  path: OutputFilterPath,
+  select: (start: number, end: number, tail: OutputFilterPath) => void,
+): void => {
+  let runStart = 0;
+  for (let index = 0; index < source.length; index++) {
+    const item = source[index];
+    if (
+      typeof item === "object" &&
+      item !== null &&
+      !Array.isArray(item) &&
+      Object.hasOwn(item, key)
+    )
+      continue;
+    if (runStart < index) select(runStart, index, path);
+    runStart = index + 1;
+    if (Array.isArray(item))
+      selectImplicitRows(item, key, path, (start, end, tail) =>
+        select(index, index + 1, [{ start, end }, ...tail]),
+      );
+  }
+  if (runStart < source.length) select(runStart, source.length, path);
+};
+
 const projectArraySlices = (
   source: readonly unknown[],
   paths: readonly OutputFilterPath[],
+  keyMode: "row" | "index",
 ): FilterProjection => {
   const intervals: FilterInterval[] = [];
   const select = (start: number, end: number, tail: OutputFilterPath): void => {
@@ -279,6 +278,10 @@ const projectArraySlices = (
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
     if ("key" in segment) {
+      if (keyMode === "row") {
+        selectImplicitRows(source, segment.key, path, select);
+        continue;
+      }
       if (!Object.hasOwn(source, segment.key)) continue;
       const index = Number(segment.key);
       if (
