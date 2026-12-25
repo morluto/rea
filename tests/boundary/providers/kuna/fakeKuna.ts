@@ -88,6 +88,22 @@ export interface FakeKunaBehavior {
   readonly stringDelayMs?: number;
   readonly stringPadding?: number;
   readonly stringStderrBytes?: number;
+  readonly segments?: readonly {
+    readonly start: number;
+    readonly hex: string;
+    readonly memory: number;
+    readonly fileOffset: number;
+  }[];
+  readonly fixups?: readonly {
+    readonly address: number;
+    readonly kind: "bind" | "rebase";
+    readonly symbol: string | null;
+    readonly target: number | null;
+    readonly file_bytes: string | null;
+    readonly returned: "file" | "applied" | "placeholder";
+  }[];
+  readonly fixupsUnread?: string;
+  readonly readExtentOff?: boolean;
 }
 
 const SCRIPT = String.raw`
@@ -231,6 +247,19 @@ if (args[0] === "--version") {
     if (mode === "noisy") process.stdout.write(Buffer.alloc(9 * 1024 * 1024, 0x20));
     if (mode !== "silent") process.stdout.write("wrote " + output + ": " + stem + ".c (" + c.length + " bytes); functions: " + reported + " ok, " + failed + " failed\n");
   }, behavior.delayMs ?? 0));
+} else if (args[0] === "read") {
+  // read <input> 0xADDR --addr --bytes N --json
+  const start = parseInt(args[2], 16);
+  const segment = (behavior.segments ?? []).find((entry) => start >= entry.start && start < entry.start + entry.memory);
+  if (segment === undefined) { process.stderr.write("error: no bytes mapped at " + args[2] + " in " + args[1] + ": no loaded segment covers it\n"); process.exit(1); }
+  const hex = (value) => "0x" + value.toString(16);
+  const end = Math.min(start + Number(args[5]), segment.start + segment.memory);
+  const fileEnd = segment.start + segment.hex.length / 2;
+  const image = segment.hex.padEnd(segment.memory * 2, "0").slice((start - segment.start) * 2, (end - segment.start) * 2);
+  const range = (from, to, source) => ({ start: from, start_hex: hex(from), end: to, end_hex: hex(to), size: to - from, source, file_offset: source === "file" ? segment.fileOffset + from - segment.start : null, segment: { index: 0 }, overlaps: [] });
+  const provenance = [...(start < fileEnd ? [range(start, Math.min(end, fileEnd), "file")] : []), ...(end > fileEnd ? [range(Math.max(start, fileEnd), end, "zero-fill")] : [])];
+  const fixups = (behavior.fixups ?? []).filter((slot) => slot.address + 8 > start && slot.address < end).map((slot) => ({ ...slot, address_hex: hex(slot.address), size: 8, addend: null, target_hex: slot.target === null ? null : hex(slot.target) }));
+  process.stdout.write(JSON.stringify({ binary: args[1], kind: "data", target: { address: start }, start, start_hex: hex(start), end, end_hex: hex(end), count: 1, bytes: end - start + (behavior.readExtentOff ? 1 : 0), truncated: false, notes: [], hex: image, rows: [{ address: start, size: 16, bytes: "", ascii: "" }], fixups_coverage: behavior.fixupsUnread === undefined ? "chained-fixups" : "partial", fixups_reason: behavior.fixupsUnread ?? null, fixups, provenance }, null, 2));
 } else if (args[0] === "decompile") {
   // decompile <input> <0xaddr> --addr: the single-function path.
   const fn = (behavior.standaloneFunctions ?? functions).find((candidate) => candidate.addr === args[2]);

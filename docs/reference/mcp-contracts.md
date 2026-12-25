@@ -2251,7 +2251,7 @@ analysis of captured sources starts an owned worker and transfers source through
 private temporary files. Its network and session effects remain declared, and
 the worker does not execute the captured application code.
 
-## Static Ghidra bytes and source mappings
+## Static bytes and source mappings
 
 `read_bytes` returns initialized analysis memory, including loader fixups, rather
 than live process memory. Check `returned_bytes` and `complete` before decoding:
