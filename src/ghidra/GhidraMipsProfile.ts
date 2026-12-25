@@ -88,6 +88,14 @@ const hasStandardO32Header = (metadata: MipsElfMetadata): boolean => {
   );
 };
 
+const FPXX_LEAST_ISA_LEVEL = 2;
+
+const supportsFpxx = (metadata: MipsElfMetadata): boolean =>
+  (headerIsa(metadata)?.level ?? 0) >= FPXX_LEAST_ISA_LEVEL;
+
+const FPXX_ON_MIPS1 =
+  "The FPXX floating-point ABI needs MIPS-II or later, and this ELF header declares MIPS-I. The declarations contradict each other.";
+
 const predatesMips32Release2 = ({ flags }: MipsElfMetadata): boolean =>
   (flags & EF_MIPS_ARCH) >>> 0 !== EF_MIPS_ARCH_32R2;
 
@@ -135,7 +143,8 @@ const recordlessO32FloatAbi = (
         ? undefined
         : MIPS_FP_ABI_DOUBLE;
     case MIPS_FP_ABI_FPXX:
-      return relocatable && predatesMips32Release2(metadata)
+      return !supportsFpxx(metadata) ||
+        (relocatable && predatesMips32Release2(metadata))
         ? undefined
         : MIPS_FP_ABI_FPXX;
     case MIPS_FP_ABI_ANY:
@@ -145,23 +154,25 @@ const recordlessO32FloatAbi = (
   }
 };
 
-export const isGhidraMipsRecordlessO32Target = (
-  target: BinaryTarget,
-): boolean =>
+const isGhidraMipsRecordlessO32Target = (target: BinaryTarget): boolean =>
   target.kind === "executable" &&
   target.architecture === "mips" &&
   recordlessO32FloatAbi(target.mips) !== undefined;
+
+export const isGhidraMipsPinnedO32Target = (target: BinaryTarget): boolean =>
+  isGhidraMipsRecordlessO32Target(target) ||
+  (target.kind === "executable" &&
+    target.architecture === "mips" &&
+    target.mips !== undefined &&
+    hasStandardO32Header(target.mips) &&
+    predatesMips32Release2(target.mips));
 
 export const ghidraMipsLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
   (isGhidraMips16SharedTarget(target) ||
     hasLegacyMipsHeaderShape(target) ||
-    isGhidraMipsRecordlessO32Target(target) ||
-    (target.architecture === "mips" &&
-      target.mips !== undefined &&
-      hasStandardO32Header(target.mips) &&
-      predatesMips32Release2(target.mips))) &&
+    isGhidraMipsPinnedO32Target(target)) &&
   ghidraMipsUnsupportedReason(target) === null &&
   target.architecture === "mips"
     ? {
@@ -336,6 +347,11 @@ export const ghidraMipsUnsupportedReason = (
     return "The MIPS ABI flags record has not been inspected. Recordless analysis requires confirmed absence.";
   if (abi === null) {
     if (shared || recordlessO32FloatAbi(metadata) !== undefined) return null;
+    if (
+      metadata.gnuAttributes?.fpAbi === MIPS_FP_ABI_FPXX &&
+      !supportsFpxx(metadata)
+    )
+      return FPXX_ON_MIPS1;
     return earlierRelocatable
       ? "The declared-o32 MIPS32 Release 1 relocatable lane requires a GNU soft-float attribute when the ABI flags record is absent."
       : "MIPS32 Release 2 relocatable objects require an explicit, supported GNU floating-point ABI attribute when the ABI flags record is absent.";
@@ -348,6 +364,8 @@ export const ghidraMipsUnsupportedReason = (
     return `MIPS ABI flags must agree with the ${isa.name} ISA that the header declares.`;
   if (abi.gprSize !== 1 || abi.cpr2Size !== 0)
     return "This Ghidra MIPS lane requires 32-bit GPRs and no CPR2; other register modes need separate verification.";
+  if (abi.fpAbi === MIPS_FP_ABI_FPXX && !supportsFpxx(metadata))
+    return FPXX_ON_MIPS1;
   const hardFloat = abi.cpr1Size === 1 && (abi.fpAbi === 1 || abi.fpAbi === 5);
   const softFloat = abi.cpr1Size === 0 && abi.fpAbi === MIPS_FP_ABI_SOFT;
   if (!hardFloat && !softFloat)
@@ -447,14 +465,13 @@ export const ghidraMipsRecordlessO32Limitations = (
   if (target.kind !== "executable" || target.architecture !== "mips") return [];
   const fpAbi = recordlessO32FloatAbi(target.mips);
   if (fpAbi === undefined) return [];
-  if (fpAbi === "undeclared")
-    return [
-      "The ELF header declares o32, but no GNU attribute or ABI flags record says how the program passes floating-point values. Ghidra's default o32 model uses floating-point registers. If the program was built for software floating point, float and double arguments and results are wrong in pseudocode; other arguments are not affected.",
-    ];
   return [
     predatesMips32Release2(target.mips)
-      ? `The ELF header declares the ${headerIsa(target.mips)?.name ?? "MIPS"} encoding and o32. The GNU attribute supplies the floating-point ABI. Register sizes and ISA extensions specific to the missing ABI flags record remain unrecorded.`
-      : "The ELF header declares o32 and the GNU attribute supplies the floating-point ABI. Without a MIPS ABI flags record, the exact ISA revision is unknown, and register sizes and ISA extensions specific to that record remain unrecorded.",
+      ? `The ELF header declares the ${headerIsa(target.mips)?.name ?? "MIPS"} encoding and o32. Register sizes and ISA extensions specific to the missing ABI flags record remain unrecorded.`
+      : "The ELF header declares o32. Without a MIPS ABI flags record, the exact ISA revision is unknown, and register sizes and ISA extensions specific to that record remain unrecorded.",
+    fpAbi === "undeclared"
+      ? "No GNU attribute or ABI flags record says how the program passes floating-point values. Ghidra's default o32 model can use floating-point registers for them. In a program built for software floating point, float and double arguments and results may therefore be wrong in pseudocode. Check them against the instructions."
+      : "The GNU attribute supplies the floating-point ABI.",
     ...(fpAbi === MIPS_FP_ABI_FPXX
       ? [
           "The GNU FPXX attribute permits either floating-point register mode. Ghidra models FPXX with the standard 32-bit register mode for this analysis; the runtime mode is unspecified.",
@@ -494,7 +511,7 @@ export const ghidraMipsSharedLimitations = (
   if (!isGhidraMipsStandardSharedTarget(target)) return [];
   const load = target.mips.sharedLoad;
   return [
-    "MIPS32 shared ELF: REA loads the image at its ELF link base, so returned addresses equal the addresses readelf and objdump report, not a process's runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status.",
+    "Shared MIPS ELF: REA loads the image at its ELF link base, so returned addresses equal the addresses readelf and objdump report, not a process's runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status.",
     "Ghidra fills local and global GOT entries itself; global entries for undefined symbols point at the EXTERNAL block, or at an imported function's .MIPS.stubs lazy-binding stub, so calls through them name the imported function without resolving its defining image. External GOT bindings remain unverified without their defining images.",
     ...(target.mips.hasInterpreter === true &&
     load?.status === "complete" &&
@@ -706,7 +723,7 @@ export const ghidraMipsProfileMismatchReason = (
       parameters.mips_abi_basis !== expectedBasis ||
       parameters.mips_fp_abi_basis !== expected.mips_fp_abi_basis)
   )
-    return "The committed MIPS analysis lane was resolved for a different target; reopen the target to resolve a new profile.";
+    return "The committed MIPS analysis lane was resolved for a different target or by another REA version; reopen the target to resolve a new profile.";
   if (
     expected.mips_elf !== undefined &&
     !isDeepStrictEqual(parameters.mips_elf, expected.mips_elf)

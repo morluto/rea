@@ -121,17 +121,19 @@ emitting an ABI flags record. When inspection confirms that the record is
 absent, the standard-instruction profile also accepts explicit o32
 executables and shared libraries of the four ISAs above, and relocatable objects
 with the `EF_MIPS_ARCH_32R2` header encoding, that have a GNU double-precision
-hard-float (1), soft-float (3), or FPXX (5) declaration.
+hard-float (1), soft-float (3), or FPXX (5) declaration. FPXX
+[needs at least MIPS-II](https://sourceware.org/binutils/docs/as/MIPS-FP-ABI-Variants.html),
+so REA refuses it on a MIPS-I file.
 [GNU binutils also uses this encoding for Releases 3 and 5](https://sourceware.org/legacy-ml/binutils/2014-05/msg00199.html).
 Without the ABI flags record, the exact ISA revision remains unverified. The
 real Ghidra fixtures for this encoding cover Release 2.
 
 An executable or shared library with neither an ABI flags record nor a GNU
 attribute, or with the value 0 (`ANY`), doesn't say how it passes floating-point
-values. REA opens it with Ghidra's default o32 model, which uses floating-point
+values. REA opens it with Ghidra's default o32 model, which can use floating-point
 registers, leaves `mips_fp_abi_basis` out of the profile, and says so in Evidence.
 If the program was built for software floating point, its `float` and `double`
-arguments and results are wrong in pseudocode. Relocatable objects still need the
+arguments and results may be wrong in pseudocode. Relocatable objects still need the
 declaration.
 
 ELF32 relocatables (`ET_REL`) with explicit o32 and the
@@ -213,12 +215,12 @@ GHIDRA_INSTALL_DIR=/absolute/path/to/ghidra \
 npm run verify:ghidra:mips-shared
 ```
 
-### MIPS32 shared images
+### Plain MIPS shared images
 
-A third profile admits plain MIPS32 position-independent shared libraries
-(`ET_DYN` with no ASE encoding flag) in either byte order, with explicit o32,
-the `EF_MIPS_ARCH_32R2` header encoding, and the same floating-point ABI
-requirements as the executable lane. Images declaring `DF_1_PIE`, or
+A third profile admits plain position-independent shared libraries (`ET_DYN` with
+no ASE encoding flag) in either byte order, with explicit o32, one of the ISAs
+MIPS-I, MIPS-II, MIPS32 Release 1 or Release 2, and the same floating-point ABI
+rules as the executable lane. Images declaring `DF_1_PIE`, or
 `PT_INTERP` without `DT_SONAME`, require separate verification. A shared library
 declaring both an interpreter and a SONAME uses the shared-library model.
 As for MIPS16, source inspection must examine the complete dynamic relocation
@@ -228,10 +230,10 @@ declarations. This profile verifies `R_MIPS_NONE`, symbol-index-zero and symbol-
 refused. Android packed relocation and legacy Android RELR declarations leave
 shared-load coverage unavailable in the MIPS profiles. An Android prelink
 trailer also prevents admission because Ghidra prefers its base over the
-program headers. The support lane is `elf32-dyn-o32-arch32r2-standard` and
-covers either a consistent ABI flags record or an eligible GNU floating-point
-ABI declaration. For the GNU declaration case REA pins the language from the
-declared byte order.
+program headers. The support lane is `elf32-dyn-o32-<isa>-standard`, where `<isa>` is
+`arch1`, `arch2`, `arch32` or `arch32r2`. It covers files with a consistent ABI flags
+record, with a GNU floating-point declaration, and with neither. REA pins the language
+from the declared byte order, except for Release 2 files with an ABI flags record.
 
 REA imports the image at its own ELF image base (`-loader-imagebase`, the
 lowest `PT_LOAD` address among the first 20 program headers, as Ghidra computes
@@ -290,7 +292,7 @@ profile commits the policy and refuses the session otherwise, before serving any
 operation. Session Evidence carries the policy and counts as limitations.
 Callables without typed float signatures keep Ghidra's default prototype, under
 which Ghidra already infers integer-register parameters. Hard-float profiles do
-not gain the policy, so their digests are unchanged.
+not gain the policy.
 
 ### Relocatable objects
 
@@ -427,7 +429,7 @@ library archive; every variant must decompile `powf(1.5,2.5)` without FPU
 inputs, and the soft-float variant must report that the soft-float prototype
 covered it.
 
-### MIPS32 shared images
+### Plain MIPS shared images
 
 ```bash
 GHIDRA_INSTALL_DIR=/absolute/path/to/ghidra npm run verify:ghidra:mips32-shared

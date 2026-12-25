@@ -383,15 +383,14 @@ try {
           ),
           "Floating-point uncertainty missing from retained Evidence",
         );
-        assert.equal(
-          limitations.some(
-            (item) =>
-              earlierIsa !== undefined &&
-              item.includes(`declares the ${earlierIsa} ISA`),
-          ),
-          earlierIsa !== undefined,
-          "Earlier ISA missing from retained Evidence",
-        );
+        for (const name of ["MIPS-I", "MIPS-II"])
+          assert.equal(
+            limitations.some((item) =>
+              item.includes(`declares the ${name} ISA`),
+            ),
+            name === earlierIsa,
+            `Evidence is wrong about the ${name} ISA`,
+          );
         await assertReplay(call, fixture.path, snapshotPath, procedures);
       } catch (cause) {
         throw new Error(

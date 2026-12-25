@@ -150,6 +150,14 @@ describe("bounded Ghidra MIPS admission", () => {
     [abi({ isaRevision: 1, fpAbi: 2 }), "single-float"],
     [{ gnuAttributes: { fpAbi: 2, msa: null } }, "attribute value 2"],
     [
+      { flags: 0x1007, gnuAttributes: { fpAbi: 5, msa: null } },
+      "needs MIPS-II or later",
+    ],
+    [
+      { flags: 0x1007, ...abi({ isaLevel: 1, isaRevision: 0, fpAbi: 5 }) },
+      "needs MIPS-II or later",
+    ],
+    [
       {
         limitations: [
           { kind: "unexamined_declarations", message: "unread declarations" },
@@ -1414,6 +1422,9 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       expect(limitations).toContain(
         "says how the program passes floating-point values",
       );
+      expect(limitations.includes("the exact ISA revision is unknown")).toBe(
+        lane.includes("arch32r2"),
+      );
       expect(limitations.includes("ISA. REA pins the generic")).toBe(
         earlierIsa !== null,
       );
@@ -1445,61 +1456,70 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     },
   );
 
-  it("requires the default compiler and one analysis thread in the handshake with a matching language-only override", async () => {
-    const languageId = "MIPS:LE:32:default";
-    const binary = target({
-      abiFlags: null,
-      gnuAttributes: { fpAbi: 5, msa: null },
-    });
-    const launchOptions: GhidraClientOptions[] = [];
-    const { profile, client } = await session(
-      binary,
-      undefined,
-      binary,
-      await installedMipsConfig(languageId),
-      (options) => launchOptions.push(options),
-    );
-    const health = await client.execute("health", {});
-    if (!health.ok) throw health.error;
-    const [options] = launchOptions;
-    if (options === undefined) throw new Error("expected session startup");
-    const identity = {
-      runId: "11111111-1111-4111-8111-111111111111",
-      profileDigest: options.profileDigest,
-      targetSha256: options.targetSha256,
-      providerVersion: options.providerVersion,
-    };
-    const observed = jsonObjectSchema.parse(
-      fakeGhidraSessionInfo({
-        ...identity,
-        transport: "unix-socket",
-        timedOut: false,
-      }),
-    );
-    const commitment = { ...options, ...identity };
-    const reply = {
-      ...observed,
-      analysis_threads: 1,
-      target: {
-        ...jsonObjectSchema.parse(observed.target),
+  it.each<[string, Partial<MipsElfMetadata>]>([
+    [
+      "a Release 2 file with only a GNU declaration",
+      { abiFlags: null, gnuAttributes: { fpAbi: 5, msa: null } },
+    ],
+    [
+      "a MIPS-II file with an ABI flags record",
+      { flags: 0x10001007, ...abi({ isaLevel: 2, isaRevision: 0 }) },
+    ],
+  ])(
+    "requires the default compiler and one analysis thread in the handshake with a matching language-only override for %s",
+    async (_name, change) => {
+      const languageId = "MIPS:LE:32:default";
+      const binary = target(change);
+      const launchOptions: GhidraClientOptions[] = [];
+      const { profile, client } = await session(
+        binary,
+        undefined,
+        binary,
+        await installedMipsConfig(languageId),
+        (options) => launchOptions.push(options),
+      );
+      const health = await client.execute("health", {});
+      if (!health.ok) throw health.error;
+      const [options] = launchOptions;
+      if (options === undefined) throw new Error("expected session startup");
+      const identity = {
+        runId: "11111111-1111-4111-8111-111111111111",
+        profileDigest: options.profileDigest,
+        targetSha256: options.targetSha256,
+        providerVersion: options.providerVersion,
+      };
+      const observed = jsonObjectSchema.parse(
+        fakeGhidraSessionInfo({
+          ...identity,
+          transport: "unix-socket",
+          timedOut: false,
+        }),
+      );
+      const commitment = { ...options, ...identity };
+      const reply = {
+        ...observed,
+        analysis_threads: 1,
+        target: {
+          ...jsonObjectSchema.parse(observed.target),
+          language_id: languageId,
+          compiler_spec_id: "default",
+        },
+      };
+      for (const mismatch of [
+        { target: { ...reply.target, compiler_spec_id: "other" } },
+        { analysis_threads: 2 },
+      ])
+        expect(
+          parseGhidraSessionInfo({ ...reply, ...mismatch }, commitment),
+        ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
+      expect(parseGhidraSessionInfo(reply, commitment).ok).toBe(true);
+      expect(profile.parameters).toMatchObject({
         language_id: languageId,
+        language_selection: "configured",
         compiler_spec_id: "default",
-      },
-    };
-    for (const mismatch of [
-      { target: { ...reply.target, compiler_spec_id: "other" } },
-      { analysis_threads: 2 },
-    ])
-      expect(
-        parseGhidraSessionInfo({ ...reply, ...mismatch }, commitment),
-      ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
-    expect(parseGhidraSessionInfo(reply, commitment).ok).toBe(true);
-    expect(profile.parameters).toMatchObject({
-      language_id: languageId,
-      language_selection: "configured",
-      compiler_spec_id: "default",
-    });
-  });
+      });
+    },
+  );
 
   it("combines GNU float admission with the shared-library interpreter and SONAME rule", async () => {
     const binary = library({

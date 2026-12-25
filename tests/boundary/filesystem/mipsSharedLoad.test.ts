@@ -119,6 +119,8 @@ for (const little of [true, false]) {
     u32(301, 100);
     u32(301, 104);
     bytes.fill(0xa5, 288, 557);
+    u32(17, 288);
+    u32(relOffset + 8, 292);
     const target = await resolve(bytes);
     assert.deepEqual(target.mips.sharedLoad, {
       status: "complete",
@@ -338,6 +340,14 @@ const malformed: [string, (bytes: Buffer) => void, RegExp, boolean?][] = [
     true,
   ],
   ["missing terminator", (b) => b.writeUInt32LE(1, 280), /DT_NULL/u],
+  [
+    "terminator cut off inside the segment's last entry",
+    (b) => {
+      b.writeUInt32LE(31, 100);
+      b.writeUInt32LE(31, 104);
+    },
+    /DT_NULL/u,
+  ],
   [
     "repeated scalar tags",
     (b) => b.writeUInt32LE(17, 272),
