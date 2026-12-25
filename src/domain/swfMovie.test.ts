@@ -483,6 +483,126 @@ it.each([2, 22, 32, 83] as const)(
   },
 );
 
+it.each([
+  [[0x50, 0x01], "butt", "bevel", undefined],
+  [[0xa0, 0x02, 128, 3], "square", "miter", 3.5],
+  [[0x00, 0x04], "round", "round", undefined],
+] as const)(
+  "keeps line joins, caps and closure for stroke %#",
+  (style, cap, join, miter) => {
+    const parsed = decode(
+      swfMovie([swfShape(83, { stroke: true, lineStyle: Buffer.from(style) })]),
+    );
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const { metadata, bytes } = parsed.value.shapes[0]!;
+    expect(metadata.conversion).toBe("svg");
+    const path = bytes
+      .toString()
+      .split("\n")
+      .find((line) => line.includes('stroke-width="40"'))!;
+    expect(path).toContain(`stroke-linecap="${cap}"`);
+    expect(path).toContain(`stroke-linejoin="${join}"`);
+    if (miter) expect(path).toContain(`stroke-miterlimit="${miter}"`);
+    expect(path.includes("L0 0Z")).toBe(!(style[1]! & 4));
+  },
+);
+it.each([
+  [0, "L0 0ZM0 0L300 0"],
+  [4, "L0 0L300 0"],
+] as const)(
+  "preserves the join after returning to the start with line flags %i",
+  (flags, path) => {
+    const movie = swfMovie([
+      swfShape(83, {
+        stroke: true,
+        strokeTail: true,
+        lineStyle: Buffer.of(0, flags),
+      }),
+    ]);
+    const parsed = decode(movie);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const svg = parsed.value.shapes[0]!.bytes.toString();
+    expect(svg).toContain('d="M0 0L1000 0L1000 600L0 600' + path + '"');
+  },
+);
+
+it("keeps non-scaling stroke widths in screen pixels", () => {
+  const parsed = decode(
+    swfMovie([swfShape(83, { stroke: true, lineStyle: Buffer.of(6, 0) })]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes[0]!.bytes.toString()).toContain(
+    'stroke-width="2" vector-effect="non-scaling-stroke"',
+  );
+});
+const strokeGradient = Buffer.of(
+  0x08,
+  0,
+  0x10,
+  0,
+  2,
+  0,
+  255,
+  0,
+  0,
+  255,
+  255,
+  0,
+  0,
+  255,
+  128,
+);
+
+it("uses the stroke gradient without changing the solid fill", () => {
+  const parsed = decode(
+    swfMovie([
+      swfShape(83, {
+        stroke: true,
+        lineStyle: strokeGradient,
+        linePaint: true,
+      }),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const svg = parsed.value.shapes[0]!.bytes.toString();
+  expect(svg).toContain('fill="#1464b4"');
+  expect(svg).toContain('<linearGradient id="stroke1"');
+  expect(svg).toContain('stroke="url(#stroke1)"');
+  expect(svg).toContain('gradientTransform="matrix(1 0 0 1 0 0)"');
+});
+
+it("charges no SVG bytes for an unused gradient stroke", () => {
+  const options = { stroke: true, drawStroke: false };
+  const plain = decode(swfMovie([swfShape(83, options)]));
+  if (!plain.ok) throw new Error(plain.error.message);
+  const expected = plain.value.shapes[0]!.bytes;
+  const movie = swfMovie([
+    swfShape(83, { ...options, lineStyle: strokeGradient, linePaint: true }),
+  ]);
+  const result = decode(movie, movie.length, expected.length);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes[0]?.metadata.conversion).toBe("svg");
+  expect(result.value.shapes[0]?.bytes.equals(expected)).toBe(true);
+});
+
+it.each([
+  [0xc0, 0, "malformed"],
+  [0x30, 0, "malformed"],
+  [0, 0x08, "malformed"],
+  [0, 3, "malformed"],
+  [0x40, 2, "unsupported"],
+  [0x04, 0, "unsupported"],
+  [0x02, 0, "unsupported"],
+  [0x01, 0, "unsupported"],
+] as const)("leaves the original stroke style available %#", (a, b, status) => {
+  const shape = swfShape(83, { stroke: true, lineStyle: Buffer.of(a, b) });
+  const parsed = decode(swfMovie([shape]));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const entry = parsed.value.shapes[0]!;
+  expect(entry.metadata.conversion).toBe(status);
+  expect(entry.bytes.equals(shape.subarray(2))).toBe(true);
+});
+
 it("reverses left-hand fills and preserves the quadratic control point", () => {
   const result = decode(
     swfMovie([swfShape(32, { reverse: true, curved: true })]),
