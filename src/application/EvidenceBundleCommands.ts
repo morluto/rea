@@ -242,7 +242,9 @@ export const inspectEvidenceBundleCommand = async (
         resources,
         "get_evidence_bundle",
       );
-      return loaded.ok ? inspectEvidenceBundle(loaded.value, input) : loaded;
+      return loaded.ok
+        ? inspectEvidenceBundle(loaded.value, input, signal)
+        : loaded;
     },
     "get_evidence_bundle",
     signal,

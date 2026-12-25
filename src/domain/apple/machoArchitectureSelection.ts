@@ -1,63 +1,15 @@
+import { machoCpuSubtypeBase } from "./machoCpuIdentity.js";
 import {
-  ARM64_32_HOST_SUBTYPE_PREFERENCE,
-  ARM64_HOST_SUBTYPE_PREFERENCE,
-  machoCpuSubtypeBase,
-  machoHostSubtypeRank,
-  X86_64_HOST_SUBTYPE_PREFERENCE,
-  X86_HOST_SUBTYPE_PREFERENCE,
-} from "./machoCpuIdentity.js";
+  MACHO_ARCHITECTURE_POLICIES,
+  type MachoArchitecturePolicy,
+} from "./machoArchitecturePolicy.js";
+import { machoHostSubtypeRank } from "./machoCpuIdentity.js";
 import { err, ok, type Result } from "../result.js";
 import type {
   AdmittedMachoSlice,
   MachoSliceSelectionRefusal,
 } from "./machoSliceSelection.js";
 import type { LipoArchitecture } from "./lipo.js";
-
-const preferredSubtypes = <Subtype extends number>(
-  order: readonly Subtype[],
-  names: { readonly [Key in Subtype]: string },
-): { readonly subtype: Subtype; readonly name: string }[] =>
-  order.map((subtype) => ({ subtype, name: names[subtype] }));
-
-interface MachoArchitecturePolicy {
-  readonly cpuType: number;
-  readonly subtypes: readonly {
-    readonly subtype: number;
-    readonly name: string;
-  }[];
-  readonly variantName?: RegExp;
-}
-
-export const MACHO_ARCHITECTURE_POLICIES: Readonly<
-  Record<string, MachoArchitecturePolicy>
-> = {
-  x86: {
-    cpuType: 7,
-    subtypes: preferredSubtypes(X86_HOST_SUBTYPE_PREFERENCE, { 3: "i386" }),
-  },
-  x86_64: {
-    cpuType: 0x01000007,
-    subtypes: preferredSubtypes(X86_64_HOST_SUBTYPE_PREFERENCE, {
-      3: "x86_64",
-    }),
-  },
-  arm: { cpuType: 12, subtypes: [], variantName: /^arm$/u },
-  arm64: {
-    cpuType: 0x0100000c,
-    subtypes: preferredSubtypes(ARM64_HOST_SUBTYPE_PREFERENCE, {
-      0: "arm64",
-      2: "arm64e",
-      1: "arm64v8",
-    }),
-    variantName: /^arm64e\.[A-Za-z0-9_]+$/u,
-  },
-  arm64_32: {
-    cpuType: 0x0200000c,
-    subtypes: preferredSubtypes(ARM64_32_HOST_SUBTYPE_PREFERENCE, {
-      1: "arm64_32",
-    }),
-  },
-};
 
 const SUBTYPES_BY_NAME: ReadonlyMap<
   MachoArchitecturePolicy,

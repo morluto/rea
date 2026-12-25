@@ -475,7 +475,7 @@ export function planChanges(request, repository) {
       if (commentsOnly)
         reasons.push("Verified standalone TypeScript comment removals");
       else for (const file of files) classifyFile(file, base, head);
-      if (!commentsOnly && (!selected.apple || !selected.package))
+      if (!commentsOnly)
         changedTests = readChangedTests(repository, head, files);
     }
     if (event === "schedule") selected.code = true;
@@ -510,7 +510,7 @@ export function planChanges(request, repository) {
     },
   });
   const selectedSources =
-    testSelection.mode === "selected" && (!selected.apple || !selected.package)
+    testSelection.mode === "selected"
       ? repository.readFiles("HEAD", testSelection.files)
       : new Map();
   const candidateSources = [...changedTests, ...selectedSources];
@@ -521,9 +521,10 @@ export function planChanges(request, repository) {
     selected.apple = true;
     reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
   }
-  const windowsTestFiles = selected.package
-    ? []
-    : gatedTestCandidates(candidateSources, mayGateTestToWindows).sort();
+  const windowsTestFiles = gatedTestCandidates(
+    candidateSources,
+    mayGateTestToWindows,
+  ).sort();
   if (windowsTestFiles.length > 0)
     reasons.push(
       `Affected Windows test candidates: ${windowsTestFiles.length}`,

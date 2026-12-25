@@ -871,6 +871,11 @@ not combine constants split across instructions, so no match is not proof of
 absence. `truncated: true` means the instruction budget stopped the page;
 continue with `next_cursor`.
 
+To find a known function in another build with Ghidra, call
+`derive_byte_signature` on its entry in the old build, then `search_bytes` with
+the returned `pattern`, and `mask` unless null, in the new one. One match is the new address;
+no match means the instructions changed, not that the function is gone.
+
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero
 does not establish the slot's later runtime value. Follow `xrefs` and the relevant
@@ -1238,6 +1243,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md)
 - [Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md)
 - [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/anvil-regions.md)
 - [Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md)
 
 ### Console ROMs and executables

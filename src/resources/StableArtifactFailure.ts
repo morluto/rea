@@ -32,6 +32,7 @@ import {
   AnalysisTargetFailureError,
   cancelledBy,
   carriedReason,
+  fileSizeObservation,
   type AnalysisCancelledError,
   type CancelledOptions,
 } from "../domain/analysisErrorCore.js";
@@ -167,11 +168,10 @@ export const projectSelectedArtifactFileFailure = (
 
 export const selectedFileRequirement = (
   cause: ArtifactReaderFailure,
-): { readonly required_value?: number } =>
-  cause.observedBytes !== undefined &&
-  cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? { required_value: Number(cause.observedBytes) }
-    : {};
+): { readonly required_value?: number } => {
+  const observed = fileSizeObservation(cause.observedBytes).observed_file_bytes;
+  return observed === undefined ? {} : { required_value: observed };
+};
 
 export const regularFileSymlinkRecovery = (resolvedPath: string): string =>
   `Retry with the resolved regular file path ${resolvedPath}. The selected symlink is not admitted; the retry will validate the target again.`;
