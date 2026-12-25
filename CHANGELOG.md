@@ -172,7 +172,7 @@
 
 - Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile, skipping downloads for incompatible optional packages. Edits to [script tests](https://github.com/morluto/rea/pull/23776), other excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers. Thanks @XiaoBinGan.
 
-- Run `nix flake check` to verify the development shell, native npm tools, installed CLI, MCP server, client setup, [Home Manager profile changes](docs/getting-started/installation.md#home-manager) and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
+- Run `nix flake check` to verify the development shell, native npm tools, installed CLI, MCP server, client setup and NixOS module. The [Home Manager guest test](docs/getting-started/installation.md#home-manager) checks that the saved MCP command follows the user's package through a switch and rollback when a system copy is also available. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
 
 - Report unknown coverage for UBI images whose free eraseblocks still hold data, with their count and the offset of the first one. [#24037](https://github.com/morluto/rea/pull/24037). Thanks @Plastic-time.
 

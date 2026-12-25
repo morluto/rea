@@ -211,6 +211,13 @@ command follows the profile across generations. After switching packages
 or returning to an earlier generation, restart the client to pick up the
 selected REA and Node runtime. Rerun setup to refresh the bundled skill.
 
+From a REA checkout, run
+`nix build --no-link -L --file nix/test-home-manager.nix vm` to test
+both Home Manager setups in a NixOS guest. The guest switches the
+managed user to a different REA package while a system copy is on the
+search path. It starts the saved MCP command before the switch, after
+the switch and after returning to the original configuration.
+
 ### Build from a checkout
 
 From the repository root, build the package and check the installed commands.
