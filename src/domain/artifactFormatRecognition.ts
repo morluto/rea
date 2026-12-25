@@ -65,7 +65,11 @@ import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
-import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
+import {
+  hasNroMagic,
+  hasNsoMagic,
+  parseNroHeader,
+} from "./switchExecutable.js";
 import {
   hasUnityFsHeader,
   hasUnityFsHeaderPrefix,
@@ -156,6 +160,10 @@ export interface ArtifactRecognitionInput {
 
 type Recognition<Format extends ArtifactFormatId> =
   | {
+      readonly state: "signature";
+      readonly format: Format;
+    }
+  | {
       readonly state: "recognized" | "needs-input";
       readonly format: Format;
     }
@@ -169,16 +177,23 @@ type ArtifactClaim = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
 >;
 
-type IndexedRefusal = Extract<ArtifactClaim, { state: "refused" }> & {
+type IndexedFallback = Extract<
+  ArtifactClaim,
+  { state: "refused" | "signature" }
+> & {
   readonly index: number;
 };
 
 interface RecognitionCursor {
   readonly index: number;
-  readonly fallback?: IndexedRefusal;
+  readonly fallback?: IndexedFallback;
 }
 
-export type ArtifactFormatRecognition = ArtifactClaim & RecognitionCursor;
+export type ArtifactFormatRecognition = Exclude<
+  ArtifactClaim,
+  { state: "signature" }
+> &
+  RecognitionCursor;
 
 type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
   input: ArtifactRecognitionInput,
@@ -335,11 +350,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
   ({ prefix, fileSize }) => {
     if (!hasNroMagic(prefix, fileSize)) return undefined;
-    const ar = recognizeArPrefix(prefix);
-    return {
-      state: "recognized",
-      format: ar?.hasMemberHeader ? ar.format : "nro",
-    };
+    const header = parseNroHeader(prefix, fileSize);
+    return header.ok && header.value.size <= fileSize
+      ? { state: "recognized", format: "nro" }
+      : { state: "signature", format: "nro" };
   },
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
@@ -468,9 +482,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
   ({ prefix }) => {
     const ar = recognizeArPrefix(prefix);
-    return ar === undefined
-      ? undefined
-      : { state: "recognized", format: ar.format };
+    if (ar === undefined) return undefined;
+    return ar.hasMemberHeader
+      ? { state: "recognized", format: ar.format }
+      : { state: "signature", format: "ar" };
   },
   ({ prefix, fileSize }) =>
     hasDotnetResourcesHeader(prefix, fileSize)
@@ -533,7 +548,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
   ({ prefix, fileSize }) =>
     hasTarMarkerInShortFile(prefix, fileSize)
-      ? { state: "recognized", format: "tar" }
+      ? { state: "signature", format: "tar" }
       : undefined,
   ({ prefix, fileSize }) =>
     hasAnvilRegionHeader(prefix, fileSize) &&
@@ -553,8 +568,9 @@ export const isTruncatedQualcommMbnSelection = (
   inspectQualcommMbnImage(prefix, fileSize).kind === "truncated" &&
   !claimsExecutableHeader(prefix, fileSize);
 
-export const recognizeArtifactFormat = (
+const selectArtifactFormat = (
   input: ArtifactRecognitionInput,
+  mode: "resolve" | "bounded",
   cursor?: RecognitionCursor,
 ): ArtifactFormatRecognition | undefined => {
   let fallback = cursor?.fallback;
@@ -565,35 +581,42 @@ export const recognizeArtifactFormat = (
   ) {
     const claim = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
     if (claim === undefined) continue;
+    if (claim.state === "signature") {
+      if (fallback?.state !== "signature") fallback = { ...claim, index };
+      continue;
+    }
     if (claim.state === "refused") {
       fallback ??= { ...claim, index };
       continue;
     }
+    if (
+      mode === "bounded" &&
+      (claim.state === "needs-input" || claim.format === "esp-flash-image")
+    )
+      continue;
     if (claim.state === "needs-input" && fallback !== undefined)
       return { ...claim, index, fallback };
     return { ...claim, index };
   }
-  return fallback;
+  return fallback?.state === "signature"
+    ? { ...fallback, state: "recognized" }
+    : fallback;
 };
 
-/**
- * Recognize content from a bounded prefix and optional suffix without extra
- * reads. A refused claim falls through: a header-only iNES region, for
- * example, has the signature but not the declared cartridge extent. A claim
- * that needs more bytes falls through too: a bounded prefix and trailer
- * cannot locate an ESP flash partition table. The caller's bounded XML
- * signature probe decides plist last.
- */
+export const recognizeArtifactFormat = (
+  input: ArtifactRecognitionInput,
+  cursor?: RecognitionCursor,
+): ArtifactFormatRecognition | undefined =>
+  selectArtifactFormat(input, "resolve", cursor);
+
 export const recognizeBoundedArtifactFormat = (
   input: Omit<ArtifactRecognitionInput, "espFlashLayout"> & {
     readonly xmlPlistSignature: boolean;
   },
 ): Exclude<RecognizedArtifactFormat, "esp-flash-image"> | undefined => {
-  for (const recognize of ARTIFACT_FORMAT_RECOGNIZERS) {
-    const claim = recognize(input);
-    if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
-      return claim.format;
-  }
+  const claim = selectArtifactFormat(input, "bounded");
+  if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
+    return claim.format;
   return input.xmlPlistSignature ? "plist" : undefined;
 };
 
