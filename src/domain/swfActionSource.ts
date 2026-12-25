@@ -741,17 +741,25 @@ export const inferAvm1 = (
           );
           const body = translate(
             enumeration.body,
-            enumeration.exit,
+            enumeration.back,
             depth + 1,
             pool,
             "branch",
             bindings,
-            { step: cursor },
+            enumeration.cleanup === undefined
+              ? { step: cursor }
+              : { step: cursor, exit: enumeration.cleanup },
           );
-          if (body.jump !== cursor) throw new ScriptStop("unsupported", offset);
-          source.emit(
-            `for (var ${key} in ${object.text}) ${braced(body.source)}`,
-          );
+          if (
+            body.terminal ||
+            (body.jump !== undefined && body.jump !== enumeration.cleanup)
+          )
+            throw new ScriptStop("unsupported", offset);
+          const lines =
+            body.jump === undefined
+              ? body.source
+              : [body.source, "break;"].filter(Boolean).join("\n");
+          source.emit(`for (var ${key} in ${object.text}) ${braced(lines)}`);
           cursor = enumeration.exit;
           straightLineStart = cursor;
           write = undefined;
