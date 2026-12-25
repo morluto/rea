@@ -175,7 +175,7 @@ export const createProviderOperationToolHandler =
             );
           const recorded = dependencies.recordEvidence?.(projected.value);
           return progress.complete(
-            server.delivery.toEvidenceToolResult(
+            await server.delivery.toSummarizableEvidenceToolResult(
               projected.value,
               contract,
               recorded,

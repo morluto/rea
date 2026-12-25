@@ -177,6 +177,25 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
 
 const TAG_REFUSALS: readonly RefusalCase[] = [
   {
+    name: "a DefineSound without a complete sample count",
+    bytes: swfMovie([swfTag(14, Buffer.from([1, 0, 0x3e, 1, 0, 0]))]),
+    expected: malformed,
+  },
+  {
+    name: "a DefineSound MP3 missing the second seek byte",
+    bytes: swfMovie([swfTag(14, Buffer.from([1, 0, 0x2e, 1, 0, 0, 0, 0]))]),
+    expected: malformed,
+  },
+  {
+    name: "two event sounds with the same character ID",
+    bytes: swfMovie(
+      Array.from({ length: 2 }, () =>
+        swfTag(14, Buffer.from([1, 0, 0x6e, 1, 0, 0, 0, 7])),
+      ),
+    ),
+    expected: malformed,
+  },
+  {
     name: "a stream without an End tag",
     bytes: unterminated([swfTag(SHOW_FRAME)]),
     expected: malformed,
@@ -290,6 +309,44 @@ describe("SWF tag stream", () => {
   it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
   });
+});
+
+it("keeps the original sound data and compares its declarations separately from its location", () => {
+  const bytes = Buffer.from([0x1d, 0x46]);
+  const decoded = decode(
+    swfMovie([
+      swfTag(
+        14,
+        Buffer.concat([
+          Buffer.from([2, 0, 0x6e, 0xff, 0xff, 0xff, 0xff]),
+          bytes,
+        ]),
+      ),
+    ]),
+  );
+  if (!decoded.ok) throw new Error(decoded.error.message);
+  const [sound] = decoded.value.sounds;
+  expect(sound?.bytes.equals(bytes)).toBe(true);
+  const metadata = sound!.metadata;
+  expect(metadata).toMatchObject({
+    sound_format: 6,
+    sample_count: 0xffff_ffff,
+    channels: 1,
+    sample_bits: 16,
+    normalized_payload_offset: 25,
+    seek_samples: null,
+  });
+  const declaration = formatMetadataDeclaration(metadata);
+  expect(declaration).toEqual(
+    formatMetadataDeclaration({
+      ...metadata,
+      normalized_tag_offset: 26,
+      normalized_payload_offset: 35,
+    }),
+  );
+  expect(declaration).not.toEqual(
+    formatMetadataDeclaration({ ...metadata, sample_count: 1 }),
+  );
 });
 
 describe("SWF decoding at the edges", () => {
