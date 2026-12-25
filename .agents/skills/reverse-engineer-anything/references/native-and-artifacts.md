@@ -1219,6 +1219,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 ### Game and application packages
 
 - [UnityFS](https://github.com/morluto/rea/blob/main/docs/unityfs.md)
+- [Java runtime images](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/jimage-runtime-images.md)
 - [wxapkg](https://github.com/morluto/rea/blob/main/docs/wxapkg.md)
 - [macOS flat installer packages](https://github.com/morluto/rea/blob/main/docs/macos-pkg.md)
 - [MetaTrader compiled programs](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/mql-programs.md)
