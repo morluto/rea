@@ -6,7 +6,7 @@ const pools = {
   integers: [0],
   unsigned: [0],
   doubles: [NaN],
-  strings: ["", "fare"],
+  strings: ["", "fare", 'A\n"\u2028', "10", "fare"],
   names: [null],
   qualifiedNames: new Set<number>(),
 };
@@ -235,4 +235,71 @@ it("keeps a loop with one backward comparison as a loop", () => {
     status: "inferred",
     source: "var local2 = 1;\nwhile ((3 === n)) {\n  local2 = 2;\n}",
   });
+});
+
+const labels = fare.with(31, 0x2c).with(32, 1).with(38, 0x2c).with(39, 2);
+
+it("uses escaped pool strings as case labels", () => {
+  expect(infer(labels)).toEqual({
+    status: "inferred",
+    source: expected
+      .replace("case 10:", 'case "fare":')
+      .replace("case 80:", 'case "A\\n\\"\\u2028":'),
+  });
+});
+
+it("distinguishes a number from a string with the same digits", () => {
+  expect(infer(fare.with(38, 0x2c).with(39, 3))).toEqual({
+    status: "inferred",
+    source: expected.replace("case 80:", 'case "10":'),
+  });
+});
+
+it("checks for duplicate string values across different pool entries", () => {
+  expect(infer(labels.with(39, 4)).status).not.toBe("inferred");
+});
+
+it.each([0, 5])("rejects an invalid case string index %i", (index) => {
+  expect(infer(labels.with(39, index)).status).toBe("malformed");
+});
+
+it("charges escaped case labels to the shared budget", () => {
+  const budget = new Budget(4096);
+  expect(infer(labels, 2, budget).status).toBe("inferred");
+  expect(infer(labels, 2, new Budget(budget.used - 1)).status).toBe("limited");
+});
+
+it.each([
+  [4096, "inferred"],
+  [4097, "limited"],
+] as const)("caps a comparison table with %i cases", (count, status) => {
+  const strings = Array.from({ length: count + 1 }, (_, i) => String(i));
+  const table: number[] = [];
+  const bodySize = count + 1 + 4;
+  for (let i = 1; i <= count; i++) {
+    const id = i < 128 ? [i] : [(i & 127) | 128, i >> 7];
+    table.push(0x2c, ...id, 0xd1);
+    table.push(...jump(i - 1 - bodySize - table.length - 4, 0x19));
+  }
+  table.push(...jump(count - bodySize - table.length - 4));
+  const code = [
+    ...jump(bodySize),
+    ...Array<number>(count + 1).fill(0x09),
+    ...jump(table.length),
+    ...table,
+    0x47,
+  ];
+  expect(
+    inferAvm2(
+      Buffer.from(code),
+      { ...pools, strings },
+      new Budget(1024 * 1024),
+      {
+        locals: 2,
+        maxStack: 2,
+        scopeLimit: 0,
+        parameterNames: ["n"],
+      },
+    ).status,
+  ).toBe(status);
 });

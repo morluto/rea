@@ -85,6 +85,9 @@ export const baml = {
     variable(38, i16(valueId), int32LE(valuePosition), u8(1), u8(0)),
   keyType: (typeId: number, valuePosition: number) =>
     fixed(39, i16(typeId), u8(0), int32LE(valuePosition), u8(1), u8(0)),
+  keyElementStart: (typeId: number, valuePosition: number) =>
+    fixed(40, i16(typeId), u8(0), int32LE(valuePosition), u8(1), u8(0)),
+  keyElementEnd: () => fixed(41),
   constructorParametersStart: () => fixed(42),
   constructorParametersEnd: () => fixed(43),
   connectionId: (id: number) => fixed(45, int32LE(id)),
