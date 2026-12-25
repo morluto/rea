@@ -4819,6 +4819,7 @@
 * **release:** verify release notes arguments and failure handling ([#19795](https://github.com/morluto/rea/issues/19795)) ([0970592](https://github.com/morluto/rea/commit/0970592be8e4768a670a4b6745d773ec8edc468a))
 * **release:** verify that the reviewed merge matches the workflow SHA ([#19713](https://github.com/morluto/rea/issues/19713)) ([fab4723](https://github.com/morluto/rea/commit/fab4723dbc35d6dadaff8f67e275d069680f35d4))
 * **release:** verify which PR head and steps run during candidate preparation ([#19735](https://github.com/morluto/rea/issues/19735)) ([fbf62a5](https://github.com/morluto/rea/commit/fbf62a53b6f266966776c75a2330456ac1ede4d9))
+* remove tests that only check test helpers ([#24174](https://github.com/morluto/rea/issues/24174)) ([72c8f3e](https://github.com/morluto/rea/commit/72c8f3e735e02face54acd3a09db11295c1f5fc8))
 * reuse the graph fixture completion helper ([#18788](https://github.com/morluto/rea/issues/18788)) ([c05cb46](https://github.com/morluto/rea/commit/c05cb4630f7be9789e50fa71d7be68cd2ab2e9a4))
 * **reverse:** register launch-error cleanup with the test runner ([#24128](https://github.com/morluto/rea/issues/24128)) ([caebd87](https://github.com/morluto/rea/commit/caebd87fcdcdd6714c48cba3ea8aeb2b1660ac73))
 * **rizin:** separate deadline and exit fixture timing ([#19376](https://github.com/morluto/rea/issues/19376)) ([1341ec9](https://github.com/morluto/rea/commit/1341ec96f541e9238be3472f84bc5aa4113df762))
