@@ -485,6 +485,8 @@
 
 - Avoid adding listeners to closed provider pipes when cleanup needs another attempt.
 
+- Preserve completed analysis and the original failure if session cleanup fails unexpectedly. A retained artifact session can retry its cleanup. [#740](https://github.com/morluto/rea/issues/740).
+
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.
 
 - Recommend only available recovery tools when a retained Evidence resource exceeds the MCP response budget. Sessions with bundle export can save the Evidence even when paging is outside the selected tool families. [#1065](https://github.com/morluto/rea/issues/1065).

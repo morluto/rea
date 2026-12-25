@@ -82,33 +82,20 @@ export const executeArtifactPathInspection = async (
         if (!opened.ok) return opened;
         return session.execute("inspect_artifact", parameters, options);
       },
-      (value, error) => {
-        retained?.retain(
-          {
-            close: async () => {
-              const closed = await session.close();
-              if (!closed.ok) throw closed.error;
-            },
-            cleanupResources: error.cleanupResources,
-          },
-          `artifact inspection session for ${path}`,
-        );
-        return managedAnalysisCleanupFailure(value, error);
-      },
+      managedAnalysisCleanupFailure,
+      retained === undefined
+        ? undefined
+        : (error, close) =>
+            retained.retain(
+              { close, cleanupResources: error.cleanupResources },
+              `artifact inspection session for ${path}`,
+            ),
     );
   });
 
 export const retainedInArtifactScope = (
   scope: ArtifactResourceScope,
-): RetainedResourceScope => ({
-  retain: (owner, resource) =>
-    scope.retain({
-      kind: "lease",
-      resource,
-      lease: { release: () => owner.close() },
-    }),
-  run: (operation) => scope.run(operation),
-});
+): RetainedResourceScope => scope.forCloseOwners();
 
 export const inventoryArtifactPath = async (
   dependencies: ArtifactPathInspectionDependencies,
