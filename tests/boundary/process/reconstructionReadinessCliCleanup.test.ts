@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { processTest } from "../../support/process/processFixture.js";
 
 processTest.skipIf(process.platform === "win32")(
@@ -77,9 +78,7 @@ registerHooks({
     expect(await readFile(closed, "utf8")).toBe("confirmed");
     const pid = Number(await readFile(receipt, "utf8"));
     expect(pid).toBeGreaterThan(0);
-    expect(() => process.kill(pid, 0)).toThrowError(
-      expect.objectContaining({ code: "ESRCH" }),
-    );
+    expect(await processHasStopped(pid)).toBe(true);
     expect(result.stdout).toBe("");
     await expect(access(report)).rejects.toMatchObject({ code: "ENOENT" });
   },
