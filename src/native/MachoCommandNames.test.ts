@@ -716,14 +716,15 @@ it("reads both LC_MAIN words from a big-endian command subview", async () => {
   ).rejects.toMatchObject({ kind: "malformed" });
 });
 
-it("reports offsets and byte bounds on truncated load commands and short range reads", async () => {
-  const shortUuid = Buffer.alloc(32 + 16);
-  shortUuid.writeUInt32LE(0xfeedfacf, 0);
-  shortUuid.writeUInt32LE(0x0100000c, 4);
-  shortUuid.writeUInt32LE(1, 16);
-  shortUuid.writeUInt32LE(16, 20);
-  shortUuid.writeUInt32LE(LC.UUID, 32);
-  shortUuid.writeUInt32LE(16, 36);
+const uuidImage = (size: number) => {
+  const command = Buffer.alloc(size);
+  command.writeUInt32LE(LC.UUID, 0);
+  command.writeUInt32LE(size, 4);
+  return machoImage({ commands: [command] });
+};
+
+it("identifies an undersized UUID command in a complete image", async () => {
+  const shortUuid = uuidImage(16);
   await expect(
     readMachoCommandNames(readerOf(shortUuid), shortUuid.length, 64, 4),
   ).rejects.toMatchObject({
@@ -735,32 +736,66 @@ it("reports offsets and byte bounds on truncated load commands and short range r
       field: "UUID command",
     },
   });
+});
 
-  const valid = Buffer.alloc(32 + 24);
-  valid.writeUInt32LE(0xfeedfacf, 0);
-  valid.writeUInt32LE(0x0100000c, 4);
-  valid.writeUInt32LE(1, 16);
-  valid.writeUInt32LE(24, 20);
-  valid.writeUInt32LE(LC.UUID, 32);
-  valid.writeUInt32LE(24, 36);
+it.each([
+  { at: 0, requiredBytes: 32, field: "Mach-O header" },
+  { at: 32, requiredBytes: 8, field: "load command range" },
+  { at: 40, requiredBytes: 16, field: "load command range" },
+])(
+  "reports the exact extent of a short read at $at",
+  async ({ at, requiredBytes, field }) => {
+    const valid = uuidImage(24);
+    await expect(
+      readMachoCommandNames(
+        async (offset, size) =>
+          valid.subarray(offset, offset + size - (offset === at ? 1 : 0)),
+        valid.length,
+        64,
+        4,
+      ),
+    ).rejects.toMatchObject({
+      kind: "truncated",
+      failure: {
+        kind: "truncated",
+        format: "macho",
+        offset: at,
+        field,
+        extent: { availableBytes: requiredBytes - 1, requiredBytes },
+      },
+    });
+  },
+);
+
+it("keeps oversized reader responses out of file truncation diagnostics", async () => {
+  const valid = uuidImage(24);
   await expect(
     readMachoCommandNames(
-      async (offset, size) =>
-        offset === 40
-          ? valid.subarray(offset, offset + size - 1)
-          : valid.subarray(offset, offset + size),
+      async (offset, size) => valid.subarray(offset, offset + size + 1),
       valid.length,
       64,
       4,
     ),
-  ).rejects.toMatchObject({
-    kind: "truncated",
-    failure: {
-      kind: "truncated",
-      format: "macho",
-      offset: 40,
-      field: "load command range",
-      extent: { availableBytes: 15, requiredBytes: 16 },
-    },
-  });
+  ).rejects.toMatchObject({ _tag: "InternalInvariantError" });
 });
+
+it.each([LC.LOADFVMLIB, LC.IDFVMLIB, LC.PREBOUND_DYLIB, LC.FVMFILE, LC.RPATH])(
+  "reports the command start when the string offset for command %i is invalid",
+  async (code) => {
+    const command = Buffer.alloc(16);
+    command.writeUInt32LE(code, 0);
+    command.writeUInt32LE(command.length, 4);
+    command.writeUInt32LE(11, 8);
+    const image = machoImage({ commands: [command] });
+    await expect(
+      readMachoCommandNames(readerOf(image), image.length, 64, 4),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        format: "macho",
+        offset: 32,
+        field: "command string offset",
+      },
+    });
+  },
+);
