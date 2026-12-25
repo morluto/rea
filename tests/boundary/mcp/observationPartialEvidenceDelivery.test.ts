@@ -1,3 +1,4 @@
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -251,26 +252,27 @@ it("keeps a raw observation inline and exposes only the completed retry in the E
   };
   const controller = new AbortController();
   const observer = observeToolCall(operation, { kind: "none" });
-  try {
-    const pending = client.callTool(request, { signal: controller.signal });
+  const pending = client.callTool(request, { signal: controller.signal });
+  await withVerifierCleanup(async () => {
     const signal = await gate.reached(pending, "provider started");
     expect(signal?.aborted).toBe(false);
-    const drained = server.drainRequests();
     controller.abort(new Error("cancel file fixture"));
     await expect(pending).rejects.toMatchObject({
       code: "REQUEST_TIMEOUT",
       message: expect.stringContaining("cancel file fixture"),
     });
-    await observer.cancelled(drained, "provider cancellation");
+    await observer.cancelled(server.drainRequests(), "provider cancellation");
     expect(signal?.aborted).toBe(true);
-    gate.release();
-    await observer.settled(drained, "provider settled");
-    expect(await drained).toBe(true);
-    expect(observer.replies).toEqual([]);
-  } finally {
-    gate.release();
-    observer.restore();
-  }
+  }, [
+    () => gate.release(),
+    () => Promise.allSettled([pending]),
+    () => observer.settled(server.drainRequests(), "provider settled"),
+    async () => {
+      expect(await server.drainRequests()).toBe(true);
+    },
+    () => observer.restore(),
+  ]);
+  expect(observer.replies).toEqual([]);
   await expect(client.ping()).resolves.toEqual({});
   await checkBundle(0);
   const inline = await client.callTool(request);
