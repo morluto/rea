@@ -1238,6 +1238,26 @@ describe("GhidraClient", () => {
     expect(value.slice(-4)).toBe("xxxx");
   });
 
+  it.each([
+    ["success", 1],
+    ["malformed", 0],
+  ] as const)(
+    "reports a %s start ready %i times",
+    async (mode, expectedCalls) => {
+      const launcher = new FixtureLauncher(mode);
+      const onReady = vi.fn(async () => {});
+      const client = clientFor({
+        launch: async (session) => {
+          const launched = await launcher.launch(session);
+          return launched.ok ? ok({ ...launched.value, onReady }) : launched;
+        },
+      });
+      const started = await client.start();
+      expect(started.ok).toBe(expectedCalls === 1);
+      expect(onReady).toHaveBeenCalledTimes(expectedCalls);
+    },
+  );
+
   it("completes the same authenticated handshake over loopback TCP", async () => {
     const launcher = new FixtureLauncher();
     const client = clientFor(launcher, {
