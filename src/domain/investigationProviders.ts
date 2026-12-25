@@ -232,6 +232,12 @@ export const RECONSTRUCTION_PROVIDER = {
   version: "1",
 } as const;
 
+export const MFC_CLASSES_PROVIDER = Object.freeze({
+  id: "rea-mfc-classes",
+  name: "REA MFC runtime class reader",
+  version: "1",
+} as const);
+
 export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
   id: "rea-pe-unwind-ranges",
   name: "REA PE x64 exception-directory parser",
