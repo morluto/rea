@@ -398,6 +398,12 @@ export class Avm2Branches {
     this.#arms.length = index + 1;
   }
 
+  #recordBreak(loop: JumpToTest, target: number) {
+    if (loop.exit !== undefined && loop.exit !== target)
+      throw new ScriptStop("unsupported", this.source.offset);
+    loop.exit = target;
+  }
+
   branch(op: number, input: AbcCursor) {
     const source = this.source;
     const target = branchTarget(input);
@@ -480,14 +486,18 @@ export class Avm2Branches {
             input.reader.bytes[input.offset] === 0x10)) &&
         exitsBottomTest(input, target, loop)
       ) {
-        if (loop.exit !== undefined && loop.exit !== target)
-          throw new ScriptStop("unsupported", source.offset);
-        loop.exit = target;
+        this.#recordBreak(loop, target);
         return source.emit("break;");
       }
       if (target <= input.offset || target >= loop.end)
         throw new ScriptStop("unsupported", source.offset);
     } else if (loop) {
+      if (op !== 0x10 && target > loop.test && target <= loop.end) {
+        const { taken } = this.#condition(op);
+        this.#requireEmpty();
+        this.#recordBreak(loop, target);
+        return source.emit(`if (${taken}) ${block("break;")}`);
+      }
       if (
         op === 0x10 &&
         this.#arms.length > loop.depth &&
@@ -506,16 +516,16 @@ export class Avm2Branches {
           !parent.first
         )
           return;
-        if (
-          target >= loop.test &&
-          target <= loop.end &&
-          (parent.end === input.offset || skipsSibling(input, parent, join))
-        ) {
-          if (target === loop.test) return source.emit("continue;");
-          if (loop.exit !== undefined && loop.exit !== target)
-            throw new ScriptStop("unsupported", source.offset);
-          loop.exit = target;
-          return source.emit("break;");
+        if (target >= loop.test && target <= loop.end) {
+          input.skipDebug(this.strings, parent.end);
+          if (
+            parent.end === input.offset ||
+            skipsSibling(input, parent, join)
+          ) {
+            if (target === loop.test) return source.emit("continue;");
+            this.#recordBreak(loop, target);
+            return source.emit("break;");
+          }
         }
       }
       if (target <= input.offset || target > loop.test)
