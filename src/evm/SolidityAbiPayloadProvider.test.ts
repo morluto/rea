@@ -119,7 +119,9 @@ describe("decode_solidity_abi_payload", () => {
     expect(await service.inspect(input)).toMatchObject({
       ok: true,
       value: {
-        normalized_result: { candidates: [{ signature: "balanceOf(address)" }] },
+        normalized_result: {
+          candidates: [{ signature: "balanceOf(address)" }],
+        },
       },
     });
     expect(
