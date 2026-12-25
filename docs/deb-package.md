@@ -38,8 +38,11 @@ the entry list and `coverage.examined_data_bytes` unchanged but makes
 coverage partial. The limitation names the affected tar and counts the
 two nonzero bytes, even though the entire block was examined.
 
-A separate limitation counts nonzero bytes that follow the compressed stream
-in a gzip or Zstandard member. REA inventories the archive and reports
+A separate limitation counts nonzero bytes left after a compressed stream. For
+gzip, these are the bytes after the last gzip member. For Zstandard, they are
+the bytes beyond the consumed offset that the decompressor reports. That offset
+can include up to three trailing bytes that match the start of a Zstandard
+frame, and REA does not count those. REA inventories the archive and reports
 `partial` coverage. `dpkg-deb` can still list and extract a package with a few
 such bytes after gzip. Zero bytes in that place do not affect coverage.
 
