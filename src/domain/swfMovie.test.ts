@@ -3,6 +3,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { createPngChunkReader, readPngHeaderDimensions } from "./pngHeader.js";
 import {
   embeddedImages,
+  splitJpeg,
   splitImagePayload,
 } from "../../tests/fixtures/swfImage.js";
 import {
@@ -842,18 +843,6 @@ const firstImage = (
   return result.value.images[0]!;
 };
 
-const splitJpeg = () => {
-  const { jpeg } = embeddedImages();
-  const boundary = jpeg.indexOf(Buffer.of(0xff, 0xc0));
-  expect(boundary).toBeGreaterThan(2);
-  const tables = Buffer.concat([
-    jpeg.subarray(0, boundary),
-    Buffer.of(0xff, 0xd9),
-  ]);
-  const scans = Buffer.concat([Buffer.of(0xff, 0xd8), jpeg.subarray(boundary)]);
-  return { jpeg, tables, scans };
-};
-
 const sharedPhoto = (scans: Buffer, id = 17) =>
   Buffer.concat([Buffer.of(id, 0), scans]);
 
@@ -931,6 +920,43 @@ it("retains the original DefineBits payload if the table is missing or invalid",
     });
     expect(entry.bytes.equals(raw)).toBe(true);
   }
+});
+
+const huffmanPhoto = (counts: number[]) => {
+  const { tables, scans } = splitJpeg();
+  const raw = sharedPhoto(scans);
+  const lengths = Buffer.alloc(16);
+  lengths.set(counts);
+  const symbols = counts.reduce((sum, n) => sum + n, 0);
+  const shared = Buffer.concat([
+    tables.subarray(0, -2),
+    Buffer.of(0xff, 0xc4, 0, 19 + symbols, 0x10),
+    lengths,
+    Buffer.from("000102030405060708090a111213141516", "hex").subarray(
+      0,
+      symbols,
+    ),
+    Buffer.of(0xff, 0xd9),
+  ]);
+  const entry = firstImage(swfMovie([swfTag(8, shared), swfTag(6, raw)]));
+  return { raw, entry };
+};
+
+it.each([[3], [2], [1, 3], [1, 2], [...Array<number>(15).fill(1), 2]])(
+  "keeps the original tag when Huffman lengths consume the reserved code %#",
+  (...counts) => {
+    const { raw, entry } = huffmanPhoto(counts);
+    expect(entry.metadata).toMatchObject({
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  },
+);
+
+it("accepts a shared Huffman table with one code left at length sixteen", () => {
+  const { entry } = huffmanPhoto(Array<number>(16).fill(1));
+  expect(entry.metadata.conversion).toBe("jpeg");
 });
 
 it("does not join a JPEG table to PNG bytes, short scans or invalid character IDs", () => {

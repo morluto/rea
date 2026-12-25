@@ -971,7 +971,9 @@ REA joins each image to the movie's single `JPEGTables` record.
 `source_location`. The normalized offset points to the image's start
 marker in the movie. The media allowance counts the full size of every
 assembled JPEG, including the reused tables. Missing, duplicate or
-invalid tables leave the image tag payload in `.bin`.
+invalid tables leave the image tag payload in `.bin`. For example, a
+[Huffman table](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=54)
+must leave the all-ones code unused at every length.
 
 Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
 tag gets an occurrence such as `images/1.jpeg` in definition order.

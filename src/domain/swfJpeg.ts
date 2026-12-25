@@ -30,7 +30,13 @@ const completeTables = (bytes: Buffer, marker: number) => {
     } else {
       if (at + 16 > bytes.length) return false;
       let symbols = 0;
-      for (let i = 0; i < 16; i++) symbols += bytes[at++]!;
+      let available = 1;
+      for (let i = 0; i < 16; i++) {
+        const count = bytes[at++]!;
+        available = 2 * available - count;
+        if (available <= 0) return false;
+        symbols += count;
+      }
       if (!symbols || symbols > 256) return false;
       at += symbols;
     }
