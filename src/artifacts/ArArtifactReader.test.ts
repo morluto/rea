@@ -854,3 +854,34 @@ it("keeps a complete final ar payload when only the alignment byte is missing", 
     },
   ]);
 });
+it("retains both members and reports the first unexpected ar alignment byte", async () => {
+  const first = arMember("first.o/", "x");
+  const second = arMember("#1/6", "last.oabc");
+  const archive = arFile(first, second);
+  archive[69] = 0x41;
+  archive[archive.length - 1] = 0xff;
+  const result = await inspect(archive);
+  expect([...result.contents]).toEqual([
+    ["first.o", "x"],
+    ["last.o", "abc"],
+  ]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "Unexpected ar member padding at byte 69. The byte is outside the stored member.",
+      ],
+    },
+  ]);
+});
+
+it("keeps zero-filled ar alignment complete and checks the next odd member", async () => {
+  const archive = arFile(arMember("first.o/", "x"), arMember("last.o/", "y"));
+  archive[69] = 0;
+  expect((await inspect(archive)).coverage[0]?.status).toBe("complete");
+  archive[archive.length - 1] = 0x41;
+  expect((await inspect(archive)).coverage[0]).toMatchObject({
+    status: "unknown",
+    limitations: [expect.stringContaining("byte 131")],
+  });
+});

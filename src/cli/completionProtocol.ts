@@ -132,14 +132,26 @@ _incur_complete_${id}() {
     )}")
     if [[ -n $completions ]]; then
         _describe 'values' completions -S ''
+    elif [[ \${words[CURRENT]} != -* ]]; then
+        _files
     fi
 }
 compdef _incur_complete_${id} ${name}`;
 };
 
-const fishCompletionScript = (name: string): string =>
-  `complete --keep-order --exclusive --command ${name} \\
-    --arguments "(COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) (commandline --current-token))"`;
+const fishCompletionScript = (name: string): string => {
+  const id = identifier(name);
+  return `function _incur_complete_${id}
+    set -l token (commandline --current-token)
+    set -l candidates (COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
+    if set -q candidates[1]
+        printf '%s\\n' $candidates
+    else if not string match --quiet -- '-*' "$token"
+        __fish_complete_path "$token"
+    end
+end
+complete --keep-order --exclusive --command ${name} --arguments '(_incur_complete_${id})'`;
+};
 
 const nushellCompletionScript = (name: string): string => {
   const id = identifier(name);

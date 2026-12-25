@@ -749,6 +749,46 @@ it("inventories a product archive's Distribution, scripts and payload", async ()
   }
 });
 
+it("charges listed scripts and nested bundles to the package-wide record allowance", async () => {
+  const scripts = `<postinstall file="./a"/>`.repeat(2_000);
+  const nested = `<bundle path="./b"/>`.repeat(2_000);
+  const path = await createTestTempFile(
+    "rea-macos-pkg-records-",
+    "records.pkg",
+    buildXar({
+      files: [
+        { path: "A.pkg", type: "directory" },
+        {
+          path: "A.pkg/PackageInfo",
+          bytes: Buffer.from(
+            `<pkg-info identifier="a"><bundle path="./a">${nested}</bundle><scripts>${scripts}</scripts></pkg-info>`,
+          ),
+        },
+        { path: "B.pkg", type: "directory" },
+        {
+          path: "B.pkg/PackageInfo",
+          bytes: Buffer.from(
+            `<pkg-info identifier="b">${"<bundle/>".repeat(MACOS_PKG_MAX_METADATA_RECORDS - 4_002)}</pkg-info>`,
+          ),
+        },
+      ],
+    }),
+  );
+  const reader = new MacosPkgArtifactReader(path);
+  try {
+    await collectEntries(reader);
+    const metadata = reader.formatMetadata();
+    expect(metadata?.packages.map(({ identifier }) => identifier)).toEqual([
+      "a",
+    ]);
+    expect(metadata?.refusals).toMatchObject([
+      { code: "oversize", path: "B.pkg/PackageInfo" },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("inventories a component-only package", async () => {
   const { reader, entries } = await entriesOf(buildComponentPackage());
   try {
@@ -1196,7 +1236,16 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     inflate.on("error", reject);
   });
   Readable.from([compressed]).pipe(inflate);
-  await expect(done).rejects.toMatchObject({ reason: "limit" });
+  await expect(done).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 16,
+      lower_bound: expect.any(Number),
+    },
+  });
+  await expect(done).rejects.not.toHaveProperty("readerLimit.required_value");
   expect(received).toBeLessThanOrEqual(16);
 });
 
@@ -3161,6 +3210,11 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
     plain.subarray(headerSize + tocCompressedLength),
   ]);
   tocTrailing.writeBigUInt64BE(BigInt(tocCompressedLength + 64), 8);
+  const trailingHeap = headerSize + tocCompressedLength + 64;
+  createHash("sha1")
+    .update(tocTrailing.subarray(headerSize, trailingHeap))
+    .digest()
+    .copy(tocTrailing, trailingHeap);
   const uncompressedMismatch = Buffer.from(plain);
   uncompressedMismatch.writeBigUInt64BE(
     BigInt(tocUncompressedLength + 999),

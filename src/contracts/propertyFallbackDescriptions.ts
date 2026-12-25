@@ -18,10 +18,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
     "boolean",
     "Whether text matching distinguishes uppercase and lowercase.",
   ],
-  cdp_endpoint: [
-    "string",
-    "Literal loopback Chrome DevTools Protocol endpoint.",
-  ],
   comment: ["string", "Exact analyst comment text to write."],
   comparisons: ["array", "Validated comparison Evidence records to aggregate."],
   coverage: ["object", "Exact reconstruction-coverage commitment to verify."],
@@ -29,7 +25,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
     "string",
     "Direction in which to traverse or compare relationships.",
   ],
-  document: ["string", "Exact provider document or program identity."],
   error: [
     "object",
     "Structured, caller-actionable error when the operation fails.",
@@ -74,10 +69,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
   status: ["string", "Current lifecycle or verification status."],
   summary: ["string", "Concise evidence-backed summary of the result."],
   symbols: ["array", "Ordered Swift symbols to demangle."],
-  target_id: [
-    "string",
-    "Exact CDP target identifier selected from the endpoint's target listing.",
-  ],
   unknown_id: ["string", "Exact residual-unknown identifier."],
 };
 
@@ -117,11 +108,6 @@ const NAME_FALLBACKS: readonly (readonly [
     (name) => name.startsWith("max_"),
     ["integer", "number"],
     (words) => `Maximum permitted ${words.slice(4)} for this operation.`,
-  ],
-  [
-    (name) => name.startsWith("include_"),
-    ["boolean"],
-    (words) => `Whether to include ${words.slice(8)} in the result.`,
   ],
   [
     (name) => name.startsWith("expected_"),

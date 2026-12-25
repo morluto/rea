@@ -1,0 +1,222 @@
+import type { AbcCursor } from "./swfAbcCursor.js";
+import { ScriptStop, type ScriptExpressions } from "./swfScriptExpressions.js";
+
+const readTargets = (input: AbcCursor, start: number) => {
+  const fallback = start + input.signed24();
+  const count = input.uint() + 1;
+  const length = input.reader.bytes.length;
+  if (3 * count > length - input.offset)
+    throw new ScriptStop("malformed", start);
+  if (count > 4096) throw new ScriptStop("limited", start);
+  const end = input.offset + 3 * count;
+  const labels = new Map<number, string[]>();
+  const add = (at: number, label: string) => {
+    if (at < 0 || at >= length || (at > start && at < end))
+      throw new ScriptStop("malformed", start);
+    if (at <= start) throw new ScriptStop("unsupported", start);
+    const group = labels.get(at);
+    if (group) group.push(label);
+    else labels.set(at, [label]);
+  };
+  for (let i = 0; i < count; i++) add(start + input.signed24(), `  case ${i}:`);
+  add(fallback, "  default:");
+  const arms = [...labels].sort(([left], [right]) => left - right);
+  if (arms[0]![0] !== end) throw new ScriptStop("unsupported", start);
+  return arms;
+};
+
+export class Avm2Switch {
+  readonly #arms: ReturnType<typeof readTargets>;
+  readonly #mark: number;
+  readonly #depth: number;
+  readonly #end: number | undefined;
+  readonly #lines: string[];
+  #index = 0;
+  #exit: { target: number; returnsVoid: boolean } | undefined;
+  #deadExit: { target: number; jump: number } | undefined;
+
+  constructor(
+    readonly source: ScriptExpressions,
+    input: AbcCursor,
+    loopTest?: number,
+    readonly parent?: Avm2Switch,
+  ) {
+    this.#depth = parent ? parent.#depth + 1 : 1;
+    if (this.#depth > 32) throw new ScriptStop("limited", source.offset);
+    this.#end = parent ? (parent.#boundary ?? parent.#end) : loopTest;
+    this.#arms = readTargets(input, source.offset);
+    if (this.#end !== undefined && this.#arms.at(-1)![0] >= this.#end)
+      throw new ScriptStop("unsupported", source.offset);
+    this.#mark = source.statements.length;
+    this.#lines = [`switch (${source.pop().text}) {`];
+    if (source.stack.length) throw new ScriptStop("unsupported", source.offset);
+  }
+
+  get #boundary() {
+    return (
+      this.#arms[this.#index + 1]?.[0] ??
+      (this.#exit?.returnsVoid ? undefined : this.#exit?.target)
+    );
+  }
+
+  isFinalExit(target: number) {
+    return (
+      this.#index + 1 === this.#arms.length && target === this.#exit?.target
+    );
+  }
+
+  checkBranch(input: AbcCursor, target: number) {
+    const end = this.#boundary ?? this.#end ?? input.reader.bytes.length - 1;
+    if (
+      target <= input.offset ||
+      target > end ||
+      (target === end && !this.isFinalExit(target))
+    )
+      throw new ScriptStop("unsupported", this.source.offset);
+  }
+
+  beforeInstruction(hasOpenBranch: boolean) {
+    const next = this.#boundary;
+    const source = this.source;
+    if (
+      this.#end !== undefined &&
+      next === undefined &&
+      source.offset >= this.#end
+    )
+      throw new ScriptStop("unsupported", this.#end);
+    if (next === undefined || source.offset < next) return false;
+    if (source.offset !== next) throw new ScriptStop("malformed", next);
+    if (
+      hasOpenBranch ||
+      source.statements.length === this.#mark ||
+      source.stack.length
+    )
+      throw new ScriptStop("unsupported", next);
+    if (this.#closeArm() !== undefined) return false;
+    this.#finish();
+    return true;
+  }
+
+  #finish() {
+    this.source.emit([...this.#lines, "}"].join("\n"));
+  }
+
+  deadExit(
+    input: AbcCursor,
+    target: number,
+    hasNext = this.#index + 1 < this.#arms.length,
+  ) {
+    if (target === this.#exit?.target) return true;
+    if (
+      this.#exit !== undefined ||
+      !hasNext ||
+      target <= this.#arms.at(-1)![0] ||
+      target >= input.reader.bytes.length - 1
+    )
+      return false;
+    const jump = input.offset - 4;
+    if (this.#deadExit && this.#deadExit.target !== target)
+      throw new ScriptStop("unsupported", jump);
+    this.#deadExit ??= { target, jump };
+    return true;
+  }
+
+  #skipDeadJump(input: AbcCursor, next?: number) {
+    const jump = input.offset;
+    const length = input.reader.bytes.length;
+    if (next !== undefined && jump + 4 !== next)
+      throw new ScriptStop("unsupported", jump);
+    if (input.byte() !== 0x10) throw new ScriptStop("unsupported", jump);
+    if (jump + 4 > length) throw new ScriptStop("malformed", jump);
+    const target = jump + 4 + input.signed24();
+    if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
+    if (this.#end !== undefined && target > this.#end)
+      throw new ScriptStop("unsupported", jump);
+    if (
+      target !== length &&
+      !(target === length - 1 && input.reader.u8(target) === 0x47) &&
+      !this.deadExit(input, target, next !== undefined)
+    )
+      throw new ScriptStop("unsupported", jump);
+  }
+
+  #closeArm() {
+    const source = this.source;
+    const [, labels] = this.#arms[this.#index++]!;
+    const body = source.statements.splice(this.#mark).join("\n");
+    this.#lines.push(...labels, "    " + body.replaceAll("\n", "\n    "));
+    return this.#arms[this.#index]?.[0];
+  }
+
+  breakTo(input: AbcCursor, target: number) {
+    const next = this.#arms[this.#index + 1]?.[0];
+    const source = this.source;
+    if (next !== undefined && input.offset > next)
+      throw new ScriptStop("malformed", next);
+    const last = input.reader.bytes.length - 1;
+    const returnsVoid = target === last && input.reader.u8(last) === 0x47;
+    if (
+      (this.parent && (target === this.#end || returnsVoid)) ||
+      (this.#end !== undefined && target > this.#end) ||
+      (!returnsVoid && (target <= this.#arms.at(-1)![0] || target >= last)) ||
+      (this.#exit !== undefined && this.#exit.target !== target) ||
+      (this.#deadExit && this.#deadExit.target !== target) ||
+      input.offset !== (next ?? target)
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    this.#deadExit = undefined;
+    this.#exit = { target, returnsVoid };
+    source.emit("break;");
+    this.#closeArm();
+    if (next !== undefined) return false;
+    this.#finish();
+    return true;
+  }
+
+  afterReturn(input: AbcCursor) {
+    const source = this.source;
+    const next = this.#closeArm();
+    const length = input.reader.bytes.length;
+    if (next === undefined) {
+      if (
+        this.#deadExit &&
+        !(
+          this.parent &&
+          this.#deadExit.target === input.offset &&
+          input.offset + 4 === this.#end &&
+          input.reader.bytes[input.offset] === 0x10
+        )
+      )
+        throw new ScriptStop("unsupported", this.#deadExit.jump);
+      if (this.parent && this.#exit === undefined) {
+        if (this.#end !== undefined && input.offset > this.#end)
+          throw new ScriptStop("malformed", this.#end);
+        this.#finish();
+        return true;
+      }
+      if (
+        input.offset !== this.#exit?.target &&
+        input.offset < length &&
+        input.reader.u8(input.offset) === 0x10
+      )
+        this.#skipDeadJump(input);
+      if (this.#exit && !this.#exit.returnsVoid) {
+        if (input.offset !== this.#exit.target)
+          throw new ScriptStop("unsupported", source.offset);
+        this.#finish();
+        return "resume";
+      }
+      if (
+        this.#end !== undefined ||
+        (input.offset !== length &&
+          !(input.offset + 1 === length && input.byte() === 0x47))
+      )
+        throw new ScriptStop("unsupported", source.offset);
+      this.#finish();
+      return true;
+    }
+    if (input.offset > next) throw new ScriptStop("malformed", next);
+    if (input.offset !== next) this.#skipDeadJump(input, next);
+    return false;
+  }
+}

@@ -1009,13 +1009,28 @@ const registerFactsIntervals = (facts: ResolvedRegFacts | null): bigint => {
   return inc === singleBytes ? 1n : BigInt(dim);
 };
 
-const EMPTY_PATH: ReadonlySet<SvdRegItemTemplate> = new Set();
+type SvdClusterTemplate = Extract<
+  SvdRegItemTemplate,
+  { readonly kind: "cluster" }
+>;
 
-const expandsClusterOnPath = (
+function* expandsClusterOnPathSteps(
   children: readonly SvdRegItemTemplate[],
-  path: ReadonlySet<SvdRegItemTemplate>,
-): boolean =>
-  children.some((child) => child.kind === "cluster" && path.has(child));
+  active: ReadonlySet<SvdClusterTemplate>,
+  owner: SvdClusterTemplate,
+  cursor: SvdCooperativeCursor,
+): Generator<"step", boolean, void> {
+  for (const child of children) {
+    cursor.stepsSinceYield += 1;
+    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      cursor.stepsSinceYield = 0;
+      yield "step";
+    }
+    if (child.kind === "cluster" && (child === owner || active.has(child)))
+      return true;
+  }
+  return false;
+}
 
 function* measureTemplateIntervalsSteps(
   item: SvdRegItemTemplate,
@@ -1043,20 +1058,19 @@ function* measureTemplateIntervalsSteps(
   }
 
   interface ClusterMeasureFrame {
-    readonly cluster: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>;
+    readonly cluster: SvdClusterTemplate;
     readonly scopeItems: readonly SvdRegItemTemplate[] | null;
     readonly bits: number | null;
-    readonly ancestors: ReadonlySet<SvdRegItemTemplate>;
     readonly parent: ClusterMeasureFrame | null;
     childSum: bigint;
     entered: boolean;
   }
+  const active = new Set<SvdClusterTemplate>();
   const stack: ClusterMeasureFrame[] = [
     {
       cluster: item,
       scopeItems: env.scopeItems,
       bits: env.defaultBits,
-      ancestors: EMPTY_PATH,
       parent: null,
       childSum: 0n,
       entered: false,
@@ -1065,6 +1079,7 @@ function* measureTemplateIntervalsSteps(
   let rootResult = 0n;
   const settle = (frame: ClusterMeasureFrame, total: bigint): void => {
     stack.pop();
+    if (frame.entered) active.delete(frame.cluster);
     if (frame.parent === null) rootResult = total;
     else frame.parent.childSum += total;
   };
@@ -1097,7 +1112,6 @@ function* measureTemplateIntervalsSteps(
       settle(top, cached);
       continue;
     }
-    top.entered = true;
     const resolved = resolveClusterItemFacts(
       top.cluster,
       {
@@ -1107,11 +1121,20 @@ function* measureTemplateIntervalsSteps(
       },
       env.resolverCtx,
     );
-    const path = new Set(top.ancestors).add(top.cluster);
-    if (resolved === null || expandsClusterOnPath(resolved.children, path)) {
+    if (
+      resolved === null ||
+      (yield* expandsClusterOnPathSteps(
+        resolved.children,
+        active,
+        top.cluster,
+        cursor,
+      ))
+    ) {
       settle(top, 0n);
       continue;
     }
+    top.entered = true;
+    active.add(top.cluster);
     const { children, clusterBits } = resolved;
     for (const child of children) {
       cursor.stepsSinceYield += 1;
@@ -1136,7 +1159,6 @@ function* measureTemplateIntervalsSteps(
           cluster: child,
           scopeItems: children,
           bits: clusterBits,
-          ancestors: path,
           parent: top,
           childSum: 0n,
           entered: false,
@@ -1268,12 +1290,16 @@ function* collectRegTreeTemplatesSteps(
 }
 
 interface TemplateExpandFrame {
+  readonly kind: "expand";
+  readonly owner: SvdClusterTemplate | null;
   readonly items: readonly SvdRegItemTemplate[];
-  readonly isRootScope: boolean;
   readonly baseOffset: number;
   readonly defaultBits: number | null;
-  readonly ancestors: ReadonlySet<SvdRegItemTemplate>;
 }
+
+type TemplateExpandStep =
+  | TemplateExpandFrame
+  | { readonly kind: "release"; readonly owner: SvdClusterTemplate };
 
 function* materializeRegTemplatesSteps(
   rootTemplates: readonly SvdRegItemTemplate[],
@@ -1283,13 +1309,14 @@ function* materializeRegTemplatesSteps(
 ): Generator<"step", RelativeSpanDescriptor[], void> {
   if (rootTemplates.length === 0) return [];
   const descriptors: RelativeSpanDescriptor[] = [];
-  const stack: TemplateExpandFrame[] = [
+  const active = new Set<SvdClusterTemplate>();
+  const stack: TemplateExpandStep[] = [
     {
+      kind: "expand",
+      owner: null,
       items: rootTemplates,
-      isRootScope: true,
       baseOffset: 0,
       defaultBits: peripheral.effectiveDefaultBits,
-      ancestors: EMPTY_PATH,
     },
   ];
 
@@ -1300,7 +1327,15 @@ function* materializeRegTemplatesSteps(
       yield "step";
     }
     const frame = stack.pop()!;
-    const scopeItems = frame.isRootScope ? null : frame.items;
+    if (frame.kind === "release") {
+      active.delete(frame.owner);
+      continue;
+    }
+    if (frame.owner !== null) {
+      active.add(frame.owner);
+      stack.push({ kind: "release", owner: frame.owner });
+    }
+    const scopeItems = frame.owner === null ? null : frame.items;
     for (let i = frame.items.length - 1; i >= 0; i -= 1) {
       cursor.stepsSinceYield += 1;
       if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
@@ -1358,9 +1393,16 @@ function* materializeRegTemplatesSteps(
         },
         resolverCtx,
       );
-      if (clusterFacts === null) continue;
-      const ancestors = new Set(frame.ancestors).add(item);
-      if (expandsClusterOnPath(clusterFacts.children, ancestors)) continue;
+      if (
+        clusterFacts === null ||
+        (yield* expandsClusterOnPathSteps(
+          clusterFacts.children,
+          active,
+          item,
+          cursor,
+        ))
+      )
+        continue;
       for (let idx = item.dim - 1; idx >= 0; idx -= 1) {
         cursor.stepsSinceYield += 1;
         if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
@@ -1371,11 +1413,11 @@ function* materializeRegTemplatesSteps(
           frame.baseOffset + item.relOffset + idx * item.dimIncrement;
         if (instBase <= 0xffff_ffff) {
           stack.push({
+            kind: "expand",
+            owner: item,
             items: clusterFacts.children,
-            isRootScope: false,
             baseOffset: instBase,
             defaultBits: clusterFacts.clusterBits,
-            ancestors,
           });
         }
       }

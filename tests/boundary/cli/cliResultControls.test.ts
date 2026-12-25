@@ -1,3 +1,4 @@
+import { CliOutcome, cliFailureOutcome } from "../../../src/cliLogging.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import {
@@ -17,6 +18,8 @@ import {
 } from "../../../src/cli/cliResultControls.js";
 import { cliResultControlsIn } from "../../../src/cli/projectCliAnalysisResult.js";
 import type { CliInstance } from "../../../src/cli/types.js";
+import { AnalysisTimeoutError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { deadlineParameterLimit } from "../../../src/domain/analysisResourceLimits.js";
 import {
   analysisParameterLimitSchema,
@@ -169,7 +172,7 @@ it("finds a control a recursive schema reaches only past a back-reference", () =
   ).toEqual({ worker_timeout_ms: "--worker-timeout-ms" });
 });
 
-const runFixtureCommand = async (produce: () => unknown) => {
+const runFixtureCommand = async (outcome: CliOutcome) => {
   const contract = {
     name: "inspect_control_fixture",
     inputSchema: z.strictObject({
@@ -188,35 +191,72 @@ const runFixtureCommand = async (produce: () => unknown) => {
       description: "Control fixture",
       positionals: ["path"],
     },
-    async () => produce() as never,
+    async () => outcome,
   );
   const command = cliCommand(cli, "inspect-control-fixture")?.definition;
   if (command === undefined) throw new Error("command is not registered");
   const parse = (key: "args" | "options", value: unknown) =>
     command[key]!.parse(value);
   return withCliResultControls(async () => {
-    const value: unknown = await commandPayload(command)({
-      args: parse("args", { path: "fixture.bin" }),
-      options: parse("options", {}),
-    });
-    return { output: value, controls: cliResultControls() };
+    const exitCode = process.exitCode;
+    try {
+      process.exitCode = 0;
+      const output = await commandPayload(command)({
+        args: parse("args", { path: "fixture.bin" }),
+        options: parse("options", {}),
+      });
+      return {
+        output,
+        controls: cliResultControls(),
+        exitCode: process.exitCode,
+      };
+    } finally {
+      process.exitCode = exitCode;
+    }
   });
 };
 
+it("leaves recorded limits and partial observations in successful data alone", async () => {
+  const report = {
+    code: "recorded",
+    details: {
+      limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
+      partial_observation: {
+        ...partialResult(),
+        operation: "inspect_control_fixture",
+      },
+    },
+  };
+  const result = await runFixtureCommand(new CliOutcome(report));
+  expect(result.exitCode).toBe(0);
+  expect(result.output).toEqual(report);
+  expect(result.controls).toBeUndefined();
+});
+
 it("reads a failure's partial Evidence of the same operation at the declared positions only", async () => {
   const failure = (operation: string) => ({
-    code: "timeout",
-    message: "Fixture stopped",
+    ...projectAnalysisError(
+      new AnalysisTimeoutError("inspect_control_fixture", 5),
+    ),
     details: {
-      partial_observation: { ...partialResult(), operation },
+      limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
+      partial_observation: { unknowns: partialResult().unknowns, operation },
     },
   });
-  const same = await runFixtureCommand(() =>
-    failure("inspect_control_fixture"),
-  );
-  expect(same.output).toEqual(failure("inspect_control_fixture"));
+  const timeout = failure("inspect_control_fixture");
+  const same = await runFixtureCommand(cliFailureOutcome(timeout));
+  expect(same.exitCode).toBe(1);
+  expect(same.output).toEqual({
+    ...timeout,
+    details: {
+      ...timeout.details,
+      limit: { ...timeout.details.limit, cli_flag: "--worker-timeout-ms" },
+    },
+  });
   expect(same.controls).toEqual({ worker_timeout_ms: "--worker-timeout-ms" });
-  const other = await runFixtureCommand(() => failure("inspect_source_step"));
+  const other = await runFixtureCommand(
+    cliFailureOutcome(failure("inspect_source_step")),
+  );
   expect(other.controls).toBeUndefined();
 });
 

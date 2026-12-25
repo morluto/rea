@@ -52,6 +52,7 @@ export interface ElfDependencyFixtureOptions {
   readonly flags?: number | null;
   readonly flags1?: number | null;
   readonly imports?: readonly ElfDependencyImportSpec[];
+  readonly definedSymbols?: number;
   readonly verneed?: readonly ElfDependencyVerneedSpec[];
   readonly verdef?: readonly ElfDependencyVerdefSpec[];
   readonly stripped?: boolean;
@@ -349,6 +350,7 @@ interface FixtureConfig {
   readonly stripped: boolean;
   readonly needed: readonly string[];
   readonly imports: readonly ElfDependencyImportSpec[];
+  readonly definedSymbols: number;
   readonly verneed: readonly ElfDependencyVerneedSpec[];
   readonly verdef: readonly ElfDependencyVerdefSpec[];
   readonly interpreter: string | null;
@@ -449,6 +451,7 @@ const fixtureConfig = (options: ElfDependencyFixtureOptions): FixtureConfig => {
     stripped: options.stripped === true,
     needed: [...(options.needed ?? defaultNeeded())],
     imports: [...(options.imports ?? defaultImports())],
+    definedSymbols: options.definedSymbols ?? 0,
     verneed: [...(options.verneed ?? defaultVerneed())],
     verdef: [...(options.verdef ?? defaultVerdef())],
     interpreter:
@@ -506,6 +509,14 @@ const buildDependencyTables = (config: FixtureConfig): DependencyTables => {
     entry.versions.map((version) => dynstr.intern(version.name)),
   );
   const verdefNameOffsets = verdef.map((entry) => dynstr.intern(entry.name));
+  const entrySize = bits === 64 ? 24 : 16;
+  const definedBlock = Buffer.alloc(config.definedSymbols * entrySize);
+  if (config.definedSymbols > 0) {
+    const template = symbolBytes(0, 0x12, 1, bits, little);
+    for (let i = 0; i < config.definedSymbols; i += 1)
+      template.copy(definedBlock, i * entrySize);
+  }
+  const symbolCount = 1 + imports.length + config.definedSymbols;
   const symbols = [
     symbolBytes(0, 0, 0, bits, little),
     ...imports.map((entry, index) =>
@@ -517,8 +528,9 @@ const buildDependencyTables = (config: FixtureConfig): DependencyTables => {
         little,
       ),
     ),
+    definedBlock,
   ];
-  const versym = Buffer.alloc(symbols.length * 2);
+  const versym = Buffer.alloc(symbolCount * 2);
   write16(versym, 0, 0, little);
   imports.forEach((entry, index) => {
     write16(versym, (index + 1) * 2, entry.version ?? 1, little);
@@ -558,10 +570,10 @@ const buildDependencyTables = (config: FixtureConfig): DependencyTables => {
     versym,
     hash: config.omitHash
       ? Buffer.alloc(0)
-      : sysvHash(symbols.length, little, sysvHashEntryBytes(config)),
+      : sysvHash(symbolCount, little, sysvHashEntryBytes(config)),
     gnuHashBytes: config.gnuHash
       ? gnuHashTable(
-          symbols.length,
+          symbolCount,
           bits,
           little,
           config.gnuEmptyBuckets

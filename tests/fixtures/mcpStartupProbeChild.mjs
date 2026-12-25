@@ -26,6 +26,12 @@ const respond = (id, result) => {
   );
 };
 
+const pagination = (request) => {
+  if (mode !== `page-${request.method}`) return {};
+  const next = Number(request.params?.cursor ?? 0) + 1;
+  return next < 65 ? { nextCursor: String(next) } : {};
+};
+
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
   let request;
@@ -65,10 +71,10 @@ input.on("line", (line) => {
       };
       break;
     case "tools/list":
-      result = { tools: [] };
+      result = { tools: [], ...pagination(request) };
       break;
     case "prompts/list":
-      result = { prompts: [] };
+      result = { prompts: [], ...pagination(request) };
       break;
     case "ping":
       result = {};

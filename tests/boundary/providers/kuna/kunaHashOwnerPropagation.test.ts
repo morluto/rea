@@ -205,6 +205,31 @@ import { fakeKunaCalls } from "./fakeKuna.js";
 import { run, session } from "./kunaSessionFixture.js";
 import { withKunaProjectDeadline } from "./kunaProjectRequest.js";
 
+const installedKuna = async (fixture: {
+  readonly kuna: string;
+  readonly cacheRoot: string;
+}) => {
+  const installed = await inspectKunaInstallationOwned({
+    REA_KUNA_COMMAND: fixture.kuna,
+    REA_KUNA_CACHE_DIR: fixture.cacheRoot,
+  });
+  if (!installed.ok) throw new Error(installed.error.reason);
+  return installed.value;
+};
+const listProcedures = (
+  installation: Awaited<ReturnType<typeof installedKuna>>,
+) => ({
+  installation,
+  operation: "list_procedures" as const,
+  arguments: (input: string) => ["functions", input, "--json"],
+  deadline: {
+    setting: "REA_KUNA_TIMEOUT_MS" as const,
+    source: "setting" as const,
+    ms: 10_000,
+  },
+  outputBytes: 1024 * 1024,
+});
+
 it.skipIf(process.platform === "win32").each([
   { operation: "list_strings", input: {}, command: "strings" },
   { operation: "xrefs", input: { address: "0x2000" }, command: "xrefs" },
@@ -346,11 +371,7 @@ it.skipIf(process.platform === "win32")(
   "keeps the physical hash read failure primary when cancellation and close failure follow",
   async () => {
     const fixture = await session("rea-kuna-cancelled-read-close-");
-    const installed = await inspectKunaInstallationOwned({
-      REA_KUNA_COMMAND: fixture.kuna,
-      REA_KUNA_CACHE_DIR: fixture.cacheRoot,
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
+    const installation = await installedKuna(fixture);
     const controller = new AbortController();
     const commands = new KunaTargetCommands(fixture.target, {
       signal: controller.signal,
@@ -363,15 +384,7 @@ it.skipIf(process.platform === "win32")(
       | undefined;
     try {
       const result = await commands.run({
-        installation: installed.value,
-        operation: "list_procedures",
-        arguments: (input) => ["functions", input, "--json"],
-        deadline: {
-          setting: "REA_KUNA_TIMEOUT_MS",
-          source: "setting",
-          ms: 10_000,
-        },
-        outputBytes: 1024 * 1024,
+        ...listProcedures(installation),
         signal: controller.signal,
       });
       if (result.ok) throw new Error("injected cancelled read passed");
@@ -379,7 +392,7 @@ it.skipIf(process.platform === "win32")(
       expect(result.error).toMatchObject({
         _tag: "ProviderAdapterError",
         cleanupIncomplete: true,
-        cleanupResources: [installed.value.executable],
+        cleanupResources: [installation.executable],
         diagnostics: {
           primary_error: {
             code: "execution_failure",
@@ -401,11 +414,7 @@ it.skipIf(process.platform === "win32")(
   "resolves an export's typed read failure after the cache retries its exact descriptor",
   async () => {
     const fixture = await session("rea-kuna-export-read-close-");
-    const installed = await inspectKunaInstallationOwned({
-      REA_KUNA_COMMAND: fixture.kuna,
-      REA_KUNA_CACHE_DIR: fixture.cacheRoot,
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
+    const installation = await installedKuna(fixture);
     const cache = new KunaProjectCache(fixture.cacheRoot, {
       maxBytes: 64 * 1024 ** 2,
     });
@@ -414,7 +423,7 @@ it.skipIf(process.platform === "win32")(
     try {
       const result = await cache.build(
         withKunaProjectDeadline({
-          installation: installed.value,
+          installation,
           targetPath: fixture.target.path,
           targetSha256: fixture.target.sha256,
         }),
@@ -440,11 +449,7 @@ it.skipIf(process.platform === "win32")(
   "preserves a hash read failure when closing its descriptor also fails",
   async () => {
     const fixture = await session("rea-kuna-read-and-close-failure-");
-    const installed = await inspectKunaInstallationOwned({
-      REA_KUNA_COMMAND: fixture.kuna,
-      REA_KUNA_CACHE_DIR: fixture.cacheRoot,
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
+    const installation = await installedKuna(fixture);
     const controller = new AbortController();
     const commands = new KunaTargetCommands(fixture.target, {
       signal: controller.signal,
@@ -453,15 +458,7 @@ it.skipIf(process.platform === "win32")(
     injected.failReadStage = "fingerprint";
     try {
       const result = await commands.run({
-        installation: installed.value,
-        operation: "list_procedures",
-        arguments: (input) => ["functions", input, "--json"],
-        deadline: {
-          setting: "REA_KUNA_TIMEOUT_MS",
-          source: "setting",
-          ms: 10_000,
-        },
-        outputBytes: 1024 * 1024,
+        ...listProcedures(installation),
         signal: controller.signal,
       });
       if (result.ok) throw new Error("injected hash read failure passed");
@@ -473,11 +470,9 @@ it.skipIf(process.platform === "win32")(
         cause: { message: "injected read fault" },
       });
       expect(errors[1]).toMatchObject({
-        cleanupResources: [installed.value.executable],
+        cleanupResources: [installation.executable],
       });
-      expect(result.error.cleanupResources).toEqual([
-        installed.value.executable,
-      ]);
+      expect(result.error.cleanupResources).toEqual([installation.executable]);
     } finally {
       injected.failReadStage = undefined;
       controller.abort();
@@ -491,11 +486,7 @@ it.skipIf(process.platform === "win32")(
   "retains and retries the exact Kuna executable hash owner without running Kuna",
   async () => {
     const fixture = await session("rea-kuna-hash-owner-");
-    const installed = await inspectKunaInstallationOwned({
-      REA_KUNA_COMMAND: fixture.kuna,
-      REA_KUNA_CACHE_DIR: fixture.cacheRoot,
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
+    const installation = await installedKuna(fixture);
     const controller = new AbortController();
     const commands = new KunaTargetCommands(fixture.target, {
       signal: controller.signal,
@@ -504,15 +495,7 @@ it.skipIf(process.platform === "win32")(
     injected.failNextClose = true;
     try {
       const result = await commands.run({
-        installation: installed.value,
-        operation: "list_procedures",
-        arguments: (input) => ["functions", input, "--json"],
-        deadline: {
-          setting: "REA_KUNA_TIMEOUT_MS",
-          source: "setting",
-          ms: 10_000,
-        },
-        outputBytes: 1024 * 1024,
+        ...listProcedures(installation),
         signal: controller.signal,
       });
       if (result.ok) throw new Error("Kuna command unexpectedly ran");
@@ -520,7 +503,7 @@ it.skipIf(process.platform === "win32")(
       const originalCause = originatingError.cause;
       expect(result.error).toMatchObject({
         cleanupIncomplete: true,
-        cleanupResources: [installed.value.executable],
+        cleanupResources: [installation.executable],
       });
       expect(await commands.close()).toEqual({ ok: true, value: null });
       expect(originatingError.cleanupIncomplete).toBe(false);
@@ -541,11 +524,7 @@ it.skipIf(process.platform === "win32")(
   "blocks command and prepare admission while one retained executable hash owner keeps failing",
   async () => {
     const fixture = await session("rea-kuna-hash-owner-admission-");
-    const installed = await inspectKunaInstallationOwned({
-      REA_KUNA_COMMAND: fixture.kuna,
-      REA_KUNA_CACHE_DIR: fixture.cacheRoot,
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
+    const installation = await installedKuna(fixture);
     const controller = new AbortController();
     const commands = new KunaTargetCommands(fixture.target, {
       signal: controller.signal,
@@ -558,7 +537,7 @@ it.skipIf(process.platform === "win32")(
     try {
       const request = () =>
         commands.run({
-          installation: installed.value,
+          installation,
           operation: "list_procedures",
           arguments: (input) => ["functions", input, "--json"],
           deadline: {
@@ -603,11 +582,7 @@ it.skipIf(process.platform === "win32")(
   "resolves the originating hash cleanup error when its exact owner closes on retry",
   async () => {
     const fixture = await session("rea-kuna-hash-owner-resolution-");
-    const installed = await inspectKunaInstallationOwned({
-      REA_KUNA_COMMAND: fixture.kuna,
-      REA_KUNA_CACHE_DIR: fixture.cacheRoot,
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
+    const installation = await installedKuna(fixture);
     const controller = new AbortController();
     const commands = new KunaTargetCommands(fixture.target, {
       signal: controller.signal,
@@ -618,15 +593,7 @@ it.skipIf(process.platform === "win32")(
     try {
       const request = () =>
         commands.run({
-          installation: installed.value,
-          operation: "list_procedures",
-          arguments: (input) => ["functions", input, "--json"],
-          deadline: {
-            setting: "REA_KUNA_TIMEOUT_MS",
-            source: "setting",
-            ms: 10_000,
-          },
-          outputBytes: 1024 * 1024,
+          ...listProcedures(installation),
           signal: controller.signal,
         });
 

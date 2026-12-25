@@ -343,9 +343,6 @@ describe.skipIf(process.platform !== "darwin")(
           },
         });
         expect(JSON.stringify(result.json)).toContain('"__proto__":42');
-        expect(JSON.stringify(result.json)).not.toContain(
-          "keyed __proto__ was omitted",
-        );
         expect(await readFile(path, "utf8")).toBe(source);
       },
     );

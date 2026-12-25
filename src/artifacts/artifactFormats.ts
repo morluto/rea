@@ -655,7 +655,11 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
-      new UbiImageArtifactReader(path, sourceOf(options)),
+      new UbiImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ubi_image,
+      ),
   }),
   romfs: container("romfs", {
     roleContainer: true,
@@ -726,6 +730,11 @@ const NON_ZIP_FORMATS = {
     ...headerOnly,
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
+  }),
+  nettrace: described("nettrace", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
   }),
   sqlite: described("sqlite", {
     ...headerOnly,
@@ -858,7 +867,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags, DefineBinaryData payloads and ActionScript blocks (DoAction, DoInitAction and DoABC). Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads, button and clip actions and script blocks on movie and sprite timelines. Embedded SWF signatures are candidates that can be inspected after extraction. Inspection does not execute scripts or simulate playback.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,

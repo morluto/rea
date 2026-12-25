@@ -1,30 +1,65 @@
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { artifactReaderLimitFailure } from "../resources/index.js";
+import type { Budget } from "../domain/budget.js";
+import {
+  artifactReaderLimitFailure,
+  type ArtifactReaderFailure,
+} from "../resources/index.js";
 
-export const admitRepeatedStoredRanges = (
-  declaredSizes: Iterable<number>,
+export const chargeStreamedExpansion = (
+  budget: Budget,
+  bytes: number,
+): ArtifactReaderFailure | undefined => {
+  if (budget.tryCharge(bytes)) return undefined;
+  return artifactReaderLimitFailure(
+    "artifact_limits.expanded_bytes",
+    budget.maximum,
+    "bytes",
+    { lowerBound: BigInt(budget.used) + BigInt(bytes) },
+    "memory",
+  );
+};
+
+export class StoredArtifactExpansion {
+  #bytes = 0n;
+
+  add(size: number | null): void {
+    if (size !== null) this.#bytes += BigInt(size);
+  }
+
+  admit(
+    encodedBytes: number,
+    expandedBytes: number | undefined,
+    boundary: "memory" | "capacity" = "memory",
+  ): number {
+    const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
+    admitArtifactExpansion(this.#bytes, budget, boundary);
+    return Number(this.#bytes);
+  }
+}
+
+export const admitRepeatedStoredRanges = <T>(
+  ranges: Iterable<T>,
+  sizeOf: (range: T) => number | null,
   encodedBytes: number,
   expandedBytes: number | undefined,
 ): void => {
-  const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  let declared = 0;
-  for (const size of declaredSizes) declared += size;
-  admitArtifactExpansion(declared, budget);
+  const expansion = new StoredArtifactExpansion();
+  for (const range of ranges) expansion.add(sizeOf(range));
+  expansion.admit(encodedBytes, expandedBytes);
 };
 
 export const admitArtifactExpansion = (
   declared: number | bigint,
   budget: number,
+  boundary: "memory" | "capacity" = "memory",
 ): void => {
-  if (
-    typeof declared === "bigint" ? declared > BigInt(budget) : declared > budget
-  )
+  if (declared > budget)
     throw artifactReaderLimitFailure(
       "artifact_limits.expanded_bytes",
       budget,
       "bytes",
       declared,
-      "memory",
+      boundary,
     );
 };
 
@@ -33,8 +68,10 @@ export const admitPositionalRegionBytes = (
   encodedBytes: number,
   expandedBytes: number | undefined,
 ): void => {
-  const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  let declared = 0n;
-  for (const region of regions) declared += BigInt(region.length);
-  admitArtifactExpansion(declared, budget);
+  admitRepeatedStoredRanges(
+    regions,
+    (region) => region.length,
+    encodedBytes,
+    expandedBytes,
+  );
 };

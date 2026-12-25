@@ -26,8 +26,6 @@ import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { createRequire } from "node:module";
 import { edgeSpan } from "../kernel/trimEdges.js";
 
-import { encode as encodeToon } from "@toon-format/toon";
-
 import type { CliOutputFormat } from "./cliOutput.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
@@ -36,6 +34,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type Yaml = typeof import("yaml");
+type Toon = typeof import("@toon-format/toon");
 
 export interface CliDelimitedOutputOptions {
   readonly fields: readonly string[];
@@ -139,6 +138,10 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
+let toon: Toon | undefined;
+export const loadToonEncoder = (): Toon =>
+  (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
+
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
   const document = new Document(value, (_key: unknown, item: unknown) => {
@@ -181,7 +184,7 @@ const formatDocument = (
     case "toon":
       return typeof value !== "string" && isScalar(value)
         ? String(value)
-        : encodeToon(value);
+        : loadToonEncoder().encode(value);
   }
 };
 

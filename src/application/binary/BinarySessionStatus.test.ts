@@ -197,6 +197,7 @@ const projectStatus = async (
     sessionResets: [],
     runtimeLineageSnapshots: [],
     requestActivitySnapshots: [],
+    cleanup: undefined,
     ...(options.detail === undefined ? {} : { detail: options.detail }),
   });
 };

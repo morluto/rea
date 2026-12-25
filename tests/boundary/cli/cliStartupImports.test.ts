@@ -323,9 +323,25 @@ describe("CLI startup imports", () => {
   });
 
   it("does not load command-specific code to register the command catalog", async () => {
+    const rootImports = [
+      ...DEFERRED_IMPORTS,
+      {
+        name: "artifact-commands",
+        path: "/dist/cli/artifactCommands.js",
+        bundledSource: true,
+      },
+    ];
+    for (const flag of ["--help", "-h"]) {
+      await expect(
+        resolvedPackages(["scripts/rea.mjs", flag], rootImports),
+      ).resolves.toEqual(new Set());
+    }
     await expect(
-      resolvedPackages(["scripts/rea.mjs", "--help"]),
-    ).resolves.toEqual(new Set());
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--help"],
+        rootImports,
+      ),
+    ).resolves.toContain("artifact-commands");
     await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),
     ).resolves.toEqual(new Set());
@@ -437,6 +453,11 @@ describe("CLI startup imports", () => {
         },
         { name: "binary-composition", path: "/dist/composition/binary.js" },
         {
+          name: "tool-contracts",
+          path: "/dist/contracts/toolContracts.js",
+          bundledSource: true,
+        },
+        {
           name: "one-shot-operation-catalog",
           path: "/dist/application/oneShotOperationInput.js",
           bundledSource: true,
@@ -467,6 +488,22 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("loads the TOON encoder only for a completed TOON output", async () => {
+    const directory = await createTestTempDirectory("rea-cli-toon-imports-");
+    const file = join(directory, "capture.bin");
+    await writeFile(file, "REA output format control");
+    const command = ["scripts/rea.mjs", "inspect-byte-entropy", file];
+    const imports = [
+      { name: "toon-encoder", path: "/node_modules/@toon-format/toon/" },
+    ];
+    await expect(
+      resolvedPackages([...command, "--json"], imports),
+    ).resolves.toEqual(new Set());
+    await expect(
+      resolvedPackages([...command, "--format", "toon"], imports),
+    ).resolves.toEqual(new Set(["toon-encoder"]));
+  });
+
   it("keeps the live browser out of offline comparison and observation discovery", async () => {
     const imports = [BUNDLED_BROWSER_COMPOSITION];
     for (const name of ["compare-web-screenshots", "inspect-web-page"])

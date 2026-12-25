@@ -1,10 +1,73 @@
 import { expect, it, vi } from "vitest";
 import { inspectAndroidJniLibrary } from "../../../src/domain/android/androidJniLibrary.js";
-import { androidJniLibraryFactsSchema } from "../../../src/domain/android/androidJniLibraryFacts.js";
+import {
+  androidJniLibraryFactsSchema,
+  type AndroidJniLibraryFacts,
+} from "../../../src/domain/android/androidJniLibraryFacts.js";
 import { projectAndroidJniBindings } from "../../../src/domain/android/androidJniBindings.js";
 import { jniElfFixture } from "../../fixtures/android/jniElf.js";
 import { elfAliasedVersionImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import * as nativeExportNames from "../../../src/domain/native/nativeExports.js";
+
+const projectSingleMethod = (
+  facts: AndroidJniLibraryFacts,
+  name: string,
+  descriptor: string,
+) =>
+  projectAndroidJniBindings({
+    apk: { path: "/selected/large-native.apk", sha256: "a".repeat(64) },
+    selection: {},
+    inventory: {
+      scope: "apk-root-dex-declarations",
+      methods: [
+        {
+          source_index: 0,
+          class_name: "fixture.Owner",
+          method_name: name,
+          descriptor,
+          dex_entry: "classes.dex",
+          dex_entry_index: 0,
+          class_index: 0,
+          method_index: 0,
+        },
+      ],
+      coverage: {
+        status: "complete",
+        dex_entries: 1,
+        examined_dex_entries: 1,
+        examined_classes: 1,
+        examined_methods: 1,
+      },
+      unknowns: [],
+      manifest_splits: {
+        status: "observed",
+        required_split_types: [],
+        split_required: false,
+      },
+    },
+    libraries: [
+      {
+        library_id: "selected-library",
+        source_index: 0,
+        source_key: "zip-entry:0",
+        path: "lib/arm64-v8a/libfixture.so",
+        source_path: "lib/arm64-v8a/libfixture.so",
+        abi: "arm64-v8a",
+        sha256: "b".repeat(64),
+        size: 4096,
+        declared_size: 4096,
+        compressed_size: 4096,
+        facts,
+        failure: null,
+      },
+    ],
+    libraryInventory: {
+      status: "complete",
+      examined_entries: 1,
+      selected_libraries: 1,
+      unknowns: [],
+    },
+  });
 
 it.each(["name", "descriptor"] as const)(
   "keeps a %s beyond the string read allowance unknown and preserves later valid entries",
@@ -32,60 +95,7 @@ it.each(["name", "descriptor"] as const)(
         .flatMap((table) => table.entries)
         .map((entry) => entry.name),
     ).toEqual(["overload", "𐐀"]);
-    const report = projectAndroidJniBindings({
-      apk: { path: "/selected/large-native.apk", sha256: "a".repeat(64) },
-      selection: {},
-      inventory: {
-        scope: "apk-root-dex-declarations",
-        methods: [
-          {
-            source_index: 0,
-            class_name: "fixture.Owner",
-            method_name: name,
-            descriptor,
-            dex_entry: "classes.dex",
-            dex_entry_index: 0,
-            class_index: 0,
-            method_index: 0,
-          },
-        ],
-        coverage: {
-          status: "complete",
-          dex_entries: 1,
-          examined_dex_entries: 1,
-          examined_classes: 1,
-          examined_methods: 1,
-        },
-        unknowns: [],
-        manifest_splits: {
-          status: "observed",
-          required_split_types: [],
-          split_required: false,
-        },
-      },
-      libraries: [
-        {
-          library_id: "selected-library",
-          source_index: 0,
-          source_key: "zip-entry:0",
-          path: "lib/arm64-v8a/libfixture.so",
-          source_path: "lib/arm64-v8a/libfixture.so",
-          abi: "arm64-v8a",
-          sha256: "b".repeat(64),
-          size: bytes.length,
-          declared_size: bytes.length,
-          compressed_size: bytes.length,
-          facts: parsed.value,
-          failure: null,
-        },
-      ],
-      libraryInventory: {
-        status: "complete",
-        examined_entries: 1,
-        selected_libraries: 1,
-        unknowns: [],
-      },
-    });
+    const report = projectSingleMethod(parsed.value, name, descriptor);
     if (!report.ok) throw new Error(report.error.kind);
     expect(report.value.bindings[0]).toMatchObject({
       status: "unknown",
@@ -295,6 +305,85 @@ it("preserves later candidates after malformed Modified UTF-8 and a malformed JN
       .map((row) => row.name),
   ).toEqual(["𐐀"]);
 });
+
+it.each([
+  [64, 183],
+  [64, 62],
+  [32, 40],
+  [32, 3],
+] as const)(
+  "decodes %s-bit machine %s table entries registered with the fast-JNI prefix",
+  async (bits, machine) => {
+    const { bytes, word } = jniElfFixture({ bits, machine });
+    bytes.write("!(I)I\0", 0x460, "latin1");
+    bytes.write("!([Ljava/lang/String;)J\0", 0x4a0, "latin1");
+    const result = await inspectAndroidJniLibrary(bytes);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(androidJniLibraryFactsSchema.parse(result.value)).toEqual(
+      result.value,
+    );
+    expect(result.value.coverage.tables_status).toBe("complete");
+    expect(
+      result.value.tables.map((table) =>
+        table.entries.map((entry) => [
+          entry.name,
+          entry.descriptor,
+          entry.signature_prefix,
+        ]),
+      ),
+    ).toEqual([
+      [
+        ["call_猫", "()V", undefined],
+        ["overload", "(I)I", "!"],
+      ],
+      [["𐐀", "([Ljava/lang/String;)J", "!"]],
+    ]);
+    expect(result.value.tables[0]?.entries[1]?.slots[1]).toMatchObject({
+      role: "signature",
+      address: `0x${(0x10500 + 4 * word).toString(16)}`,
+      value: "0x10460",
+    });
+  },
+);
+
+it("binds a fast-JNI table entry to its Java declaration and keeps the prefix", async () => {
+  const { bytes } = jniElfFixture();
+  bytes.write("!(I)I\0", 0x460, "latin1");
+  const parsed = await inspectAndroidJniLibrary(bytes);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const report = projectSingleMethod(parsed.value, "overload", "(I)I");
+  if (!report.ok) throw new Error(report.error.kind);
+  const candidate = report.value.candidates.find(
+    ({ name }) => name === "overload",
+  );
+  expect(candidate).toMatchObject({
+    descriptor: "(I)I",
+    class_attribution: "unique-native-pair",
+    table: { entry: { descriptor: "(I)I", signature_prefix: "!" } },
+  });
+  expect(report.value.bindings).toMatchObject([
+    {
+      status: "matched",
+      coverage: "complete",
+      candidate_ids: [candidate?.candidate_id],
+    },
+  ]);
+});
+
+it.each(["!!(I)I", "!", " !(I)I", "(!I)I", "(I)I!"])(
+  "rejects the signature %o and preserves its neighbors",
+  async (signature) => {
+    const { bytes } = jniElfFixture();
+    bytes.write(`${signature}\0`, 0x460, "latin1");
+    const result = await inspectAndroidJniLibrary(bytes);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(
+      result.value.tables
+        .flatMap((table) => table.entries)
+        .map((entry) => entry.name),
+    ).toEqual(["call_猫", "𐐀"]);
+  },
+);
 
 it.each([
   [[], "X"],

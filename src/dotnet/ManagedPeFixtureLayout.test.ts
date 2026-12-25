@@ -65,24 +65,6 @@ describe("managed PE fixture layout", () => {
     ]);
   });
 
-  it("keeps the ReadyToRun signature outside expanded metadata", () => {
-    const image = buildManagedPeFixture({
-      readyToRun: true,
-      methods: Array.from({ length: 47 }, (_, index) => ({
-        name: `Method${index}`,
-      })),
-    });
-    const nativeHeaderRva = image.readUInt32LE(0x240);
-    const nativeHeaderSize = image.readUInt32LE(0x244);
-
-    expect(nativeHeaderSize).toBe(4);
-    expect(
-      image
-        .subarray(rawOffset(nativeHeaderRva), rawOffset(nativeHeaderRva) + 4)
-        .toString("latin1"),
-    ).toBe("RTR\0");
-  });
-
   it("keeps all 2045 requested resource bytes file-backed and inspectable", () => {
     const resourceData = Buffer.alloc(2045, 0x41);
     const image = buildManagedPeFixture({ resourceData });

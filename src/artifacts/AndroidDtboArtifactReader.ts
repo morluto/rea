@@ -122,7 +122,8 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     const parsedTable = entriesResult.value;
 
     admitRepeatedStoredRanges(
-      parsedTable.entries.map((row) => row.dtSize),
+      parsedTable.entries,
+      (row) => row.dtSize,
       header.totalSize,
       this.#expandedBytes,
     );
@@ -208,7 +209,7 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
       formatMetadata: rootMetadata,
       coverage: {
         status:
-          gaps.length === 0 && initial.size === header.totalSize
+          gaps.length === 0 && !header.hasUndecodedBytes
             ? "complete"
             : "unknown",
         limitations: [

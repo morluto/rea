@@ -58,7 +58,7 @@
         "!docs/.vitepress/dist/**"
       ],
       "outputs": [],
-      "env": ["REA_TYPESCRIPT_COMPILER"]
+      "env": ["REA_TYPESCRIPT_COMPILER", "TSRS_BINARY"]
     },
     "metadata:check": {
       "inputs": [

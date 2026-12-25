@@ -5,7 +5,7 @@ import {
 } from "../domain/artifactReaderLimits.js";
 import type { BunStandaloneAdmission } from "./bun/BunStandaloneAdmission.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type {
   BunStandaloneEntryMetadata,
   BunStandaloneMetadata,
@@ -19,7 +19,6 @@ import {
   type ArtifactReaderTraversal,
   normalizeArtifactPath,
   ArtifactPathRegistry,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -143,11 +142,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     if (retainedBytes > this.limits.representation_bytes)
       throw bunMetadataBytesLimit(retainedBytes, this.limits);
     const entries = new Map<string, ArtifactEntry>();
-    let declaredPlaintext = 0n;
-    const expansionBudget = BigInt(
-      this.expandedBytes ??
-        artifactExpansionBudgetBytes(located.graph.payloadLength),
-    );
+    const expansion = new StoredArtifactExpansion();
     const linkedBytecode = linkedBytecodeRanges(decoded.modules, decoded.flags);
     const paths = new ArtifactPathRegistry({
       group: "bun",
@@ -167,14 +162,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
             : undefined;
         const range = linked?.range ?? module[region.field];
         if (range === null) continue;
-        declaredPlaintext += BigInt(range.length);
-        if (declaredPlaintext > expansionBudget)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            Number(expansionBudget),
-            "bytes",
-            declaredPlaintext,
-          );
+        expansion.add(range.length);
         const entry = moduleEntry(
           located.graph,
           module,
@@ -200,6 +188,11 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
         entries.set(entry.adapterKey, entry);
       }
     }
+    expansion.admit(
+      located.graph.payloadLength,
+      this.expandedBytes,
+      "capacity",
+    );
     this.#admission = undefined;
     return {
       entries: [...entries.values()],

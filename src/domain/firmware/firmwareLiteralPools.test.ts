@@ -745,6 +745,38 @@ describe("firmwareLiteralPools domain scanner", () => {
     );
   });
 
+  it("expands repeated acyclic cluster templates at independent sibling and array offsets", () => {
+    const svd = `<device><peripherals><peripheral>
+      <name>PORTS</name><baseAddress>0x40000000</baseAddress>
+      <registers>
+        <cluster><name>BASE</name><addressOffset>0</addressOffset>
+          <cluster><name>INNER</name><addressOffset>8</addressOffset>
+            <register><name>CFG</name><addressOffset>4</addressOffset><size>32</size></register>
+          </cluster>
+        </cluster>
+        <cluster derivedFrom="BASE"><name>PORT%s</name><addressOffset>0x20</addressOffset>
+          <dim>2</dim><dimIncrement>0x10</dimIncrement>
+        </cluster>
+        <cluster derivedFrom="BASE"><name>COPY</name><addressOffset>0x80</addressOffset></cluster>
+      </registers>
+    </peripheral></peripherals></device>`;
+    const parsed = parseSvdPeripheralSpans(svd);
+    if (!parsed.ok) throw parsed.error;
+    for (const [offset, expected] of [
+      [0x0c, "0xc"],
+      [0x2c, "0x2c"],
+      [0x3c, "0x3c"],
+      [0x8c, "0x8c"],
+    ] as const) {
+      expect(
+        classifyThumbConstant(0x4000_0000 + offset, parsed.value),
+      ).toMatchObject({
+        svdPeripheral: "PORTS",
+        svdRegisterOffset: expected,
+      });
+    }
+  });
+
   it("walks nested and arrayed SVD register clusters, rejects duplicate peripheral names, and sweeps dense equal-span overlaps linearly", () => {
     const clusterSvd = `<device>
       <name>ClusteredSoC</name>
