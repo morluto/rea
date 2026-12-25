@@ -2503,6 +2503,29 @@ describe("SWF sprite timelines", () => {
 });
 
 it.each([46, 84] as const)(
+  "shares a later fill change with the end edges of morph tag %i",
+  (code) => {
+    const tag = morphShape(code, { changeFill: true, stroke: false });
+    const parsed = decode(swfMovie([tag]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const pair = parsed.value.morphs[0]!;
+    const [start, end] = pair.map((entry) => entry.bytes.toString());
+    expect(start).toContain(
+      'fill="#1464b4" d="M40 40L840 40L840 440L40 440L40 40Z"',
+    );
+    expect(start).toContain(
+      'fill="#112233" d="M880 80L960 80L960 240L880 240L880 80Z"',
+    );
+    expect(end).toContain(
+      'fill="#c8323c" fill-opacity="0.5019607843137255" d="M160 80Q460 20 760 80L760 560L160 560L160 80Z"',
+    );
+    expect(end).toContain(
+      'fill="#aabbcc" d="M840 160L920 160L920 400L840 400L840 160Z"',
+    );
+  },
+);
+
+it.each([46, 84] as const)(
   "pairs the edges and shares style changes for morph tag %i",
   (code) => {
     const parsed = decode(swfMovie([morphShape(code)]));

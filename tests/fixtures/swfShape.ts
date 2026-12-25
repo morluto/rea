@@ -126,6 +126,9 @@ export const gradientShape = (
   );
 };
 
+const box = (w: number, h: number) =>
+  line(false, w) + line(true, h) + line(false, -w) + line(true, -h);
+
 export const layeredShape = (
   code: 2 | 22 | 32 | 83,
   {
@@ -142,8 +145,6 @@ export const layeredShape = (
     gradients
       ? [16, 0, 2, 0, ...rgb, 255, ...color(255, 255, 255)]
       : [0, ...rgb];
-  const box = (w: number, h: number) =>
-    line(false, w) + line(true, h) + line(false, -w) + line(true, -h);
   const change = retain
     ? strokes
       ? "010000"
@@ -203,21 +204,22 @@ export const morphShape = (
     fillType = 0,
     flags = 1,
     startFill = 1,
+    changeFill = false,
     extra = false,
     stroke = true,
   } = {},
 ) => {
-  const move = (x: number, y: number) =>
-    bits(10, 5) + bits(x, 10) + bits(y, 10);
+  const move = (x: number, y: number, width = 10) =>
+    bits(width, 5) + bits(x, width) + bits(y, width);
   const start =
     bits(stroke ? 13 : 5, 6) +
     move(40, 40) +
     bits(startFill, 2) +
     (stroke ? "1" : "") +
-    line(false, 800) +
-    line(true, 400) +
-    line(false, -800) +
-    line(true, -400) +
+    box(800, 400) +
+    (changeFill
+      ? bits(5, 6) + move(880, 80, 11) + bits(2, 2) + box(80, 160)
+      : "") +
     "000000";
   const end =
     bits(moveFlag, 6) +
@@ -228,9 +230,12 @@ export const morphShape = (
     line(true, 480) +
     line(false, -600) +
     (fewerEdges ? "" : line(true, -480)) +
+    (changeFill ? bits(1, 6) + move(840, 160, 11) + box(80, 240) : "") +
     "000000";
   const content = Buffer.concat([
-    Buffer.of(1, fillType, 20, 100, 180, 255, 200, 50, 60, 128),
+    Buffer.of(changeFill ? 2 : 1),
+    Buffer.of(fillType, 20, 100, 180, 255, 200, 50, 60, 128),
+    ...(changeFill ? [Buffer.of(0, 17, 34, 51, 255, 170, 187, 204, 255)] : []),
     stroke
       ? Buffer.from([
           1,
