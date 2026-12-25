@@ -36,10 +36,7 @@ export const projectNetTraceView = createSummaryReportProjector(
   netTraceSchema,
   "NetTrace Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",
   (parent, view, report) => {
-    const providers = boundedList(
-      report.providers.toSorted((left, right) => right.events - left.events),
-      SUMMARY_PROVIDERS,
-    );
+    const providers = boundedList(report.providers, SUMMARY_PROVIDERS);
     const diagnostics = boundedList(report.diagnostics, SUMMARY_DIAGNOSTICS);
     return ok({
       ...viewParentIdentity(parent, "inspect_nettrace"),

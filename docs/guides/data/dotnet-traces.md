@@ -32,8 +32,8 @@ valid. Older `.netperf` files are a different format and are not recognized.
   version, level, keywords, opcode and count.
 - `events` lists events in file order. `metadata_id` points to the matching
   entry in `event_types`.
-- `providers` counts events by provider. `sampled: true` marks periodic samples,
-  which do not record every occurrence.
+- `providers` lists up to 1,000 providers in descending event-count order.
+  `sampled: true` marks periodic samples, which do not record every occurrence.
 - `time_range` gives the earliest and latest event. REA derives the UTC values
   from the recorded clock.
 

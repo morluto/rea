@@ -5,8 +5,15 @@ import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { netTraceSchema } from "../../src/domain/netTrace/netTrace.js";
-import { netTrace } from "../fixtures/netTrace.js";
+import {
+  NETTRACE_MAX_PROVIDERS,
+  netTraceSchema,
+} from "../../src/domain/netTrace/netTrace.js";
+import {
+  eventBlock,
+  metadataBlock,
+  traceStream,
+} from "../fixtures/netTrace.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
@@ -15,7 +22,24 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nettrace-summary-");
     const output = join(root, "evidence.json");
-    await writeFile(join(root, "input.data"), netTrace(3).subarray(0, -1));
+    const busyProvider = "BusyProvider";
+    const busyMetadataId = NETTRACE_MAX_PROVIDERS + 1;
+    const bytes = traceStream([
+      metadataBlock([
+        ...Array.from({ length: NETTRACE_MAX_PROVIDERS }, (_, index) => ({
+          id: index + 1,
+          provider: `Provider${index}`,
+          eventId: 1,
+        })),
+        { id: busyMetadataId, provider: busyProvider, eventId: 1 },
+      ]),
+      eventBlock([
+        { metadataId: 1, sequence: 1 },
+        { metadataId: busyMetadataId, sequence: 2 },
+        { metadataId: busyMetadataId, sequence: 3 },
+      ]),
+    ]);
+    await writeFile(join(root, "input.data"), bytes.subarray(0, -1));
     const initial = await cli.run({
       arguments: ["inspect-artifact", join(root, "input.data"), "--json"],
     });
@@ -57,8 +81,12 @@ cliTest(
       throw new Error("Missing complete parent Evidence");
     const trace = netTraceSchema.parse(parent.normalized_result);
     expect(trace.events.map(({ ordinal }) => ordinal)).toEqual([1]);
+    expect(trace.providers).toHaveLength(NETTRACE_MAX_PROVIDERS);
+    expect(trace.providers[0]).toMatchObject({ name: busyProvider, events: 2 });
+    expect(trace.summary.providers).toBe(NETTRACE_MAX_PROVIDERS + 1);
     expect(trace.diagnostics.map(({ code }) => code)).toEqual([
       "truncated-stream",
+      "listing-limit-reached",
       "event-limit-reached",
     ]);
     expect(summary).toMatchObject({
@@ -66,6 +94,9 @@ cliTest(
       parent_evidence_id: parent.evidence_id,
       summary: {
         artifact: trace.artifact,
+        providers: expect.arrayContaining([
+          expect.objectContaining({ name: busyProvider, events: 2 }),
+        ]),
         page: { total: 3, next_offset: 2 },
         source_coverage: { status: "partial" },
       },

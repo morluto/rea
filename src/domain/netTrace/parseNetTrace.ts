@@ -511,7 +511,9 @@ class NetTraceDecoder {
       provider.events += type.events;
       providers.set(type.providerName, provider);
     }
-    return [...providers.values()];
+    return [...providers.values()].sort(
+      (left, right) => right.events - left.events,
+    );
   }
 
   #limited<Item>(items: readonly Item[], limit: number, label: string): Item[] {
