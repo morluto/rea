@@ -654,7 +654,7 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
     "vendor_ramdisk/same",
     "vendor_ramdisk/same-3",
   ]);
-  expect(result.value.unexposedSectionBytes).toBe(false);
+  expect(result.value.unexposedLayoutBytes).toBe(false);
   const uncovered = parsed(
     buildVendorBootImage({
       version: 4,
