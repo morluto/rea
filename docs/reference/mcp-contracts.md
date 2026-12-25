@@ -478,6 +478,16 @@ Malformed provider replies return `unreadable_output` for
 `resolve_containing_procedure` before successful-result projection;
 cancellation and incomplete cleanup remain errors.
 
+In a Mach-O target, code does not refer to the text of an Objective-C `@"literal"`
+directly. It refers to a CFString record in `__cfstring`, and that record points
+to the text. When a reference to a matched string comes from data outside every
+procedure, `trace_feature` reads the bytes around it. If they form a CFString
+record, the trace also lists the references to that record. These rows keep the
+string as `target_address` and add
+`via: {kind: "cfstring", record_address}`; direct references have no `via`.
+`xrefs` still lists only references to the address it is given. If the provider
+cannot read bytes, a residual unknown says that such uses are not listed.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -2632,6 +2642,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
+SWF audio streams (`swf-sound-stream`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
 SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
@@ -2945,8 +2956,11 @@ selection and on-demand discovery are both active. A batch
 emits one list-change notification; repeating it emits none. Loaded tools remain
 available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
-that names the `discover_tools` call with that exact name; a tool excluded from
-the server keeps the SDK's `disabled` refusal.
+that names the `discover_tools` call to load it. If an exact name belongs to
+an excluded family, both the direct call and `discover_tools` explain how to
+include that family. Ask the user before changing the selection. A rejected
+list of names loads nothing. Retry with only in-scope names, or search with
+`query` to find an alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 

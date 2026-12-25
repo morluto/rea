@@ -132,6 +132,7 @@ import {
   swfImageMetadataSchema,
   swfShapeMetadataSchema,
   swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -145,6 +146,10 @@ import {
   bethesdaArchiveEntryMetadataSchema,
   bethesdaArchiveMetadataSchema,
 } from "./formatMetadata/bethesdaArchiveMetadata.js";
+import {
+  anvilChunkMetadataSchema,
+  anvilRegionMetadataSchema,
+} from "./formatMetadata/anvilRegionMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
@@ -220,6 +225,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfImageMetadataSchema,
   swfShapeMetadataSchema,
   swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -252,6 +258,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mediaAssetRegionMetadataSchema,
   bethesdaArchiveMetadataSchema,
   bethesdaArchiveEntryMetadataSchema,
+  anvilRegionMetadataSchema,
+  anvilChunkMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
   luaBytecodeMetadataSchema,
@@ -511,6 +519,10 @@ const declarationsByKind: {
     "Its header facts come from the archive's own bytes, which content comparison covers.",
   "bethesda-archive-entry":
     "index is layout, the stored name and its hash restate the entry's path, and compression describes storage; member bytes are compared by content when they can be read.",
+  "anvil-region":
+    "Its table facts come from the region file's own bytes, which content comparison covers.",
+  "anvil-chunk":
+    "Coordinates and compression restate the entry's path, and its sector range is layout; the timestamp comes from the region file's table, which the file's content comparison covers.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",
@@ -633,6 +645,20 @@ const declarationsByKind: {
         : ["seek_samples"];
     },
   },
+  "swf-sound-stream": declaredFields(
+    "header_code",
+    "sprite_id",
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "samples_per_block",
+    "latency_seek",
+    "first_frame",
+    "last_frame",
+    "block_count",
+    "sample_count",
+  ),
   "swf-sound": declaredFields(
     "sound_format",
     "rate_code",
