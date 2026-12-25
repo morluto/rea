@@ -472,7 +472,6 @@ function* elfDwarfReadOrder(
     yield* directory.sections;
     return;
   }
-  // DWARF 5 type units can precede the compile unit in grouped .debug_info.
   const groupedInfo: NativeSection[] = [];
   for (const section of directory.sections) {
     if (
