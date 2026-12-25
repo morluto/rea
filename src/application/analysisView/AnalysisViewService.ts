@@ -32,7 +32,10 @@ import {
 } from "../../domain/analysisView/analysisView.js";
 import { admitAnalysisViewParent } from "../../domain/analysisView/analysisViewProjection.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
-import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
+import {
+  formatRecordPageSource,
+  prepareRankedArtifactOccurrencesProjector,
+} from "../../domain/analysisView/artifactInventoryView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -327,13 +330,18 @@ const projectInterruptibleAnalysisView = async (
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
+  const rankedInventory =
+    view.kind === "inventory" &&
+    view.collection === "occurrences" &&
+    view.order_by !== undefined;
   if (
     signal === undefined ||
     (view.kind !== "evidence-json" &&
       view.kind !== "javascript-facts" &&
       view.kind !== "javascript-fact-groups" &&
       view.kind !== "bundle-comparison" &&
-      view.kind !== "file-strings")
+      view.kind !== "file-strings" &&
+      !rankedInventory)
   )
     return projectReadyAnalysisView(input, lookup, budgetBytes);
   const projection = prepareAnalysisViewProjection(view);
@@ -351,12 +359,14 @@ const projectInterruptibleAnalysisView = async (
     );
   if (signal.aborted) return cancelled();
   const steps =
-    view.kind === "evidence-json"
-      ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-      : view.kind === "javascript-facts" ||
-          view.kind === "javascript-fact-groups"
-        ? prepareJavaScriptFactsProjector(viewParent, view)
-        : prepareReportArrayProjector(viewParent, view);
+    view.kind === "inventory"
+      ? prepareRankedArtifactOccurrencesProjector(viewParent, view)
+      : view.kind === "evidence-json"
+        ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+        : view.kind === "javascript-facts" ||
+            view.kind === "javascript-fact-groups"
+          ? prepareJavaScriptFactsProjector(viewParent, view)
+          : prepareReportArrayProjector(viewParent, view);
   try {
     let step = steps.next();
     while (!step.done) {
