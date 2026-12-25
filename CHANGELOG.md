@@ -1958,6 +1958,8 @@
 
 - Decode Connect unary bodies served as `application/proto` in selected web capture records, instead of returning no fields while reporting complete Protobuf coverage. A compressed body in a mitmproxy or SAZ capture now adds a limitation and leaves coverage partial. Thanks @mvanhorn.
 
+- Open Fiddler SAZ captures whose request URLs contain unescaped characters such as `à` or `加`, instead of refusing the whole archive. Thanks @Plastic-time.
+
 - Speed up ISO 9660 directory padding checks while preserving malformed-byte offsets.
 
 - Report how many bytes are available and how many are required when an ISO 9660 volume descriptor is truncated. [#23242](https://github.com/morluto/rea/pull/23242). Thanks @xu91102.
