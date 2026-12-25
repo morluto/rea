@@ -80,9 +80,11 @@ const movieRegions = (movie: SwfMovie) => {
         prefix + (entry.metadata.image_format ?? "bin"),
         entry,
       );
-      return entry.alpha
-        ? [picture, region(prefix + "alpha.zlib", entry.alpha)]
-        : [picture];
+      const images = [picture];
+      if (entry.alpha) images.push(region(prefix + "alpha.zlib", entry.alpha));
+      if (entry.alphaPng)
+        images.push(region(prefix + "alpha.png", entry.alphaPng, true));
+      return images;
     }),
     ...movie.shapes.map((entry, index) => {
       const svg = entry.metadata.conversion === "svg";

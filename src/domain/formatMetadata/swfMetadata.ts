@@ -127,7 +127,9 @@ export const swfImageAlphaMetadataSchema = z.strictObject({
   normalized_payload_offset: z.int().min(8),
   width: z.int().positive(),
   height: z.int().positive(),
-  encoding: z.literal("zlib"),
+  encoding: z.enum(["zlib", "png"]),
+  conversion: z.enum(["png", "malformed", "limited"]).exactOptional(),
+  conversion_limits: conversionLimits.exactOptional(),
 });
 export type SwfImageAlphaMetadata = z.infer<typeof swfImageAlphaMetadataSchema>;
 

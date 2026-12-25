@@ -963,7 +963,19 @@ may store opacity separately from the JPEG. Select both `images/1.jpeg`
 and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
 contains the original compressed bytes. Its declared dimensions come from
 the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
-Extraction preserves the stream even if it cannot be inflated.
+Use the matching `images/1.alpha.png` as a grayscale mask. Black means
+transparent and white means opaque. REA keeps the original `.alpha.zlib`
+even when it cannot generate a mask. The PNG has no physical
+`source_location`. Its normalized offset points to the compressed plane.
+
+The `encoding` field distinguishes `png` from `zlib`. If the compressed stream is
+incomplete, has trailing data or produces the wrong pixel count, the
+original reports `conversion: "malformed"`. The inflated plane, unfiltered
+PNG rows and encoded file count against the movie's shared media
+allowance. If the next step would exceed it, `conversion: "limited"` and
+`conversion_limits` explain which limits to raise. Compression stops at
+the remaining allowance. In that case, `required_at_least` is a lower
+bound because the complete PNG size is still unknown.
 
 The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
 256 for the fixed-point value. REA does not apply this filter. A split
@@ -1008,8 +1020,8 @@ For a shape that needs another paint style, has incomplete geometry or
 exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
-share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
-share the media allowance described below.
+share a separate `tag_count` allowance across shapes. SVGs share the media
+allowance with WAVs, joined MP3 streams and opacity masks.
 
 For a limited shape, `conversion_limits` lists each control that blocked
 the next operation. Each entry gives its `parameter`, the `effective`
@@ -1082,7 +1094,8 @@ prevents assembly. The reader still exposes the blocks it kept.
 If a combined file exceeds the shared media allowance, check
 `conversion_limits` on its first block for the minimum needed. Individual
 blocks remain available. Event sounds use the allowance first, followed
-by combined streams in header order and then shapes.
+by combined streams in header order, opacity masks in tag order and then
+shapes.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for
 frame 3. The first number counts readable
