@@ -1077,8 +1077,11 @@ can stop before reading every directory entry. If it stops early,
 `details.reader_limit.lower_bound` includes the first member that would
 exceed the budget. More members may follow, so a retry at that value can
 still fail. A refusal at the final entry reports `required_value` instead.
-The two fields are mutually exclusive. A lower bound above the supported
-maximum rules out a larger budget.
+Stored tar reads, gzip tar decoding and streamed XAR decoding in macOS
+packages also report `lower_bound` when a chunk exceeds the remaining
+allowance. The count includes that chunk. The reader stops before delivering
+it, so the final size is unknown. The two fields are mutually exclusive.
+A lower bound above the supported maximum rules out a larger budget.
 
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and
