@@ -2016,13 +2016,19 @@ it.each([
   ],
   [
     "src/domain/native/functionBody.ts",
-    { code: true, runtime: true, package: true },
+    { code: true, runtime: true, package: true, go_binary: false },
   ],
   ["src/domain/native/functionBody.test.ts", { code: true, package: false }],
   [
     "src/domain/native/readBinaryContainer.ts",
     { package: true, go_binary: true },
   ],
+  ...scopeCases(
+    { code: true, go_binary: true },
+    "src/domain/native/elfImage.ts",
+    "src/domain/native/peImage.ts",
+    "src/domain/apple/machoImage.ts",
+  ),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
