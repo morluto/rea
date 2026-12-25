@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cancel Cargo manifest, API contract, Windows event log, .NET trace, and NTFS journal inspections while they wait for an earlier file cleanup. [#740](https://github.com/morluto/rea/issues/740).
+
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 
