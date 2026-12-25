@@ -2577,6 +2577,7 @@
 * **ci:** stop reading diagnostic files once source identity differs ([#20834](https://github.com/morluto/rea/issues/20834)) ([5966789](https://github.com/morluto/rea/commit/59667892f91c0e4808a173b773a4c4b0cc413d25))
 * **ci:** store redundant if branch locations once per coverage row ([#23772](https://github.com/morluto/rea/issues/23772)) ([e5afb15](https://github.com/morluto/rea/commit/e5afb153b11fa7b6f5b35478cbd21e2c41981a6a))
 * **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
+* **ci:** streamline subsecond JUnit durations during report merges ([#24166](https://github.com/morluto/rea/issues/24166)) ([0e451e1](https://github.com/morluto/rea/commit/0e451e1f169266021dc992381634d896dc53daba))
 * **ci:** use four filesystem workers for macOS package installs ([#23691](https://github.com/morluto/rea/issues/23691)) ([cbcacd9](https://github.com/morluto/rea/commit/cbcacd92b705d8ea757357f07b53397411b4dc0c))
 * **ci:** use four filesystem workers for native macOS npm ci ([#23890](https://github.com/morluto/rea/issues/23890)) ([7853c6d](https://github.com/morluto/rea/commit/7853c6d865c28d74fe479fee7e5faddeaf908440))
 * **ci:** use the runner temp directory for Windows package verification ([#20945](https://github.com/morluto/rea/issues/20945)) ([98bd3a3](https://github.com/morluto/rea/commit/98bd3a392708ed987244bc16cff627e49fb06210))
