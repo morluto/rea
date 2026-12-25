@@ -1,14 +1,24 @@
 import { createHash } from "node:crypto";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  evidenceSubjectInput,
+  parseEvidence,
+} from "../../../src/domain/evidence.js";
+import { FileStringsService } from "../../../src/application/binaryDiagnostics/FileStringsService.js";
+import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
+import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
@@ -17,6 +27,7 @@ import {
 } from "../../../src/domain/native/fileStrings.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const connect = async (name: string) => {
   const session = createTestBinarySession(() => {
@@ -31,6 +42,155 @@ const connect = async (name: string) => {
   });
   return { client, session };
 };
+
+const entryName = (index: number): string =>
+  `entry_${String(index).padStart(5, "0")}`;
+
+const inspectFixtureStrings = async (count: number) => {
+  const root = await createTestTempDirectory("rea-cold-file-strings-view-");
+  const path = join(root, "table.bin");
+  await writeFile(
+    path,
+    Array.from({ length: count }, (_, index) => `${entryName(index)}\0`).join(
+      "",
+    ),
+  );
+  const inspected = await new FileStringsService().inspect({
+    path,
+    encodings: ["utf-8"],
+  });
+  if (!inspected.ok) throw inspected.error;
+  return inspected.value;
+};
+
+const fileStringsPage = (evidenceId: string, offset = 0) => ({
+  name: "inspect_analysis_view",
+  arguments: {
+    source: { kind: "retained-evidence", evidence_id: evidenceId },
+    view: { kind: "file-strings", offset, limit: 1 },
+  },
+});
+
+it("stops a cold retained file-strings read before selecting a cancelled page", async () => {
+  const count = 8_193;
+  const parent = await inspectFixtureStrings(count);
+  const { client, session } = await connect("file-strings-cancel-view");
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const controller = new AbortController();
+  const reachedCancellation = createDeferred<void>();
+  const originalResolve = evidenceInputResolver.resolveEvidenceInput;
+  const resolve = vi
+    .spyOn(evidenceInputResolver, "resolveEvidenceInput")
+    .mockImplementationOnce((...args) => {
+      const result = originalResolve(...args);
+      if (result.ok && result.value.evidence_id === parent.evidence_id) {
+        setImmediate(() => {
+          controller.abort();
+          reachedCancellation.resolve();
+        });
+      }
+      return result;
+    });
+  const parsed = vi.spyOn(fileStringsSchema, "safeParse");
+  const page = vi.spyOn(
+    byteBoundedViewRows,
+    "selectViewPageWithSingleRowFallback",
+  );
+  const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
+  try {
+    const request = client.callTool(fileStringsPage(parent.evidence_id), {
+      signal: controller.signal,
+    });
+    const outcome = await request.then(
+      () => "fulfilled",
+      () => "rejected",
+    );
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(resolve.mock.results[0]?.value).toMatchObject({
+      ok: true,
+      value: { evidence_id: parent.evidence_id },
+    });
+    await reachedCancellation.promise;
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "cancelled file-strings page",
+    );
+    expect(page).not.toHaveBeenCalled();
+    expect(parsed).not.toHaveBeenCalled();
+    expect(outcome).toBe("rejected");
+    expect(observed.replies).toEqual([]);
+    expect(
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id),
+    ).toEqual([parent.evidence_id]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    page.mockRestore();
+    parsed.mockRestore();
+    resolve.mockRestore();
+  }
+
+  await expect(client.ping()).resolves.toEqual({});
+  for (const offset of [0, count - 1]) {
+    const reply = await client.callTool(
+      fileStringsPage(parent.evidence_id, offset),
+    );
+    expect(
+      parseEvidence(reply.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: [{ offset: offset * 12, value: entryName(offset) }],
+      coverage: {
+        examined: 1,
+        total: count,
+        next_offset: offset === 0 ? 1 : null,
+      },
+    });
+  }
+});
+
+it("keeps strict file-strings errors for report fields and rows outside the page", async () => {
+  const parent = await inspectFixtureStrings(2);
+  const { client, session } = await connect("file-strings-invalid-view");
+  const report = fileStringsSchema.parse(parent.normalized_result);
+  const { strings, ...header } = report;
+  expect(strings).toHaveLength(2);
+  for (const [result, issuePath] of [
+    [
+      {
+        ...report,
+        strings: [strings[0]!, { ...strings[1]!, encoding: "invalid" }],
+      },
+      ["strings", 1, "encoding"],
+    ],
+    [{ ...report, extra: true }, ["extra"]],
+    [header, ["strings"]],
+  ] as const) {
+    const malformed = createEvidence(
+      evidenceSubjectInput(parent.subject),
+      parent.provider,
+      {
+        operation: parent.operation,
+        parameters: parent.parameters,
+        result,
+      },
+    );
+    expect(session.recordEvidence(malformed).ok).toBe(true);
+    const response = await client.callTool(
+      fileStringsPage(malformed.evidence_id),
+    );
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["source", "normalized_result", ...issuePath],
+          }),
+        ]),
+      },
+    });
+  }
+});
 
 it("lists strings of an unrecognized file with exact offsets and read-only effects", async () => {
   const root = await createTestTempDirectory("rea-file-strings-mcp-");

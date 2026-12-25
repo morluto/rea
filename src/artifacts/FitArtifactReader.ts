@@ -110,13 +110,14 @@ const fitCoverage = async (
     );
   }
   const interiorGaps = await unexposedInteriorGaps(carrier, structure);
-  limitations.push(...interiorGaps);
+  limitations.push(...structure.unassignedLimitations, ...interiorGaps);
   const trailing = await unexposedTrailingBytes(carrier, structure, fileSize);
   if (trailing !== undefined) limitations.push(trailing);
   return {
     status:
       undecodable.length === 0 &&
       memoryReservations === null &&
+      structure.unassignedLimitations.length === 0 &&
       interiorGaps.length === 0 &&
       trailing === undefined
         ? "complete"

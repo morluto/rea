@@ -32,7 +32,7 @@ import {
   inspectClientConfiguration,
 } from "../../../src/application/SetupClientConfiguration.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
-import { detectClients } from "../../../src/application/SetupHost.js";
+import { detectClients } from "../../fixtures/setupClientDetection.js";
 import {
   runUninstall,
   systemUninstallHost,

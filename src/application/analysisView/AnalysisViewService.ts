@@ -25,10 +25,17 @@ import {
   type AnalysisViewRequest,
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
-import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import {
+  prepareAnalysisViewProjection,
+  prepareJavaScriptFactsProjector,
+  prepareReportArrayProjector,
+} from "../../domain/analysisView/analysisView.js";
 import { admitAnalysisViewParent } from "../../domain/analysisView/analysisViewProjection.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
-import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
+import {
+  formatRecordPageSource,
+  prepareArtifactOccurrencesProjector,
+} from "../../domain/analysisView/artifactInventoryView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -322,13 +329,36 @@ const projectInterruptibleAnalysisView = async (
     readonly preserveParent?: boolean;
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
-  if (input.view.kind !== "evidence-json" || signal === undefined)
+  const view = input.view;
+  const scannedInventoryOccurrences =
+    view.kind === "inventory" &&
+    view.collection === "occurrences" &&
+    (view.order_by !== undefined ||
+      view.path_globs !== undefined ||
+      view.artifact_kinds !== undefined);
+  const filteredExtractionArtifacts =
+    view.kind === "artifact-extraction" &&
+    view.collection === "artifacts" &&
+    (view.relative_paths !== undefined ||
+      view.path_globs !== undefined ||
+      view.artifact_ids !== undefined);
+  if (
+    signal === undefined ||
+    (view.kind !== "evidence-json" &&
+      view.kind !== "javascript-facts" &&
+      view.kind !== "javascript-fact-groups" &&
+      view.kind !== "bundle-comparison" &&
+      view.kind !== "file-strings" &&
+      !scannedInventoryOccurrences &&
+      !filteredExtractionArtifacts)
+  )
     return projectReadyAnalysisView(input, lookup, budgetBytes);
-  const projection = prepareAnalysisViewProjection(input.view);
+  const projection = prepareAnalysisViewProjection(view);
   const resolved = resolveAnalysisViewSource(input, lookup, projection);
   if (!resolved.ok) return resolved;
   const parent = resolved.value;
-  const admitted = admitAnalysisViewParent(analysisViewParentOf(parent));
+  const viewParent = analysisViewParentOf(parent);
+  const admitted = admitAnalysisViewParent(viewParent);
   if (!admitted.ok) return admitted;
   const cancelled = () =>
     err(
@@ -337,17 +367,27 @@ const projectInterruptibleAnalysisView = async (
       }),
     );
   if (signal.aborted) return cancelled();
-  const steps = prepareEvidenceJsonProjector(parent, input.view, budgetBytes);
+  const steps =
+    view.kind === "inventory"
+      ? prepareArtifactOccurrencesProjector(viewParent, view)
+      : view.kind === "evidence-json"
+        ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+        : view.kind === "javascript-facts" ||
+            view.kind === "javascript-fact-groups"
+          ? prepareJavaScriptFactsProjector(viewParent, view)
+          : prepareReportArrayProjector(viewParent, view);
   try {
     let step = steps.next();
     while (!step.done) {
-      await setImmediate();
+      if (view.kind === "evidence-json") await setImmediate();
+      else await dispatchQueuedInterrupts();
       if (signal.aborted) return cancelled();
       step = steps.next();
     }
+    if (signal.aborted) return cancelled();
     return projectResolvedAnalysisView(
       input,
-      { ...projection, project: step.value },
+      { ...projection, project: step.value ?? projection.project },
       parent,
       { budgetBytes },
     );

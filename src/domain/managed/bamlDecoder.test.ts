@@ -8,7 +8,11 @@ import {
   knownType,
 } from "../../../tests/fixtures/baml.js";
 import { ParseFailureError } from "../parseFailure.js";
-import { BAML_READ_BUDGETS, type BamlLimits } from "./baml.js";
+import {
+  BAML_READ_BUDGETS,
+  bamlDocumentSchema,
+  type BamlLimits,
+} from "./baml.js";
 import { decodeBaml } from "./bamlDecoder.js";
 
 const LIMITS = {
@@ -218,6 +222,574 @@ it("keys dictionary values and resolves their static resources", () => {
     },
   ]);
   expect(document.coverage.status).toBe("complete");
+});
+
+it("keys the values of a dictionary that has no deferred key section", () => {
+  const style = knownType("System.Windows.Style");
+  const button = knownType("System.Windows.Controls.Button");
+  const keyElement = Buffer.concat([
+    baml.keyElementStart(knownType("System.Windows.Markup.StaticExtension"), 0),
+    baml.constructorParametersStart(),
+    baml.text("local:Keys.Accent"),
+    baml.constructorParametersEnd(),
+    baml.keyElementEnd(),
+  ]);
+  const value = (...keys: Buffer[]) => [
+    baml.elementStart(style),
+    ...keys,
+    baml.elementEnd(),
+  ];
+  const source = bamlDocument(
+    baml.stringInfo(0, "Accent"),
+    baml.attributeInfo(0, style, 0, "Resources"),
+    baml.elementStart(style),
+    baml.complexStart(0),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    ...value(baml.keyString(0, 0)),
+    ...value(baml.keyType(button, 0)),
+    ...value(keyElement),
+    ...value(baml.keyType(button, 0), keyElement),
+    ...value(keyElement, baml.keyType(button, 0)),
+    ...value(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  const document = decode(source);
+  expect(
+    document.elements
+      .filter(({ parent, role }) => parent === 1 && role !== "key")
+      .map(({ key }) => key),
+  ).toEqual([
+    "Accent",
+    "{x:Type System.Windows.Controls.Button}",
+    "{x:Static local:Keys.Accent}",
+    "{x:Static local:Keys.Accent}",
+    "{x:Type System.Windows.Controls.Button}",
+    null,
+  ]);
+  expect(document.elements.slice(0, 2).map(({ key }) => key)).toEqual([
+    null,
+    null,
+  ]);
+  expect(document.coverage.status).toBe("complete");
+  expect(document.limitations).toEqual([]);
+});
+
+it.each(["inline", "deferred"])(
+  "keeps the nested type argument of %s dictionary keys",
+  (placement) => {
+    const keyElement = (typeName: string, valuePosition: number) =>
+      Buffer.concat([
+        baml.keyElementStart(
+          knownType("System.Windows.ComponentResourceKey"),
+          valuePosition,
+        ),
+        baml.constructorParametersStart(),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+        baml.constructorParametersStart(),
+        baml.text(typeName),
+        baml.constructorParametersEnd(),
+        baml.elementEnd(),
+        baml.text("Accent"),
+        baml.constructorParametersEnd(),
+        baml.keyElementEnd(),
+      ]);
+    const start = baml.elementStart(
+      knownType("System.Windows.Media.SolidColorBrush"),
+    );
+    const end = baml.elementEnd();
+    const second = start.length + end.length;
+    const values =
+      placement === "inline"
+        ? ["local:First", "local:Second"].flatMap((name) => [
+            start,
+            keyElement(name, 0),
+            end,
+          ])
+        : [
+            baml.deferable(
+              keyElement("local:First", 0),
+              keyElement("local:Second", second),
+              start,
+              end,
+              start,
+              end,
+            ),
+          ];
+    const document = decode(
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+        ...values,
+        baml.elementEnd(),
+      ),
+    );
+    expect(
+      document.elements.flatMap(({ key }) => (key === null ? [] : [key])),
+    ).toEqual([
+      "{ComponentResourceKey {x:Type local:First}, Accent}",
+      "{ComponentResourceKey {x:Type local:Second}, Accent}",
+    ]);
+    expect(document.coverage.status).toBe("complete");
+  },
+);
+
+it("names the property of an element inside a dictionary key", () => {
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(
+        0,
+        knownType("System.Windows.ComponentResourceKey"),
+        0,
+        "TypeInTargetAssembly",
+      ),
+      baml.elementStart(knownType("System.Windows.Style")),
+      baml.keyElementStart(knownType("System.Windows.ComponentResourceKey"), 0),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.keyElementEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.key).toBe(
+    "{ComponentResourceKey TypeInTargetAssembly={x:Type}}",
+  );
+});
+
+const inConstructor = (...records: Buffer[]) => [
+  baml.constructorParametersStart(),
+  ...records,
+  baml.constructorParametersEnd(),
+];
+const COMPONENT_KEY = [
+  baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+  ...inConstructor(baml.text("local:Theme"), baml.text("Accent")),
+  baml.elementEnd(),
+];
+const RESOURCE_KEY = 7;
+const TARGET_ASSEMBLY = 8;
+const DATA_TYPE = 9;
+const targetAssemblyInfo = baml.attributeInfo(
+  TARGET_ASSEMBLY,
+  knownType("System.Windows.ComponentResourceKey"),
+  0,
+  "TypeInTargetAssembly",
+);
+const RESOURCE_KEY_FORMS = [
+  {
+    form: "a nested key",
+    records: inConstructor(...COMPONENT_KEY),
+    key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+  {
+    form: "a nested key with a property element",
+    records: inConstructor(
+      baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+      baml.complexStart(TARGET_ASSEMBLY),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ...inConstructor(baml.text("local:Theme")),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+    key: "{ComponentResourceKey TypeInTargetAssembly={x:Type local:Theme}}",
+  },
+  {
+    form: "a ResourceKey property",
+    records: [baml.property(RESOURCE_KEY, "Accent")],
+    key: "Accent",
+  },
+  {
+    form: "a ResourceKey property element",
+    records: [
+      baml.complexStart(RESOURCE_KEY),
+      ...COMPONENT_KEY,
+      baml.complexEnd(),
+    ],
+    key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+];
+const templateKey = (typeName: string) => [
+  baml.elementStart(knownType("System.Windows.DataTemplateKey")),
+  baml.complexStart(DATA_TYPE),
+  baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+  ...inConstructor(baml.text(typeName)),
+  baml.elementEnd(),
+  baml.complexEnd(),
+  baml.elementEnd(),
+];
+const RESOURCE_KINDS = ["StaticResource", "DynamicResource"] as const;
+
+it.each(
+  RESOURCE_KINDS.flatMap((kind) =>
+    RESOURCE_KEY_FORMS.map((form) => ({ kind, ...form })),
+  ),
+)("lists a $kind that has $form", ({ kind, records, key }) => {
+  const extension = knownType(`System.Windows.${kind}Extension`);
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      targetAssemblyInfo,
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      baml.elementStart(extension),
+      ...records,
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references).toEqual([
+    { element: 0, property: "Control.Background", kind, key },
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it.each(RESOURCE_KEY_FORMS)(
+  "resolves a static resource index to $form",
+  ({ records, key }) => {
+    const extension = knownType("System.Windows.StaticResourceExtension");
+    const property = "Control.Background";
+    const document = decode(
+      bamlDocument(
+        baml.stringInfo(0, "First"),
+        baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+        targetAssemblyInfo,
+        baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+        baml.deferable(
+          baml.keyString(0, 0),
+          baml.staticResourceStart(extension),
+          ...records,
+          baml.staticResourceEnd(),
+          baml.elementStart(knownType("System.Windows.Controls.Button")),
+          baml.complexStart(knownProperty(property)),
+          baml.staticResourceId(0),
+          baml.complexEnd(),
+          baml.propertyWithStaticResourceId(knownProperty(property), 0),
+          baml.staticResourceId(0),
+          baml.elementEnd(),
+        ),
+        baml.elementEnd(),
+      ),
+    );
+    const button = document.elements.at(-1)!;
+    const value = `{StaticResource ${key}}`;
+    const reported = {
+      property,
+      value_kind: "static-resource",
+      value,
+      converter: null,
+    };
+    expect(button.properties).toEqual([reported, reported]);
+    expect(button.content).toEqual([value]);
+    const reference = {
+      element: button.index,
+      property,
+      kind: "StaticResource",
+      key,
+    };
+    expect(document.resource_references).toEqual([reference, reference]);
+    expect(document.coverage.status).toBe("complete");
+  },
+);
+
+it("resolves a static resource between two values from the key before it", () => {
+  const brush = knownType("System.Windows.Media.SolidColorBrush");
+  const value = Buffer.concat([baml.elementStart(brush), baml.elementEnd()]);
+  const alias = baml.staticResourceId(0);
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.stringInfo(1, "Second"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.optimizedStaticResource(0, 0),
+        baml.keyString(1, value.length + alias.length),
+        baml.optimizedStaticResource(0, 1),
+        value,
+        alias,
+        value,
+        alias,
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.content).toEqual([
+    "{StaticResource First}",
+    "{StaticResource Second}",
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it("explains a system resource key shown as content", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.optimizedStaticResource(2, -5),
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.staticResourceId(0),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[1]?.content).toEqual([
+    "{StaticResource {x:Static SystemResourceKey#5}}",
+  ]);
+  expect(document.limitations.join(" ")).toContain("system resource keys");
+});
+
+it("reports a static resource index that no key declares", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      baml.staticResourceId(3),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references).toMatchObject([
+    { property: "Control.Background", key: "#staticResource3" },
+  ]);
+  expect(document.coverage.status).toBe("partial");
+  expect(document.limitations.join(" ")).toContain("static resource 3");
+});
+
+it("counts nested key arguments against max_text_bytes", () => {
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const depth = 200;
+  const nested = (...records: Buffer[]) =>
+    Array.from({ length: depth }, () => records).flat();
+  const document = bamlDocument(
+    baml.elementStart(knownType("System.Windows.Style")),
+    baml.keyElementStart(extension, 0),
+    baml.constructorParametersStart(),
+    ...nested(baml.elementStart(extension), baml.constructorParametersStart()),
+    ...nested(baml.constructorParametersEnd(), baml.elementEnd()),
+    baml.constructorParametersEnd(),
+    baml.keyElementEnd(),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(depth + 2);
+  expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 65536 },
+  });
+});
+
+it("keeps the data types of two template keys apart", () => {
+  const extension = knownType("System.Windows.StaticResourceExtension");
+  const names = ["local:First", "local:Second"];
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      baml.attributeInfo(
+        DATA_TYPE,
+        knownType("System.Windows.DataTemplateKey"),
+        0,
+        "DataType",
+      ),
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.complexStart(knownProperty("Control.Background")),
+      ...names.flatMap((name) => [
+        baml.elementStart(extension),
+        baml.complexStart(RESOURCE_KEY),
+        ...templateKey(name),
+        baml.complexEnd(),
+        baml.elementEnd(),
+      ]),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.resource_references.map(({ key }) => key)).toEqual(
+    names.map((name) => `{DataTemplateKey DataType={x:Type ${name}}}`),
+  );
+});
+
+it("shows a stored static resource that has no readable key", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.staticResourceStart(
+          knownType("System.Windows.StaticResourceExtension"),
+        ),
+        baml.staticResourceEnd(),
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.staticResourceId(0),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements.at(-1)?.content).toEqual([
+    "{StaticResource {StaticResource}}",
+  ]);
+});
+
+it("leaves an element that a key holds as content out of its text", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Style")),
+      baml.keyElementStart(knownType("System.Windows.ComponentResourceKey"), 0),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.elementEnd(),
+      baml.keyElementEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+});
+
+it("does not count key text for elements outside a key", () => {
+  const levels = Array.from({ length: 200 });
+  const button = baml.elementStart(knownType("System.Windows.Controls.Button"));
+  const document = bamlDocument(
+    ...levels.flatMap(() => [
+      button,
+      baml.complexStart(knownProperty("ContentControl.Content")),
+    ]),
+    ...levels.flatMap(() => [baml.complexEnd(), baml.elementEnd()]),
+  );
+  expect(decode(document, { max_text_bytes: 65536 }).elements).toHaveLength(
+    200,
+  );
+});
+
+it("counts nested key property elements against max_text_bytes", () => {
+  const depth = 200;
+  const start = [
+    baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+    baml.complexStart(TARGET_ASSEMBLY),
+  ];
+  const end = [baml.complexEnd(), baml.elementEnd()];
+  const repeat = (records: Buffer[]) =>
+    Array.from({ length: depth }, () => records).flat();
+  const document = bamlDocument(
+    targetAssemblyInfo,
+    baml.elementStart(knownType("System.Windows.DynamicResourceExtension")),
+    ...inConstructor(...repeat(start), ...repeat(end)),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(depth + 1);
+  expect(failure(document, { max_text_bytes: 65536 })).toMatchObject({
+    kind: "limit",
+  });
+});
+
+it("counts keys recorded inside dictionary values against max_text_bytes", () => {
+  const style = knownType("System.Windows.Style");
+  const document = bamlDocument(
+    baml.stringInfo(0, "Wide".repeat(64)),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    ...Array.from({ length: 20 }, () => [
+      baml.elementStart(style),
+      baml.keyString(0, 0),
+      baml.elementEnd(),
+    ]).flat(),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements).toHaveLength(21);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
+it("marks a dictionary key outside every element as unbalanced", () => {
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const attribute = decode(
+    bamlDocument(baml.stringInfo(0, "Accent"), baml.keyString(0, 0)),
+  );
+  expect(attribute.elements).toEqual([]);
+  expect(attribute.coverage.status).toBe("partial");
+  const element = decode(
+    bamlDocument(baml.keyElementStart(extension, 0), baml.keyElementEnd()),
+  );
+  expect(element.elements.map(({ key }) => key)).toEqual([null]);
+  expect(element.coverage.status).toBe("partial");
+});
+
+it("keeps nested type extensions in dictionary keys with the same ResourceId", () => {
+  const key = knownType("System.Windows.ComponentResourceKey");
+  const type = knownType("System.Windows.Markup.TypeExtension");
+  const value = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Style")),
+    baml.elementEnd(),
+  ]);
+  const keyElement = (typeName: string, position: number) => {
+    return Buffer.concat([
+      baml.keyElementStart(key, position),
+      baml.property(0, "Accent"),
+      baml.complexStart(1),
+      baml.elementStart(type),
+      baml.property(2, typeName),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.keyElementEnd(),
+    ]);
+  };
+  const bytes = bamlDocument(
+    baml.attributeInfo(0, key, 0, "ResourceId"),
+    baml.attributeInfo(1, key, 0, "TypeInTargetAssembly"),
+    baml.attributeInfo(2, type, 0, "TypeName"),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    baml.deferable(
+      keyElement("local:First", 0),
+      keyElement("local:Second", value.length),
+      value,
+      value,
+    ),
+    baml.elementEnd(),
+  );
+  const keys = [
+    "{ComponentResourceKey ResourceId=Accent, TypeInTargetAssembly={x:Type TypeName=local:First}}",
+    "{ComponentResourceKey ResourceId=Accent, TypeInTargetAssembly={x:Type TypeName=local:Second}}",
+  ];
+  const parsedBytes =
+    Buffer.byteLength("System.Windows.ResourceDictionary") +
+    2 *
+      Buffer.byteLength(
+        [
+          "System.Windows.ComponentResourceKey",
+          "ComponentResourceKey.ResourceId",
+          "Accent",
+          "ComponentResourceKey.TypeInTargetAssembly",
+          "System.Windows.Markup.TypeExtension",
+          "TypeExtension.TypeName",
+        ].join(""),
+      ) +
+    Buffer.byteLength("local:Firstlocal:Second");
+  const nestedBytes = Buffer.byteLength(
+    "TypeInTargetAssembly={x:Type TypeName=local:First}" +
+      "TypeInTargetAssembly={x:Type TypeName=local:Second}",
+  );
+  const expandedBytes =
+    parsedBytes + nestedBytes + Buffer.byteLength(keys.join(""));
+  const exact = expandedBytes + 2 * Buffer.byteLength("System.Windows.Style");
+  const document = decode(bytes, { max_text_bytes: exact });
+  expect(document.elements.slice(-2).map((element) => element.key)).toEqual(
+    keys,
+  );
+  expect(failure(bytes, { max_text_bytes: exact - 1 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: exact - 1 },
+  });
+  expect(failure(bytes, { max_text_bytes: expandedBytes - 1 })).toMatchObject({
+    kind: "limit",
+    field: "extension",
+    limit: { name: "max_text_bytes", maximum: expandedBytes - 1 },
+  });
 });
 
 it("spells markup extensions and their references", () => {
@@ -588,6 +1160,506 @@ it("refuses property elements outside an element and stray dictionary keys", () 
   expect(failure(oversized)).toMatchObject({
     kind: "malformed",
     field: "DeferableContentStart",
+  });
+});
+
+const eventAndBindingDocument = () =>
+  bamlDocument(
+    baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+    baml.typeInfo(0, 1, "App.MainWindow"),
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Controls.Primitives.ButtonBase"),
+      0,
+      "Click",
+    ),
+    baml.attributeInfo(1, 0, 0, "CustomReady"),
+    baml.attributeInfo(2, knownType("System.Windows.Data.Binding"), 0, "Path"),
+    baml.attributeInfo(
+      3,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "ElementName",
+    ),
+    baml.attributeInfo(4, knownType("System.Windows.Data.Binding"), 0, "Mode"),
+    baml.attributeInfo(
+      5,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "Converter",
+    ),
+    baml.attributeInfo(
+      6,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "RelativeSource",
+    ),
+    baml.attributeInfo(
+      7,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "Mode",
+    ),
+    baml.attributeInfo(
+      8,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "AncestorType",
+    ),
+    baml.stringInfo(0, "BoolToVis"),
+    baml.stringInfo(1, "Class"),
+    baml.elementStart(0),
+    baml.defAttribute("App.CodeBehindWindow", 1),
+    baml.clrEvent(1, "OnCustomReady"),
+    baml.connectionId(7),
+    baml.elementStart(knownType("System.Windows.Controls.Button")),
+    baml.routedEvent(0, "Save_Click"),
+    baml.defAttribute("SaveButton", -1),
+    baml.connectionId(12),
+    baml.complexStart(knownProperty("ContentControl.Content")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.property(2, "Text"),
+    baml.property(3, "InputBox"),
+    baml.property(4, "TwoWay"),
+    baml.propertyWithExtension(
+      5,
+      knownSerializer("System.Windows.StaticResourceExtension"),
+      0,
+    ),
+    baml.complexStart(6),
+    baml.elementStart(knownType("System.Windows.Data.RelativeSource")),
+    baml.property(7, "FindAncestor"),
+    baml.propertyTypeReference(8, 0),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.elementEnd(),
+  );
+
+it("correlates routed and CLR event handlers with element, connection and class", () => {
+  const document = decode(eventAndBindingDocument());
+  expect(document.event_handlers).toEqual([
+    {
+      element: 0,
+      element_type: "App.MainWindow",
+      element_name: null,
+      connection_id: 7,
+      event: "MainWindow.CustomReady",
+      handler: "OnCustomReady",
+      class_name: "App.CodeBehindWindow",
+    },
+    {
+      element: 1,
+      element_type: "System.Windows.Controls.Button",
+      element_name: "SaveButton",
+      connection_id: 12,
+      event: "ButtonBase.Click",
+      handler: "Save_Click",
+      class_name: "App.CodeBehindWindow",
+    },
+  ]);
+});
+
+it("extracts rich Binding clauses from properties and child elements", () => {
+  const document = decode(eventAndBindingDocument());
+  expect(document.bindings).toEqual([
+    {
+      element: 2,
+      property: "ContentControl.Content",
+      kind: "Binding",
+      path: "Text",
+      element_name: "InputBox",
+      mode: "TwoWay",
+      converter: "{StaticResource BoolToVis}",
+      relative_source:
+        "{RelativeSource Mode=FindAncestor, AncestorType={x:Type App.MainWindow}}",
+    },
+  ]);
+});
+
+it("charges correlated event handlers and rich Binding clauses against max_text_bytes", () => {
+  const longClass = `App.${"Class".repeat(120)}`;
+  const longHandler = `Handle_${"Event".repeat(120)}`;
+  const docWithEvents = bamlDocument(
+    baml.assemblyInfo(1, "App"),
+    baml.typeInfo(0, 1, "App.View"),
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Controls.Primitives.ButtonBase"),
+      0,
+      "Click",
+    ),
+    baml.stringInfo(0, "Class"),
+    baml.elementStart(0),
+    baml.defAttribute(longClass, 0),
+    ...Array.from({ length: 6 }, () =>
+      Buffer.concat([
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.routedEvent(0, longHandler),
+        baml.elementEnd(),
+      ]),
+    ),
+    baml.elementEnd(),
+  );
+  expect(decode(docWithEvents).event_handlers).toHaveLength(6);
+  const unchargedEventBudget =
+    Buffer.byteLength(longClass, "utf8") * 2 +
+    Buffer.byteLength(longHandler, "utf8") * 6 +
+    1024;
+  expect(
+    failure(docWithEvents, { max_text_bytes: unchargedEventBudget }),
+  ).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: unchargedEventBudget },
+  });
+
+  const longElement = `Box_${"Name".repeat(200)}`;
+  const docWithBinding = bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "ElementName",
+    ),
+    baml.attributeInfo(1, knownType("System.Windows.Data.Binding"), 0, "Mode"),
+    baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+    baml.complexStart(knownProperty("TextBlock.Text")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.property(0, longElement),
+    baml.property(1, "OneWayToSource"),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  expect(decode(docWithBinding).bindings).toHaveLength(1);
+  const singleCopyBytes = Buffer.byteLength(longElement, "utf8");
+  expect(
+    failure(docWithBinding, { max_text_bytes: singleCopyBytes * 2 - 1 }),
+  ).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: singleCopyBytes * 2 - 1 },
+  });
+});
+
+it("falls back to root class name and resolves child-element Binding converters", () => {
+  const document = decode(
+    bamlDocument(
+      baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+      baml.typeInfo(0, 1, "App.ShellWindow"),
+      baml.typeInfo(1, 1, "App.BoolToVisConverter"),
+      baml.attributeInfo(0, 0, 0, "Loaded"),
+      baml.attributeInfo(
+        1,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "Converter",
+      ),
+      baml.elementStart(0),
+      baml.routedEvent(0, "OnShellLoaded"),
+      baml.complexStart(knownProperty("ContentControl.Content")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("IsReady"),
+      baml.constructorParametersEnd(),
+      baml.complexStart(1),
+      baml.elementStart(1),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.event_handlers).toEqual([
+    {
+      element: 0,
+      element_type: "App.ShellWindow",
+      element_name: null,
+      connection_id: null,
+      event: "ShellWindow.Loaded",
+      handler: "OnShellLoaded",
+      class_name: "App.ShellWindow",
+    },
+  ]);
+  expect(document.bindings).toEqual([
+    {
+      element: 1,
+      property: "ContentControl.Content",
+      kind: "Binding",
+      path: "IsReady",
+      converter: "App.BoolToVisConverter",
+    },
+  ]);
+});
+
+it("preserves validation of legacy BAML documents without event_handlers or rich binding clauses", () => {
+  const decoded = decode(windowDocument());
+  const { event_handlers: _omitted, ...legacy } = decoded;
+  expect(bamlDocumentSchema.parse(legacy)).toEqual(legacy);
+});
+
+it("preserves StaticExtension converter members and nested TypeExtension ancestor types", () => {
+  const document = decode(
+    bamlDocument(
+      baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+      baml.typeInfo(0, 1, "App.MainWindow"),
+      baml.attributeInfo(
+        0,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "Converter",
+      ),
+      baml.attributeInfo(
+        1,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "RelativeSource",
+      ),
+      baml.attributeInfo(
+        2,
+        knownType("System.Windows.Markup.StaticExtension"),
+        0,
+        "Member",
+      ),
+      baml.attributeInfo(
+        3,
+        knownType("System.Windows.Data.RelativeSource"),
+        0,
+        "Mode",
+      ),
+      baml.attributeInfo(
+        4,
+        knownType("System.Windows.Data.RelativeSource"),
+        0,
+        "AncestorType",
+      ),
+      baml.attributeInfo(
+        5,
+        knownType("System.Windows.Markup.TypeExtension"),
+        0,
+        "TypeName",
+      ),
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      baml.complexStart(knownProperty("TextBlock.Text")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("Title"),
+      baml.constructorParametersEnd(),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.Markup.StaticExtension")),
+      baml.property(2, "local:Converters.BoolToVis"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.complexStart(1),
+      baml.elementStart(knownType("System.Windows.Data.RelativeSource")),
+      baml.property(3, "FindAncestor"),
+      baml.complexStart(4),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.property(5, "local:MainWindow"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.bindings).toEqual([
+    {
+      element: 1,
+      property: "TextBlock.Text",
+      kind: "Binding",
+      path: "Title",
+      converter: "{x:Static Member=local:Converters.BoolToVis}",
+      relative_source:
+        "{RelativeSource Mode=FindAncestor, AncestorType={x:Type TypeName=local:MainWindow}}",
+    },
+  ]);
+});
+
+it("refuses nested Binding extensions whose expanded text exceeds max_text_bytes", () => {
+  const depth = 60;
+  const openNest = Buffer.concat(
+    Array.from({ length: depth }, () =>
+      Buffer.concat([
+        baml.complexStart(1),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ]),
+    ),
+  );
+  const closeNest = Buffer.concat(
+    Array.from({ length: depth }, () =>
+      Buffer.concat([baml.elementEnd(), baml.complexEnd()]),
+    ),
+  );
+  const nestedInBinding = bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "RelativeSource",
+    ),
+    baml.attributeInfo(
+      1,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "AncestorType",
+    ),
+    baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+    baml.complexStart(knownProperty("TextBlock.Text")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.complexStart(0),
+    baml.elementStart(knownType("System.Windows.Data.RelativeSource")),
+    openNest,
+    closeNest,
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  const parsedBytes =
+    Buffer.byteLength("System.Windows.Controls.TextBlock") +
+    Buffer.byteLength("System.Windows.Data.Binding") +
+    Buffer.byteLength("TextBlock.Text") +
+    Buffer.byteLength("System.Windows.Data.RelativeSource") +
+    Buffer.byteLength("Binding.RelativeSource") +
+    depth *
+      (Buffer.byteLength("System.Windows.Markup.TypeExtension") +
+        Buffer.byteLength("RelativeSource.AncestorType"));
+  const expanded = `{RelativeSource${" AncestorType={x:Type".repeat(depth)}${"}".repeat(depth + 1)}`;
+  const maximum = parsedBytes + Buffer.byteLength(expanded) - 1;
+  expect(decode(nestedInBinding).bindings[0]?.relative_source).toBe(expanded);
+  expect(failure(nestedInBinding, { max_text_bytes: maximum })).toMatchObject({
+    kind: "limit",
+    field: "extension",
+    limit: { name: "max_text_bytes", maximum },
+  });
+});
+
+it("does not charge unused nested extensions against max_text_bytes", () => {
+  const depth = 250;
+  const nested = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Controls.ContentControl")),
+    ...Array.from({ length: depth }, () =>
+      Buffer.concat([
+        baml.complexStart(0),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ]),
+    ),
+    ...Array.from({ length: depth }, () =>
+      Buffer.concat([baml.elementEnd(), baml.complexEnd()]),
+    ),
+    baml.elementEnd(),
+  ]);
+  const document = bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "AncestorType",
+    ),
+    nested,
+  );
+  const decoded = decode(document);
+  expect(decoded.elements).toHaveLength(depth + 1);
+  expect(decoded.bindings).toEqual([]);
+  const tightBudget =
+    Buffer.byteLength("System.Windows.Controls.ContentControl", "utf8") +
+    depth *
+      (Buffer.byteLength("System.Windows.Markup.TypeExtension", "utf8") +
+        Buffer.byteLength("RelativeSource.AncestorType", "utf8")) +
+    256;
+  expect(
+    decode(document, { max_text_bytes: tightBudget }).elements,
+  ).toHaveLength(depth + 1);
+});
+
+it("retains nested resource-key properties inside static resources and charges them", () => {
+  const style = knownType("System.Windows.Style");
+  const document = bamlDocument(
+    baml.stringInfo(0, "Base"),
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.StaticResourceExtension"),
+      0,
+      "ResourceKey",
+    ),
+    baml.attributeInfo(
+      1,
+      knownType("System.Windows.ComponentResourceKey"),
+      0,
+      "TypeInTargetAssembly",
+    ),
+    baml.attributeInfo(
+      2,
+      knownType("System.Windows.Markup.TypeExtension"),
+      0,
+      "TypeName",
+    ),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    baml.deferable(
+      baml.keyString(0, 0),
+      baml.staticResourceStart(
+        knownType("System.Windows.StaticResourceExtension"),
+      ),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+      baml.complexStart(1),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.property(2, "local:Theme"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.staticResourceEnd(),
+      baml.elementStart(style),
+      baml.propertyWithStaticResourceId(knownProperty("Control.Background"), 0),
+      baml.elementEnd(),
+    ),
+    baml.elementEnd(),
+  );
+  const expanded =
+    "{ComponentResourceKey TypeInTargetAssembly={x:Type TypeName=local:Theme}}";
+  const decoded = decode(document);
+  expect(decoded.elements[4]?.properties).toEqual([
+    {
+      property: "Control.Background",
+      value_kind: "static-resource",
+      value: `{StaticResource ${expanded}}`,
+      converter: null,
+    },
+  ]);
+  expect(decoded.resource_references).toEqual([
+    {
+      element: 4,
+      property: "Control.Background",
+      kind: "StaticResource",
+      key: expanded,
+    },
+  ]);
+  const parsedBytes =
+    Buffer.byteLength("System.Windows.ResourceDictionary") +
+    Buffer.byteLength("System.Windows.StaticResourceExtension") +
+    Buffer.byteLength("System.Windows.ComponentResourceKey") +
+    Buffer.byteLength("StaticResourceExtension.ResourceKey") +
+    Buffer.byteLength("System.Windows.Markup.TypeExtension") +
+    Buffer.byteLength("ComponentResourceKey.TypeInTargetAssembly") +
+    Buffer.byteLength("TypeExtension.TypeName") +
+    Buffer.byteLength("local:Theme");
+  const maximum =
+    parsedBytes +
+    Buffer.byteLength("Base") +
+    Buffer.byteLength("TypeInTargetAssembly={x:Type TypeName=local:Theme}") +
+    Buffer.byteLength(expanded) -
+    1;
+  expect(failure(document, { max_text_bytes: maximum })).toMatchObject({
+    kind: "limit",
+    field: "extension",
+    limit: { name: "max_text_bytes", maximum },
   });
 });
 

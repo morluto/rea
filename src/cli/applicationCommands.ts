@@ -1,7 +1,7 @@
 import {
   CliOutcome,
   cliAnalysisFailure,
-  cliOutcomeFromProjection,
+  cliOutcomeFromResult,
 } from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
@@ -233,6 +233,6 @@ const registerEvidenceJsonCommand = ({
             : selected;
         },
       );
-      return cliOutcomeFromProjection(result, "Application workflow failed");
+      return cliOutcomeFromResult(result, "Application workflow failed");
     },
   );

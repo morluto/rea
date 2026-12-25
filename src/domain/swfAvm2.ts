@@ -160,11 +160,7 @@ export const inferAvm2 = (
       );
     if (typeof conditional === "string") return conditional;
     const source = new ScriptExpressions(budget);
-    const branches = new Avm2Branches(
-      source,
-      pools.strings,
-      !!limits.onFallthrough,
-    );
+    const branches = new Avm2Branches(source, pools, !!limits.onFallthrough);
     let scopes = conditional ? 2 : 0;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
@@ -354,7 +350,8 @@ export const inferAvm2 = (
       const conversion = conversions.get(op);
       const update = stackUpdates.get(op);
       const value = constants.get(op);
-      if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
+      if (op >= 0x0c && op <= 0x1a)
+        branches.branch(op, input, locals, limits.maxStack);
       else if (value)
         source.push(
           value,
@@ -401,7 +398,7 @@ export const inferAvm2 = (
             branches.startSwitch(input);
             break;
           case 0x2b:
-            locals.swap(branches.active);
+            locals.swap(branches.active, input.reader.bytes[input.offset]);
             break;
           case 0x2c: {
             const literal = source.string(input.index(pools.strings, false));
