@@ -93,7 +93,7 @@ const variableLength = (
   }
   const operands = pc + 1 + ((4 - ((pc + 1) % 4)) % 4);
   const fixedOperands = opcode === TABLESWITCH ? 12 : 8;
-  if (operands + fixedOperands >= code.length)
+  if (operands + fixedOperands > code.length)
     return err({ kind: "truncated-instruction", pc });
   if (opcode === TABLESWITCH) {
     const low = s4(code, operands + 4);

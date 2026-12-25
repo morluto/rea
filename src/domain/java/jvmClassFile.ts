@@ -103,7 +103,17 @@ const fixedConstantBytes: Readonly<Partial<Record<number, number>>> = {
   20: 2,
 };
 
+const debugAttributeNames: ReadonlySet<string> = new Set([
+  "SourceFile",
+  "SourceDebugExtension",
+  "LineNumberTable",
+  "LocalVariableTable",
+  "LocalVariableTypeTable",
+]);
+
 class ConstantPool {
+  #debugAttributes?: Map<number, string | null | false>;
+
   constructor(
     private readonly reader: BinaryReader,
     readonly offsets: Uint32Array,
@@ -128,6 +138,17 @@ class ConstantPool {
       this.reader.range(start, this.u2(slot), "JVM UTF-8 constant"),
     );
   };
+
+  debugAttributeName(slot: number): string | null | false {
+    const attributes = (this.#debugAttributes ??= new Map());
+    const cached = attributes.get(slot);
+    if (cached !== undefined) return cached;
+    const name = this.utf8(slot);
+    const result =
+      name === null || debugAttributeNames.has(name) ? name : false;
+    attributes.set(slot, result);
+    return result;
+  }
 
   readonly debugUtf8 = (slot: number): string | null =>
     this.hasTag(slot, 1) ? this.utf8(slot) : null;
@@ -421,7 +442,7 @@ const readDebugMethodCode = (
     offset,
     pool,
     (index, start, size) => {
-      const name = pool.utf8(index);
+      const name = pool.debugAttributeName(index);
       if (name === null) unreadableName = true;
       if (
         name === "LineNumberTable" ||
@@ -656,7 +677,7 @@ const parseJvmClassStructure = (
       debug === undefined
         ? undefined
         : (index, offset, length) => {
-            const name = pool.utf8(index);
+            const name = pool.debugAttributeName(index);
             if (name === null) debug.recordUnreadableClassAttribute();
             if (name === "SourceFile" || name === "SourceDebugExtension")
               debug.addClassAttribute(

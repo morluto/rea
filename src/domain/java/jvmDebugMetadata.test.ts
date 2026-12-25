@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { javaClassFileWithOverloads } from "../../../tests/fixtures/javaClassFile.js";
 import { jvmDebugClass } from "../../../tests/fixtures/jvmDebugClass.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -7,6 +7,7 @@ import {
   readJvmClassDebugMetadata,
 } from "./jvmClassFile.js";
 import type { JvmDebugMetadataOptions } from "./jvmDebugMetadata.js";
+import * as modifiedUtf8 from "./jvmModifiedUtf8.js";
 
 const inspect = (
   bytes: Uint8Array,
@@ -63,8 +64,10 @@ it("keeps exact method identities, ambiguous lines and distinct locals sharing a
     },
   });
   expect(
-    bytes.subarray(method.code_byte_offset!, method.code_byte_offset! + 3),
-  ).toEqual(Buffer.from([0x00, 0x00, 0xb1]));
+    bytes
+      .subarray(method.code_byte_offset!, method.code_byte_offset! + 3)
+      .equals(Buffer.from([0x00, 0x00, 0xb1])),
+  ).toBe(true);
 });
 
 it("repeats only the requested rows of an ambiguous line table", () => {
@@ -104,6 +107,41 @@ it("distinguishes local scope alignment and the two-slot boundary", () => {
       ],
     },
   });
+});
+
+it("keeps a local scope aligned when a complete empty switch ends the bytecode", () => {
+  const code = [
+    0xa7, 0, 4, 0xb1, 0x03, 0xab, 0, 0, 0xff, 0xff, 0xff, 0xfe, 0, 0, 0, 0,
+  ];
+  const bytes = jvmDebugClass({
+    code,
+    linePc: 4,
+    locals: [{ startPc: 4, length: 12, slot: 0, descriptor: "J" }],
+  });
+  expect(inspect(bytes).methods[0]).toMatchObject({
+    state: "present",
+    code_byte_length: 16,
+    local_variable_table: {
+      presence: "present",
+      rows: [{ scope: "aligned" }],
+    },
+  });
+});
+
+it("decodes a shared custom attribute name once across class and code tables", () => {
+  const decode = vi.spyOn(modifiedUtf8, "decodeJvmModifiedUtf8");
+  try {
+    const result = inspect(jvmDebugClass({ customAttribute: true }));
+    expect(result.source_file.presence).toBe("present");
+    expect(result.methods[0]?.state).toBe("present");
+    expect(
+      decode.mock.calls.filter(
+        ([bytes]) => Buffer.from(bytes).toString("ascii") === "ExampleNote",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    decode.mockRestore();
+  }
 });
 
 it("reports exhausted row delivery without returning a nonadvancing cursor", () => {
@@ -188,9 +226,11 @@ it("returns precise bounded ranges of an opaque debug extension", () => {
     sha256: sha256Hex(Buffer.from(opaque)),
     range: { offset: 0, bytes_hex: "534d4150", next_offset: 4 },
   });
-  expect(bytes.subarray(first.source_debug_extension.byte_offset!)).toEqual(
-    Buffer.from(opaque),
-  );
+  expect(
+    bytes
+      .subarray(first.source_debug_extension.byte_offset!)
+      .equals(Buffer.from(opaque)),
+  ).toBe(true);
   expect(
     inspect(bytes, { extensionOffset: 4 }).source_debug_extension.range,
   ).toEqual({ offset: 4, bytes_hex: "00fe", next_offset: null });

@@ -20,7 +20,6 @@ import {
 import { err, type Result } from "../../domain/result.js";
 import {
   ArtifactResourceScope,
-  ArtifactReaderFailure,
   artifactFileCeilingConstraint,
   malformedArtifact,
   translateArtifactFailure,
@@ -38,29 +37,6 @@ const limits = [
   "Local scopes are half-open bytecode ranges. Ambiguity and slot reuse lists describe the rows in this page.",
   "Original debug tables are separate from source locations inferred by a decompiler.",
 ];
-
-const readFailure = (cause: unknown, path: string): AnalysisError =>
-  classifyProviderFailure(cause, {
-    providerId: JVM_DEBUG_METADATA_PROVIDER.id,
-    operation,
-    file: {
-      path,
-      description: ".class file or JAR",
-      retainCompletedIdentity: true,
-      fileSize: (failure) =>
-        artifactFileCeilingConstraint(
-          operation,
-          failure,
-          {
-            name: "JVM class identity scan",
-            bytes: MAX_JVM_CLASS_IDENTITY_BYTES,
-          },
-          { max_class_bytes: MAX_JVM_CLASS_IDENTITY_BYTES },
-        ),
-    },
-    unclassified: (failure) =>
-      translateArtifactFailure(operation, path, failure),
-  });
 
 export class JvmDebugMetadataService {
   readonly #resources = new ArtifactResourceScope();
@@ -90,7 +66,30 @@ export class JvmDebugMetadataService {
       signal,
     ).then(
       (value) => ({ ok: true as const, value }),
-      (cause: unknown) => err(readFailure(cause, path)),
+      (cause: unknown) =>
+        err(
+          classifyProviderFailure(cause, {
+            providerId: JVM_DEBUG_METADATA_PROVIDER.id,
+            operation,
+            file: {
+              path,
+              description: ".class file or JAR",
+              retainCompletedIdentity: true,
+              fileSize: (failure) =>
+                artifactFileCeilingConstraint(
+                  operation,
+                  failure,
+                  {
+                    name: "JVM class identity scan",
+                    bytes: MAX_JVM_CLASS_IDENTITY_BYTES,
+                  },
+                  { max_class_bytes: MAX_JVM_CLASS_IDENTITY_BYTES },
+                ),
+            },
+            unclassified: (failure) =>
+              translateArtifactFailure(operation, path, failure),
+          }),
+        ),
     );
     if (!source.ok) return source;
     const { bytes, digest, selectedEntry } = source.value;

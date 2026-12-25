@@ -18,6 +18,7 @@ export const jvmDebugClass = (
     readonly trailingBytes?: number;
     readonly majorVersion?: number;
     readonly code?: readonly number[];
+    readonly customAttribute?: boolean;
   } = {},
 ): Buffer => {
   const out: number[] = [];
@@ -49,7 +50,7 @@ export const jvmDebugClass = (
   u4(0xcafebabe);
   u2(0);
   u2(options.majorVersion ?? 52);
-  u2(20);
+  u2(options.customAttribute ? 21 : 20);
   for (const text of utf8) {
     u1(1);
     u2(text.length);
@@ -72,6 +73,7 @@ export const jvmDebugClass = (
     "next",
     "Ljava/util/List<Ljava/lang/String;>;",
     "Ljava/util/List;",
+    ...(options.customAttribute ? ["ExampleNote"] : []),
   ]) {
     u1(1);
     u2(text.length);
@@ -116,6 +118,9 @@ export const jvmDebugClass = (
   const linePc = options.linePc ?? 0;
   const lines = [1, ...(options.additionalLines ?? [])];
   const lineBytes = 2 + lines.length * 4;
+  const customAttribute = options.customAttribute
+    ? [0, 20, 0, 0, 0, 1, 42]
+    : [];
   const subAttributes = [
     0,
     4,
@@ -132,6 +137,7 @@ export const jvmDebugClass = (
     ...(options.typedLocals === undefined
       ? []
       : table(11, options.typedLocals)),
+    ...customAttribute,
   ];
   const bytecode = options.code ?? [0xb1];
   const code = [
@@ -149,13 +155,18 @@ export const jvmDebugClass = (
     0,
     1 +
       (options.locals === null ? 0 : 1) +
-      (options.typedLocals === undefined ? 0 : 1),
+      (options.typedLocals === undefined ? 0 : 1) +
+      (options.customAttribute ? 1 : 0),
     ...subAttributes,
   ];
   u2(3);
   u4(code.length);
   out.push(...code);
-  u2(options.sourceExtension === undefined ? 1 : 2);
+  u2(
+    1 +
+      (options.sourceExtension === undefined ? 0 : 1) +
+      (options.customAttribute ? 1 : 0),
+  );
   u2(14);
   u4(2);
   u2(15);
@@ -164,6 +175,7 @@ export const jvmDebugClass = (
     u4(options.sourceExtension.length);
     out.push(...options.sourceExtension);
   }
+  out.push(...customAttribute);
   return Buffer.concat([
     Buffer.from(out),
     Buffer.alloc(options.trailingBytes ?? 0),
