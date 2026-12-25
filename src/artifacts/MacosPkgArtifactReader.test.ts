@@ -1236,7 +1236,16 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     inflate.on("error", reject);
   });
   Readable.from([compressed]).pipe(inflate);
-  await expect(done).rejects.toMatchObject({ reason: "limit" });
+  await expect(done).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 16,
+      lower_bound: expect.any(Number),
+    },
+  });
+  await expect(done).rejects.not.toHaveProperty("readerLimit.required_value");
   expect(received).toBeLessThanOrEqual(16);
 });
 
