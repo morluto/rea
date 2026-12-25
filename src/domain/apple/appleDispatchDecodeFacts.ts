@@ -1,3 +1,5 @@
+import type { ParseFailure } from "../parseFailure.js";
+
 export type DispatchFacet =
   | "objc_class_method_ivar_metadata"
   | "binary_relative_pointers"
@@ -12,6 +14,7 @@ export interface DecodeIssue {
   readonly code: string;
   readonly location?: string;
   readonly message: string;
+  readonly failure?: ParseFailure;
 }
 
 export interface FacetDecodeFacts {
@@ -27,9 +30,11 @@ export const issue = (
   code: string,
   message: string,
   location?: string,
+  failure?: ParseFailure,
 ): DecodeIssue => ({
   facet,
   code,
   message,
   ...(location === undefined ? {} : { location }),
+  ...(failure === undefined ? {} : { failure }),
 });

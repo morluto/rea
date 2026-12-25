@@ -2,6 +2,7 @@ import { BinaryReader } from "../binaryContainer.js";
 import {
   isHostLimitFailure,
   malformedInput,
+  ParseFailureError,
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
@@ -1042,6 +1043,20 @@ const resolveLegacyRebase = (
   };
 };
 
+const streamDecodeIssue = (
+  code: "rebase_stream_decode_failed" | "bind_stream_decode_failed",
+  message: string,
+  cause: unknown,
+): DecodeIssue => {
+  const failure =
+    cause instanceof ParseFailureError ? cause.failure : undefined;
+  const location =
+    failure?.offset === undefined
+      ? undefined
+      : `0x${failure.offset.toString(16)}`;
+  return issue("pointer_fixups", code, message, location, failure);
+};
+
 function* parseLegacyRebasesSteps(
   image: FixupImage,
   streams: FixupCommands["rebases"],
@@ -1052,6 +1067,7 @@ function* parseLegacyRebasesSteps(
     workRemaining: workBudget,
   };
   const failures: string[] = [];
+  const issues: DecodeIssue[] = [];
   let decoded = 0;
   let unreadBytes = 0;
   for (const stream of streams) {
@@ -1060,16 +1076,18 @@ function* parseLegacyRebasesSteps(
       decoded++;
     } catch (cause: unknown) {
       if (isHostLimitFailure(cause)) throw cause;
-      failures.push(`rebase opcodes: ${errorMessage(cause)}`);
+      const message = `rebase opcodes: ${errorMessage(cause)}`;
+      failures.push(message);
+      issues.push(
+        streamDecodeIssue("rebase_stream_decode_failed", message, cause),
+      );
       unreadBytes += stream.size;
     }
   }
   return {
     membership: index.bitmap,
     failures,
-    issues: failures.map((message) =>
-      issue("pointer_fixups", "rebase_stream_decode_failed", message),
-    ),
+    issues,
     examined: streams.length,
     decoded,
     unreadBytes,
@@ -1441,6 +1459,7 @@ function* parseLegacyBindsSteps(
 ): Generator<void, BindFacts, void> {
   const runs: BindRun[] = [];
   const failures: string[] = [];
+  const issues: DecodeIssue[] = [];
   let decoded = 0;
   for (const stream of streams) {
     try {
@@ -1448,13 +1467,14 @@ function* parseLegacyBindsSteps(
       decoded++;
     } catch (cause: unknown) {
       if (isHostLimitFailure(cause)) throw cause;
-      failures.push(`${stream.stream} bind opcodes: ${errorMessage(cause)}`);
+      const message = `${stream.stream} bind opcodes: ${errorMessage(cause)}`;
+      failures.push(message);
+      issues.push(
+        streamDecodeIssue("bind_stream_decode_failed", message, cause),
+      );
     }
   }
   const complete = failures.length === 0;
-  const issues = failures.map((message) =>
-    issue("pointer_fixups", "bind_stream_decode_failed", message),
-  );
   for (const run of runs) {
     const { binding } = run;
     if (binding.kind !== "unsupported") continue;

@@ -1904,6 +1904,24 @@ describe("legacy bind operand decoding", () => {
     expect(fixups.failures).toEqual([
       "bind bind opcodes: Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
     ]);
+    expect(fixups.issues).toEqual([
+      {
+        facet: "pointer_fixups",
+        code: "bind_stream_decode_failed",
+        location: "0x7009",
+        message:
+          "bind bind opcodes: Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
+        failure: {
+          kind: "truncated",
+          format: "macho",
+          detail:
+            "Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
+          offset: 28681,
+          field: "bind opcode operand",
+          extent: { availableBytes: 1, requiredBytes: 2 },
+        },
+      },
+    ]);
   });
 
   it("reports file offsets and byte bounds on truncated bind symbols and rebase ULEB operands", () => {
@@ -1922,6 +1940,24 @@ describe("legacy bind operand decoding", () => {
     expect(bindFixups.failures).toEqual([
       "bind bind opcodes: Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
     ]);
+    expect(bindFixups.issues).toEqual([
+      {
+        facet: "pointer_fixups",
+        code: "bind_stream_decode_failed",
+        location: "0x2",
+        message:
+          "bind bind opcodes: Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
+        failure: {
+          kind: "truncated",
+          format: "macho",
+          detail:
+            "Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
+          offset: 2,
+          field: "bind symbol",
+          extent: { availableBytes: 2, requiredBytes: 3 },
+        },
+      },
+    ]);
 
     const truncatedRebase = Buffer.from([0xff, 0x11, 0x30, 0x80]);
     const rebaseFixups = parsePointerFixups(
@@ -1937,6 +1973,24 @@ describe("legacy bind operand decoding", () => {
     );
     expect(rebaseFixups.failures).toEqual([
       "rebase opcodes: Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
+    ]);
+    expect(rebaseFixups.issues).toEqual([
+      {
+        facet: "pointer_fixups",
+        code: "rebase_stream_decode_failed",
+        location: "0x3",
+        message:
+          "rebase opcodes: Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
+        failure: {
+          kind: "truncated",
+          format: "macho",
+          detail:
+            "Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
+          offset: 3,
+          field: "rebase opcode operand",
+          extent: { availableBytes: 1, requiredBytes: 2 },
+        },
+      },
     ]);
   });
 
