@@ -42,6 +42,8 @@
 
 - Restore Fish filename completion when REA has no matching completion suggestion. [#23986](https://github.com/morluto/rea/issues/23986).
 
+- Restore Zsh filename completion when REA has no matching completion suggestion. [#24033](https://github.com/morluto/rea/issues/24033).
+
 - Report unknown coverage in `inspect_native_initializers` for ELF slots with an unknown relocation width, including named imports. [#23578](https://github.com/morluto/rea/pull/23578). Thanks @Ali-Raza-Arain.
 
 - Stop Ghidra's threads from changing the functions listed for a MIPS program between runs, by analyzing it on one thread.
@@ -82,9 +84,13 @@
 
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
+- [Extract SWF event sounds](docs/guides/artifacts/swf-artifacts.md#extract-event-sounds) by character ID. MP3 files keep their original frame bytes. The signed playback offset appears separately in the inventory.
+
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. You can extract the original bytecode even when the reader cannot reconstruct a method. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Read AMF0 packet headers, messages and values in SWF binary data. Each extracted file keeps its original bytes.
+- Read AMF0 and AMF3 packet headers, messages and values in SWF binary data. Each extracted file keeps its original bytes.
+
+- [Preview a trusted local SWF](docs/guides/artifacts/swf-artifacts.md#preview-a-trusted-movie-with-ruffle) from a checkout with a user-supplied Ruffle Web build and Chromium. Save a frame and a bounded trace in a new directory.
 
 - Follow initialization actions, sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including key conditions and multiple handlers. This includes [images placed by class name](https://github.com/morluto/rea/pull/23866) without a character ID in `PlaceObject3` and `PlaceObject4`. Thanks @XiaoBinGan.
 
@@ -259,6 +265,8 @@
 
 - Fit retained PTX text and metadata within the response budget and return a continuation when more text remains. [#22927](https://github.com/morluto/rea/pull/22927). Thanks @MalikAhed.
 
+- Reuse catalog digests for the Android, Web and Electron, .NET and firmware MCP tool packs on the first session status request. Custom family selections and schema budgets still use their own digests. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Skip hashing the tool catalog when the first tool cannot fit on a `tools/list` page. REA still checks every continuation against the current catalog. [#23567](https://github.com/morluto/rea/pull/23567). Thanks @ShuaixinHuang.
 
 - Bound batch decompile pseudocode pages by response bytes and return a batch summary when the minimum page exceeds the allowance. [#23204](https://github.com/morluto/rea/pull/23204). Thanks @XiaoBinGan.
@@ -362,6 +370,8 @@
 - Select ESP-IDF NVS namespace definitions by page sequence number and entry index. The decoded-size limit accounts for the retained name. [#22828](https://github.com/morluto/rea/pull/22828). Thanks @Plastic-time.
 
 - Run the real-browser and browser source-map checks when browser script export changes.
+
+- Run the web runtime and source map verifiers when their shared browser MCP helper changes.
 
 - Run real source-map verification for changes to the MCP source location binding.
 
@@ -987,6 +997,8 @@
 
 - Keep npm test lifecycle hooks in the same CI lanes as their test scripts. [#21734](https://github.com/morluto/rea/pull/21734). Thanks @XiaoBinGan.
 
+- Run the Apple artifact, Go, EVM, APK signature, recorded crash, and SQLite checks when their shared offline MCP bindings change.
+
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
 - Identify stripped programs built with Zig 0.15 or later and runtime safety checks in `identify_native_toolchain`. Zig 0.15 reworded the integer cast panic text that the tool looks for, so these programs were reported as `unknown`. Thanks @mvanhorn.
@@ -1111,6 +1123,8 @@
 ### ⚠ BREAKING CHANGES
 
 - Expose IL2CPP file, output, native-image, structure and linking budgets as per-call parameters. Refusals now identify the controlling parameter and retain available source Evidence; existing defaults are preserved. [#14872](https://github.com/morluto/rea/pull/14872). Thanks @Plastic-time.
+
+- Set `max_xml_nodes` and `max_json_values` per VSIX inspection. Manifest count refusals now identify the adjustable control in `details.limit`. Consumers should read the first excess from `details.reported_limits.lower_bound` in place of `required`. The defaults are unchanged.
 
 - Add the per-call max_candidate_bytes budget for ELF debug-link inspection. Candidates above that budget now return a typed refusal with retained image Evidence instead of an unreadable-candidate success. The default remains 4,294,967,295 bytes. [#14863](https://github.com/morluto/rea/pull/14863). Thanks @Plastic-time.
 

@@ -43,16 +43,10 @@ const nativeRegistrar = (
   return <Contract extends (typeof NATIVE_TOOL_CONTRACTS)[number]>(
     contract: Contract,
     projection: NoInfer<
-      Parameters<typeof registerContractCommand<Contract, unknown>>[3]
+      Parameters<typeof registerContractCommand<Contract>>[3]
     >,
   ): void =>
-    registerContractCommand<Contract, unknown>(
-      cli,
-      logger,
-      contract,
-      projection,
-      run,
-    );
+    registerContractCommand<Contract>(cli, logger, contract, projection, run);
 };
 
 type NativeRegistrar = ReturnType<typeof nativeRegistrar>;
