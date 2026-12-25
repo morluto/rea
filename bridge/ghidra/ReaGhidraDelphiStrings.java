@@ -1,5 +1,5 @@
+import ghidra.app.util.bin.format.pe.ResourceDataDirectory;
 import ghidra.program.model.address.Address;
-import ghidra.program.model.address.AddressOutOfBoundsException;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryAccessException;
@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.BiConsumer;
 
 final class ReaGhidraDelphiStrings {
     static final String ANSI_LAYOUT = "delphi_ansi_literal";
@@ -28,13 +27,15 @@ final class ReaGhidraDelphiStrings {
         "This program must be run under Win".getBytes(StandardCharsets.US_ASCII);
     private static final String RESOURCE_SECTION = ".rsrc";
     private static final int STUB_SEARCH_BYTES = 512;
-    private static final int LITERAL_REFERENCE_COUNT = -1;
+    private static final long LITERAL_REFERENCE_COUNT = 0xffffffffL;
     private static final int WORD_BYTES = 4;
     private static final int PREFIX_BYTES = 8;
     private static final int SCAN_BYTES = 1 << 20;
     private static final int TYPED_PREFIX_BYTES = 12;
+    private static final int NO_CODE_PAGE = 0;
+    private static final int FIRST_WINDOWS_CODE_PAGE = 874;
     private static final int UTF16_CODE_PAGE = 1200;
-    private static final int UTF8_CODE_PAGE = 65001;
+    private static final int RAW_CODE_PAGE = 0xffff;
 
     record Literal(
         Address address,
@@ -47,36 +48,60 @@ final class ReaGhidraDelphiStrings {
 
     private record Encoding(String name, Charset charset, boolean inferred) {}
 
+    private record Candidate(Address prefix, Address address, int byteLength, boolean unicode, int codePage) {
+        Address terminator() {
+            return address.add(byteLength);
+        }
+    }
+
+    private interface WordVisitor {
+        void accept(Address address, long value);
+    }
+
     private final TreeMap<Address, Literal> literals = new TreeMap<>();
 
     static ReaGhidraDelphiStrings read(Program program, TaskMonitor monitor) throws CancelledException {
         ReaGhidraDelphiStrings result = new ReaGhidraDelphiStrings();
         if (program.getLanguage().isBigEndian() || !isBorland(program)) return result;
-        String ansiCharset = ansiCharset(program);
-        Map<Integer, Literal> unreferenced = new HashMap<>();
-        for (MemoryBlock block : loadedBlocks(program)) {
-            scan(program, block, 0, monitor, (address, value) -> {
+        List<MemoryBlock> blocks = loadedBlocks(program);
+        TreeMap<Address, Candidate> used = new TreeMap<>();
+        Map<Long, Candidate> unreferenced = new HashMap<>();
+        for (MemoryBlock block : blocks) {
+            scan(block, WORD_BYTES, 0, monitor, (address, value) -> {
                 if (value != LITERAL_REFERENCE_COUNT) return;
-                Literal literal = literalAt(program, block, address, ansiCharset);
-                if (literal == null) return;
-                if (hasDataReference(program, literal.address())) result.add(literal);
-                else unreferenced.put((int) literal.address().getOffset(), literal);
+                Candidate candidate = candidateAt(program, block, address);
+                if (candidate == null) return;
+                if (hasDataReference(program, candidate.address())) used.put(candidate.address(), candidate);
+                else unreferenced.put(candidate.address().getOffset(), candidate);
             });
         }
-        if (unreferenced.isEmpty()) return result;
-        for (MemoryBlock block : loadedBlocks(program)) {
-            for (int phase = 0; phase < WORD_BYTES; phase++) {
-                scan(program, block, phase, monitor, (address, value) -> {
-                    Literal literal = unreferenced.get(value);
-                    if (literal != null) result.add(literal);
+        int pointerBytes = program.getDefaultPointerSize() == Long.BYTES ? Long.BYTES : WORD_BYTES;
+        for (MemoryBlock block : blocks) {
+            for (int phase = 0; phase < pointerBytes && !unreferenced.isEmpty(); phase++) {
+                scan(block, pointerBytes, phase, monitor, (address, value) -> {
+                    Candidate candidate = unreferenced.get(value);
+                    if (candidate != null) used.put(candidate.address(), candidate);
                 });
             }
         }
+        result.decode(program, used, monitor);
         return result;
     }
 
-    private void add(Literal literal) {
-        literals.put(literal.address(), literal);
+    private void decode(Program program, TreeMap<Address, Candidate> used, TaskMonitor monitor)
+        throws CancelledException {
+        String programCharset = programCharset(program);
+        Address following = null;
+        for (Candidate candidate : used.descendingMap().values()) {
+            monitor.checkCancelled();
+            boolean overlaps = following != null && candidate.address().hasSameAddressSpace(following) &&
+                candidate.terminator().compareTo(following) >= 0;
+            if (overlaps) continue;
+            Literal literal = literal(program, candidate, programCharset);
+            if (literal == null) continue;
+            literals.put(literal.address(), literal);
+            following = candidate.prefix();
+        }
     }
 
     private static List<MemoryBlock> loadedBlocks(Program program) {
@@ -87,15 +112,15 @@ final class ReaGhidraDelphiStrings {
     }
 
     private static void scan(
-        Program program,
         MemoryBlock block,
+        int width,
         int phase,
         TaskMonitor monitor,
-        BiConsumer<Address, Integer> visit
+        WordVisitor visit
     ) throws CancelledException {
-        long skip = Math.floorMod(phase - block.getStart().getOffset(), (long) WORD_BYTES);
+        long skip = Math.floorMod(phase - block.getStart().getOffset(), (long) width);
         byte[] bytes = new byte[SCAN_BYTES];
-        for (long offset = skip; offset + WORD_BYTES <= block.getSize(); offset += SCAN_BYTES) {
+        for (long offset = skip; offset + width <= block.getSize(); offset += SCAN_BYTES) {
             monitor.checkCancelled();
             Address start = block.getStart().add(offset);
             int read;
@@ -106,9 +131,10 @@ final class ReaGhidraDelphiStrings {
                 return;
             }
             ByteBuffer words = ByteBuffer.wrap(bytes, 0, read).order(ByteOrder.LITTLE_ENDIAN);
-            while (words.remaining() >= WORD_BYTES) {
+            while (words.remaining() >= width) {
                 int position = words.position();
-                visit.accept(start.add(position), words.getInt());
+                long value = width == Long.BYTES ? words.getLong() : Integer.toUnsignedLong(words.getInt());
+                visit.accept(start.add(position), value);
             }
         }
     }
@@ -138,37 +164,41 @@ final class ReaGhidraDelphiStrings {
         return program.getMemory().findBytes(start, end, BORLAND_STUB, null, true, TaskMonitor.DUMMY) != null;
     }
 
-    private static String ansiCharset(Program program) {
-        MemoryBlock resources = program.getMemory().getBlock(RESOURCE_SECTION);
-        if (resources == null || !resources.isInitialized()) return DEFAULT_ANSI_CHARSET;
-        byte[] key = "Translation\0".getBytes(StandardCharsets.UTF_16LE);
-        Address found = program.getMemory().findBytes(
-            resources.getStart(), resources.getEnd(), key, null, true, TaskMonitor.DUMMY);
-        if (found == null) return DEFAULT_ANSI_CHARSET;
-        long value = found.subtract(resources.getStart()) + key.length;
-        value += Math.floorMod(-value, (long) WORD_BYTES);
+    private static String programCharset(Program program) {
+        String translation = program.getOptions(Program.PROGRAM_INFO)
+            .getString(ResourceDataDirectory.getPeResourceProperty("Translation"), null);
+        if (translation == null) return DEFAULT_ANSI_CHARSET;
         try {
-            int codePage = Short.toUnsignedInt(
-                program.getMemory().getShort(resources.getStart().add(value + 2)));
-            String charset = charsetName(codePage);
+            int codePage = Integer.parseUnsignedInt(translation, 16) >>> 16;
+            String charset = codePage == UTF16_CODE_PAGE ? null : charsetName(codePage);
             return charset == null ? DEFAULT_ANSI_CHARSET : charset;
         }
-        catch (MemoryAccessException | AddressOutOfBoundsException exception) {
+        catch (NumberFormatException exception) {
             return DEFAULT_ANSI_CHARSET;
         }
     }
 
     private static String charsetName(int codePage) {
-        String name = codePage == UTF8_CODE_PAGE ? "UTF-8" : "windows-" + codePage;
+        String name = switch (codePage) {
+            case 20127 -> "US-ASCII";
+            case 20866 -> "KOI8-R";
+            case 21866 -> "KOI8-U";
+            case 20932, 51932 -> "EUC-JP";
+            case 51949 -> "EUC-KR";
+            case 54936 -> "GB18030";
+            case 65001 -> "UTF-8";
+            default -> {
+                if (codePage > 28590 && codePage < 28606) yield "ISO-8859-" + (codePage - 28590);
+                String oem = "cp" + codePage;
+                yield codePage < FIRST_WINDOWS_CODE_PAGE && Charset.isSupported(oem)
+                    ? Charset.forName(oem).name()
+                    : "windows-" + codePage;
+            }
+        };
         return Charset.isSupported(name) ? name : null;
     }
 
-    private static Literal literalAt(
-        Program program,
-        MemoryBlock block,
-        Address prefix,
-        String ansiCharset
-    ) {
+    private static Candidate candidateAt(Program program, MemoryBlock block, Address prefix) {
         if (block.getEnd().subtract(prefix) < PREFIX_BYTES) return null;
         Memory memory = program.getMemory();
         try {
@@ -185,23 +215,33 @@ final class ReaGhidraDelphiStrings {
             for (int index = 0; index < terminatorBytes; index++) {
                 if (memory.getByte(address.add(byteLength + index)) != 0) return null;
             }
-            byte[] bytes = new byte[Math.toIntExact(byteLength)];
-            if (memory.getBytes(address, bytes) != bytes.length) return null;
-            Encoding encoding = unicode
-                ? new Encoding("UTF-16LE", StandardCharsets.UTF_16LE, false)
-                : ansiEncoding(bytes, elementSize == 1 ? charsetName(codePage) : null, ansiCharset);
-            return new Literal(
-                address,
-                new String(bytes, encoding.charset()),
-                unicode ? UNICODE_LAYOUT : ANSI_LAYOUT,
-                encoding.name(),
-                encoding.inferred(),
-                bytes.length
-            );
+            boolean declared = elementSize == 1 && codePage != RAW_CODE_PAGE;
+            return new Candidate(prefix, address, Math.toIntExact(byteLength), unicode, declared ? codePage : NO_CODE_PAGE);
         }
         catch (MemoryAccessException exception) {
             return null;
         }
+    }
+
+    private static Literal literal(Program program, Candidate candidate, String programCharset) {
+        byte[] bytes = new byte[candidate.byteLength()];
+        try {
+            if (program.getMemory().getBytes(candidate.address(), bytes) != bytes.length) return null;
+        }
+        catch (MemoryAccessException exception) {
+            return null;
+        }
+        Encoding encoding = candidate.unicode()
+            ? new Encoding("UTF-16LE", StandardCharsets.UTF_16LE, false)
+            : ansiEncoding(bytes, candidate.codePage(), programCharset);
+        return new Literal(
+            candidate.address(),
+            new String(bytes, encoding.charset()),
+            candidate.unicode() ? UNICODE_LAYOUT : ANSI_LAYOUT,
+            encoding.name(),
+            encoding.inferred(),
+            bytes.length
+        );
     }
 
     private static boolean hasDataReference(Program program, Address address) {
@@ -211,11 +251,15 @@ final class ReaGhidraDelphiStrings {
         return false;
     }
 
-    private static Encoding ansiEncoding(byte[] bytes, String declared, String programCharset) {
+    private static Encoding ansiEncoding(byte[] bytes, int codePage, String programCharset) {
         boolean ascii = true;
         for (byte value : bytes) ascii &= value >= 0;
         if (ascii) return new Encoding("US-ASCII", StandardCharsets.US_ASCII, false);
-        String name = declared == null ? programCharset : declared;
-        return new Encoding(name, Charset.forName(name), declared == null);
+        if (codePage == NO_CODE_PAGE)
+            return new Encoding(programCharset, Charset.forName(programCharset), true);
+        String declared = charsetName(codePage);
+        return declared == null
+            ? new Encoding("code page " + codePage, StandardCharsets.US_ASCII, false)
+            : new Encoding(declared, Charset.forName(declared), false);
     }
 }

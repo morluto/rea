@@ -13,6 +13,11 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { withLoggedVerifierMcpClient } from "./lib/verifier-mcp-owner.mjs";
+import {
+  assertVerifierCleanupComplete,
+  completeVerifierRun,
+  createVerifierRun,
+} from "./lib/verifier-run.mjs";
 
 const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 if (installation.status !== "available")
@@ -30,15 +35,23 @@ const facts = (encoding, byteLength, layout, status) => ({
 });
 const ansi = "delphi_ansi_literal";
 
+const run = createVerifierRun();
 const fixture = await VerifierFixture.open({
   prefix: "rea-delphi-strings-",
   private: false,
 });
+fixture.releaseAfter(async () => {
+  const { process_lineage: lineage } = await completeVerifierRun(run);
+  assertVerifierCleanupComplete(lineage);
+});
 await withVerifierFixture(fixture, async () => {
   const delphi = buildDelphiStringsFixture();
+  const wide = buildDelphiStringsFixture({ wide: true });
   const other = buildDelphiStringsFixture({ borland: false });
   const path = join(fixture.path, "delphi.exe");
   const otherPath = join(fixture.path, "other.exe");
+  const widePath = join(fixture.path, "wide.exe");
+  await writeFile(widePath, wide.bytes, { mode: 0o600 });
   await writeFile(path, delphi.bytes, { mode: 0o600 });
   await writeFile(otherPath, other.bytes, { mode: 0o600 });
   const { addresses } = delphi;
@@ -52,7 +65,11 @@ await withVerifierFixture(fixture, async () => {
     row("cyrillic", "Нет", facts("windows-1251", 3, ansi, "inferred")),
     row("declared", "né", facts("windows-1252", 2, ansi)),
     row("unicode", "Hello", facts("UTF-16LE", 10, "delphi_unicode_literal")),
+    row("oem", "Нет", facts("IBM866", 3, ansi)),
+    row("latin", "né", facts("ISO-8859-1", 2, ansi)),
+    row("unsupported", "n\ufffd", facts("code page 57002", 2, ansi)),
     row("pointed", "clMaroon", facts("US-ASCII", 8, ansi)),
+    row("inner", "innermst", facts("US-ASCII", 8, ansi)),
   ];
 
   await withLoggedVerifierMcpClient(
@@ -87,10 +104,10 @@ await withVerifierFixture(fixture, async () => {
 
       await call("open_binary", { path, provider_id: "ghidra" });
       assert.deepEqual(await delphiRows(), expected);
-      assert.deepEqual(
-        await result("search_strings", { pattern: "нет" }),
-        expected.slice(1, 2),
-      );
+      assert.deepEqual(await result("search_strings", { pattern: "нет" }), [
+        expected[1],
+        expected[4],
+      ]);
       const dossier = functionDossierSchema.parse(
         await result("analyze_function", {
           procedure: hex(delphi.entry),
@@ -101,14 +118,23 @@ await withVerifierFixture(fixture, async () => {
         dossier.referenced_strings
           .filter(({ string }) => string?.layout !== undefined)
           .map(({ source_address: _source, ...literal }) => literal),
-        expected.slice(0, 4),
+        expected.slice(0, 7),
       );
 
       await call("open_binary", { path: otherPath, provider_id: "ghidra" });
       assert.deepEqual(await delphiRows(), []);
+
+      await call("open_binary", { path: widePath, provider_id: "ghidra" });
+      assert.deepEqual(await delphiRows(), [
+        {
+          address: hex(wide.addresses.pointed),
+          value: "clMaroon",
+          string: facts("US-ASCII", 8, ansi),
+        },
+      ]);
     },
   );
 });
 console.log(
-  "PASS Delphi string literals: short, code page, UTF-16 and pointer-table text; rejected decoys and non-Borland program",
+  "PASS Delphi string literals: short, code page, UTF-16 and pointer-table text; rejected decoys, overlaps, 64-bit near-pointers and non-Borland program",
 );

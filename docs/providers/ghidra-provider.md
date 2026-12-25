@@ -160,6 +160,8 @@ These rows have a `layout` in their `string` facts:
   page from the version information, or `windows-1252` when there is none, and
   reports `encoding_status: "inferred"`. If the text looks wrong, read the bytes
   with `read_bytes` and decode them with another code page.
+  An encoding such as `code page 57002` means that REA cannot decode the code page
+  the literal declares, and characters outside ASCII are shown as the replacement character.
 - `delphi_unicode_literal`: UTF-16 text from Delphi 2009 and later.
 
 A literal replaces the Ghidra strings that start inside it.
