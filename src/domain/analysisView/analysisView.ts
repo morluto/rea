@@ -1,6 +1,9 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactComparisonView } from "./artifactComparisonView.js";
-import { projectBundleComparisonView } from "./bundleComparisonView.js";
+import {
+  projectBundleComparisonView,
+  projectBundleComparisonViewSteps,
+} from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectNetTraceView } from "./netTraceView.js";
@@ -37,8 +40,10 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
-import { fileStringsSchema } from "../native/fileStrings.js";
-import { projectFileStringsView } from "./fileStringsView.js";
+import {
+  projectFileStringsView,
+  projectFileStringsViewSteps,
+} from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
@@ -184,6 +189,27 @@ export function* prepareJavaScriptFactGroupsProjector(
   return () => result;
 }
 
+export function* prepareReportArrayProjector(
+  parent: AnalysisViewParent,
+  view: Extract<
+    AnalysisViewRequest,
+    { readonly kind: "bundle-comparison" | "file-strings" }
+  >,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  switch (view.kind) {
+    case "bundle-comparison": {
+      if (parent.operation !== "compare_bundles") return undefined;
+      const result = yield* projectBundleComparisonViewSteps(parent, view);
+      return () => result;
+    }
+    case "file-strings": {
+      if (parent.operation !== "inspect_file_strings") return undefined;
+      const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+  }
+}
+
 const unsupportedParent = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -223,7 +249,7 @@ const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
-  inspect_file_strings: parsed(fileStringsSchema, projectFileStringsView),
+  inspect_file_strings: projectFileStringsView,
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,
