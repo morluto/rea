@@ -49,6 +49,7 @@ class IdleFront {
     this.backend = undefined;
     this.cache = undefined;
     this.clientInitializeParams = undefined;
+    this.protocolVersion = undefined;
     this.loggingLevelParams = undefined;
     this.pendingClientRequests = new Map();
     this.pendingBackendRequests = new Set();
@@ -60,29 +61,29 @@ class IdleFront {
   }
 
   async run() {
-    this.output.on("error", () => this.onClientGone());
-    const inputDone = new Promise((done) => {
-      readFrames(
-        this.input,
-        (line) => this.onClientLine(line),
-        (failure) => {
-          if (failure !== undefined) this.writeStderr(`${failure}\n`);
-          done(failure === undefined ? 0 : 1);
-        },
-      );
+    const exit = new Promise((resolve) => {
+      const disconnect = (failure) => {
+        if (this.clientClosed) return;
+        this.clientClosed = true;
+        this.pendingClientRequests.clear();
+        if (this.backend)
+          this.failBackendRequests(this.backend, "client disconnected");
+        if (failure !== undefined) this.writeStderr(text(failure) + "\n");
+        resolve(failure === undefined ? 0 : 1);
+      };
+      this.output.on("error", disconnect);
+      this.output.once("close", () => disconnect());
+      readFrames(this.input, (line) => this.onClientLine(line), disconnect);
     });
-    const exitCode = await inputDone;
-    this.clientClosed = true;
-    await this.forwardChain;
-    return (await this.stopBackend()) ? exitCode : 1;
-  }
-
-  onClientGone() {
-    this.clientClosed = true;
+    const exitCode = await exit;
     this.input.destroy?.();
+    const stopped = this.stopBackend();
+    await this.forwardChain;
+    return (await stopped) ? exitCode : 1;
   }
 
   onClientLine(line) {
+    if (this.clientClosed) return;
     const message = parseFrame(line);
     if (message === undefined || Array.isArray(message)) {
       this.forward(line, requestIdsOf(message));
@@ -122,13 +123,13 @@ class IdleFront {
       });
     }
     if (method === "ping" && !this.backendIsLive()) {
-      this.replies.replyResult(message.id, {});
+      this.replies.replyCompletion(message, this.protocolVersion);
       return;
     }
     if (method === "logging/setLevel") {
       this.loggingLevelParams = message.params;
       if (!this.backendIsLive() && this.queuedForwards === 0) {
-        this.replies.replyResult(message.id, {});
+        this.replies.replyCompletion(message, this.protocolVersion);
         return;
       }
     }
@@ -153,14 +154,17 @@ class IdleFront {
       capabilities: params.capabilities,
     });
     if (this.cache.initialize !== undefined) {
+      this.protocolVersion = JSON.parse(this.cache.initialize).protocolVersion;
       this.replies.replyResultText(message.id, this.cache.initialize);
       return;
     }
     this.enqueue(async () => {
       try {
         const backend = await this.ensureBackend();
-        this.replies.replyResult(message.id, backend.initializeResult);
+        if (backend && !this.clientClosed)
+          this.replies.replyResult(message.id, backend.initializeResult);
       } catch (failure) {
+        if (this.clientClosed) return;
         this.replies.replyError(
           message.id,
           `REA backend failed to start: ${text(failure)}`,
@@ -172,6 +176,7 @@ class IdleFront {
   adoptSessionShape(handshake, shape) {
     if (this.cache?.handshake === "initialize") return;
     this.servedFromCache.clear();
+    this.protocolVersion = shape.protocolVersion;
     this.cache = new IdleCatalog(
       this.cacheDirectory,
       this.backendSpec,
@@ -198,7 +203,7 @@ class IdleFront {
     this.enqueue(async () => {
       try {
         const backend = await this.ensureBackend(cancelled);
-        if (backend === undefined || cancelled()) return;
+        if (backend === undefined || this.clientClosed || cancelled()) return;
         if (backend.state !== "live")
           throw new Error("it stopped before the request was sent");
         for (const request of requests) request.backend = backend;
@@ -230,17 +235,23 @@ class IdleFront {
       throw new Error(
         "The previous MCP backend is still cleaning up. Retry after it exits.",
       );
-    if (cancelled?.()) return;
+    if (this.clientClosed || cancelled?.()) return;
     const backend = (this.backend ??= this.startBackend());
-    await backend.ready;
-
     if (
       this.clientInitializeParams !== undefined &&
       backend.initializeResult === undefined
     ) {
-      backend.ready = this.initializeBackend(backend);
-      backend.ready.catch(() => this.killBackend(backend));
-      await backend.ready;
+      try {
+        await this.initializeBackend(backend);
+      } catch (failure) {
+        void this.stopBackend();
+        throw failure;
+      }
+    }
+    if (this.clientClosed) return;
+    if (backend.state === "starting") {
+      backend.state = "live";
+      void this.recheckServedLists(backend);
     }
     return backend;
   }
@@ -259,7 +270,6 @@ class IdleFront {
       listChanged: new Set(),
       frontRequests: new Map(),
       nextFrontRequest: 1,
-      ready: undefined,
       exited: undefined,
     };
     backend.exited = new Promise((done) => {
@@ -289,16 +299,7 @@ class IdleFront {
       },
       bufferConstants.MAX_STRING_LENGTH,
     );
-    backend.ready = this.prepareBackend(backend);
-    backend.ready.catch(() => this.killBackend(backend));
     return backend;
-  }
-
-  async prepareBackend(backend) {
-    if (this.clientInitializeParams !== undefined)
-      await this.initializeBackend(backend);
-    backend.state = "live";
-    void this.recheckServedLists(backend);
   }
 
   async initializeBackend(backend) {
@@ -307,6 +308,8 @@ class IdleFront {
       "initialize",
       this.clientInitializeParams,
     );
+    if (this.clientClosed) return;
+    this.protocolVersion = initializeResult?.protocolVersion;
     this.writeToBackend(backend, {
       jsonrpc: "2.0",
       method: "notifications/initialized",
@@ -321,6 +324,7 @@ class IdleFront {
           `rea: backend refused logging/setLevel: ${text(failure)}\n`,
         ),
       );
+    if (this.clientClosed) return;
     backend.initializeResult = initializeResult;
     if (this.cache !== undefined) {
       this.cache.initialize = JSON.stringify(initializeResult);
@@ -361,6 +365,7 @@ class IdleFront {
       } catch {
         return;
       }
+      if (this.clientClosed) return;
       const freshText = JSON.stringify(fresh);
       if (freshText === this.cache.lists[entryKey]) continue;
       this.cache.lists[entryKey] = freshText;
@@ -373,6 +378,7 @@ class IdleFront {
   }
 
   onBackendLine(backend, line) {
+    if (this.clientClosed) return;
     const message = parseFrame(line);
     if (message !== undefined && !Array.isArray(message)) {
       if (isResponse(message)) {

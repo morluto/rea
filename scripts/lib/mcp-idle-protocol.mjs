@@ -84,6 +84,15 @@ export class StdioReplies {
     this.output = output;
   }
 
+  replyCompletion(message, protocolVersion) {
+    const version =
+      message.params?._meta?.[META_PROTOCOL_VERSION] ?? protocolVersion;
+    this.replyResult(
+      message.id,
+      version === "2026-07-28" ? { resultType: "complete" } : {},
+    );
+  }
+
   replyResult(id, result) {
     this.replyResultText(id, JSON.stringify(result));
   }

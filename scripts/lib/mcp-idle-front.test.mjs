@@ -360,7 +360,7 @@ const controlled = (t, stuck = false) => {
     output,
     spawn,
     backend: { command: "fixture", args: [], env: {} },
-    cacheDirectory: workspace,
+    cacheDirectory: join(workspace, t.name),
     idleReleaseMs: 50,
     writeStderr: (text) => errors.push(text),
   });
@@ -383,7 +383,7 @@ const controlled = (t, stuck = false) => {
     }
     await done;
   });
-  return { send, advance, children, replies, errors };
+  return { send, advance, children, replies, errors, input, output, done };
 };
 
 test("each direction releases its cancelled ID without releasing an unrelated call", async (t) => {
@@ -560,4 +560,175 @@ test("keeps a restarted runtime while it checks a cached listing", async (t) => 
   assert.equal(replies.at(-1).method, "notifications/tools/list_changed");
   await advance(60);
   assert.equal(next.stdin.writableEnded, true);
+});
+
+test("local replies follow the request revision without starting a worker", async (t) => {
+  const { send, children, replies } = controlled(t);
+  const modern = {
+    _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" },
+  };
+  const legacy = {
+    _meta: { "io.modelcontextprotocol/protocolVersion": "2025-11-25" },
+  };
+  for (const params of [modern, legacy, {}]) {
+    await send(1, "ping", params);
+    await send(2, "logging/setLevel", { ...params, level: "info" });
+  }
+  const complete = { resultType: "complete" };
+  assert.deepEqual(
+    replies.map((r) => r.result),
+    [complete, complete, {}, {}, {}, {}],
+  );
+  assert.equal(children.length, 0);
+});
+
+for (const failure of [
+  "output close",
+  "output failure",
+  "input failure",
+  "input end",
+]) {
+  test(`a pending restart drops queued work on ${failure}`, async (t) => {
+    const { send, advance, children, replies, input, output, done } =
+      controlled(t, true);
+    const init = {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test-" + failure, version: "1" },
+    };
+    const respond = (child) =>
+      child.stdout.write(wire({ id: child.requests[0].id, result: init }));
+    await send(1, "initialize", init);
+    const first = children[0];
+    respond(first);
+    await settle();
+    await advance(60);
+    assert(first.stdin.writableEnded);
+    first.finish();
+    await settle();
+    await send(2);
+    await send(3);
+    const second = children[1];
+    assert.deepEqual(
+      second.requests.map((q) => q.method),
+      ["initialize"],
+    );
+    const error = new Error("front test failure");
+    if (failure === "output close") output.destroy();
+    if (failure === "output failure") output.destroy(error);
+    if (failure === "input failure") input.destroy(error);
+    if (failure === "input end") input.end();
+    await settle();
+    const draining = second.stdin.writableEnded;
+    respond(second);
+    await settle();
+    assert.deepEqual(
+      second.requests.map((q) => q.method),
+      ["initialize"],
+    );
+    assert(draining);
+    assert.equal(children.length, 2);
+    assert.deepEqual(
+      replies.map((r) => r.id),
+      [1],
+    );
+    second.finish();
+    assert.equal(await done, failure.endsWith("failure") ? 1 : 0);
+  });
+}
+
+test("local replies after discovery default to the session revision", async (t) => {
+  const { send, advance, children, replies } = controlled(t);
+  const version = "io.modelcontextprotocol/protocolVersion";
+  const modern = "2026-07-28";
+  await send(1, "server/discover", { _meta: { [version]: modern } });
+  const first = children[0];
+  first.stdout.write(
+    wire({
+      id: 1,
+      result: { resultType: "complete", supportedVersions: [modern] },
+    }),
+  );
+  await settle();
+  await advance(60);
+  assert(first.stdin.writableEnded);
+  await send(2, "ping");
+  await send(3, "logging/setLevel", {
+    level: "info",
+    _meta: { [version]: "2025-11-25" },
+  });
+  assert.deepEqual(
+    replies.slice(1).map((r) => r.result),
+    [{ resultType: "complete" }, {}],
+  );
+  assert.equal(children.length, 1);
+});
+
+test("disconnect during initialization owns the cleanup deadline", async (t) => {
+  const { send, advance, children, replies, errors, output, done } = controlled(
+    t,
+    true,
+  );
+  await send(1, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+  });
+  const child = children[0];
+  output.destroy();
+  await settle();
+  assert(child.stdin.writableEnded);
+  await advance(35_001);
+  assert.equal(await done, 1);
+  assert.deepEqual(
+    child.requests.map((r) => r.method),
+    ["initialize"],
+  );
+  assert.deepEqual(replies, []);
+  assert.equal(
+    errors.filter((s) => s.includes("cleanup did not finish")).length,
+    1,
+  );
+  assert.equal(errors.filter((s) => s.includes("did not accept")).length, 1);
+});
+
+test("a failed handshake retires the worker before the next call", async (t) => {
+  const { send, children, replies } = controlled(t, true);
+  await send(1, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+  });
+  const refused = children[0];
+  refused.stdout.write(
+    wire({
+      id: refused.requests[0].id,
+      error: { code: -32603, message: "unavailable" },
+    }),
+  );
+  await settle();
+  assert.match(replies[0].error.message, /unavailable/);
+  await send(2);
+  assert.deepEqual(
+    refused.requests.map((q) => q.method),
+    ["initialize"],
+  );
+  assert(refused.stdin.writableEnded);
+  assert.equal(children.length, 1);
+  refused.finish();
+  await settle();
+  const second = children[1];
+  assert.deepEqual(
+    second.requests.map((q) => q.method),
+    ["initialize"],
+  );
+  second.stdout.write(
+    wire({
+      id: second.requests[0].id,
+      result: { protocolVersion: "2025-06-18" },
+    }),
+  );
+  await settle();
+  assert.equal(second.requests.at(-1).id, 2);
+  second.stdout.write(wire({ id: 2, result: {} }));
+  await settle();
+  assert.deepEqual(replies.at(-1), { jsonrpc: "2.0", id: 2, result: {} });
 });
