@@ -293,6 +293,13 @@ of the listing, since the outer loop can run zero times. If a later loop
 initializes the same register, its body gets a fresh declaration. A step
 that writes back to the same register can appear as `register2++` or `register2--`.
 
+In a function, MTASC can enumerate an object with `ActionEnumerate2`.
+REA shows `for (var k in v)` when the loop saves each key in register
+zero, tests it against `null` and declares the local variable before the
+body. The back edge and any `continue` must return to the same key test.
+Nested loops keep their own key tests. If the temporary register is
+already in use, the listing stays unsupported.
+
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
@@ -312,6 +319,11 @@ uses the value left on the stack and subsequent tests read the saved
 register. REA keeps the assignment before the switch and prints the
 cases in bytecode order. The default can precede another case. When all
 cases return or throw, a shared fallback stays after the switch.
+
+SWF 5 and 6 look up parameter names without regard to case. If a function
+declares `Answer` and reads `ANSWER`, the listing uses `Answer` for both.
+Two parameters that differ only in case make the listing ambiguous, so
+REA leaves it unsupported. SWF 7 and later keep those names distinct.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
@@ -694,6 +706,13 @@ last comparison. When the test reloads the same integer register right
 after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
+
+Apache Royale can place strict comparisons after the case bodies.
+REA follows a table that tests one register against distinct signed
+byte values in case order and ends with a jump to the default label.
+Each case must reach the next label or break to the same exit. The
+last case must skip the comparisons. For example, cases 10 and 80
+can share an exit without a dense table between them.
 
 For sparse case values, Haxe can emit a chain of comparisons instead
 of a switch table. A matching arm can leave the loop or continue to
@@ -1082,6 +1101,12 @@ and last frames, block count and total sample count.
 For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
+
+For Flash ADPCM, REA starts each block with its own channel predictors
+and decodes the blocks into one 16-bit WAV. The header gives an average
+sample count. Padding at the end of a block can make several counts fit.
+If a block is incomplete or its length does not identify a single count,
+REA keeps all original blocks and omits the combined WAV.
 
 For 8-bit or little-endian 16-bit PCM, `audio/streams/1.wav` combines the
 blocks in order when each contains whole sample frames. REA counts the
