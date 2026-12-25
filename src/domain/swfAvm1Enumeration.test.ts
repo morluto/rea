@@ -184,3 +184,92 @@ it("keeps the source and nesting limits on enumerations", () => {
   for (let i = 0; i < 33; i++) nested = enumerate(nested);
   expect(infer(nested).status).toBe("limited");
 });
+
+const keyRegister = (index: number) => [...slot(0), 0x87, 1, 0, index, 0x17];
+const showSlot = (index: number) => [...slot(index), 0x26];
+
+it.each([6, 7, 8])(
+  "reads a key stored in the last local register in SWF %i",
+  (version) => {
+    expect(
+      infer([...enumerate(showSlot(5), keyRegister(5)), 7], version),
+    ).toEqual({
+      status: "inferred",
+      source: [
+        "var f = function(v) {",
+        "  for (var register5 in v) {",
+        "    trace(register5);",
+        "  }",
+        "  stop();",
+        "};",
+      ].join("\n"),
+    });
+  },
+);
+
+it("preserves a key slot initialized before an empty loop", () => {
+  const init = [...push(0, 120, 0), 0x87, 1, 0, 2, 0x17];
+  expect(
+    infer([...init, ...enumerate([], keyRegister(2)), ...showSlot(2)]),
+  ).toMatchObject({
+    source: expect.stringContaining(
+      'var register2 = "x";\n  for (register2 in v) {}\n  trace(register2);',
+    ),
+  });
+});
+
+it("assigns the key to a parameter without redeclaring it", () => {
+  expect(infer(enumerate(showSlot(1), keyRegister(1)))).toMatchObject({
+    source: expect.stringContaining("for (v in v) {\n    trace(v);"),
+  });
+});
+
+it("reuses a key slot and keeps a distinct inner key through a break", () => {
+  const inner = enumerate(
+    [...showSlot(3), ...jump(5)],
+    keyRegister(3),
+    0,
+    drain,
+  );
+  const outer = enumerate([...inner, ...showSlot(2)], keyRegister(2));
+  expect(infer([...outer, ...enumerate([], keyRegister(2))])).toMatchObject({
+    source: expect.stringContaining(
+      [
+        "for (var register2 in v) {",
+        "    for (var register3 in v) {",
+        "      trace(register3);",
+        "      break;",
+        "    }",
+        "    trace(register2);",
+        "  }",
+        "  for (var register2 in v) {}",
+      ].join("\n"),
+    ),
+  });
+});
+
+it("rejects aliases and reads of keys that a zero-trip loop need not assign", () => {
+  const loop = enumerate([], keyRegister(2));
+  for (const code of [
+    [...loop, ...showSlot(2)],
+    [...trace("register2"), ...loop],
+    [...loop, ...trace("register2")],
+    enumerate(trace("register2"), keyRegister(2)),
+  ])
+    expect(infer(code).status).toBe("unsupported");
+  expect(infer([...loop, ...trace("Register2")], 6).status).toBe("unsupported");
+  expect(infer([...loop, ...trace("Register2")], 7).status).toBe("inferred");
+});
+
+it("requires an exact key copy, discard and valid destination", () => {
+  for (const assignment of [
+    keyRegister(0),
+    [...slot(1), 0x87, 1, 0, 2, 0x17],
+    [...slot(0), 0x87, 2, 0, 2, 0x17],
+    [...slot(0), 0x87, 1, 0, 2, 0x26],
+    [...slot(0), 0x87, 1, 0, 2],
+    [...slot(0), 0x87],
+  ])
+    expect(infer(enumerate([], assignment)).status).toBe("unsupported");
+  expect(infer(enumerate([], keyRegister(6))).status).toBe("malformed");
+});
