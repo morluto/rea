@@ -819,7 +819,9 @@ return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Nested switches remain unsupported.
+cases returns `limited`. An arm may end in another switch if every path
+through the inner table returns or throws. Labels must stay inside the
+enclosing arm. More than 32 nested switches returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
