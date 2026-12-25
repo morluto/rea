@@ -323,9 +323,25 @@ describe("CLI startup imports", () => {
   });
 
   it("does not load command-specific code to register the command catalog", async () => {
+    const rootImports = [
+      ...DEFERRED_IMPORTS,
+      {
+        name: "artifact-commands",
+        path: "/dist/cli/artifactCommands.js",
+        bundledSource: true,
+      },
+    ];
+    for (const flag of ["--help", "-h"]) {
+      await expect(
+        resolvedPackages(["scripts/rea.mjs", flag], rootImports),
+      ).resolves.toEqual(new Set());
+    }
     await expect(
-      resolvedPackages(["scripts/rea.mjs", "--help"]),
-    ).resolves.toEqual(new Set());
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--help"],
+        rootImports,
+      ),
+    ).resolves.toContain("artifact-commands");
     await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),
     ).resolves.toEqual(new Set());
