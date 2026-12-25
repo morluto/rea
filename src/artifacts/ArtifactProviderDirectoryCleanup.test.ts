@@ -4,10 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
-import {
-  executeArtifactPathInspection,
-  retainedInArtifactScope,
-} from "../application/artifacts/ArtifactPathInspection.js";
+import { executeArtifactPathInspection } from "../application/artifacts/ArtifactPathInspection.js";
 import { createArtifactPathInspection } from "../composition/artifactSession.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
@@ -58,7 +55,7 @@ it("reports the latest directory cleanup failure and lets the caller retry it", 
     root,
     {},
     {},
-    retainedInArtifactScope(lifetime),
+    lifetime.forCloseOwners(),
   );
   try {
     await finalClose.reached(request, "directory finalization retry");

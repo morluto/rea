@@ -536,8 +536,10 @@ oversized later batch names fail before any earlier edit is applied.
 `verify:hopper:deadlines` checks the native client's optional request deadlines
 on macOS with an owned source-built fixture. Zero and elapsed deadlines must
 leave native comments unchanged, including when a synchronous progress observer
-delays timer dispatch. It also observes a short analysis deadline and verifies
-subsequent wire recovery and clean shutdown. Caller timeout does not interrupt
+delays timer dispatch. For a short analysis deadline, the verifier reports
+late-reply recovery only if the timed-out request remains identifiable, the
+existing bridge answers a health request, and no request activity remains.
+Other outcomes report recovery as unobserved. Caller timeout does not interrupt
 Hopper's synchronous native operation. Socket boundary tests deterministically
 cover active and queued expiry, late replies and timer cleanup.
 
