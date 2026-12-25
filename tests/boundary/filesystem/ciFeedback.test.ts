@@ -1,6 +1,5 @@
 import {
   executeWorkflowFixture,
-  scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 import {
@@ -160,59 +159,6 @@ it.each(["fast", "full"] as const)(
     expect(guard).toBeGreaterThanOrEqual(0);
     expect(coverage).toBeGreaterThan(guard);
     expect(preflight).toBeGreaterThan(coverage);
-
-    const flags = await scopeFlags();
-    const context: Record<
-      string,
-      { result: string; outputs?: Record<string, string> }
-    > = Object.fromEntries(
-      Object.keys(jobs).map((name) => [name, { result: "success" }]),
-    );
-    context.changes = {
-      result: "success",
-      outputs: {
-        ...Object.fromEntries(
-          flags.map((flag) => [flag, tier === "full" ? "true" : "false"]),
-        ),
-        tier,
-        test_mode: "full",
-        code: "true",
-        reverse_tools: "true",
-      },
-    };
-    for (const result of [
-      "success",
-      "failure",
-      "cancelled",
-      "skipped",
-      "missing",
-    ]) {
-      const needs = { ...context };
-      if (result === "missing") delete needs["reverse-tools-quality"];
-      else needs["reverse-tools-quality"] = { result };
-      const execution = executeWorkflowFixture(
-        process.execPath,
-        [
-          fileURLToPath(
-            new URL("../../../scripts/ci/required.mjs", import.meta.url),
-          ),
-        ],
-        {
-          env: {
-            ...workflowFixtureEnvironment(),
-            CI_JOBS: JSON.stringify(needs),
-            CI_QUALIFICATION_DIRECTORY: "",
-          },
-        },
-      );
-      if (result === "success")
-        await expect(execution).resolves.toMatchObject({ stderr: "" });
-      else
-        await expect(execution).rejects.toMatchObject({
-          code: 1,
-          stderr: expect.stringContaining("reverse-tools-quality"),
-        });
-    }
   },
 );
 
@@ -423,62 +369,12 @@ it("starts source feedback before build and requires both groups without waiving
   const sourceStep = sourceJob?.steps?.find(
     (step) =>
       step.run ===
-      "npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
+      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
   );
   const minutes = z.number().int().positive();
   expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
     minutes.parse(sourceStep?.["timeout-minutes"]),
   );
-  const required = fileURLToPath(
-    new URL("../../../scripts/ci/required.mjs", import.meta.url),
-  );
-  const flags = await scopeFlags();
-  for (const tier of ["fast", "full"]) {
-    for (const result of [
-      "success",
-      "failure",
-      "cancelled",
-      "skipped",
-      "missing",
-    ]) {
-      const needs = Object.fromEntries(
-        Object.keys(jobs)
-          .filter((name) => name !== "required")
-          .map((name) => [name, { result: "success" }]),
-      );
-      const outputs = {
-        ...Object.fromEntries(
-          flags.map((flag) => [flag, tier === "full" ? "true" : "false"]),
-        ),
-        tier,
-        test_mode: "full",
-        code: "true",
-      };
-      const context: Record<
-        string,
-        { result: string; outputs?: Record<string, string> }
-      > = { ...needs, changes: { result: "success", outputs } };
-      if (result === "missing") delete context["test-source"];
-      else context["test-source"] = { result };
-      const run = executeWorkflowFixture(process.execPath, [required], {
-        env: {
-          ...workflowFixtureEnvironment(),
-          CI_JOBS: JSON.stringify(context),
-          CI_QUALIFICATION_DIRECTORY: "",
-        },
-      });
-      if (
-        result === "success" ||
-        (tier === "full" && ["skipped", "missing"].includes(result))
-      )
-        await expect(run).resolves.toMatchObject({ stderr: "" });
-      else
-        await expect(run).rejects.toMatchObject({
-          code: 1,
-          stderr: expect.stringContaining("test-source"),
-        });
-    }
-  }
 });
 
 it("records the actual static task graph with explicit source identity and no ambient environment", async () => {

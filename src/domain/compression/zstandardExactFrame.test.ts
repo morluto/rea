@@ -11,6 +11,7 @@ import {
   decodeZstandardFrames,
   decodeZstandardFramesCooperative,
   ownedZstandardBytes,
+  zstandardDecodedLength,
 } from "./zstandardExactFrame.js";
 import {
   resolveZstandardFrameAllowance,
@@ -81,6 +82,17 @@ it("observes cancellation while admitting a multi-block frame", async () => {
     value: 1,
     source: "runtime",
   });
+});
+
+it("keeps bytes that resemble a partial marker inside a complete frame", () => {
+  const first = zstdByteFrame(0x28);
+  const bytes = Buffer.concat([first, skippable(Buffer.of(0x5f, 0x2a, 0x4d))]);
+  for (const frame of [first, bytes]) {
+    expect(zstandardDecodedLength(frame, frame.length)).toEqual({
+      ok: true,
+      value: frame.length,
+    });
+  }
 });
 
 describe("exact Zstandard frames", () => {

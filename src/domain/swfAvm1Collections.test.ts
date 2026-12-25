@@ -25,7 +25,7 @@ it("keeps computed collection reads separate from timeline registers", () => {
     0x26,
   ];
   const lines =
-    'trace(([10, 20])[index]);\ntrace(({ "register0": 12 })["register0"]);';
+    'trace(([10, 20])[index]);\ntrace(({ register0: 12 })["register0"]);';
   expect(read([...save, ...access])).toEqual({
     status: "inferred",
     source: "var register0 = 7;\n" + lines,
@@ -63,7 +63,64 @@ it("prints the first popped element first for a stored array", () => {
     ]),
   ).toEqual({ status: "inferred", source: "points = [10, 20, 30];" });
 });
-it("pairs values and keys in the order AVM1 consumes them", () => {
+it("keeps the spelling of identifier keys in earlier movies", () => {
+  const values = [
+    ...push(
+      ...pair("Blue2", 12),
+      ...pair("$red", 9),
+      ...pair("_green", 4),
+      ...num(3),
+    ),
+    0x43,
+    0x26,
+  ];
+  expect(read(values, 6)).toEqual({
+    status: "inferred",
+    source: "trace({ Blue2: 12, $red: 9, _green: 4 });",
+  });
+});
+
+it.each(["get", "set", "to", "as", "true", "super", "int", "namespace"])(
+  "allows %s where MTASC expects a property name",
+  (key) => {
+    expect(read([...push(...pair(key, 2), ...num(1)), 0x43, 0x26])).toEqual({
+      status: "inferred",
+      source: "trace({ " + key + ": 2 });",
+    });
+  },
+);
+
+it.each([
+  "",
+  "2d",
+  "left-right",
+  "a b",
+  "class",
+  "new",
+  "switch",
+  "var",
+  "on",
+  "onClipEvent",
+  "ifFrameLoaded",
+  "tellTarget",
+  "intrinsic",
+  "and",
+  "or",
+  "not",
+  "eq",
+  "ne",
+  "ge",
+  "le",
+  "gt",
+  "lt",
+])("keeps quotes when MTASC rejects %j as a property name", (key) => {
+  expect(read([...push(...pair(key, 2), ...num(1)), 0x43, 0x26])).toEqual({
+    status: "inferred",
+    source: 'trace({ "' + key + '": 2 });',
+  });
+});
+
+it("keeps object pairs in the order MTASC pushes them", () => {
   expect(
     read([
       ...push(
@@ -78,7 +135,7 @@ it("pairs values and keys in the order AVM1 consumes them", () => {
     ]),
   ).toEqual({
     status: "inferred",
-    source: 'var style = { "label": "hi", "size": 4 };',
+    source: 'var style = { size: 4, label: "hi" };',
   });
 });
 it.each([
@@ -90,20 +147,20 @@ it.each([
     source: "trace(" + label + ");",
   });
 });
-it("keeps a nested literal as one call argument", () => {
+it("keeps object order independent of array and call order", () => {
   expect(
     read([
-      ...push(...word("list"), 3, 2, 5, 1, ...num(3)),
+      ...push(...num(9), ...word("list"), 3, 2, 5, 1, ...num(3)),
       0x42,
-      ...push(...num(1)),
+      ...push(...pair("sort by", 1), ...num(2)),
       0x43,
-      ...push(...num(1), ...word("show")),
+      ...push(...num(2), ...word("show")),
       0x3d,
       0x17,
     ]),
   ).toEqual({
     status: "inferred",
-    source: 'show({ "list": [true, null, undefined] });',
+    source: 'show({ list: [true, null, undefined], "sort by": 1 }, 9);',
   });
 });
 it("handles escaped and pooled keys", () => {

@@ -233,8 +233,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
       },
-      this.scopedTool(name, config.inputSchema, (input) =>
-        catalog.discover(input),
+      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
+        catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
@@ -293,7 +293,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     )
       throw new Error("MCP catalog identity does not match runtime");
     this.recordEvidence = recordEvidence;
-    this.delivery = delivery;
+    this.delivery = delivery.withMaximumInputElements(
+      this.maximumInputElements,
+    );
     this.identity = identity;
     this.progressiveIdentity = undefined;
   }
@@ -342,6 +344,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       options.maxToolInputElements ?? DEFAULT_MCP_MAX_INPUT_ELEMENTS;
     super(info, { ...options, maxToolInputElements: maximumInputElements });
     this.maximumInputElements = maximumInputElements;
+    this.delivery = delivery.withMaximumInputElements(maximumInputElements);
     this.presentation = advertisedToolPresentation(
       outputSchemaProfile,
       compactPresentation,
@@ -407,7 +410,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     const registration = toolInputRegistration(schema);
     if (registration?.canReferenceEvidence === true)
       this.registerEvidenceReferenceAlternative(name);
-    const pageable = this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION);
+    const advertisesViewReader = this.advertisesTool(
+      INSPECT_ANALYSIS_VIEW_OPERATION,
+    );
     const isViewReaderEnabled = () =>
       this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)?.enabled === true;
     return async (input, original) => {
@@ -430,7 +435,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           context.mcpReq.signal.throwIfAborted();
           const selection = {
             detail: isRecord(input) ? input.detail : undefined,
-            pageable,
+            pageable:
+              advertisesViewReader && this.delivery.canPageRetainedEvidence,
             isViewReaderEnabled,
             record: this.recordEvidence,
           };
@@ -600,8 +606,11 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       return { kind: "unloaded" };
     if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
-    return family !== undefined && !this.advertisesFamily(family)
-      ? { kind: "excluded", family }
+    const selected = this.advertisedToolFamilies;
+    return family !== undefined &&
+      selected !== undefined &&
+      !this.advertisesFamily(family)
+      ? { kind: "excluded", family, selected }
       : undefined;
   }
 
@@ -631,11 +640,19 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.withAdmittedAnalysis,
         this.presentation.output,
         this.maximumInputElements,
-        this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
           disabledReason: (name) => this.disabledToolReason(name),
+          canReferenceEvidence: (name) =>
+            this.evidenceReferenceAlternatives.has(name),
+          importAvailability: () => {
+            const name = "import_evidence_bundle";
+            if (this.registrations.get(name)?.enabled === true) return "loaded";
+            return this.disabledToolReason(name)?.kind === "unloaded"
+              ? "unloaded"
+              : undefined;
+          },
         },
       ),
     );

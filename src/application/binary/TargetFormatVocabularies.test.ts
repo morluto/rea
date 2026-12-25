@@ -113,6 +113,7 @@ const TARGETS: TargetFixtures = {
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
+  jimage: { ...archive, format: "jimage" },
   tar: { ...archive, format: "tar" },
   ar: { ...archive, format: "ar" },
   "dotnet-resources": { ...archive, format: "dotnet-resources" },
@@ -140,6 +141,7 @@ const TARGETS: TargetFixtures = {
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
   romfs: { ...archive, format: "romfs" },
+  ext4: { ...archive, format: "ext4" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
   "amiga-hunk": { ...archive, format: "amiga-hunk" },
@@ -173,6 +175,7 @@ const TARGETS: TargetFixtures = {
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
+  "delphi-map": { ...artifact, format: "delphi-map" },
   "jvm-class": {
     ...artifact,
     format: "jvm-class",

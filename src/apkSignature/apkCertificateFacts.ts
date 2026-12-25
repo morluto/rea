@@ -1,37 +1,6 @@
-import { X509Certificate } from "node:crypto";
+import type { X509CertificateFacts } from "../domain/x509Certificate.js";
 
-import type { ApkSignatureResult } from "../domain/apkSignature/apkSignatureReport.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
-
-export type Certificate =
-  ApkSignatureResult["schemes"]["v2"]["signers"][number]["certificate"];
-
-const attempt = <T>(read: () => T): T | null => {
-  try {
-    return read();
-  } catch {
-    return null;
-  }
-};
-
-export const certificateFacts = (der: Uint8Array): NonNullable<Certificate> => {
-  const cert = attempt(() => {
-    const pem = `-----BEGIN CERTIFICATE-----\n${Buffer.from(der).toString("base64")}\n-----END CERTIFICATE-----\n`;
-    const parsed = new X509Certificate(pem);
-    return parsed.raw.equals(Buffer.from(der)) ? parsed : null;
-  });
-  return {
-    sha256_fingerprint: sha256Hex(der),
-    subject: cert?.subject ?? null,
-    issuer: cert?.issuer ?? null,
-    serial_number: cert?.serialNumber ?? null,
-    not_before: cert ? attempt(() => cert.validFromDate.toISOString()) : null,
-    not_after: cert ? attempt(() => cert.validToDate.toISOString()) : null,
-    public_key_algorithm: cert
-      ? attempt(() => cert.publicKey.asymmetricKeyType ?? null)
-      : null,
-  };
-};
+export type Certificate = X509CertificateFacts | null;
 
 /**
  * Serialized bytes per DER byte of a distinguished name. RFC 2253 escapes a

@@ -2,20 +2,9 @@ import { z } from "zod";
 
 import type { EvidenceSubjectTarget } from "../evidence.js";
 import { digestSchema as digest } from "../digests.js";
+import { x509CertificateFactsSchema } from "../x509Certificate.js";
 
-const certificate = z
-  .strictObject({
-    sha256_fingerprint: digest,
-    subject: z.string().nullable(),
-    issuer: z.string().nullable(),
-    serial_number: z.string().nullable(),
-    /** ISO 8601. */
-    not_before: z.string().nullable(),
-    /** ISO 8601. */
-    not_after: z.string().nullable(),
-    public_key_algorithm: z.string().nullable(),
-  })
-  .nullable();
+const certificate = x509CertificateFactsSchema.nullable();
 
 const digestEntry = z.strictObject({
   uninterpreted_bytes: z.int().nonnegative(),

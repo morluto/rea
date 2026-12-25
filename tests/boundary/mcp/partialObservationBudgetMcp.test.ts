@@ -5,7 +5,10 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
+import {
+  inspectAnalysisView,
+  summarizeOverBudgetEvidence,
+} from "../../../src/application/analysisView/AnalysisViewService.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliDeliveredEvidence,
@@ -21,12 +24,16 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import {
   MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  MINIMUM_RESPONSE_BYTES,
 } from "../../../src/domain/analysisResourceLimits.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { retainedEvidenceUri } from "../../../src/server/retainedEvidenceResource.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -206,6 +213,92 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
   };
   expect(failureFacts(budgeted)).toEqual(facts);
   expect(failureFacts(fitting)).toEqual(facts);
+});
+
+it("retains partial Evidence without summarizing a cancelled MCP error", async () => {
+  const reference = await connectBudgetedLayout(
+    "partial-observation-reference",
+  );
+  const complete = await reference.client.callTool({
+    name: "inspect_binary_layout",
+    arguments: { ...reference.target, detail: "complete" },
+  });
+  const partial = parseEvidence(complete.structuredContent);
+  expect(Buffer.byteLength(JSON.stringify(partial))).toBeGreaterThan(
+    MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  );
+  const summarize = vi.fn(summarizeOverBudgetEvidence);
+  const delivery = new ToolResultDelivery(
+    MINIMUM_RESPONSE_BYTES,
+  ).withDefaultEvidenceSummary(summarize);
+  const gate = phaseGate<AbortSignal>();
+  let hold = true;
+  const { client, session, target } = await connectBudgetedLayout(
+    "cancelled-partial-observation",
+    async (_layout, signal) => {
+      if (hold) {
+        if (signal === undefined)
+          throw new Error("Expected the MCP request signal");
+        await gate.hold(signal);
+      }
+      return err(stoppedWith(partial, "inspect_binary_layout"));
+    },
+    delivery,
+  );
+  await setAgentBudget(client, MINIMUM_AGENT_RESULT_BUDGET_BYTES);
+  expect(session.evidenceById(partial.evidence_id)).toBeUndefined();
+  const toolCall = { name: "inspect_binary_layout", arguments: target };
+  const controller = new AbortController();
+  const observed = observeToolCall(toolCall.name, { kind: "none" });
+  const request = client.callTool(toolCall, { signal: controller.signal }).then(
+    () => "fulfilled",
+    () => "cancelled",
+  );
+  const waiting = new Promise<never>(() => undefined);
+  try {
+    const signal = await gate.reached(request, "partial observation ready");
+    controller.abort();
+    await observed.cancelled(waiting, "partial observation cancellation");
+    expect(signal.aborted).toBe(true);
+    gate.release();
+    await expect(request).resolves.toBe("cancelled");
+    await observed.settled(waiting, "cancelled partial observation settled");
+    expect(observed.replies).toEqual([]);
+    expect.soft(summarize).not.toHaveBeenCalled();
+    expect
+      .soft(
+        session.recordsForAnalysis().map((evidence) => evidence.evidence_id),
+      )
+      .toEqual([partial.evidence_id]);
+    const resource = await client.readResource({
+      uri: retainedEvidenceUri(partial.evidence_id),
+    });
+    const [content] = resource.contents;
+    if (content === undefined || !("text" in content))
+      throw new Error("Expected the retained observation as a text resource");
+    expect(parseEvidence(JSON.parse(content.text))).toEqual(partial);
+  } finally {
+    controller.abort();
+    gate.release();
+    await request;
+    observed.restore();
+  }
+  await expect(client.ping()).resolves.toEqual({});
+  hold = false;
+  const { error } = parseMcpToolError(await client.callTool(toolCall));
+  expect(summarize).toHaveBeenCalledOnce();
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      partial_observation: {
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_evidence_id: partial.evidence_id,
+        },
+      },
+    },
+  });
 });
 
 const entropyEvidence = async (bytes: number): Promise<Evidence> => {

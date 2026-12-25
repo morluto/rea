@@ -1,6 +1,6 @@
-import { shortReadAfterStreamFileSystem } from "../../../tests/fixtures/firmwareShortReadFileSystem.js";
+import { artifactRangeReads } from "../../../tests/fixtures/artifactRangeReads.js";
 import { createHash } from "node:crypto";
-import { lstat, open, realpath, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -57,34 +57,8 @@ describe("FirmwareMmioProvider", () => {
     await writeFile(fwPath, image);
     const expectedSha256 = createHash("sha256").update(image).digest("hex");
 
-    const positionalLengths: number[] = [];
-    const provider = new FirmwareMmioProvider({
-      fileSystem: {
-        lstat: (path) => lstat(path, { bigint: true }),
-        realpath,
-        open: async (path, flags, mode) => {
-          const handle = await open(path, flags, mode);
-          const originalRead = handle.read.bind(handle);
-          handle.read = (async (
-            buffer: Buffer,
-            bufOffset?: number | null,
-            length?: number | null,
-            position?: number | bigint | null,
-          ) => {
-            if (typeof position === "number" && position === offset) {
-              positionalLengths.push(length ?? 0);
-            }
-            return originalRead(
-              buffer,
-              bufOffset ?? 0,
-              length ?? buffer.length,
-              position ?? null,
-            );
-          }) as typeof handle.read;
-          return handle;
-        },
-      },
-    });
+    const probe = artifactRangeReads();
+    const provider = new FirmwareMmioProvider(probe);
 
     const input = inspectFirmwareMmioInputSchema.parse({
       path: fwPath,
@@ -104,7 +78,8 @@ describe("FirmwareMmioProvider", () => {
       bytes: image.length,
     });
     expect(res.value.accesses[0]?.address).toBe("0x40013004");
-    expect(positionalLengths).toEqual([32]);
+    expect(probe.reads).toEqual([{ offset, length: 32 }]);
+    expect(probe.handles.map((file) => file.fd)).toEqual([-1]);
   });
 
   it("returns typed resource, integrity, and cancellation failures", async () => {
@@ -188,9 +163,8 @@ describe("FirmwareMmioProvider", () => {
     expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
     expect(cancelled.error.cause).toBe(abortReason);
 
-    const shortReadProvider = new FirmwareMmioProvider({
-      fileSystem: shortReadAfterStreamFileSystem(),
-    });
+    const fault = artifactRangeReads(0);
+    const shortReadProvider = new FirmwareMmioProvider(fault);
     const integrityRes = await shortReadProvider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
@@ -202,6 +176,8 @@ describe("FirmwareMmioProvider", () => {
     );
     await shortReadProvider.close();
     await provider.close();
+    expect(fault.reads).toMatchObject([{ offset: 32 }]);
+    expect(fault.handles.map((file) => file.fd)).toEqual([-1]);
     if (integrityRes.ok) throw new Error("Expected read-coverage failure");
     expect(integrityRes.error).toBeInstanceOf(AnalysisArtifactChangedError);
   });

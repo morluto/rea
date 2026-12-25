@@ -18,7 +18,6 @@ export const NDS_UNREADABLE_AREA_BYTES = 0x3000;
 const HEADER_CRC_OFFSET = 0x15e;
 const LOGO_OFFSET = 0xc0;
 const LOGO_CRC_OFFSET = 0x15c;
-export const NDS_RECOGNITION_BYTES = HEADER_CRC_OFFSET + 2;
 export const NDS_LOGO_CRC = 0xcf56;
 const NDS_CAPACITY_UNIT = 128 * 1024;
 export const NDS_BANNER_MAX_BYTES = 0x23c0;
@@ -77,13 +76,15 @@ const DSI_BINARIES = [
 const UNIT_CODES = { 0: "nds", 2: "nds-dsi", 3: "dsi" } as const;
 
 export const hasNdsHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < NDS_RECOGNITION_BYTES) return false;
+  if (prefix.length < LOGO_CRC_OFFSET + 2) return false;
   if (readUint16At(prefix, LOGO_CRC_OFFSET, true) !== NDS_LOGO_CRC)
     return false;
   if (!Object.hasOwn(UNIT_CODES, prefix[0x12]!)) return false;
   if (readUint32At(prefix, 0x20, true) < NDS_HEADER_BYTES) return false;
+  if (ndsCrc16(prefix.subarray(LOGO_OFFSET, LOGO_CRC_OFFSET)) === NDS_LOGO_CRC)
+    return true;
   return (
-    ndsCrc16(prefix.subarray(LOGO_OFFSET, LOGO_CRC_OFFSET)) === NDS_LOGO_CRC ||
+    prefix.length >= HEADER_CRC_OFFSET + 2 &&
     ndsCrc16(prefix.subarray(0, HEADER_CRC_OFFSET)) ===
       readUint16At(prefix, HEADER_CRC_OFFSET, true)
   );
@@ -411,6 +412,11 @@ export const parseNdsLayout = (
   };
   const regions: NdsRegion[] = [];
   const { metadata } = header;
+
+  if (metadata.header_size > fileSize)
+    limitations.push(
+      `DS header_size ${String(metadata.header_size)} extends past the ${String(fileSize)}-byte file; the header area beyond the file was not read.`,
+    );
 
   for (const [role, binary] of [
     ["arm9", metadata.arm9],

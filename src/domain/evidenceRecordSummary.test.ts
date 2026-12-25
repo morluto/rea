@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 
+import { compactEvidencePageSteps } from "./compactEvidencePage.js";
 import { createEvidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
@@ -187,5 +188,52 @@ it("filters directory records by their tree digest, like file records by theirs"
     expect(summary.records.map(({ evidence_id }) => evidence_id)).toEqual([
       expected,
     ]);
+  }
+});
+
+it("requires a strict byte saving after accounting for all group references", () => {
+  const summary = summarizeEvidenceBundle(
+    createEvidenceBundle([nativeDossier({})]),
+  );
+  const row = summary.records[0]!;
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  const candidate = (extra: number) => {
+    const records = Array.from({ length: 64 }, (_, i) => ({
+      ...row,
+      evidence_id: "ev_" + i.toString(16).padStart(64, "0"),
+      provider: {
+        ...row.provider,
+        name: i < 2 ? "入口" + "-".repeat(extra) : String(i),
+      },
+    }));
+    const groups = records
+      .slice(1)
+      .map(({ evidence_id: _id, ...fields }) => fields);
+    const plain = {
+      ...summary,
+      total_retained_records: records.length,
+      matching_records: records.length,
+      records,
+    };
+    const compact = {
+      ...plain,
+      kind: "evidence-bundle-summary-compact",
+      groups,
+      records: records.map(({ evidence_id }, i) => ({
+        evidence_id,
+        group: Math.max(0, i - 1),
+      })),
+    };
+    return { plain, compact, delta: bytes(compact) - bytes(plain) };
+  };
+  const atTie = candidate(0).delta;
+  expect(atTie).toBeGreaterThan(0);
+  for (const delta of [-1, 0, 1]) {
+    const trial = candidate(atTie - delta);
+    expect(trial.delta).toBe(delta);
+    const steps = compactEvidencePageSteps(trial.plain);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    expect(step.value).toStrictEqual(delta < 0 ? trial.compact : trial.plain);
   }
 });

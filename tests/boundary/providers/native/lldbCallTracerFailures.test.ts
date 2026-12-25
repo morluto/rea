@@ -7,7 +7,8 @@ import {
   stat,
   type FileHandle,
 } from "node:fs/promises";
-import { ChildProcess } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -37,7 +38,6 @@ import { createDeferred } from "../../../fixtures/binarySession.js";
 import { PrivateRuntimeRoot } from "../../../../src/process/PrivateRuntimeRoot.js";
 import {
   ProviderProcessSupervisor,
-  type ProviderProcessStopOptions,
   type ProviderProcessStopResult,
 } from "../../../../src/process/ProviderProcess.js";
 import { ProviderStartupDeadline } from "../../../../src/process/ProviderDeadline.js";
@@ -127,61 +127,87 @@ const configFromArguments = async (arguments_: readonly string[]) => {
   return { config: configSchema.parse(raw), configPath: match[1] };
 };
 
-const fixtureTracer = (
-  outcome: "cancelled" | "integrity-error-cleanup-failure",
+const EVENT_JOURNAL = `${JSON.stringify({ kind: "event", event: EVENT })}\n`;
+type TracerLaunch = NonNullable<
+  ConstructorParameters<typeof LldbCallTracer>[1]
+>;
+type TracerExit = Extract<
+  Awaited<ReturnType<TracerLaunch>>,
+  { readonly kind: "exited" }
+>;
+type InterruptedExit = Extract<
+  Awaited<ReturnType<TracerLaunch>>,
+  { readonly kind: "cancelled" | "timeout" }
+>;
+const CANCELLED_EXIT: InterruptedExit = {
+  kind: "cancelled",
+  targetLaunched: false,
+  targetIdentity: undefined,
+  cleanupFailure: undefined,
+};
+interface FakeLaunch {
+  readonly journal?: string;
+  readonly stdout?: string | undefined;
+  readonly stderr?: string;
+  readonly result?: unknown;
+  readonly exit?: Partial<TracerExit> | InterruptedExit | undefined;
+}
+
+const fakeBridge = (
+  launch:
+    | FakeLaunch
+    | ((
+        launches: number,
+        bridge: Awaited<ReturnType<typeof configFromArguments>>,
+      ) => FakeLaunch | Promise<FakeLaunch>),
 ) => {
-  let configPath: string | undefined;
+  const runtimes: string[] = [];
   const tracer = new LldbCallTracer(
     {},
     async (_executable, arguments_) => {
-      const resolved = await configFromArguments(arguments_);
-      const { config } = resolved;
-      configPath = resolved.configPath;
-      await writeFile(
-        config.observation_path,
-        `${JSON.stringify({ kind: "event", event: EVENT })}\n`,
-      );
-      await writeFile(config.stdout_capture_path, "captured prefix");
-      if (outcome === "integrity-error-cleanup-failure")
-        await writeFile(
+      const received = await configFromArguments(arguments_);
+      const { config, configPath } = received;
+      runtimes.push(dirname(configPath));
+      const { journal, stdout, stderr, result, exit } =
+        typeof launch === "function"
+          ? await launch(runtimes.length, received)
+          : launch;
+      for (const [path, content] of [
+        [config.observation_path, journal],
+        [config.stdout_capture_path, stdout],
+        [config.stderr_capture_path, stderr],
+        [
           config.result_path,
-          JSON.stringify({
-            status: "target-integrity-error",
-            error: "launched target digest changed",
-          }),
-        );
-      return outcome === "cancelled"
-        ? {
-            kind: "cancelled",
-            targetLaunched: false,
-            targetIdentity: undefined,
-            cleanupFailure: undefined,
-          }
-        : {
-            kind: "exited",
-            targetLaunched: false,
-            exitCode: 1,
-            output: "bridge reported target integrity failure",
-            targetIdentity: undefined,
-            cleanupFailure: "LLDB process-group cleanup could not be verified",
-          };
+          result === undefined || Buffer.isBuffer(result)
+            ? result
+            : JSON.stringify(result),
+        ],
+      ] as const)
+        if (content !== undefined) await writeFile(path, content);
+      return {
+        kind: "exited",
+        targetLaunched: false,
+        exitCode: 0,
+        output: "",
+        targetIdentity: undefined,
+        cleanupFailure: undefined,
+        ...exit,
+      };
     },
     async () => ok(fakeTool),
   );
+  onTestFinished(async () => {
+    await tracer.close();
+    for (const runtime of runtimes)
+      await rm(runtime, { recursive: true, force: true });
+  });
   return {
     tracer,
-    runtimeRoot: async () => {
-      if (configPath === undefined)
-        throw new Error("fake LLDB launcher was not called");
-      const root = dirname(configPath);
-      if (outcome === "cancelled")
-        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
-      else {
-        await expect(access(root)).resolves.toBeUndefined();
-        onTestFinished(async () => {
-          await rm(root, { recursive: true, force: true });
-        });
-      }
+    launches: () => runtimes.length,
+    runtime: (index = 0) => {
+      const runtime = runtimes[index];
+      if (runtime === undefined) throw new Error("LLDB fixture did not launch");
+      return runtime;
     },
   };
 };
@@ -213,27 +239,12 @@ describe("LLDB capture admission and readback", () => {
           } as unknown as FileHandle),
         );
       });
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        await writeFile(
-          config.observation_path,
-          `${JSON.stringify({ kind: "event", event: EVENT })}\n`,
-        );
-        await writeFile(config.stdout_capture_path, "kept");
-        await writeFile(config.stderr_capture_path, "");
-        return {
-          kind: "exited",
-          targetLaunched: false,
-          exitCode: 0,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
-      },
-      async () => ok(fakeTool),
-    );
+    const bridge = fakeBridge({
+      journal: EVENT_JOURNAL,
+      stdout: "kept",
+      stderr: "",
+    });
+    const { tracer } = bridge;
     try {
       const result = await tracer.trace(request);
       if (result.ok) throw new Error("Expected runtime representation refusal");
@@ -258,59 +269,38 @@ describe("LLDB capture admission and readback", () => {
 
   it("applies selected output retention to bridge configuration and completed readback", async () => {
     const text = "selected output";
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { configPath, config } = await configFromArguments(arguments_);
-        const configuration: unknown = JSON.parse(
-          await readFile(configPath, "utf8"),
-        );
-        expect(configuration).toMatchObject({
-          capture_limits: { output_bytes: 8, trace_bytes: 8388608 },
-        });
-        await writeFile(config.stdout_capture_path, text);
-        await writeFile(config.stderr_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify({
-            ...successfulTracerOutput,
-            target_output: {
-              ...successfulTracerOutput.target_output,
-              stdout_bytes: Buffer.byteLength(text),
-            },
-          }),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: false,
-          exitCode: 0,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
-      },
-      async () => ok(fakeTool),
-    );
-    try {
-      const selected = {
-        ...request,
-        input: nativeCallObservationInputSchema.parse({
-          ...request.input,
-          capture_limits: { output_bytes: 8 },
-        }),
-      };
-      expect(selected.input.capture_limits).toEqual({ output_bytes: 8 });
-      const result = await tracer.trace(selected);
-      if (!result.ok) throw result.error;
-      expect(result.value.stdout).toEqual({
-        text: "selected",
-        bytes: 15,
-        truncated: true,
-        complete: true,
+    const { tracer } = fakeBridge(async (_launches, { configPath }) => {
+      expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({
+        capture_limits: { output_bytes: 8, trace_bytes: 8388608 },
       });
-    } finally {
-      await tracer.close();
-    }
+      return {
+        stdout: text,
+        stderr: "",
+        result: {
+          ...successfulTracerOutput,
+          target_output: {
+            ...successfulTracerOutput.target_output,
+            stdout_bytes: Buffer.byteLength(text),
+          },
+        },
+      };
+    });
+    const selected = {
+      ...request,
+      input: nativeCallObservationInputSchema.parse({
+        ...request.input,
+        capture_limits: { output_bytes: 8 },
+      }),
+    };
+    expect(selected.input.capture_limits).toEqual({ output_bytes: 8 });
+    const result = await tracer.trace(selected);
+    if (!result.ok) throw result.error;
+    expect(result.value.stdout).toEqual({
+      text: "selected",
+      bytes: 15,
+      truncated: true,
+      complete: true,
+    });
   });
 });
 
@@ -322,7 +312,6 @@ describe("LLDB completed trace retention through finalization", () => {
   ])("retains completed trace facts after %s", async (phase) => {
     const controller = new AbortController();
     const close = PrivateRuntimeRoot.prototype.close;
-    let runtime: string | undefined;
     const closeSpy =
       phase !== "after launch"
         ? vi
@@ -334,47 +323,30 @@ describe("LLDB completed trace retention through finalization", () => {
               controller.abort();
             })
         : undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        runtime = dirname(config.result_path);
-        await writeFile(config.observation_path, "");
-        await writeFile(config.stdout_capture_path, "");
-        await writeFile(config.stderr_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify(successfulTracerOutput),
-        );
-        if (phase === "after launch") controller.abort();
-        return {
-          kind: "exited",
-          targetLaunched: false,
-          exitCode: 0,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
-      },
-      async () => ok(fakeTool),
-    );
-    onTestFinished(async () => {
-      closeSpy?.mockRestore();
-      await tracer.close();
+    const bridge = fakeBridge(() => {
+      if (phase === "after launch") controller.abort();
+      return {
+        journal: "",
+        stdout: "",
+        stderr: "",
+        result: successfulTracerOutput,
+      };
     });
+    const { tracer } = bridge;
+    onTestFinished(() => closeSpy?.mockRestore());
 
     const result = await tracer
       .trace(request, controller.signal)
       .finally(() => closeSpy?.mockRestore());
     if (result.ok)
       throw new Error("expected finalization failure after LLDB exit");
-    if (runtime === undefined) throw new Error("LLDB fixture did not launch");
+    const runtime = bridge.runtime();
     if (phase === "runtime cleanup failure") {
       expect(result.error.cleanupResources).toEqual([runtime]);
       await access(runtime);
       expect((await tracer.close()).ok).toBe(true);
     } else expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    await expect(access(runtime)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectRemoved(runtime);
     expect(result.error.partialObservation).toMatchObject({
       coverage: {
         status: "partial",
@@ -447,8 +419,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
     "target-uncertain-limit",
     "group-capture-failure",
   ] as const)("retains validated completed facts with %s", async (phase) => {
-    let runtime: string | undefined;
-    let launches = 0;
     let releaseGroup = false;
     const targetUncertain = phase.startsWith("target-");
     const groupFailure = phase.startsWith("group-");
@@ -480,34 +450,22 @@ describe("LLDB completed trace retention after process cleanup", () => {
         stderr_complete: true,
       },
     };
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        launches += 1;
-        const { config } = await configFromArguments(arguments_);
-        runtime = dirname(config.result_path);
-        // A shorter journal must not replace the validated completed result.
-        await writeFile(config.observation_path, "");
-        if (!captureFailure) await writeFile(config.stdout_capture_path, "abc");
-        await writeFile(config.stderr_capture_path, "ok");
-        await writeFile(config.result_path, JSON.stringify(completed));
-        return {
-          kind: "exited",
-          targetLaunched: targetUncertain,
-          exitCode: 0,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: groupFailure
-            ? "fixture group cleanup failed"
-            : undefined,
-          ...(groupFailure ? { cleanupOwner: supervisor } : {}),
-        };
+    const bridge = fakeBridge({
+      journal: "",
+      stdout: !captureFailure ? "abc" : undefined,
+      stderr: "ok",
+      result: completed,
+      exit: {
+        targetLaunched: targetUncertain,
+        cleanupFailure: groupFailure
+          ? "fixture group cleanup failed"
+          : undefined,
+        ...(groupFailure ? { cleanupOwner: supervisor } : {}),
       },
-      async () => ok(fakeTool),
-    );
+    });
+    const { tracer } = bridge;
     try {
       const result = await tracer.trace(request);
-      if (runtime === undefined) throw new Error("fixture did not launch");
       const stdout = {
         text: "abc",
         bytes: 4096,
@@ -525,19 +483,17 @@ describe("LLDB completed trace retention after process cleanup", () => {
         expect(result.value.run).toEqual(completed);
         expect(result.value.stdout).toEqual(stdout);
         expect(result.value.stderr).toEqual(stderr);
-        await expect(access(runtime)).rejects.toMatchObject({
-          code: "ENOENT",
-        });
+        await expectRemoved(bridge.runtime());
         return;
       }
       if (result.ok) throw new Error("expected cleanup failure");
       expect(result.error).toBeInstanceOf(ProviderCleanupError);
       expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources).toContain(runtime);
-      await access(runtime);
+      expect(result.error.cleanupResources).toContain(bridge.runtime());
+      await access(bridge.runtime());
       const retry = await tracer.trace(request);
       expect(retry.ok).toBe(false);
-      expect(launches).toBe(1);
+      expect(bridge.launches()).toBe(1);
       expect((await tracer.close()).ok).toBe(false);
       const partial = nativeCallPartialObservationSchema.parse(
         result.error.partialObservation,
@@ -575,16 +531,12 @@ describe("LLDB completed trace retention after process cleanup", () => {
         expect((await tracer.close()).ok).toBe(true);
         expect(cleanup).toHaveBeenCalled();
         expect(result.error.cleanupIncomplete).toBe(false);
-        await expect(access(runtime)).rejects.toMatchObject({
-          code: "ENOENT",
-        });
+        await expectRemoved(bridge.runtime());
       }
     } finally {
       releaseGroup = true;
       await tracer.close();
       supervisor.dispose();
-      if (runtime !== undefined)
-        await rm(runtime, { recursive: true, force: true });
     }
   });
 });
@@ -593,100 +545,59 @@ describe("LLDB cleanup without a validated completed trace", () => {
   it.each(["missing", "invalid"] as const)(
     "keeps journal-only fallback when the completed result is %s",
     async (resultKind) => {
-      let runtime: string | undefined;
-      const tracer = new LldbCallTracer(
-        {},
-        async (_executable, arguments_) => {
-          const { config } = await configFromArguments(arguments_);
-          runtime = dirname(config.result_path);
-          await writeFile(
-            config.observation_path,
-            `${JSON.stringify({ kind: "event", event: EVENT })}\n`,
-          );
-          await writeFile(config.stdout_capture_path, "abc");
-          await writeFile(config.stderr_capture_path, "");
-          if (resultKind === "invalid")
-            await writeFile(
-              config.result_path,
-              JSON.stringify({ status: "traced", outcome: "exited" }),
-            );
-          return {
-            kind: "exited",
-            targetLaunched: true,
-            exitCode: 0,
-            output: "",
-            targetIdentity: undefined,
-            cleanupFailure: undefined,
-          };
-        },
-        async () => ok(fakeTool),
+      const bridge = fakeBridge({
+        journal: EVENT_JOURNAL,
+        stdout: "abc",
+        stderr: "",
+        result:
+          resultKind === "invalid"
+            ? { status: "traced", outcome: "exited" }
+            : undefined,
+        exit: { targetLaunched: true },
+      });
+      const { tracer } = bridge;
+      const result = await tracer.trace(request);
+      if (result.ok) throw new Error("expected cleanup failure");
+      expect(result.error).toBeInstanceOf(ProviderCleanupError);
+      expect(result.error.cleanupIncomplete).toBe(true);
+      const partial = nativeCallPartialObservationSchema.parse(
+        result.error.partialObservation,
       );
-      try {
-        const result = await tracer.trace(request);
-        if (result.ok) throw new Error("expected cleanup failure");
-        expect(result.error).toBeInstanceOf(ProviderCleanupError);
-        expect(result.error.cleanupIncomplete).toBe(true);
-        const partial = nativeCallPartialObservationSchema.parse(
-          result.error.partialObservation,
-        );
-        expect(partial.coverage.reason).toBe("cleanup-failure");
-        expect(partial.events).toEqual([EVENT]);
-        expect(partial.process.stdout).toEqual({
-          text: "abc",
-          bytes: 3,
-          truncated: true,
-          complete: false,
-        });
-        expect(partial.process.outcome).toBeUndefined();
-        expect(partial.process.exit_status).toBeUndefined();
-        expect(partial.process.terminated).toBeUndefined();
-        expect(partial.process.elapsed_ms).toBeUndefined();
-        expect(partial.target.launch_identity).toBeUndefined();
-        expect(partial.breakpoints).toBeUndefined();
-        expect(partial.debugger.version).toBeNull();
-        expect(partial.limitations).toContain(
-          "Captured output byte counts are observed lower bounds because LLDB did not report final stream counters.",
-        );
-        expect((await tracer.close()).ok).toBe(false);
-      } finally {
-        if (runtime !== undefined)
-          await rm(runtime, { recursive: true, force: true });
-      }
+      expect(partial.coverage.reason).toBe("cleanup-failure");
+      expect(partial.events).toEqual([EVENT]);
+      expect(partial.process.stdout).toEqual({
+        text: "abc",
+        bytes: 3,
+        truncated: true,
+        complete: false,
+      });
+      expect(partial.process.outcome).toBeUndefined();
+      expect(partial.process.exit_status).toBeUndefined();
+      expect(partial.process.terminated).toBeUndefined();
+      expect(partial.process.elapsed_ms).toBeUndefined();
+      expect(partial.target.launch_identity).toBeUndefined();
+      expect(partial.breakpoints).toBeUndefined();
+      expect(partial.debugger.version).toBeNull();
+      expect(partial.limitations).toContain(
+        "Captured output byte counts are observed lower bounds because LLDB did not report final stream counters.",
+      );
+      expect((await tracer.close()).ok).toBe(false);
     },
   );
 });
 
 describe("LLDB failure retention through the production tracer", () => {
   it("treats an invalid UTF-8 tracer result as unavailable and retains journal facts", async () => {
-    let configPath: string | undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const resolved = await configFromArguments(arguments_);
-        configPath = resolved.configPath;
-        await writeFile(
-          resolved.config.observation_path,
-          `${JSON.stringify({ kind: "event", event: EVENT })}\n`,
-        );
-        await writeFile(
-          resolved.config.result_path,
-          Buffer.concat([
-            Buffer.from('{"status":"tracer-error","error":"before'),
-            Buffer.from([0xff]),
-            Buffer.from('after"}'),
-          ]),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: false,
-          exitCode: 1,
-          output: "invalid UTF-8 tracer result",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
-      },
-      async () => ok(fakeTool),
-    );
+    const bridge = fakeBridge({
+      journal: EVENT_JOURNAL,
+      result: Buffer.concat([
+        Buffer.from('{"status":"tracer-error","error":"before'),
+        Buffer.from([0xff]),
+        Buffer.from('after"}'),
+      ]),
+      exit: { exitCode: 1, output: "invalid UTF-8 tracer result" },
+    });
+    const { tracer } = bridge;
 
     const result = await tracer.trace(request);
 
@@ -703,38 +614,17 @@ describe("LLDB failure retention through the production tracer", () => {
     expect(result.error.secondaryFailures[0]?.cause).toBeInstanceOf(
       AggregateError,
     );
-    if (configPath === undefined)
-      throw new Error("LLDB fixture did not launch");
-    await expect(access(dirname(configPath))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(bridge.runtime());
   });
 
   it("waits for an active trace before client close removes its runtime root", async () => {
     const launchGate = createDeferred<void>();
     const launchStarted = createDeferred<void>();
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        await writeFile(
-          config.observation_path,
-          `${JSON.stringify({ kind: "event", event: EVENT })}\n`,
-        );
-        await writeFile(config.stdout_capture_path, "captured prefix");
-        launchStarted.resolve();
-        await launchGate.promise;
-        return {
-          kind: "exited",
-          targetLaunched: false,
-          exitCode: 0,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
-      },
-      async () => ok(fakeTool),
-    );
+    const { tracer } = fakeBridge(async () => {
+      launchStarted.resolve();
+      await launchGate.promise;
+      return { journal: EVENT_JOURNAL, stdout: "captured prefix" };
+    });
     const client = new NativeMacOSProvider(
       {},
       new NativeFixtureRunner(),
@@ -775,9 +665,13 @@ describe("LLDB failure retention through the production tracer", () => {
   });
 
   it("preserves cancellation and journal/output evidence after runtime cleanup", async () => {
-    const fixture = fixtureTracer("cancelled");
-    const result = await fixture.tracer.trace(request);
-    await fixture.runtimeRoot();
+    const { tracer, runtime } = fakeBridge({
+      journal: EVENT_JOURNAL,
+      stdout: "captured prefix",
+      exit: CANCELLED_EXIT,
+    });
+    const result = await tracer.trace(request);
+    await expectRemoved(runtime());
     if (result.ok) throw new Error("expected cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.partialObservation).toMatchObject({
@@ -793,9 +687,20 @@ describe("LLDB failure retention through the production tracer", () => {
   });
 
   it("preserves bridge integrity failure type when process-group cleanup also fails", async () => {
-    const fixture = fixtureTracer("integrity-error-cleanup-failure");
-    const result = await fixture.tracer.trace(request);
-    await fixture.runtimeRoot();
+    const { tracer, runtime } = fakeBridge({
+      journal: EVENT_JOURNAL,
+      stdout: "captured prefix",
+      result: {
+        status: "target-integrity-error",
+        error: "launched target digest changed",
+      },
+      exit: {
+        exitCode: 1,
+        cleanupFailure: "LLDB process-group cleanup could not be verified",
+      },
+    });
+    const result = await tracer.trace(request);
+    await access(runtime());
     if (result.ok) throw new Error("expected integrity failure");
     expect(result.error).toBeInstanceOf(EvidenceIntegrityError);
     expect(result.error.partialObservation).toMatchObject({
@@ -810,191 +715,184 @@ describe("LLDB failure retention through the production tracer", () => {
   });
 });
 
-describe("LLDB primary outcome during owned process cleanup", () => {
-  it
-    .skipIf(process.platform === "win32")
-    .each(["caller cancellation", "deadline timeout"] as const)(
-    "preserves a physical bridge failure and no-target proof when %s arrives during successful process cleanup",
-    async (interruption) => {
-      const fixtureRoot = await createTestTempDirectory(
-        "rea-lldb-primary-outcome-",
-      );
-      const fakeLldb = join(fixtureRoot, "fake-lldb");
-      await writeFile(
-        fakeLldb,
-        `#!${process.execPath}\nconst fs = require("node:fs");\nconst command = process.argv.at(-1);\nif (!command?.startsWith("rea_trace ")) process.exit(91);\nconst config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));\nfs.writeFileSync(config.result_path, JSON.stringify({ status: "target-error", error: "fixture physical bridge failure", target_process_created: false }));\nprocess.exit(17);\n`,
-        { mode: 0o700 },
-      );
-
-      const controller = new AbortController();
-      const stopEntered = createDeferred<void>();
-      const stopReleased = createDeferred<void>();
-      let stopping = false;
-      const deadlineSpy =
-        interruption === "deadline timeout"
-          ? vi
-              .spyOn(ProviderStartupDeadline.prototype, "interruption", "get")
-              .mockImplementation(() => (stopping ? "timeout" : undefined))
-          : undefined;
-      let observedExit:
-        | ReturnType<ProviderProcessSupervisor["observedExit"]>
-        | undefined;
-      let observedStop: ProviderProcessStopResult | undefined;
-      const originalStop = ProviderProcessSupervisor.prototype.stop;
-      const stopSpy = vi
-        .spyOn(ProviderProcessSupervisor.prototype, "stop")
-        .mockImplementation(async function (
-          this: ProviderProcessSupervisor,
-          options?: ProviderProcessStopOptions,
-        ): Promise<ProviderProcessStopResult> {
-          observedExit = this.observedExit();
-          stopping = true;
-          stopEntered.resolve(undefined);
-          await stopReleased.promise;
-          observedStop = await originalStop.call(this, options);
-          return observedStop;
-        });
-      const tracer = new LldbCallTracer({}, undefined, async () =>
-        ok(nativeResolvedToolFixture(fakeLldb, "c".repeat(64))),
-      );
-
-      try {
-        const pending = tracer.trace(
-          request,
-          interruption === "caller cancellation"
-            ? controller.signal
-            : undefined,
-        );
-        await stopEntered.promise;
-        expect(observedExit).toEqual({ code: 17, signal: null });
-        if (interruption === "caller cancellation")
-          controller.abort(new Error("abort during final cleanup"));
-        stopReleased.resolve(undefined);
-        const result = await pending;
-
-        expect(observedStop?.status).toMatch(
-          /^(already-exited|verified-cleanup|terminated|killed)$/u,
-        );
-        if (result.ok) throw new Error("Expected the bridge target error");
-        expect(result.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-        if (!(result.error instanceof AnalysisCapabilityUnavailableError))
-          return;
-        expect(result.error.reason).toBe(
-          "lldb-target-unloadable: fixture physical bridge failure",
-        );
-        expect(result.error.cleanup).toBeUndefined();
-        expect(result.error.cleanupIncomplete).toBe(false);
-        expect(result.error.cleanupResources).toEqual([]);
-        expect(result.error.partialObservation).toMatchObject({
-          coverage: { status: "partial", reason: "tracer-failure" },
-          process: { pid: null },
-        });
-      } finally {
-        stopReleased.resolve(undefined);
-        stopSpy.mockRestore();
-        deadlineSpy?.mockRestore();
-        await tracer.close();
-      }
-    },
-  );
-});
-
-describe("LLDB process exit while output is still open", () => {
-  it.skipIf(process.platform === "win32")(
-    "keeps a nonzero leader exit observed before cancellation while inherited output is still open",
-    async () => {
-      const fixtureRoot = await createTestTempDirectory(
-        "rea-lldb-exit-before-cancel-",
-      );
-      const fakeLldb = join(fixtureRoot, "fake-lldb");
-      await writeFile(
-        fakeLldb,
-        `#!${process.execPath}\nconst fs = require("node:fs");\nconst { spawn } = require("node:child_process");\nconst command = process.argv.at(-1);\nif (!command?.startsWith("rea_trace ")) process.exit(91);\nconst config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));\nconst child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: ["ignore", "inherit", "inherit"] });\nchild.once("error", () => process.exit(92));\nchild.once("spawn", () => { fs.writeFileSync(config.result_path, JSON.stringify({ status: "target-error", error: "fixture leader failure before drain", target_process_created: false })); process.exit(17); });\n`,
-        { mode: 0o700 },
-      );
-
-      const controller = new AbortController();
-      const drainObserved = createDeferred<void>();
-      const drainReleased = createDeferred<void>();
-      const originalWait =
-        ProviderProcessSupervisor.prototype.waitForOutputClose;
-      const drainSpy = vi
-        .spyOn(ProviderProcessSupervisor.prototype, "waitForOutputClose")
-        .mockImplementation(async function (
-          this: ProviderProcessSupervisor,
-          timeoutMs?: number,
-          signal?: AbortSignal,
-        ): Promise<boolean> {
-          const closed = await originalWait.call(this, timeoutMs, signal);
-          if (!closed && !stopping && this.observedExit()?.code === 17) {
-            drainObserved.resolve(undefined);
-            await drainReleased.promise;
-          }
-          return closed;
-        });
-      let stopping = false;
-      let stopReceipt: ProviderProcessStopResult | undefined;
-      const originalStop = ProviderProcessSupervisor.prototype.stop;
-      const stopSpy = vi
-        .spyOn(ProviderProcessSupervisor.prototype, "stop")
-        .mockImplementation(async function (
-          this: ProviderProcessSupervisor,
-          options?: ProviderProcessStopOptions,
-        ): Promise<ProviderProcessStopResult> {
-          stopping = true;
-          stopReceipt = await originalStop.call(this, options);
-          return stopReceipt;
-        });
-      const tracer = new LldbCallTracer({}, undefined, async () =>
-        ok(nativeResolvedToolFixture(fakeLldb, "d".repeat(64))),
-      );
-
-      try {
-        const pending = tracer.trace(request, controller.signal);
-        await drainObserved.promise;
-        controller.abort(new Error("abort after leader exit"));
-        drainReleased.resolve(undefined);
-        const result = await pending;
-
-        expect(stopReceipt?.status).toMatch(
-          /^(already-exited|verified-cleanup|terminated|killed)$/u,
-        );
-        if (result.ok) throw new Error("Expected the bridge target error");
-        expect(result.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-        if (!(result.error instanceof AnalysisCapabilityUnavailableError))
-          return;
-        expect(result.error.reason).toBe(
-          "lldb-target-unloadable: fixture leader failure before drain",
-        );
-        expect(result.error.cleanupIncomplete).toBe(false);
-        expect(result.error.cleanupResources).toEqual([]);
-      } finally {
-        drainReleased.resolve(undefined);
-        drainSpy.mockRestore();
-        stopSpy.mockRestore();
-        await tracer.close();
-      }
-    },
-  );
-});
-
-const publishedResultLldb = async (result: string) => {
-  const fixtureRoot = await createTestTempDirectory("rea-lldb-published-");
-  const fakeLldb = join(fixtureRoot, "fake-lldb");
-  await writeFile(
-    fakeLldb,
-    `#!${process.execPath}\nconst fs = require("node:fs");\nconst { spawn } = require("node:child_process");\nconst command = process.argv.at(-1);\nif (!command?.startsWith("rea_trace ")) process.exit(91);\nconst config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));\nconst child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: ["ignore", "inherit", "inherit"] });\nchild.once("error", () => process.exit(92));\nchild.once("spawn", () => { fs.writeFileSync(config.result_path, ${JSON.stringify(result)}); process.exit(0); });\n`,
-    { mode: 0o700 },
-  );
-  return { fixtureRoot, fakeLldb };
+const spyOnStop = (
+  onStop: (
+    supervisor: ProviderProcessSupervisor,
+    stop: () => Promise<ProviderProcessStopResult>,
+  ) => Promise<ProviderProcessStopResult>,
+) => {
+  const original = ProviderProcessSupervisor.prototype.stop;
+  const spy = vi
+    .spyOn(ProviderProcessSupervisor.prototype, "stop")
+    .mockImplementation(function (this: ProviderProcessSupervisor, options) {
+      return onStop(this, () => original.call(this, options));
+    });
+  onTestFinished(() => spy.mockRestore());
 };
 
-const publishedResults = {
-  "no target created": JSON.stringify({
+const afterOutputWait = (
+  onWait: (supervisor: ProviderProcessSupervisor, closed: boolean) => void,
+) => {
+  const original = ProviderProcessSupervisor.prototype.waitForOutputClose;
+  const spy = vi
+    .spyOn(ProviderProcessSupervisor.prototype, "waitForOutputClose")
+    .mockImplementation(async function (
+      this: ProviderProcessSupervisor,
+      ...options
+    ) {
+      const closed = await original.apply(this, options);
+      onWait(this, closed);
+      return closed;
+    });
+  onTestFinished(() => spy.mockRestore());
+};
+
+const elapseDeadlineWhen = (elapsed: () => boolean) => {
+  const spy = vi
+    .spyOn(ProviderStartupDeadline.prototype, "interruption", "get")
+    .mockImplementation(() => (elapsed() ? "timeout" : undefined));
+  onTestFinished(() => spy.mockRestore());
+};
+
+type BridgeFile =
+  | "observation_path"
+  | "pid_path"
+  | "result_path"
+  | "stderr_capture_path"
+  | "stdout_capture_path";
+
+const physicalTracer = async (
+  files: Partial<Record<BridgeFile, string>>,
+  { exitCode = 0, holdOutputOpen = false } = {},
+) => {
+  const executable = join(
+    await createTestTempDirectory("rea-fake-lldb-"),
+    "fake-lldb",
+  );
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const command = process.argv.at(-1);
+if (!command?.startsWith("rea_trace ")) process.exit(91);
+const config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));
+const finish = () => {
+  for (const [name, text] of Object.entries(${JSON.stringify(files)}))
+    fs.writeFileSync(config[name], text);
+  process.exit(${exitCode});
+};
+if (${holdOutputOpen}) {
+  const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: ["ignore", "inherit", "inherit"] });
+  child.once("error", () => process.exit(92));
+  child.once("spawn", finish);
+} else finish();
+`,
+    { mode: 0o700 },
+  );
+  const tracer = new LldbCallTracer({}, undefined, async () =>
+    ok(nativeResolvedToolFixture(executable, "c".repeat(64))),
+  );
+  onTestFinished(async () => {
+    await tracer.close();
+  });
+  return tracer;
+};
+
+const unloadableTarget = {
+  result_path: JSON.stringify({
     status: "target-error",
-    error: "fixture target creation failure",
+    error: "fixture physical bridge failure",
     target_process_created: false,
   }),
+};
+const expectUnloadableTarget = (
+  result: Awaited<ReturnType<LldbCallTracer["trace"]>>,
+  stopped: ProviderProcessStopResult | undefined,
+) => {
+  expect(stopped?.status).toMatch(
+    /^(already-exited|verified-cleanup|terminated|killed)$/u,
+  );
+  if (result.ok) throw new Error("Expected the bridge target error");
+  expect(result.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+  expect(result.error).toMatchObject({
+    reason: "lldb-target-unloadable: fixture physical bridge failure",
+    cleanupIncomplete: false,
+    cleanupResources: [],
+    partialObservation: {
+      coverage: { status: "partial", reason: "tracer-failure" },
+      process: { pid: null },
+    },
+  });
+  expect(result.error.cleanup).toBeUndefined();
+};
+
+describe.skipIf(process.platform === "win32")(
+  "LLDB bridge failure published before an interruption",
+  () => {
+    it.each(["caller cancellation", "deadline timeout"] as const)(
+      "keeps the failure when %s arrives during successful process cleanup",
+      async (interruption) => {
+        const cancels = interruption === "caller cancellation";
+        const tracer = await physicalTracer(unloadableTarget, { exitCode: 17 });
+        const controller = new AbortController();
+        let stopping = false;
+        if (!cancels) elapseDeadlineWhen(() => stopping);
+        let exit: ReturnType<ProviderProcessSupervisor["observedExit"]>;
+        let stopped: ProviderProcessStopResult | undefined;
+        spyOnStop(async (supervisor, stop) => {
+          exit = supervisor.observedExit();
+          stopping = true;
+          if (cancels)
+            controller.abort(new Error("abort during final cleanup"));
+          stopped = await stop();
+          return stopped;
+        });
+
+        const result = await tracer.trace(request, controller.signal);
+
+        expect(exit).toEqual({ code: 17, signal: null });
+        expectUnloadableTarget(result, stopped);
+      },
+    );
+
+    it.each([
+      ["inherited output is still open", true],
+      ["output has closed", false],
+    ] as const)(
+      "keeps a nonzero leader exit when cancellation follows it and %s",
+      async (_name, holdOutputOpen) => {
+        const tracer = await physicalTracer(unloadableTarget, {
+          exitCode: 17,
+          holdOutputOpen,
+        });
+        const controller = new AbortController();
+        let stopped: ProviderProcessStopResult | undefined;
+        let stopping = false;
+        spyOnStop(async (_supervisor, stop) => {
+          stopping = true;
+          stopped = await stop();
+          return stopped;
+        });
+        afterOutputWait((supervisor, closed) => {
+          if (
+            closed !== holdOutputOpen &&
+            !stopping &&
+            supervisor.observedExit()?.code === 17
+          )
+            controller.abort(new Error("abort after leader exit"));
+        });
+
+        const result = await tracer.trace(request, controller.signal);
+
+        expect(controller.signal.aborted).toBe(true);
+        expectUnloadableTarget(result, stopped);
+      },
+    );
+  },
+);
+
+const publishedResults = {
+  "no target created": unloadableTarget.result_path,
   "target exit observed": JSON.stringify({
     status: "launch-error",
     error: "fixture launch failure after exit",
@@ -1008,424 +906,204 @@ const publishedResults = {
   }),
   "truncated result": `{"status":"target-error","error":null,"target_process_created":false`,
 } as const;
-const provesTargetGone = (published: keyof typeof publishedResults) =>
+type Published = keyof typeof publishedResults;
+const provesTargetGone = (published: Published) =>
   published === "no target created" || published === "target exit observed";
 
-const interruptAfterLeaderExit = (interrupt: () => void) => {
+const interruptedAfterLeaderExit = async (
+  published: Published,
+  interruption: "caller cancellation" | "deadline timeout",
+) => {
+  const tracer = await physicalTracer(
+    { result_path: publishedResults[published] },
+    { holdOutputOpen: true },
+  );
+  const controller = new AbortController();
   let interrupted = false;
-  const originalWait = ProviderProcessSupervisor.prototype.waitForOutputClose;
-  const spy = vi
-    .spyOn(ProviderProcessSupervisor.prototype, "waitForOutputClose")
-    .mockImplementation(async function (
-      this: ProviderProcessSupervisor,
-      timeoutMs?: number,
-      signal?: AbortSignal,
-    ): Promise<boolean> {
-      const closed = await originalWait.call(this, timeoutMs, signal);
-      if (!closed && !interrupted && this.observedExit()?.code === 0) {
-        interrupted = true;
-        interrupt();
-      }
-      return closed;
-    });
-  return {
-    get interrupted() {
-      return interrupted;
-    },
-    restore: () => spy.mockRestore(),
-  };
+  if (interruption === "deadline timeout")
+    elapseDeadlineWhen(() => interrupted);
+  afterOutputWait((supervisor, closed) => {
+    if (closed || interrupted || supervisor.observedExit()?.code !== 0) return;
+    interrupted = true;
+    if (interruption === "caller cancellation")
+      controller.abort(new Error("abort before result readback"));
+  });
+  const result = await tracer.trace(request, controller.signal);
+  expect(interrupted).toBe(true);
+  if (result.ok) throw new Error("Expected an interrupted trace");
+  const { error } = result;
+  const retainedRoot = error.cleanupResources.find((resource) =>
+    resource.includes("rea-lldb-"),
+  );
+  onTestFinished(async () => {
+    if (retainedRoot !== undefined)
+      await rm(retainedRoot, { recursive: true, force: true });
+  });
+  return { tracer, error, retainedRoot };
 };
 
-describe("LLDB target proof published before interruption", () => {
-  for (const interruption of [
-    "caller cancellation",
-    "deadline timeout",
-  ] as const)
-    for (const published of Object.keys(publishedResults) as Array<
-      keyof typeof publishedResults
-    >)
-      it.skipIf(process.platform === "win32")(
-        `keeps the bridge's ${published} fact when ${interruption} arrives after LLDB exit and before result readback`,
-        async () => {
-          const { fixtureRoot, fakeLldb } = await publishedResultLldb(
-            publishedResults[published],
-          );
-          const controller = new AbortController();
-          const leader = interruptAfterLeaderExit(() => {
-            if (interruption === "caller cancellation")
-              controller.abort(new Error("abort before result readback"));
-          });
-          const deadlineSpy =
-            interruption === "deadline timeout"
-              ? vi
-                  .spyOn(
-                    ProviderStartupDeadline.prototype,
-                    "interruption",
-                    "get",
-                  )
-                  .mockImplementation(() =>
-                    leader.interrupted ? "timeout" : undefined,
-                  )
-              : undefined;
-          const tracer = new LldbCallTracer({}, undefined, async () =>
-            ok(nativeResolvedToolFixture(fakeLldb, "c".repeat(64))),
-          );
-          let retainedRoot: string | undefined;
-          try {
-            const result = await tracer.trace(request, controller.signal);
-
-            expect(leader.interrupted).toBe(true);
-            if (result.ok) throw new Error("Expected an interrupted trace");
-            expect(result.error).toBeInstanceOf(
-              interruption === "caller cancellation"
-                ? AnalysisCancelledError
-                : AnalysisTimeoutError,
-            );
-            expect(result.error.partialObservation).toMatchObject({
-              coverage: {
-                reason:
-                  interruption === "caller cancellation"
-                    ? "cancelled"
-                    : "timeout",
-              },
-            });
-            if (provesTargetGone(published)) {
-              expect(result.error.cleanupIncomplete).toBe(false);
-              expect(result.error.cleanupResources).toEqual([]);
-              expect((await tracer.close()).ok).toBe(true);
-              return;
-            }
-            expect(result.error.cleanupIncomplete).toBe(true);
-            expect(result.error.cleanupResources).toContain(
-              "native-target:unknown",
-            );
-            expect(result.error.cleanupResources).not.toContain(
-              "lldb-process-group",
-            );
-            retainedRoot = result.error.cleanupResources.find((resource) =>
-              resource.includes("rea-lldb-"),
-            );
-            const close = await tracer.close();
-            expect(close.ok).toBe(false);
-            if (!close.ok)
-              expect(close.error.cleanupResources).toContain(
-                "native-target:unknown",
-              );
-          } finally {
-            leader.restore();
-            deadlineSpy?.mockRestore();
-            if (retainedRoot !== undefined)
-              await rm(retainedRoot, { recursive: true, force: true });
-          }
-        },
-      );
-});
-
-describe("LLDB target proof read by cleanup retry", () => {
-  for (const published of ["no target created", "target created"] as const)
-    it.skipIf(process.platform === "win32")(
-      `reads the published ${published} fact when cleanup retry releases interrupted LLDB`,
-      async () => {
-        const { fixtureRoot, fakeLldb } = await publishedResultLldb(
-          publishedResults[published],
-        );
-        const controller = new AbortController();
-        const leader = interruptAfterLeaderExit(() =>
-          controller.abort(new Error("abort before result readback")),
-        );
-        const originalStop = ProviderProcessSupervisor.prototype.stop;
-        let stops = 0;
-        const stopSpy = vi
-          .spyOn(ProviderProcessSupervisor.prototype, "stop")
-          .mockImplementation(async function (
-            this: ProviderProcessSupervisor,
-            options?: ProviderProcessStopOptions,
-          ): Promise<ProviderProcessStopResult> {
-            stops += 1;
-            return stops === 1
-              ? { status: "incomplete", reason: "fixture held LLDB cleanup" }
-              : originalStop.call(this, options);
-          });
-        const tracer = new LldbCallTracer({}, undefined, async () =>
-          ok(nativeResolvedToolFixture(fakeLldb, "c".repeat(64))),
-        );
-        let retainedRoot: string | undefined;
-        try {
-          const result = await tracer.trace(request, controller.signal);
-
-          if (result.ok) throw new Error("Expected a cancelled trace");
-          expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-          expect(result.error.cleanupIncomplete).toBe(true);
-          expect(result.error.cleanupResources).toEqual(
-            expect.arrayContaining([
-              "lldb-process-group",
-              "native-target:unknown",
-            ]),
-          );
-          retainedRoot = result.error.cleanupResources.find((resource) =>
-            resource.includes("rea-lldb-"),
-          );
-          expect(retainedRoot).toBeDefined();
-
-          const close = await tracer.close();
-          expect(stops).toBe(2);
-          if (published === "no target created") {
-            expect(close.ok).toBe(true);
-            expect(result.error.cleanupIncomplete).toBe(false);
-            await expectRemoved(retainedRoot);
-            return;
-          }
-          expect(close.ok).toBe(false);
-          if (close.ok) return;
-          expect(close.error.cleanupResources).toContain(
-            "native-target:unknown",
-          );
-          expect(close.error.cleanupResources).not.toContain(
-            "lldb-process-group",
-          );
-        } finally {
-          leader.restore();
-          stopSpy.mockRestore();
-          if (retainedRoot !== undefined)
-            await rm(retainedRoot, { recursive: true, force: true });
-        }
-      },
+describe.skipIf(process.platform === "win32")(
+  "LLDB target proof published before interruption",
+  () => {
+    const cases = (
+      ["caller cancellation", "deadline timeout"] as const
+    ).flatMap((interruption) =>
+      (Object.keys(publishedResults) as Published[]).map((published) => ({
+        interruption,
+        published,
+      })),
     );
-});
-
-const completedOutputCloseFixture = async () => {
-  const fixtureRoot = await createTestTempDirectory(
-    "rea-lldb-complete-output-",
-  );
-  const fakeLldb = join(fixtureRoot, "fake-lldb");
-  const completedPidPath = join(fixtureRoot, "completed-target.pid");
-  const completed = {
-    ...successfulTracerOutput,
-    target_output: {
-      ...successfulTracerOutput.target_output,
-      stdout_bytes: 2,
-    },
-  };
-  await writeFile(
-    fakeLldb,
-    `#!${process.execPath}
-const fs = require("node:fs");
-const { spawnSync } = require("node:child_process");
-const command = process.argv.at(-1);
-if (!command?.startsWith("rea_trace ")) process.exit(91);
-const config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));
-const child = spawnSync(process.execPath, ["-e", ""]);
-const result = ${JSON.stringify(completed)};
-result.pid = child.pid;
-fs.writeFileSync(${JSON.stringify(completedPidPath)}, String(child.pid));
-fs.writeFileSync(config.pid_path, String(child.pid));
-fs.writeFileSync(config.stdout_capture_path, "ok");
-fs.writeFileSync(config.stderr_capture_path, "");
-fs.writeFileSync(config.observation_path, JSON.stringify({ kind: "event", event: result.events[0] }) + "\\n");
-fs.writeFileSync(config.result_path, JSON.stringify(result));
-process.exit(0);
-`,
-    { mode: 0o700 },
-  );
-  return {
-    fixtureRoot,
-    fakeLldb,
-    readCompleted: async () => ({
-      ...completed,
-      pid: z.coerce
-        .number()
-        .int()
-        .positive()
-        .parse(await readFile(completedPidPath, "utf8")),
-    }),
-  };
-};
-
-describe("LLDB process exit at output-close loop completion", () => {
-  for (const abort of [false, true])
-    it.skipIf(process.platform === "win32")(
-      `retains completed trace facts after output closure (cancelled=${String(abort)})`,
-      async () => {
-        const fixture = await completedOutputCloseFixture();
-        const controller = new AbortController();
-        const reason = { requested: "stop after completed output closure" };
-        let interrupted = false;
-        const originalWait =
-          ProviderProcessSupervisor.prototype.waitForOutputClose;
-        const waitSpy = vi
-          .spyOn(ProviderProcessSupervisor.prototype, "waitForOutputClose")
-          .mockImplementation(async function (
-            this: ProviderProcessSupervisor,
-            timeoutMs?: number,
-            signal?: AbortSignal,
-          ): Promise<boolean> {
-            const closed = await originalWait.call(this, timeoutMs, signal);
-            if (
-              abort &&
-              !interrupted &&
-              closed &&
-              this.observedExit()?.code === 0
-            ) {
-              interrupted = true;
-              controller.abort(reason);
-            }
-            return closed;
-          });
-        const tracer = new LldbCallTracer({}, undefined, async () =>
-          ok(nativeResolvedToolFixture(fixture.fakeLldb, "e".repeat(64))),
+    it.each(cases)(
+      "keeps the bridge's $published fact when $interruption arrives after LLDB exit and before result readback",
+      async ({ interruption, published }) => {
+        const { tracer, error } = await interruptedAfterLeaderExit(
+          published,
+          interruption,
         );
-        try {
-          const result = await tracer.trace(request, controller.signal);
-          const completed = await fixture.readCompleted();
-          expect(interrupted).toBe(abort);
-          if (result.ok) {
-            expect(abort).toBe(false);
-            expect(result.value.run).toMatchObject(completed);
-            expect(result.value.stdout).toMatchObject({
-              text: "ok",
-              bytes: 2,
-              complete: true,
-            });
-          } else {
-            expect(abort).toBe(true);
-            expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-            expect(result.error.cause).toBe(reason);
-            expect(result.error.cleanupIncomplete).toBe(false);
-            expect(
-              nativeCallPartialObservationSchema.parse(
-                result.error.partialObservation,
-              ),
-            ).toMatchObject({
-              coverage: { status: "partial", reason: "cancelled" },
-              debugger: { version: completed.version },
-              process: {
-                pid: completed.pid,
-                outcome: "exited",
-                exit_status: 0,
-                terminated: true,
-                elapsed_ms: 1,
-                stdout: { text: "ok", bytes: 2, complete: true },
-              },
-              target: { launch_identity: completed.target_identity },
-              breakpoints: [{ index: 0, location_count: 1 }],
-              events: [EVENT],
-            });
-          }
-        } finally {
-          waitSpy.mockRestore();
+        const cancelled = interruption === "caller cancellation";
+        expect(error).toBeInstanceOf(
+          cancelled ? AnalysisCancelledError : AnalysisTimeoutError,
+        );
+        expect(error.partialObservation).toMatchObject({
+          coverage: { reason: cancelled ? "cancelled" : "timeout" },
+        });
+        if (provesTargetGone(published)) {
+          expect(error.cleanupIncomplete).toBe(false);
+          expect(error.cleanupResources).toEqual([]);
           expect((await tracer.close()).ok).toBe(true);
+          return;
         }
+        expect(error.cleanupIncomplete).toBe(true);
+        expect(error.cleanupResources).toContain("native-target:unknown");
+        expect(error.cleanupResources).not.toContain("lldb-process-group");
+        const close = await tracer.close();
+        if (close.ok) throw new Error("Expected retained target cleanup");
+        expect(close.error.cleanupResources).toContain("native-target:unknown");
       },
     );
 
-  it.skipIf(process.platform === "win32")(
-    "keeps a nonzero exit when output closure and cancellation meet at loop exit",
-    async () => {
-      const fixtureRoot = await createTestTempDirectory(
-        "rea-lldb-closed-output-cancel-",
-      );
-      const fakeLldb = join(fixtureRoot, "fake-lldb");
-      await writeFile(
-        fakeLldb,
-        `#!${process.execPath}\nconst fs = require("node:fs");\nconst command = process.argv.at(-1);\nif (!command?.startsWith("rea_trace ")) process.exit(91);\nconst config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));\nfs.writeFileSync(config.result_path, JSON.stringify({ status: "target-error", error: "fixture exit before closed-output cancellation", target_process_created: false }));\nprocess.exit(17);\n`,
-        { mode: 0o700 },
-      );
-
-      const controller = new AbortController();
-      let interruptionApplied = false;
-      let stopReceipt: ProviderProcessStopResult | undefined;
-      const originalWait =
-        ProviderProcessSupervisor.prototype.waitForOutputClose;
-      const waitSpy = vi
-        .spyOn(ProviderProcessSupervisor.prototype, "waitForOutputClose")
-        .mockImplementation(async function (
-          this: ProviderProcessSupervisor,
-          timeoutMs?: number,
-          signal?: AbortSignal,
-        ): Promise<boolean> {
-          const closed = await originalWait.call(this, timeoutMs, signal);
-          if (
-            !interruptionApplied &&
-            closed &&
-            this.observedExit()?.code === 17
-          ) {
-            interruptionApplied = true;
-            controller.abort(new Error("abort at output-close loop exit"));
-          }
-          return closed;
+    it.each(["no target created", "target created"] as const)(
+      "reads the published %s fact when cleanup retry releases interrupted LLDB",
+      async (published) => {
+        let stops = 0;
+        spyOnStop(async (_supervisor, stop) => {
+          stops += 1;
+          return stops === 1
+            ? { status: "incomplete", reason: "fixture held LLDB cleanup" }
+            : stop();
         });
-      const originalStop = ProviderProcessSupervisor.prototype.stop;
-      const stopSpy = vi
-        .spyOn(ProviderProcessSupervisor.prototype, "stop")
-        .mockImplementation(async function (
-          this: ProviderProcessSupervisor,
-          options?: ProviderProcessStopOptions,
-        ): Promise<ProviderProcessStopResult> {
-          stopReceipt = await originalStop.call(this, options);
-          return stopReceipt;
-        });
-      const tracer = new LldbCallTracer({}, undefined, async () =>
-        ok(nativeResolvedToolFixture(fakeLldb, "f".repeat(64))),
-      );
-
-      try {
-        const result = await tracer.trace(request, controller.signal);
-
-        expect(interruptionApplied).toBe(true);
-        expect(stopReceipt?.status).toMatch(
-          /^(already-exited|verified-cleanup|terminated|killed)$/u,
+        const { tracer, error, retainedRoot } =
+          await interruptedAfterLeaderExit(published, "caller cancellation");
+        expect(error).toBeInstanceOf(AnalysisCancelledError);
+        expect(error.cleanupIncomplete).toBe(true);
+        expect(error.cleanupResources).toEqual(
+          expect.arrayContaining([
+            "lldb-process-group",
+            "native-target:unknown",
+          ]),
         );
-        if (result.ok) throw new Error("Expected the bridge target error");
-        expect(result.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-        if (!(result.error instanceof AnalysisCapabilityUnavailableError))
+        expect(retainedRoot).toBeDefined();
+
+        const close = await tracer.close();
+        expect(stops).toBe(2);
+        if (published === "no target created") {
+          expect(close.ok).toBe(true);
+          expect(error.cleanupIncomplete).toBe(false);
+          await expectRemoved(retainedRoot);
           return;
-        expect(result.error.reason).toBe(
-          "lldb-target-unloadable: fixture exit before closed-output cancellation",
+        }
+        if (close.ok) throw new Error("Expected retained target cleanup");
+        expect(close.error.cleanupResources).toContain("native-target:unknown");
+        expect(close.error.cleanupResources).not.toContain(
+          "lldb-process-group",
         );
-        expect(result.error.cleanupIncomplete).toBe(false);
-        expect(result.error.cleanupResources).toEqual([]);
-      } finally {
-        waitSpy.mockRestore();
-        stopSpy.mockRestore();
-        await tracer.close();
-      }
-    },
-  );
-});
+      },
+    );
+  },
+);
+
+const exitedTargetPid = async () => {
+  const child = spawn(process.execPath, ["-e", ""]);
+  await once(child, "close");
+  if (child.pid === undefined) throw new Error("fixture target did not start");
+  return child.pid;
+};
+
+it.skipIf(process.platform === "win32").each([false, true])(
+  "retains completed trace facts after LLDB output closes (cancelled=%s)",
+  async (abort) => {
+    const completed = {
+      ...successfulTracerOutput,
+      pid: await exitedTargetPid(),
+      target_output: {
+        ...successfulTracerOutput.target_output,
+        stdout_bytes: 2,
+      },
+    };
+    const tracer = await physicalTracer({
+      pid_path: String(completed.pid),
+      stdout_capture_path: "ok",
+      stderr_capture_path: "",
+      observation_path: EVENT_JOURNAL,
+      result_path: JSON.stringify(completed),
+    });
+    const controller = new AbortController();
+    const reason = { requested: "stop after completed output closure" };
+    afterOutputWait((supervisor, closed) => {
+      if (abort && closed && supervisor.observedExit()?.code === 0)
+        controller.abort(reason);
+    });
+    const result = await tracer.trace(request, controller.signal);
+    expect(controller.signal.aborted).toBe(abort);
+    if (abort) {
+      if (result.ok) throw new Error("Expected a cancelled trace");
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(
+        nativeCallPartialObservationSchema.parse(
+          result.error.partialObservation,
+        ),
+      ).toMatchObject({
+        coverage: { status: "partial", reason: "cancelled" },
+        debugger: { version: completed.version },
+        process: {
+          pid: completed.pid,
+          outcome: "exited",
+          exit_status: 0,
+          terminated: true,
+          elapsed_ms: 1,
+          stdout: { text: "ok", bytes: 2, complete: true },
+        },
+        target: { launch_identity: completed.target_identity },
+        breakpoints: [{ index: 0, location_count: 1 }],
+        events: [EVENT],
+      });
+    } else {
+      if (!result.ok) throw result.error;
+      expect(result.value.run).toMatchObject(completed);
+      expect(result.value.stdout).toMatchObject({
+        text: "ok",
+        bytes: 2,
+        complete: true,
+      });
+    }
+    expect((await tracer.close()).ok).toBe(true);
+  },
+);
 
 describe("LLDB work budget at exit selection", () => {
   it("converts an exit selected after the work budget to a timeout", async () => {
-    let runtime: string | undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        runtime = dirname(config.result_path);
-        await writeFile(
-          config.observation_path,
-          `${JSON.stringify({ kind: "event", event: EVENT })}\n`,
-        );
-        await writeFile(config.stdout_capture_path, "");
-        await writeFile(config.stderr_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify(successfulTracerOutput),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: false,
-          exitCode: 0,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-          overran: true,
-        };
-      },
-      async () => ok(fakeTool),
-    );
+    const bridge = fakeBridge({
+      journal: EVENT_JOURNAL,
+      stdout: "",
+      stderr: "",
+      result: successfulTracerOutput,
+      exit: { overran: true },
+    });
+    const { tracer } = bridge;
 
     const result = await tracer.trace(request);
-    if (runtime === undefined) throw new Error("LLDB fixture did not run");
     if (result.ok) throw new Error("Expected the overrun to be a timeout");
     expect(result.error).toBeInstanceOf(AnalysisTimeoutError);
     if (!(result.error instanceof AnalysisTimeoutError)) return;
@@ -1441,7 +1119,7 @@ describe("LLDB work budget at exit selection", () => {
       },
       events: [EVENT],
     });
-    await expect(access(runtime)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectRemoved(bridge.runtime());
   });
 });
 
@@ -1451,180 +1129,100 @@ describe("LLDB work budget elapsing during process cleanup", () => {
     .each(["confirmed", "unconfirmed"] as const)(
     "keeps the completed trace when the budget elapses during %s process cleanup",
     async (cleanup) => {
-      const fixtureRoot = await createTestTempDirectory(
-        "rea-lldb-cleanup-deadline-",
-      );
-      const fakeLldb = join(fixtureRoot, "fake-lldb");
-      const observation = `${JSON.stringify({ kind: "event", event: EVENT })}\n`;
-      await writeFile(
-        fakeLldb,
-        [
-          `#!${process.execPath}`,
-          `const fs = require("node:fs");`,
-          `const command = process.argv.at(-1);`,
-          `if (!command?.startsWith("rea_trace ")) process.exit(91);`,
-          `const config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));`,
-          `fs.writeFileSync(config.pid_path, String(process.pid));`,
-          `fs.writeFileSync(config.observation_path, ${JSON.stringify(observation)});`,
-          `fs.writeFileSync(config.stdout_capture_path, "");`,
-          `fs.writeFileSync(config.stderr_capture_path, "");`,
-          `fs.writeFileSync(config.result_path, ${JSON.stringify(JSON.stringify(successfulTracerOutput))});`,
-          `process.exit(0);`,
-          "",
-        ].join("\n"),
-        { mode: 0o700 },
-      );
+      const tracer = await physicalTracer({
+        pid_path: String(await exitedTargetPid()),
+        observation_path: EVENT_JOURNAL,
+        stdout_capture_path: "",
+        stderr_capture_path: "",
+        result_path: JSON.stringify(successfulTracerOutput),
+      });
       let stopping = false;
-      const deadlineSpy = vi
-        .spyOn(ProviderStartupDeadline.prototype, "interruption", "get")
-        .mockImplementation(() => (stopping ? "timeout" : undefined));
-      const originalStop = ProviderProcessSupervisor.prototype.stop;
-      const stopSpy = vi
-        .spyOn(ProviderProcessSupervisor.prototype, "stop")
-        .mockImplementation(async function (
-          this: ProviderProcessSupervisor,
-          options?: ProviderProcessStopOptions,
-        ): Promise<ProviderProcessStopResult> {
-          stopping = true;
-          const stopped = await originalStop.call(this, options);
-          return cleanup === "confirmed"
-            ? stopped
-            : { status: "incomplete", reason: "fixture cleanup unconfirmed" };
-        });
-      const tracer = new LldbCallTracer({}, undefined, async () =>
-        ok(nativeResolvedToolFixture(fakeLldb, "c".repeat(64))),
-      );
-      try {
-        const result = await tracer.trace(request);
+      elapseDeadlineWhen(() => stopping);
+      spyOnStop(async (_supervisor, stop) => {
+        stopping = true;
+        const stopped = await stop();
+        return cleanup === "confirmed"
+          ? stopped
+          : { status: "incomplete", reason: "fixture cleanup unconfirmed" };
+      });
+      const result = await tracer.trace(request);
 
-        expect(stopping).toBe(true);
-        if (cleanup === "confirmed") {
-          if (!result.ok) throw result.error;
-          expect(result.value.run).toMatchObject({ status: "traced" });
-          return;
-        }
-        if (result.ok) throw new Error("Expected unconfirmed cleanup");
-        expect(result.error).not.toBeInstanceOf(AnalysisTimeoutError);
-        expect(result.error.cleanupIncomplete).toBe(true);
-        expect(result.error.cleanupResources).toContain("lldb-process-group");
-        expect(projectAnalysisError(result.error)).toMatchObject({
-          code: "cleanup_incomplete",
-        });
-        expect(result.error.partialObservation).toMatchObject({
-          coverage: { status: "partial", reason: "cleanup-failure" },
-          events: [EVENT],
-        });
-      } finally {
-        stopSpy.mockRestore();
-        deadlineSpy.mockRestore();
-        await tracer.close();
+      expect(stopping).toBe(true);
+      if (cleanup === "confirmed") {
+        if (!result.ok) throw result.error;
+        expect(result.value.run).toMatchObject({ status: "traced" });
+        return;
       }
+      if (result.ok) throw new Error("Expected unconfirmed cleanup");
+      expect(result.error).not.toBeInstanceOf(AnalysisTimeoutError);
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanupResources).toContain("lldb-process-group");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "cleanup_incomplete",
+      });
+      expect(result.error.partialObservation).toMatchObject({
+        coverage: { status: "partial", reason: "cleanup-failure" },
+        events: [EVENT],
+      });
     },
   );
 });
 
 describe("LLDB pre-target phase proof", () => {
   it("releases an invalid-process launch failure and permits the next complete observation", async () => {
-    let launches = 0;
-    const runtimes: string[] = [];
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        launches += 1;
-        runtimes.push(dirname(config.result_path));
-        await writeFile(config.observation_path, "");
-        await writeFile(config.stdout_capture_path, "");
-        await writeFile(config.stderr_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify(
-            launches === 1
-              ? {
-                  status: "launch-error",
-                  error: "No such file or directory: fixture/absent",
-                  target_process_created: false,
-                }
-              : successfulTracerOutput,
-          ),
-        );
-        return {
-          kind: "exited",
-          exitCode: launches === 1 ? 1 : 0,
-          output: "",
-          targetLaunched: launches === 1,
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
+    const bridge = fakeBridge((launches) => ({
+      journal: "",
+      stdout: "",
+      stderr: "",
+      result:
+        launches === 1
+          ? {
+              status: "launch-error",
+              error: "No such file or directory: fixture/absent",
+              target_process_created: false,
+            }
+          : successfulTracerOutput,
+      exit: launches === 1 ? { exitCode: 1, targetLaunched: true } : undefined,
+    }));
+    const { tracer } = bridge;
+    const rejected = await tracer.trace(request);
+    if (rejected.ok) throw new Error("Expected launch refusal");
+    expect(projectAnalysisError(rejected.error)).toMatchObject({
+      code: "capability_unavailable",
+      details: {
+        reason: "launch-failed: No such file or directory: fixture/absent",
       },
-      async () => ok(fakeTool),
-    );
-    try {
-      const rejected = await tracer.trace(request);
-      if (rejected.ok) throw new Error("Expected launch refusal");
-      expect(projectAnalysisError(rejected.error)).toMatchObject({
-        code: "capability_unavailable",
-        details: {
-          reason: "launch-failed: No such file or directory: fixture/absent",
-        },
-      });
-      expect(rejected.error.cleanupIncomplete).toBe(false);
-      expect(rejected.error.cleanupResources).toEqual([]);
-      await expect(access(runtimes[0]!)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      const completed = await tracer.trace(request);
-      if (!completed.ok) throw completed.error;
-      expect(completed.value.run).toMatchObject(successfulTracerOutput);
-      expect(launches).toBe(2);
-      await expect(access(runtimes[1]!)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      expect((await tracer.close()).ok).toBe(true);
-    } finally {
-      await tracer.close();
-    }
+    });
+    expect(rejected.error.cleanupIncomplete).toBe(false);
+    expect(rejected.error.cleanupResources).toEqual([]);
+    await expectRemoved(bridge.runtime(0));
+    const completed = await tracer.trace(request);
+    if (!completed.ok) throw completed.error;
+    expect(completed.value.run).toMatchObject(successfulTracerOutput);
+    expect(bridge.launches()).toBe(2);
+    await expectRemoved(bridge.runtime(1));
+    expect((await tracer.close()).ok).toBe(true);
   });
 
   it("releases a proven pre-target integrity rejection and allows tracer reuse", async () => {
-    let launches = 0;
-    let firstRuntime: string | undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        launches += 1;
-        if (firstRuntime === undefined)
-          firstRuntime = dirname(config.result_path);
-        await writeFile(config.observation_path, "");
-        await writeFile(config.stdout_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify(
-            launches === 1
-              ? {
-                  status: "target-integrity-error",
-                  error:
-                    "selected executable digest changed before LLDB target creation",
-                  target_process_created: false,
-                }
-              : {
-                  status: "target-error",
-                  error: "second launch reached the bridge",
-                },
-          ),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: launches === 1,
-          exitCode: 1,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
-      },
-      async () => ok(fakeTool),
-    );
+    const bridge = fakeBridge((launches) => ({
+      journal: "",
+      stdout: "",
+      result:
+        launches === 1
+          ? {
+              status: "target-integrity-error",
+              error:
+                "selected executable digest changed before LLDB target creation",
+              target_process_created: false,
+            }
+          : {
+              status: "target-error",
+              error: "second launch reached the bridge",
+            },
+      exit: { targetLaunched: launches === 1, exitCode: 1 },
+    }));
+    const { tracer } = bridge;
 
     const rejected = await tracer.trace(request);
     if (rejected.ok) throw new Error("expected pre-target integrity failure");
@@ -1632,13 +1230,10 @@ describe("LLDB pre-target phase proof", () => {
     expect(projectAnalysisError(rejected.error).code).toBe(
       "evidence_integrity_mismatch",
     );
-    if (firstRuntime === undefined) throw new Error("LLDB was not launched");
-    await expect(access(firstRuntime)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(bridge.runtime());
 
     const retried = await tracer.trace(request);
-    expect(launches).toBe(2);
+    expect(bridge.launches()).toBe(2);
     if (retried.ok) throw new Error("expected the second bridge result");
     expect(retried.error).toMatchObject({
       _tag: "AnalysisCapabilityUnavailableError",
@@ -1649,32 +1244,16 @@ describe("LLDB pre-target phase proof", () => {
 
 describe("LLDB retains ambiguous target ownership", () => {
   it("releases a launch failure after the bridge proves the process exited", async () => {
-    let configPath: string | undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const resolved = await configFromArguments(arguments_);
-        configPath = resolved.configPath;
-        await writeFile(
-          resolved.config.result_path,
-          JSON.stringify({
-            status: "launch-error",
-            error: "attach failed after the launched process exited",
-            target_process_created: true,
-            target_process_exit_observed: true,
-          }),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: true,
-          exitCode: 1,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
+    const bridge = fakeBridge({
+      result: {
+        status: "launch-error",
+        error: "attach failed after the launched process exited",
+        target_process_created: true,
+        target_process_exit_observed: true,
       },
-      async () => ok(fakeTool),
-    );
+      exit: { targetLaunched: true, exitCode: 1 },
+    });
+    const { tracer } = bridge;
 
     const result = await tracer.trace(request);
     if (result.ok) throw new Error("expected LLDB launch failure");
@@ -1682,111 +1261,61 @@ describe("LLDB retains ambiguous target ownership", () => {
       "capability_unavailable",
     );
     expect(result.error.cleanup).toBeUndefined();
-    expect(configPath).toBeDefined();
-    if (configPath !== undefined)
-      await expect(access(dirname(configPath))).rejects.toMatchObject({
-        code: "ENOENT",
-      });
+    await expectRemoved(bridge.runtime());
   });
 
   it("keeps a post-target integrity rejection unresolved when its PID is missing", async () => {
-    let runtime: string | undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        const { config } = await configFromArguments(arguments_);
-        runtime = dirname(config.result_path);
-        await writeFile(config.observation_path, "");
-        await writeFile(config.stdout_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify({
-            status: "target-integrity-error",
-            error: "selected executable changed during LLDB launch",
-            target_process_created: true,
-          }),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: true,
-          exitCode: 1,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
+    const bridge = fakeBridge({
+      journal: "",
+      stdout: "",
+      result: {
+        status: "target-integrity-error",
+        error: "selected executable changed during LLDB launch",
+        target_process_created: true,
       },
-      async () => ok(fakeTool),
-    );
+      exit: { targetLaunched: true, exitCode: 1 },
+    });
+    const { tracer } = bridge;
 
-    try {
-      const result = await tracer.trace(request);
-      if (result.ok) throw new Error("expected unresolved target identity");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "cleanup_incomplete",
-        details: {
-          resources: expect.arrayContaining(["native-target:unknown"]),
-        },
-      });
-      expect(runtime).toBeDefined();
-      if (runtime !== undefined) await access(runtime);
-      const retry = await tracer.trace(request);
-      if (retry.ok) throw new Error("expected retained target cleanup");
-      expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
-    } finally {
-      if (runtime !== undefined)
-        await rm(runtime, { recursive: true, force: true });
-    }
+    const result = await tracer.trace(request);
+    if (result.ok) throw new Error("expected unresolved target identity");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cleanup_incomplete",
+      details: {
+        resources: expect.arrayContaining(["native-target:unknown"]),
+      },
+    });
+    await access(bridge.runtime());
+    const retry = await tracer.trace(request);
+    if (retry.ok) throw new Error("expected retained target cleanup");
+    expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
   });
 
   it("keeps an invalid process after Launch unresolved without producer proof", async () => {
-    let launches = 0;
-    let runtime: string | undefined;
-    const tracer = new LldbCallTracer(
-      {},
-      async (_executable, arguments_) => {
-        launches += 1;
-        const { config } = await configFromArguments(arguments_);
-        runtime = dirname(config.result_path);
-        await writeFile(config.observation_path, "");
-        await writeFile(config.stdout_capture_path, "");
-        await writeFile(
-          config.result_path,
-          JSON.stringify({
-            status: "launch-error",
-            error: "LLDB returned an invalid process after Launch",
-          }),
-        );
-        return {
-          kind: "exited",
-          targetLaunched: true,
-          exitCode: 1,
-          output: "",
-          targetIdentity: undefined,
-          cleanupFailure: undefined,
-        };
+    const bridge = fakeBridge({
+      journal: "",
+      stdout: "",
+      result: {
+        status: "launch-error",
+        error: "LLDB returned an invalid process after Launch",
       },
-      async () => ok(fakeTool),
-    );
+      exit: { targetLaunched: true, exitCode: 1 },
+    });
+    const { tracer } = bridge;
 
-    try {
-      const result = await tracer.trace(request);
-      if (result.ok) throw new Error("expected unresolved launch cleanup");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "cleanup_incomplete",
-        details: {
-          resources: expect.arrayContaining(["native-target:unknown"]),
-        },
-      });
-      expect(runtime).toBeDefined();
-      if (runtime !== undefined) await access(runtime);
-      const retry = await tracer.trace(request);
-      if (retry.ok) throw new Error("expected retained target cleanup");
-      expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
-      expect(launches).toBe(1);
-    } finally {
-      if (runtime !== undefined)
-        await rm(runtime, { recursive: true, force: true });
-    }
+    const result = await tracer.trace(request);
+    if (result.ok) throw new Error("expected unresolved launch cleanup");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cleanup_incomplete",
+      details: {
+        resources: expect.arrayContaining(["native-target:unknown"]),
+      },
+    });
+    await access(bridge.runtime());
+    const retry = await tracer.trace(request);
+    if (retry.ok) throw new Error("expected retained target cleanup");
+    expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
+    expect(bridge.launches()).toBe(1);
   });
 });
 

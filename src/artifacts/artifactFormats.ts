@@ -83,12 +83,14 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
+import { JimageArtifactReader } from "./JimageArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
@@ -233,6 +235,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.zip.member_count,
         options.integrity,
+        id === "zip" ? "windows-folders" : "recorded",
       ),
   );
 
@@ -473,6 +476,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  jimage: container("jimage", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "jimage inventory lists module resources with their stored bytes. The /modules and /packages lookup records are counted, not listed, and no class from the image is loaded or decompiled.",
+    createReader: (path, options) =>
+      new JimageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.jimage,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   ar: container("ar", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -687,6 +702,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  ext4: container("ext4", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "ext4 inventory lists the files, directories and symbolic links that the directory tree reaches. Deleted files, the journal, extended attributes such as SELinux labels, and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new Ext4ArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ext4,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   iso9660: container("iso9660", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -764,6 +791,7 @@ const NON_ZIP_FORMATS = {
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
   "python-pyc": described("python-pyc", plain),
+  "delphi-map": described("delphi-map", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", {
     ...headerOnly,

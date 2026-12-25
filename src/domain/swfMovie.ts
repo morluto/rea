@@ -18,7 +18,14 @@ import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
-import { readSwfImage, type SwfImage } from "./swfImage.js";
+import { exportSwfLossless, type SwfLosslessRecord } from "./swfLossless.js";
+import { exportSwfOpacity } from "./swfOpacity.js";
+import { readJpegTables } from "./swfJpeg.js";
+import {
+  readSwfImage,
+  type SwfImage,
+  type SwfImageRecord,
+} from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
 import {
   exportSwfShape,
@@ -26,6 +33,7 @@ import {
   type SwfShapeRecord,
 } from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
+import { morphSvg } from "./swfMorphShape.js";
 import { SwfSoundStream, type SwfStreamAudio } from "./swfSoundStream.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
@@ -69,6 +77,7 @@ export interface SwfMovie {
   readonly sounds: readonly SwfSound[];
   readonly images: readonly SwfImage[];
   readonly shapes: readonly SwfShape[];
+  readonly morphs: readonly (readonly SwfShape[])[];
   readonly soundStreams: readonly SwfStreamAudio[];
   readonly streamLimitations: readonly string[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
@@ -191,11 +200,17 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
   };
 };
 
+const isLosslessImage = (
+  image: SwfImageRecord | SwfLosslessRecord,
+): image is SwfLosslessRecord => image.code === 20 || image.code === 36;
+
 class SwfTags {
   readonly scripts: SwfScript[] = [];
   readonly sounds = new Map<number, SwfSound>();
-  readonly images: SwfImage[] = [];
+  readonly images: (SwfImageRecord | SwfLosslessRecord)[] = [];
+  jpegTables: Buffer | null | undefined;
   readonly shapes: SwfShapeRecord[] = [];
+  readonly morphs: SwfShapeRecord[] = [];
   readonly soundStreams: SwfSoundStream[] = [];
   readonly streamLimitations = new Set<string>();
   readonly counts = new Uint32Array(1024);
@@ -275,24 +290,32 @@ class SwfTags {
         this.actionScript3 =
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
         break;
+      case 8:
+        this.jpegTables =
+          this.jpegTables === undefined
+            ? readJpegTables(bytes, this.version)
+            : null;
+        break;
+      case 6:
+      case 20:
       case 21:
       case 35:
+      case 36:
       case 90:
-        this.images.push(
-          readSwfImage(
-            code,
-            bytes,
-            HEADER_BYTES + tagOffset,
-            HEADER_BYTES + payloadOffset,
-            this.version,
-          ),
-        );
+        this.images.push({
+          code,
+          bytes,
+          tagOffset: HEADER_BYTES + tagOffset,
+          payloadOffset: HEADER_BYTES + payloadOffset,
+        });
         break;
       case 2:
       case 22:
       case 32:
       case 83:
-        this.shapes.push({
+      case 46:
+      case 84:
+        (code === 46 || code === 84 ? this.morphs : this.shapes).push({
           code,
           tagOffset: HEADER_BYTES + tagOffset,
           payloadOffset: HEADER_BYTES + payloadOffset,
@@ -717,8 +740,20 @@ const readMovie = (
     soundStreams: tags.value.soundStreams.map((stream) =>
       stream.finish(mediaBudgets),
     ),
-    images: tags.value.images,
-    shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
+    images: tags.value.images.map((image) =>
+      isLosslessImage(image)
+        ? exportSwfLossless(image, mediaBudgets)
+        : exportSwfOpacity(
+            readSwfImage(image, version, tags.value.jpegTables, mediaBudgets),
+            mediaBudgets,
+          ),
+    ),
+    shapes: tags.value.shapes.flatMap((tag) =>
+      exportSwfShape(tag, mediaBudgets),
+    ),
+    morphs: tags.value.morphs.map((tag) =>
+      exportSwfShape(tag, mediaBudgets, morphSvg),
+    ),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

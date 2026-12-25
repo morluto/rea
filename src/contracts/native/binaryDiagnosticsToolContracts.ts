@@ -1,4 +1,9 @@
 import {
+  DELPHI_MAP_OPERATION,
+  delphiMapSchema,
+  inspectDelphiMapInputSchema,
+} from "../../domain/native/delphiMap.js";
+import {
   inspectUniffiLibraryInputSchema,
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
@@ -70,6 +75,10 @@ import {
   evidenceEffects,
   toolEffects,
 } from "../toolEffects.js";
+import {
+  inspectProvisioningProfileInputSchema,
+  provisioningProfileReportSchema,
+} from "../../domain/apple/provisioningProfile.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import {
   inspectPeResourcesInputSchema,
@@ -286,6 +295,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: DELPHI_MAP_OPERATION,
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Look up recorded public symbols or source lines in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default) or lines, filter by exact hexadecimal segment:offset with address, and optionally filter publics by exact case-sensitive symbol. Pages retain aliases and first row provenance from both public tables. Malformed rows give partial coverage. When the requested collection has no table, page.table_present is false. The recorded coordinate and source text are MAP evidence. Executable association and conversion to file offsets, RVAs or runtime addresses require separate evidence.",
+    inputSchema: inspectDelphiMapInputSchema,
+    outputSchema: evidenceResultOf(delphiMapSchema),
+    examples: [
+      {
+        title: "Look up publics at a recorded MAP address",
+        input: { path: "/artifacts/program.map", address: "0001:00001000" },
+      },
+    ],
+  },
+  {
     name: "identify_native_toolchain",
     availability: "standalone",
     cli: true,
@@ -401,6 +427,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
         input: {
           path: "/artifacts/app.ips",
           join_path: "/artifacts/App.app/Contents/MacOS/App",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_provisioning_profile",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_provisioning_profile", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an Apple provisioning profile (.mobileprovision, .provisionprofile) on any OS: signer, expiry, devices, developer certificates, entitlement allowlist, likely distribution, and whether its property list matches DER-Encoded-Profile. Select an app bundle directory or IPA to also compare the entitlements in the executable's signature with the allowlist; a bundle without a profile returns profile null. For an IPA with extensions, bundle_path selects another bundle. Certificates and signatures are reported, not verified. No target execution or Xcode required.",
+    inputSchema: inspectProvisioningProfileInputSchema,
+    outputSchema: evidenceResultOf(provisioningProfileReportSchema),
+    examples: [
+      {
+        title: "Compare an app's entitlements with its profile",
+        input: { path: "/artifacts/App.app" },
+      },
+      {
+        title: "Decode an extension's profile in an IPA",
+        input: {
+          path: "/artifacts/App.ipa",
+          bundle_path: "Payload/App.app/PlugIns/Widget.appex",
         },
       },
     ],
