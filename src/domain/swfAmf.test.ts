@@ -247,3 +247,117 @@ it("bounds expansion through repeated string references", () => {
   expect(read(data, budget)).toBeUndefined();
   expect(budget.used).toBe(0);
 });
+
+it.each([
+  [
+    "0d0701800000007fffffffffffffff",
+    "vector-int",
+    true,
+    "integer",
+    [-2147483648, 2147483647, -1],
+  ],
+  [
+    "0e0500ffffffff01020304",
+    "vector-uint",
+    false,
+    "integer",
+    [4294967295, 16909060],
+  ],
+  [
+    "0f07013ff800000000000080000000000000007ff0000000000000",
+    "vector-double",
+    true,
+    "number",
+    [1.5, "-0", "Infinity"],
+  ],
+] as const)(
+  "reads fixed-width big-endian values in %s",
+  (hex, kind, fixed, childKind, items) => {
+    const values = read(envelope(hex))?.messages[0]?.values;
+    expect(values?.[0]).toEqual({
+      encoding: 3,
+      kind,
+      parent: null,
+      key: null,
+      fixed,
+      value: items.length,
+    });
+    expect(values?.slice(1)).toEqual(
+      items.map((value, key) => ({
+        encoding: 3,
+        parent: 0,
+        key,
+        kind: childKind,
+        value,
+      })),
+    );
+  },
+);
+it("keeps vector class names, packed values and object references in separate tables", () => {
+  const data = envelope(
+    "090701" + "060354" + "10050000" + "0d0301ffffffff" + "1002" + "0d04",
+  );
+  expect(read(data)?.messages[0]?.values).toMatchObject([
+    { kind: "array", value: 3 },
+    { kind: "string", value: "T" },
+    { kind: "vector-object", type_name: "T", value: 2, fixed: false },
+    { parent: 2, key: 0, kind: "vector-int", value: 1, fixed: true },
+    { parent: 3, key: 0, kind: "integer", value: -1 },
+    { parent: 2, key: 1, kind: "reference", value: 2 },
+    { parent: 0, key: 2, kind: "reference", value: 3 },
+  ]);
+});
+it("keeps object keys, repeated identities and cycles in dictionary wire order", () => {
+  const data = envelope("110501" + "0a0301" + "1100" + "0a02" + "100101032a");
+  expect(read(data)?.messages[0]?.values).toEqual([
+    {
+      parent: null,
+      key: null,
+      encoding: 3,
+      kind: "dictionary",
+      weak_keys: true,
+      value: 2,
+    },
+    { parent: 0, key: 0, encoding: 3, kind: "object", value: null },
+    { parent: 0, key: 1, encoding: 3, kind: "reference", value: 0 },
+    { parent: 0, key: 2, encoding: 3, kind: "reference", value: 1 },
+    {
+      parent: 0,
+      key: 3,
+      encoding: 3,
+      kind: "vector-object",
+      fixed: true,
+      type_name: "*",
+      value: 0,
+    },
+  ]);
+});
+it.each([
+  "0d0102",
+  "0d0300ffffff",
+  "0e03",
+  "0f05ff",
+  "10010000",
+  "100300032a",
+  "110102",
+  "11030001",
+  "11ffffffff00",
+  "0dffffffff00",
+  "0905010e01000d02",
+  "11030001".repeat(33) + "01",
+])("omits an invalid, over-budget or truncated collection %#", (hex) => {
+  const budget = new Budget(2048);
+  expect(read(envelope(hex), budget)).toBeUndefined();
+  expect(budget.used).toBe(0);
+});
+it("charges one value per packed item and two per dictionary pair", () => {
+  const limit = new Budget(1024 * 1024);
+  const max = envelope("0dbf7f00" + "00000000".repeat(4095));
+  expect(read(max, limit)?.messages[0]?.values).toHaveLength(4096);
+  expect(
+    read(envelope("0dc00100" + "00000000".repeat(4096)), limit),
+  ).toBeUndefined();
+  expect(
+    read(envelope("11a00100" + "0101".repeat(2048)), limit),
+  ).toBeUndefined();
+});
