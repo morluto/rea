@@ -2633,6 +2633,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
+SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
