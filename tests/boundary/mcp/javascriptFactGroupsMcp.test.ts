@@ -1,6 +1,7 @@
+import { completeSteps } from "../../support/completeSteps.js";
 import {
   javascriptFactGroupsViewRequestSchema,
-  projectJavaScriptFactGroups,
+  projectJavaScriptFactGroupSteps,
 } from "../../../src/domain/analysisView/javascriptFactsView.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { freezeOwnedJsonTreeSnapshot } from "../../../src/domain/immutableJson.js";
@@ -140,12 +141,16 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
       retained?.normalized_result,
     ),
   );
-  const indexed = projectJavaScriptFactGroups(
-    analysis.graph.nodes,
-    byOperation,
-    analysis,
+  const indexed = completeSteps(
+    projectJavaScriptFactGroupSteps(
+      analysis.graph.nodes,
+      byOperation,
+      analysis,
+    ),
   );
-  const linear = projectJavaScriptFactGroups(analysis.graph.nodes, byOperation);
+  const linear = completeSteps(
+    projectJavaScriptFactGroupSteps(analysis.graph.nodes, byOperation),
+  );
   expect(indexed).toEqual(linear);
   const operations = await view(byOperation);
   if (operations.kind !== "javascript-fact-groups")
