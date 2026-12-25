@@ -165,6 +165,9 @@ it and runs `nix profile upgrade rea` against a local test flake. The
 saved commands must still work after the upgrade and rollback. The
 guest uses `--impure` to select prebuilt packages from its offline store.
 A normal installation does not need that flag.
+A fourth user removes an XDG profile entry before uninstalling REA.
+The guest checks that rolling back the profile lets `rea uninstall` remove
+the three client registrations while preserving an unrelated server.
 The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
@@ -222,6 +225,11 @@ To switch profiles, run setup from the new profile. To remove REA from
 your agents, run `rea uninstall` while the saved launcher still works.
 This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
 across clients. It leaves the Nix package installed.
+
+If you enabled Nix's `use-xdg-base-directories` setting, the profile
+launcher is under `$XDG_STATE_HOME/nix/profile/bin`. With no custom state
+directory, use `~/.local/state/nix/profile/bin`. Run uninstall from the
+same profile you used for setup.
 
 For a personal installation, check the entry name with `nix profile list`
 and run `nix profile remove rea` if the name is `rea`. For a declarative
@@ -546,6 +554,9 @@ npm or Bun global installation. For other installations, follow
   skills and clear REA's default caches and state. This option applies to
   user scope only. REA keeps a custom `REA_KUNA_CACHE_DIR` and retains cache
   paths that are symlinks.
+  This includes the compiled Ghidra bridge cache at
+  `~/Library/Caches/rea/ghidra-bridge` on macOS or
+  `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge` on Linux.
 
 Uninstall keeps the installed package, analysis engines, Node.js, saved
 provider settings, Evidence, captures, unrelated skills and other MCP servers.
