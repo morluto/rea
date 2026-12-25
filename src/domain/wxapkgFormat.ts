@@ -63,8 +63,18 @@ export interface WxapkgIndexLayout {
 }
 
 export type WxapkgIndexLayoutFailure =
-  | { readonly _tag: "IndexExceedsFile" }
-  | { readonly _tag: "DataRegionExceedsFile" };
+  | {
+      readonly _tag: "IndexExceedsFile";
+      readonly offset: number;
+      readonly availableBytes: number;
+      readonly requiredBytes?: number;
+    }
+  | {
+      readonly _tag: "DataRegionExceedsFile";
+      readonly offset: number;
+      readonly availableBytes: number;
+      readonly requiredBytes?: number;
+    };
 
 const spanEnd = (start: number, length: number): number | undefined => {
   if (
@@ -77,24 +87,32 @@ const spanEnd = (start: number, length: number): number | undefined => {
   return Number.isSafeInteger(end) ? end : undefined;
 };
 
+type WxapkgIndexLayoutIssue =
+  | { readonly issue: "too-small" }
+  | { readonly issue: "index-outside"; readonly tableBytes: number }
+  | { readonly issue: "data-outside"; readonly dataStart: number };
+
 const indexLayout = (
   facts: WxapkgHeaderFacts,
   fileSize: number,
   includedCountBytes: number,
-): WxapkgIndexLayout | "index-outside" | "data-outside" | "too-small" => {
+): WxapkgIndexLayout | WxapkgIndexLayoutIssue => {
   if (
     !Number.isSafeInteger(facts.indexLength) ||
     !Number.isSafeInteger(facts.fileCount) ||
     facts.fileCount < 0 ||
     facts.indexLength < includedCountBytes
   )
-    return "too-small";
+    return { issue: "too-small" };
   const tableBytes = facts.indexLength - includedCountBytes;
-  if (tableBytes < facts.fileCount * WXAPKG_MIN_ROW_BYTES) return "too-small";
+  if (tableBytes < facts.fileCount * WXAPKG_MIN_ROW_BYTES)
+    return { issue: "too-small" };
   const dataStart = spanEnd(WXAPKG_HEADER_BYTES, tableBytes);
-  if (dataStart === undefined || dataStart > fileSize) return "index-outside";
+  if (dataStart === undefined || dataStart > fileSize)
+    return { issue: "index-outside", tableBytes };
   const dataEnd = spanEnd(dataStart, facts.dataLength);
-  if (dataEnd === undefined || dataEnd > fileSize) return "data-outside";
+  if (dataEnd === undefined || dataEnd > fileSize)
+    return { issue: "data-outside", dataStart };
   return { tableStart: WXAPKG_HEADER_BYTES, tableBytes, dataStart, dataEnd };
 };
 
@@ -103,19 +121,52 @@ export const resolveWxapkgIndexLayouts = (
   fileSize: number,
 ): Result<readonly WxapkgIndexLayout[], WxapkgIndexLayoutFailure> => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
-    return err({ _tag: "IndexExceedsFile" });
+    return err({
+      _tag: "IndexExceedsFile",
+      offset: WXAPKG_HEADER_BYTES,
+      availableBytes: 0,
+    });
   const described = [WXAPKG_MEMBER_COUNT_BYTES, 0].map((included) =>
     indexLayout(facts, fileSize, included),
   );
   const admissible = described.filter(
-    (layout): layout is WxapkgIndexLayout => typeof layout !== "string",
+    (layout): layout is WxapkgIndexLayout => !("issue" in layout),
   );
-  if (admissible.length === 0)
+  if (admissible.length === 0) {
+    const dataOutside = described.find(
+      (
+        layout,
+      ): layout is {
+        readonly issue: "data-outside";
+        readonly dataStart: number;
+      } => "issue" in layout && layout.issue === "data-outside",
+    );
+    if (dataOutside !== undefined)
+      return err({
+        _tag: "DataRegionExceedsFile",
+        offset: dataOutside.dataStart,
+        availableBytes: fileSize - dataOutside.dataStart,
+        ...(Number.isSafeInteger(facts.dataLength) && facts.dataLength >= 0
+          ? { requiredBytes: facts.dataLength }
+          : {}),
+      });
+    const indexOutside = described.find(
+      (
+        layout,
+      ): layout is {
+        readonly issue: "index-outside";
+        readonly tableBytes: number;
+      } => "issue" in layout && layout.issue === "index-outside",
+    );
     return err({
-      _tag: described.some((layout) => layout === "data-outside")
-        ? "DataRegionExceedsFile"
-        : "IndexExceedsFile",
+      _tag: "IndexExceedsFile",
+      offset: WXAPKG_HEADER_BYTES,
+      availableBytes: Math.max(0, fileSize - WXAPKG_HEADER_BYTES),
+      ...(indexOutside === undefined
+        ? {}
+        : { requiredBytes: indexOutside.tableBytes }),
     });
+  }
   return ok(admissible);
 };
 
@@ -132,7 +183,11 @@ const memberFitsIndex = (
 };
 
 type WxapkgMemberExtentFailure<Member> =
-  | { readonly _tag: "TruncatedRows" }
+  | {
+      readonly _tag: "TruncatedRows";
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
   | { readonly _tag: "MemberOutsideDataRegion"; readonly member: Member }
   | { readonly _tag: "ConflictingMemberExtents" };
 
@@ -146,7 +201,15 @@ export const admitWxapkgMemberExtents = <
   const candidates = layouts.filter(
     (layout) => layout.tableBytes >= consumedRowBytes,
   );
-  if (candidates.length === 0) return err({ _tag: "TruncatedRows" });
+  if (candidates.length === 0)
+    return err({
+      _tag: "TruncatedRows",
+      availableBytes: Math.max(
+        0,
+        ...layouts.map((layout) => layout.tableBytes),
+      ),
+      requiredBytes: consumedRowBytes,
+    });
   if (
     candidates.some((layout) =>
       members.every((member) => memberFitsIndex(layout, member)),

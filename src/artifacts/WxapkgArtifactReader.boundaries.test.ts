@@ -126,6 +126,16 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
         message: expect.stringContaining("truncated"),
+        parseFailure: {
+          kind: "truncated",
+          format: "wxapkg",
+          offset: 18 + 4 + 50 + 8,
+          field: "member-row",
+          extent: {
+            availableBytes: bytes.readUInt32BE(5) - (4 + 50 + 8),
+            requiredBytes: 4,
+          },
+        },
       });
     } finally {
       await reader.close();

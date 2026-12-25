@@ -114,3 +114,28 @@ it("refuses a wxapkg member table above artifact_limits.wxapkg.table_bytes and a
   );
   await call("close_binary", {});
 });
+
+it("reports exact truncation extents for a truncated wxapkg through compiled MCP", async () => {
+  const root = await createTestTempDirectory("rea-wxapkg-mcp-truncated-");
+  const path = join(root, "truncated.wxapkg");
+  const full = buildWxapkg([{ path: "a", data: Buffer.alloc(20, 0x61) }]);
+  const indexLength = full.readUInt32BE(5);
+  const dataLength = full.readUInt32BE(9);
+  await writeFile(path, full.subarray(0, full.length - 3));
+  const { call } = await connectLocalToolsMcp({});
+  expect((await call("open_binary", { path })).isError).not.toBe(true);
+  const reply = await call("inspect_artifact", {});
+  expect(reply.isError, JSON.stringify(reply)).toBe(true);
+  expect(parseMcpToolError(reply).error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      failure_kind: "truncated",
+      format: "wxapkg",
+      offset: 18 + indexLength,
+      field: "data-region",
+      available_bytes: dataLength - 3,
+      required_bytes: dataLength,
+    },
+  });
+  await call("close_binary", {});
+});

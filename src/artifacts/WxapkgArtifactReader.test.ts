@@ -12,6 +12,7 @@ import {
 
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import {
+  admitWxapkgMemberExtents,
   hasWxapkgHeader,
   WXAPKG_FIRST_MARK,
   WXAPKG_HEADER_BYTES,
@@ -698,3 +699,55 @@ it.each([1, 2, 3, 4, 5])(
     ).not.toBe("wxapkg");
   },
 );
+
+it("reports exact offsets and extents for truncated wxapkg tables and data regions", async () => {
+  const full = buildWxapkg(members);
+  const indexLength = full.readUInt32BE(5);
+
+  await withReader(full.subarray(0, 30), async (reader) => {
+    await expect(list(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "wxapkg",
+        offset: 18,
+        field: "member-table",
+        extent: { availableBytes: 12, requiredBytes: indexLength - 4 },
+      },
+    });
+  });
+
+  const cutSource = buildWxapkg([{ path: "a", data: Buffer.alloc(20, 0x61) }]);
+  const cutIndexLength = cutSource.readUInt32BE(5);
+  const cutDataLength = cutSource.readUInt32BE(9);
+  const dataCut = cutSource.subarray(0, cutSource.length - 3);
+  await withReader(dataCut, async (reader) => {
+    await expect(list(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "wxapkg",
+        offset: 18 + cutIndexLength,
+        field: "data-region",
+        extent: {
+          availableBytes: cutDataLength - 3,
+          requiredBytes: cutDataLength,
+        },
+      },
+    });
+  });
+
+  const truncatedRows = admitWxapkgMemberExtents(
+    [{ tableStart: 18, tableBytes: 24, dataStart: 42, dataEnd: 44 }],
+    26,
+    [],
+  );
+  expect(truncatedRows).toEqual({
+    ok: false,
+    error: {
+      _tag: "TruncatedRows",
+      availableBytes: 24,
+      requiredBytes: 26,
+    },
+  });
+});
