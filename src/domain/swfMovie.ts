@@ -539,17 +539,23 @@ const readTags = (
           ? ok(undefined)
           : malformed("SWF End must be empty and finish its tag stream.");
       if (code === SOUND_STREAM_HEAD || code === SOUND_STREAM_HEAD_2) {
-        stream = SwfSoundStream.read(
+        const header = SwfSoundStream.read(
           code,
           body.subarray(offset, end),
           HEADER_BYTES + tagOffset,
           spriteId,
         );
-        if (stream) tags.soundStreams.push(stream);
-        else
+        if (header.ok) {
+          stream = header.value;
+          tags.soundStreams.push(stream);
+        } else {
+          stream = undefined;
           tags.streamLimitations.add(
-            "An SWF sound stream header has an invalid length and was skipped.",
+            header.error === "reserved-bits"
+              ? "An SWF sound stream header has nonzero reserved bits and was skipped."
+              : "An SWF sound stream header has an invalid length and was skipped.",
           );
+        }
       } else if (code === SOUND_STREAM_BLOCK) {
         const block = stream?.addBlock(
           frame,
