@@ -20,9 +20,7 @@ const readTargets = (input: AbcCursor, start: number) => {
   };
   for (let i = 0; i < count; i++) add(start + input.signed24(), `  case ${i}:`);
   add(fallback, "  default:");
-  const arms = [...labels].sort(([left], [right]) => left - right);
-  if (arms[0]![0] !== end) throw new ScriptStop("unsupported", start);
-  return arms;
+  return [...labels].sort(([left], [right]) => left - right);
 };
 
 export class Avm2Switch {
@@ -37,6 +35,7 @@ export class Avm2Switch {
 
   constructor(
     readonly source: ScriptExpressions,
+    readonly strings: readonly string[],
     input: AbcCursor,
     loopTest?: number,
     readonly parent?: Avm2Switch,
@@ -48,6 +47,10 @@ export class Avm2Switch {
     this.#end = parent ? parent.armEnd : loopTest;
     this.#arms = readTargets(input, source.offset);
     if (this.#end !== undefined && this.#arms.at(-1)![0] >= this.#end)
+      throw new ScriptStop("unsupported", source.offset);
+    const first = this.#arms[0]![0];
+    input.skipDebug(strings, first);
+    if (input.offset !== first)
       throw new ScriptStop("unsupported", source.offset);
     this.#mark = source.statements.length;
     this.#lines = [`switch (${source.pop().text}) {`];
@@ -157,18 +160,18 @@ export class Avm2Switch {
     return this.#arms[this.#index]?.[0];
   }
 
-  continueToTest(input: AbcCursor, test: number) {
+  jumpFromCase(input: AbcCursor, target: number, statement: string) {
     const end = this.#continuation ?? this.#end;
-    if (end === undefined || end >= test) return false;
+    if (end === undefined || end >= target) return false;
     const next = this.#arms[this.#index + 1]?.[0];
     if (next === undefined) {
       if (this.#continuation !== input.offset) return false;
-      this.source.emit("continue;");
+      this.source.emit(statement);
       return true;
     }
     if (input.offset > next) throw new ScriptStop("malformed", next);
     if (input.offset < next) this.#skipDeadJump(input, next, true);
-    this.source.emit("continue;");
+    this.source.emit(statement);
     this.#closeArm();
     return true;
   }
@@ -193,7 +196,9 @@ export class Avm2Switch {
     const last = input.reader.bytes.length - 1;
     const returnsVoid = target === last && input.reader.u8(last) === 0x47;
     if (
-      (this.parent && (target === this.#end || returnsVoid)) ||
+      (this.parent &&
+        ((target === this.#end && target !== this.parent.#continuation) ||
+          returnsVoid)) ||
       (this.#end !== undefined && target > this.#end) ||
       (!returnsVoid && (target <= this.#arms.at(-1)![0] || target >= last)) ||
       (this.#exit !== undefined && this.#exit.target !== target) ||
@@ -253,6 +258,7 @@ export class Avm2Switch {
       return true;
     }
     if (input.offset > next) throw new ScriptStop("malformed", next);
+    input.skipDebug(this.strings, next);
     if (input.offset !== next) this.#skipDeadJump(input, next);
     return false;
   }

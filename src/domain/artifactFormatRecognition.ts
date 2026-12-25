@@ -1,4 +1,5 @@
 import { hasBamlHeader } from "./managed/baml.js";
+import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
 import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
@@ -53,6 +54,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasAnvilRegionHeader } from "./anvilRegion.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -64,17 +66,18 @@ import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
-import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
+import {
+  hasNroMagic,
+  hasNsoMagic,
+  parseNroHeader,
+} from "./switchExecutable.js";
 import {
   hasUnityFsHeader,
   hasUnityFsHeaderPrefix,
   UNITYFS_SIGNATURE,
 } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
-import {
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "./windows/prefetchFormat.js";
+import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -89,12 +92,12 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
-import { arArchiveKind } from "./arFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import {
@@ -124,9 +127,11 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
   "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -157,6 +162,10 @@ export interface ArtifactRecognitionInput {
 
 type Recognition<Format extends ArtifactFormatId> =
   | {
+      readonly state: "signature";
+      readonly format: Format;
+    }
+  | {
       readonly state: "recognized" | "needs-input";
       readonly format: Format;
     }
@@ -170,16 +179,23 @@ type ArtifactClaim = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
 >;
 
-type IndexedRefusal = Extract<ArtifactClaim, { state: "refused" }> & {
+type IndexedFallback = Extract<
+  ArtifactClaim,
+  { state: "refused" | "signature" }
+> & {
   readonly index: number;
 };
 
 interface RecognitionCursor {
   readonly index: number;
-  readonly fallback?: IndexedRefusal;
+  readonly fallback?: IndexedFallback;
 }
 
-export type ArtifactFormatRecognition = ArtifactClaim & RecognitionCursor;
+export type ArtifactFormatRecognition = Exclude<
+  ArtifactClaim,
+  { state: "signature" }
+> &
+  RecognitionCursor;
 
 type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
   input: ArtifactRecognitionInput,
@@ -334,10 +350,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasNsoMagic(prefix, fileSize)
       ? { state: "recognized", format: "nso" }
       : undefined,
-  ({ prefix, fileSize }) =>
-    hasNroMagic(prefix, fileSize)
+  ({ prefix, fileSize }) => {
+    if (!hasNroMagic(prefix, fileSize)) return undefined;
+    const header = parseNroHeader(prefix, fileSize);
+    return header.ok && header.value.size <= fileSize
       ? { state: "recognized", format: "nro" }
-      : undefined,
+      : { state: "signature", format: "nro" };
+  },
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
     (fileSize < ANDROID_BOOT_MAGIC.length &&
@@ -417,10 +436,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
   when("fit", hasFitImagesNode),
-  when(
-    "windows-prefetch",
-    (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
-  ),
+  ({ prefix, fileSize }) =>
+    recognizesPrefetchCapture(prefix, fileSize)
+      ? { state: "recognized", format: "windows-prefetch" }
+      : undefined,
   ({ prefix, fileSize }) =>
     swfSignature(prefix) !== undefined ||
     truncatedSwfSignature(prefix, fileSize) !== undefined
@@ -453,6 +472,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "evtx" }
       : undefined,
   when("nettrace", hasNetTraceHeader),
+  when("windows-minidump", hasWindowsMinidumpSignature),
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
@@ -462,8 +482,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWindowsShortcutHeader(prefix, fileSize)
       ? { state: "recognized", format: "windows-shortcut" }
       : undefined,
-  when("deb", hasDebPackageHeader),
-  when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+  ({ prefix }) => {
+    const ar = recognizeArPrefix(prefix);
+    if (ar === undefined) return undefined;
+    return ar.hasMemberHeader
+      ? { state: "recognized", format: ar.format }
+      : { state: "signature", format: "ar" };
+  },
   ({ prefix, fileSize }) =>
     hasDotnetResourcesHeader(prefix, fileSize)
       ? { state: "recognized", format: "dotnet-resources" }
@@ -524,8 +549,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,
   ({ prefix, fileSize }) =>
+    hasDelphiMapHeader(prefix, fileSize)
+      ? { state: "recognized", format: "delphi-map" }
+      : undefined,
+  ({ prefix, fileSize }) =>
     hasTarMarkerInShortFile(prefix, fileSize)
-      ? { state: "recognized", format: "tar" }
+      ? { state: "signature", format: "tar" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAnvilRegionHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "anvil-region" }
       : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
@@ -540,8 +574,9 @@ export const isTruncatedQualcommMbnSelection = (
   inspectQualcommMbnImage(prefix, fileSize).kind === "truncated" &&
   !claimsExecutableHeader(prefix, fileSize);
 
-export const recognizeArtifactFormat = (
+const selectArtifactFormat = (
   input: ArtifactRecognitionInput,
+  mode: "resolve" | "bounded",
   cursor?: RecognitionCursor,
 ): ArtifactFormatRecognition | undefined => {
   let fallback = cursor?.fallback;
@@ -552,35 +587,42 @@ export const recognizeArtifactFormat = (
   ) {
     const claim = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
     if (claim === undefined) continue;
+    if (claim.state === "signature") {
+      if (fallback?.state !== "signature") fallback = { ...claim, index };
+      continue;
+    }
     if (claim.state === "refused") {
       fallback ??= { ...claim, index };
       continue;
     }
+    if (
+      mode === "bounded" &&
+      (claim.state === "needs-input" || claim.format === "esp-flash-image")
+    )
+      continue;
     if (claim.state === "needs-input" && fallback !== undefined)
       return { ...claim, index, fallback };
     return { ...claim, index };
   }
-  return fallback;
+  return fallback?.state === "signature"
+    ? { ...fallback, state: "recognized" }
+    : fallback;
 };
 
-/**
- * Recognize content from a bounded prefix and optional suffix without extra
- * reads. A refused claim falls through: a header-only iNES region, for
- * example, has the signature but not the declared cartridge extent. A claim
- * that needs more bytes falls through too: a bounded prefix and trailer
- * cannot locate an ESP flash partition table. The caller's bounded XML
- * signature probe decides plist last.
- */
+export const recognizeArtifactFormat = (
+  input: ArtifactRecognitionInput,
+  cursor?: RecognitionCursor,
+): ArtifactFormatRecognition | undefined =>
+  selectArtifactFormat(input, "resolve", cursor);
+
 export const recognizeBoundedArtifactFormat = (
   input: Omit<ArtifactRecognitionInput, "espFlashLayout"> & {
     readonly xmlPlistSignature: boolean;
   },
 ): Exclude<RecognizedArtifactFormat, "esp-flash-image"> | undefined => {
-  for (const recognize of ARTIFACT_FORMAT_RECOGNIZERS) {
-    const claim = recognize(input);
-    if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
-      return claim.format;
-  }
+  const claim = selectArtifactFormat(input, "bounded");
+  if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
+    return claim.format;
   return input.xmlPlistSignature ? "plist" : undefined;
 };
 

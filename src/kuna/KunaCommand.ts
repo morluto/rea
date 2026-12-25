@@ -536,6 +536,16 @@ const capturedKunaOutput = (
   };
 };
 
+const kunaErrorText = (stderr: string | undefined): string | undefined => {
+  const lines = stderr?.trim().split("\n") ?? [];
+  const error = lines.findLastIndex((line) => line.startsWith("error:"));
+  if (error === -1) return lines.at(-1);
+  const usage = lines.findIndex(
+    (line, index) => index > error && line.startsWith("usage:"),
+  );
+  return lines.slice(error, usage === -1 ? undefined : usage).join("\n");
+};
+
 const commandFailure = (
   cause: unknown,
   request: KunaCommandRequest,
@@ -587,7 +597,7 @@ const commandFailure = (
     const exitCode = capturedOutput?.exit_code;
     primary = new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
       ...details,
-      userMessage: `kuna ${subcommand} failed${exitCode === undefined || exitCode === null ? "" : ` with exit code ${String(exitCode)}`}: ${capturedOutput?.stderr.trim().split("\n").at(-1) || cause.message}`,
+      userMessage: `kuna ${subcommand} failed${exitCode === undefined || exitCode === null ? "" : ` with exit code ${String(exitCode)}`}: ${kunaErrorText(capturedOutput?.stderr) || cause.message}`,
     });
   }
   if (cause.cleanupFailure !== null)

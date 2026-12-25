@@ -233,26 +233,29 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
       },
-      this.scopedTool(name, config.inputSchema, (input) =>
-        catalog.discover(input),
+      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
+        catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
       this.registrations,
       adapter,
-      (change) => {
-        this.catalogChangeDepth++;
-        try {
-          change();
-        } finally {
-          this.catalogChangeDepth--;
-          if (this.catalogChangeDepth === 0 && this.catalogChanged) {
-            this.catalogChanged = false;
-            super.sendToolListChanged();
+      {
+        batchChanges: (change) => {
+          this.catalogChangeDepth++;
+          try {
+            change();
+          } finally {
+            this.catalogChangeDepth--;
+            if (this.catalogChangeDepth === 0 && this.catalogChanged) {
+              this.catalogChanged = false;
+              super.sendToolListChanged();
+            }
           }
-        }
+        },
+        delivery: () => this.delivery,
+        disabledReason: (name) => this.disabledToolReason(name),
       },
-      () => this.delivery,
     );
     this.discoveryTool = adapter;
     this.progressiveCatalog = catalog;
@@ -273,6 +276,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     registerRetainedEvidenceResource(this, () => ({
       lookup: this.evidenceLookup,
       budgetBytes: this.delivery.resultBudgetBytes,
+      recovery: (evidenceId) =>
+        this.delivery.retainedEvidenceRecovery(evidenceId),
+      listBundle: this.advertisesTool("get_evidence_bundle"),
     }));
   }
 
@@ -594,8 +600,11 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       return { kind: "unloaded" };
     if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
-    return family !== undefined && !this.advertisesFamily(family)
-      ? { kind: "excluded", family }
+    const selected = this.advertisedToolFamilies;
+    return family !== undefined &&
+      selected !== undefined &&
+      !this.advertisesFamily(family)
+      ? { kind: "excluded", family, selected }
       : undefined;
   }
 

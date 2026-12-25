@@ -779,6 +779,23 @@ describe("native Mach-O fixup load command boundaries", () => {
       command.writeUInt32LE(kind, 0);
       command.writeUInt32LE(command.length, 4);
       expect(() => decode(command)).toThrow(/Truncated/u);
+      const thin = machoImage({ cpu: CPU.arm64, commands: [command] });
+      const fat = Buffer.from(fatImage([{ cpu: CPU.arm64, bytes: thin }]));
+      const slice = fatSliceRange(fat, 0);
+      expect(() => layoutFor(fat, "arm64", slice)).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            offset: slice.offset + 32,
+            field: "load_command",
+            extent: {
+              availableBytes: command.length,
+              requiredBytes: minimumSize,
+            },
+          }),
+        }),
+      );
     },
   );
 

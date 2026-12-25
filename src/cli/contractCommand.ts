@@ -4,6 +4,8 @@ import type { Logger } from "pino";
 
 import {
   type CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
   cliOutcomeFromResult,
   logCliOutcome,
 } from "../cliLogging.js";
@@ -11,7 +13,6 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
@@ -47,7 +48,6 @@ import {
   registerCliCommand,
 } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
-import { isRecord } from "../kernel/isRecord.js";
 import { optionFlagName } from "./optionFields.js";
 
 export interface ContractCommandContext<
@@ -166,7 +166,7 @@ export const admitContractInputs = async (
     signal,
     route?.remainingJson,
   );
-  if (!read.ok) return err(cliOutcomeFromResult(read));
+  if (!read.ok) return read;
   const admitted = description.admit(read.value);
   if (!admitted.ok)
     return err(
@@ -400,7 +400,7 @@ export const readJsonInputs = async (
       readonly value: Readonly<Record<string, unknown>>;
       readonly checked: Readonly<Record<string, unknown>>;
     }
-  | { readonly ok: false; readonly error: JsonValue }
+  | { readonly ok: false; readonly error: CliOutcome }
 > => {
   const decoded: Record<string, unknown> = { ...values };
   const checked: Record<string, unknown> = {};
@@ -420,20 +420,21 @@ export const readJsonInputs = async (
     if (!parsed.ok)
       return {
         ok: false,
-        error: keepsOwnFailure(parsed.error)
-          ? parsed.error
-          : projectAnalysisError(
-              new AnalysisInputError(description.contract.name, undefined, [
-                {
-                  path: [key],
-                  reason: "invalid_format",
-                  expected: "JSON",
-                  ...(runtimeJson === undefined
-                    ? {}
-                    : { message: runtimeJson }),
-                },
-              ]),
-            ),
+        error:
+          parsed.kind !== "invalid-inline"
+            ? cliOutcomeFromResult(parsed)
+            : cliFailureOutcome(
+                new AnalysisInputError(description.contract.name, undefined, [
+                  {
+                    path: [key],
+                    reason: "invalid_format",
+                    expected: "JSON",
+                    ...(runtimeJson === undefined
+                      ? {}
+                      : { message: runtimeJson }),
+                  },
+                ]),
+              ),
       };
     decoded[key] = parsed.value;
     if (checkJsonInput === undefined) continue;
@@ -441,17 +442,14 @@ export const readJsonInputs = async (
     if (!admitted.ok)
       return {
         ok: false,
-        error: projectCliInputFields(
-          projectAnalysisError(admitted.error),
-          description.inputBinding,
+        error: cliAnalysisFailure(
+          projectCliInputFields(
+            projectAnalysisError(admitted.error),
+            description.inputBinding,
+          ),
         ),
       };
     checked[field] = admitted.value;
   }
   return { ok: true, value: decoded, checked };
 };
-
-const keepsOwnFailure = (error: JsonValue): boolean =>
-  isRecord(error) &&
-  ("input_path" in error ||
-    (error as { readonly code?: unknown }).code === "cancelled");

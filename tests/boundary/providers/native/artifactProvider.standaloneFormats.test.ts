@@ -6,7 +6,10 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import type { JsonValue } from "../../../../src/domain/jsonValue.js";
+
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
@@ -84,28 +87,47 @@ const espNvsPartition = (): Buffer => {
   return page;
 };
 
-const inspect = async (path: string) => {
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
+const inspectArtifact = async (
+  path: string,
+  parameters: Readonly<Record<string, JsonValue>> = {},
+) =>
+  projectCliAnalysisResult(
+    await runProviderAnalysis(path, "inspect_artifact", parameters),
   );
+
+const inspectionOf = (projected: unknown) => {
+  const evidence = parseEvidence(projected);
   const inspection = artifactInspectionResultSchema.parse(
     evidence.normalized_result,
   );
   expect(
     inspection.unexplored_branches.map(({ next_probe }) => next_probe),
   ).toEqual(inspection.next_probes);
+  const inventory = artifactInventoryResultSchema.parse(
+    inspection.substeps[0]?.evidence.normalized_result,
+  );
   const identity = evidence.subject?.identity;
+  const occurrence = (logicalPath: string) =>
+    inventory.occurrences.find((row) => row.logical_path === logicalPath);
   return {
     format: inspection.subject.root_format,
     subject: identity?.kind === "file" ? identity.format : identity?.kind,
-    probes: inspection.next_probes.map(({ operation, authority }) => ({
-      operation,
-      authority,
-    })),
+    probes: inspection.next_probes,
+    inspection,
+    inventory,
+    occurrence,
+    metadata: (logicalPath = ".") => occurrence(logicalPath)?.format_metadata,
   };
 };
+
+interface FormatRow {
+  readonly name: string;
+  readonly file: string;
+  readonly bytes: () => Uint8Array;
+  readonly format: string;
+  readonly members: Readonly<Record<string, object | undefined>>;
+  readonly complete?: boolean;
+}
 
 const writeBytes =
   (file: string, bytes: () => Uint8Array) =>
@@ -114,6 +136,15 @@ const writeBytes =
     await writeFile(path, bytes());
     return path;
   };
+
+const fixturePath = async (file: string, bytes: Uint8Array) =>
+  writeBytes(
+    file,
+    () => bytes,
+  )(await createTestTempDirectory("rea-standalone-format-"));
+
+const inspectBytes = async (file: string, bytes: Uint8Array) =>
+  inspectionOf(await inspectArtifact(await fixturePath(file, bytes)));
 
 it.each([
   {
@@ -198,173 +229,225 @@ it.each([
     const directory = await createTestTempDirectory("rea-standalone-format-");
     const path = await create(directory);
 
-    expect(await inspect(path)).toEqual({
+    const inspected = inspectionOf(await inspectArtifact(path));
+    expect(inspected).toMatchObject({ format, subject: format });
+    expect(inspected.probes).toEqual([
+      expect.objectContaining({ operation, authority: "artifact-bytes" }),
+    ]);
+  },
+);
+
+it.each([
+  [
+    "windows-prefetch",
+    "GOOGLE.EXE-1.pf",
+    () => prefetchFixture({ version: "23" }),
+  ],
+  [
+    "amiga-hunk",
+    "program.hunk",
+    () =>
+      amigaLoadFile({
+        hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
+      }),
+  ],
+  [
+    "anvil-region",
+    "r.0.0.mca",
+    () => anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]),
+  ],
+  ["mega-drive-rom", "game.bin", () => megaDriveRom()],
+] as const)(
+  "inventories %s without a follow-up probe",
+  async (format, file, bytes) => {
+    expect(await inspectBytes(file, bytes())).toMatchObject({
       format,
       subject: format,
-      probes: [{ operation, authority: "artifact-bytes" }],
+      probes: [],
     });
   },
 );
 
-it("inventories a Prefetch header through the public artifact route", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = join(directory, "GOOGLE.EXE-1.pf");
-  await writeFile(path, prefetchFixture({ version: "23" }));
-
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  expect(inspection.subject.root_format).toBe("windows-prefetch");
-  expect(evidence.subject?.identity).toMatchObject({
-    kind: "file",
-    format: "windows-prefetch",
-  });
-});
-
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = join(directory, "data.pyc");
-  await writeFile(path, Buffer.from([0x01, 0x00, 0x0d, 0x0a, 0, 0, 0, 0]));
-
-  await expect(
-    runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  ).resolves.toMatchObject({ code: "target_unavailable" });
-});
-
-it("inventories a plain ar archive and its members", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = join(directory, "libhello.a");
-  await writeFile(
-    path,
-    arArchive([{ name: "hello.o", data: Buffer.from("object") }]),
+  const path = await fixturePath(
+    "data.pyc",
+    Buffer.from([0x01, 0x00, 0x0d, 0x0a, 0, 0, 0, 0]),
   );
-
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  expect(inspection.subject.root_format).toBe("ar");
-  expect(
-    inspection.substeps[0]?.evidence.normalized_result.occurrences,
-  ).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ logical_path: "hello.o" }),
-    ]),
-  );
-});
-
-it("inventories an Amiga Hunk load file without a follow-up probe", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = await writeBytes("program.hunk", () =>
-    amigaLoadFile({
-      hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
-    }),
-  )(directory);
-
-  expect(await inspect(path)).toEqual({
-    format: "amiga-hunk",
-    subject: "amiga-hunk",
-    probes: [],
+  expect(await inspectArtifact(path)).toMatchObject({
+    code: "target_unavailable",
   });
 });
 
-it("inventories an Image4 IM4P payload", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = join(directory, "kernelcache.im4p");
-  await writeFile(path, im4p({ payload: Buffer.from("kernel-bytes") }));
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  expect(inspection.subject.root_format).toBe("apple-img4");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.some((row) => row.logical_path === "payload"),
-  ).toBe(true);
-});
-
-it("inventories a Classic Mac OS PEF container and decodes CFM loader tables", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = join(directory, "ClassicApp");
-  await writeFile(path, applePefContainer());
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  expect(inspection.subject.root_format).toBe("apple-pef");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "apple-pef",
-    architecture: "pwpc",
-    loader: {
-      imported_library_count: 2,
-      total_imported_symbol_count: 3,
-      exported_symbol_count: 2,
+it.each([
+  {
+    name: "a plain ar archive",
+    file: "libhello.a",
+    bytes: () => arArchive([{ name: "hello.o", data: Buffer.from("object") }]),
+    format: "ar",
+    members: { "hello.o": undefined },
+  },
+  {
+    name: "an Image4 IM4P payload",
+    file: "kernelcache.im4p",
+    bytes: () => im4p({ payload: Buffer.from("kernel-bytes") }),
+    format: "apple-img4",
+    members: { payload: undefined },
+  },
+  {
+    name: "a Classic Mac OS PEF container",
+    file: "ClassicApp",
+    bytes: () => applePefContainer(),
+    format: "apple-pef",
+    members: {
+      ".": {
+        kind: "apple-pef",
+        architecture: "pwpc",
+        loader: {
+          imported_library_count: 2,
+          total_imported_symbol_count: 3,
+          exported_symbol_count: 2,
+        },
+      },
+      "sections/0-code-text.bin": undefined,
     },
-  });
-  expect(
-    inventory?.occurrences.some(
-      (row) => row.logical_path === "sections/0-code-text.bin",
-    ),
-  ).toBe(true);
-});
-
-it.each(["ex4", "ex5"] as const)(
-  "inventories a MetaTrader %s program's header and stored ranges",
-  async (container) => {
-    const directory = await createTestTempDirectory("rea-standalone-format-");
-    const path = await writeBytes(`Expert.${container}`, () =>
+  },
+  ...(["ex4", "ex5"] as const).map((container) => ({
+    name: `a MetaTrader ${container} program`,
+    file: `Expert.${container}`,
+    bytes: () =>
       mqlProgram({
         container,
         resources: [{ name: "res\\Close.bmp", payload: Buffer.from("bitmap") }],
       }),
-    )(directory);
-    const evidence = parseEvidence(
-      await runProviderAnalysis(path, "inspect_artifact", {}).then(
-        projectCliAnalysisResult,
-      ),
+    format: "mql-program",
+    members: {
+      ".": {
+        kind: "mql-program",
+        container,
+        program_type: "expert",
+        properties: {
+          link: { state: "declared", text: "https://example.test" },
+        },
+      },
+      "body.stored": undefined,
+      "resources/0000.stored": undefined,
+    },
+    complete: true,
+  })),
+  {
+    name: "a precompiled Lua chunk",
+    file: "game.luac",
+    bytes: () =>
+      luaBytecodeChunk({
+        version: "5.3",
+        main: {
+          source: "@game.lua",
+          instructions: 2,
+          constants: [{ kind: "string", value: "alpha" }],
+          upvalues: 1,
+          children: [{ instructions: 1, parameters: 1 }],
+        },
+      }),
+    format: "lua-bytecode",
+    members: {
+      ".": {
+        kind: "lua-bytecode",
+        version: "5.3",
+        endianness: "little",
+        prototype_count: 2,
+        max_depth: 1,
+        source: "@game.lua",
+        trailing_bytes: 0,
+      },
+      "prototypes/0001/code.bin": {
+        kind: "lua-bytecode-entry",
+        prototype: 1,
+        parent: 0,
+        depth: 1,
+        instructions: 1,
+        parameters: 1,
+      },
+    },
+  },
+  {
+    name: "a byte-swapped Nintendo 64 ROM",
+    file: "game.v64",
+    bytes: () => n64RomImage({ order: "v64" }).encoded,
+    format: "n64-rom",
+    members: {
+      ".": {
+        kind: "n64-rom",
+        source_order: "v64",
+        cic: "6102/7101",
+        boot_address: 0x8000_0400,
+        crc: { status: "match" },
+      },
+      "program.z64": {
+        kind: "n64-rom-entry",
+        role: "program",
+        source_order: "v64",
+        decoded: true,
+      },
+    },
+  },
+  {
+    name: "a PS-X EXE",
+    file: "SLUS_000.01",
+    bytes: () => psxExe(),
+    format: "psx-exe",
+    members: {
+      ".": {
+        kind: "psx-exe",
+        initial_pc: 0x8001_0080,
+        text: { address: 0x8001_0000, size: 0x1000 },
+        region: "north-america",
+        size_agrees: true,
+      },
+      "text.bin": {
+        kind: "psx-exe-entry",
+        role: "text",
+        load_address: 0x8001_0000,
+      },
+    },
+  },
+  {
+    name: "a Game Boy Color ROM",
+    file: "game.gbc",
+    bytes: () => gameBoyRom({ cgbFlag: 0x80, badGlobalChecksum: true }),
+    format: "game-boy-rom",
+    members: {
+      ".": {
+        kind: "game-boy-rom",
+        cgb: "compatible",
+        global_checksum: { status: "mismatch" },
+      },
+      "program.bin": { kind: "game-boy-rom-entry", role: "program" },
+    },
+  },
+  {
+    name: "a Game Boy Advance ROM",
+    file: "game.gba",
+    bytes: () => gbaRom(),
+    format: "gba-rom",
+    members: {
+      ".": { kind: "gba-rom", complement_check: { status: "match" } },
+      "program.bin": { kind: "gba-rom-entry", role: "program" },
+    },
+  },
+] satisfies readonly FormatRow[])(
+  "inventories $name and its members",
+  async ({ file, bytes, format, members, complete }: FormatRow) => {
+    const inspected = await inspectBytes(file, bytes());
+    expect(inspected.format).toBe(format);
+    expect(inspected.probes).toEqual([]);
+    const paths = inspected.inventory.occurrences.map(
+      ({ logical_path }) => logical_path,
     );
-    const inspection = artifactInspectionResultSchema.parse(
-      evidence.normalized_result,
-    );
-    expect(inspection.subject.root_format).toBe("mql-program");
-    const inventory = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
-    expect(
-      inventory.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "mql-program",
-      container,
-      program_type: "expert",
-      properties: { link: { state: "declared", text: "https://example.test" } },
-    });
-    expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual(
-      [".", "body.stored", "resources/0000.stored"],
-    );
+    expect(paths).toEqual(expect.arrayContaining(Object.keys(members)));
+    if (complete) expect(paths).toHaveLength(Object.keys(members).length);
+    for (const [path, metadata] of Object.entries(members))
+      if (metadata !== undefined)
+        expect(inspected.metadata(path)).toMatchObject(metadata);
   },
 );
 
@@ -379,28 +462,16 @@ it.each([false, true])(
       nonzero ? Buffer.from("HIDDEN") : Buffer.alloc(6),
     ]);
     bytes.writeUInt32LE(bytes.length - bytes.readUInt32LE(0x18), 0x1c);
-    const directory = await createTestTempDirectory("rea-mql-tail-");
-    const path = await writeBytes("Program.ex5", () => bytes)(directory);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(
-        await runProviderAnalysis(path, "inspect_artifact", {}).then(
-          projectCliAnalysisResult,
-        ),
-      ).normalized_result,
-    );
-    const inventory = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
+    const { inspection, inventory, occurrence } = await inspectBytes(
+      "Program.ex5",
+      bytes,
     );
     expect(inventory.coverage.status).toBe(nonzero ? "unknown" : "complete");
     expect(inspection.coverage.status).toBe(
       nonzero ? "partial" : "complete-within-substeps",
     );
     expect(inventory.occurrences).toHaveLength(3);
-    expect(
-      inventory.occurrences.find(
-        (row) => row.logical_path === "resources/0000.stored",
-      )?.hash_status,
-    ).toBe("verified");
+    expect(occurrence("resources/0000.stored")?.hash_status).toBe("verified");
     if (nonzero)
       expect(inventory.limitations).toContain(
         `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(original.length)}, were not exposed as entries.`,
@@ -408,201 +479,14 @@ it.each([false, true])(
   },
 );
 
-it("classifies a synthetic Mega Drive ROM", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = await writeBytes("game.bin", () => megaDriveRom())(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("mega-drive-rom");
-});
-
-it("inventories a precompiled Lua chunk as lua-bytecode", async () => {
-  const directory = await createTestTempDirectory("rea-lua-bytecode-");
-  const path = await writeBytes("game.luac", () =>
-    luaBytecodeChunk({
-      version: "5.3",
-      main: {
-        source: "@game.lua",
-        instructions: 2,
-        constants: [{ kind: "string", value: "alpha" }],
-        upvalues: 1,
-        children: [{ instructions: 1, parameters: 1 }],
-      },
-    }),
-  )(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("lua-bytecode");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "lua-bytecode",
-    version: "5.3",
-    endianness: "little",
-    prototype_count: 2,
-    max_depth: 1,
-    source: "@game.lua",
-    trailing_bytes: 0,
-  });
-  expect(
-    inventory?.occurrences.find(
-      (row) => row.logical_path === "prototypes/0001/code.bin",
-    )?.format_metadata,
-  ).toMatchObject({
-    kind: "lua-bytecode-entry",
-    prototype: 1,
-    parent: 0,
-    depth: 1,
-    instructions: 1,
-    parameters: 1,
-  });
-});
-
-it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
-  const directory = await createTestTempDirectory("rea-n64-rom-");
-  const path = await writeBytes(
-    "game.v64",
-    () => n64RomImage({ order: "v64" }).encoded,
-  )(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("n64-rom");
-  expect(inspection.next_probes).toEqual([]);
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "n64-rom",
-    source_order: "v64",
-    cic: "6102/7101",
-    boot_address: 0x8000_0400,
-    crc: { status: "match" },
-  });
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === "program.z64")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "n64-rom-entry",
-    role: "program",
-    source_order: "v64",
-    decoded: true,
-  });
-});
-
-it("inventories a PS-X EXE as psx-exe without executing it", async () => {
-  const directory = await createTestTempDirectory("rea-psx-exe-");
-  const path = await writeBytes("SLUS_000.01", () => psxExe())(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("psx-exe");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "psx-exe",
-    initial_pc: 0x8001_0080,
-    text: { address: 0x8001_0000, size: 0x1000 },
-    region: "north-america",
-    size_agrees: true,
-  });
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === "text.bin")
-      ?.format_metadata,
-  ).toEqual({ kind: "psx-exe-entry", role: "text", load_address: 0x8001_0000 });
-});
-
-it.each([
-  {
-    name: "game.gbc",
-    bytes: () => gameBoyRom({ cgbFlag: 0x80, badGlobalChecksum: true }),
-    format: "game-boy-rom",
-    root: {
-      kind: "game-boy-rom",
-      cgb: "compatible",
-      global_checksum: { status: "mismatch" },
-    },
-    entry: { kind: "game-boy-rom-entry", role: "program" },
-  },
-  {
-    name: "game.gba",
-    bytes: () => gbaRom(),
-    format: "gba-rom",
-    root: { kind: "gba-rom", complement_check: { status: "match" } },
-    entry: { kind: "gba-rom-entry", role: "program" },
-  },
-])("inventories $name as $format without executing it", async (row) => {
-  const directory = await createTestTempDirectory("rea-handheld-rom-");
-  const path = await writeBytes(row.name, row.bytes)(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe(row.format);
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((occurrence) => occurrence.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject(row.root);
-  expect(
-    inventory?.occurrences.find(
-      (occurrence) => occurrence.logical_path === "program.bin",
-    )?.format_metadata,
-  ).toMatchObject(row.entry);
-});
-
 it("routes a bFLT executable's text segment to open_binary", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = await writeBytes("app.flt", () =>
+  const { format, probes } = await inspectBytes(
+    "app.flt",
     bfltFile({ text: Buffer.alloc(16), entry: 0x44 }),
-  )(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
   );
 
-  expect(inspection.subject.root_format).toBe("bflt");
-  expect(inspection.next_probes).toEqual([
+  expect(format).toBe("bflt");
+  expect(probes).toEqual([
     expect.objectContaining({
       operation: "open_binary",
       authority: "native-analysis-provider",
@@ -611,15 +495,13 @@ it("routes a bFLT executable's text segment to open_binary", async () => {
       ),
     }),
   ]);
-  expect(inspection.next_probes[0]?.rationale).toContain("base_address");
-  expect(inspection.next_probes[0]?.rationale).toMatch(
-    /bFLT header, not code/u,
-  );
+  expect(probes[0]?.rationale).toContain("base_address");
+  expect(probes[0]?.rationale).toMatch(/bFLT header, not code/u);
 });
 
 it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const path = await writeBytes("flash.bin", () =>
+  const { format, probes } = await inspectBytes(
+    "flash.bin",
     espFlashDump({
       bootloader: {
         at: 0,
@@ -627,18 +509,10 @@ it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs",
       },
       parts: [{ at: 0x9000, bytes: espNvsPartition() }],
     }),
-  )(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
   );
 
-  expect(inspection.subject.root_format).toBe("esp-flash-image");
-  expect(inspection.next_probes).toEqual([
+  expect(format).toBe("esp-flash-image");
+  expect(probes).toEqual([
     expect.objectContaining({
       operation: "inspect_esp_nvs",
       authority: "artifact-bytes",
@@ -648,7 +522,6 @@ it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs",
 });
 
 it("inventories a synthetic Linux romfs image regardless of file extension", async () => {
-  const directory = await createTestTempDirectory("rea-romfs-standalone-");
   const built = buildRomfsImage({
     volumeName: "embedded-root",
     entries: [
@@ -665,22 +538,12 @@ it("inventories a synthetic Linux romfs image regardless of file extension", asy
     built.bytes,
     Buffer.alloc((1024 - (built.fullSize % 1024)) % 1024),
   ]);
-  const path = await writeBytes("rootfs.bin", () => paddedBytes)(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
+  const { format, inventory, metadata, occurrence } = await inspectBytes(
+    "rootfs.bin",
+    paddedBytes,
   );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("romfs");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({
+  expect(format).toBe("romfs");
+  expect(metadata()).toMatchObject({
     kind: "romfs",
     volume_name: "embedded-root",
     full_size: built.fullSize,
@@ -692,38 +555,31 @@ it("inventories a synthetic Linux romfs image regardless of file extension", asy
     symlink_count: 1,
     special_node_count: 1,
   });
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === "current")
-      ?.link_target,
-  ).toEqual({
+  expect(occurrence("current")?.link_target).toEqual({
     text: "/etc/version",
     hex: Buffer.from("/etc/version").toString("hex"),
   });
   expect(
-    inventory?.limitations.some((line) => line.includes("trailing byte")),
+    inventory.limitations.some((line) => line.includes("trailing byte")),
   ).toBe(false);
   expect(
-    inventory?.limitations.some((line) =>
+    inventory.limitations.some((line) =>
       line.includes("omitted character-device"),
     ),
   ).toBe(true);
 });
 
 it("retains the ar prefix and exact reader-limit recovery through public inspection", async () => {
-  const directory = await createTestTempDirectory("rea-ar-admission-");
-  const path = join(directory, "archive.a");
-  await writeFile(
-    path,
+  const path = await fixturePath(
+    "archive.a",
     arArchive([
       { name: "first.o", data: Buffer.from("first") },
       { name: "second.o", data: Buffer.from("second") },
     ]),
   );
-  const refused = projectCliAnalysisResult(
-    await runProviderAnalysis(path, "inspect_artifact", {
-      artifact_limits: { ar: { header_count: 1 } },
-    }),
-  );
+  const withHeaders = (header_count: number) =>
+    inspectArtifact(path, { artifact_limits: { ar: { header_count } } });
+  const refused = await withHeaders(1);
   expect(refused).toMatchObject({
     code: "resource_constraint",
     details: {
@@ -751,50 +607,18 @@ it("retains the ar prefix and exact reader-limit recovery through public inspect
   expect(
     prefix.occurrences.some((row) => row.logical_path === "second.o"),
   ).toBe(false);
-  const evidence = parseEvidence(
-    projectCliAnalysisResult(
-      await runProviderAnalysis(path, "inspect_artifact", {
-        artifact_limits: { ar: { header_count: 2 } },
-      }),
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  const source = inspection.substeps.find(
-    (step) => step.operation === "inventory_artifact",
-  )?.evidence;
-  const inventory = artifactInventoryResultSchema.parse(
-    source?.normalized_result,
-  );
-  expect(
-    inventory.occurrences.some(
-      (row) => row.logical_path === "first.o" && row.hash_status === "verified",
-    ),
-  ).toBe(true);
-  expect(
-    inventory.occurrences.some(
-      (row) =>
-        row.logical_path === "second.o" && row.hash_status === "verified",
-    ),
-  ).toBe(true);
+  const { occurrence } = inspectionOf(await withHeaders(2));
+  for (const member of ["first.o", "second.o"])
+    expect(occurrence(member)?.hash_status).toBe("verified");
 });
 
-it("routes an unencrypted MCUboot image payload to open_binary and omits the probe when encrypted", async () => {
-  const directory = await createTestTempDirectory("rea-standalone-format-");
-  const plainPath = await writeBytes("zephyr.signed.bin", () =>
+it("routes an MCUboot payload to open_binary only when its bytes are readable", async () => {
+  const inspected = await inspectBytes(
+    "zephyr.signed.bin",
     buildMcubootImage({ loadAddress: 0x0802_0000 }),
-  )(directory);
-  const plainEvidence = parseEvidence(
-    await runProviderAnalysis(plainPath, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
   );
-  const plainInspection = artifactInspectionResultSchema.parse(
-    plainEvidence.normalized_result,
-  );
-  expect(plainInspection.subject.root_format).toBe("mcuboot");
-  expect(plainInspection.next_probes).toEqual([
+  expect(inspected.format).toBe("mcuboot");
+  expect(inspected.probes).toEqual([
     expect.objectContaining({
       operation: "open_binary",
       authority: "native-analysis-provider",
@@ -803,32 +627,11 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
       ),
     }),
   ]);
-
-  const encryptedPath = await writeBytes("zephyr.enc.bin", () =>
-    buildMcubootImage({ flags: 0x04 }),
-  )(directory);
-  const encryptedEvidence = parseEvidence(
-    await runProviderAnalysis(encryptedPath, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const encryptedInspection = artifactInspectionResultSchema.parse(
-    encryptedEvidence.normalized_result,
-  );
-  expect(encryptedInspection.subject.root_format).toBe("mcuboot");
-  expect(encryptedInspection.next_probes).toEqual([]);
-
-  const compressedPath = await writeBytes("zephyr.lzma.bin", () =>
-    buildMcubootImage({ flags: 0x0200 }),
-  )(directory);
-  const compressedEvidence = parseEvidence(
-    await runProviderAnalysis(compressedPath, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const compressedInspection = artifactInspectionResultSchema.parse(
-    compressedEvidence.normalized_result,
-  );
-  expect(compressedInspection.subject.root_format).toBe("mcuboot");
-  expect(compressedInspection.next_probes).toEqual([]);
+  for (const [file, flags] of [
+    ["zephyr.enc.bin", 0x04],
+    ["zephyr.lzma.bin", 0x0200],
+  ] as const)
+    expect(
+      await inspectBytes(file, buildMcubootImage({ flags })),
+    ).toMatchObject({ format: "mcuboot", probes: [] });
 });

@@ -1331,6 +1331,21 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-delphi-map": inProcess(
+    covered(
+      test(
+        "tests/acceptance/delphiMapCliMcp.test.ts",
+        "reconciles exact MAP publics through CLI and MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/debugMap/DelphiMapParser.test.ts",
+        "cooperates with cancellation while scanning MAP records",
+      ),
+      SHARED_INSPECTION_CANCEL_TEST,
+    ),
+  ),
   "rea-devicetree": inProcess(
     covered(
       test(
@@ -2068,6 +2083,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "rea-windows-minidump": inProcess(
+    covered(
+      test(
+        "tests/acceptance/windowsMinidumpCli.test.ts",
+        "agrees on recorded minidump evidence across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/boundary/filesystem/windowsMinidump.test.ts",
+        "classifies cancellation after the file read and retains the observed identity",
+      ),
+    ),
+  ),
   "rea-windows-shortcut": inProcess(
     covered(
       test(
