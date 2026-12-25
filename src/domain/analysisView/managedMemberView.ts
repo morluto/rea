@@ -286,10 +286,19 @@ const summarizeMembers = (
     field_accesses,
     user_strings,
     unresolved_definitions,
-    ...identity
   } = report;
   return {
-    ...identity,
+    signature_resolution: report.signature_resolution,
+    nesting_read: report.nesting_read,
+    artifact: report.artifact,
+    module: report.module,
+    assembly: report.assembly,
+    metadata: report.metadata,
+    identity_scope: report.identity_scope,
+    selection: report.selection,
+    method_rows: report.method_rows,
+    coverage: report.coverage,
+    limitations: report.limitations,
     ...(unresolved_definitions === undefined
       ? {}
       : {

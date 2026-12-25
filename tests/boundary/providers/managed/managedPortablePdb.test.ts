@@ -8,6 +8,9 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
+import { sealViewWith } from "../../../../src/domain/analysisView/analysisViewProjection.js";
+import { projectManagedMemberView } from "../../../../src/domain/analysisView/managedMemberView.js";
+import { managedMemberSummaryViewResultSchema } from "../../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { managedMemberInspectionSchema } from "../../../../src/domain/managed/managedArtifact.js";
 import { ManagedStaticProvider } from "../../../../src/dotnet/ManagedStaticProvider.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
@@ -122,6 +125,59 @@ describe("managed static provider Portable PDB selection", () => {
       await client.close();
     }
   });
+
+  it.each([false, true])(
+    "seals a managed-member summary with a PDB selected: %s",
+    async (selectPdb) => {
+      const directory = await createTestTempDirectory(
+        "rea-managed-pdb-summary-",
+      );
+      const pePath = join(directory, "fixture.exe");
+      await writeFile(
+        pePath,
+        buildManagedPeFixture({ codeview, embeddedPortablePdb: fixturePdb() }),
+      );
+      const parsed = await parseBinaryTarget(pePath);
+      if (!parsed.ok) throw parsed.error;
+      const client = new ManagedStaticProvider().createClient(parsed.value);
+      try {
+        const execution = await client.execute(
+          "inspect_managed_members",
+          selectPdb ? { pdb_embedded: true } : {},
+        );
+        if (!execution.ok) throw execution.error;
+        const report = managedMemberInspectionSchema.parse(
+          execution.value.result,
+        );
+        expect(report.debug_map?.status ?? null).toBe(
+          selectPdb ? "bound" : null,
+        );
+        const evidenceId = `ev_${"a".repeat(64)}`;
+        const projection = projectManagedMemberView(
+          {
+            evidenceId,
+            operation: "inspect_managed_members",
+            predicateType: "rea.analysis",
+            normalizedResult: report,
+            limitations: [],
+          },
+          { kind: "summary" },
+        );
+        if (!projection.ok) throw projection.error;
+        const summary = sealViewWith(managedMemberSummaryViewResultSchema)(
+          projection.value,
+        );
+        expect(summary).toMatchObject({
+          kind: "summary",
+          parent_evidence_id: evidenceId,
+          summary: { reported_counts: { methods: report.methods.length } },
+        });
+        expect(summary).not.toHaveProperty("summary.debug_map");
+      } finally {
+        await client.close();
+      }
+    },
+  );
 });
 
 describe("managed static provider Portable PDB input failures", () => {
