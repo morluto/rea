@@ -58,6 +58,21 @@ it.each([
   expect(() => decode([timings])).toThrow(expect.objectContaining({ pointer }));
 });
 
+it.each(["wait", "blocked"])(
+  "refuses a %s timing outside the finite number range",
+  (field) => {
+    const { log } = historicalHar();
+    const entry = log.entries[0]!;
+    const timings = { ...entry.timings, [field]: "timing-literal" };
+    const text = JSON.stringify({
+      log: { ...log, creator: DEVTOOLS, entries: [{ ...entry, timings }] },
+    }).replace('"timing-literal"', "-1e309");
+    expect(() => decodeHarCapture(text, [])).toThrow(
+      expect.objectContaining({ pointer: `/log/entries/0/timings/${field}` }),
+    );
+  },
+);
+
 it("keeps an explicitly sensitive negative time out of the report", () => {
   const { records } = decode([{ wait: -2.75 }], DEVTOOLS, ["-2.75"]);
   expect(records[0]?.limitations.join(" ")).toContain(LIMITATION);

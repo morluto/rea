@@ -280,19 +280,19 @@ const adaptFirefoxOmissions = (candidate: Record<string, unknown>): boolean =>
     fillUnavailableSizes(candidate),
   ].includes(true);
 
-const isNegative = (value: unknown): boolean =>
-  typeof value === "number" && value < 0;
+const isFiniteNegative = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value < 0;
 
 const adaptNegativeTimings = ({
   timings,
 }: Record<string, unknown>): boolean => {
   if (!captureObject(timings)) return false;
   let adapted = false;
-  if (isNegative(timings.wait)) {
+  if (isFiniteNegative(timings.wait)) {
     timings.wait = 0;
     adapted = true;
   }
-  if (isNegative(timings.blocked) && timings.blocked !== -1) {
+  if (isFiniteNegative(timings.blocked) && timings.blocked !== -1) {
     timings.blocked = -1;
     adapted = true;
   }
