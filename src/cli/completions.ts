@@ -9,7 +9,9 @@ import {
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
 import {
+  CLI_DOCUMENT_OUTPUT_FORMATS,
   CLI_OUTPUT_FORMATS,
+  discoveryDocumentFlag,
   isTableFormat,
   readCliOutputArguments,
 } from "./cliOutput.js";
@@ -28,7 +30,10 @@ import {
   reportFormatsFor,
 } from "./commandRegistry.js";
 import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
-import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
+import {
+  isMcpRegistrationCommand,
+  MCP_SUBCOMMANDS,
+} from "./mcpBuiltinCommands.js";
 import type { CliCompletionInput, CliInstance } from "./types.js";
 import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 
@@ -69,15 +74,21 @@ export const completionHelpNote = (
 
 const standardGlobals = (
   cli: CliInstance,
-  before: readonly string[],
+  global: CliGlobalArguments,
 ): z.ZodObject => {
+  const { command: before, flags } = global;
   const root = before.length === 0;
   const entry = cliCommand(cli, before[0] ?? "");
   const declared =
     before[0] === "mcp"
       ? MCP_SUBCOMMANDS.get(before[1] ?? "")?.globalOptions?.formats
       : entry && reportFormatsFor(entry.definition);
-  const formats = declared ?? CLI_OUTPUT_FORMATS;
+  const formats =
+    flags.has("--version") ||
+    (discoveryDocumentFlag(flags) !== undefined &&
+      !isMcpRegistrationCommand(global))
+      ? CLI_DOCUMENT_OUTPUT_FORMATS
+      : (declared ?? CLI_OUTPUT_FORMATS);
   const format = z.enum(formats).optional();
   const tables = formats.some(isTableFormat);
   const valued = [...VALUED_OUTPUT_FLAGS].filter(
@@ -189,11 +200,8 @@ export const createCliCompletions = (
       return true;
     }
     const { current, prefixLength } = request;
-    const {
-      command: before,
-      commandIndices,
-      optionValueIndices,
-    } = parseRegisteredCliArguments(cli, request.before);
+    const global = parseRegisteredCliArguments(cli, request.before);
+    const { command: before, commandIndices, optionValueIndices } = global;
     const isValue = (index: number) =>
       optionValueIndices.has(commandIndices[index]!);
     if (before.some((word, index) => word === "--" && !isValue(index)))
@@ -218,7 +226,7 @@ export const createCliCompletions = (
             {
               schema: doctor
                 ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
-                : standardGlobals(cli, before),
+                : standardGlobals(cli, global),
               alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
             },
           );
