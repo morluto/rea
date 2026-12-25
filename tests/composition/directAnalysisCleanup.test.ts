@@ -20,7 +20,7 @@ import {
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { parseConfig } from "../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../src/contracts/errorSchemas.js";
-import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
+import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
@@ -165,8 +165,11 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     }),
   ]) {
     expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toMatchObject({ code: "invalid_request" });
+    if (result.ok) throw new Error("Expected an admission failure");
+    expect(result.error).toBeInstanceOf(AnalysisError);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+    });
   }
   const xrefs = await runDirectAnalysis(guarded, "/missing", "xrefs", {
     address: "table_only",
@@ -185,14 +188,12 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
       code: "invalid_request",
     });
   expect(create).not.toHaveBeenCalled();
-  expect(xrefs).toMatchObject({
-    ok: false,
-    error: {
-      code: "invalid_request",
-      details: {
-        operation: "xrefs",
-        issues: [{ path: ["extra"], reason: "unknown_argument" }],
-      },
+  if (xrefs.ok) throw new Error("Expected malformed arguments");
+  expect(projectAnalysisError(xrefs.error)).toMatchObject({
+    code: "invalid_request",
+    details: {
+      operation: "xrefs",
+      issues: [{ path: ["extra"], reason: "unknown_argument" }],
     },
   });
 });
