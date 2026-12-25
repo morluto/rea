@@ -727,6 +727,8 @@
 
 - Report a Rust dependency section cut inside its zlib stream as truncated. [#21503](https://github.com/morluto/rea/pull/21503). Thanks @XiaoBinGan.
 
+- Keep Unix `ar` archives recognizable when the first member name contains `NRO0` at the position used by a Nintendo Switch executable signature.
+
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
 - Classify empty files and unrelated inputs up to eight bytes as `unrecognized` in `inspect_model_artifact`. A lone pickle protocol marker still reports a truncated file. [#23428](https://github.com/morluto/rea/issues/23428).
