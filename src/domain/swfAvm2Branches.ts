@@ -165,7 +165,9 @@ export class Avm2Branches {
       this.#guardJoin ||
       loop?.body !== undefined ||
       (guard &&
-        (this.#switch ||
+        ((this.#switch &&
+          (this.#switch.armEnd === undefined ||
+            guard.end >= this.#switch.armEnd)) ||
           this.#arms.some(
             (arm) =>
               arm.depth ||
