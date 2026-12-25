@@ -1054,6 +1054,12 @@ For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
 
+For 8-bit or little-endian 16-bit PCM, `audio/streams/1.wav` combines the
+blocks in order when each contains whole sample frames. REA counts the
+stored frames to set `sample_count`. The file uses the same WAV rates and
+shared media allowance as event sounds. Native-endian 16-bit PCM, partial
+sample frames and empty streams stay as blocks.
+
 For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
 The file omits SWF block headers. It does not apply seek counts, insert
 silence for missing blocks or mix sprite audio. Its `source_location` is

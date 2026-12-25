@@ -190,11 +190,12 @@ export const swfSoundStreamMetadataSchema = swfSoundBlockMetadataSchema
     sample_bits: true,
     channels: true,
     samples_per_block: true,
+    latency_seek: true,
   })
   .extend({
     kind: z.literal("swf-sound-stream"),
-    sound_format: z.literal(2),
-    latency_seek: z.int().min(-32768).max(32767),
+    sound_format: z.literal([0, 2, 3]),
+    wave_rate_hz: swfSoundMetadataSchema.shape.wave_rate_hz,
     first_frame: z.int().positive(),
     last_frame: z.int().positive(),
     block_count: z.int().positive(),
