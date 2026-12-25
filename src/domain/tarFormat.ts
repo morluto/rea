@@ -367,7 +367,13 @@ export const walkPaxRecords = (
   return undefined;
 };
 
-const PAX_BINARY_KEYWORDS = new Set(["path", "linkpath", "uname", "gname"]);
+const PAX_BINARY_KEYWORDS = new Set([
+  "path",
+  "linkpath",
+  "uname",
+  "gname",
+  "GNU.sparse.name",
+]);
 
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 

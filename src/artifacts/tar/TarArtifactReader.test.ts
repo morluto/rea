@@ -390,6 +390,32 @@ describe.each([
     ]);
   });
 
+  it("keeps the stored name in charge of a sparse member's data", async () => {
+    const result = await read(
+      build([
+        {
+          name: "disk/GNUSparseFile.9/x",
+          type: "\0",
+          pax: { "GNU.sparse.name": "disk/x/" },
+          data: "data",
+        },
+        {
+          name: "PaxHeaders/caf",
+          type: "x",
+          data: Buffer.from("28 GNU.sparse.name=caf\xe9.raw\n", "latin1"),
+        },
+        { name: "disk/GNUSparseFile.9/caf" },
+        { name: "after", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["after"]);
+    expect(result.omissions.map(({ path }) => path)).toEqual([
+      "disk/x",
+      "caf\xe9.raw",
+    ]);
+    expect(result.coverage[0]?.status).toBe("complete");
+  });
+
   it("reports devices, FIFOs and hard links as omissions, not members", async () => {
     const result = await read(
       build([

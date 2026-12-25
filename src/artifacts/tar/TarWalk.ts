@@ -490,10 +490,10 @@ export const walkTar = async (
       }
       const memberLimitations = localLimitations;
       const chargedMemberLimitations = chargedLocalLimitations;
-      const name =
-        paxValue(global, records, "GNU.sparse.name") ??
+      const storedName =
         paxValue(global, records, "path") ??
         decodeName(longName ?? header.name, "name", memberLimitations);
+      const name = paxValue(global, records, "GNU.sparse.name") ?? storedName;
       const linkBytes = longLink ?? header.linkname;
       const paxLink = paxValue(global, records, "linkpath");
       const paxLinkIsLatin1 =
@@ -522,7 +522,7 @@ export const walkTar = async (
           break;
         }
       }
-      const stored = tarStoredDataBytes(typeflag, name, size);
+      const stored = tarStoredDataBytes(typeflag, storedName, size);
       const skipped = await stream.skip(stored, signal);
       if (skipped < stored) {
         stop(
@@ -534,7 +534,7 @@ export const walkTar = async (
       }
       const sourcePath = name;
       const path = withoutCurrentDirectoryPrefix(name);
-      const role = memberRole(typeflag, name, sparse);
+      const role = memberRole(typeflag, storedName, sparse);
       const symlinkBytes =
         "member" in role && role.member === "symlink"
           ? paxLink === undefined
