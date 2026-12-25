@@ -761,4 +761,48 @@ describe("NetTrace exception payloads", () => {
       },
     ]);
   });
+
+  it("reports non-zero internal plain event padding instead of complete coverage", () => {
+    const body = Buffer.concat([
+      u32(1 | 0x80000000),
+      u32(1),
+      u64(7n),
+      u64(7n),
+      u32(0),
+      u32(0),
+      u64(1_000n),
+      Buffer.alloc(16),
+      Buffer.alloc(16),
+      u32(1),
+      Buffer.of(0x41),
+    ]);
+    const internalPadding = 2;
+    const rawEvent = Buffer.concat([
+      u32(body.length + internalPadding),
+      body,
+      Buffer.alloc(internalPadding),
+    ]);
+    const blobHeader = Buffer.alloc(20);
+    blobHeader.writeUInt16LE(20, 0);
+    blobHeader.writeUInt16LE(0, 2);
+    const alignPad = Buffer.alloc((4 - (rawEvent.length % 4)) % 4);
+    const clean = traceStream([
+      runtimeType,
+      block("EventBlock", Buffer.concat([blobHeader, rawEvent, alignPad])),
+    ]);
+    expect(parse(clean).source_coverage.status).toBe("complete-within-scope");
+
+    const dirty = Buffer.from(clean);
+    const paddingAt = dirty.lastIndexOf(0x41) + 1;
+    dirty[paddingAt] = 0xab;
+    const result = parse(dirty);
+    expect(result.source_coverage.status).toBe("partial");
+    expect(result.diagnostics).toEqual([
+      {
+        offset: paddingAt,
+        code: "malformed-block",
+        message: `event padding contains non-zero byte at offset ${paddingAt}. The rest of this EventBlock was skipped.`,
+      },
+    ]);
+  });
 });
