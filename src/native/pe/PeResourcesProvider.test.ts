@@ -1,8 +1,13 @@
-import { truncate, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, open, realpath, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisArtifactChangedError,
+  AnalysisResourceConstraintError,
+} from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import type { StableArtifactFileSystem } from "../../resources/index.js";
 import {
   MAX_INSPECT_PE_DIRECTORY_ENTRIES,
   MAX_INSPECT_PE_FILE_BYTES,
@@ -216,4 +221,134 @@ it("names max_metadata_bytes instead of host memory", async () => {
     max_entries: 65536,
   });
   if (!raised.ok) throw raised.error;
+});
+
+it("rejects post-acquisition short reads across distant PE headers, resource tables, names, and payloads with read-coverage and cleanup", async () => {
+  const root = await createTestTempDirectory("rea-pe-resources-short-read-");
+  const path = join(root, "distant-resources.exe");
+  const { bytes } = peResourceFixture(
+    false,
+    undefined,
+    undefined,
+    undefined,
+    0x2000,
+  );
+  await writeFile(path, bytes);
+  const expectedSha256 = createHash("sha256").update(bytes).digest("hex");
+
+  const makeFileSystem = (
+    targetIndex?: number,
+    recorded?: Array<{ readonly offset: number; readonly length: number }>,
+  ): {
+    readonly fileSystem: StableArtifactFileSystem;
+    readonly counts: { opened: number; closed: number };
+  } => {
+    const counts = { opened: 0, closed: 0 };
+    const fileSystem: StableArtifactFileSystem = {
+      lstat: (target) => lstat(target, { bigint: true }),
+      realpath,
+      open: async (target, flags, mode) => {
+        const handle = await open(target, flags, mode);
+        counts.opened += 1;
+        const originalRead = handle.read.bind(handle);
+        const originalClose = handle.close.bind(handle);
+        let streamed = false;
+        let postIndex = 0;
+        handle.read = (async (
+          buffer: Buffer,
+          bufOffset?: number | null,
+          length?: number | null,
+          position?: number | bigint | null,
+        ) => {
+          const requested = length ?? buffer.length;
+          const res = await originalRead(
+            buffer,
+            bufOffset ?? 0,
+            requested,
+            position ?? null,
+          );
+          if (res.bytesRead === 0) {
+            streamed = true;
+          } else if (streamed && typeof position === "number") {
+            const current = postIndex++;
+            recorded?.push({ offset: position, length: res.bytesRead });
+            if (current === targetIndex) {
+              return { bytesRead: 0, buffer };
+            }
+          }
+          return res;
+        }) as typeof handle.read;
+        handle.close = (async () => {
+          try {
+            return await originalClose();
+          } finally {
+            counts.closed += 1;
+          }
+        }) as typeof handle.close;
+        return handle;
+      },
+    };
+    return { fileSystem, counts };
+  };
+
+  const baselineReads: Array<{
+    readonly offset: number;
+    readonly length: number;
+  }> = [];
+  const baselineFs = makeFileSystem(undefined, baselineReads);
+  const baselineProvider = new PeResourcesProvider({
+    fileSystem: baselineFs.fileSystem,
+  });
+  try {
+    const okResult = await baselineProvider.inspect(
+      inspectPeResourcesInputSchema.parse({ path }),
+    );
+    expect(okResult.ok, okResult.ok ? "" : okResult.error.message).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.value.coverage).toMatchObject({
+        status: "complete",
+        resources: 5,
+      });
+    }
+  } finally {
+    await baselineProvider.close();
+  }
+  expect(baselineFs.counts.closed).toBe(baselineFs.counts.opened);
+  expect(baselineReads.length).toBeGreaterThanOrEqual(5);
+
+  for (let idx = 0; idx < baselineReads.length; idx += 1) {
+    const fsHarness = makeFileSystem(idx);
+    const shortProvider = new PeResourcesProvider({
+      fileSystem: fsHarness.fileSystem,
+    });
+    try {
+      const result = await shortProvider.inspect(
+        inspectPeResourcesInputSchema.parse({ path }),
+      );
+      expect(result.ok, `expected read-coverage failure at read ${idx}`).toBe(
+        false,
+      );
+      if (result.ok) continue;
+      expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        path,
+        sha256: expectedSha256,
+        bytes: bytes.length,
+      });
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "artifact_changed",
+        details: {
+          operation: "inspect_pe_resources",
+          path,
+          boundary: "stable-artifact-read",
+          integrity_check: "read-coverage",
+        },
+      });
+    } finally {
+      await shortProvider.close();
+    }
+    expect(fsHarness.counts.closed).toBe(fsHarness.counts.opened);
+  }
 });

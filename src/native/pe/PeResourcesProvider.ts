@@ -7,9 +7,12 @@ import {
   artifactReadBudgetConstraint,
   closeArtifactScope,
   ArtifactReaderFailure,
+  readAdmittedRange,
   withStableArtifactHandle,
   ArtifactResourceScope,
   artifactParseFailure,
+  type StableArtifactFileSystem,
+  type StableArtifactHandle,
 } from "../../resources/index.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -37,6 +40,11 @@ const PE_HEADER_PREFIX_BYTES = 4096;
 export class PeResourcesProvider implements PeResourcesPort {
   readonly identity = PE_RESOURCES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
+  readonly #fileSystem: StableArtifactFileSystem | undefined;
+
+  constructor(options?: { readonly fileSystem?: StableArtifactFileSystem }) {
+    this.#fileSystem = options?.fileSystem;
+  }
 
   close(): Promise<void> {
     return closeArtifactScope(
@@ -63,15 +71,31 @@ export class PeResourcesProvider implements PeResourcesPort {
             retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
             signal: options?.signal,
             resourceScope: this.#resources,
+            ...(this.#fileSystem === undefined
+              ? {}
+              : { fileSystem: this.#fileSystem }),
             onIdentity: (identity) => {
               observed = identity;
             },
           },
           async (handle) => {
+            const coveredHandle: StableArtifactHandle = {
+              ...handle,
+              readRange: (offset, length) =>
+                Number.isSafeInteger(offset) &&
+                Number.isSafeInteger(length) &&
+                offset >= 0 &&
+                length >= 0 &&
+                offset + length <= handle.prefix.length
+                  ? Promise.resolve(
+                      handle.prefix.subarray(offset, offset + length),
+                    )
+                  : readAdmittedRange("PE resources", handle, offset, length),
+            };
             try {
               return ok(
                 await parsePeResourcesFromSource(
-                  handle,
+                  coveredHandle,
                   {
                     path: input.path,
                     sha256: handle.sha256,
