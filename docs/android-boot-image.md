@@ -31,8 +31,23 @@ is not a child. Each entry is at least the 108-byte v4 structure: size,
 offset, type, a 32-byte name, and 16 board-id words. A larger
 `entry_size` keeps those fields and leaves the trailing bytes undecoded.
 Entry names that are empty, `.`, `..`, or contain `/` become
-`ramdisk-<index>`. A repeated name gains `-<index>`. If that name is
-already used, the suffix gains another number until the path is unique.
+`ramdisk-<index>`. A name that repeats after Unicode normalization gains
+`-<index>`. If that name is already used, the suffix gains another number
+until the path is unique.
+
+When different vendor_boot v4 names normalize to the same path, compare
+the children's `format_metadata.name_bytes_hex`. For example, two names can start with
+`c3 a9` (é) and `65 cc 81` (e plus a combining acute accent), each padded
+with zeros to 32 bytes. In either order the first fragment gets
+`vendor_ramdisk/é` and the second gets `vendor_ramdisk/é-1`. The suffix
+identifies the collision in this table. The raw field tells you
+which spelling that entry used.
+
+Entries with identical stored names share the same `name_bytes_hex`.
+Within one image, use `format_metadata.index` to match a child to its
+table row and `source_location.offset` and `source_location.length` to
+match its stored fragment range. The index and generated path follow
+the order of that image's entries.
 
 OS version and security patch level are decoded from the packed `os_version`
 word. A month outside 1 through 12 leaves the patch level null and keeps
@@ -64,6 +79,10 @@ children. Every other declared range of the image layout must be a child for
 coverage to be `complete`. A vendor ramdisk section that the version 4 table
 entries do not cover, or bytes between the sequential layout and a version 1
 or 2 `recovery_dtbo`, leave coverage `unknown` with a limitation naming them.
+Zero page padding and zero layout gaps add no limitation of their own;
+nonzero bytes in header slack, component page padding, or gaps around the
+AVB vbmeta blob and footer leave coverage `unknown` with a limitation naming
+their count and first offset.
 
 A child whose first bytes match gzip (`1f 8b`), an lz4 frame (`04 22 4d 18`),
 legacy lz4 (`02 21 4c 18`), or zstd (`28 b5 2f fd`) records that compression.
@@ -90,7 +109,11 @@ capture nor the partition the image came from.
 The reader checks the final 64 bytes for an `AVBf` footer when those bytes
 begin at or after the end of the last declared image component, even if they
 start before the page-rounded image end. A matching footer records its version,
-original image size, and vbmeta offset and size. The footer and the embedded
+original image size, and vbmeta offset and size. Major version 1 is supported,
+including a higher minor version such as 1.3. A footer with a higher major
+version, such as 2.0, is malformed: a limitation names the unsupported version
+(`AVB footer version 2.0 is not supported`), while `avb_footer_present` stays
+false and the other footer facts stay null. The footer and the embedded
 vbmeta remain unverified metadata; this reader does not decode that vbmeta.
 A standalone `vbmeta.img` is a separate `AVB0` image. See
 [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md).

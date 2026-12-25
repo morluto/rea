@@ -58,6 +58,18 @@ const registerElectronFuseCommand = (cli: CliInstance, logger: Logger): void =>
           description:
             "Local Electron .app, Electron Framework binary, PE executable, or ELF executable",
         },
+        max_file_bytes: {
+          description:
+            "Maximum regular-file bytes admitted for reading (default 1 GiB, up to 4 GiB)",
+        },
+        max_sentinels_per_slice: {
+          description:
+            "Maximum Electron fuse sentinels kept per slice (default 32, up to 4096)",
+        },
+        max_fuses: {
+          description:
+            "Maximum decoded fuse entries kept across all slices (default 65536, up to 262144)",
+        },
       },
     },
     inspectWithService(

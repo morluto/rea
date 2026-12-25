@@ -67,17 +67,20 @@ it("keeps resource-slot alignment and an all-NUL suffix complete", async () => {
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
-it("finds nonzero gap bytes beyond the first scan chunk", async () => {
-  const { bytes, tailOffset } = withResourceTail(
-    Buffer.concat([Buffer.alloc(64 * 1024 + 3), Buffer.from("HIDDEN")]),
-  );
+it("checks a short final gap read without counting stale bytes from the previous chunk", async () => {
+  const chunk = 64 * 1024;
+  const tail = Buffer.alloc(2 * chunk + 4);
+  tail[chunk + 3] = 0x41;
+  tail[chunk * 2 - 1] = 0x42;
+  tail[chunk * 2] = 0x43;
+  const { bytes, tailOffset } = withResourceTail(tail);
   const result = await inspectProgram(bytes);
   expect(result.coverage[0]?.limitations).toEqual([
-    `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 64 * 1024 + 3)}, were not exposed as entries.`,
+    `3 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + chunk + 3)}, were not exposed as entries.`,
   ]);
 });
 
-it.each([12, 18])(
+it.each([12, 26])(
   "distinguishes unchecked from observed bytes with scan allowance %i",
   async (allowance) => {
     const { bytes, tailOffset } = withResourceTail(
@@ -89,13 +92,60 @@ it.each([12, 18])(
         status: "unknown",
         limitations: [
           allowance === 12
-            ? `6 byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 12)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`
+            ? `14 byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 4)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`
             : `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 12)}, were not exposed as entries.`,
         ],
       },
     ]);
   },
 );
+
+it.each(["ex4", "ex5"] as const)(
+  "reports nonzero %s resource slot padding as unknown coverage",
+  async (container) => {
+    const bytes = mqlProgram({
+      container,
+      resources: [
+        { name: "a", payload: Buffer.from("HELLO") },
+        { name: "b", payload: Buffer.alloc(20, 0x41) },
+      ],
+    });
+    const table = bytes.readUInt32LE(0x18);
+    const payload = table + 2 * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+    bytes.fill(0x42, payload + 5, payload + 16);
+    bytes.fill(0x43, payload + 16 + 20, payload + 48);
+    const result = await inspectProgram(bytes);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `23 non-NUL byte(s) in MQL resource slot padding, the first at offset ${String(payload + 5)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  },
+);
+
+it("reports slot padding the scan allowance cannot reach as unchecked", async () => {
+  const bytes = mqlProgram({
+    resources: ["a", "b", "c", "d"].map((name) => ({
+      name,
+      payload: Buffer.from("HELLO"),
+    })),
+  });
+  const table = bytes.readUInt32LE(0x18);
+  const payload = table + 4 * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+  bytes.fill(0x42, payload + 60, payload + 64);
+  const result = await inspectProgram(bytes, 40);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `4 byte(s) in MQL resource slot padding, the first at offset ${String(payload + 60)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+      ],
+    },
+  ]);
+});
 
 it("checks an interior gap while preserving resources in reversed table order", async () => {
   const original = mqlProgram({
@@ -199,7 +249,8 @@ it("shares the scan allowance across gaps and reports the first unchecked offset
     {
       status: "unknown",
       limitations: [
-        `12 byte(s) outside the MQL resource slots, the first at offset ${String(payload + 36)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        `16 byte(s) outside the MQL resource slots, the first at offset ${String(payload + 32)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        `12 byte(s) in MQL resource slot padding, the first at offset ${String(payload + 28)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
       ],
     },
   ]);

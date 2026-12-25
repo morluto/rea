@@ -15,7 +15,9 @@ omitted; other TOC files stay visible.
 
 A product archive carries a `Distribution` document plus nested
 `*.pkg/PackageInfo` component packages. A component package carries
-`PackageInfo` at the archive root. Inventory reports title, `pkg-ref`
+`PackageInfo` at the archive root. The `Distribution` root element can be
+`<installer-gui-script>` or the older `<installer-script>`, which some
+projects still write. REA reads both the same way. Inventory reports title, `pkg-ref`
 identifiers, versions and `installKBytes`, the choices outline,
 `allowed-os-versions`, and text lengths for installer checks. Each
 `PackageInfo` contributes identifier, version,
@@ -23,6 +25,25 @@ install-location, auth, `postinstall-action`, bundle entries, and declared
 preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
+
+### Bundles and install scripts in PackageInfo
+
+`bundles` lists each `<bundle>` under `<pkg-info>`, the bundles nested inside
+it, and those that older files describe inside `<bundle-version>`. A
+`<bundle-version>` entry is treated as a reference and not listed when it has no
+`path` or repeats the `path` of a bundle directly under `<pkg-info>`. A nested
+bundle has `parent_index`, the position of its
+parent in `bundles`, and its `path` starts from that parent. For example,
+`./Contents/Frameworks/Growl.framework` with `parent_index: 0` is inside the
+first bundle.
+
+`preinstall` and `postinstall` name the package's own scripts. If only bundles
+bring a script, the field names the first of those. A package can declare more:
+`pkgbuild` accepts separate scripts for each bundle, and some files repeat an
+element. `install_scripts` then lists every `<preinstall>` and `<postinstall>`
+in file order, with `component_id` naming the bundle a script belongs to, or
+`null` for the package's own. It is omitted when the two fields already cover
+all of them. Other script elements, such as `<preflight>`, are not reported.
 
 ### Reading installer check lengths
 
@@ -58,6 +79,15 @@ not executed. `pbzx` (xz-chunked) payloads keep the stored `Payload` member
 and record a typed unsupported-compression refusal; Distribution, PackageInfo
 and Scripts inventory still appear. `Bom` is reported by presence and size
 only.
+
+For a cpio hard link, `format_metadata.extracted_size` can differ from
+the size in its own odc header. For example, take two regular files with
+device 7, inode 12 and link count 2. If `alias.txt` has no stored body
+and `original.txt` follows with eight bytes, both occurrences report
+eight bytes and extraction writes the same contents to both paths.
+Changing only the alias's device to 8 leaves it empty. Compare the
+device as well as the inode before attributing a size difference to
+missing data.
 
 When the TOC names a signature or x-signature, inventory reports the
 algorithm and the embedded certificate subject's and issuer's common names
@@ -121,26 +151,38 @@ reports `unknown` coverage, and names the first non-zero offset in the decoded
 cpio stream.
 
 Extraction writes stored XAR files and expanded members from raw or
-gzip-compressed odc cpio into the existing contained output tree. pbzx payload
-contents are not decoded.
+gzip-compressed odc cpio into a new output directory. When you set
+`--output-root`, its parent must already exist. pbzx payloads stay undecoded.
+
+## Extract duplicate XAR paths separately
+
+Two TOC records can have the same name and different contents. For
+example, an uncompressed package can store `dup.txt` twice, with one
+six-byte range and one seven-byte range. Coverage can be `complete`
+even though extracting both records together fails with a path collision.
+
+```sh
+rea inspect-artifact ./sample.pkg --detail complete --json
+```
+
+Find both occurrences whose `logical_path` is `dup.txt` in the inventory.
+Use `source_location.offset` and `source_location.length` to distinguish
+the stored ranges. Set `first_id` and `second_id` to the corresponding
+`occurrence_id` values and choose two new output directories.
+
+```sh
+rea extract-artifact ./sample.pkg --occurrence-id "$first_id" --output-root "$PWD/first" --json
+rea extract-artifact ./sample.pkg --occurrence-id "$second_id" --output-root "$PWD/second" --json
+```
+
+Each output contains its own `dup.txt`, so you can compare the two
+records without assigning either one precedence.
 
 ## Delivery
 
-`inspect_artifact` is an
-[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
-when `detail` is omitted. Complete inventory Evidence returns inline when it
-fits the budget. Above it, a retaining MCP session that offers
-`inspect_analysis_view` returns the retained summary in `summary`; if that
-summary cannot be returned, MCP reports `resource_constraint` with
-`details.reported_limits.agent_budget.next` to page the complete record. Other
-MCP sessions return complete Evidence within the transport limit.
-
-On the CLI, an over-budget omitted-detail result prints delivery facts instead
-of the complete inline record. Follow `delivery.next` to page saved Evidence,
-or use `delivery.rerun` when no copy was saved. Explicit `--detail complete`
-prints the complete record inline. Explicit `--detail summary` retains the
-complete Evidence and requires `--evidence_output PATH` so that a later
-`inspect_analysis_view` call can page it through `parent_evidence_id`.
+`inspect_artifact` follows the shared
+[agent result budget and delivery rules](reference/limits-and-recovery.md#agent-result-budget).
+On the CLI, `--detail summary` requires `--evidence_output PATH`.
 
 ## Bounded work and retained facts
 
@@ -151,7 +193,8 @@ to 16 MiB and the uncompressed TOC XML to 64 MiB. A TOC may declare at most
 cpio members and 4 MiB of expanded cpio logical path bytes across the package;
 `Distribution` and `PackageInfo` metadata decoding defaults to 1 MiB per
 document, 4 MiB total across the package, 4,096 retained metadata records, and
-65,536 XML nodes per document. Every `Distribution` and `PackageInfo` read
+65,536 XML nodes per document. Each package, listed bundle and `install_scripts`
+entry is one record. Every `Distribution` and `PackageInfo` read
 (including repeated or aliased stored heap ranges) is charged against the
 shared `artifact_limits.expanded_bytes` budget alongside zlib XAR members and
 `Scripts`/`Payload` expansion. Setting `artifact_limits.expanded_bytes` raises

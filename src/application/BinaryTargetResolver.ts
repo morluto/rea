@@ -39,7 +39,8 @@ import { extname } from "node:path";
 
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
-  classifyTargetFilesystemFailure,
+  classifyBinaryTargetFilesystemFailure,
+  type TargetFilesystemContext,
   type TargetFilesystemStage,
 } from "../domain/binaryTargetFilesystemFailure.js";
 import {
@@ -92,6 +93,7 @@ import {
   isTruncatedQualcommMbnSelection,
   recognizeArtifactFormat,
 } from "../domain/artifactFormatRecognition.js";
+import { isTruncatedInesSelection } from "../domain/inesContainer.js";
 import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
 import { isTruncatedRiffXma2Selection } from "../domain/mediaAssetFormats.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
@@ -101,10 +103,6 @@ import {
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
-import {
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "../domain/windows/prefetchFormat.js";
 import {
   locateEspFlashLayout,
   type EspFlashSelection,
@@ -123,7 +121,10 @@ import {
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
 import { readJvmClassIdentity } from "../domain/java/jvmClassFile.js";
 import type { JvmClassMetadata } from "../domain/formatMetadata/jvmClassMetadata.js";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -161,8 +162,7 @@ export const parseBinaryTarget = async (
       ),
     );
   }
-  const cwd = options.cwd ?? process.cwd();
-  const candidate = absoluteCallerPath(admitted.data, { cwd });
+  const candidate = absoluteCallerPath(admitted.data, { cwd: options.cwd });
   let stage: TargetFilesystemStage = "resolve";
   const resolve = async (): Promise<TargetResolution> => {
     throwIfTargetResolutionCancelled(signal);
@@ -244,7 +244,7 @@ export const parseBinaryTarget = async (
         return targetResolutionFailure(
           operationFailure ?? outcome.cause,
           candidate,
-          stage,
+          { stage },
           signal,
         );
       return finalizedTargetResolution(outcome.value, signal);
@@ -267,7 +267,18 @@ export const parseBinaryTarget = async (
       bindRegularFileCleanup(cause, error);
       return err(error);
     }
-    return targetResolutionFailure(cause, candidate, stage, signal);
+    return targetResolutionFailure(
+      cause,
+      candidate,
+      {
+        stage,
+        windowsDrivePath:
+          stage === "resolve"
+            ? windowsShellDrivePath(admitted.data)
+            : undefined,
+      },
+      signal,
+    );
   }
 };
 
@@ -516,11 +527,10 @@ const readOpenedBinaryTarget = async (
   // database selection keeps the caller's chosen interpretation. Formats
   // recognized by a fixed content signature (iNES, UEFI, plist, ISO 9660)
   // outrank a `.hop` suffix.
-  const classificationPath = artifactNameForClassification(classifiedAs, path);
   const recognizedArtifact =
     targetKind === "database"
       ? undefined
-      : await detectArtifactFormat(classificationPath, source, signal, path);
+      : await detectArtifactFormat(classifiedAs, source, signal, path);
   const artifactFormat =
     typeof recognizedArtifact === "object"
       ? recognizedArtifact.kind
@@ -580,14 +590,19 @@ const readOpenedBinaryTarget = async (
     signal,
   );
   if (!detected.ok) {
+    const claimed = await claimsLeadingExecutableHeader(
+      handle,
+      metadata.size,
+      signal,
+    );
     if (
-      !(await claimsLeadingExecutableHeader(handle, metadata.size, signal)) &&
+      !claimed &&
       (await hasTrailingZipArchive(metadata.size, (position, length) =>
         readHandleRange(handle, position, length, signal),
       ))
     ) {
       const format = await zipRootFormatByContent(
-        classificationPath,
+        artifactNameForClassification(classifiedAs, path),
         metadata.size,
         (position, length) => readHandleRange(handle, position, length, signal),
       );
@@ -618,7 +633,9 @@ const readOpenedBinaryTarget = async (
             signal,
           ),
         },
-        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
+        ...(claimed
+          ? {}
+          : { remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION }),
       }),
     );
   }
@@ -679,7 +696,9 @@ const targetFileCleanupError = (
               "resolve_binary_target",
               carriedReason(cancellation.reason),
             )
-          : (classifyTargetFilesystemFailure(candidate, physical, stage) ??
+          : (classifyBinaryTargetFilesystemFailure(candidate, physical, {
+              stage,
+            }) ??
             new BinaryTargetError(
               failure.path,
               "Target read failed before file cleanup",
@@ -721,7 +740,7 @@ const targetFileCleanupError = (
 const targetResolutionFailure = (
   cause: unknown,
   candidate: string,
-  stage: TargetFilesystemStage,
+  context: TargetFilesystemContext,
   signal?: AbortSignal,
 ): TargetResolution => {
   const physical =
@@ -743,7 +762,11 @@ const targetResolutionFailure = (
         ),
       );
   }
-  const failure = classifyTargetFilesystemFailure(candidate, physical, stage);
+  const failure = classifyBinaryTargetFilesystemFailure(
+    candidate,
+    physical,
+    context,
+  );
   if (failure === undefined) throw physical;
   return err(retainTargetCancellation(failure, signal));
 };
@@ -771,7 +794,7 @@ const zipRootFormatByContent = async (
 };
 
 const detectArtifactFormat = async (
-  path: string,
+  selectedPath: string,
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
@@ -782,10 +805,14 @@ const detectArtifactFormat = async (
 > => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
-  const lower = path.toLowerCase();
   const magic = Buffer.from(
     await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
   );
+  const path = artifactNameForClassification(selectedPath, sourcePath, {
+    prefix: magic,
+    fileSize: initial.size,
+  });
+  const lower = path.toLowerCase();
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",
@@ -899,10 +926,10 @@ const detectArtifactFormat = async (
           recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
       }
       if (recognitionPrefix.length === before) {
-        recognition = recognizeArtifactFormat(
-          recognitionInput(),
-          recognition.index + 1,
-        );
+        recognition = recognizeArtifactFormat(recognitionInput(), {
+          ...recognition,
+          index: recognition.index + 1,
+        });
         continue;
       }
     } else if (recognition.format === "kubernetes-audit-log") {
@@ -932,11 +959,10 @@ const detectArtifactFormat = async (
       );
       espFlashLayout = located.ok || typeof located.error !== "string";
     }
-    recognition = recognizeArtifactFormat(
-      recognitionInput(),
-      recognition.index,
-    );
+    recognition = recognizeArtifactFormat(recognitionInput(), recognition);
   }
+  if (isTruncatedInesSelection(path, recognitionPrefix, initial.size))
+    return "ines";
   if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
     return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);

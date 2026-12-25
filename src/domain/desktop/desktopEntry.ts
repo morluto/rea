@@ -223,34 +223,67 @@ export interface DesktopExecContext {
 }
 
 const FILE_FIELD_CODES = new Set(["%f", "%F", "%u", "%U"]);
+const EXEC_FIELD_CODE = /%([A-Za-z%])/gu;
+const DEPRECATED_FIELD_CODES = new Set(["d", "D", "n", "N", "v", "m"]);
 
-export const execTakesFiles = (exec: string): boolean => {
-  const tokens = tokenizeDesktopExec(exec);
-  return tokens.ok && tokens.value.some((token) => FILE_FIELD_CODES.has(token));
+type DesktopExecFileArgument =
+  | { readonly kind: "standalone" }
+  | {
+      readonly kind: "embedded";
+      readonly index: number;
+      readonly prefix: string;
+      readonly suffix: string;
+    };
+
+type DesktopExecExpansion = {
+  readonly argv: readonly string[];
+  readonly fileArgument: DesktopExecFileArgument | undefined;
 };
 
 export const expandDesktopExec = (
   tokens: readonly string[],
   context: DesktopExecContext,
   arguments_: readonly string[],
-): readonly string[] => {
+): Result<DesktopExecExpansion, { readonly code: string }> => {
   const expanded: string[] = [];
+  let fileArgument: DesktopExecFileArgument | undefined;
   for (const token of tokens) {
-    if (FILE_FIELD_CODES.has(token)) continue;
+    if (FILE_FIELD_CODES.has(token)) {
+      fileArgument ??= { kind: "standalone" };
+      continue;
+    }
     if (token === "%i") {
       if (context.icon !== null) expanded.push("--icon", context.icon);
       continue;
     }
-    expanded.push(
-      token.replace(/%(.)/gu, (match, code: string) => {
-        if (code === "%") return "%";
-        if (code === "c") return context.name ?? "";
-        if (code === "k") return context.location ?? "";
-        return /[fFuUidDnNvm]/u.test(code) ? "" : match;
-      }),
-    );
+    let argument = "";
+    let consumed = 0;
+    let fileOffset: number | undefined;
+    let removed = false;
+    for (const match of token.matchAll(EXEC_FIELD_CODE)) {
+      const [field, code] = match;
+      argument += token.slice(consumed, match.index);
+      consumed = match.index + field.length;
+      if (code === "%") argument += "%";
+      else if (code === "c") argument += context.name ?? "";
+      else if (code === "k") argument += context.location ?? "";
+      else if (code === "f" || code === "u") {
+        fileOffset ??= argument.length;
+        removed = true;
+      } else if (DEPRECATED_FIELD_CODES.has(code!)) removed = true;
+      else return err({ code: field });
+    }
+    argument += token.slice(consumed);
+    if (fileOffset !== undefined)
+      fileArgument ??= {
+        kind: "embedded",
+        index: expanded.length,
+        prefix: argument.slice(0, fileOffset),
+        suffix: argument.slice(fileOffset),
+      };
+    if (argument.length > 0 || !removed) expanded.push(argument);
   }
-  return [...expanded, ...arguments_];
+  return ok({ argv: [...expanded, ...arguments_], fileArgument });
 };
 
 export type DesktopCommandWrapper = {

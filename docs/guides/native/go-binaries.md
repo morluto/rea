@@ -71,6 +71,21 @@ retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
 
+The dependency `paths` filter matches the original module path. For
+example, suppose the only dependency is `example.com/dependency` at
+`v1.2.3` and the build replaces it with `../dependency`. Compare these
+filters in the view above.
+
+| `paths`                      | `coverage.status` | `page.rows`                                              |
+| ---------------------------- | ----------------- | -------------------------------------------------------- |
+| `["../dependency"]`          | `empty`           | No matches                                               |
+| `["example.com/dependency"]` | `page`            | One row with `replacement.path` equal to `../dependency` |
+
+If you know only the replacement path, omit `paths`, request
+`fields: ["path", "version", "replacement"]` and check `replacement.path`
+on each returned page. The original version describes the dependency
+declaration and does not identify the contents of the local directory.
+
 The same parent projects a CycloneDX 1.6 document with
 `view: { "kind": "cyclonedx" }`. It reads no target bytes. See
 [CycloneDX dependencies](cyclonedx-view.md).
@@ -82,19 +97,15 @@ rea inspect-go-binary ./application --detail summary --evidence_output ./go-evid
 ```
 
 `--evidence_output` is required for CLI summary delivery and never overwrites an
-existing file. With `detail` omitted, the CLI and MCP return complete Evidence
-inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Above it, the CLI returns `delivery` facts for the saved complete result, with a
-summary only when it fits. Follow `delivery.next` to page a saved result; if no
-copy was saved, use `--evidence_output` with a new path from
-`delivery.rerun.retained`. A retaining MCP session that offers
-`inspect_analysis_view` returns the retained summary when it fits and can be
-retained; when the summary is withheld, follow
-`details.reported_limits.agent_budget.next` from the `resource_constraint` error
-to page the retained complete record. Sessions without retention return complete
-Evidence within the transport limit, as does explicit `detail: "complete"`.
-`detail: "summary"` retains the complete result and returns its summary.
+existing file. `inspect_go_binary` uses the shared
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+for automatic delivery and recovery. Follow `delivery.next` to page a saved
+result; if no copy was saved, rerun with a new `--evidence_output` path from
+`delivery.rerun.retained`. On MCP, follow
+`details.reported_limits.agent_budget.next` when the retained summary is
+withheld; sessions without retention and explicit `detail: "complete"` deliver
+complete Evidence within the transport limit. `detail: "summary"` retains the
+complete result and returns its summary.
 
 [Measured workflows](https://github.com/morluto/rea/blob/42e1a17d6e6c0487f17be0bae248553c4caba7f7/experiments/analysis-efficiency/go-build-views.md) include
 catalog repetition and extra calls. Identity/count questions benefit from a
@@ -113,8 +124,8 @@ container format, architecture, word size and byte order. A recognized
 - `go_version`, preserved as embedded UTF-8 text rather than forced into a
   semantic version, or `null` when the embedded bytes are not UTF-8;
 - `go_version_bytes_base64`, preserving the exact compiler-string bytes;
-- exact file offsets and byte lengths for the header, compiler string and module
-  string;
+- the header's exact file offset, and exact file offsets and byte lengths for the
+  compiler string and module string;
 - `module_text`, the decoded module-information body, or `null` when the complete
   body cannot be represented as UTF-8;
 - `module_bytes_base64`, the original module-string bytes including Go framing;

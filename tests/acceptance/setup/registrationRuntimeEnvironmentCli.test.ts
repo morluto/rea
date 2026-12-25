@@ -281,6 +281,7 @@ const scenarios = [
     path: ".cursor/mcp.json",
     setting: "HOPPER_LOADER_ARGS_JSON",
     invalid: { HOPPER_LOADER_ARGS_JSON: "{" },
+    startupExitCode: 1,
     repaired: { HOPPER_LOADER_ARGS_JSON: '["", "--loader", "Mach-O"]' },
   },
   {
@@ -289,6 +290,7 @@ const scenarios = [
     path: ".dsh/cordis.patch.yml",
     setting: "REA_GHIDRA_COMPILER_SPEC_ID",
     invalid: { REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" },
+    startupExitCode: 0,
     repaired: {
       REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp",
       REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
@@ -451,7 +453,7 @@ cliTest.for([
 
 for (const scenario of scenarios)
   cliTest(
-    `setup and doctor reject ${scenario.client} overrides rejected by MCP startup`,
+    `setup and doctor reject ${scenario.client} overrides reported by MCP startup`,
     async ({ cli }) => {
       const config = join(home, scenario.path);
       await mkdir(dirname(config), { recursive: true });
@@ -497,7 +499,7 @@ for (const scenario of scenarios)
         cwd: home,
         environment: { ...environment, ...scenario.invalid },
       });
-      expect(startup.exitCode).toBe(1);
+      expect(startup.exitCode).toBe(scenario.startupExitCode);
       expect(startup.stderr).toContain(scenario.setting);
       expect(startup.stdout).toBe("");
       const run = (args: readonly string[]) =>

@@ -49,6 +49,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -180,14 +181,10 @@ describe("MCP response budget recovery", () => {
       { kind: "session", session },
       { delivery: createToolResultDelivery(8 * 1024) },
     );
-    const client = new Client(
-      { name: "bundle-overflow", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await linkFixtureClient(server, {
+      name: "bundle-overflow",
+      version: "1",
+    });
     try {
       for (let index = 0; index < 5; index += 1) {
         const recorded = await client.callTool({

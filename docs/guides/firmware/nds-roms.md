@@ -2,9 +2,9 @@
 
 `inspect-artifact` and `extract-artifact` read a Nintendo DS cartridge ROM
 (`.nds`) offline. The ROM is inventoried as a container. Its root
-`format_metadata` (`kind: "nds"`) holds the cartridge header facts, and each
-CPU binary, declared banner, overlay file and filesystem file is a member
-that can be hashed, classified and extracted. Nothing is decrypted,
+`format_metadata` (`kind: "nds"`) holds the cartridge header facts, and the
+ARM9 and ARM7 binaries, declared banner, overlay files and filesystem files
+are members that can be hashed, classified and extracted. Nothing is decrypted,
 decompressed or executed.
 
 The format has no magic number. Detection reads the header, so the file name
@@ -54,6 +54,23 @@ produces no overlay member. Look for the reason in the inventory
 limitations. A valid FAT file without an overlay or filesystem name
 remains available by ID, such as `fat/00000.bin` for file ID 0.
 
+## Locate an ARM9 entry in the extracted binary
+
+Complete container coverage can coexist with an entry address outside
+`arm9.bin`. Run `rea inspect-artifact game.nds --detail complete --json`
+and check the root's `arm9` fields before mapping the entry.
+
+For a directly loaded ARM9 image with an aligned ARM entry, subtract
+`ram_address` from `entry_address`. The result is an offset in `arm9.bin`.
+Check that the entire instruction fits before adding `rom_offset` to
+locate it in the cartridge.
+
+For example, take a 256-byte member loaded at `0x02000000` from ROM
+offset `0x4000`. An entry of `0x02000080` maps to member offset `0x80`
+and ROM offset `0x4080`. An entry of `0x02000800` would be `0x800`
+bytes into that member, beyond its end. In the second case, inspect
+the loader's memory mapping before assigning a file offset.
+
 ## Comparison
 
 `compare-artifacts` / `compare_artifacts` reports a metadata change for a
@@ -64,10 +81,18 @@ changes, even if its stored bytes are identical. For overlays it compares
 The role repeats the member path, and the FAT file ID and overlay ID are
 layout fields excluded from metadata comparison.
 
+Compare the `sha256` of the `banner.bin` nodes even when both inventories
+report `complete` coverage. In a version `0x103` banner, bytes from
+`0x0A40` through `0x123F` inclusive fall between the CRC ranges. Changing
+one of those bytes changes the member digest without a CRC diagnostic.
+To find the digest in `rea inspect-artifact game.nds --detail complete --json`,
+match the `banner.bin` occurrence to its inventory node by `artifact_id`.
+
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when the stored checksums agree, every table
-was read in full, and every range fits in the file. For cartridge images,
+was read in full, every range fits in the file, and the header declares no
+ARM9i or ARM7i binary. For cartridge images,
 bytes beyond both the declared capacity and the last declared range also
 make coverage `unknown`. The reader names each problem in a limitation.
 
@@ -79,6 +104,10 @@ make coverage `unknown`. The reader names each problem in a limitation.
   after the first NUL.
 - A CPU binary or FAT entry that ends past the file is not listed. A range is
   never clipped.
+- An `nds-dsi` or `dsi` header can declare two more CPU binaries, ARM9i at
+  `0x1C0` and ARM7i at `0x1D0`. They are not listed. Each one with a non-zero
+  size is named with its offset and size, wherever it lies, and leaves
+  coverage `unknown`.
 - A banner that starts or ends past the file, or whose version is not 1, 2, 3
   or `0x103`, is not listed and leaves coverage `unknown`. Each banner CRC16
   the version declares is checked; a mismatch is named and also leaves
@@ -102,9 +131,14 @@ make coverage `unknown`. The reader names each problem in a limitation.
   Other directories can still be read, and FAT entries without usable names
   remain available by file ID.
 - A name that is not a portable path segment (`/`, `\`, `..`, non-ASCII
-  bytes, or a Windows-reserved character, trailing dot/space or device name),
-  or the same name twice in one directory, is reported, and its file is listed
-  under `fat/` instead.
+  bytes, or a Windows-reserved character, trailing dot/space or device name)
+  is reported. Its file is listed under `fat/` if the FAT entry is valid
+  and unclaimed.
+- If two files in one directory share a name, the first keeps the path.
+  For example, if file IDs 1 and 2 both have the name `a.bin` in the `data`
+  directory, look for `data/data/a.bin` and `fat/00002.bin`. The same two paths
+  can appear when ID 2 simply has no name. Check `limitations` for the
+  duplicate name and `coverage.status` for `unknown` to tell them apart.
 - An FNT name for a file ID an overlay or another directory already claimed
   is reported, and the earlier listing is kept.
 - An overlay that names a file ID another entry already claimed is reported,
@@ -148,6 +182,7 @@ version plus out-of-range, truncated, unknown-version and CRC-mismatching
 banners, one overlay, a two-level file tree, an empty overlay table, a FAT
 entry past the file end, a directory
 loop, an unsafe name, a file ID claimed twice, two overlays that share a
-file ID, and truncated headers. No commercial ROM was used.
+file ID, truncated headers, and ARM9i and ARM7i ranges inside and past the
+file. No commercial ROM was used.
 Secure-area encryption, compressed overlays, NitroARC (`NARC`) archives
-inside files and the DSi extended header are not decoded.
+inside files and the rest of the DSi extended header are not decoded.

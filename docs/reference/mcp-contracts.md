@@ -21,14 +21,22 @@ record in both text and structured content. Read
 `structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
-as an upstream tool's original report, and is `null` when there is none. The same
-record is retained in the session bundle. `analysis_profile` is always present:
+as an upstream tool's original report, and is `null` when there is none.
+When REA retains the result, the session bundle contains the same record.
+`analysis_profile` is always present:
 a concrete profile object or `null`; either value participates in semantic
 identity. Records omitting this field are rejected. Pass the returned Evidence
 directly to a compatible comparison tool: complete `analyze_function` Evidence
 can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
+
+To page through retained Evidence without adding page records to the bundle,
+call `inspect_analysis_view` with a `retained-evidence` source, an
+`evidence-json` view and `retain_page: false`. The reply carries the page's own
+Evidence ID. For the next request, keep the parent ID in `source.evidence_id`
+and copy `normalized_result.coverage.next_offset` into `view.offset`. A null
+offset ends the sequence.
 
 Every successful result an REA tool returns puts all of its facts in
 `structuredContent`, and its first text block is the serialization of that
@@ -302,8 +310,7 @@ Retrieve retained rows through `inspect_analysis_view` with
 `view: {kind: "evidence-json"}`. Delivery size never changes the computed facts.
 A family asserts byte identity at the inspected root, so it needs a producer
 digest of that root's own bytes. A root whose digest is derived from its
-inventory graph instead (a directory root, whose digest covers member names and
-child identities, with unread entries such as symlink targets uncommitted) is
+inventory graph instead (for example, a directory root) is
 compared and counted but excluded from the member index, and never placed in a
 family;
 `coverage.members_without_byte_root_digest` reports how many, counted over every
@@ -618,9 +625,12 @@ For retained `search_procedures` Evidence, use
 to page the matching secondary names of one procedure row. Get the original
 `source_index` from a `native-inventory` page. The alias page keeps the primary
 name and address, and each `alias_index` identifies its position in the parent
-row. Follow `coverage.next_offset` for subsequent aliases. If the parent did
-not record matched aliases, the view reports `not-recorded` with null coverage.
-Alias coverage describes the retained search matches.
+row. The view can return fewer names than requested to fit its 1 MiB encoded
+page allowance. Continue at `coverage.next_offset`, even on a short page.
+If one name cannot fit with its metadata, export the parent Evidence to read
+it. If the parent did not record matched aliases, the view reports
+`not-recorded` with null coverage. Alias coverage describes the retained
+search matches.
 
 For oversized native function Evidence, `details.reported_limits.continuation`
 contains a ready-to-call `inspect_analysis_view` request for the retained
@@ -943,30 +953,19 @@ after target content was read.
 
 ## Offline API contract declarations
 
-`inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default,
-`format: "openapi-json"`), the same declarations from OpenAPI YAML
-(`format: "openapi-yaml"`), or GraphQL SDL (`format: "graphql-sdl"`) without
-an active target or network requests.
-OpenAPI inventories inline path operations and unresolved Path Items. GraphQL
-inventories type/field declarations; optional `operations_path` adds operation
-owners, aliases, SDL field bindings and explicit fragment-spread edges without
-expanding fragments. Unresolved bindings and unavailable models stay explicit.
-Default summaries retain complete Evidence; `api-contract` or `graphql-contract`
-views select facts immediately with exact filters, fields and paging. Retained
-`inspect_analysis_view` uses the same projector without reopening inputs.
-Coverage describes examined declarations and does not establish runtime behavior
-or full specification/operation validity. See [offline API contracts](../api-contracts.md)
-for source identities, parser allowances, supported scope and CLI publication.
+Call `inspect_api_contract` with a local OpenAPI JSON or YAML document or
+GraphQL SDL. Use `format: "openapi-yaml"` or `"graphql-sdl"` when applicable.
+See
+[offline API contracts](../api-contracts.md) for supported versions,
+operation documents, and the retained `api-contract` and `graphql-contract`
+views.
 
 ## Offline Cargo manifest declarations
 
-`inspect_cargo_manifest` reads one local `Cargo.toml` without an active target,
-a lockfile read, or any registry, network or build-script execution. Registry,
-Git, path and workspace-inherited declarations stay distinct, and a renamed
-dependency keeps its manifest key apart from its package name. Target-specific
-tables retain their declared condition unevaluated. See
-[offline Cargo manifests](../guides/data/cargo-manifests.md) for identities, source pointers
-and resource bounds.
+Call `inspect_cargo_manifest` with a local `Cargo.toml`. It reports declared
+dependencies and target conditions without running a build or fetching
+packages. See [offline Cargo manifests](../guides/data/cargo-manifests.md)
+for workspace inheritance, renamed dependencies, and coverage.
 
 ## Offline JVM field and method declarations
 
@@ -1014,8 +1013,11 @@ exception handlers and nested attributes. The digest covers only the code
 array. These bytes are observations. REA does not verify instructions or
 infer Java source. An `absent` result means no `Code` attribute was found.
 An `unavailable` result reports duplicate attributes, an unreadable
-attribute name or malformed body framing. Other declarations remain
-available. Omit this option for declarations alone.
+attribute name, malformed body framing, or an invalid exception-table entry.
+Each entry must satisfy `start_pc < end_pc <= code_length` and
+`handler_pc < code_length`. A nonzero `catch_type` must name a
+`CONSTANT_Class` entry. Other declarations remain available. Omit this option
+for declarations alone.
 
 The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.
@@ -1041,25 +1043,11 @@ search supertypes, convert dotted names or load dependencies.
 
 ## Offline Windows event log records
 
-`inspect_evtx_archive` lists the records of one local Windows Event Log
-(`.evtx`) file without contacting a live Event Log service or executing
-event-provided content. File and chunk headers, chunk numbers, event record
-numbers, record-header timestamps and declared record sizes are reported in file
-order, and each chunk reports whether its header checksum matched. Each listed
-record's embedded event XML is read for channel, provider, event ID, level,
-`EventData` values and the other `System` fields; a record whose document is
-undecodable keeps its header facts and reports why in `xml_problem`. An
-ordinary Windows record's BinXML token stream reports `xml_problem:
-"binary-xml"` (unsupported, not a text-encoding fault), and a document past the
-8,192-node projection ceiling reports `xml_problem: "node-limit"` with the
-ceiling and measured count in `xml_node_limit`. Typed
-payload values, `UserData` contents and event templates are not resolved.
-Truncated records, undecodable chunks and disagreeing chunk numbers remain
-diagnostics instead of ending the inventory silently. Each call lists up to
-`max_records` records from the zero-based `offset`; `page` reports `total` and
-`next_offset`, and coverage describes parse loss rather than the selected page.
-See [offline Windows event logs](../guides/data/evtx-archives.md) for
-identities, paging and resource bounds.
+Call `inspect_evtx_archive` with a local `.evtx` file. The reader inventories
+headers and decodes serialized XML text. BinXML records retain header facts
+and report the unavailable XML. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for coverage,
+record paging, and resource limits.
 
 ## Retained application Evidence inputs
 
@@ -1196,10 +1184,12 @@ reachability. The CLI keeps complete trace JSON; save it and use
 
 ### Selected batch decompile results
 
-`batch_decompile` returns every pseudocode body inline when the batch Evidence
-fits the agent result budget; an omitted `detail` summarizes a larger batch, and
-`detail: "complete"` always returns every body. `detail: "summary"`
-retains the complete batch in the session first and returns its producer counts,
+`batch_decompile` returns bodies inline when the batch Evidence fits the
+[delivery and transport budgets](limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, a larger batch can return a summary. Use
+`detail: "complete"` to skip the agent result budget. If the complete reply
+exceeds the transport limit, follow the retained Evidence continuation when
+available. `detail: "summary"` retains the complete batch in the session first and returns its producer counts,
 `source_provider` (the composing workflow), `source_analysis_profile_digest`,
 `decompiling_provider`, procedure identity counts, total and largest
 `pseudocode` size, and `limitation_count`. A server that retains no Evidence
@@ -1229,6 +1219,11 @@ and provider identities:
   default to 0 and 16,384, and `coverage` measures that body. An offset inside a
   surrogate pair is refused, and a limit ending inside one stops before it. An
   unavailable or error item has no text and is refused with a pointer to `items`.
+  If the page metadata and the minimum text page exceed the byte allowance, the
+  view returns a batch summary with guidance to read or export the parent Evidence.
+  The summary can omit provider details and leave the artifact path empty.
+  It keeps the artifact digest. Read the parent Evidence for the omitted values.
+  The derived Evidence keeps the requested view in `parameters.view`.
 
 Page `coverage` counts the selection only: exhausting it establishes nothing
 about functions outside the batch. Evidence `limitations` aggregate every item's
@@ -1400,9 +1395,15 @@ Evidence bundle before referencing that imported record. Export a bundle or use
 needs it later. Exported bundles and every Evidence record carry
 `evidence_format`, the Evidence format revision (currently `2`). Import,
 comparison and every other Evidence reader refuse a bundle or record without
-it, or with another revision, as an integrity mismatch whose recovery is to
-recreate the observations with the current release; re-exporting an earlier
-bundle does not update its format or identities. Revision 2 names the subject
+it or with a different revision. For an unmarked or earlier export, recreate
+the observations with the current release. Re-exporting preserves the format
+and identities. For a later revision, keep the original and use a reader
+that supports that revision. For a malformed marker, request an unmodified copy.
+Even at the same revision, an older reader can reject a whole bundle if it
+cannot recognize a target or selection. See
+[sharing bundles with older readers](../getting-started/cli.md#import-export-and-compare-evidence).
+
+Revision 2 names the subject
 by its target identity, `subject.identity` (`kind: "file"`, `sha256`, `format`,
 `architecture` and `selection`: the raw or DOL entry point, the ESP flash
 offsets, or the universal Mach-O slice (`offset`, `size`, and the FAT
@@ -1450,10 +1451,10 @@ A standalone CLI invocation cannot resolve another MCP connection's ledger
 without that exported bundle. See [CLI Evidence reuse](../getting-started/cli.md#import-export-and-compare-evidence)
 for the supported commands. No additional lookup call, provider selection, or
 approval step is required for a same-session follow-up.
-CLI `inspect-artifact` continues to return complete portable Evidence. Save that
-JSON to a file and use `inspect-analysis-view` with inline source Evidence for
-later inventory summaries or pages; a one-shot CLI session cannot retain a
-parent for another invocation.
+CLI `inspect-artifact` can return a summary for large results. Use
+`--detail complete` to write the full Evidence record to a file, or
+`--evidence_output` to save an Evidence bundle. Use an `evidence-file` source
+with `inspect-analysis-view` to page the saved result in a later invocation.
 
 ## Identity and discovery
 
@@ -1739,7 +1740,8 @@ unresolvable. `binary_session` reports `session_kind: "bundle_resources"` and th
 caller and canonical resource-root paths; it does not report a binary target or
 deep-provider binding. `inspect_plist`, `decode_interface_builder`,
 `inspect_asset_catalog`, and `inspect_keyed_archive` retain resource-root
-provenance and use a null Evidence subject when executable identity is unknown.
+provenance. When executable identity is unknown, the Evidence subject identity
+has `kind: "unknown"` and `reason: "not-observed"`.
 Binary-only operations and binary analysis snapshots do not apply in this
 session. `open_binary` can switch back to executable analysis, and
 `close_binary` retires either session kind.
@@ -1754,8 +1756,8 @@ resource readers remain read-only within the selected bundle.
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
 executable is open, the Evidence subject names that plist by `source_path` and
-`source_sha256` with format `plist`; a resource-only session keeps a null
-subject.
+`source_sha256` with format `plist`. A resource-only session reports an
+unknown subject identity and a null `resource_root.executable_sha256`.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -1777,6 +1779,24 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
 
+`binary_session.analysis_activity` reports admitted Ghidra and Hopper queue
+requests. For a busy provider, `active` gives the bridge request ID, operation,
+elapsed milliseconds and caller state. `queued_requests` counts other requests
+waiting behind it. A cancelled Ghidra caller can remain visible until its
+request and cancellation cleanup settle. Check the session again before
+retrying. An idle queue says nothing about startup or shutdown. A session with
+no reporting provider shows `not_observed`.
+
+An open target can outlive its Ghidra Program. When cancelling an active
+request forces a reset, both `binary_session` details include
+`analysis_run.provider_session_resets`. Compare `count` for the same
+`run_id`, `provider_id` and `reason` (`active_request_cancelled`). The count
+survives a provider restart. A queued cancellation or a read acknowledged
+within the grace period does not increment it. The field is absent until
+the first reset. A reset does not establish which edits were lost or
+whether cleanup finished. Follow `remediation` to check live state before
+reapplying edits. Retained Evidence still describes the earlier observation.
+
 After a failed close retires the target, `binary_session.cleanup_retry` names
 `close_binary` only while that session still retains the cleanup bound to the
 close error. Target-dependent availability then gives the same conditional
@@ -1786,7 +1806,7 @@ targets, an in-flight initial close, and external-mutation blockers keep their
 own recovery and do not receive this hint.
 
 `binary_session.cleanup_pending` reports whether the session retains a provider
-client, session file resource, or provider-candidate resource whose cleanup
+client, reported command stop, session file resource, or provider-candidate resource whose cleanup
 has not succeeded. It can be true with
 `open: false`; target retirement does not establish resource release. For a
 retained provider client, health, activity, and lineage remain available under
@@ -1799,6 +1819,24 @@ File cleanup can also remain after snapshot publication or after profile
 inspection fails or is cancelled before a provider client exists. If no client
 remains, no provider run or health observation is available; follow the cleanup
 error's reported resources.
+
+### Command cleanup while a target is open
+
+If an active provider cannot confirm a command has stopped and retains its
+cleanup, both session detail levels report `cleanup_pending: true`.
+`active_command_cleanup.providers` lists each reporting `provider_id` and its
+`unconfirmed_stops` count. Kuna counts target commands, the session’s version
+probe and exports for its project key. File and staging cleanup are separate.
+A command can already have exited when confirmation fails. Reading the count
+uses retained cleanup records and starts no command. Absence of the field gives
+no assurance about providers that do not report command stops.
+
+When `active_command_cleanup.close_operation` names `close_binary`, first
+check that the user is ready to release the open target. Calling it on this
+connection attempts cleanup and retires the target. REA omits this suggestion
+if the session reports edits that closing would discard or an external
+mutation blocks cleanup. Once the target retires, use the close result and
+`cleanup_retry` below to decide whether to retry.
 
 ### Retained cleanup retry
 
@@ -1837,8 +1875,10 @@ initial target or loading optional providers. Shutdown cancels the initial open,
 waits for late startup handles, and closes them through the same retryable owner
 as a running server, retaining provider documents. Incoming stdio bytes during
 startup are staged without parsing, within the installed SDK's stdio buffer
-capacity, then handed unchanged to its single framing owner. Exceeding that
-startup capacity ends startup with a transport resource constraint; it has no
+capacity, then sent to its single framing owner before live input. An orderly
+EOF with buffered input lets the server finish startup and drain complete
+requests. EOF with no input to drain cancels startup. Exceeding the startup
+capacity ends startup with a transport resource constraint; it has no
 runtime override. HTTP startup never reads stdin.
 
 stdio is the default transport and the only one that client registrations,
@@ -1850,6 +1890,18 @@ than running beside it. Host and port come from the flags, then `MCP_HOST` and
 as one JSON log line on stderr (`"msg":"MCP transport listening"` with `url`)
 at every `REA_LOG_LEVEL`, because an ephemeral port is otherwise unreachable;
 stdout stays unused.
+
+For IPv6 loopback, pass the bare address to `--host` or `MCP_HOST`.
+
+```sh
+rea mcp --http --host ::1 --port 0
+```
+
+The announced URL includes brackets around the address, for example
+`http://[::1]:62892/mcp`. Give the client the full URL with the actual
+port from stderr. Copying `[::1]` or the entire URL back into `--host`
+fails validation before the listener starts. To request a specific port,
+pass it separately with `--port`.
 
 This endpoint uses plain HTTP without TLS or client authentication. Use it only
 within a trusted local or isolated environment; an explicit non-loopback bind
@@ -2132,11 +2184,12 @@ the bridge error code and diagnostic type when available. Reattribution
 preserves the failure class, captured output, and live cleanup ownership.
 
 Evidence bundles, snapshots, and extraction use the paths and output behavior
-declared by their tools. Artifact extraction materializes the selected regular
-files into a fresh REA-chosen temporary directory and reports its path.
+declared by their tools. Artifact extraction writes to a new directory and
+reports its path. Set `output_root` to choose the destination.
 
-`analyze_javascript_application` reads the supplied local directory or ASAR path
-and returns its result and Evidence inline. Its owned analysis worker and private
+`analyze_javascript_application` reads the supplied local directory or ASAR path.
+See [agent result delivery](limits-and-recovery.md#agent-result-budget) for
+inline, summary, and retained results. Its owned analysis worker and private
 temporary source files are declared as `launchesProcess` and `writesFilesystem`,
 including for a single JavaScript source. This internal analysis does not execute
 the supplied application code.
@@ -2245,11 +2298,12 @@ These deadlines have different owners:
 | Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.4.0 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
 
 For [Codex and Kimi registrations](../getting-started/client-configuration.md), setup supplies
-missing tool deadlines from the known provider allowance plus 120 seconds of
-operation headroom: 450 seconds with the default Ghidra allowance, or 2820
-seconds with `REA_GHIDRA_STARTUP_TIMEOUT_MS=2700000`. Positive caller-selected
-deadlines remain unchanged. Doctor reports an informational recommendation
-when a configured deadline is shorter than the known provider allowance. An
+a minimum tool deadline using the known provider allowance plus 120 seconds of
+operation headroom. For example, setup uses 450 seconds with Ghidra's default
+startup allowance and 2820 seconds with `REA_GHIDRA_STARTUP_TIMEOUT_MS=2700000`.
+Setup raises recognized shorter deadlines and preserves values that meet the
+minimum. Doctor reports an informational recommendation when it finds a
+deadline below the known provider allowance. An
 explicit JEB upstream deadline (`REA_JEB_MCP_TIMEOUT_MS`, shared by catalog
 discovery and each tools/call) also contributes to that allowance.
 An explicit `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` is added to the Ghidra startup
@@ -2257,8 +2311,7 @@ allowance as a single-decompile estimate. A multi-function call needs a client
 deadline covering every attempted decompile plus other work; the static
 registration value does not bound an arbitrary batch or `trace_native_values`
 traversal. Split batches, use `decompile_all` limit/resume, or reduce the trace
-`max_functions` to select work for the whole-call deadline. Existing caller
-deadlines remain unchanged.
+`max_functions` to select work for the whole-call deadline.
 
 For an already connected client using the pinned SDK, request options are the
 **second** argument of `callTool`:
@@ -2506,7 +2559,10 @@ named from its own CPU identity, qualified by its FAT offset when that name
 repeats. When REA cannot parse the FAT table, lipo's rows are inventoried and a
 count disagreement makes coverage `unknown`. A malformed FAT table still fails.
 lipo places each slice at the first offset its declared alignment allows, so
-only that gap is padding. Bytes after the last slice, or before a slice beyond
+only that gap is padding. Padding is read: nonzero padding bytes keep
+coverage `unknown` with a limitation naming their count and first offset,
+and padding past the `artifact_limits.expanded_bytes` scan budget is
+reported unchecked. Bytes after the last slice, or before a slice beyond
 its padding, keep coverage `unknown`, and a limitation states how many there
 are and where the first one starts. If slice decoding is unsupported, the reader
 keeps the FAT table extent it already measured. If the table extent is unknown,
@@ -2539,7 +2595,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
@@ -2567,9 +2623,10 @@ difference. A symlink's own permission bits never mark it `executable`,
 because running a symlink runs its target. When either side's content is
 unavailable, `compare_artifacts` lists the differences that it can still
 observe with `availability`, and the path compares `unknown` unless a
-declaration changed. REA does not read symlink targets or encrypted bytes,
-so a non-executable file that becomes a symlink compares `unknown` in
-`metadata` and `availability`, and so does a member that becomes encrypted.
+declaration changed. For directory symlinks, REA can compare the
+[recorded link text](directory-identity.md), including its
+exact bytes when available. Comparisons never follow the link to read the
+referent. Encrypted members can have declarations without readable content.
 Declared sizes do not count without content: REA compares observed sizes.
 For a node-less metadata record with a compared declaration, only that
 declaration, these fields and any recorded ASAR storage decide the
@@ -2628,10 +2685,10 @@ the declared digest stays an ordinary unexplained contradiction.
 ## Schema advertisement
 
 Advertised input and output schemas contain no reachable recursive references.
-Input schemas inline repeated definitions before applying the selected
-presentation profile. Both `full` and `compact` start from this self-contained
-projection; output schemas can share schema-local definitions. Analyst-authored
-full inputs retain nested fields, descriptions and valid literal examples. The compatibility
+The `compact` input profile inlines repeated definitions. Output schemas can
+share schema-local definitions. Analyst-authored inputs retain nested fields,
+descriptions, and valid literal examples where the advertised schema includes
+them. The compatibility
 projections below can relax advertised constraints; canonical runtime validation
 still enforces the complete input contract.
 
@@ -2872,9 +2929,16 @@ product catalog) restricts the registration to those families. A selection
 outside the published family ids fails server startup with the complete id
 list; the setting is read at startup, so restart the server to apply changes.
 
-Out-of-scope tools stay registered but disabled: `tools/list` omits their
-names and schemas entirely, and a direct call fails with the SDK's
-`Tool ... disabled` invalid-params error rather than disappearing silently.
+When a selection excludes families, the `initialize` instructions name the
+selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
+Use that mapping to identify missing families even when guidance tools are
+outside the scope. A family filter says nothing about provider availability.
+
+Out-of-scope tools stay registered but disabled. `tools/list` omits their
+names and schemas. A direct call returns the SDK's `Tool ... disabled`
+invalid-params error with the excluded family and a setup command. Ask the
+person before replacing their selection. A tool that is in scope but unloaded
+on a hot/cold connection still uses `discover_tools` on the same connection.
 `binary_session.tool_availability` and the provider `capabilities` sets on the
 same report, including `analysis_provider_candidates`, list only operations
 whose tools the registration advertises; an operation omitted from those
@@ -2894,9 +2958,22 @@ Recovery instructions recommend runtime settings tools only when `application`
 is advertised; otherwise they explain launch settings and how to widen the scope.
 The server identity digest and
 `rea mcp doctor` tool and prompt inventory derive from the
-same selected scope, so a scoped server reports itself healthy; a scope
-without the `session` family cannot serve `binary_session`, and doctor says
-so explicitly instead of reporting a mismatch. Canonical server-side
+same selected scope. Matching inventory counts alone do not establish
+health. Doctor calls `binary_session` to check request flow and server
+identity. Compare these two checks in a POSIX shell.
+
+```sh
+REA_MCP_TOOL_FAMILIES=javascript-runtime rea mcp doctor --json
+REA_MCP_TOOL_FAMILIES=session,javascript-runtime rea mcp doctor --json
+```
+
+The first exits with status 1 and `healthy: false` even when
+`inventory.tools.expected` equals `inventory.tools.observed`. Look for
+`request-flow` and `server-identity` in `checks`. The second includes
+`session` so both checks can run. These commands test the current runtime
+without changing a client's saved registration.
+
+Canonical server-side
 validation and Evidence semantics are unchanged for
 the tools that remain advertised. The default (unset) advertises the complete
 catalog exactly as before. Saved registrations with an invalid selection
@@ -2905,6 +2982,25 @@ report `invalid` in status instead of starting a server that fails.
 `rea setup --client <id> --tool-families <ids>` writes the same selection
 into the `env` object of that client's `rea` entry, so the scope travels with
 the registration; rerunning setup with a different selection refreshes it.
+
+`rea setup --client <id> --tool-pack <name>` writes the same environment
+setting using one of these presets. Choose one of the two flags per run.
+The catalog profile is independent of this selection.
+
+| Pack       | Families stored by setup                      |
+| ---------- | --------------------------------------------- |
+| `android`  | `android,adb,apktool,session`                 |
+| `web`      | `browser,electron,javascript-runtime,session` |
+| `dotnet`   | `managed,session`                             |
+| `firmware` | `firmware,uefi,direct,session`                |
+| `all`      | Every family in the installed version         |
+
+The `web` pack focuses on browser and Electron work. For JavaScript semantics
+or Playwright trace inspection include `application` in a custom list.
+The `all` preset records the current IDs. Rerun it after an update to add new
+families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
+The pack names are setup shortcuts only. See the
+[interactive picker](../getting-started/client-configuration.md#client-tool-limits).
 
 #### Choosing families for common workflows
 
@@ -2930,11 +3026,8 @@ bundle import/export; it does not include those view and settings tools.
 | Electron or browser-hosted JavaScript application | `browser,electron,application,javascript-runtime,session` | runtime targets, live page inspection, bundle and capture tools, feature tracing, JavaScript semantics and reconstruction obligations                        |
 | Evidence bookkeeping only                         | `session`                                                 | open and close binaries, bundles, comparisons, unknown tracking                                                                                              |
 
-Scopes are additive and start narrow: begin with the families the workflow
-names, then add one when a call fails with the SDK's `Tool ... disabled`
-error. The error names the disabled tool; `tools.families` in the product
-catalog maps it back to the family that would re-enable it, and the server
-restarts with the wider scope through the same setup flag.
+To extend a custom selection, include the existing families and the missing
+family in the same `--tool-families` list, then restart the client.
 
 ### Output schemas
 
@@ -3003,6 +3096,47 @@ known block start in the same address space; an absent or unresolvable entry
 keeps `cfg` unknown, including an empty block inventory. Text from different
 provider identities remains unknown.
 
+`compare_functions` keeps its eight exact dimensions and summary statuses
+unchanged. Set `include_normalized_views: true` to add separate normalized
+pseudocode and assembly views. These views preserve literals and comments,
+replace recognized address-derived identifiers and evidence-supported address
+operands, and retain exact function-relative offsets. Constants, ambiguous
+operands, and names that the dossier reports with a named symbol origin stay
+visible. Every replacement is delimited by U+0000, so literal provider text
+never matches a replacement; text that already contains U+0000 is not
+normalized, and its views are `unknown`. An `unchanged` result means the masked
+text matches, with the same masking counts on both sides; it does not establish
+callee identity or call order. A view is `unknown` when the exact calls
+dimension is unknown and its text masks a listed caller or callee, when its
+text masks an incoming call source, or a call, tail-jump or thunk target, that
+the calls dimension does not compare, or when its line diff stops at
+`max_normalized_diff_edits` (default 10,000 line edits) or
+`normalized_diff_timeout_ms` (default 100 ms), which each view gets in full and
+which are accepted only with `include_normalized_views: true`;
+it then keeps both digests and its masking record, without a text delta, and its
+limitations name the allowance that stopped the diff, or both once the time
+allowance has passed, with effective value and source. The thunk target of a listed caller or callee, or of a referenced
+procedure, counts as uncompared even when it is also a listed endpoint, and a
+comparison of one Evidence record with itself skips both endpoint conditions
+because its two projections are identical. Recognizing named symbols written
+with a qualifier examines at most `max_named_symbol_code_units` code units per
+side (default 1,000,000, shared by its pseudocode and then its assembly
+projection, accepted only with `include_normalized_views: true`). Once either
+side has spent it, as a long chain of repeated qualifiers can, a view is
+`unknown` without projected facts; its limitations name the allowance, its
+effective value and source, and that the next call can raise it. The comparison
+Evidence records each of these allowances only when the caller sets it.
+Each view returns its applied masking rules, counts, limitations, and both
+source Evidence links. Reconstruction claims and static/runtime function
+selectors can name `pseudocode_normalized` or `assembly_normalized` only when
+the selected comparison was created with these views; otherwise the request is
+`invalid_request`.
+
+In the recorded Ghidra 12.1.4 control, four of twelve relocation-only
+comparisons reported `unchanged`. The other eight reported `unknown` because
+the call evidence could not establish whether the masked callees matched.
+[Recorded comparison results](https://github.com/morluto/rea/pull/6970)
+
 The `calls` and `references` dimensions share endpoint identity and name
 ambiguity rules. Calls retain procedure entry coordinates and direction;
 references retain each edge's raw source and target coordinates, direction and
@@ -3023,8 +3157,8 @@ older or imported Evidence without a commitment leave coordinate identity
 unknown. Unparseable coordinates also remain unknown.
 
 Across different artifacts, endpoints use nonempty procedure names whose observed
-symbol facts establish a named origin. Dynamic/default symbols and unknown origin
-remain unknown. Ghidra emits the same source/dynamic symbol facts for inventories
+symbol facts establish a named origin. Dynamic/default symbols, symbols with a
+`loader_role` and unknown origin remain unknown. Ghidra emits the same source/dynamic symbol facts for inventories
 and procedure identities; Hopper, IDA and older imported dossiers without verified
 origin facts cannot establish correspondence from display labels. No name-spelling
 rule classifies `EntryPoint` or a `FUN_` prefix as generated. A name observed at
@@ -3034,8 +3168,9 @@ cannot establish equality from matching labels.
 
 A call or reference can therefore remain `unchanged` when a procedure moves
 between builds. Check the endpoint addresses in both linked `analyze_function`
-records. To compare the bytes, use `read_bytes` on the corresponding range in
-each file.
+records. To compare provider-observed analysis memory, use `read_bytes` at the
+corresponding address in each target. A provider can include loader fixups in
+those bytes. Compare the files directly if you need the literal on-disk bytes.
 
 Pairing preserves duplicate counts and considers alternative compatible
 pairings; array order never identifies an edge. Compatible records with unknown
@@ -3068,11 +3203,10 @@ comparison result and parameters are the same as for the same captures sent
 inline. A reference to other Evidence, or to Evidence the session does not
 retain, is refused.
 
-The advertised schema includes complete nested capture fields and rejects
-incomplete pairs and structurally malformed captures. Mixed comparison families,
-and `normalization` without both scenario captures, can pass advertised
-validation; the SDK rejects them against the canonical input schema before
-invoking the handler. Domain validation additionally checks
+The advertised schema treats capture payloads as objects. The canonical input
+schema validates their structure, checks that comparison operands belong to the
+same family, and requires both scenario captures when `normalization` is set.
+Domain validation additionally checks
 relationships such as event sequence references and retained counts; JSON
 Schema does not express those cross-field invariants.
 

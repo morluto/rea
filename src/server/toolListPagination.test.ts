@@ -87,14 +87,17 @@ const isToolsListReply = (message: JSONRPCMessage): message is ToolsListReply =>
   message.result !== null &&
   Array.isArray((message.result as { tools?: unknown }).tools);
 
-const connect = async (server: EvidenceMcpServer) => {
+const connect = async (server: EvidenceMcpServer, listMaxPages?: number) => {
   const validation = createMcpSchemaValidation();
   const client = new Client(
     {
       name: "tools-list-pagination-client",
       version: "1",
     },
-    { jsonSchemaValidator: validation },
+    {
+      jsonSchemaValidator: validation,
+      ...(listMaxPages === undefined ? {} : { listMaxPages }),
+    },
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
@@ -127,36 +130,37 @@ const createPagedCatalogServer = () =>
 
 describe("tools/list pagination", () => {
   it.each([
-    { label: "a single tool", following: [], measures: 1 },
+    { label: "a single tool", following: [] },
     {
       label: "a following tool",
       following: [{ name: "small_tool", inputSchema: { type: "object" } }],
-      measures: 2,
     },
-  ])(
-    "measures each oversized page once with $label",
-    ({ following, measures }) => {
-      const message = toolsListMessage([
-        {
-          name: "oversized_tool",
-          description: "x".repeat(4096),
-          inputSchema: { type: "object" },
-        },
-        ...following,
-      ]);
-      const measure = vi.spyOn(
-        toolResultEncoding,
-        "measureMcpResultWithinBudget",
-      );
-      try {
-        const result = paginateToolsList(message, undefined, pageBudget(512));
-        expect("error" in result && result.error.code).toBe(-32000);
-        expect(measure).toHaveBeenCalledTimes(measures);
-      } finally {
-        measure.mockRestore();
-      }
-    },
-  );
+  ])("skips hashing a refused first page with $label", ({ following }) => {
+    const message = toolsListMessage([
+      {
+        name: "oversized_tool",
+        description: "x".repeat(4096),
+        inputSchema: { type: "object" },
+      },
+      ...following,
+    ]);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
+    const measure = vi.spyOn(
+      toolResultEncoding,
+      "measureMcpResultWithinBudget",
+    );
+    try {
+      const result = paginateToolsList(message, undefined, pageBudget(512));
+      expect("error" in result && result.error.code).toBe(-32000);
+      expect(measure).toHaveBeenCalledTimes(1);
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list"),
+      ).toHaveLength(0);
+    } finally {
+      digest.mockRestore();
+      measure.mockRestore();
+    }
+  });
 
   it("pages an oversized catalog into sub-limit events and returns the whole catalog", async () => {
     const { server } = createPagedCatalogServer();
@@ -186,6 +190,37 @@ describe("tools/list pagination", () => {
     }
   });
 
+  it("finishes at the client page cap when the remaining tools fit without a cursor", async () => {
+    const reference = await connect(createCatalogServer(3).server);
+    let bytes: number;
+    try {
+      await reference.client.listTools();
+      const catalog = reference.replies.find(isToolsListReply);
+      if (!catalog) throw new Error("Expected a tools/list response");
+      const tail = {
+        ...catalog,
+        result: { ...catalog.result, tools: catalog.result.tools.slice(1) },
+      };
+      bytes = Buffer.byteLength(JSON.stringify(tail));
+    } finally {
+      await reference.close();
+    }
+    const { client, replies, close } = await connect(
+      createCatalogServer(3, pageBudget(bytes)).server,
+      2,
+    );
+    try {
+      const listed = await client.listTools();
+      expect(listed.tools.map((tool) => tool.name)).toEqual(catalogNames(3));
+      const pages = replies.filter(isToolsListReply);
+      expect(pages.map((page) => page.result.tools.length)).toEqual([1, 2]);
+      expect(pages[1]?.result.nextCursor).toBeUndefined();
+      expect(Buffer.byteLength(JSON.stringify(pages[1]))).toBe(bytes);
+    } finally {
+      await close();
+    }
+  });
+
   it("returns a small catalog in one response without a cursor", async () => {
     const { server } = createCatalogServer(3);
     const { client, replies, close } = await connect(server);
@@ -205,7 +240,9 @@ describe("tools/list pagination", () => {
       await close();
     }
   });
+});
 
+describe("tools/list refusal and recovery", () => {
   it("rejects an unknown cursor", async () => {
     const { server } = createPagedCatalogServer();
     const { client, close } = await connect(server);
@@ -400,6 +437,43 @@ describe("tools/list cursor identity", () => {
         },
       },
     });
+  });
+
+  it("admits a prefix exactly at its real cursor budget but not one byte below", () => {
+    const tools = ["first", "second", "third", "fourth"].map((name) =>
+      listedTool(name, "field".repeat(20)),
+    );
+    const message = toolsListMessage(tools);
+    const nextCursor = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        offset: 2,
+        digest: sha256Hex(canonicalJson(tools, "tools/list")),
+      }),
+    ).toString("base64url");
+    const expected = {
+      ...message,
+      result: { tools: tools.slice(0, 2), nextCursor },
+    };
+    const exact = Buffer.byteLength(JSON.stringify(expected));
+    expect(paginateToolsList(message, undefined, pageBudget(exact))).toEqual(
+      expected,
+    );
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
+    try {
+      const smaller = paginateToolsList(
+        message,
+        undefined,
+        pageBudget(exact - 1),
+      );
+      expect(smaller).toMatchObject({ result: { tools: tools.slice(0, 1) } });
+      expect(Buffer.byteLength(JSON.stringify(smaller))).toBeLessThan(exact);
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list"),
+      ).toHaveLength(1);
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it("returns a fitting final page without a cursor on a resumed listing", () => {

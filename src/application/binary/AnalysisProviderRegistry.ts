@@ -676,8 +676,7 @@ export class AnalysisProviderRegistry {
             throw new TypeError(
               "Registered provider is absent from discovery output",
             );
-          return status.availability.status === "available" &&
-            status.targetSupport.status === "supported"
+          return availableForTarget(status)
             ? evaluateAnalysisProviderCandidate(provider, status, target, {
                 signal,
                 resourceScope: this.#profileOwner,
@@ -878,6 +877,12 @@ const replaceCandidate = (
     status.provider.id === replacement.provider.id ? replacement : status,
   );
 
+const availableForTarget = ({
+  availability,
+  targetSupport,
+}: AnalysisProviderCandidateStatus): boolean =>
+  availability.status === "available" && targetSupport.status === "supported";
+
 const selectionError = (
   reason: ProviderSelectionFailureReason,
   requestedProviderId: string,
@@ -902,6 +907,17 @@ const selectionError = (
     reason,
     requestedProviderId,
     candidateIds: candidateChoices.map(({ provider }) => provider.id),
+    ...(reason === "target_unsupported"
+      ? {
+          offeredProviderIds: candidateChoices
+            .filter(
+              (candidate) =>
+                candidate.provider.id !== requestedProviderId &&
+                availableForTarget(candidate),
+            )
+            .map(({ provider }) => provider.id),
+        }
+      : {}),
     rejections: selectionRejections(
       options.rejectionCandidates ?? candidateChoices,
     ),

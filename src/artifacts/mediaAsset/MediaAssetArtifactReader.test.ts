@@ -18,6 +18,7 @@ import {
 import { oggOpusLayout } from "./MediaAssetLayouts.js";
 import {
   bink2Fixture,
+  oggOpusCommentFixture,
   oggOpusFixture,
   oggPage,
   opusHeadPacket,
@@ -112,6 +113,42 @@ describe("media asset recognition", () => {
       ok: true,
       value: { format: "ogg-opus" },
     });
+  });
+
+  it.each(["O", "Og", "Ogg"])(
+    "claims an Ogg capture magic cut to %j and resolves the file as ogg-opus",
+    async (magic) => {
+      const bytes = Buffer.from(magic, "latin1");
+      expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+        state: "recognized",
+        format: "ogg-opus",
+      });
+      const path = await write("cut-capture-magic.ogg", bytes);
+      expect(await parseBinaryTarget(path)).toMatchObject({
+        ok: true,
+        value: { format: "ogg-opus" },
+      });
+    },
+  );
+
+  it("reports an Ogg file cut inside its capture magic as truncated", async () => {
+    await expect(
+      read("ogg-opus", Buffer.from("Ogg", "latin1")),
+    ).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "ogg-opus",
+        offset: 0,
+        extent: { availableBytes: 3, requiredBytes: 27 },
+      },
+    });
+  });
+
+  it("does not claim bytes that differ inside the Ogg capture magic", () => {
+    expect(
+      recognizeArtifactFormat(recognitionInput(Buffer.from("OggX", "latin1")))
+        ?.format,
+    ).not.toBe("ogg-opus");
   });
 
   it("reports an Ogg capture header cut before its first page as truncated", async () => {
@@ -274,6 +311,167 @@ describe("Ogg Opus headers", () => {
     ]);
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
+
+  it.each([
+    [
+      "missing comment count",
+      opusTagsPacket(Buffer.from("enc")).subarray(0, -4),
+    ],
+    ["short comment count", opusTagsPacket(Buffer.from("enc")).subarray(0, -2)],
+    [
+      "missing comment length",
+      opusTagsPacket(Buffer.from("enc"), [Buffer.from("TITLE=song")]).subarray(
+        0,
+        19,
+      ),
+    ],
+    [
+      "short comment length",
+      opusTagsPacket(Buffer.from("enc"), [Buffer.from("TITLE=song")]).subarray(
+        0,
+        21,
+      ),
+    ],
+    [
+      "short comment body",
+      opusTagsPacket(Buffer.from("enc"), [Buffer.from("TITLE=song")]).subarray(
+        0,
+        -1,
+      ),
+    ],
+    [
+      "short second comment",
+      opusTagsPacket(Buffer.from("enc"), [
+        Buffer.alloc(0),
+        Buffer.from("ARTIST=test"),
+      ]).subarray(0, -1),
+    ],
+    [
+      "spanned short comment",
+      opusTagsPacket(Buffer.from("enc"), [Buffer.alloc(300, 0x41)]).subarray(
+        0,
+        -1,
+      ),
+    ],
+  ])("reports OpusTags with %s as truncated", async (_name, packet) => {
+    const result = await read("ogg-opus", oggOpusCommentFixture(packet));
+    expect(result.metadata).toMatchObject({
+      vendor: "enc",
+      extent_check: "truncated",
+    });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations.length).toBeGreaterThan(0);
+    expect(result.entries.some(({ path }) => path === "audio.bin")).toBe(false);
+    expect(
+      result.contents
+        .get("pages/0.bin")
+        ?.equals(oggPage(0, 0n, opusHeadPacket(), 2)),
+    ).toBe(true);
+    expect(result.contents.has("pages/1.bin")).toBe(true);
+  });
+
+  it.each([
+    ["empty comment list", opusTagsPacket(Buffer.from("enc"))],
+    ["empty comment", opusTagsPacket(Buffer.from("enc"), [Buffer.alloc(0)])],
+    [
+      "multiple comments",
+      opusTagsPacket(Buffer.from("enc"), [
+        Buffer.from("TITLE=song"),
+        Buffer.alloc(0),
+        Buffer.from("ARTIST=test"),
+      ]),
+    ],
+    [
+      "padding",
+      Buffer.concat([
+        opusTagsPacket(Buffer.from("enc")),
+        Buffer.from([1, 0x42, 0x43]),
+      ]),
+    ],
+    [
+      "comment count across pages",
+      opusTagsPacket(Buffer.alloc(241, 0x41), [Buffer.from("TITLE=song")]),
+    ],
+    [
+      "comment length across pages",
+      opusTagsPacket(Buffer.alloc(238, 0x41), [Buffer.from("TITLE=song")]),
+    ],
+    [
+      "comment count at page boundary",
+      opusTagsPacket(Buffer.alloc(243, 0x41), [Buffer.from("TITLE=song")]),
+    ],
+    [
+      "comment length at page boundary",
+      opusTagsPacket(Buffer.alloc(239, 0x41), [Buffer.from("TITLE=song")]),
+    ],
+    [
+      "comment body across pages",
+      opusTagsPacket(Buffer.from("enc"), [Buffer.alloc(510, 0x41)]),
+    ],
+  ])("accepts OpusTags with %s", async (_name, packet) => {
+    const result = await read("ogg-opus", oggOpusCommentFixture(packet));
+    expect(result.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(result.entries.some(({ path }) => path === "audio.bin")).toBe(true);
+  });
+
+  it.each([
+    [
+      "missing vendor length",
+      "vendor length",
+      opusTagsPacket(Buffer.from("enc")).subarray(0, 10),
+    ],
+    [
+      "short vendor string",
+      "vendor string",
+      opusTagsPacket(Buffer.alloc(100, 0x41)).subarray(0, 52),
+    ],
+    [
+      "vendor string past the delivery bound",
+      "vendor string",
+      opusTagsPacket(Buffer.alloc(5000, 0x41)).subarray(0, 4012),
+    ],
+  ])("reports OpusTags with %s as truncated", async (_name, field, packet) => {
+    const result = await read("ogg-opus", oggOpusCommentFixture(packet));
+    expect(result.metadata).toMatchObject({
+      vendor: null,
+      extent_check: "truncated",
+    });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    const audioPage = oggPage(0, 960n, Buffer.from([0xf8, 0xff, 0xfe]), 4);
+    const packetEnd = oggOpusCommentFixture(packet).length - audioPage.length;
+    expect(
+      result.coverage[0]?.limitations.filter((line) =>
+        line.includes("OpusTags"),
+      ),
+    ).toEqual([
+      `The OpusTags packet ends at offset ${String(packetEnd)} before its ${field}; later bytes were not classified as audio.`,
+    ]);
+    expect(result.entries.some(({ path }) => path === "audio.bin")).toBe(false);
+  });
+
+  it.each([false, true])(
+    "checks OpusTags beyond the vendor delivery bound (truncated: %s)",
+    async (truncated) => {
+      const packet = opusTagsPacket(Buffer.alloc(5000, 0x41), [
+        Buffer.from("TITLE=song"),
+      ]);
+      const result = await read(
+        "ogg-opus",
+        oggOpusCommentFixture(truncated ? packet.subarray(0, -1) : packet),
+      );
+      expect(result.metadata).toMatchObject({
+        vendor: null,
+        extent_check: truncated ? "truncated" : "consistent",
+      });
+      expect(result.coverage[0]?.status).toBe(
+        truncated ? "unknown" : "complete",
+      );
+      expect(result.entries.some(({ path }) => path === "audio.bin")).toBe(
+        !truncated,
+      );
+    },
+  );
 
   it.each([
     [opusHeadPacket(0), "zero output channels"],
@@ -947,6 +1145,54 @@ describe("RIFF chunk framing", () => {
     expectCoverageLimitation(result, "without its pad byte");
   });
 
+  it("reports nonzero RIFF chunk alignment pad bytes as unknown coverage while keeping zero-padded chunks complete", async () => {
+    const paddedChunk = (id: string, payload: Buffer, pad: number): Buffer =>
+      Buffer.concat([chunk(id, payload), Buffer.from([pad])]);
+    const zeroPadded = riff([
+      fmt(),
+      paddedChunk("data", Buffer.from([1, 2, 3]), 0),
+    ]);
+    const clean = await read("riff-xma2", zeroPadded);
+    expect(clean.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(
+      clean.contents.get("chunks/1.data")?.equals(Buffer.from([1, 2, 3])),
+    ).toBe(true);
+
+    const single = Buffer.from(zeroPadded);
+    const firstPadOffset = 12 + fmt().length + 8 + 3;
+    single[firstPadOffset] = 0x41;
+    const oneBad = await read("riff-xma2", single);
+    expect(oneBad.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(
+      oneBad.contents.get("chunks/1.data")?.equals(Buffer.from([1, 2, 3])),
+    ).toBe(true);
+    expect(oneBad.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `1 nonzero RIFF chunk alignment pad byte(s), first at offset ${String(firstPadOffset)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+
+    const multi = riff([
+      fmt(),
+      paddedChunk("JUNK", Buffer.from([0xaa]), 0x42),
+      paddedChunk("data", Buffer.from([1, 2, 3]), 0x43),
+    ]);
+    const twoBad = await read("riff-xma2", multi);
+    expect(twoBad.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(twoBad.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `2 nonzero RIFF chunk alignment pad byte(s), first at offset ${String(12 + fmt().length + 8 + 1)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  });
+
   it("names a chunk with a non-alphanumeric FourCC by index, keeping its ID", async () => {
     const bytes = riff([fmt(), chunk("../x", Buffer.from([7, 7]))]);
     const result = await read("riff-xma2", bytes);
@@ -1387,11 +1633,14 @@ describe("Ogg packet boundaries", () => {
       }),
     ]);
     const result = await read("ogg-opus", bytes);
-    expect(result.metadata).toMatchObject({ vendor: null });
+    expect(result.metadata).toMatchObject({
+      vendor: null,
+      extent_check: "truncated",
+    });
     const limitations = result.coverage[0]?.limitations ?? [];
-    expect(
-      limitations.some((line) => line.includes("only 0 were examined")),
-    ).toBe(true);
+    expect(limitations).toContain(
+      `The OpusTags packet ends at offset ${String(bytes.length - other.length)} before its vendor string; later bytes were not classified as audio.`,
+    );
     expect(
       limitations.some((line) => line.includes("also starts another packet")),
     ).toBe(true);

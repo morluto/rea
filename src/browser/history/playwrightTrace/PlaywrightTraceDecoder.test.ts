@@ -80,6 +80,23 @@ it("imports real v10 recorder text with per-stream identity and resource presenc
   });
 });
 
+it("reads a trace ZIP after a preamble and hashes the complete file", async () => {
+  const { path } = await playwrightTraceFixture();
+  const bytes = Buffer.concat([Buffer.from("notes\n"), await readFile(path)]);
+  await writeFile(path, bytes);
+  await withTraceResources(async (resources) => {
+    const result = await new PlaywrightTraceDecoder(resources).inspect(
+      path,
+      playwrightTraceLimits(),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.summary.events).toBe(23);
+    expect(result.value.artifact.sha256).toBe(
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  });
+});
+
 const header =
   JSON.stringify({ type: "context-options", version: 10, origin: "library" }) +
   "\n";

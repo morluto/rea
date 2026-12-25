@@ -44,10 +44,11 @@ limitation in Evidence, never a declared fact; floating-point ABI semantics
 stay unverified. Ghidra's own header auto-selection picks a 64-bit language
 for exactly these files, so the lane pins `-processor MIPS:<LE|BE>:32:default`
 through a `provider-pinned` profile selection and checks the
-bridge-reported `language_id` after import. A caller-selected
-`REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the
-pin; combining the pinned profile with an environment override is a typed
-refusal. An inspection that could not examine
+bridge-reported `language_id` after import. On a fresh open, an explicit
+`REA_GHIDRA_LANGUAGE_ID` selects a configured profile, with
+`REA_GHIDRA_COMPILER_SPEC_ID` when supplied. If the target already has a pinned
+profile, reopen it to resolve a new profile after changing the environment
+override. An inspection that could not examine
 every ABI declaration source does not establish the recordless admission
 (target opening refuses a carved ELF whose section table extends past the
 captured bytes, except for the recordless legacy `ET_EXEC` carve described
@@ -311,6 +312,28 @@ MCP uses the existing tools, including `open_binary` with an absolute path and
 Inspect instructions, caller relationships and data alongside pseudocode. In
 particular, delay-slot semantics are supplied by Ghidra, not reconstructed by
 REA's ELF parser.
+
+### Repeatable results
+
+By default Ghidra analyzes on several threads. For MIPS programs the functions
+and references it finds then depend on which thread finishes first, so the same
+file can list different functions each time it is opened. REA therefore runs
+Ghidra's analysis of a newly imported MIPS program on one thread, with Ghidra's
+`cpu.core.override` property. This replaces a value set in Ghidra's
+`support/launch.properties` for that import. The profile records
+`analysis_threads: 1`, and the session fails to open if Ghidra reports another
+count. PSP programs get the same limit.
+
+To turn this limit off, ask for more than one thread and restart the server.
+Ghidra then uses its own thread count, including any `cpu.core.override` or
+`cpu.core.limit` in `launch.properties`:
+
+```bash
+export REA_GHIDRA_ANALYZER_OPTIONS='{"MIPS Constant Reference Analyzer":{"Max Threads":2}}'
+```
+
+An existing Ghidra project and a restored checkpoint keep the analysis they
+already hold.
 
 ## Verification
 

@@ -39,7 +39,9 @@ class InvalidLink(ValueError):
 class GitHubTarget(NamedTuple):
     endpoint: str
     release_asset: str | None = None
+    is_release: bool = False
     source_route: str | None = None
+    is_repository: bool = False
 
 
 SOURCE_ROUTE_LABELS = {
@@ -116,7 +118,7 @@ def github_target(url):
     if raw_parts is not None:
         return github_contents(repo, raw_parts, "raw", requires_directory=url_path_requires_directory(url.path))
     if len(parts) == 2:
-        return GitHubTarget(repo)
+        return GitHubTarget(repo, is_repository=True)
     kind = parts[2]
     if kind in ("blob", "tree"):
         return github_contents(repo, parts[3:], kind, requires_directory=url_path_requires_directory(url.path))
@@ -131,9 +133,11 @@ def github_target(url):
             if not parts[4]:
                 raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
-            return GitHubTarget(f"{repo}/releases/latest")
-        if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
-            return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5])
+            return GitHubTarget(f"{repo}/releases/latest", is_release=True)
+        if parts[3:5] == ["latest", "download"]:
+            if len(parts) != 6:
+                raise InvalidLink("Latest release download needs a single asset name")
+            return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5], is_release=True)
         if len(parts) >= 5 and parts[3] == "tag":
             tag = "/".join(parts[4:])
         elif len(parts) >= 6 and parts[3] == "download":
@@ -142,7 +146,7 @@ def github_target(url):
             return None
         return GitHubTarget(
             f"{repo}/releases/tags/{quote(tag, safe='')}",
-            release_asset=parts[-1] if parts[3] == "download" else None,
+            is_release=True, release_asset=parts[-1] if parts[3] == "download" else None,
         )
     return None
 
@@ -192,6 +196,10 @@ def probe_url(value):
             data = github_api(target.endpoint)
             if target.source_route is None and not isinstance(data, dict):
                 return dict(result, status="unknown", reason="Expected a GitHub API object")
+            if target.is_repository and (
+                data.get("private") is True or data.get("visibility") in ("private", "internal")
+            ):
+                return dict(result, status="broken", reason="GitHub repository is not publicly accessible")
             if target.source_route is not None:
                 label = SOURCE_ROUTE_LABELS[target.source_route]
                 if isinstance(data, list):
@@ -206,8 +214,12 @@ def probe_url(value):
                     return dict(result, status="broken", reason=f"{label} points to a directory")
                 if isinstance(data, dict) and (kind == "submodule" or data.get("submodule_git_url")):
                     return dict(result, status="broken", reason=f"{label} points to a submodule")
+                if target.source_route == "tree" and kind == "symlink":
+                    return dict(result, status="unknown", reason=f"{label} points to a symlink, directory unconfirmed")
                 if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
+            if target.is_release and data.get("draft") is True:
+                return dict(result, status="broken", reason="Link points to an unpublished draft release")
             if target.release_asset is not None:
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
@@ -337,12 +349,19 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    if args.report:
+        if args.report.is_symlink():
+            parser.error("Choose a report file rather than a symbolic link.")
+        destination = args.report.resolve()
+        for folder in ("public", "_site", "locales", "templates", "artwork"):
+            inputs = root / "website" / folder
+            if destination.is_relative_to(inputs.resolve()):
+                parser.error(f"Keep audit reports outside website/{folder}.")
+        if any(path.resolve() == destination for path in authored_markdown(root)):
+            parser.error("Choose a report path outside authored website Markdown.")
     discovered = external_links(root)
     results = audit_links(discovered.links)
     if args.report:
-        destination = args.report.resolve()
-        if destination.is_relative_to(root / "website/public"):
-            parser.error("Keep audit reports outside website/public.")
         with TemporaryDirectory(dir=destination.parent) as directory:
             staged = Path(directory) / destination.name
             staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")

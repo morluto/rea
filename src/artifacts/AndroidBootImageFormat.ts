@@ -128,6 +128,7 @@ export interface AvbFooterFacts {
   readonly originalImageSize: number | null;
   readonly vbmetaOffset: number | null;
   readonly vbmetaSize: number | null;
+  readonly undecodedTrailingBytes: number;
   readonly limitations: readonly string[];
 }
 
@@ -1047,6 +1048,7 @@ export const parseVendorRamdiskTable = (
 
 export const absentAvbFooter = (
   limitations: readonly string[] = [],
+  undecodedTrailingBytes = 0,
 ): AvbFooterFacts => ({
   present: false,
   footerSize: null,
@@ -1055,6 +1057,7 @@ export const absentAvbFooter = (
   originalImageSize: null,
   vbmetaOffset: null,
   vbmetaSize: null,
+  undecodedTrailingBytes,
   limitations,
 });
 
@@ -1117,11 +1120,14 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
   if (offset === null || !tail?.subarray(0, 4).equals(AVB_FOOTER_MAGIC_BYTES)) {
     const trailing = input.fileSize - input.imageEnd;
     if (trailing <= 0) return absentAvbFooter();
-    return absentAvbFooter([
-      trailing < AVB_FOOTER_SIZE
-        ? `${trailing} trailing bytes follow the boot image and are shorter than a 64-byte AVB footer.`
-        : `${trailing} trailing bytes follow the boot image and were not decoded as an AVB footer.`,
-    ]);
+    return absentAvbFooter(
+      [
+        trailing < AVB_FOOTER_SIZE
+          ? `${trailing} trailing bytes follow the boot image and are shorter than a 64-byte AVB footer.`
+          : `${trailing} trailing bytes follow the boot image and were not decoded as an AVB footer.`,
+      ],
+      trailing,
+    );
   }
   const reader = bigEndianBootReader(tail);
   const versionMajor = reader.u32(4);
@@ -1157,6 +1163,7 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
     originalImageSize,
     vbmetaOffset,
     vbmetaSize,
+    undecodedTrailingBytes: 0,
     limitations: [],
   };
 };

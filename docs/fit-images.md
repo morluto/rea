@@ -14,8 +14,7 @@ rea extract-artifact ./boot.itb --json
 For MCP, open the file with `open_binary`, then call `inspect_artifact`. Summary
 delivery retains the complete Evidence; use `parent_evidence_id` with
 `inspect_analysis_view` to read selected images and fields. `extract_artifact`
-returns a fresh `output_root` containing one raw file per image. FIT summaries
-use the current projection identity; there is no pre-coverage FIT summary variant.
+returns a fresh `output_root` containing one raw file per image.
 
 ## Recognition
 
@@ -37,8 +36,12 @@ reports nonzero structure alignment padding using the shared
 
 ## Images and metadata
 
-Each child of `/images` is one inventory entry named `images/<unit-name>.bin`,
-listed in devicetree order. Its bytes come from exactly one data source:
+Each child of `/images` is one inventory entry named `images/<unit-name>.bin`.
+Use the zero-based `format_metadata.index` to recover devicetree order.
+For example, if `zeta` precedes `alpha` under `/images`, the inventory can list
+`images/alpha.bin` first with index 1 and `images/zeta.bin` second with index 0.
+
+Each image draws its bytes from exactly one data source.
 
 | Source          | Stored bytes                                                                            |
 | --------------- | --------------------------------------------------------------------------------------- |
@@ -54,9 +57,11 @@ Image `format_metadata` (`fit-image`) records `index`, `name`, `description`,
 the raw `declared_offset` for external data, `image_data` (the shared-data
 link), `cipher_present`, `cipher_algo`, `hash_algorithms`, `hashes_verified`,
 `hashes_unverified`, `signature_count`, `signatures_unreadable` and
-`signature_algorithms`. Algorithm lists are arrays. Nullable declaration fields
-are absent unless named in `unreadable_fields`, which records parsing failures
-per field. Hash or signature warnings do not make unrelated declarations unknown.
+`signature_algorithms`. Algorithm lists are arrays. For a null declaration,
+check `unreadable_fields` to distinguish absence from a parsing failure.
+For example, both a missing `load` and a one-byte `load` yield `load: null`.
+Only the one-byte value adds `load` to `unreadable_fields`. Hash or signature
+warnings do not make unrelated declarations unknown.
 `load` and `entry` fold one or two 32-bit cells into a lowercase
 `0x…` value, as U-Boot does, independent of `#address-cells`.
 
@@ -81,10 +86,11 @@ The extracted file holds the stored bytes. Direct-analysis suggestions require
 Hash subnodes are children whose name starts with `hash`. Inventory verifies
 `crc32` (4 bytes, big-endian), `md5`, `sha1`, `sha256`, `sha384` and `sha512`
 over the stored bytes, the same bytes mkimage hashed after any ciphering. All
-hashes of an image are computed in one streamed pass while the inventory is
-prepared, so a mismatch fails the whole inventory, naming the image, hash
-node, algorithm, and the declared and computed values. A supported algorithm
-whose value has the wrong length also fails.
+hashes of an image are computed in one streamed pass. A mismatch identifies the
+image, hash node, algorithm, and the declared and computed digest. It fails
+the inventory by default. Use `integrity_policy: "record-and-continue"` to
+retain the inventory and report the mismatch as a contradiction. A digest with
+the wrong length fails under either policy.
 
 Other algorithms such as `crc16-ccitt`, `crc8` or `sm3_256`, a hash without a
 readable `algo`, and a hash without a `value` are not verified; each is
@@ -107,22 +113,40 @@ no configuration, are reported as limitations and kept as declared. Each
 configuration carries `unresolved_reference_count`; dangling references share one
 configuration-level diagnostic while every original reference remains available.
 
+Check `unresolved_reference_count` even when container coverage is
+`complete`. The count includes each occurrence of a missing name.
+For example, suppose `/images/kernel` is the only image and the default
+configuration lists these `loadables`:
+
+```json
+["missing", "kernel", "missing"]
+```
+
+The report preserves all three entries in order and counts two unresolved
+references. One limitation names the configuration. The inventory still
+contains `images/kernel.bin`, just as it would for `["kernel"]` alone.
+To list the distinct missing images, compare the declared names with the
+children of `/images` and deduplicate the unmatched names.
+
 ## Facts, limitations and failures
 
-| Situation                                                                                      | Outcome                              |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Malformed devicetree                                                                           | Fails as malformed                   |
-| Short devicetree header or `totalsize` past the end of the file                                | Fails as truncated                   |
-| No data source, more than one data source, external data without `data-size`                   | Fails as malformed                   |
-| `data-offset`, `data-position` or `data-size` not one 32-bit cell, `image-data` not one string | Fails as malformed                   |
-| External data outside the file, overlapping the devicetree or another image                    | Fails as malformed                   |
-| Two images with an identical external range linked by `image-data`                             | Accepted as shared data              |
-| A dangling, chained or mismatched `image-data` link                                            | Fails as malformed                   |
-| Hash mismatch, or a supported hash value with the wrong length                                 | Fails integrity                      |
-| Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
-| Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
-| Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
-| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
+| Situation                                                                                      | Outcome                                                               |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Malformed devicetree                                                                           | Fails as malformed                                                    |
+| Short devicetree header or `totalsize` past the end of the file                                | Fails as truncated                                                    |
+| No data source, more than one data source, external data without `data-size`                   | Fails as malformed                                                    |
+| `data-offset`, `data-position` or `data-size` not one 32-bit cell, `image-data` not one string | Fails as malformed                                                    |
+| External data outside the file, overlapping the devicetree or another image                    | Fails as malformed                                                    |
+| Two images with an identical external range linked by `image-data`                             | Accepted as shared data                                               |
+| A dangling, chained or mismatched `image-data` link                                            | Fails as malformed                                                    |
+| Hash mismatch                                                                                  | Fails by default. Records a contradiction with `record-and-continue`. |
+| Supported hash value with the wrong length                                                     | Fails integrity under either policy                                   |
+| Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation                                  |
+| Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation                                      |
+| Dangling configuration reference, missing default configuration                                | Reported as a limitation                                              |
+| Unexplained bytes between the devicetree and external image data                               | Coverage unknown, with a limitation                                   |
+| Zero bytes at a mkimage padding or fill position                                               | Not an entry; may stay complete                                       |
+| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation                                   |
 
 Failures apply to the whole file and return no partial inventory.
 
@@ -132,6 +156,13 @@ entries remain available. A zero-filled tail counts as `mkimage -E` padding
 when its length matches the final external image's default alignment. Four
 bytes is the default for all image types in older versions. Newer versions
 use eight bytes for `flat_dt` images.
+
+Unexplained bytes can also lie inside the FIT, between the devicetree, the
+aligned external-data store and later images. REA reports each interior gap
+with its size and starting offset; the image entries and their declared offsets
+remain available, and coverage becomes `unknown`. A gap stays complete only
+when its position and length match mkimage padding or `-p` fill and every byte
+in it is zero. REA reads the whole gap before accepting that fill.
 
 ## Limits
 
@@ -189,8 +220,16 @@ The CLI returns a `{summary, evidence_bundle}` receipt. Use each response's
 `summary.normalized_result.parent_evidence_id` as the corresponding
 `evidence_id` below. Save this request as `comparison.json`, replacing the paths
 and IDs with the returned values, then run `rea compare-artifacts comparison.json
---json`. Evidence-file paths must be absolute. Naming the exact complete parent
-avoids ambiguity when a bundle contains several inspection or inventory records.
+--json`. Naming the exact complete parent avoids ambiguity when a bundle
+contains several inspection or inventory records.
+
+The CLI also accepts relative `evidence-file` paths. It resolves them from
+the working directory. For example, with both bundles in the current
+directory, use `baseline-evidence.json` and `candidate-evidence.json` as
+the paths even if you run `rea compare-artifacts requests/comparison.json
+--json`. Changing into `requests` first makes REA look for both bundles
+there. If `invalid_request` reports `details.reason: "missing"`, check
+`details.path` or use the absolute paths from the export receipts.
 
 ```json
 {

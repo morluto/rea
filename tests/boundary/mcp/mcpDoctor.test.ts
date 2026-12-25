@@ -1,3 +1,4 @@
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import {
@@ -186,6 +187,15 @@ const assertStatusCatalogIdentity = async (
 
 const catalogProfiles = [
   {
+    name: "all families explicitly selected",
+    cliParity: true,
+    environment: {
+      REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
+    },
+    identity: DEFAULT_CATALOG_IDENTITY,
+  },
+  {
     name: "default",
     cliParity: true,
     environment: {
@@ -339,6 +349,59 @@ describe("production MCP doctor", () => {
       await assertStatusCatalogIdentity(selectedEnvironment, identity);
       if (cliParity)
         await assertCliCatalogIdentity(selectedEnvironment, identity);
+    },
+  );
+});
+
+describe("production MCP doctor catalog recovery", () => {
+  it("keeps the server's recovery when one tool cannot fit on a page", async () => {
+    const report = await runCachedMcpDoctor({
+      command: process.execPath,
+      args: [resolve("scripts/rea.mjs"), "mcp"],
+      cwd: process.cwd(),
+      environment: {
+        ...process.env,
+        REA_MCP_TOOL_FAMILIES: "session",
+        REA_MCP_TOOLS_LIST_PAGE_BYTES: "128",
+      },
+    });
+    expect(report.healthy).toBe(false);
+    expect(report.inventory).toBeNull();
+    const detail = report.checks.find(
+      ({ name }) => name === "transport",
+    )?.detail;
+    expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+    expect(detail).toContain("128 bytes");
+    expect(detail).toContain("source setting");
+    expect(detail).toContain("rea mcp doctor --json");
+  });
+
+  it.each(["tools/list", "prompts/list"])(
+    "distinguishes the SDK page limit on %s from a server refusal",
+    async (method) => {
+      const report = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpStartupProbeChild.mjs")],
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          REA_MCP_PROBE_MODE: `page-${method}`,
+          REA_MCP_TOOLS_LIST_PAGE_BYTES: "8192",
+        },
+      });
+      expect(report.healthy).toBe(false);
+      expect(report.inventory).toBeNull();
+      const detail = report.checks.find(
+        ({ name }) => name === "transport",
+      )?.detail;
+      expect(detail).toContain(method);
+      if (method === "tools/list") {
+        expect(detail).toContain("64 pages");
+        expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+        expect(detail).toContain("rea mcp doctor --json");
+      } else {
+        expect(detail).not.toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+      }
     },
   );
 });

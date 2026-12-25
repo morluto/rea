@@ -17,7 +17,6 @@ import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { appendToMapList } from "../domain/appendToMapList.js";
 import { formatTokenWindow } from "./tokenWindow.js";
 import {
   projectAnalysisError,
@@ -26,6 +25,7 @@ import {
 import {
   formatDelimitedOutputParts,
   formatCliOutput,
+  terminateCliOutput,
   prepareDelimitedOutput,
   delimitedOutputInputError,
   containsUnpairedSurrogate,
@@ -38,7 +38,11 @@ import {
 import type { CliResultControls } from "./cliResultControls.js";
 import { formatCliCallToAction, type CallToAction } from "./outputEnvelope.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
-import { resolveOutputFilter, type OutputFilterPath } from "./outputFilter.js";
+import {
+  applyCliOutputFilter,
+  resolveOutputFilter,
+  type OutputFilterPath,
+} from "./outputFilter.js";
 import { writeCliJsonLines } from "./jsonLinesOutput.js";
 import {
   ToonOutputCleanupFailure,
@@ -309,7 +313,9 @@ export const createCliResultOutput = (
       format === "jsonl" ? jsonLinesErrorRecord(document) : document,
       recoveryFormat,
     );
-    return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
+    return writeOwnedOutput(() =>
+      writeOutputText(destination, terminateCliOutput(text, recoveryFormat)),
+    );
   };
   const write = async (
     input: unknown,
@@ -553,7 +559,13 @@ export const createCliResultOutput = (
       handled = true;
       await writeOutputText(
         destination,
-        `${formatCliOutput(format === "jsonl" ? jsonLinesErrorRecord(document) : document, format)}\n`,
+        terminateCliOutput(
+          formatCliOutput(
+            format === "jsonl" ? jsonLinesErrorRecord(document) : document,
+            format,
+          ),
+          format,
+        ),
       );
       return true;
     }
@@ -599,11 +611,15 @@ export const createCliResultOutput = (
       containsUnrepresentableMarkdown(selected)
     )
       return refuseUnrepresentableText();
+    const ownsSuccessfulTokenWindow =
+      !failureReported &&
+      options.tokenWindow &&
+      !options.tokenCount &&
+      format !== "json" &&
+      format !== "jsonl";
     if (format === "toon") {
       const usesRawString =
-        typeof selected === "string" &&
-        !failureReported &&
-        (options.tokenCount ? !options.fullOutput : options.tokenWindow);
+        typeof selected === "string" && ownsSuccessfulTokenWindow;
       if (!usesRawString && containsUnpairedSurrogate(selected))
         return refuseUnrepresentableText();
     }
@@ -613,12 +629,6 @@ export const createCliResultOutput = (
       Array.isArray(selected)
         ? normalizeJsonArrayValues(selected)
         : selected;
-    const ownsSuccessfulTokenWindow =
-      !failureReported &&
-      options.tokenWindow &&
-      !options.tokenCount &&
-      format !== "json" &&
-      format !== "jsonl";
     if (format === "jsonl")
       return writeOwnedOutput(async () => {
         error = await writeCliJsonLines(
@@ -662,7 +672,7 @@ export const createCliResultOutput = (
           ? jsonTextForTokenCount(() =>
               jsonOutputParts(document, "json", isTerminalOutput(destination)),
             )
-          : ok(`${formatCliOutput(document, format)}\n`);
+          : ok(terminateCliOutput(formatCliOutput(document, format), format));
       if (formatted.ok) {
         const count = estimateTokenCount(formatted.value);
         return writeOwnedOutput(() =>
@@ -694,10 +704,12 @@ export const createCliResultOutput = (
       );
     }
     if (ownsSuccessfulTokenWindow) {
-      const formatted = formatCliOutput(
-        format === "md" && !options.fullOutput ? document : filtered,
-        format,
-      );
+      const windowValue =
+        format === "md" && !options.fullOutput ? document : filtered;
+      const formatted =
+        format === "toon" && typeof windowValue === "string"
+          ? windowValue
+          : formatCliOutput(windowValue, format);
       const window = formatTokenWindow(formatted, options);
       if (!window.truncated && !options.fullOutput && formatted === "")
         return false;
@@ -748,7 +760,10 @@ export const createCliResultOutput = (
       return false;
     return writeOwnedOutput(() =>
       formattedText !== undefined
-        ? writeOutputText(destination, `${formattedText}\n`)
+        ? writeOutputText(
+            destination,
+            terminateCliOutput(formattedText, format),
+          )
         : writeJsonOutput(
             error === undefined
               ? document
@@ -870,203 +885,14 @@ const delimitedMetadata = (
       "offset",
       "limit",
       "total",
+      "total_matches",
+      "has_more",
+      "next_cursor",
       "next_offset",
       "truncated",
       "pagination",
     ]),
   };
-};
-
-type FilterProjection = Result<unknown, string>;
-
-const applyCliOutputFilter = (
-  value: unknown,
-  paths: readonly OutputFilterPath[],
-): FilterProjection => {
-  if (paths.length === 0) return ok(value);
-  if (Array.isArray(value)) {
-    if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
-      return projectArraySlices(
-        value,
-        paths.flatMap((path) => {
-          const first = path[0];
-          if (first === undefined || !("key" in first)) return [path];
-          return expandImplicitArrayPath(value, path);
-        }),
-      );
-    const selected: unknown[] = [];
-    for (const item of value) {
-      const projection = applyCliOutputFilter(item, paths);
-      if (!projection.ok) return projection;
-      selected.push(projection.value);
-    }
-    return ok(selected);
-  }
-  if (
-    paths.length === 1 &&
-    paths[0]?.length === 1 &&
-    paths[0][0] !== undefined &&
-    "key" in paths[0][0]
-  ) {
-    const key = paths[0][0].key;
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !Object.hasOwn(value, key)
-    )
-      return ok(undefined);
-    const selected = (value as Record<string, unknown>)[key];
-    return ok(
-      typeof selected !== "object" || selected === null
-        ? selected
-        : { [key]: selected },
-    );
-  }
-  return projectObjectPaths(value, paths);
-};
-
-const expandImplicitArrayPath = (
-  value: unknown,
-  path: OutputFilterPath,
-): readonly OutputFilterPath[] => {
-  if (Array.isArray(value))
-    return value.flatMap((item, index) =>
-      expandImplicitArrayPath(item, path).map((tail) => [
-        { start: index, end: index + 1 },
-        ...tail,
-      ]),
-    );
-  const first = path[0];
-  return typeof value === "object" &&
-    value !== null &&
-    first !== undefined &&
-    "key" in first &&
-    Object.hasOwn(value, first.key)
-    ? [path]
-    : [];
-};
-
-const projectObjectPaths = (
-  value: unknown,
-  paths: readonly OutputFilterPath[],
-): FilterProjection => {
-  if (typeof value !== "object" || value === null) return ok({});
-  const byKey = new Map<string, OutputFilterPath[]>();
-  for (const path of paths) {
-    const [segment, ...tail] = path;
-    if (segment === undefined || !("key" in segment)) continue;
-    appendToMapList(byKey, segment.key, tail);
-  }
-  const result = new Map<string, unknown>();
-  for (const key of [...byKey.keys()].sort()) {
-    const siblings = byKey.get(key)!;
-    if (!Object.hasOwn(value, key)) continue;
-    const child = (value as Record<string, unknown>)[key];
-    if (child === undefined) continue;
-    if (siblings.some((path) => path.length === 0)) {
-      result.set(key, child);
-      continue;
-    }
-    const projection = projectChildPaths(child, siblings);
-    if (!projection.ok) return projection;
-    if (projection.value !== undefined) result.set(key, projection.value);
-  }
-  return ok(Object.fromEntries(result));
-};
-
-const projectChildPaths = (
-  value: unknown,
-  paths: readonly OutputFilterPath[],
-): FilterProjection => {
-  if (typeof value !== "object" || value === null) return ok(undefined);
-  return Array.isArray(value) &&
-    paths.some((path) => path[0] !== undefined && !("key" in path[0]))
-    ? projectArraySlices(value, paths)
-    : projectObjectPaths(value, paths);
-};
-
-const projectArraySlices = (
-  source: readonly unknown[],
-  paths: readonly OutputFilterPath[],
-): FilterProjection => {
-  const selected = new Map<number, OutputFilterPath[]>();
-  let slice:
-    | { start: number; end: number; siblings: readonly OutputFilterPath[] }
-    | undefined;
-  for (const path of paths) {
-    const [segment, ...tail] = path;
-    if (segment === undefined) continue;
-    if ("key" in segment) {
-      if (!Object.hasOwn(source, segment.key)) continue;
-      const index = Number(segment.key);
-      if (
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= 0xffff_ffff ||
-        String(index) !== segment.key
-      )
-        return err(
-          `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
-        );
-      appendToMapList(selected, index, tail);
-      continue;
-    }
-    if ("index" in segment) {
-      const { index } = segment;
-      const position = index < 0 ? source.length + index : index;
-      if (position >= 0 && position < source.length)
-        appendToMapList(selected, position, tail);
-      continue;
-    }
-    const start = normalizeSliceIndex(segment.start, source.length);
-    const end = normalizeSliceIndex(segment.end, source.length);
-    if (paths.length === 1) {
-      slice = { start, end, siblings: [tail] };
-      break;
-    }
-    if (
-      path === paths[0] &&
-      paths.every(
-        ([head]) =>
-          head !== undefined &&
-          "start" in head &&
-          head.start === segment.start &&
-          head.end === segment.end,
-      )
-    ) {
-      slice = {
-        start,
-        end,
-        siblings: paths.map((sibling) => sibling.slice(1)),
-      };
-      break;
-    }
-    for (let index = start; index < end; index += 1)
-      appendToMapList(selected, index, tail);
-  }
-  const result: unknown[] = [];
-  const indices = [...selected.keys()].sort((left, right) => left - right);
-  const end = slice?.end ?? indices.length;
-  for (let at = slice?.start ?? 0; at < end; at += 1) {
-    const index = slice === undefined ? indices[at]! : at;
-    const siblings = slice?.siblings ?? selected.get(index)!;
-    const item = source[index];
-    if (siblings.some((path) => path.length === 0)) {
-      result.push(item === undefined ? null : item);
-      continue;
-    }
-    const projection = projectChildPaths(item, siblings);
-    if (!projection.ok) return projection;
-    result.push(projection.value ?? {});
-  }
-  return ok(result);
-};
-
-const normalizeSliceIndex = (index: number, length: number): number => {
-  const integer = Number.isNaN(index) ? 0 : Math.trunc(index);
-  return integer < 0
-    ? Math.max(length + integer, 0)
-    : Math.min(integer, length);
 };
 
 const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {

@@ -1,5 +1,6 @@
 import type { RegisteredTool } from "@modelcontextprotocol/server";
 import type { z } from "zod";
+import { excerptEnd } from "../domain/excerpt.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -33,7 +34,7 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
   const fullDescription = registered.description ?? "";
   return {
     registered,
-    description: fullDescription.slice(0, 240),
+    description: fullDescription.slice(0, excerptEnd(fullDescription, 240)),
     fullDescription,
   };
 };
@@ -76,11 +77,8 @@ export class ProgressiveToolCatalog {
     });
   }
 
-  unloadedTools(): ReadonlySet<string> {
-    const unloaded = new Set<string>();
-    for (const [name, { registered }] of this.tools)
-      if (!registered.enabled) unloaded.add(name);
-    return unloaded;
+  isUnloaded(name: string): boolean {
+    return this.tools.get(name)?.registered.enabled === false;
   }
 
   private inputSchemaFor(registered: RegisteredTool): Record<string, unknown> {

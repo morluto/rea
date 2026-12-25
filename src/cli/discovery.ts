@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   CLI_COMPLETION_SHELLS,
   declaredSensitiveValues,
-  parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
@@ -14,19 +13,20 @@ import {
   renderCliDocument,
   renderCliOutputArgumentError,
   type CliOutputFormat,
+  type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
+import { applyCliOutputFilter, resolveOutputFilter } from "./outputFilter.js";
 import { estimateTokenCount } from "tokenx";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   commandSchemaDocument,
-  formatLlmsFull,
-  formatLlmsIndex,
-  llmsManifest,
+  llmsContent,
+  type LlmsSource,
 } from "./commandManifests.js";
-import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
+import { cliCommand, cliCommands } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
@@ -46,6 +46,10 @@ import {
   type HelpCommandRow,
 } from "./help.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
+import {
+  recordedCliRootCommands,
+  type RecordedCliRootCommand,
+} from "../recordedCliCommandRegistrations.js";
 import type { CliInstance } from "./types.js";
 
 export const CLI_DESCRIPTION =
@@ -83,16 +87,42 @@ const completionsHint = (name: string): string => {
     .join("\n")}`;
 };
 
-const rootPage = (cli: CliInstance): string =>
-  formatCommandListHelp(cli.name, {
+const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
+  cliCommands(cli).map(({ name, definition }) => ({
+    name,
+    description: definition.description,
+  }));
+
+const rootPage = (cli: CliInstance, invocation: Invocation): string =>
+  formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
+
+export const recordedRootPage = (
+  global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
+  stdoutIsTerminal: boolean,
+): string | undefined => {
+  const commands = recordedCliRootCommands();
+  if (commands === undefined) return undefined;
+  const name = PRODUCT_IDENTITY.cliBinary;
+  const page = global.flags.has("--llms")
+    ? llmsPage(name, { recorded: commands.toSorted(byCommandName) }, controls)
+    : answer(formatRootHelp(name, commands));
+  return presentDiscoveryAnswer(page, controls, stdoutIsTerminal);
+};
+
+const byCommandName = (
+  left: { readonly name: string },
+  right: { readonly name: string },
+): number => left.name.localeCompare(right.name);
+
+const formatRootHelp = (
+  name: string,
+  commands: readonly HelpCommandRow[],
+): string =>
+  formatCommandListHelp(name, {
     version: PRODUCT_IDENTITY.packageVersion,
     description: CLI_DESCRIPTION,
-    commands: cliCommands(cli)
-      .map(({ name, definition }): HelpCommandRow => ({
-        name,
-        description: definition.description,
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name)),
+    commands: commands.toSorted(byCommandName),
     globalOptions: {
       ...commandGlobalOptions,
       root: {
@@ -163,13 +193,37 @@ const documentAnswer = (
   exitCode = 0,
 ): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
 
+const discoveryDocument = (
+  value: unknown,
+  format: CliOutputFormat,
+  { filterSelections }: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  if (!filterSelections?.ok) return documentAnswer(value, format);
+  const selected = applyCliOutputFilter(
+    value,
+    resolveOutputFilter(value, filterSelections.value),
+  );
+  if (!selected.ok)
+    return renderedAnswer(
+      renderCliOutputArgumentError({
+        format: format === "jsonl" || format === "yaml" ? format : "json",
+        code: "INVALID_OUTPUT_FILTER",
+        message: selected.error,
+      }),
+      1,
+    );
+  return documentAnswer(
+    selected.value === undefined ? {} : selected.value,
+    format,
+  );
+};
+
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
-  global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
-  const controls = readCliOutputArguments(global);
   if (result.kind === "text")
     return result.exitCode !== 0 && controls.format === "jsonl"
       ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
@@ -195,40 +249,50 @@ const presentDiscoveryAnswer = (
   return window.truncated ? `${window.text}\n` : text;
 };
 
-const sortedCommands = (cli: CliInstance): readonly CliCommandEntry[] =>
-  [...cliCommands(cli)].sort((left, right) =>
-    left.name.localeCompare(right.name),
+const llmsPage = (
+  name: string,
+  source: LlmsSource,
+  controls: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  const content = llmsContent(
+    source,
+    { name, description: CLI_DESCRIPTION, globals: CLI_CUSTOM_GLOBAL_OPTIONS },
+    controls,
   );
+  return typeof content === "string"
+    ? markupAnswer(content)
+    : discoveryDocument(content, controls.format, controls);
+};
 
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  full: boolean,
+  invocation: Invocation,
 ): DiscoveryAnswer => {
-  const { format, formatExplicit, validation } = readCliOutputArguments(global);
-  if (!validation.ok)
-    return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  const scoped = cliCommands(cli).find(
-    ({ name }) => name === global.command[0],
-  );
-  const commands = scoped === undefined ? sortedCommands(cli) : [scoped];
-  if (!formatExplicit || format === "md")
-    return markupAnswer(
-      full
-        ? formatLlmsFull(cli.name, commands)
-        : formatLlmsIndex(cli.name, commands, CLI_DESCRIPTION),
-    );
-  return documentAnswer(
-    llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
-    format,
-  );
+  const controls = readCliOutputArguments(global);
+  if (!controls.validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
+  const name = global.command[0];
+  const full = global.flags.has("--llms-full");
+  if (
+    name !== undefined &&
+    !name.startsWith("-") &&
+    integrationIndex(global.command, cli.name, "mcp") < 0 &&
+    integrationIndex(global.command, cli.name, "completions") < 0
+  ) {
+    const scoped = cliCommand(cli, name);
+    if (scoped === undefined)
+      return unknownCommandAnswer(cli, global, invocation);
+    return llmsPage(cli.name, { commands: [scoped], full }, controls);
+  }
+  const commands = cliCommands(cli).toSorted(byCommandName);
+  return llmsPage(cli.name, { commands, full }, controls);
 };
 
 const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  started: number,
-  stdoutIsTerminal: boolean,
+  { started, stdoutIsTerminal, rootCommands }: Invocation,
 ): DiscoveryAnswer | undefined => {
   const name = global.command[0]!;
   const entry = cliCommands(cli).find((command) => command.name === name);
@@ -237,7 +301,7 @@ const schemaAnswer = (
   if (entry === undefined) {
     const suggestion = suggestCommand(
       name,
-      cliCommands(cli).map((command) => command.name),
+      (rootCommands ?? cliCommands(cli)).map((command) => command.name),
     );
     const { command, cta, failure } = unknownCommandReply({
       name: cli.name,
@@ -257,9 +321,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  return documentAnswer(
+  return discoveryDocument(
     commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
     formatExplicit ? format : "toon",
+    controls,
   );
 };
 
@@ -267,6 +332,7 @@ interface Invocation {
   readonly environment: UpdateEnvironment;
   readonly stdoutIsTerminal: boolean;
   readonly started: number;
+  readonly rootCommands?: readonly RecordedCliRootCommand[] | undefined;
 }
 
 const updateRefusalAnswer = (
@@ -283,7 +349,12 @@ const updateRefusalAnswer = (
   };
   return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
-    : documentAnswer(failure, controls.format, false, 1);
+    : documentAnswer(
+        failure,
+        cliFailurePresentation(controls, false).format,
+        false,
+        1,
+      );
 };
 
 const retiredMcpAnswer = (
@@ -320,14 +391,14 @@ const retiredMcpAnswer = (
 const unknownCommandAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  { environment, stdoutIsTerminal, started }: Invocation,
-): DiscoveryAnswer | undefined => {
+  { environment, stdoutIsTerminal, started, rootCommands }: Invocation,
+): DiscoveryAnswer => {
   const controls = readCliOutputArguments(global);
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
   const human = stdoutIsTerminal && !structuredOutputRequested(controls);
   const unknown = global.command[0]!;
   const suggestion = suggestCommand(unknown, [
-    ...cliCommands(cli).map(({ name }) => name),
+    ...(rootCommands ?? cliCommands(cli)).map(({ name }) => name),
     "completions",
     "mcp",
   ]);
@@ -357,6 +428,29 @@ const unknownCommandAnswer = (
   );
 };
 
+const completionFailureAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  { started, stdoutIsTerminal }: Invocation,
+  failure: { readonly code: string; readonly message: string },
+): DiscoveryAnswer => {
+  const controls = readCliOutputArguments(global);
+  if (!controls.validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
+  if (!structuredOutputRequested(controls))
+    return answer(`Error (${failure.code}): ${failure.message}`, 1);
+  return failureAnswer(
+    failure,
+    {
+      command: `${cli.name} completions`,
+      duration: `${Math.round(performance.now() - started)}ms`,
+    },
+    undefined,
+    cliFailurePresentation(controls, false),
+    stdoutIsTerminal,
+  );
+};
+
 const discoveryAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -371,7 +465,7 @@ const discoveryAnswer = (
       ? undefined
       : retiredMcpAnswer(cli, global, invocation);
   if (flags.has("--llms") || flags.has("--llms-full"))
-    return llmsAnswer(cli, global, flags.has("--llms-full"));
+    return llmsAnswer(cli, global, invocation);
   const completions = integrationIndex(command, cli.name, "completions");
   if (completions >= 0) {
     const shell = command[completions + 1];
@@ -380,18 +474,19 @@ const discoveryAnswer = (
       shell !== undefined &&
       !HELP_SHELLS.includes(shell as (typeof HELP_SHELLS)[number])
     )
-      return answer(
-        redactExplicitText(
-          `Error (INVALID_SHELL): Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
+      return completionFailureAnswer(cli, global, invocation, {
+        code: "INVALID_SHELL",
+        message: redactExplicitText(
+          `Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
           declaredSensitiveValues(global.command),
         ),
-        1,
-      );
+      });
     if (!help && command.length > completions + 2)
-      return answer(
-        "Error (PARSE_ERROR): completions expects exactly one shell. Use 'rea completions --help' for usage.",
-        1,
-      );
+      return completionFailureAnswer(cli, global, invocation, {
+        code: "PARSE_ERROR",
+        message:
+          "completions expects exactly one shell. Use 'rea completions --help' for usage.",
+      });
     return help || shell === undefined
       ? answer(
           formatCommandHelp(`${cli.name} completions`, {
@@ -430,19 +525,13 @@ const discoveryAnswer = (
   }
   if (flags.has("--version") && !help)
     return answer(PRODUCT_IDENTITY.packageVersion);
-  if (command.length === 0) return answer(rootPage(cli));
+  if (command.length === 0) return answer(rootPage(cli, invocation));
   if (help) {
     const entry = cliCommands(cli).find(({ name }) => name === command[0]);
-    if (entry === undefined) return answer(rootPage(cli));
+    if (entry === undefined) return answer(rootPage(cli, invocation));
     return answer(formatRegisteredCommandHelp(cli.name, entry));
   }
-  if (flags.has("--schema"))
-    return schemaAnswer(
-      cli,
-      global,
-      invocation.started,
-      invocation.stdoutIsTerminal,
-    );
+  if (flags.has("--schema")) return schemaAnswer(cli, global, invocation);
   if (cliCommands(cli).some(({ name }) => name === command[0]))
     return undefined;
   return unknownCommandAnswer(cli, global, invocation);
@@ -452,13 +541,12 @@ type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
 export const serveDiscovery = (
   cli: CliInstance,
-  arguments_: readonly string[],
+  global: CliGlobalArguments,
   options: ServeOptions,
   environment: UpdateEnvironment,
   stdoutIsTerminal: boolean,
-  parsed?: CliGlobalArguments,
+  rootCommands?: readonly RecordedCliRootCommand[],
 ): Promise<void> | undefined => {
-  const global = parsed ?? parseCliGlobalArguments(arguments_);
   if (global.flags.has(UPDATE_CHECK_FLAG))
     return refreshUpdateCache(
       cli.name,
@@ -469,10 +557,15 @@ export const serveDiscovery = (
     environment,
     stdoutIsTerminal,
     started: performance.now(),
+    rootCommands,
   });
   if (result === undefined) return undefined;
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
-    presentDiscoveryAnswer(result, global, stdoutIsTerminal),
+    presentDiscoveryAnswer(
+      result,
+      readCliOutputArguments(global),
+      stdoutIsTerminal,
+    ),
   );
   if (result.exitCode !== 0) {
     if (options.exit !== undefined) options.exit(result.exitCode);

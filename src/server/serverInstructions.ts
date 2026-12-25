@@ -16,8 +16,20 @@ const FUNCTION_DOSSIER_INSTRUCTIONS =
 const EVIDENCE_INTERPRETATION_INSTRUCTIONS =
   "Preserve caller-selected paths and returned IDs; do not rebase REA host paths onto the client workspace. An unresolved lookup or exhausted page with partial source coverage does not establish target absence.";
 
+const NATIVE_WORKFLOW_FAMILIES =
+  " Native options include session (open binaries), enhanced (function analysis, value tracing), application (result pages) and direct (search, pseudocode).";
+
+const familyScopeInstructions = (
+  hasSession: boolean,
+  families: ReadonlySet<string> | undefined,
+): string => {
+  if (families === undefined) return "";
+  return `REA_MCP_TOOL_FAMILIES=${[...families].join(",")} limits this catalog.${hasSession ? NATIVE_WORKFLOW_FAMILIES : ""} If needed, ask the user to add families from the [workflow guide](https://github.com/morluto/rea/blob/main/docs/reference/mcp-contracts.md#choosing-families-for-common-workflows) and restart REA. `;
+};
+
 export const serverInstructions = (
   hasSession: boolean,
+  families: ReadonlySet<string> | undefined,
   advertisesTool: (tool: string) => boolean,
 ): string => {
   const guidance = (tool: string, text: string): string =>
@@ -25,7 +37,10 @@ export const serverInstructions = (
   const recovery = recoveryInstructions(
     advertisesTool("update_analysis_settings"),
   );
-  if (!hasSession)
-    return `${ACTIVE_TARGET_INSTRUCTIONS}${guidance("analyze_function", FUNCTION_DOSSIER_INSTRUCTIONS)} ${EVIDENCE_INTERPRETATION_INSTRUCTIONS} ${recovery} ${UNTRUSTED_CONTENT_INSTRUCTIONS}`;
-  return `${TARGET_FREE_INSTRUCTIONS}${guidance("close_binary", SESSION_LIFECYCLE_INSTRUCTIONS)} ${EVIDENCE_INTERPRETATION_INSTRUCTIONS} ${recovery} ${UNTRUSTED_CONTENT_INSTRUCTIONS}`;
+  const introduction = hasSession
+    ? TARGET_FREE_INSTRUCTIONS +
+      guidance("close_binary", SESSION_LIFECYCLE_INSTRUCTIONS)
+    : ACTIVE_TARGET_INSTRUCTIONS +
+      guidance("analyze_function", FUNCTION_DOSSIER_INSTRUCTIONS);
+  return `${familyScopeInstructions(hasSession, families)}${introduction} ${EVIDENCE_INTERPRETATION_INSTRUCTIONS} ${recovery} ${UNTRUSTED_CONTENT_INSTRUCTIONS}`;
 };

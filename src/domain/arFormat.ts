@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { err, ok, type Result } from "./result.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
 export const AR_MAGIC = Buffer.from("!<arch>\n", "ascii");
 const THIN_MAGIC = Buffer.from("!<thin>\n", "ascii");
@@ -122,6 +123,104 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   while (end > 0 && bytes[end - 1] === 0) end -= 1;
   const name = bytes.subarray(0, end);
   return name.includes(0) ? null : name;
+};
+
+export type ArMemberName = Result<
+  string,
+  "missing-table" | "reference" | "encoding"
+>;
+
+export interface ArMember {
+  readonly header: ArHeader;
+  readonly name: ArMemberName;
+  readonly dataOffset: number;
+  readonly dataSize: number;
+}
+
+export type ArMemberFailure =
+  | { readonly kind: "truncated-header" }
+  | { readonly kind: "header"; readonly reason: "header" | "size" | "name" }
+  | {
+      readonly kind: "inline-name";
+      readonly reason: "thin" | "length";
+    }
+  | {
+      readonly kind: "inline-name-bounds";
+      readonly length: number;
+      readonly available: number;
+    }
+  | { readonly kind: "name-limit"; readonly required: number };
+
+const decodedArName = (bytes: Buffer | null): ArMemberName => {
+  const text = bytes === null ? null : decodeUtf8PreservingBomOrNull(bytes);
+  return text === null || text.length === 0 || text.includes("\0")
+    ? err("encoding")
+    : ok(text);
+};
+
+export const readArMember = async (
+  read: (offset: number, length: number) => Buffer | Promise<Buffer>,
+  fileSize: number,
+  offset: number,
+  options: {
+    readonly archiveKind: "regular" | "thin";
+    readonly allowCoffEcIndex?: boolean;
+    readonly nameTable: ArNameTable | undefined;
+    readonly maxNameBytes: number;
+  },
+): Promise<Result<ArMember, ArMemberFailure>> => {
+  if (offset + AR_HEADER_BYTES > fileSize)
+    return err({ kind: "truncated-header" });
+  const parsed = readArHeader(
+    await read(offset, AR_HEADER_BYTES),
+    options.archiveKind,
+    options.allowCoffEcIndex,
+  );
+  if (!parsed.ok) return err({ kind: "header", reason: parsed.error });
+  const header = parsed.value;
+  const dataOffset = offset + AR_HEADER_BYTES;
+  const member = (name: ArMemberName, nameBytes = 0) =>
+    ok({
+      header,
+      name,
+      dataOffset: dataOffset + nameBytes,
+      dataSize: header.size - nameBytes,
+    });
+  const { name } = header;
+  if (name.kind === "bsd-inline") {
+    const reason =
+      options.archiveKind === "thin"
+        ? "thin"
+        : name.length > header.size
+          ? "length"
+          : undefined;
+    if (reason !== undefined) return err({ kind: "inline-name", reason });
+    const available = fileSize - dataOffset;
+    if (name.length > options.maxNameBytes || name.length > available)
+      return err({
+        kind: "inline-name-bounds",
+        length: name.length,
+        available,
+      });
+    const raw = arInlineName(await read(dataOffset, name.length));
+    return member(decodedArName(raw), name.length);
+  }
+  if (name.kind === "gnu-reference") {
+    if (options.nameTable === undefined) return member(err("missing-table"));
+    const resolved = options.nameTable.resolve(
+      name.offset,
+      options.maxNameBytes,
+    );
+    if (resolved.ok) return member(decodedArName(resolved.value));
+    return resolved.error.kind === "limit"
+      ? err({ kind: "name-limit", required: resolved.error.required })
+      : member(err("reference"));
+  }
+  return member(
+    name.kind === "gnu-table"
+      ? ok("//")
+      : decodedArName(Buffer.from(name.value, "latin1")),
+  );
 };
 
 type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;

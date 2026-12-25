@@ -776,12 +776,14 @@ it("retains completed Evidence after managed close cancellation in inline and re
   };
   expect(projectCliAnalysisResult(analysis)).toEqual(expected);
   expect(
-    await publishCliAnalysisEvidence(analysis, {
-      operation: "inspect_managed_members",
-      signal: controller.signal,
-      detail: "summary",
-      evidenceOutput: join(dirname(path), "bundle.json"),
-    }),
+    (
+      await publishCliAnalysisEvidence(analysis, {
+        operation: "inspect_managed_members",
+        signal: controller.signal,
+        detail: "summary",
+        evidenceOutput: join(dirname(path), "bundle.json"),
+      })
+    ).value,
   ).toEqual(expected);
   expect(session.activeTarget()).toBeUndefined();
   expect((await readdir(dirname(path))).sort()).toEqual(files);

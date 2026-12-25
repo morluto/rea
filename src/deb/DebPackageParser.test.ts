@@ -37,6 +37,9 @@ import {
   XZ_DICTIONARY_MAX_BYTES,
 } from "./xzDecoder.js";
 import { zstandardWindowFrameFixture } from "../../tests/fixtures/zipZstandard.js";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { ArArtifactReader } from "../artifacts/ArArtifactReader.js";
 
 const artifact = (bytes: Uint8Array) => ({
   path: "/artifacts/hello.deb",
@@ -202,6 +205,7 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     present: 1,
     missing_from_inventory: 0,
     missing_from_md5sums: 1,
+    conffiles_missing_from_md5sums: 1,
   });
   expect(report.coverage.status).toBe("complete");
   expect(report.limitations).toEqual([
@@ -509,6 +513,36 @@ it("keeps debian-binary when a later ar member is truncated", async () => {
   ]);
 });
 
+it.each([
+  ["an invalid header", Buffer.from("not an ar header".padEnd(60))],
+  ["a BSD name past the end", arMemberHeader("#1/40", 40, true)],
+])(
+  "stops both ar walks at the same member before %s",
+  async (_label, trailer) => {
+    const bytes = Buffer.concat([debPackageFixture(), trailer]);
+    const error = await expectFailure(
+      () => parse(bytes),
+      DebPackageFormatFailure,
+    );
+    const debNames = error.partial?.ar.members.map((member) => member.name);
+    expect(debNames).toEqual([
+      "debian-binary",
+      "control.tar.gz",
+      "data.tar.gz",
+    ]);
+
+    const path = await createTestTempFile("rea-deb-ar-", "hello.deb", bytes);
+    const reader = new ArArtifactReader(path);
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual(debNames);
+      expect(coverage[0]?.status).toBe("unknown");
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("refuses a truncated first member without inventing ar facts", async () => {
   const error = await expectFailure(
     () => parse(truncatedArMemberBytes()),
@@ -621,6 +655,36 @@ it("distinguishes an unreadable control file from a missing one", async () => {
   expect(report.limitations).not.toContain("control.tar held no control file.");
 });
 
+it("separates declared conffiles from other files missing from md5sums", async () => {
+  const dataEntries = ["etc/a.conf", "etc/b.conf", "etc/listed.conf", "opt/x"];
+  const inspect = (conffiles: string | null) =>
+    parse(
+      debPackageFixture({
+        conffiles,
+        md5sums: `${"0".repeat(32)}  etc/listed.conf\n`,
+        dataEntries: dataEntries.map((name) => ({
+          name: `./${name}`,
+          content: "x",
+        })),
+      }),
+    );
+  const declared = await inspect(
+    "/etc/a.conf\r\n/etc/a.conf\nremove-on-upgrade /etc/gone.conf\n/etc/listed.conf\n  /etc/b.conf",
+  );
+  expect(declared.md5sums_cross_check).toEqual({
+    listed: 1,
+    present: 1,
+    missing_from_inventory: 0,
+    missing_from_md5sums: 3,
+    conffiles_missing_from_md5sums: 2,
+  });
+  const undeclared = await inspect(null);
+  expect(undeclared.md5sums_cross_check).toMatchObject({
+    missing_from_md5sums: 3,
+    conffiles_missing_from_md5sums: 0,
+  });
+});
+
 it("flags an unreadable conffiles file instead of reporting complete coverage", async () => {
   const report = await parse(
     debPackageFixture({
@@ -674,6 +738,7 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
     present: 2,
     missing_from_inventory: 0,
     missing_from_md5sums: 0,
+    conffiles_missing_from_md5sums: 0,
   });
 });
 
@@ -833,6 +898,7 @@ it("keeps UTF-8, surrounding spaces, and backslashes in tar names", async () => 
     present: 3,
     missing_from_inventory: 0,
     missing_from_md5sums: 0,
+    conffiles_missing_from_md5sums: 0,
   });
   expect(report.limitations).not.toContain(undecodableTarNamesLimitation(1));
 });
@@ -1179,6 +1245,26 @@ it("refuses a GNU ar long name above the name limit before repeating it", async 
   expect(error.partial?.ar.format_version).toBe("2.0");
 });
 
+it("keeps the name limit ahead of truncation for a cut BSD ar name", async () => {
+  const bytes = Buffer.concat([
+    debPackageFixture(),
+    arMemberHeader("#1/4097", 4097, true),
+    Buffer.from("x"),
+  ]);
+  const error = await expectFailure(
+    () => parse(bytes),
+    DebPackageAllowanceFailure,
+  );
+  expect(error.message).toContain(
+    "4097 bytes exceeds the 4096-byte name limit",
+  );
+  expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
+    "debian-binary",
+    "control.tar.gz",
+    "data.tar.gz",
+  ]);
+});
+
 it("resolves a GNU ar long name at the name limit", async () => {
   const longName = "n".repeat(4096);
   const report = await parse(
@@ -1403,6 +1489,7 @@ it("compares md5sums lines whose names GNU md5sum escaped", async () => {
     listed: 1,
     present: 1,
     missing_from_md5sums: 0,
+    conffiles_missing_from_md5sums: 0,
   });
   expect(report.limitations).toContain(
     "1 md5sums line(s) are not md5sum digest lines and were not compared.",
@@ -1815,6 +1902,7 @@ it("counts large multi-million-line conffiles and blank-padded md5sums without l
     present: 1,
     missing_from_inventory: 0,
     missing_from_md5sums: 0,
+    conffiles_missing_from_md5sums: 0,
   });
 });
 

@@ -19,7 +19,10 @@ import {
 } from "../../../src/domain/evidence.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { inventoryEvidence } from "../../fixtures/artifactComparisonMcp.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -27,6 +30,8 @@ import {
   evidenceResult,
   structuredEvidence,
 } from "../../support/mcp/toolResult.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 type Call = Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
 const writeArchive = async (
@@ -94,7 +99,7 @@ it("clusters retained, aliased summary and inline sources after their files are 
     ["beta.txt", "beta"],
   ]);
   await copyFile(paths[0]!, paths[2]!);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const sources: Evidence[] = [];
   for (const path of paths) sources.push(await inspect(call, path));
   const [alpha, beta, gamma] = sources as [Evidence, Evidence, Evidence];
@@ -166,7 +171,7 @@ it("clusters retained, aliased summary and inline sources after their files are 
 });
 
 it("attributes a missing summary parent and an invalid source to their selected member", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const left = ARTIFACT_COMPARISON_EXAMPLE.left;
   const summary = structuredEvidence(
     await call("inspect_analysis_view", {
@@ -275,7 +280,7 @@ it("retains the complete member index when automatic delivery selects a summary"
 });
 
 it("reports each per-call processing limit and succeeds when the caller raises it", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const members = ["a", "b", "c"].map((label) => ({
     label,
     evidence: ARTIFACT_COMPARISON_EXAMPLE.left,
@@ -305,7 +310,7 @@ it("reports each per-call processing limit and succeeds when the caller raises i
 });
 
 it("summarizes zero families without hiding unplaced inventory observations", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const source = ARTIFACT_COMPARISON_EXAMPLE.right;
   const graph = artifactInventoryResultSchema.parse(source.normalized_result);
   const partial = createEvidence(
@@ -348,7 +353,7 @@ it("summarizes zero families without hiding unplaced inventory observations", as
 });
 
 it("keeps the selected member path on malformed graph failures", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const source = ARTIFACT_COMPARISON_EXAMPLE.left;
   const graph = artifactInventoryResultSchema.parse(source.normalized_result);
   const bad = createEvidence(

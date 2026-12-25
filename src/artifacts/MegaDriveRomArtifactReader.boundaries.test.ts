@@ -33,19 +33,17 @@ const sparse = async (logicalSize: number): Promise<string> => {
   return path;
 };
 
-const readPath = async (path: string) => {
+const readFirstEntry = async (path: string) => {
   const reader = new MegaDriveRomArtifactReader(path);
   try {
-    for await (const _entry of reader.entries()) {
-      // A refusal is raised before the first entry.
-    }
+    return await reader.entries()[Symbol.asyncIterator]().next();
   } finally {
     await reader.close();
   }
 };
 
 const readRejected = async (bytes: Buffer) =>
-  readPath(
+  readFirstEntry(
     await createTestTempFile("rea-mega-drive-boundary-", "game.bin", bytes),
   );
 
@@ -84,7 +82,7 @@ it("refuses an SMD dump past the block ceiling without reading the body", async 
     MEGA_DRIVE_SMD_HEADER_BYTES +
       (MEGA_DRIVE_MAX_SMD_BLOCKS + 1) * MEGA_DRIVE_SMD_BLOCK_BYTES,
   );
-  await expect(readPath(path)).rejects.toMatchObject({
+  await expect(readFirstEntry(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "file-size",
     fixedAllowance: {
@@ -98,7 +96,7 @@ it("refuses an SMD dump past the block ceiling without reading the body", async 
 
 it("refuses a file past the ROM byte ceiling when it is not an SMD size", async () => {
   const path = await sparse(MEGA_DRIVE_MAX_ROM_BYTES + 1);
-  await expect(readPath(path)).rejects.toMatchObject({
+  await expect(readFirstEntry(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "file-size",
     fixedAllowance: {
@@ -122,7 +120,7 @@ it("refuses a plain image whose size matches a max SMD dump", async () => {
   } finally {
     await handle.close();
   }
-  await expect(readPath(path)).rejects.toMatchObject({
+  await expect(readFirstEntry(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "file-size",
     fixedAllowance: {

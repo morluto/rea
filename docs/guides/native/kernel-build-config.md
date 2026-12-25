@@ -51,8 +51,8 @@ bytes were not searched.
   that boundary using the bytes consumed by gzip, so literal marker bytes
   inside the member do not end it.
 - Every non-blank line of the inflated text is a `#` comment,
-  `# CONFIG_X is not set`, or `CONFIG_X=value`, and the text is valid UTF-8
-  with no control bytes other than tab, CR, and LF.
+  `# CONFIG_X is not set`, or `CONFIG_X=value`, where the value can be empty,
+  and the text is valid UTF-8 with no control bytes other than tab, CR, and LF.
 
 If the searched bytes end with `IKCFG_ST` followed by only the first gzip
 magic byte (`1f`), the reader reports `config.status: "incomplete"`,
@@ -62,9 +62,17 @@ list leaves the option states unknown. With only the marker, or with
 `1f 00` after it, REA skips that candidate and reports `absent` if it finds
 no other candidate.
 
-REA also skips complete members followed by unrelated bytes. Framing is
-incomplete when the search ends before reading the full closing marker
-immediately after the member. When `IKCFG_ST`, gzip magic, and a later `IKCFG_ED` frame
+Check the closing marker even when `config.reason` is
+`config_gzip_truncated`. The gzip member itself can be complete.
+For example, take a file containing only `IKCFG_ST`, a valid gzip member
+for `CONFIG_A=y` followed by a newline, and the closing marker `IKCFG_ED`.
+
+- Removing the final `D` leaves the config `incomplete` with that reason
+  and `partial` coverage. Removing the whole closing marker does the same.
+- Inserting a NUL between the member and the full marker makes REA skip
+  the candidate. The config is `absent` with `complete` coverage.
+
+When `IKCFG_ST`, gzip magic, and a later `IKCFG_ED` frame
 a member that does not decode, a deflate stream cut off by that marker, a
 member that fails its CRC-32 or ISIZE check, or text that fails the grammar,
 the config is `malformed` with coverage
@@ -85,12 +93,19 @@ Each entry has a `name`, a `kind`, and a `value`:
 | `y`, `m`  | `CONFIG_X=y`, `CONFIG_X=m` | `y` or `m`                |
 | `number`  | Kconfig integer or hex     | the text as written       |
 | `string`  | `CONFIG_X="..."`           | decoded text (`\"`, `\\`) |
+| `empty`   | `CONFIG_X=`                | an empty string           |
 | `not_set` | `# CONFIG_X is not set`    | `null`                    |
 
 Kconfig can write hexadecimal values without a `0x` prefix. REA preserves
 the spelling and leaves the numeric base unresolved when the value alone
 cannot establish it. Banner text and configuration values are target-derived
 and untrusted.
+
+Before Linux 6.8, Kconfig could
+[write nothing after the `=`](https://github.com/torvalds/linux/blob/v6.6/scripts/kconfig/symbol.c#L347-L353)
+of an integer or hexadecimal option when no default, user value or range
+supplied one. This occurs in vendor kernels. An `empty` entry does not mean
+zero or disabled, and it does not say which of the two types the option has.
 
 ## Identify the configuration before filtering
 
@@ -127,7 +142,16 @@ to all option lines before filtering.
 
 A file with `HdrS` at offset `0x202` is an x86 setup header. From boot
 protocol 2.08, `payload_offset` and `payload_length` locate the compressed
-kernel after the `(setup_sects + 1) * 512` setup code. `payload` reports the
+kernel after the setup code. To find the payload in the original file,
+read `setup_sects` at `0x1F1` and substitute 4 if the stored byte is
+zero. Then add `payload_offset` to `(setup_sects + 1) * 512`.
+
+For example, with `payload_offset` set to 16, both a zero byte and an
+explicit 4 give `payload.offset: 2576`. Looking for the gzip header at
+528 would put you inside the setup code. Check the reported offset
+before concluding that the payload has an unknown codec.
+
+`payload` reports the
 container, codec, file range, and inflated length. A gzip payload is inflated
 within `max_payload_bytes` and the inflated bytes are searched. Locations in
 those bytes have `space: "inflated_payload"` and are offsets in the inflated

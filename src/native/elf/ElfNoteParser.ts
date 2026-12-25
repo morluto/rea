@@ -89,6 +89,18 @@ const failTruncated = (message: string): never => {
   throw truncatedInput("elf", message);
 };
 
+const shortProperty = (
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): never => {
+  throw truncatedInput("elf", "ELF GNU property record is truncated.", {
+    field: "gnu_property",
+    offset,
+    extent: { availableBytes, requiredBytes },
+  });
+};
+
 const chargeText = (
   budget: TextBudget,
   bytes: number,
@@ -1447,8 +1459,7 @@ export function* readGnuPropertyWordsSteps(
     let window = new BinaryReader(Buffer.alloc(0), little, "elf-notes");
     while (cursor < size) {
       assertArtifactReadActive(signal);
-      if (size - cursor < 8)
-        failTruncated("ELF GNU property record is truncated.");
+      if (size - cursor < 8) shortProperty(offset + cursor, size - cursor, 8);
       if (cursor + Math.min(12, size - cursor) > base + window.bytes.length) {
         base = cursor;
         window = new BinaryReader(
@@ -1467,7 +1478,7 @@ export function* readGnuPropertyWordsSteps(
         fail("ELF GNU property data extends outside the note descriptor.");
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
-        failTruncated("ELF GNU property record is truncated.");
+        shortProperty(offset + cursor, size - cursor, step);
       if (previousType !== undefined && type <= previousType)
         fail(
           "ELF GNU property types must be strictly increasing within a note.",

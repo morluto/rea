@@ -2,7 +2,6 @@ import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import {
   access,
-  chmod,
   mkdir,
   readFile,
   readdir,
@@ -10,12 +9,15 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { spawn as spawnPty } from "@lydell/node-pty";
 import { describe, expect, it } from "vitest";
 
+import { runSettledConcurrent } from "../../../scripts/lib/verify-package-core.mjs";
+import { writeCommandStub, writeExecutable } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execFileAsync = promisify(execFile);
@@ -207,6 +209,22 @@ describe("curl installer scenarios", () => {
 });
 
 describe("installer reported version", () => {
+  it.each(["0.3. 0", "0.3.\n0"])(
+    "rejects a split version from the installed command: %j",
+    async (version) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0"], {
+          FAKE_REA_VERSION: version,
+        }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining(
+          "installed REA version could not be read",
+        ),
+      });
+    },
+  );
+
   it("rejects an empty version from a successful installed command", async () => {
     const fixture = await createFixture();
     await expect(
@@ -255,7 +273,7 @@ describe("installer PATH report", () => {
   it("reports an earlier rea installation that shadows the new command", async () => {
     const fixture = await createFixture();
     const oldRea = join(fixture.bin, "rea");
-    await executable(oldRea, "printf '0.2.0\\n'");
+    await writeExecutable(oldRea, "printf '0.2.0\\n'");
     const installDirectory = join(fixture.home, ".local/bin");
     const result = await runInstaller(
       fixture,
@@ -428,8 +446,11 @@ describe(
         } else if (result.code !== 0 || result.stderr !== "")
           failures.push(`${context}: preamble did not exit quietly`);
       };
-      for (let index = 0; index < offsets.length; index += 16)
-        await Promise.all(offsets.slice(index, index + 16).map(check));
+      await runSettledConcurrent(
+        offsets,
+        Math.min(16, availableParallelism()),
+        check,
+      );
       expect(failures).toEqual([]);
       await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
         code: "ENOENT",
@@ -442,6 +463,21 @@ describe(
 );
 
 describe("Linux user-prefix installer", () => {
+  it.each([undefined, "", "relative-home"])(
+    "rejects HOME=%j before planning an unintended installation",
+    async (HOME) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0", "--dry-run"], { HOME }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("Set HOME to the absolute path"),
+      });
+      await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
   it("prints a runnable setup command when the home path contains spaces", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(
@@ -496,6 +532,22 @@ describe("Linux user-prefix installer", () => {
 });
 
 describe("native macOS installer", () => {
+  it.each(["", "relative", "/prefix\n/second"])(
+    "rejects an unusable Darwin npm prefix before installation: %j",
+    async (prefix) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0", "--dry-run"], {
+          FAKE_PLATFORM: "Darwin",
+          FAKE_NPM_PREFIX: prefix,
+        }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("npm global prefix could not be read"),
+      });
+      expect(await readFile(fixture.npmLog, "utf8")).toBe("prefix --global\n");
+    },
+  );
+
   it("installs on Darwin with an empty prefix argument array", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(fixture, ["--version", "0.3.0"], {
@@ -655,17 +707,17 @@ const createFixture = async (): Promise<InstallerFixture> => {
   const installerStderrLog = join(root, "installer.stderr.log");
   await Promise.all([mkdir(home), mkdir(bin), mkdir(temporary)]);
   await Promise.all([
-    executable(
+    writeCommandStub(
       join(bin, "uname"),
       '#!/bin/sh\n[ "$1" = "-m" ] && echo x86_64 || printf \'%s\\n\' "${FAKE_PLATFORM:-Linux}"\n',
     ),
-    executable(
+    writeCommandStub(
       join(bin, "node"),
       `#!/bin/sh
 if [ "$1" = "-p" ]; then printf '%s\n' "\${FAKE_NODE_VERSION:-24.22.1}"; else exec ${shellQuote(process.execPath)} "$@"; fi
 `,
     ),
-    executable(
+    writeCommandStub(
       join(bin, "npm"),
       `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_NPM_LOG"
@@ -684,14 +736,14 @@ cp "$FAKE_REA_SOURCE" "$prefix/bin/rea"
 chmod +x "$prefix/bin/rea"
 `,
     ),
-    executable(
+    writeCommandStub(
       join(bin, "curl"),
       `#!/bin/sh
 [ "\${FAKE_CURL_FAIL:-}" = "1" ] && exit 1
 if [ -n "\${FAKE_CURL_BODY:-}" ]; then printf '%s' "$FAKE_CURL_BODY"; else printf '%s' '{"tag_name":"rea-agents-0.3.0"}'; fi
 `,
     ),
-    executable(
+    writeExecutable(
       join(bin, "rea-source"),
       `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_REA_LOG"
@@ -701,16 +753,14 @@ printf '%s\n' "$*" >> "$FAKE_REA_LOG"
 exit 0
 `,
     ),
-    ...(await Promise.all(
-      ["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
-        const target = await hostExecutable(command);
-        if (target === undefined)
-          throw new Error(
-            `The installer test fixture needs ${command} on PATH or in /usr/bin or /bin.`,
-          );
-        await symlink(target, join(bin, command));
-      }),
-    )),
+    ...["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
+      const target = await hostExecutable(command);
+      if (target === undefined)
+        throw new Error(
+          `The installer test fixture needs ${command} on PATH or in /usr/bin or /bin.`,
+        );
+      await symlink(target, join(bin, command));
+    }),
   ]);
   return { home, bin, temporary, npmLog, reaLog, installerStderrLog };
 };
@@ -735,11 +785,6 @@ const hostExecutable = async (command: string): Promise<string | undefined> => {
   return undefined;
 };
 
-const executable = async (path: string, source: string): Promise<void> => {
-  await writeFile(path, source);
-  await chmod(path, 0o755);
-};
-
 const installerEnvironment = (
   fixture: InstallerFixture,
 ): Record<string, string> => ({
@@ -755,7 +800,7 @@ const installerEnvironment = (
 const runInstaller = async (
   fixture: InstallerFixture,
   args: readonly string[] = [],
-  overrides: Readonly<Record<string, string>> = {},
+  overrides: Readonly<NodeJS.ProcessEnv> = {},
   script = join(process.cwd(), "install.sh"),
 ): Promise<{ readonly stdout: string; readonly stderr: string }> =>
   execFileAsync("/bin/bash", [script, ...args], {

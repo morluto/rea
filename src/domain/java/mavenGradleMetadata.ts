@@ -17,6 +17,7 @@ export const MAVEN_GRADLE_REPORT_LIMIT_BOUNDS = {
   variants: { default_value: 4_096, unit: "count" },
   rejected_versions: { default_value: 65_536, unit: "count" },
   exclusions: { default_value: 65_536, unit: "count" },
+  capabilities: { default_value: 65_536, unit: "count" },
   unresolved_records: { default_value: 65_536, unit: "count" },
   xml_nodes: { default_value: 1_048_576, unit: "count" },
   repeated_variant_name_chars: {
@@ -45,6 +46,7 @@ export const mavenGradleReportLimitsSchema = z.strictObject({
   variants: reportLimitField("variants"),
   rejected_versions: reportLimitField("rejected_versions"),
   exclusions: reportLimitField("exclusions"),
+  capabilities: reportLimitField("capabilities"),
   unresolved_records: reportLimitField("unresolved_records"),
   xml_nodes: reportLimitField("xml_nodes"),
   repeated_variant_name_chars: reportLimitField("repeated_variant_name_chars"),
@@ -152,7 +154,7 @@ export const inspectMavenGradleMetadataInputSchema = z.strictObject({
   report_limits: mavenGradleReportLimitsSchema
     .optional()
     .describe(
-      "Report expansion allowances for this call (positive counts): dependency_rows (dependency plus constraint rows), variants (Gradle variants), exclusions, rejected_versions (Gradle rich-version rejection entries), unresolved_records (property-reference and coordinate-gap records), xml_nodes (POM XML nodes), repeated_variant_name_chars (variant-name characters repeated across rows). A refusal reports the field in details.limit.",
+      "Report expansion allowances for this call (positive counts): dependency_rows (dependency plus constraint rows), variants (Gradle variants), exclusions, capabilities (Gradle variant capabilities plus dependency capability requests), rejected_versions (Gradle rich-version rejection entries), unresolved_records (property-reference and coordinate-gap records), xml_nodes (POM XML nodes), repeated_variant_name_chars (variant-name characters repeated across rows). A refusal reports the field in details.limit.",
     ),
 });
 
@@ -168,6 +170,12 @@ const coordinateSchema = z.strictObject({
 });
 
 const exclusionSchema = z.strictObject(coordinateIdentityFields);
+
+const gradleCapabilitySchema = z.strictObject({
+  group: nullableText,
+  name: nullableText,
+  version: nullableText,
+});
 
 const gradleVersionSchema = z.strictObject({
   requires: nullableText,
@@ -190,6 +198,7 @@ const dependencySchema = z.strictObject({
   bom_import: z.boolean(),
   platform: z.boolean(),
   requested_category: z.string().min(1).optional(),
+  requested_capabilities: z.array(gradleCapabilitySchema).exactOptional(),
 });
 
 type DependencyOrigin =
@@ -228,6 +237,7 @@ const gradleVariantSchema = z.strictObject({
   name: nullableText,
   category: nullableText,
   usage: nullableText,
+  capabilities: z.array(gradleCapabilitySchema).exactOptional(),
   available_at: z
     .strictObject({
       ...coordinateFields,
