@@ -9,6 +9,7 @@ import {
   rm,
   stat,
   writeFile,
+  type FileHandle,
 } from "node:fs/promises";
 import { dirname, join, parse, relative, resolve } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -94,49 +95,104 @@ const expectRetainedMatches = (error: AnalysisError) => {
     yaraMatchesSchema.parse(normalized_result).matches.map(({ rule }) => rule),
   ).toEqual(["Packed", "Plain"]);
 };
+type CleanupOutcome = Awaited<ReturnType<typeof cleanupOwnedProcessGroup>>;
 const observedCleanupLauncher =
-  (onCleanup: () => void): YaraLauncher =>
+  (onCleanup: () => CleanupOutcome | undefined | void): YaraLauncher =>
   async (spawn) => {
     const launched = await interpreterLauncher(spawn);
     return {
       ...launched,
-      cleanup: async () => {
-        onCleanup();
-        return cleanupOwnedProcessGroup(launched.ownership);
-      },
+      cleanup: async () =>
+        onCleanup() ?? cleanupOwnedProcessGroup(launched.ownership),
     };
   };
-const observedSnapshotService = (
+const stubMode = (
   command: string,
   mode: string,
-  onClose: () => void,
+  launcher: YaraLauncher,
+  args?: string,
+) =>
+  stubService(
+    command,
+    {
+      ...process.env,
+      YARA_STUB_MODE: mode,
+      ...(args === undefined ? {} : { YARA_STUB_ARGS: args }),
+    },
+    launcher,
+  );
+const snapshotService = (
+  command: string,
+  mode: string,
+  hooks: Pick<
+    ConstructorParameters<typeof YaraMatchesProvider>[0],
+    "createRuntime" | "openSnapshotFile"
+  >,
 ) =>
   new YaraMatchesService(
     new YaraMatchesProvider({
       environment: { ...process.env, YARA_STUB_MODE: mode },
       selectCommand: () => ok(command),
       launcher: interpreterLauncher,
-      createRuntime: async () => {
-        const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
-        return {
-          path: real.path,
-          close: async () => {
-            onClose();
-            return real.close();
-          },
-        };
-      },
+      ...hooks,
     }),
     process.env,
   );
+const observedSnapshotService = (
+  command: string,
+  mode: string,
+  onClose: () => void,
+) =>
+  snapshotService(command, mode, {
+    createRuntime: async () => {
+      const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
+      return {
+        path: real.path,
+        close: async () => {
+          onClose();
+          return real.close();
+        },
+      };
+    },
+  });
+const withClose = (
+  handle: FileHandle,
+  close: (target: FileHandle) => Promise<void>,
+): FileHandle =>
+  new Proxy(handle, {
+    get(target, property, receiver) {
+      if (property === "close") return () => close(target);
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+const snapshotHash = (path: string, data: string | Buffer) => ({
+  kind: "file-snapshot-hash",
+  path,
+  sha256: createHash("sha256").update(data).digest("hex"),
+  bytes: Buffer.byteLength(data),
+});
+type Inspection = ReturnType<YaraMatchesService["inspect"]>;
+const refusal = async (inspection: Inspection): Promise<AnalysisError> => {
+  const result = await inspection;
+  if (result.ok) throw new Error("Expected the scan to be refused");
+  return result.error;
+};
+const scan = async (inspection: Inspection) => {
+  const result = await inspection;
+  if (!result.ok) throw result.error;
+  return {
+    evidence: result.value,
+    report: yaraMatchesSchema.parse(result.value.normalized_result),
+  };
+};
 
 describe("inspect_yara_matches with a yara stand-in", () => {
   it("binds matches to the file and rule digests and passes argv without a shell", async () => {
     const { sample, rule, args, service } = await fixture("match");
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
-    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    const { evidence, report } = await scan(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
       cwd: string;
@@ -199,15 +255,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       command_timeout_ms: { value: 60_000, source: "default" },
       max_file_bytes: 2 * 1024 * 1024 * 1024,
     });
-    expect(result.value.subject).toMatchObject({
+    expect(evidence.subject).toMatchObject({
       local_path: sample,
       identity: { sha256: report.artifact.sha256 },
     });
-    expect(result.value.locations).toEqual([
+    expect(evidence.locations).toEqual([
       { kind: "artifact-path", path: sample },
       { kind: "artifact-path", path: rule },
     ]);
-    expect(result.value.provider.id).toBe("yara.command");
+    expect(evidence.provider.id).toBe("yara.command");
   });
 
   it("passes fast_scan as -f", async () => {
@@ -227,14 +283,13 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("lists up to max_matches and keeps the counts", async () => {
     const { sample, rule, service } = await fixture("many");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [rule],
-      max_matches: 10,
-    });
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    const { report } = await scan(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule],
+        max_matches: 10,
+      }),
+    );
     expect(report.coverage).toEqual({
       status: "partial",
       matched_rules: 1,
@@ -283,10 +338,10 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("returns a rule compile error as an input error naming the rule file", async () => {
     const { sample, rule, service } = await fixture("compile");
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       conformsToInputContract: true,
       issues: [
@@ -318,35 +373,21 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   it("preserves malformed yara output as primary error when process cleanup fails", async () => {
     const { command, sample, rule } = await fixture("garbage");
     let cleanupAttempts = 0;
-    const launcher: YaraLauncher = async (spawn) => {
-      const launched = await interpreterLauncher(spawn);
-      return {
-        ...launched,
-        cleanup: async () => {
-          cleanupAttempts += 1;
-          if (cleanupAttempts === 1) {
-            return {
-              cleaned: false,
-              reason: "injected yara process cleanup failure",
-            };
-          }
-          return cleanupOwnedProcessGroup(launched.ownership);
-        },
-      };
-    };
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "garbage" },
-      launcher,
+    const launcher = observedCleanupLauncher(() => {
+      cleanupAttempts += 1;
+      return cleanupAttempts === 1
+        ? { cleaned: false, reason: "injected yara process cleanup failure" }
+        : undefined;
+    });
+    const service = stubMode(command, "garbage", launcher);
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
     );
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cleanupIncomplete).toBe(true);
-    const primary = primaryAnalysisError(result.error);
+    expect(error.cleanupIncomplete).toBe(true);
+    const primary = primaryAnalysisError(error);
     expect(primary._tag).toBe("AnalysisOutputError");
     expect(primary.message).toContain("not a documented match line");
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(projectAnalysisError(error)).toMatchObject({
       code: "cleanup_incomplete",
       details: {
         cleanup: "incomplete",
@@ -354,8 +395,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     });
     await expect(service.close()).resolves.toBeUndefined();
     expect(cleanupAttempts).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(resolvedAnalysisError(result.error)).toBe(primary);
+    expect(error.cleanupIncomplete).toBe(false);
+    expect(resolvedAnalysisError(error)).toBe(primary);
   });
 
   it("preserves malformed yara output as primary error when cancelled during process cleanup", async () => {
@@ -364,24 +405,20 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const launcher = observedCleanupLauncher(() =>
       controller.abort("cancelled during process cleanup"),
     );
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "garbage" },
-      launcher,
+    const service = stubMode(command, "garbage", launcher);
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisOutputError");
-    expect(result.error.message).toContain("not a documented match line");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.secondaryFailures).toEqual([
+    expect(error._tag).toBe("AnalysisOutputError");
+    expect(error.message).toContain("not a documented match line");
+    expect(error.cleanupIncomplete).toBe(false);
+    expect(error.secondaryFailures).toEqual([
       expect.objectContaining({ _tag: "AnalysisCancelledError" }),
     ]);
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(projectAnalysisError(error)).toMatchObject({
       details: {
         secondary_failures: [expect.objectContaining({ code: "cancelled" })],
       },
@@ -390,14 +427,14 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("stops output beyond max_output_bytes with the setting as its limit", async () => {
     const { sample, rule, service } = await fixture("flood");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [rule],
-      max_output_bytes: 4096,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule],
+        max_output_bytes: 4096,
+      }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       limit: expect.objectContaining({
         setting: "yara.max_output_bytes",
@@ -408,21 +445,21 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("stops a scan at command_timeout_ms", async () => {
     const { sample, rule, args, service } = await fixture("hang");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [rule],
-      command_timeout_ms: 300,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule],
+        command_timeout_ms: 300,
+      }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisTimeoutError",
       limit: expect.objectContaining({
         setting: "yara.command_timeout_ms",
         effective_value: 300,
       }),
     });
-    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupIncomplete).toBe(false);
     await expectProviderLaunchCleanup([
       { pid: await stubPid(args), cwd: undefined },
     ]);
@@ -464,19 +501,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         },
       };
     };
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "hang", YARA_STUB_ARGS: args },
-      launcher,
+    const service = stubMode(command, "hang", launcher, args);
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule],
+        command_timeout_ms: 300,
+      }),
     );
-    const first = await service.inspect({
-      path: sample,
-      rule_paths: [rule],
-      command_timeout_ms: 300,
-    });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.error.cleanupIncomplete).toBe(true);
+    expect(error.cleanupIncomplete).toBe(true);
     const pid = await stubPid(args);
     const second = await service.inspect({
       path: sample,
@@ -499,10 +532,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       YARA_STUB_MODE: "resolve",
       YARA_STUB_ARGS: args,
     });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
-    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    const { report } = await scan(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
     expect(report.matches.map((match) => match.rule)).toEqual(["ColonRule"]);
     expect(report.rule_files.map((file) => file.path)).toEqual([rule]);
   });
@@ -518,10 +550,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       YARA_STUB_MODE: "match",
       YARA_STUB_ARGS: args,
     });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
-    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    const { report } = await scan(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
     expect(report.warnings).toEqual([
       expect.stringContaining(
         `in ${rule}(2): string "$a" may slow down scanning`,
@@ -547,19 +578,11 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       }
       return interpreterLauncher(spawn);
     };
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "resolve", YARA_STUB_ARGS: args },
-      launcher,
-    );
+    const service = stubMode(command, "resolve", launcher, args);
     try {
-      const result = await service.inspect({
-        path: sample,
-        rule_paths: [rule],
-      });
-      expect(result.ok, JSON.stringify(result)).toBe(true);
-      if (!result.ok) return;
-      const report = yaraMatchesSchema.parse(result.value.normalized_result);
+      const { report } = await scan(
+        service.inspect({ path: sample, rule_paths: [rule] }),
+      );
       expect(report.matches.map((match) => match.rule)).toEqual(["HashedRule"]);
       expect(report.rule_files.map((file) => file.path)).toEqual([rule]);
     } finally {
@@ -592,19 +615,14 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       swapped = true;
       return interpreterLauncher(spawn);
     };
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "resolve", YARA_STUB_ARGS: args },
-      launcher,
-    );
+    const service = stubMode(command, "resolve", launcher, args);
     try {
-      const result = await service.inspect({
-        path: liveSample,
-        rule_paths: [liveRule],
-      });
-      expect(result.ok, JSON.stringify(result)).toBe(true);
-      if (!result.ok) return;
-      const report = yaraMatchesSchema.parse(result.value.normalized_result);
+      const { report } = await scan(
+        service.inspect({
+          path: liveSample,
+          rule_paths: [liveRule],
+        }),
+      );
       expect(report.matches.map((match) => match.rule)).toEqual(["HashedRule"]);
       expect(report.artifact).toEqual({
         path: liveSample,
@@ -658,14 +676,14 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     );
     const plainRule = join(rulesDir, "plain.yar");
     await writeFile(plainRule, "rule Plain { condition: true }\n");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [mainRule, plainRule, otherRule],
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [mainRule, plainRule, otherRule],
+      }),
+    );
+    expect(error.cleanupIncomplete).toBe(false);
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       conformsToInputContract: true,
       issues: [
@@ -718,13 +736,12 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const mainRule = join(rulesDir, "main.yar");
     const mainText = "rule MainRule { condition: CommonRule }\n";
     await writeFile(mainRule, mainText);
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [common, mainRule],
-    });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
-    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    const { report } = await scan(
+      service.inspect({
+        path: sample,
+        rule_paths: [common, mainRule],
+      }),
+    );
     expect(report.matches.map((match) => match.rule)).toEqual([
       "CommonRule",
       "MainRule",
@@ -737,10 +754,10 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("gives a duplicated string the scope-aware duplicate repair", async () => {
     const { sample, rule, service } = await fixture("duplicate-string");
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       issues: [
         {
@@ -759,10 +776,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { command, sample, rule } = await fixture("match");
     let firstRootPath: string | undefined;
     let firstCloseAttempts = 0;
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "match" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
+    const service = snapshotService(command, "match", {
       createRuntime: async () => {
         const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
         if (firstRootPath !== undefined) return real;
@@ -778,17 +792,16 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         };
       },
     });
-    const service = new YaraMatchesService(provider, process.env);
-    const first = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.error.cleanupIncomplete).toBe(true);
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
+    expect(error.cleanupIncomplete).toBe(true);
     expect(firstRootPath).toBeDefined();
-    expectRetainedMatches(first.error);
+    expectRetainedMatches(error);
     const second = await service.inspect({ path: sample, rule_paths: [rule] });
     expect(second.ok, JSON.stringify(second)).toBe(true);
     expect(firstCloseAttempts).toBe(2);
-    expect(first.error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupIncomplete).toBe(false);
     await expect(stat(firstRootPath!)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -801,15 +814,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const service = observedSnapshotService(command, "match", () => {
       controller.abort("cancelled during cleanup");
     });
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expectRetainedMatches(result.error);
+    expect(error._tag).toBe("AnalysisCancelledError");
+    expect(error.cleanupIncomplete).toBe(false);
+    expectRetainedMatches(error);
   });
 
   it("preserves primary error and attaches caller cancellation when cancelled during snapshot directory removal", async () => {
@@ -818,18 +831,18 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const service = observedSnapshotService(command, "compile", () => {
       controller.abort("cancelled during snapshot removal");
     });
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.secondaryFailures).toEqual([
+    expect(error._tag).toBe("AnalysisInputError");
+    expect(error.cleanupIncomplete).toBe(false);
+    expect(error.secondaryFailures).toEqual([
       expect.objectContaining({ _tag: "AnalysisCancelledError" }),
     ]);
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(projectAnalysisError(error)).toMatchObject({
       details: {
         secondary_failures: [expect.objectContaining({ code: "cancelled" })],
       },
@@ -847,55 +860,41 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         throw new Error("injected snapshot removal failure");
       }
     });
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cleanupIncomplete).toBe(true);
-    const primary = primaryAnalysisError(result.error);
+    expect(error.cleanupIncomplete).toBe(true);
+    const primary = primaryAnalysisError(error);
     expect(primary._tag).toBe("AnalysisInputError");
     expect(primary.secondaryFailures).toEqual([
       expect.objectContaining({ _tag: "AnalysisCancelledError" }),
     ]);
     await expect(service.close()).resolves.toBeUndefined();
     expect(closeAttempts).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupIncomplete).toBe(false);
   });
 
   it("retains completed Evidence when yara process cleanup fails and retries cleanup on close", async () => {
     const { command, sample, rule } = await fixture("match");
     let cleanupAttempts = 0;
-    const launcher: YaraLauncher = async (spawn) => {
-      const launched = await interpreterLauncher(spawn);
-      return {
-        ...launched,
-        cleanup: async () => {
-          cleanupAttempts += 1;
-          if (cleanupAttempts === 1) {
-            return {
-              cleaned: false,
-              reason: "injected yara process cleanup failure",
-            };
-          }
-          return cleanupOwnedProcessGroup(launched.ownership);
-        },
-      };
-    };
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "match" },
-      launcher,
+    const launcher = observedCleanupLauncher(() => {
+      cleanupAttempts += 1;
+      return cleanupAttempts === 1
+        ? { cleaned: false, reason: "injected yara process cleanup failure" }
+        : undefined;
+    });
+    const service = stubMode(command, "match", launcher);
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
     );
-    const first = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.error.cleanupIncomplete).toBe(true);
-    expectRetainedMatches(first.error);
+    expect(error.cleanupIncomplete).toBe(true);
+    expectRetainedMatches(error);
     await expect(service.close()).resolves.toBeUndefined();
     expect(cleanupAttempts).toBe(2);
-    expect(first.error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupIncomplete).toBe(false);
   });
 
   it("retains completed Evidence when cancelled during yara process cleanup", async () => {
@@ -904,20 +903,16 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const launcher = observedCleanupLauncher(() =>
       controller.abort("cancelled during process cleanup"),
     );
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "match" },
-      launcher,
+    const service = stubMode(command, "match", launcher);
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expectRetainedMatches(result.error);
+    expect(error._tag).toBe("AnalysisCancelledError");
+    expect(error.cleanupIncomplete).toBe(false);
+    expectRetainedMatches(error);
   });
 
   it("does not retain unverified matches on process cleanup cancellation when a rule snapshot changed", async () => {
@@ -926,24 +921,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const launcher = observedCleanupLauncher(() =>
       controller.abort("cancelled during process cleanup"),
     );
-    const service = stubService(
-      command,
-      { ...process.env, YARA_STUB_MODE: "mutate-rule" },
-      launcher,
+    const service = stubMode(command, "mutate-rule", launcher);
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path: sample,
-      sha256: createHash("sha256").update(SAMPLE).digest("hex"),
-      bytes: SAMPLE.length,
-    });
+    expect(error._tag).toBe("AnalysisCancelledError");
+    expect(error.partialObservation).toEqual(snapshotHash(sample, SAMPLE));
   });
 
   const abortDuringFinalSnapshotVerification = (
@@ -989,15 +975,11 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { command, sample, rule } = await fixture("match");
     const controller = new AbortController();
     let abortedDuringVerification = false;
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "match" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
+    const service = snapshotService(command, "match", {
       openSnapshotFile: abortDuringFinalSnapshotVerification(controller, () => {
         abortedDuringVerification = true;
       }),
     });
-    const service = new YaraMatchesService(provider, process.env);
     const result = await service.inspect(
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
@@ -1014,15 +996,11 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { command, sample, rule } = await fixture("mutate-rule");
     const controller = new AbortController();
     let abortedDuringVerification = false;
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "mutate-rule" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
+    const service = snapshotService(command, "mutate-rule", {
       openSnapshotFile: abortDuringFinalSnapshotVerification(controller, () => {
         abortedDuringVerification = true;
       }),
     });
-    const service = new YaraMatchesService(provider, process.env);
     const result = await service.inspect(
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
@@ -1032,12 +1010,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path: sample,
-      sha256: createHash("sha256").update(SAMPLE).digest("hex"),
-      bytes: SAMPLE.length,
-    });
+    expect(result.error.partialObservation).toEqual(
+      snapshotHash(sample, SAMPLE),
+    );
   });
 
   it("closes staged file handles before removing the snapshot root and retries in order", async () => {
@@ -1046,10 +1021,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     let firstRootPath: string | undefined;
     let failedHandleOnce = false;
     let handleCloseAttempts = 0;
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "match" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
+    const service = snapshotService(command, "match", {
       createRuntime: async () => {
         const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
         if (firstRootPath !== undefined) return real;
@@ -1066,30 +1038,21 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         const handle = await open(path, "wx", 0o600);
         if (failedHandleOnce || !path.endsWith("rule-0.yar")) return handle;
         failedHandleOnce = true;
-        return new Proxy(handle, {
-          get(target, property, receiver) {
-            if (property === "close") {
-              return async () => {
-                handleCloseAttempts += 1;
-                if (handleCloseAttempts === 1) {
-                  events.push("handle-close-fail");
-                  throw new Error("injected staged handle close failure");
-                }
-                events.push("handle-close-ok");
-                return target.close();
-              };
-            }
-            const value = Reflect.get(target, property, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
+        return withClose(handle, async (target) => {
+          handleCloseAttempts += 1;
+          if (handleCloseAttempts === 1) {
+            events.push("handle-close-fail");
+            throw new Error("injected staged handle close failure");
+          }
+          events.push("handle-close-ok");
+          return target.close();
         });
       },
     });
-    const service = new YaraMatchesService(provider, process.env);
-    const first = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.error.cleanupIncomplete).toBe(true);
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
+    expect(error.cleanupIncomplete).toBe(true);
     expect(events).toEqual(["handle-close-fail"]);
     expect(firstRootPath).toBeDefined();
     await expect(stat(firstRootPath!)).resolves.toBeDefined();
@@ -1099,7 +1062,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       "handle-close-ok",
       "root-close",
     ]);
-    expect(first.error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupIncomplete).toBe(false);
     await expect(stat(firstRootPath!)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -1109,85 +1072,51 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { command, sample, rule } = await fixture("match");
     let failedCloseOnce = false;
     let closeAttempts = 0;
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "match" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
+    const service = snapshotService(command, "match", {
       openSnapshotFile: async (path) => {
         const handle = await open(path, "wx", 0o600);
         if (failedCloseOnce || !path.endsWith("target.bin")) return handle;
         failedCloseOnce = true;
-        return new Proxy(handle, {
-          get(target, property, receiver) {
-            if (property === "close") {
-              return async () => {
-                closeAttempts += 1;
-                if (closeAttempts === 1)
-                  throw new Error("injected target handle close failure");
-                return target.close();
-              };
-            }
-            const value = Reflect.get(target, property, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
+        return withClose(handle, async (target) => {
+          closeAttempts += 1;
+          if (closeAttempts === 1)
+            throw new Error("injected target handle close failure");
+          return target.close();
         });
       },
     });
-    const service = new YaraMatchesService(provider, process.env);
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path: sample,
-      sha256: createHash("sha256").update(SAMPLE).digest("hex"),
-      bytes: SAMPLE.length,
-    });
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
+    expect(error.cleanupIncomplete).toBe(true);
+    expect(error.partialObservation).toEqual(snapshotHash(sample, SAMPLE));
     await expect(service.close()).resolves.toBeUndefined();
     expect(closeAttempts).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupIncomplete).toBe(false);
   });
 
   it("retains completed target file identity when cancelled during target snapshot handle close", async () => {
     const { command, sample, rule } = await fixture("match");
     const controller = new AbortController();
-    const provider = new YaraMatchesProvider({
-      environment: { ...process.env, YARA_STUB_MODE: "match" },
-      selectCommand: () => ok(command),
-      launcher: interpreterLauncher,
+    const service = snapshotService(command, "match", {
       openSnapshotFile: async (path) => {
         const handle = await open(path, "wx", 0o600);
         if (!path.endsWith("target.bin")) return handle;
-        return new Proxy(handle, {
-          get(target, property, receiver) {
-            if (property === "close") {
-              return async () => {
-                controller.abort("cancelled during target handle close");
-                return target.close();
-              };
-            }
-            const value = Reflect.get(target, property, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
+        return withClose(handle, async (target) => {
+          controller.abort("cancelled during target handle close");
+          return target.close();
         });
       },
     });
-    const service = new YaraMatchesService(provider, process.env);
-    const result = await service.inspect(
-      { path: sample, rule_paths: [rule] },
-      { signal: controller.signal },
+    const error = await refusal(
+      service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      ),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path: sample,
-      sha256: createHash("sha256").update(SAMPLE).digest("hex"),
-      bytes: SAMPLE.length,
-    });
+    expect(error._tag).toBe("AnalysisCancelledError");
+    expect(error.cleanupIncomplete).toBe(false);
+    expect(error.partialObservation).toEqual(snapshotHash(sample, SAMPLE));
   });
 
   it("retains completed rule identity when rule source handle close fails", async () => {
@@ -1219,35 +1148,23 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       YARA_STUB_MODE: "match",
     });
     try {
-      const result = await service.inspect({
-        path: sample,
-        rule_paths: [rule, second],
-      });
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error.cleanupIncomplete).toBe(true);
-      const expectedSecondObservation = {
-        kind: "file-snapshot-hash",
-        path: second,
-        sha256: createHash("sha256").update(secondText).digest("hex"),
-        bytes: Buffer.byteLength(secondText),
-      };
+      const error = await refusal(
+        service.inspect({
+          path: sample,
+          rule_paths: [rule, second],
+        }),
+      );
+      expect(error.cleanupIncomplete).toBe(true);
+      const expectedSecondObservation = snapshotHash(second, secondText);
       const expectedFirstRuleObservation = {
         argument: "rule_paths[0]",
-        observation: {
-          kind: "file-snapshot-hash",
-          path: rule,
-          sha256: createHash("sha256").update(RULE).digest("hex"),
-          bytes: Buffer.byteLength(RULE),
-        },
+        observation: snapshotHash(rule, RULE),
       };
-      expect(result.error.partialObservation).toEqual(
-        expectedSecondObservation,
-      );
-      expect(result.error.argumentObservations).toEqual([
+      expect(error.partialObservation).toEqual(expectedSecondObservation);
+      expect(error.argumentObservations).toEqual([
         expectedFirstRuleObservation,
       ]);
-      expect(projectAnalysisError(result.error)).toMatchObject({
+      expect(projectAnalysisError(error)).toMatchObject({
         details: {
           partial_observation: expectedSecondObservation,
           argument_observations: [expectedFirstRuleObservation],
@@ -1255,7 +1172,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       });
       await expect(service.close()).resolves.toBeUndefined();
       expect(closeAttempts).toBe(2);
-      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupIncomplete).toBe(false);
     } finally {
       closeSpy.mockRestore();
       await service.close();
@@ -1288,35 +1205,18 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       YARA_STUB_MODE: "match",
     });
     try {
-      const result = await service.inspect({
-        path: sample,
-        rule_paths: [rule],
-      });
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error.cleanupIncomplete).toBe(true);
-      const expectedTargetObservation = {
-        kind: "file-snapshot-hash",
-        path: sample,
-        sha256: createHash("sha256").update(SAMPLE).digest("hex"),
-        bytes: SAMPLE.length,
-      };
+      const error = await refusal(
+        service.inspect({ path: sample, rule_paths: [rule] }),
+      );
+      expect(error.cleanupIncomplete).toBe(true);
+      const expectedTargetObservation = snapshotHash(sample, SAMPLE);
       const expectedRuleObservation = {
         argument: "rule_paths[0]",
-        observation: {
-          kind: "file-snapshot-hash",
-          path: rule,
-          sha256: createHash("sha256").update(RULE).digest("hex"),
-          bytes: Buffer.byteLength(RULE),
-        },
+        observation: snapshotHash(rule, RULE),
       };
-      expect(result.error.partialObservation).toEqual(
-        expectedTargetObservation,
-      );
-      expect(result.error.argumentObservations).toEqual([
-        expectedRuleObservation,
-      ]);
-      expect(projectAnalysisError(result.error)).toMatchObject({
+      expect(error.partialObservation).toEqual(expectedTargetObservation);
+      expect(error.argumentObservations).toEqual([expectedRuleObservation]);
+      expect(projectAnalysisError(error)).toMatchObject({
         details: {
           partial_observation: expectedTargetObservation,
           argument_observations: [expectedRuleObservation],
@@ -1324,7 +1224,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       });
       await expect(service.close()).resolves.toBeUndefined();
       expect(closeAttempts).toBe(2);
-      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupIncomplete).toBe(false);
     } finally {
       closeSpy.mockRestore();
       await service.close();
@@ -1366,18 +1266,15 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       const createRuntime = vi.spyOn(PrivateRuntimeRoot, "create");
       try {
         const service = createYaraMatchesService(environment(root));
-        const result = await service.inspect({
-          path: sample,
-          rule_paths: [rule],
-        });
-        expect(result.ok).toBe(false);
-        if (result.ok) return;
+        const error = await refusal(
+          service.inspect({ path: sample, rule_paths: [rule] }),
+        );
         expect(createRuntime).not.toHaveBeenCalled();
-        expect(result.error.partialObservation).toBeUndefined();
-        expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-        expect(result.error.message).toContain(reason);
-        expect(result.error.userMessage).toContain("REA_YARA_COMMAND");
-        expect(result.error.userMessage).toContain("brew install yara-x");
+        expect(error.partialObservation).toBeUndefined();
+        expect(error._tag).toBe("AnalysisCapabilityUnavailableError");
+        expect(error.message).toContain(reason);
+        expect(error.userMessage).toContain("REA_YARA_COMMAND");
+        expect(error.userMessage).toContain("brew install yara-x");
       } finally {
         createRuntime.mockRestore();
       }
@@ -1405,31 +1302,24 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   it("retains completed rule identities when a later rule file fails admission", async () => {
     const { root, sample, rule, args, service } = await fixture("match");
     const missing = join(root, "missing.yar");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [rule, missing],
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule, missing],
+      }),
+    );
     await expect(readFile(args)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(result.error).toMatchObject({
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       issues: [expect.objectContaining({ path: ["rule_paths", 1] })],
     });
-    expect(result.error.partialObservation).toBeUndefined();
+    expect(error.partialObservation).toBeUndefined();
     const expectedRuleObservation = {
       argument: "rule_paths[0]",
-      observation: {
-        kind: "file-snapshot-hash",
-        path: rule,
-        sha256: createHash("sha256").update(RULE).digest("hex"),
-        bytes: Buffer.byteLength(RULE),
-      },
+      observation: snapshotHash(rule, RULE),
     };
-    expect(result.error.argumentObservations).toEqual([
-      expectedRuleObservation,
-    ]);
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(error.argumentObservations).toEqual([expectedRuleObservation]);
+    expect(projectAnalysisError(error)).toMatchObject({
       details: {
         argument_observations: [expectedRuleObservation],
       },
@@ -1442,40 +1332,30 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const second = join(root, "second.yar");
     await writeFile(second, secondText);
     const missingTarget = join(root, "missing-target.bin");
-    const result = await service.inspect({
-      path: missingTarget,
-      rule_paths: [rule, second],
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const error = await refusal(
+      service.inspect({
+        path: missingTarget,
+        rule_paths: [rule, second],
+      }),
+    );
     await expect(readFile(args)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(result.error).toMatchObject({
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       issues: [expect.objectContaining({ path: ["path"] })],
     });
-    expect(result.error.partialObservation).toBeUndefined();
+    expect(error.partialObservation).toBeUndefined();
     const expectedRuleObservations = [
       {
         argument: "rule_paths[0]",
-        observation: {
-          kind: "file-snapshot-hash",
-          path: rule,
-          sha256: createHash("sha256").update(RULE).digest("hex"),
-          bytes: Buffer.byteLength(RULE),
-        },
+        observation: snapshotHash(rule, RULE),
       },
       {
         argument: "rule_paths[1]",
-        observation: {
-          kind: "file-snapshot-hash",
-          path: second,
-          sha256: createHash("sha256").update(secondText).digest("hex"),
-          bytes: Buffer.byteLength(secondText),
-        },
+        observation: snapshotHash(second, secondText),
       },
     ];
-    expect(result.error.argumentObservations).toEqual(expectedRuleObservations);
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(error.argumentObservations).toEqual(expectedRuleObservations);
+    expect(projectAnalysisError(error)).toMatchObject({
       details: {
         argument_observations: expectedRuleObservations,
       },
@@ -1484,14 +1364,14 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("refuses a scanned file larger than max_file_bytes with required_value", async () => {
     const { sample, rule, service } = await fixture("match");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [rule],
-      max_file_bytes: 8,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule],
+        max_file_bytes: 8,
+      }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       limit: expect.objectContaining({
         parameter: "max_file_bytes",
@@ -1499,33 +1379,24 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         required_value: Buffer.byteLength(RULE),
       }),
     });
-    const largeSampleOnly = await service.inspect({
-      path: sample,
-      rule_paths: [rule],
-      max_file_bytes: Buffer.byteLength(RULE),
+    const target = join(dirname(sample), "large.bin");
+    await writeFile(target, Buffer.alloc(Buffer.byteLength(RULE) + 17));
+    expect(
+      await refusal(
+        service.inspect({
+          path: target,
+          rule_paths: [rule],
+          max_file_bytes: Buffer.byteLength(RULE),
+        }),
+      ),
+    ).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: {
+        parameter: "max_file_bytes",
+        effective_value: Buffer.byteLength(RULE),
+        required_value: Buffer.byteLength(RULE) + 17,
+      },
     });
-    if (SAMPLE.length > Buffer.byteLength(RULE)) {
-      expect(largeSampleOnly.ok).toBe(false);
-    } else {
-      const largeTarget = join(dirname(sample), "large.bin");
-      await writeFile(largeTarget, Buffer.alloc(Buffer.byteLength(RULE) + 17));
-      const targetResult = await service.inspect({
-        path: largeTarget,
-        rule_paths: [rule],
-        max_file_bytes: Buffer.byteLength(RULE),
-      });
-      expect(targetResult.ok).toBe(false);
-      if (!targetResult.ok) {
-        expect(targetResult.error).toMatchObject({
-          _tag: "AnalysisResourceConstraintError",
-          limit: expect.objectContaining({
-            parameter: "max_file_bytes",
-            effective_value: Buffer.byteLength(RULE),
-            required_value: Buffer.byteLength(RULE) + 17,
-          }),
-        });
-      }
-    }
   });
 
   it("refuses matches when the scanned file changes during the scan", async () => {
@@ -1540,24 +1411,19 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { root, sample, rule, service } = await fixture("mutate-rule");
     const second = join(root, "second.yar");
     await writeFile(second, "rule Second { condition: true }\n");
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: [rule, second],
-    });
-    expect(result.ok, JSON.stringify(result)).toBe(false);
-    if (result.ok) return;
-    const expectedObservation = {
-      kind: "file-snapshot-hash",
-      path: sample,
-      sha256: createHash("sha256").update(SAMPLE).digest("hex"),
-      bytes: SAMPLE.length,
-    };
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: [rule, second],
+      }),
+    );
+    const expectedObservation = snapshotHash(sample, SAMPLE);
+    expect(error).toMatchObject({
       _tag: "AnalysisArtifactChangedError",
       path: second,
       partialObservation: expectedObservation,
     });
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(projectAnalysisError(error)).toMatchObject({
       code: "artifact_changed",
       details: {
         path: second,
@@ -1568,13 +1434,13 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("refuses paths containing line breaks", async () => {
     const { root, rule, service } = await fixture("match");
-    const result = await service.inspect({
-      path: join(root, "two\nlines.bin"),
-      rule_paths: [rule],
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: join(root, "two\nlines.bin"),
+        rule_paths: [rule],
+      }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       issues: [expect.objectContaining({ path: ["path"] })],
     });
@@ -1589,9 +1455,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       YARA_STUB_MODE: "match",
       YARA_STUB_ARGS: args,
     });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    await scan(service.inspect({ path: sample, rule_paths: [rule] }));
     expect(JSON.parse(await readFile(args, "utf8")).cwd).toBe(
       parse(sample).root,
     );
@@ -1700,12 +1564,12 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
       YARA_X_RECORDINGS.matches,
       ["matches"],
     );
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: rulePaths,
-    });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    const { evidence, report } = await scan(
+      service.inspect({
+        path: sample,
+        rule_paths: rulePaths,
+      }),
+    );
     const argv = await recordedArgs(args);
     expect(argv.slice(0, 6)).toEqual([
       "scan",
@@ -1717,12 +1581,11 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
     ]);
     expect(argv[6]).toMatch(/^rea:.+rule-0\.yar$/u);
     expect(argv).toHaveLength(8);
-    expect(result.value.provider).toEqual({
+    expect(evidence.provider).toEqual({
       id: "yara.command",
       name: "YARA-X yr command",
       version: null,
     });
-    const report = yaraMatchesSchema.parse(result.value.normalized_result);
     expect(report.implementation).toBe("yara-x");
     expect(report.matches.map(({ rule }) => rule)).toEqual([
       "Hello",
@@ -1765,14 +1628,14 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
       YARA_X_RECORDINGS.unreadable,
       ["matches"],
     );
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: rulePaths,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("ProviderAdapterError");
-    expect(result.error.diagnostics).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: rulePaths,
+      }),
+    );
+    expect(error._tag).toBe("ProviderAdapterError");
+    expect(error.diagnostics).toMatchObject({
       exit_code: 0,
       reported_errors: [expect.stringContaining(`scanning "${sample}"`)],
       scan_errors: [
@@ -1780,8 +1643,7 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
       ],
     });
     expect(
-      (result.error.partialObservation as { matches?: unknown } | undefined)
-        ?.matches,
+      (error.partialObservation as { matches?: unknown } | undefined)?.matches,
     ).toBeUndefined();
   });
 
@@ -1790,13 +1652,13 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
       YARA_X_RECORDINGS.two,
       ["syntax", "undefined"],
     );
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: rulePaths,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: rulePaths,
+      }),
+    );
+    expect(error).toMatchObject({
       _tag: "AnalysisInputError",
       issues: [
         {
@@ -1809,8 +1671,8 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
         },
       ],
     });
-    expect(result.error.userMessage).toMatch(/^yr could not compile/u);
-    expect(result.error.diagnostics).toMatchObject({
+    expect(error.userMessage).toMatch(/^yr could not compile/u);
+    expect(error.diagnostics).toMatchObject({
       compile_errors: [{ kind: "syntax" }, { kind: "undefined" }],
     });
   });
@@ -1820,14 +1682,14 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
       { ...YARA_X_RECORDINGS.matches, stdout: "Hello /snapshot/matches.bin\n" },
       ["matches"],
     );
-    const result = await service.inspect({
-      path: sample,
-      rule_paths: rulePaths,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisOutputError");
-    expect(result.error.message).toContain(
+    const error = await refusal(
+      service.inspect({
+        path: sample,
+        rule_paths: rulePaths,
+      }),
+    );
+    expect(error._tag).toBe("AnalysisOutputError");
+    expect(error.message).toContain(
       "yr stdout record 1 is not a documented match record: stdout is not a sequence of JSON records.",
     );
   });
@@ -1837,13 +1699,13 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
     const yaraX = await yaraXFixture(YARA_X_RECORDINGS.matches, []);
     const rule = join(yaraX.root, "glued.yar");
     await writeFile(rule, source);
-    const refused = await yaraX.service.inspect({
-      path: yaraX.sample,
-      rule_paths: [rule],
-    });
-    expect(refused.ok).toBe(false);
-    if (refused.ok) return;
-    expect(refused.error.diagnostics).toMatchObject({
+    const error = await refusal(
+      yaraX.service.inspect({
+        path: yaraX.sample,
+        rule_paths: [rule],
+      }),
+    );
+    expect(error.diagnostics).toMatchObject({
       include_directives: [
         {
           rule_path_index: 0,
@@ -1894,16 +1756,13 @@ describe("selecting the YARA implementation", () => {
     async ({ names, implementation, name }) => {
       const { bin, sample, rule } = await commandDirectory(names);
       const service = createYaraMatchesService({ PATH: bin });
-      const result = await service.inspect({
-        path: sample,
-        rule_paths: [rule],
-      });
-      expect(result.ok, JSON.stringify(result)).toBe(true);
-      if (!result.ok) return;
+      const { evidence } = await scan(
+        service.inspect({ path: sample, rule_paths: [rule] }),
+      );
       expect(
-        yaraMatchesSchema.parse(result.value.normalized_result).implementation,
+        yaraMatchesSchema.parse(evidence.normalized_result).implementation,
       ).toBe(implementation);
-      expect(result.value.provider.name).toBe(name);
+      expect(evidence.provider.name).toBe(name);
       await service.close();
     },
   );
@@ -1914,11 +1773,11 @@ describe("selecting the YARA implementation", () => {
       PATH: bin,
       REA_YARA_COMMAND: join(bin, "yr"),
     });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    const { evidence } = await scan(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
     expect(
-      yaraMatchesSchema.parse(result.value.normalized_result).implementation,
+      yaraMatchesSchema.parse(evidence.normalized_result).implementation,
     ).toBe("yara-x");
     await service.close();
   });
