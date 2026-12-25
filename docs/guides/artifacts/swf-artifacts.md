@@ -275,6 +275,20 @@ distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
 
+When a function builds an array from calls, REA saves each result in
+the order the calls run. For example, if the movie calls `right()` and
+then `left()`, the array holds the result of `left()` first.
+
+```actionscript
+var element2 = right();
+var element1 = left();
+trace([element1, element2]);
+```
+
+This requires a straight-line expression. REA stops if a temporary
+would hide another name or a call would move ahead of a pending read.
+It leaves calls inside object literals and argument lists unsupported.
+
 MTASC pushes object properties in source order. REA keeps that order so
 recompiling the listing with MTASC preserves the order in which a
 `for…in` loop visits the keys.
@@ -742,8 +756,11 @@ A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
-REA follows a table that tests one register against distinct signed
-bytes or strings in case order. The table can jump to a default label
+REA follows a table that tests one register against distinct numbers
+or strings in case order. Numeric labels can be signed bytes, signed
+shorts, integers, unsigned integers or finite doubles. Two encodings
+of the same number count as a duplicate label.
+The table can jump to a default label
 or fall through to the shared exit. Without a default, the last case
 must jump directly over the table to that exit. Strict comparisons
 keep the number 10 separate from the string `"10"`. REA reads at most
@@ -1196,8 +1213,9 @@ When the WAV would exceed that allowance, `conversion_limits` on the
 original sound lists each blocking parameter, its effective value and
 the minimum needed for this sound, including earlier conversions and WAV
 padding. Raise the listed values within the supported range and inspect
-again. Unsupported formats and mismatched sample counts keep their raw
-data without a limit warning.
+again. Defined codecs without a converter and mismatched sample counts
+keep their raw data without a limit warning. REA rejects a movie with a
+reserved event sound format (7–10 or 12–15) and reports the format number.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
@@ -1255,7 +1273,8 @@ and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
-unreadable. A damaged header ends the previous stream. REA skips blocks
+unreadable. A header with an invalid length or nonzero reserved bits
+ends the previous stream. The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block
 per frame in each stream. These cases mark coverage as `unknown` and leave
 later entries available when the tag boundaries are intact.

@@ -328,14 +328,11 @@ class SwfTags {
           HEADER_BYTES + tagOffset,
           HEADER_BYTES + payloadOffset,
         );
-        if (!sound)
-          return malformed(
-            "SWF DefineSound has an incomplete header or reserved character ID.",
-          );
-        const id = sound.metadata.character_id;
+        if (!sound.ok) return malformed(sound.error);
+        const id = sound.value.metadata.character_id;
         if (this.sounds.has(id))
           return malformed("SWF DefineSound repeats a character ID.");
-        this.sounds.set(id, sound);
+        this.sounds.set(id, sound.value);
         break;
       }
       case DEFINE_BINARY_DATA: {
@@ -539,17 +536,23 @@ const readTags = (
           ? ok(undefined)
           : malformed("SWF End must be empty and finish its tag stream.");
       if (code === SOUND_STREAM_HEAD || code === SOUND_STREAM_HEAD_2) {
-        stream = SwfSoundStream.read(
+        const header = SwfSoundStream.read(
           code,
           body.subarray(offset, end),
           HEADER_BYTES + tagOffset,
           spriteId,
         );
-        if (stream) tags.soundStreams.push(stream);
-        else
+        if (header.ok) {
+          stream = header.value;
+          tags.soundStreams.push(stream);
+        } else {
+          stream = undefined;
           tags.streamLimitations.add(
-            "An SWF sound stream header has an invalid length and was skipped.",
+            header.error === "reserved-bits"
+              ? "An SWF sound stream header has nonzero reserved bits and was skipped."
+              : "An SWF sound stream header has an invalid length and was skipped.",
           );
+        }
       } else if (code === SOUND_STREAM_BLOCK) {
         const block = stream?.addBlock(
           frame,

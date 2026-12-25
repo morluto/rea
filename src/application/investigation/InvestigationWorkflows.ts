@@ -35,7 +35,10 @@ import {
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { resolveEvidenceRequest } from "../EvidenceInputResolver.js";
-import type { EvidenceReader } from "./InvestigationRecordPort.js";
+import type {
+  EvidenceReader,
+  InvestigationRecordPort,
+} from "./InvestigationRecordPort.js";
 import type { EvidenceWorkflowExecution } from "./EvidenceWorkflowExecution.js";
 import { resolveInvestigationEvidenceClosure } from "./InvestigationEvidence.js";
 import { workflowUnknownInput } from "./WorkflowUnknown.js";
@@ -268,8 +271,8 @@ export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
 export const verifyReconstructionEvidence = async (
   input: unknown,
   reader: Pick<
-    EvidenceReader,
-    "evidenceForAnalysis" | "immutableEvidenceBundle"
+    InvestigationRecordPort,
+    "evidenceForAnalysis" | "snapshotEvidenceBundle"
   >,
   signal: AbortSignal,
 ): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
@@ -284,9 +287,16 @@ export const verifyReconstructionEvidence = async (
       ),
     );
   try {
+    const snapshot = await reader.snapshotEvidenceBundle(
+      "verify_reconstruction",
+      signal,
+    );
+    if (!snapshot.ok) return snapshot;
+    if (signal.aborted)
+      return err(cancelledBy("verify_reconstruction", signal));
     const steps = verifyReconstructionSteps(
       parsed.data.specification,
-      reader.immutableEvidenceBundle(),
+      snapshot.value,
     );
     let step = steps.next();
     while (!step.done) {

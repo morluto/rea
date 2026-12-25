@@ -3005,8 +3005,10 @@ include that family. Ask the user before changing the selection. When one focuse
 pack covers the current selection and all the missing families, REA
 suggests it. For example, with only `session` selected, asking for
 `inspect_web_page` and `inspect_electron_page` together suggests `web`.
-If no focused pack fits, add the missing families to the current list.
-For a single missing family, REA also offers `all` in that case.
+If no single focused pack fits, REA gives a setup command with the current
+families and just the missing ones. For example, if you selected
+`managed,session` and need `inspect_analysis_view`, the command uses
+`--tool-families managed,session,application`.
 
 A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
