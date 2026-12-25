@@ -3,7 +3,7 @@ import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -19,6 +19,7 @@ import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
 import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
+import * as analysisViewService from "../../../src/application/analysisView/AnalysisViewService.js";
 import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -507,11 +508,20 @@ it("commits no session facts when cancelled after the trace completes", async ()
     JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
   );
   if (!traceExecution.ok) throw traceExecution.error;
-  const before = session.exportEvidenceBundle();
-  for (const view of [undefined, { kind: "summary" } as const]) {
-    const cancelled = new AbortController();
-    cancelled.abort(new Error("client cancelled"));
-    const delivered = await deliverApplicationExecution(
+  const inspectView = analysisViewService.inspectAnalysisViewValidated;
+  const projector = vi.spyOn(
+    analysisViewService,
+    "inspectAnalysisViewValidated",
+  );
+  onTestFinished(async () => {
+    projector.mockRestore();
+    await session.close();
+  });
+  const deliver = (
+    view: { readonly kind: "summary" } | undefined,
+    signal: AbortSignal,
+  ) =>
+    deliverApplicationExecution(
       createToolResultDelivery(undefined),
       {
         evidenceById: (id) => session.evidenceById(id),
@@ -520,13 +530,48 @@ it("commits no session facts when cancelled after the trace completes", async ()
       toolContract("trace_application_feature"),
       settledExecution(traceExecution.value),
       view,
-      cancelled.signal,
+      signal,
     );
+  const before = session.exportEvidenceBundle();
+  for (const [view, queued] of [
+    [undefined, false],
+    [{ kind: "summary" }, false],
+    [{ kind: "summary" }, true],
+  ] as const) {
+    const cancelled = new AbortController();
+    const abort = () => cancelled.abort(new Error("client cancelled"));
+    if (queued) setImmediate(abort);
+    else abort();
+    const delivered = await deliver(view, cancelled.signal);
     expect(parseMcpToolError(delivered)).toMatchObject({
       error: { code: "cancelled" },
     });
     expect(session.exportEvidenceBundle()).toEqual(before);
+    expect(projector).not.toHaveBeenCalled();
   }
+  const duringProjection = new AbortController();
+  projector.mockImplementationOnce((...args) => {
+    const result = inspectView(...args);
+    setImmediate(() => duringProjection.abort(new Error("client cancelled")));
+    return result;
+  });
+  const interrupted = await deliver(
+    { kind: "summary" },
+    duringProjection.signal,
+  );
+  expect(parseMcpToolError(interrupted)).toMatchObject({
+    error: { code: "cancelled" },
+  });
+  expect(session.exportEvidenceBundle()).toEqual(before);
+  expect(projector).toHaveBeenCalledOnce();
+
+  projector.mockClear();
+  const active = await deliver(
+    { kind: "summary" },
+    new AbortController().signal,
+  );
+  expect(active.isError).not.toBe(true);
+  expect(projector).toHaveBeenCalledOnce();
 });
 
 it.each(["ordinary", "oversized-singleton"] as const)(

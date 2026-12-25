@@ -409,6 +409,7 @@ describe("AndroidDtboArtifactReader", () => {
     try {
       await expect(collectEntries(refused)).rejects.toMatchObject({
         reason: "limit",
+        boundary: "capacity",
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
           effective_value: 191,

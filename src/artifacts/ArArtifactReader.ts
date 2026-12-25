@@ -206,7 +206,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
       const storedBytes = external ? 0 : size;
       const memberEnd = offset + AR_HEADER_BYTES + storedBytes;
       if (memberEnd > fileSize) {
-        limitations.push(`Truncated ar member at byte ${String(offset)}.`);
+        const available = fileSize - (offset + AR_HEADER_BYTES);
+        limitations.push(
+          `Truncated ar member at byte ${String(offset)}: the header declares ${String(storedBytes)} byte(s) of member data, but only ${String(available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+        );
         break;
       }
       if (isNameTable) {

@@ -174,7 +174,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
       ))
         admit(entry);
     }
-    expansion.admit(location.length, this.expandedBytes, "capacity");
+    expansion.admit(location.length, this.expandedBytes);
     this.#admission = undefined;
     return {
       entries: [...entries.values()],
