@@ -53,6 +53,12 @@ interface PendingDirectory {
   readonly sourcePath: string;
 }
 
+interface FileLayout {
+  readonly firstStored: Ext4Segment | undefined;
+  readonly segments: number;
+  readonly holes: number;
+}
+
 interface NamedNode {
   readonly inode: Ext4Inode;
   readonly name: Buffer;
@@ -157,7 +163,7 @@ export class Ext4ArtifactReader extends PositionalArtifactReader<
     });
     return artifactSegmentSource(
       EXT4_FORMAT,
-      () => volume.segments(inode),
+      volume.segments(inode),
       carrier,
       member,
     );
@@ -287,8 +293,10 @@ class Ext4Tree {
     const { blockSize, features } = this.volume.superblock;
     this.#chargeDirectories(directory.size);
     let position = 0;
-    for (const { offset, length } of await this.volume.segments(directory)) {
-      if (offset !== null)
+    let missing = 0;
+    for await (const { offset, length } of this.volume.segments(directory)) {
+      if (offset === null) missing += length;
+      else
         for (let at = 0; at < length; at += blockSize) {
           const block = await this.volume.read(
             offset + at,
@@ -304,6 +312,12 @@ class Ext4Tree {
         `directory inode ${String(directory.number)} has size ${String(directory.size)}, which is not a whole number of blocks`,
         directory.offset + 4,
         "i_size",
+      );
+    if (missing > 0)
+      throw ext4Malformed(
+        `directory inode ${String(directory.number)} has no blocks for ${String(missing)} of its ${String(directory.size)} bytes`,
+        directory.offset + 0x28,
+        "i_block",
       );
   }
 
@@ -371,19 +385,9 @@ class Ext4Tree {
     const { inode } = node;
     this.fileCount += 1;
     const adapterKey = this.#nextKey();
-    let segments: readonly Ext4Segment[];
+    let content: FileLayout;
     try {
-      segments = await this.volume.segments(inode);
-      const last = segments.find(
-        ({ offset, length }) =>
-          offset !== null && offset + length > this.fileSize,
-      );
-      if (last !== undefined)
-        throw ext4Malformed(
-          `file data at byte ${String(last.offset)} is past the ${String(this.fileSize)} available image bytes`,
-          last.offset ?? 0,
-          "i_block",
-        );
+      content = await this.#layout(inode);
     } catch (cause: unknown) {
       const reason = problemDetail(cause);
       this.#contents.add(`${node.path}: ${reason}`);
@@ -396,17 +400,15 @@ class Ext4Tree {
       });
       return;
     }
-    const stored = segments.filter(({ offset }) => offset !== null);
-    const firstStored = stored[0];
-    const empty = segments.length === 0;
-    const contiguous = segments.length === 1 && firstStored !== undefined;
+    const { firstStored, segments, holes } = content;
+    const empty = segments === 0;
+    const contiguous = segments === 1 && firstStored !== undefined;
     if (!contiguous) this.content.assembled.set(adapterKey, inode);
     if (inode.encrypted) this.#contents.add(`${node.path}: encrypted`);
     else this.expansion.add(inode.size);
     this.#push(node, {
       kind: "file",
       declaredSize: inode.size,
-      encrypted: inode.encrypted,
       byteOffset: firstStored?.offset ?? null,
       ...(contiguous || firstStored === undefined
         ? {}
@@ -416,10 +418,32 @@ class Ext4Tree {
         ? "empty"
         : contiguous
           ? "contiguous"
-          : stored.length === segments.length
+          : holes === 0
             ? "fragmented"
             : "sparse",
     });
+  }
+
+  async #layout(inode: Ext4Inode): Promise<FileLayout> {
+    let firstStored: Ext4Segment | undefined;
+    let segments = 0;
+    let holes = 0;
+    for await (const segment of this.volume.segments(inode)) {
+      const { offset, length } = segment;
+      segments += 1;
+      if (offset === null) {
+        holes += 1;
+        continue;
+      }
+      if (offset + length > this.fileSize)
+        throw ext4Malformed(
+          `file data at byte ${String(offset)} is past the ${String(this.fileSize)} available image bytes`,
+          offset,
+          "i_block",
+        );
+      firstStored ??= segment;
+    }
+    return { firstStored, segments, holes };
   }
 
   async #symlink(node: NamedNode): Promise<void> {
@@ -453,7 +477,7 @@ class Ext4Tree {
         "i_size",
       );
     const parts: Buffer[] = [];
-    for (const { offset, length } of await this.volume.segments(inode))
+    for await (const { offset, length } of this.volume.segments(inode))
       parts.push(
         offset === null
           ? Buffer.alloc(length)
@@ -473,7 +497,6 @@ class Ext4Tree {
         Pick<
           ArtifactEntry,
           | "declaredSize"
-          | "encrypted"
           | "byteOffset"
           | "byteLength"
           | "limitations"
@@ -485,7 +508,7 @@ class Ext4Tree {
     const text = decodeUtf8PreservingBomOrNull(name);
     this.entries.push({
       declaredSize: null,
-      encrypted: false,
+      encrypted: inode.encrypted,
       byteOffset: null,
       ...entry,
       path,

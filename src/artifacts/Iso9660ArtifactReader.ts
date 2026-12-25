@@ -58,7 +58,10 @@ import {
   scanArtifactPadding,
 } from "./ArtifactPaddingScan.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
-import { artifactSegmentSource } from "./ArtifactSegmentStream.js";
+import {
+  artifactSegmentSource,
+  type ArtifactSegment,
+} from "./ArtifactSegmentStream.js";
 import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
 import {
   PositionalArtifactReader,
@@ -116,6 +119,13 @@ const systemAreaLimitations = async (
  * directory tree, Joliet names when present. Files are served as carrier
  * ranges; nothing is mounted or executed.
  */
+async function* segmentsOf(
+  extents: readonly Pick<Iso9660Extent, "dataOffset" | "dataLength">[],
+): AsyncGenerator<ArtifactSegment> {
+  for (const { dataOffset, dataLength } of extents)
+    yield { offset: dataOffset, length: dataLength };
+}
+
 export class Iso9660ArtifactReader extends PositionalArtifactReader<
   Iso9660Metadata,
   IsoEntry
@@ -155,11 +165,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     if (extents === undefined) return undefined;
     return artifactSegmentSource(
       "iso9660",
-      async () =>
-        extents.map(({ dataOffset, dataLength }) => ({
-          offset: dataOffset,
-          length: dataLength,
-        })),
+      segmentsOf(extents),
       carrier,
       member,
     );

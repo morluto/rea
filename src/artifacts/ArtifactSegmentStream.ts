@@ -19,17 +19,17 @@ export interface ArtifactSegment {
 
 export const artifactSegmentSource = (
   format: string,
-  locate: () => Promise<readonly ArtifactSegment[]>,
+  segments: AsyncIterable<ArtifactSegment>,
   carrier: StableRegularFileDescriptor,
   member: ArtifactMemberLifecycle,
 ): Readable =>
   decodedArtifactMemberSource(member, (onStateChange) =>
-    readSegments(format, locate, carrier, member, onStateChange),
+    readSegments(format, segments, carrier, member, onStateChange),
   );
 
 async function* readSegments(
   format: string,
-  locate: () => Promise<readonly ArtifactSegment[]>,
+  segments: AsyncIterable<ArtifactSegment>,
   { handle, initial }: StableRegularFileDescriptor,
   { signal, cancellationFailure }: ArtifactMemberLifecycle,
   onStateChange: (state: DecodedMemberReadState) => void,
@@ -50,7 +50,11 @@ async function* readSegments(
     if (isAborted(signal)) throw cancellationFailure(signal.reason);
     return value;
   };
-  for (const { offset, length } of await settle(locate))
+  const located = segments[Symbol.asyncIterator]();
+  for (;;) {
+    const next = await settle(() => located.next());
+    if (next.done === true) return;
+    const { offset, length } = next.value;
     for (let position = 0; position < length;) {
       const chunk = await settle(async () => {
         const bytes = Math.min(CHUNK_BYTES, length - position);
@@ -68,4 +72,5 @@ async function* readSegments(
       position += chunk.length;
       yield chunk;
     }
+  }
 }

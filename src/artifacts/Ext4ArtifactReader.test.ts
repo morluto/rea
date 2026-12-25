@@ -297,6 +297,16 @@ describe("damaged and incomplete images", () => {
       unreadable: [],
     },
     {
+      name: "a directory without the blocks its size declares",
+      damage: ({ bytes, inodes, inodeOffset }: Ext4Fixture) => {
+        bytes.writeUInt16LE(0, inodeOffset(inodes.get("bin")!) + 0x28 + 2);
+      },
+      limitations: [
+        /1 ext4 directory listing\(s\) are incomplete.*bin: .*no blocks for 1024 of its 1024 bytes/u,
+      ],
+      unreadable: [],
+    },
+    {
       name: "a record that names no inode",
       damage: ({ bytes, directoryOffset }: Ext4Fixture) => {
         bytes.writeUInt32LE(9999, directoryOffset.get("")! + 24);
@@ -352,13 +362,16 @@ describe("damaged and incomplete images", () => {
     const { bytes } = buildExt4Image([
       { path: "secret", data: text, flags: 0x800 },
       { path: "link", target: "secret", flags: 0x800 },
+      { path: "private", directory: true, flags: 0x800 },
     ]);
     const image = await listing(bytes);
     expect(image.entries.get("secret")?.encrypted).toBe(true);
     expect(image.contents.get("secret")).toMatch(
       /Encrypted ext4 image member/u,
     );
+    expect(image.entries.get("link")?.encrypted).toBe(true);
     expect(image.entries.get("link")?.linkTarget).toBeUndefined();
+    expect(image.entries.get("private")?.encrypted).toBe(true);
     expect(image.coverage?.status).toBe("unknown");
   });
 
