@@ -17,6 +17,13 @@ const UNREGISTERED: AndroidJnaClass = {
   custom_options: false,
 };
 
+const UNREGISTERED_UNRESOLVED: AndroidJnaClass = {
+  mapping: "interface",
+  library_names: [],
+  other_name_sources: [],
+  custom_options: false,
+};
+
 export const androidJnaClasses = (
   registrations: readonly Registration[],
 ): ReadonlyMap<string, AndroidJnaClass> => {
@@ -41,9 +48,14 @@ export const androidJnaClasses = (
 export const androidJnaClassOf = (
   { class_name, declared_as }: Declaration,
   classes: ReadonlyMap<string, AndroidJnaClass>,
+  hasUnresolvedInterface = false,
 ): AndroidJnaClass | undefined => {
   const registered = classes.get(class_name);
-  if (declared_as === "jna-interface") return registered ?? UNREGISTERED;
+  if (declared_as === "jna-interface")
+    return (
+      registered ??
+      (hasUnresolvedInterface ? UNREGISTERED_UNRESOLVED : UNREGISTERED)
+    );
   return registered?.mapping === "direct" ? registered : undefined;
 };
 
@@ -59,4 +71,22 @@ export const androidJnaSymbols = ({
   );
 };
 
-export const androidJnaLibraryFile = (name: string): string => `lib${name}.so`;
+export const androidJnaUnresolvedClassUnknowns = (
+  registrations: readonly Registration[],
+  mapping: Registration["mapping"],
+): string[] => {
+  const call = mapping === "direct" ? "Native.register" : "Native.load";
+  const target = mapping === "direct" ? "class" : "interface";
+  return [
+    ...new Set(
+      registrations
+        .filter((registration) => registration.mapping === mapping)
+        .flatMap((registration) => registration.other_class_sources),
+    ),
+  ].map(
+    (source) => `A JNA ${call} call could bind this ${target} from: ${source}.`,
+  );
+};
+
+export const androidJnaLibraryFile = (name: string): string =>
+  name.includes("/") || /.+\.so(?:\.|$)/u.test(name) ? name : `lib${name}.so`;

@@ -738,4 +738,108 @@ describe("JNA bindings", () => {
       { status: "unknown", unknowns: [expect.stringContaining("Native.load")] },
     ]);
   });
+
+  it("matches explicit .so JNA library names without double-wrapping", () => {
+    const report = project(
+      [exporting(0)],
+      registered({ library_names: ["lib0.so"] }),
+    );
+    expect(report.candidates).toMatchObject([
+      {
+        library_id: "library-0",
+        basis: "jna-export",
+        name: "readNative",
+        class_attribution: "jna-library-name",
+      },
+    ]);
+    expect(report.bindings).toMatchObject([
+      { status: "matched", coverage: "complete", unknowns: [] },
+    ]);
+  });
+
+  it.each(["libssl.so.3", "/vendor/lib64/lib0.so"])(
+    "keeps %s intact without falsely matching APK libraries",
+    (libraryName) => {
+      const report = project(
+        [exporting(0)],
+        registered({ library_names: [libraryName] }),
+      );
+      expect(report.candidates).toEqual([]);
+      expect(report.bindings).toMatchObject([
+        {
+          status: "unknown",
+          coverage: "partial",
+          unknowns: [expect.stringContaining(`${libraryName} is not among`)],
+        },
+      ]);
+    },
+  );
+
+  it("marks non-JNA native methods unknown when a Native.register class target is unresolved", () => {
+    const report = project(
+      [exporting(0)],
+      registered({
+        class_names: [],
+        other_class_sources: ["A parameter of the method"],
+      }),
+    );
+    expect(report.bindings).toMatchObject([
+      {
+        status: "unknown",
+        coverage: "partial",
+        candidate_ids: [],
+        unknowns: [
+          "A JNA Native.register call could bind this class from: A parameter of the method.",
+        ],
+      },
+    ]);
+  });
+
+  it("replaces the missing Native.load unknown when an unresolved Native.load call exists", () => {
+    const mapped = declaration({ declared_as: "jna-interface" });
+    const report = project(
+      [exporting(0)],
+      registered(
+        {
+          mapping: "interface",
+          class_names: [],
+          other_class_sources: ["The result of Class.forName"],
+        },
+        [mapped],
+      ),
+    );
+    expect(report.bindings).toMatchObject([
+      {
+        status: "unknown",
+        coverage: "partial",
+        unknowns: [
+          "A JNA Native.load call could bind this interface from: The result of Class.forName.",
+        ],
+      },
+    ]);
+  });
+
+  it("marks matched JNA interface bindings partial when another Native.load class target is unresolved", () => {
+    const mapped = declaration({ declared_as: "jna-interface" });
+    const report = project([exporting(0)], {
+      ...inventory([mapped]),
+      jna_registrations: [
+        registration({ mapping: "interface" }),
+        registration({
+          mapping: "interface",
+          class_names: [],
+          other_class_sources: ["The result of Class.forName"],
+        }),
+      ],
+    });
+    expect(report.bindings).toMatchObject([
+      {
+        status: "matched",
+        coverage: "partial",
+        unknowns: [
+          "A JNA Native.load call could bind this interface from: The result of Class.forName.",
+        ],
+      },
+    ]);
+  });
 });
