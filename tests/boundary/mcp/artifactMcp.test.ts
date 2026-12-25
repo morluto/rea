@@ -57,7 +57,10 @@ import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { retainedEvidenceUri } from "../../../src/server/retainedEvidenceResource.js";
 import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
+import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
+import { DirectoryArtifactReader } from "../../../src/resources/DirectoryArtifactReader.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { cArchiveExecutable } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { compareUnicodeCodePoints } from "../../../src/domain/unicodeCodePointOrder.js";
@@ -194,6 +197,119 @@ it.for(["retained", "refused"] as const)(
     } finally {
       writer.mockRestore();
       factory.mockRestore();
+      close.mockRestore();
+      await mcp.close();
+    }
+  },
+);
+
+it.for([
+  { retention: "retained", cleanupPending: true },
+  { retention: "refused", cleanupPending: true },
+  { retention: "retained", cleanupPending: false },
+] as const)(
+  "preserves a completed directory inventory with $retention Evidence and pending cleanup $cleanupPending",
+  async ({ retention, cleanupPending }, { mcp, onTestFinished }) => {
+    const root = await createTestTempDirectory("rea-directory-inventory-mcp-");
+    const member = join(root, "member.bin");
+    await writeFile(member, "fixture");
+    const session = await createArtifactBinarySession({});
+    ownArtifactSession(session, onTestFinished);
+    const failure = (reason: string) =>
+      new ArtifactReaderFailure("io", reason, {
+        cleanup: { reason, resources: ["directory reader"] },
+      });
+    const close = vi
+      .spyOn(DirectoryArtifactReader.prototype, "close")
+      .mockRejectedValueOnce(failure("initial reader close refusal"));
+    if (cleanupPending)
+      close.mockRejectedValueOnce(failure("latest reader close refusal"));
+    const recordEvidence = session.recordEvidence.bind(session);
+    const writer = vi
+      .spyOn(session, "recordEvidence")
+      .mockImplementation((evidence) =>
+        retention === "refused" && evidence.operation === "inventory_artifact"
+          ? resultErr(
+              new EvidenceIntegrityError(
+                "controlled inventory retention refusal",
+              ),
+            )
+          : recordEvidence(evidence),
+      );
+    try {
+      const client = await connect(mcp, session, "directory-inventory-cleanup");
+      const result = await client.callTool({
+        name: "inspect_artifact",
+        arguments: {
+          path: root,
+          detail: "complete",
+          integrity_policy: "record-and-continue",
+          artifact_limits: { expanded_bytes: 4096 },
+        },
+      });
+      const { error } = parseMcpToolError(result);
+      expect(error).toMatchObject(
+        cleanupPending
+          ? {
+              code: "cleanup_incomplete",
+              details: {
+                cleanup_reason: "latest reader close refusal",
+                resources: ["directory reader"],
+              },
+            }
+          : { code: "artifact_operation_failed" },
+      );
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(close.mock.contexts[0]).toBe(close.mock.contexts[1]);
+      await callOk(client, "close_binary");
+      expect(close).toHaveBeenCalledTimes(cleanupPending ? 3 : 2);
+      if (cleanupPending)
+        expect(close.mock.contexts[0]).toBe(close.mock.contexts[2]);
+
+      let inventory: Evidence;
+      if (retention === "retained") {
+        const reference = retainedEvidenceDetailsSchema.parse(
+          error.details,
+        ).partial_observation;
+        await rm(member);
+        const resource = await client.readResource({
+          uri: retainedEvidenceUri(reference.evidence_id),
+        });
+        const [content] = resource.contents;
+        if (content === undefined || !("text" in content))
+          throw new Error("Expected retained inventory as a text resource");
+        inventory = parseEvidence(JSON.parse(content.text));
+        expect(inventory.evidence_id).toBe(reference.evidence_id);
+      } else {
+        const inline = z
+          .object({
+            partial_observation: z.object({
+              kind: z.literal("inline-evidence"),
+              evidence: z.unknown(),
+            }),
+            retention_error: z.object({
+              code: z.literal("evidence_integrity_mismatch"),
+            }),
+          })
+          .parse(error.details);
+        inventory = parseEvidence(inline.partial_observation.evidence);
+      }
+      expect(inventory).toMatchObject({
+        operation: "inventory_artifact",
+        parameters: {
+          integrity_policy: "record-and-continue",
+          artifact_limits: { expanded_bytes: 4096 },
+        },
+        normalized_result: {
+          effective_limits: { expanded_bytes: 4096 },
+          coverage: { status: "complete" },
+          occurrences: expect.arrayContaining([
+            expect.objectContaining({ logical_path: "member.bin" }),
+          ]),
+        },
+      });
+    } finally {
+      writer.mockRestore();
       close.mockRestore();
       await mcp.close();
     }
