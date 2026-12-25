@@ -371,9 +371,151 @@ it("declines conditional initialization but keeps updates of an existing slot", 
     infer(fn(2, 0, [], [...write, ...branch, ...read(2), 0x3e])),
   ).toMatchObject({ status: "inferred" });
 });
-it("leaves global registers, pending operands and register zero opaque", () => {
+it.each([5, 6, 7])(
+  "tracks all four action-list registers in SWF %i",
+  (version) => {
+    const actions = [0, 1, 2, 3].flatMap((i) => [
+      ...literal("x"),
+      ...store(i),
+      0x17,
+      ...read(i),
+      0x26,
+    ]);
+    expect(
+      inferAvm1(Buffer.from([...actions, 0]), version, new Budget(8192)),
+    ).toEqual({
+      status: "inferred",
+      source: [0, 1, 2, 3]
+        .map((i) => `var register${i} = "x";\ntrace(register${i});`)
+        .join("\n"),
+    });
+  },
+);
+it("reuses the stored expression on the stack and updates an existing slot", () => {
+  expect(
+    infer([
+      ...literal("x"),
+      0x1c,
+      ...store(0),
+      0x26,
+      ...literal("next"),
+      ...store(0),
+      0x17,
+      ...read(0),
+      0x26,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'var register0 = x;\ntrace(register0);\nregister0 = "next";\ntrace(register0);',
+  });
+});
+it("does not borrow action-list values in a function or a later script", () => {
   const write = [...literal("x"), ...store(1), 0x17];
-  expect(infer(write)).toMatchObject({ status: "unsupported" });
+  expect(infer(write)).toMatchObject({ status: "inferred" });
+  expect(infer([...read(1), 0x26])).toMatchObject({ status: "unsupported" });
+  expect(infer([...write, ...fn(1, 0, [], [...read(1), 0x3e])])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    infer([
+      ...write,
+      ...fn(1, 0, [[1, "label"]], [...read(1), 0x3e]),
+      ...read(1),
+      0x26,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'var register1 = "x";\nvar f = function(label) {\n  return label;\n};\ntrace(register1);',
+  });
+});
+it("declines name collisions on either side of the first script store", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  const name = [...literal("register0"), 0x1c, 0x26];
+  for (const use of [name, fn(1, 0, [], name)]) {
+    expect(infer([...write, ...use])).toMatchObject({ status: "unsupported" });
+    expect(infer([...use, ...write])).toMatchObject({ status: "unsupported" });
+  }
+});
+it("does not let a timeline property replace a saved register or vice versa", () => {
+  const save = [...literal("saved"), ...store(0), 0x17];
+  const key = [...literal("this"), 0x1c, ...literal("register0")];
+  const none = [0x96, 5, 0, 7, 0, 0, 0, 0];
+  for (const use of [
+    [...key, ...literal("field"), 0x4f],
+    [...key, 0x4e, 0x26],
+    [...key, 0x3a, 0x17],
+    [...none, ...key, 0x52, 0x17],
+    [...none, ...key, 0x53, 0x17],
+    [...literal("_root"), 0x1c, ...literal("field"), 0x1c, 0x4e, 0x26],
+    fn(1, 0, [], [...key, 0x4e, 0x3e]),
+  ]) {
+    for (const code of [
+      [...save, ...use],
+      [...use, ...save],
+    ]) {
+      expect(infer([...code, ...read(0), 0x26])).toMatchObject({
+        status: "unsupported",
+      });
+    }
+  }
+});
+it("reserves only matching timeline names and follows the movie's case rules", () => {
+  const save = [...literal("saved"), ...store(0), 0x17];
+  const field = (name: string) => [
+    ...literal("_root"),
+    0x1c,
+    ...literal(name),
+    0x4e,
+    0x26,
+  ];
+  const use = field("REGISTER0");
+  expect(infer([...save, ...use])).toMatchObject({ status: "inferred" });
+  expect(infer([...save, ...field("register1")])).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    inferAvm1(Buffer.from([...save, ...use, 0]), 6, new Budget(8192)),
+  ).toMatchObject({ status: "unsupported" });
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [],
+        [...literal("local"), ...store(1), 0x17, ...field("register1")],
+      ),
+    ),
+  ).toMatchObject({ status: "inferred" });
+});
+it("checks the spelling of register names using the movie version", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  const use = [...literal("Register0"), 0x1c, 0x26];
+  for (const code of [
+    [...write, ...use],
+    [...use, ...write],
+  ]) {
+    expect(
+      inferAvm1(Buffer.from([...code, 0]), 6, new Budget(8192)),
+    ).toMatchObject({ status: "unsupported" });
+    expect(infer(code)).toMatchObject({ status: "inferred" });
+  }
+});
+it("respects script version, register count and return boundaries", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  expect(
+    inferAvm1(Buffer.from([...write, 0]), 4, new Budget(8192)),
+  ).toMatchObject({ status: "unsupported" });
+  expect(infer([...literal("x"), ...store(4), 0x17])).toMatchObject({
+    status: "malformed",
+  });
+  expect(infer([...write, ...read(0), 0x3e])).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("leaves pending operands and function register zero opaque", () => {
+  const write = [...literal("x"), ...store(1), 0x17];
   expect(
     infer(fn(2, 0, [], [...literal("x"), ...store(0), 0x17])),
   ).toMatchObject({ status: "unsupported" });

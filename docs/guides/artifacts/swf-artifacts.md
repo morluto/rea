@@ -251,7 +251,8 @@ This shows the assignment. It does not establish that the handler ran.
 Function, method and constructor calls retain their arguments in call order.
 For example, a discarded method result may appear as
 `(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
-before looking up the callee. The reader accepts literal arguments and stops
+before looking up the callee. The reader accepts literal arguments and
+`this`, so a startup call can appear as `(Board)["main"](this);`. It stops
 when printing a call could reorder reads or side effects.
 
 With `ActionNewMethod`, an empty name or the value `undefined` selects
@@ -303,8 +304,15 @@ A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
 exit check inside `while (true)` so they run on every pass.
 
-The reader declines untracked reads, writes to preloaded values, global
-registers and name collisions. It also stops when name-based access to a
+SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
+a value after an unconditional store in the same action list. A startup
+script can save a value in `register0` without sharing that binding with a
+nested function or another script. A generated name can also be a property
+on the timeline. REA skips the listing if a member access would collide
+with the name or if a computed timeline key could refer to it.
+
+The reader declines untracked reads, writes to preloaded values and name
+collisions. It also stops when name-based access to a
 register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
@@ -423,6 +431,10 @@ value and the other two see the new value. The explicit conversions
 preserve AVM2 signed integer arithmetic. When the same register already
 supplied the receiver or index of an assignment, a temporary can keep
 that earlier operand across the update.
+
+An initializer can look up a class before preparing a field's value inside
+an `if`. A temporary saves that receiver while the code updates a local.
+The final `initproperty` must use the same register at the end of the guard.
 
 When a call immediately follows a copied update, the listing saves its
 callee, receiver and earlier arguments before changing the register.
@@ -836,8 +848,10 @@ In nested switches, a skipped jump can also land on the enclosing arm's
 own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
-through the inner table returns or throws. Labels must stay inside the
-enclosing arm. More than 32 nested switches returns `limited`.
+through the inner table returns or throws. An inner `break` resumes the
+enclosing arm at a shared continuation. Inner labels and that continuation
+must stay strictly inside the enclosing arm. More than 32 nested switches
+returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
@@ -924,6 +938,13 @@ dense and associative arrays, sealed and dynamic objects, dates, XML,
 and string, trait and object references. A `byte-array` value is hexadecimal.
 An externalizable class needs an application-specific decoder. The reader
 omits the preview when it encounters one.
+
+[AMF3 vectors and dictionaries](https://rtmp.veriskope.com/pdf/amf3-file-format-spec.pdf#page=12)
+store their element or pair count in `value`. A vector keeps its `fixed`
+flag. An object vector also keeps the declared `type_name`. A dictionary
+keeps its `weak_keys` flag. To read dictionary pair zero, select its direct
+children with `key` 0 and 1. Each subsequent pair uses the next two
+positions. Keys can themselves be objects or references.
 
 REA only reads packet data. It never visits a target URI or interprets XML.
 A packet can contain up to 4,096 values with up to 32 levels below the

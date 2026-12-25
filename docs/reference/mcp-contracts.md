@@ -64,6 +64,21 @@ is still available. Pass `details.reported_limits.agent_budget.next.arguments`
 to `inspect_analysis_view` to read it without repeating the operation. See
 [agent result budget](limits-and-recovery.md#agent-result-budget).
 
+Clients that cache repeated metadata can opt in per `tools/call` with the
+default output schema profile (`off`). From a complete record with a non-null
+`analysis_profile`, cache the object containing `analysis_profile`,
+`provider_selection` (if present), and `limitations`. Send its lowercase
+hex SHA-256 digest over RFC 8785 canonical JSON in
+`params._meta["rea.tools/known-metadata"]`. Cache by tool when alternating
+operations with different limitations.
+
+On an exact match, a retained inline result can replace those fields with
+`session_metadata_ref` in both representations. Restore the cached fields and
+remove the reference before using the record as Evidence. Read
+`rea://evidence/{evidence_id}` for the complete record if the cache was lost.
+Omit the digest to disable references. A mismatch, explicit `detail`,
+advertised output schemas, summaries and errors keep their usual delivery.
+
 `compare_artifacts` does not need that Evidence sent back. Name each side once
 with a source that `inspect_analysis_view` also accepts:
 `{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
