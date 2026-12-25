@@ -8,6 +8,10 @@ import { readPyInstallerBytes } from "./PyInstallerBytes.js";
 
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import {
+  unaccountedBytes,
+  type UnaccountedBytes,
+} from "../../domain/unaccountedBytes.js";
 import { readMarshalSubset, type MarshalValue } from "./MarshalSubset.js";
 import {
   pyInstallerFailure,
@@ -18,6 +22,7 @@ import { pythonVersionForMagic } from "./PythonBytecode.js";
 
 const PYZ_MAGIC = Buffer.from("PYZ\0");
 const PYZ_HEADER_BYTES = 12;
+const PYZ_RESERVED_HEADER_BYTES = 17;
 const PYZ_ENTRY_ROLES = ["module", "package", "data", "namespace"] as const;
 
 export interface PyzEntry {
@@ -37,6 +42,7 @@ export type PyzArchive =
       readonly pythonVersion: string;
       readonly sha256: string;
       readonly entries: readonly PyzEntry[];
+      readonly gaps: UnaccountedBytes;
     }
   | {
       readonly kind: "opaque";
@@ -180,6 +186,11 @@ const parsePyzParts = (
     pythonVersion,
     sha256,
     entries: entries.value,
+    gaps: unaccountedBytes(
+      PYZ_RESERVED_HEADER_BYTES,
+      tocOffset,
+      entries.value.map(({ offset, length }) => ({ offset, size: length })),
+    ),
   });
 };
 

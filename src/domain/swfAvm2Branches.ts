@@ -93,12 +93,26 @@ export class Avm2Branches {
 
   constructor(
     readonly source: ScriptExpressions,
+    readonly strings: readonly string[],
     readonly allowEnd = false,
   ) {}
 
   get active(): boolean {
     if (this.#loop) return true;
     return this.#switch !== undefined || this.#arms.length !== 0;
+  }
+
+  get loopBodyEnd() {
+    const loop = this.#loop;
+    if (
+      loop &&
+      loop.body === undefined &&
+      !this.#switch &&
+      !this.#guardJoin &&
+      this.#arms.length === loop.depth
+    )
+      return loop.test;
+    return undefined;
   }
 
   get singleGuardEnd() {
@@ -125,6 +139,7 @@ export class Avm2Branches {
     )?.enclosing;
     this.#switch = new Avm2Switch(
       this.source,
+      this.strings,
       input,
       loop?.test,
       this.#switch,
@@ -429,8 +444,7 @@ export class Avm2Branches {
       if (op === 0x10 && !parent) {
         if (this.#guardJoin)
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
-        if (this.#switch.breakTo(input, target))
-          this.#switch = this.#switch.parent;
+        this.#switch = this.#switch.breakTo(input, target);
         return;
       }
       this.#switch.checkBranch(input, target);

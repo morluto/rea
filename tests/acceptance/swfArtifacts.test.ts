@@ -923,7 +923,19 @@ cliTest(
           seek_samples: null,
         },
       });
-      if (!first || !second) throw new Error("Missing stream blocks");
+      const track = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/streams/1.mp3",
+      );
+      expect(track).toMatchObject({
+        source_location: null,
+        format_metadata: {
+          kind: "swf-sound-stream",
+          sample_count: 1152,
+          latency_seek: -5,
+          block_count: 1,
+        },
+      });
+      if (!first || !second || !track) throw new Error("Missing stream blocks");
       expect((await call("open_binary", { path })).isError).not.toBe(true);
       expect(
         readInventory((await call("inspect_artifact", {})).structuredContent),
@@ -931,12 +943,59 @@ cliTest(
       const output = join(root, signature);
       const result = await call("extract_artifact", {
         output_root: output,
-        occurrence_ids: [first.occurrence_id, second.occurrence_id],
+        occurrence_ids: [
+          first.occurrence_id,
+          second.occurrence_id,
+          track.occurrence_id,
+        ],
       });
       expect(result.isError, JSON.stringify(result)).not.toBe(true);
       expect(
         (await readFile(join(output, first.logical_path))).equals(frames),
       ).toBe(true);
+      expect(
+        (await readFile(join(output, track.logical_path))).equals(frames),
+      ).toBe(true);
+      if (signature === "FWS") {
+        const limits = { expanded_bytes: frames.length - 1 };
+        const command = await cli.run({
+          arguments: [
+            "inspect-artifact",
+            path,
+            "--artifact-limits",
+            JSON.stringify(limits),
+            "--json",
+          ],
+        });
+        expect(command.exitCode, command.stdout + command.stderr).toBe(0);
+        const fallback = readInventory(command.json);
+        const limited = await call("inspect_artifact", {
+          artifact_limits: limits,
+        });
+        expect(readInventory(limited.structuredContent)).toEqual(fallback);
+        expect(
+          fallback.occurrences.some(
+            (row) => row.logical_path === track.logical_path,
+          ),
+        ).toBe(false);
+        expect(
+          fallback.occurrences.find(
+            (row) => row.logical_path === first.logical_path,
+          ),
+        ).toMatchObject({
+          source_location: first.source_location,
+          format_metadata: {
+            kind: "swf-sound-block",
+            conversion_limits: [
+              {
+                parameter: "artifact_limits.expanded_bytes",
+                effective: 3,
+                required_at_least: 4,
+              },
+            ],
+          },
+        });
+      }
       expect([...(await readFile(join(output, second.logical_path)))]).toEqual([
         64, 128,
       ]);
@@ -981,6 +1040,9 @@ cliTest(
       inventory.normalized_result,
     );
     expect(coverage.status).toBe("unknown");
+    expect(occurrences.map((entry) => entry.logical_path)).not.toContain(
+      "audio/streams/1.mp3",
+    );
     expect(
       occurrences.find(
         (entry) => entry.logical_path === "audio/streams/1/1.bin",

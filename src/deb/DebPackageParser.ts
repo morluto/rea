@@ -3,6 +3,8 @@ import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import {
+  AR_MAGIC,
+  arArchiveKind,
   ArNameTable,
   readArMember,
   type ArHeader,
@@ -33,8 +35,6 @@ import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import {
   countDebianRelationshipItems,
-  DEB_AR_HEADER_BYTES,
-  DEB_AR_MAGIC,
   DEB_CONTROL_RELATIONSHIP_NAMES,
   DEB_MAINTAINER_SCRIPTS,
   DEB_RELATIONSHIP_FIELDS,
@@ -62,8 +62,6 @@ type DebPackageReadFailure =
   | DebPackageCapacityFailure
   | DebPackageAllowanceFailure;
 
-const AR_MAGIC = DEB_AR_MAGIC;
-const AR_HEADER = DEB_AR_HEADER_BYTES;
 const MAX_AR_MEMBER_NAME_BYTES = 4096;
 const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
   new DebPackageAllowanceFailure(
@@ -226,10 +224,7 @@ const parseArMembers = async (
       "truncated",
       `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
     );
-  if (
-    bytes.length < AR_MAGIC.length ||
-    !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
-  )
+  if (arArchiveKind(bytes) !== "regular")
     throw new DebPackageFormatFailure(
       "malformed",
       "File does not begin with Debian ar magic !<arch>\\n.",
@@ -287,12 +282,12 @@ const parseArMembers = async (
         );
       stringTable = new ArNameTable(read(dataStart, size));
     }
-    if (dataStart + dataSize > bytes.length)
+    const memberEnd = dataStart + dataSize;
+    if (memberEnd > bytes.length)
       return formatFailure(
         "truncated",
         `ar member ${name} declares ${String(dataSize)} bytes past the end of the file.`,
       );
-    const memberEnd = offset + AR_HEADER + size;
     const nextOffset = memberEnd + (size % 2);
     if (nextOffset > bytes.length)
       return formatFailure(
@@ -308,7 +303,7 @@ const parseArMembers = async (
           `ar member count exceeds the selected max_ar_members budget of ${String(maxMembers)}.`,
         ),
       };
-    const payload = bytes.subarray(dataStart, dataStart + dataSize);
+    const payload = bytes.subarray(dataStart, memberEnd);
     const role = debArMemberRole(name);
     members.push({
       name,

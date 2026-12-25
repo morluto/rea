@@ -5,6 +5,7 @@ import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type {
   AmbiguousSelector,
   HostCapacityAdmission,
+  HostCapacityBudget,
 } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
 import {
@@ -248,6 +249,30 @@ export const fileSizeObservation = (
   bytes !== undefined && bytes >= 0n && bytes <= BigInt(Number.MAX_SAFE_INTEGER)
     ? { observed_file_bytes: Number(bytes) }
     : {};
+
+export const hostFileCapacityConstraint = (
+  operation: string,
+  reason: string,
+  budget: HostCapacityBudget,
+  cause: Error & { readonly path: string; readonly observedBytes: bigint },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    { max_bytes: budget.effectiveBytes, path: cause.path },
+    {
+      cause,
+      hostCapacity: {
+        ...budget,
+        representation: "file",
+        requiredBytes:
+          cause.observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+            ? `${cause.observedBytes}`
+            : Number(cause.observedBytes),
+      },
+    },
+  );
 
 export const parameterFileSizeConstraint = (
   operation: string,
