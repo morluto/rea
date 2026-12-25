@@ -2083,3 +2083,45 @@ it("enforces maxTableEntries on ELF symbol tables and rejects non-finite budgets
     note: expect.stringContaining("max_table_entries"),
   });
 });
+
+it.each(["rpath", "runpath"] as const)(
+  "rejects a short dynamic string read before reporting %s",
+  async (property) => {
+    const path = "/opt/example/lib";
+    const bytes = elfHardeningFixture({ [property]: path });
+    const start = bytes.indexOf(path);
+    expect(start).toBeGreaterThan(0);
+    expect(findRow(readElfHardening(bytes).rows, property).note).toBe(path);
+    await expect(
+      readElfHardeningFromHandle({
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(
+            offset,
+            offset + (offset === start ? path.length : length),
+          ),
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);
+
+it("rejects a missing first PT_INTERP byte even when the terminator is readable", async () => {
+  const bytes = elfHardeningFixture({ interp: true });
+  const start = bytes.indexOf("/lib/interp");
+  expect(start).toBeGreaterThan(0);
+  await expect(
+    readElfHardeningFromHandle({
+      size: bytes.length,
+      readRange: async (offset, length) =>
+        offset === start
+          ? Buffer.alloc(0)
+          : bytes.subarray(offset, offset + length),
+    }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+});
