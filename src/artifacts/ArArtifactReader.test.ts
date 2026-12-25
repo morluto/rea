@@ -507,7 +507,7 @@ it("preserves earlier entries when a later member is truncated", async () => {
   ]);
 });
 
-it("reports a cut BSD name as invalid instead of over the name limit", async () => {
+it("reports a cut BSD name as truncated instead of over the name limit", async () => {
   const result = await inspect(
     arFile(arMember("first.o/", "ok"), arMember("#1/6", "x", 7)),
     { ...DEFAULT_AR_READER_LIMITS, name_bytes: 5 },
@@ -517,8 +517,20 @@ it("reports a cut BSD name as invalid instead of over the name limit", async () 
   expect(result.coverage).toMatchObject([
     {
       status: "unknown",
+      limitations: [expect.stringContaining("Truncated ar member name")],
+    },
+  ]);
+});
+
+it("reports the declared and available bytes of a cut BSD member name", async () => {
+  const result = await inspect(arFile(arMember("#1/6", "x", 7)));
+  expect(result.failure).toBeUndefined();
+  expect(result.entries).toEqual([]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
       limitations: [
-        expect.stringContaining("Invalid or unsupported BSD ar name"),
+        "Truncated ar member name at byte 68: the header declares 6 byte(s) of inline name, but only 2 byte(s) are available in the 70-byte file.",
       ],
     },
   ]);
