@@ -251,3 +251,20 @@ export const peWithoutCertificateTableFixture = (plus = false): Buffer => {
   bytes.writeUInt32LE(4, 0x98 + (plus ? 108 : 92));
   return bytes;
 };
+
+export const distantPeCertificateFixture = () => {
+  const fixture = peCertificateFixture(true);
+  const peAt = 0x4000;
+  const headersEnd = peAt + 0x180;
+  const tableAt = 2 * 1024 * 1024;
+  const table = fixture.subarray(0x200);
+  const bytes = Buffer.alloc(tableAt + table.length);
+  fixture.copy(bytes, 0, 0, 0x80);
+  fixture.copy(bytes, peAt, 0x80, 0x200);
+  table.copy(bytes, tableAt);
+  bytes.writeUInt32LE(peAt, 60);
+  bytes.writeUInt32LE(headersEnd, peAt + 24 + 60);
+  bytes.writeUInt32LE(tableAt, peAt + 24 + 112 + 4 * 8);
+
+  return { bytes, peAt, headersEnd, tableAt, table };
+};

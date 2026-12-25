@@ -7,11 +7,9 @@ import {
   artifactReadBudgetConstraint,
   closeArtifactScope,
   ArtifactReaderFailure,
-  readAdmittedRange,
   withStableArtifactHandle,
   ArtifactResourceScope,
   type StableArtifactFileSystem,
-  type StableArtifactHandle,
 } from "../../resources/index.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -75,23 +73,10 @@ export class PeCertificatesProvider implements PeCertificatesPort {
               observed = identity;
             },
           },
-          async (handle) => {
-            const coveredHandle: StableArtifactHandle = {
-              ...handle,
-              readRange: (offset, length) =>
-                Number.isSafeInteger(offset) &&
-                Number.isSafeInteger(length) &&
-                offset >= 0 &&
-                length >= 0 &&
-                offset + length <= handle.prefix.length
-                  ? Promise.resolve(
-                      handle.prefix.subarray(offset, offset + length),
-                    )
-                  : readAdmittedRange("PE certificate", handle, offset, length),
-            };
-            return ok(
+          async (handle) =>
+            ok(
               await parsePeCertificatesFromHandle(
-                coveredHandle,
+                handle,
                 {
                   path: input.path,
                   sha256: handle.sha256,
@@ -99,8 +84,7 @@ export class PeCertificatesProvider implements PeCertificatesPort {
                 },
                 input,
               ),
-            );
-          },
+            ),
         ),
       );
     } catch (cause) {

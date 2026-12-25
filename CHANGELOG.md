@@ -375,6 +375,8 @@
 
 - Find Electron preload scripts and Node calls such as `cp.spawn` behind the import helpers of TypeScript, esbuild and Rolldown. Leave builtin identities unresolved when mutations or calls to unknown code make the original module uncertain. [#23250](https://github.com/morluto/rea/pull/23250). Thanks @ambujone.
 
+- Report incomplete file reads during PE certificate inspection as read failures. Keep the file hash and distinguish these failures from a malformed PE header or certificate table. [#24624](https://github.com/morluto/rea/pull/24624). Thanks @xu91102.
+
 - Reject incomplete PE import reads before caching a window or diagnosing the target as truncated.
 
 - Report how many of the 40 bytes are available when a PE section header ends early. [#24401](https://github.com/morluto/rea/pull/24401). Thanks @XiaoBinGan.

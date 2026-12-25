@@ -1,3 +1,4 @@
+import { bufferByteSource } from "../../domain/byteSource.js";
 import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
 import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { createHash } from "node:crypto";
@@ -8,6 +9,7 @@ import {
 } from "../../domain/native/peCertificates.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import {
+  distantPeCertificateFixture,
   peCertificateFixture,
   peWithoutCertificateTableFixture,
   pkcs7DualSignedTimestampedFixture,
@@ -84,19 +86,8 @@ it("reads PE32 and PE32+ PKCS#7 certificate tables", async () => {
 });
 
 it("reads distant PE headers and certificates without reading the intervening image", async () => {
-  const fixture = peCertificateFixture(true);
-  const peAt = 0x4000;
-  const headersEnd = peAt + 0x180;
-  const tableAt = 2 * 1024 * 1024;
-  const table = fixture.subarray(0x200);
-  const bytes = Buffer.alloc(tableAt + table.length);
-  fixture.copy(bytes, 0, 0, 0x80);
-  fixture.copy(bytes, peAt, 0x80, 0x200);
-  table.copy(bytes, tableAt);
-  bytes.writeUInt32LE(peAt, 60);
-  bytes.writeUInt32LE(headersEnd, peAt + 24 + 60);
-  bytes.writeUInt32LE(tableAt, peAt + 24 + 112 + 4 * 8);
-
+  const { bytes, peAt, headersEnd, tableAt, table } =
+    distantPeCertificateFixture();
   const buffered = await parse(bytes);
   expect(buffered.entries).toHaveLength(1);
   expect(buffered.table).toEqual({
@@ -123,6 +114,53 @@ it("reads distant PE headers and certificates without reading the intervening im
   ).toBe(true);
   expect(reads.at(-1)).toEqual({ offset: tableAt, length: table.length });
 });
+
+it("serves a complete certificate table from the captured prefix", async () => {
+  const bytes = peCertificateFixture();
+  const buffered = await parse(bytes);
+  const reads: { offset: number; length: number }[] = [];
+  const result = await parsePeCertificatesFromHandle(
+    {
+      sha256: buffered.artifact.sha256,
+      ...recordedByteSource(bytes, bytes, reads),
+    },
+    buffered.artifact,
+    defaults,
+  );
+  expect(result).toEqual(buffered);
+  expect(reads).toEqual([]);
+});
+
+it.each([-1, 1])(
+  "rejects a PE certificate read with a %i byte length error",
+  async (delta) => {
+    const { bytes, peAt, tableAt } = distantPeCertificateFixture();
+    const { artifact } = await parse(bytes);
+    const source = bufferByteSource(bytes, 4096);
+    for (const at of [peAt, tableAt]) {
+      await expect(
+        parsePeCertificatesFromHandle(
+          {
+            ...source,
+            sha256: artifact.sha256,
+            readRange: async (offset, length) => {
+              const result = await source.readRange(offset, length);
+              if (offset !== at) return result;
+              return delta < 0
+                ? result.subarray(0, -1)
+                : Buffer.concat([result, Buffer.of(0)]);
+            },
+          },
+          artifact,
+          defaults,
+        ),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+    }
+  },
+);
 
 it("reports unsigned attribute OIDs and incomplete nested coverage", async () => {
   const types = [

@@ -1,7 +1,9 @@
 import { lstat, open, realpath } from "node:fs/promises";
 import type { StableArtifactFileSystem } from "../../src/resources/readStableArtifact.js";
 
-export const shortReadAfterStreamFileSystem = (): StableArtifactFileSystem => ({
+export const shortReadAfterStreamFileSystem = (
+  shouldStop: (offset: number, length: number) => boolean = () => true,
+): StableArtifactFileSystem => ({
   lstat: (path) => lstat(path, { bigint: true }),
   realpath,
   open: async (path, flags, mode) => {
@@ -21,7 +23,12 @@ export const shortReadAfterStreamFileSystem = (): StableArtifactFileSystem => ({
         position ?? null,
       );
       if (res.bytesRead === 0) streamed = true;
-      else if (streamed && typeof position === "number" && position > 0) {
+      else if (
+        streamed &&
+        typeof position === "number" &&
+        position > 0 &&
+        shouldStop(position, res.bytesRead)
+      ) {
         return { bytesRead: 0, buffer };
       }
       return res;

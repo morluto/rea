@@ -1,5 +1,6 @@
 import {
   ArtifactReaderFailure,
+  admittedByteSource,
   artifactParseFailure,
   type StableArtifactHandle,
 } from "../../resources/index.js";
@@ -8,6 +9,7 @@ import type {
   PeCertificates,
 } from "../../domain/native/peCertificates.js";
 import { peCertificateTypeName } from "../../domain/native/peCertificates.js";
+import type { PrefixedByteSource } from "../../domain/byteSource.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import {
   malformedInput,
@@ -21,6 +23,7 @@ import {
   readAsn1,
 } from "./PeCertificateAsn1.js";
 import {
+  peImageRangeReader,
   readPeImage,
   readPeImageFromReader,
   type PeImage,
@@ -41,10 +44,10 @@ const fail = (message: string, options?: ErrorOptions): never => {
 };
 
 const readCertificateImageAt = async (
-  handle: StableArtifactHandle,
+  source: PrefixedByteSource,
 ): Promise<PeImage> => {
   try {
-    return await readPeImageFromReader(handle, "headers");
+    return await readPeImageFromReader(source, "headers");
   } catch (cause) {
     throw artifactParseFailure(cause, undefined);
   }
@@ -180,12 +183,6 @@ const parsePeCertificateTable = (
       limitations: [...ABSENT_LIMITATIONS],
     };
   const { tableOffset, tableSize, directoryAt } = range;
-  if (table.length !== tableSize)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "PE certificate table ended before its admitted extent.",
-      { integrityCheck: "read-coverage" },
-    );
   const entries: PeCertificates["entries"] = [];
   const reader = new BinaryReader(table, true, FORMAT);
   let examined = 0;
@@ -389,12 +386,16 @@ export const parsePeCertificatesFromHandle = async (
   input: InspectPeCertificatesInput,
   onSignerSubject?: (subject: string | undefined) => void,
 ): Promise<PeCertificates> => {
-  const image = await readCertificateImageAt(handle);
-  const range = certificateTableRange(image, handle.size);
+  const source = {
+    ...admittedByteSource("PE certificate", handle),
+    prefix: handle.prefix,
+  };
+  const image = await readCertificateImageAt(source);
+  const range = certificateTableRange(image, source.size);
   const table =
     range === null
       ? Buffer.alloc(0)
-      : await handle.readRange(range.tableOffset, range.tableSize);
+      : await peImageRangeReader(source)(range.tableOffset, range.tableSize);
   return parsePeCertificateTable(
     image,
     range,
