@@ -236,24 +236,15 @@ const viewConfidence = (parent: Evidence, result: UnsignedAnalysisView) =>
     ? "inferred"
     : "derived";
 
-const viewSubject = (parent: Evidence, result: UnsignedAnalysisView) => {
-  if (parent.subject.identity.kind === "unknown")
-    return unknownTarget("derived-from-linked-evidence");
-  const subject = evidenceSubjectInput(parent.subject);
-  const compactNativeUi =
-    result.kind === "native-ui-scenario" ||
-    (result.kind === "summary" &&
-      result.parent_operation === "capture_native_ui_scenario");
-  return compactNativeUi && "path" in subject
-    ? { ...subject, path: "", name: "artifact" }
-    : subject;
-};
-
 const analysisViewEvidenceInput = (
   input: ReadyAnalysisViewInput,
   parent: Evidence,
   result: UnsignedAnalysisView,
 ) => {
+  const subject =
+    parent.subject.identity.kind === "unknown"
+      ? unknownTarget("derived-from-linked-evidence")
+      : evidenceSubjectInput(parent.subject);
   const nativeFunctionView =
     result.kind === "native" ||
     (result.kind === "summary" &&
@@ -267,7 +258,7 @@ const analysisViewEvidenceInput = (
     (result.kind === "summary" &&
       isNativeObservationOperation(result.parent_operation));
   return [
-    viewSubject(parent, result),
+    subject,
     ANALYSIS_VIEW_PROVIDER,
     {
       predicateType: "rea.analysis-view",

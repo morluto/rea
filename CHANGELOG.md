@@ -219,6 +219,8 @@
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
 
+- Summarize a recorded native UI scenario and page its steps without repeating the full recording. [#23558](https://github.com/morluto/rea/pull/23558). Thanks @AnonAmit.
+
 - Explain how to read all pages of retained Evidence without filling investigation storage when the requested analysis view is unsupported.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state

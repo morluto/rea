@@ -1639,6 +1639,7 @@ The summary separates the first failed or cancelled step from the first
 step with a missing after snapshot, truncation, a reported gap or a missing
 requested screenshot. It reports the initial snapshot separately and counts
 after snapshots once, since each can recur as the next step's before snapshot.
+Both views keep the original file identity and its display path when available.
 Use the parent Evidence for window details, input text, images and gap reasons.
 A standalone `partial_observation` needs an Evidence envelope to be a source.
 

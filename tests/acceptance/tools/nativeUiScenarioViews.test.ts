@@ -32,13 +32,15 @@ cliTest(
       const mcp = parseEvidence(response.structuredContent);
       expect(mcp.evidence_id).toBe(evidence.evidence_id);
       expect(mcp.normalized_result).toEqual(evidence.normalized_result);
+      expect(mcp.subject).toEqual(parent.subject);
+      expect(evidence.subject).toEqual(parent.subject);
       expect(evidence).toMatchObject({
-        subject: { identity: parent.subject.identity },
         authority: parent.authority,
         environment: parent.environment,
         evidence_links: [parent.evidence_id],
         normalized_result: {
           kind: view.kind,
+          artifact: { path: "/private/WindowApp", sha256: "a".repeat(64) },
           parent_evidence_id: parent.evidence_id,
           parent_digest: parent.evidence_id.slice(3),
           ...(view.kind === "summary"
@@ -59,7 +61,7 @@ cliTest(
         },
       });
       expect(JSON.stringify(evidence)).not.toMatch(
-        /WindowApp|Private window|AXButton/,
+        /Private window|Private input|AXButton/,
       );
     }
   },

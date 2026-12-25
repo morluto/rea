@@ -163,7 +163,10 @@ export const projectNativeUiScenarioView = createReportProjector(
       : undefined;
     const shared = {
       ...viewParentIdentity(parent, OPERATION),
-      artifact: { path: "", sha256: report.target_sha256 },
+      artifact: {
+        path: parent.artifact?.path ?? "",
+        sha256: report.target_sha256,
+      },
       screenshot_requested:
         typeof parameters?.screenshot === "boolean"
           ? parameters.screenshot
