@@ -236,12 +236,49 @@ it.each([
   [
     "a section past the end of the file",
     Buffer.concat([WASM_MODULE_HEADER, Buffer.from([0x01, 0x05, 0x00])]),
-    { kind: "truncated", format: "wasm", offset: 8, field: "section" },
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 8,
+      field: "section",
+      extent: { availableBytes: 3, requiredBytes: 7 },
+    },
+  ],
+  [
+    "a missing section size at the end of the file",
+    Buffer.concat([WASM_MODULE_HEADER, Buffer.from([0x00])]),
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 9,
+      field: "section size",
+      extent: { availableBytes: 0, requiredBytes: 1 },
+    },
   ],
   [
     "a section size cut off by the end of the file",
     Buffer.concat([WASM_MODULE_HEADER, Buffer.from([0x00, 0x80])]),
-    { kind: "truncated", format: "wasm", offset: 9, field: "section size" },
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 9,
+      field: "section size",
+      extent: { availableBytes: 1, requiredBytes: 2 },
+    },
+  ],
+  [
+    "a four-byte continued section size cut off by the end of the file",
+    Buffer.concat([
+      WASM_MODULE_HEADER,
+      Buffer.from([0x00, 0x80, 0x80, 0x80, 0x80]),
+    ]),
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 9,
+      field: "section size",
+      extent: { availableBytes: 4, requiredBytes: 5 },
+    },
   ],
   [
     "a custom name length cut off by its section",
@@ -889,3 +926,38 @@ it.each([false, true])(
     ]);
   },
 );
+
+it("reports measured byte bounds when a ByteSource returns short while reading a custom section name", async () => {
+  const preamble = WASM_MODULE_HEADER.length;
+  const nameOffset = preamble + 3;
+  const bytes = Buffer.concat([
+    WASM_MODULE_HEADER,
+    wasmCustomSection("abcd", Buffer.alloc(0)),
+  ]);
+  let failure: unknown;
+  try {
+    await readRustBinaryImageFromHandle(
+      {
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          offset === nameOffset
+            ? bytes.subarray(offset, offset + 2)
+            : bytes.subarray(offset, offset + length),
+      },
+      undefined,
+      undefined,
+      async () => {},
+    );
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "wasm",
+      offset: nameOffset,
+      field: "custom section name",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});

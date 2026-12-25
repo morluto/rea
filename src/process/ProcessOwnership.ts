@@ -46,6 +46,7 @@ interface OwnedProcessGroupFacts {
   readonly expectedParentPid?: number;
   readonly captureBaseline?: ProcessOwnershipBaseline;
   readonly sampledProcessGroupIds?: readonly number[];
+  readonly launchGroupHeld?: () => boolean;
 }
 
 export type OwnedProcessGroup = OwnedProcessGroupFacts &
@@ -150,7 +151,7 @@ export interface ProcessOwnershipHost {
   prepare?(
     signal?: AbortSignal,
     purpose?: ProcessInspectionPurpose,
-  ): Promise<void>;
+  ): Promise<readonly ProcessTableEntry[] | void>;
   close?(): Promise<void>;
   listProcesses(signal?: AbortSignal): Promise<readonly ProcessTableEntry[]>;
   environment(
@@ -205,6 +206,7 @@ export interface OwnershipSweepRelation {
   readonly leaderPid: number;
   readonly processGroupId: number;
   readonly sampledProcessGroupIds?: readonly number[];
+  readonly launchGroupHeld?: () => boolean;
   readonly evidenceOwner: ProcessOwnershipEvidenceOwner;
 }
 
@@ -438,6 +440,9 @@ const cleanupOwnedProcessGroupAttempt = async (
         ...(ownership.sampledProcessGroupIds === undefined
           ? {}
           : { sampledProcessGroupIds: ownership.sampledProcessGroupIds }),
+        ...(ownership.launchGroupHeld === undefined
+          ? {}
+          : { launchGroupHeld: ownership.launchGroupHeld }),
       };
       const deadline =
         performance.now() + PROCESS_CLEANUP_VERIFICATION_GRACE_MS;
@@ -968,6 +973,9 @@ const createOwnedCleanupPlan = async (
             ...(sampledProcessGroupIds.size === 0
               ? {}
               : { sampledProcessGroupIds: [...sampledProcessGroupIds] }),
+            ...(ownership.launchGroupHeld === undefined
+              ? {}
+              : { launchGroupHeld: ownership.launchGroupHeld }),
           },
           exitSettlement,
           relationSnapshot.identities,
@@ -1254,6 +1262,28 @@ const revalidateOwnedProcessGroup = async (
   }
 };
 
+const ownedThroughLaunchGroup = (
+  fact: ProcessOwnershipFact,
+  launch:
+    | Pick<OwnedProcessGroupFacts, "processGroupId" | "launchGroupHeld">
+    | undefined,
+): boolean => {
+  const { identityBefore, identityAfter, token } = fact;
+  return (
+    launch?.launchGroupHeld !== undefined &&
+    fact.state === "same-generation" &&
+    token.state === "readable" &&
+    token.runId === undefined &&
+    [identityBefore, identityAfter].every(
+      (identity) =>
+        identity.state === "readable" &&
+        identity.relation?.state === "observed" &&
+        identity.relation.processGroupId === launch.processGroupId,
+    ) &&
+    launch.launchGroupHeld()
+  );
+};
+
 const runTokenFailure = (
   pid: number,
   observedRunId: string | undefined,
@@ -1497,7 +1527,10 @@ const processOwnershipFailures = async (
       }
       if (fact.token.state === "unavailable") {
         failures.push(unreadableTokenFailure(fact, fact.token.reason));
-      } else if (fact.token.runId !== runId) {
+      } else if (
+        fact.token.runId !== runId &&
+        !ownedThroughLaunchGroup(fact, ownership)
+      ) {
         failures.push(runTokenFailure(fact.process.pid, fact.token.runId));
       } else {
         validatedMembers.push(fact.process);
@@ -1847,7 +1880,8 @@ const scanWithOwnershipEvidence = async (
       fact.state === "same-generation" &&
       fact.token.state === "readable" &&
       fact.token.runId !== runId &&
-      retainedCandidate !== undefined
+      retainedCandidate !== undefined &&
+      !ownedThroughLaunchGroup(fact, relation)
     )
       mergeProcessOwnershipFailure(
         failures,
@@ -1926,9 +1960,10 @@ const scanWithOwnershipEvidence = async (
     )
       continue;
     if (
-      candidate.applicability !== "token-verified" ||
-      fact.token.state !== "readable" ||
-      fact.token.runId !== runId
+      (candidate.applicability !== "token-verified" ||
+        fact.token.state !== "readable" ||
+        fact.token.runId !== runId) &&
+      !ownedThroughLaunchGroup(fact, relation)
     )
       continue;
     if (identity.relation?.state !== "observed") {

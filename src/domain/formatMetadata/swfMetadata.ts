@@ -5,7 +5,7 @@ export type SwfSignature = z.infer<typeof swfSignatureSchema>;
 
 export const swfMetadataSchema = z.strictObject({
   kind: z.literal("swf"),
-  signature: swfSignatureSchema.exclude(["ZWS"]),
+  signature: swfSignatureSchema,
   version: z.int().positive().max(255),
   normalized_bytes: z.int().min(8),
   normalized_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -45,6 +45,12 @@ const swfScriptSourceSchema = z.union([
 ]);
 export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
 
+const abcDefaultSchema = z.strictObject({
+  kind: z.int().min(0).max(255),
+  index: z.int().min(0).max(0x3fff_ffff),
+  source: z.string().nullable(),
+});
+
 const abcTraitSchema = z.strictObject({
   name: z.string().nullable(),
   kind: z.enum([
@@ -58,8 +64,25 @@ const abcTraitSchema = z.strictObject({
   ]),
   method_index: z.int().nonnegative().nullable(),
   class_index: z.int().nonnegative().nullable(),
+  is_final: z.boolean().exactOptional(),
+  is_override: z.boolean().exactOptional(),
+  default_value: abcDefaultSchema.exactOptional(),
   declared_type: z.string().nullable(),
 });
+
+const abcSignature = {
+  method_index: z.int().nonnegative(),
+  name: z.string().nullable(),
+  parameters: z.array(
+    z.strictObject({
+      name: z.string().nullable(),
+      declared_type: z.string().nullable(),
+      default_value: abcDefaultSchema.exactOptional(),
+    }),
+  ),
+  return_type: z.string().nullable(),
+  argument_array: z.enum(["arguments", "rest"]).exactOptional(),
+};
 
 const abcSchema = z.union([
   z.strictObject({
@@ -68,9 +91,13 @@ const abcSchema = z.union([
     minor: z.literal(16),
     method_count: z.int().nonnegative(),
     script_initializers: z.array(z.int().nonnegative()),
+    script_traits: z.array(z.array(abcTraitSchema)).exactOptional(),
     classes: z.array(
       z.strictObject({
         name: z.string().nullable(),
+        kind: z.enum(["class", "interface"]).exactOptional(),
+        is_sealed: z.boolean().exactOptional(),
+        is_final: z.boolean().exactOptional(),
         base: z.string().nullable(),
         interfaces: z.array(z.string().nullable()),
         instance_initializer: z.int().nonnegative(),
@@ -79,10 +106,14 @@ const abcSchema = z.union([
         class_traits: z.array(abcTraitSchema),
       }),
     ),
+    methods_without_bodies: z
+      .array(z.strictObject(abcSignature))
+      .exactOptional(),
     methods: z.array(
       z.strictObject({
-        method_index: z.int().nonnegative(),
-        name: z.string().nullable(),
+        ...abcSignature,
+        parameters: abcSignature.parameters.exactOptional(),
+        return_type: abcSignature.return_type.exactOptional(),
         code_offset: z.int().nonnegative(),
         code_bytes: z.int().nonnegative(),
         reconstruction: swfScriptSourceSchema,
@@ -96,15 +127,46 @@ const abcSchema = z.union([
 ]);
 export type SwfAbc = z.infer<typeof abcSchema>;
 
+export const SWF_CLIP_EVENTS = [
+  "load",
+  "enterFrame",
+  "unload",
+  "mouseMove",
+  "mouseDown",
+  "mouseUp",
+  "keyDown",
+  "keyUp",
+  "data",
+  "initialize",
+  "press",
+  "release",
+  "releaseOutside",
+  "rollOver",
+  "rollOut",
+  "dragOver",
+  "dragOut",
+  "keyPress",
+  "construct",
+] as const;
+
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
-  tag_code: z.literal([7, 12, 34, 59, 72, 82]),
+  tag_code: z.literal([7, 12, 26, 34, 59, 70, 72, 82, 94]),
   timeline: z
     .strictObject({
       sprite_id: z.int().positive().max(0xffff).nullable(),
       frame: z.int().positive(),
     })
     .nullable()
+    .exactOptional(),
+  clip: z
+    .strictObject({
+      character_id: z.int().positive().max(0xffff).nullable(),
+      depth: z.int().positive().max(0xffff),
+      event_flags: z.int().positive().max(0x7ffff),
+      key_code: z.int().min(0).max(255).nullable(),
+      events: z.array(z.enum(SWF_CLIP_EVENTS)),
+    })
     .exactOptional(),
   button: z
     .strictObject({
@@ -132,6 +194,7 @@ export const swfScriptMetadataSchema = z.strictObject({
   init_sprite_id: z.int().min(0).max(0xffff).nullable(),
   abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
   abc_name: z.string().nullable(),
+  handler_header: z.string().exactOptional(),
   reconstruction: swfScriptSourceSchema.nullable().exactOptional(),
   abc: abcSchema.nullable().exactOptional(),
 });

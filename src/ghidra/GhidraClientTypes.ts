@@ -65,6 +65,7 @@ export interface GhidraClientOptions {
   readonly expectedLanguageId?: string;
   readonly expectedCompilerSpecId?: string;
   readonly expectedImageBase?: string;
+  readonly expectedAnalysisThreads?: number;
   readonly startupTimeoutMs?: number;
   readonly readStartupTimeoutMs?: () => number;
   readonly cancelGrace?: GhidraCancelGrace;

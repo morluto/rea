@@ -536,7 +536,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             onLimitation: (message) => partial.limitations.push(message),
           })
         : {
-            ...(await readSafetensorsHeader(reader, await reader.take(4))),
+            ...(await readSafetensorsHeader(reader)),
             unindexed_bytes: 0,
           };
     partial.version = parsed.version;

@@ -38,7 +38,10 @@ const decode = (
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
-  return decoder.value.finish();
+  const result = decoder.value.finish();
+  if (!result.ok) return result;
+  if ("lzma" in result.value) throw new Error("Expected FWS or CWS");
+  return { ok: true, value: result.value } as const;
 };
 
 const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
@@ -132,6 +135,14 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   {
     name: "an End tag past the declared length",
     bytes: declaring(FWS, FWS.length - 2),
+    expected: malformed,
+  },
+  {
+    name: "a tag past the declared length of a longer file",
+    bytes: declaring(
+      swfMovie([swfTag(SHOW_FRAME, Buffer.of(7, 0))]),
+      FWS.length + 1,
+    ),
     expected: malformed,
   },
   {
@@ -442,6 +453,63 @@ describe("AVM1 button handlers", () => {
   const character = [1, 9, 0, 1, 0, 0];
   const button2 = (...actions: number[]) =>
     swfTag(34, Buffer.from([1, 0, 0, 10, 0, ...character, 0, 0, ...actions]));
+  it.each([
+    [3, 0, "on (rollOver, rollOut)"],
+    [0, 0, undefined],
+    [8, 7, undefined],
+    [0x100, 0, undefined],
+    [0x81, 0, undefined],
+    [0, 1, 'on (keyPress "<Left>")'],
+    [0, 19, 'on (keyPress "<Escape>")'],
+    [0, 65, 'on (keyPress "A")'],
+    [0, 34, 'on (keyPress "\\"")'],
+    [4, 92, 'on (press, keyPress "\\\\")'],
+    [0, 127, undefined],
+  ] as const)(
+    "renders only complete button conditions %i and key %i",
+    (bits, key, expected) => {
+      const flags = bits | (key << 9);
+      const result = decode(
+        swfMovie([button2(0, 0, flags & 255, flags >> 8, 7, 0)]),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      const metadata = result.value.scripts[0]!.metadata;
+      expect(metadata).toMatchObject({
+        button: { conditions: flags },
+        reconstruction: { source: "stop();" },
+      });
+      expect(metadata.handler_header).toBe(expected);
+      const declaration = formatMetadataDeclaration(metadata);
+      expect(declaration).toMatchObject({ facts: { button: metadata.button } });
+      expect(declaration).toEqual(
+        formatMetadataDeclaration({
+          ...metadata,
+          handler_header: "different presentation",
+        }),
+      );
+    },
+  );
+
+  it("gives all action bodies priority when only one header fits", () => {
+    const bytes = swfMovie([button2(5, 0, 4, 0, 0, 0, 0, 8, 0, 7, 0)]);
+    const decoder = createSwfDecoder(bytes.length, {
+      ...DEFAULT_SWF_READER_LIMITS,
+      symbol_bytes: 3 + "stop();\n".length + "on (press)".length,
+    });
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    const result = decoder.value.finish();
+    if (!result.ok || !("scripts" in result.value))
+      throw new Error("Missing action lists");
+    const [first, second] = result.value.scripts;
+    expect(first?.metadata.handler_header).toBe("on (press)");
+    expect(second?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "stop();",
+    });
+    expect(second?.metadata).not.toHaveProperty("handler_header");
+  });
+
   it.each(["FWS", "CWS"])(
     "keeps the tag offset and individual handler bytes in %s",
     (signature) => {
@@ -456,6 +524,7 @@ describe("AVM1 button handlers", () => {
       expect(scripts.map((row) => row.metadata)).toMatchObject([
         {
           tag_code: 7,
+          handler_header: "on (release)",
           button: {
             character_id: 5,
             conditions: null,
@@ -466,6 +535,7 @@ describe("AVM1 button handlers", () => {
         },
         {
           tag_code: 34,
+          handler_header: "on (press)",
           button: {
             character_id: 1,
             conditions: 4,
@@ -476,6 +546,7 @@ describe("AVM1 button handlers", () => {
         },
         {
           tag_code: 34,
+          handler_header: 'on (release, keyPress "<Enter>")',
           button: {
             character_id: 1,
             conditions: 6664,
@@ -574,6 +645,7 @@ describe("SWF streaming decoder", () => {
       expect(decoder.value.write(bytes.subarray(split)).ok).toBe(true);
       const parts = decoder.value.finish();
       if (!parts.ok) throw new Error(parts.error.message);
+      if ("lzma" in parts.value) throw new Error("Expected CWS");
       expect(parts.value.metadata).toEqual(whole.value.metadata);
       expect(parts.value.binaryData.map(({ metadata }) => metadata)).toEqual(
         whole.value.binaryData.map(({ metadata }) => metadata),
@@ -666,10 +738,17 @@ describe("embedded AVM2 bytecode", () => {
       major: 46,
       minor: 16,
       method_count: 3,
+      methods_without_bodies: [
+        { method_index: 1, name: null, parameters: [], return_type: null },
+        { method_index: 2, name: null, parameters: [], return_type: null },
+      ],
       script_initializers: [2],
       classes: [
         {
           name: "trace",
+          kind: "class",
+          is_sealed: false,
+          is_final: false,
           base: null,
           interfaces: [],
           instance_initializer: 0,
@@ -682,6 +761,8 @@ describe("embedded AVM2 bytecode", () => {
         {
           method_index: 0,
           name: null,
+          parameters: [],
+          return_type: null,
           code_offset: bytes.length - 6,
           code_bytes: 4,
           reconstruction: { status: "inferred", source: "super();" },

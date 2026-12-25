@@ -712,6 +712,8 @@ export const riffXma2Layout = async (
   let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
+  let nonzeroPadBytes = 0;
+  let firstNonzeroPadOffset: number | undefined;
   const limitations: string[] = [];
   while (at + 8 <= containerEnd) {
     admitMediaAssetRegions(chunks.length + 1, limits);
@@ -744,7 +746,23 @@ export const riffXma2Layout = async (
       at = payloadEnd;
       break;
     }
+    if ((size & 1) === 1) {
+      const pad = await readRange(payloadEnd, 1);
+      if (pad === "truncated") {
+        incompleteFraming = true;
+        break;
+      }
+      if (pad[0] !== 0) {
+        nonzeroPadBytes++;
+        firstNonzeroPadOffset ??= payloadEnd;
+      }
+    }
     at = alignedEnd;
+  }
+  if (nonzeroPadBytes > 0) {
+    limitations.push(
+      `${String(nonzeroPadBytes)} nonzero RIFF chunk alignment pad byte(s), first at offset ${String(firstNonzeroPadOffset)}, were not exposed as entries.`,
+    );
   }
   if (at < containerEnd && at + 8 > containerEnd) {
     incompleteFraming = true;
@@ -868,7 +886,8 @@ export const riffXma2Layout = async (
     },
     regions: fitted.regions,
     limitations: allLimitations,
-    regionsExamined: incompleteFraming ? "unknown" : "complete",
+    regionsExamined:
+      incompleteFraming || nonzeroPadBytes > 0 ? "unknown" : "complete",
   };
 };
 

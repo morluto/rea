@@ -16,7 +16,10 @@ import {
   materializeArtifactInventory,
   scanArtifactInventory,
 } from "../../../tests/fixtures/artifactInventory.js";
-import { recognizeTarPrefix } from "../../domain/tarFormat.js";
+import {
+  hasTruncatedTarHeader,
+  recognizeTarPrefix,
+} from "../../domain/tarFormat.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -136,20 +139,27 @@ it("honors cancellation when the next stored header is buffered", async () => {
 
 describe("tar recognition", () => {
   it("claims ustar, GNU and gzip-wrapped tar but not plain gzip", () => {
-    expect(recognizeTarPrefix(tarFixture(RELEASE_TAR_MEMBERS))).toBe("none");
+    expect(recognizeTarPrefix(tarFixture(RELEASE_TAR_MEMBERS))).toEqual({
+      state: "recognized",
+      compression: "none",
+    });
     expect(
       recognizeTarPrefix(tarFixture([{ name: "a", dialect: "gnu" }])),
-    ).toBe("none");
-    expect(recognizeTarPrefix(gzipTarFixture(RELEASE_TAR_MEMBERS))).toBe(
-      "gzip",
-    );
+    ).toEqual({ state: "recognized", compression: "none" });
+    expect(recognizeTarPrefix(gzipTarFixture(RELEASE_TAR_MEMBERS))).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
     expect(recognizeTarPrefix(gzipSync(Buffer.alloc(2048, 7)))).toBeUndefined();
   });
 
-  it("does not claim a header whose checksum is wrong", () => {
+  it("reports the reason for a bad header checksum", () => {
     const bytes = tarFixture([{ name: "a.txt", data: "a" }]);
     bytes[0] = (bytes[0] ?? 0) ^ 1;
-    expect(recognizeTarPrefix(bytes)).toBeUndefined();
+    expect(recognizeTarPrefix(bytes)).toEqual({
+      state: "refused",
+      reason: "tar first header checksum does not match",
+    });
   });
 
   it.each([
@@ -160,12 +170,12 @@ describe("tar recognition", () => {
     ({ dialect, magicEnd }) => {
       const archive = tarFixture([{ name: "a.txt", data: "a", dialect }]);
       expect(
-        recognizeTarPrefix(archive.subarray(0, magicEnd - 1)),
-      ).toBeUndefined();
+        hasTruncatedTarHeader(archive.subarray(0, magicEnd - 1), magicEnd - 1),
+      ).toBe(false);
       for (const length of [magicEnd, magicEnd + 1, 320]) {
         const bytes = archive.subarray(0, length);
-        expect(recognizeTarPrefix(bytes)).toBe("none");
-        expect(recognizeTarPrefix(bytes, archive.length)).toBeUndefined();
+        expect(hasTruncatedTarHeader(bytes, length)).toBe(true);
+        expect(hasTruncatedTarHeader(bytes, archive.length)).toBe(false);
       }
     },
   );
@@ -1374,7 +1384,10 @@ describe("tar header edge cases", () => {
       deflateRawSync(tar),
       trailer,
     ]);
-    expect(recognizeTarPrefix(bytes.subarray(0, 8192))).toBe("gzip");
+    expect(recognizeTarPrefix(bytes.subarray(0, 8192))).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
     const result = await read(bytes);
     expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
     expect(result.coverage[0]?.status).toBe("complete");
@@ -1479,7 +1492,10 @@ describe("tar header edge cases", () => {
       ]),
     );
     bytes[bytes.length - 8] = (bytes[bytes.length - 8] ?? 0) ^ 0xff;
-    expect(recognizeTarPrefix(bytes)).toBe("gzip");
+    expect(recognizeTarPrefix(bytes)).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
     const result = await read(bytes);
     expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
     expect(result.contents.get("a.txt")).toBe("a");
@@ -1539,7 +1555,10 @@ describe("tar header edge cases", () => {
               gzipSync(archive.subarray(1024)),
             ]);
       const bytes = Buffer.concat([gzip, Buffer.from("TRAILING-GARBAGE")]);
-      expect(recognizeTarPrefix(bytes)).toBe("gzip");
+      expect(recognizeTarPrefix(bytes)).toEqual({
+        state: "recognized",
+        compression: "gzip",
+      });
       const result = await read(bytes);
       expect(result.entries.map((entry) => entry.path)).toEqual([
         "a.txt",
@@ -1576,7 +1595,10 @@ describe("tar header edge cases", () => {
         { name: "z.txt", data: "z" },
       ]);
       const bytes = Buffer.concat(split(archive).map((part) => gzipSync(part)));
-      expect(recognizeTarPrefix(bytes)).toBe("gzip");
+      expect(recognizeTarPrefix(bytes)).toEqual({
+        state: "recognized",
+        compression: "gzip",
+      });
       const result = await read(bytes);
       expect(result.entries.map((entry) => entry.path)).toEqual([
         "a.txt",

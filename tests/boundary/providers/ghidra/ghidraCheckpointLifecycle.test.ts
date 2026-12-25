@@ -213,6 +213,42 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "saves no checkpoint when analysis ran on another thread count, and restores one regardless",
+  async () => {
+    const f = await fixture();
+    const start = (checkpoint: typeof f.selection) => {
+      const client = new GhidraClient({
+        launcher: fixtureLauncher(),
+        targetPath: f.targetPath,
+        targetSha256: f.sha256,
+        providerVersion: "12.1.4",
+        profileDigest: profile.digest,
+        expectedAnalysisThreads: 1,
+        checkpoint,
+        startupTimeoutMs: 10_000,
+      });
+      clients.push(client);
+      return client.start();
+    };
+    expect((await start(f.selection)).ok).toBe(false);
+    expect(await programs(f.root)).toEqual([]);
+    await expect(
+      access(join(f.selection.directory, "current.json")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+
+    expect((await f.client.start()).ok).toBe(true);
+    expect((await f.client.close()).ok).toBe(true);
+    const saved = await resolveGhidraCheckpoint(
+      f.root,
+      f.sha256,
+      profile,
+      new ArtifactResourceScope(),
+    );
+    expect((await start(saved)).ok).toBe(true);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "refuses a companion dSYM added after checkpoint selection",
   async () => {
     const f = await fixture();

@@ -1629,6 +1629,10 @@ export class GhidraClient {
       ...(this.#options.expectedImageBase === undefined
         ? {}
         : { expectedImageBase: this.#options.expectedImageBase }),
+      ...(this.#options.expectedAnalysisThreads === undefined ||
+      this.#checkpointRestore !== undefined
+        ? {}
+        : { expectedAnalysisThreads: this.#options.expectedAnalysisThreads }),
     });
     if (parsed.ok) return parsed;
     return err(
