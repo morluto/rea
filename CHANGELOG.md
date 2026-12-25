@@ -542,6 +542,8 @@
 
 - Explain how to read all pages of retained Evidence without filling investigation storage when the requested analysis view is unsupported.
 
+- Keep the complete MCP result reachable when investigation storage runs out while saving its selected view. The error includes a way to read the retained result without storing page copies. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Keep the files in desktop ZIP views and exported Python checks when a comment resembles an empty or invalid ZIP directory footer.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state
