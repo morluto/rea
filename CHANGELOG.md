@@ -34,8 +34,6 @@
 
 - Report available and required byte counts from the start of the missing ASAR Pickle prefix or declared header range.
 
-- Use the declared ROM size for Mega Drive checksum checks, including ROMs mapped at nonzero addresses.
-
 - Keep recorded limits and partial observations in successful CLI results unchanged. Only command failures get recovery flags from error details. [#18940](https://github.com/morluto/rea/issues/18940).
 
 - Return a failing exit status when an analysis command reports a failure without a structured error. Keep its original CLI output and use the error envelope for `--full-output`. [#18940](https://github.com/morluto/rea/issues/18940).
@@ -817,6 +815,8 @@
 - Protect authored discovery files before publishing the website’s generated skill archive and catalogs. [#21578](https://github.com/morluto/rea/pull/21578). Thanks @XiaoBinGan.
 
 - Preserve translation markers and message scripts when an HTML page omits the opening head tag. [#21493](https://github.com/morluto/rea/pull/21493). Thanks @XiaoBinGan.
+
+- Use the declared ROM size for Mega Drive checksum checks, including ROMs mapped at nonzero addresses.
 
 - Report an NSO or NRO file that ends just before the last byte of its magic as a truncated header. Thanks @Plastic-time.
 
