@@ -147,6 +147,13 @@ const contractOverflow = (
   ...(facts === undefined ? {} : { facts }),
 });
 
+const overflowLimits = (overflow: OverflowRecovery) => ({
+  ...overflow.facts,
+  ...(overflow.next?.operation === undefined
+    ? {}
+    : { next_operation: overflow.next.operation }),
+});
+
 const overflowNextStep = (
   overflow: OverflowRecovery,
   contract: ToolContract,
@@ -604,6 +611,50 @@ export class ToolResultDelivery {
     return undefined;
   }
 
+  recoverErrorOverflow(
+    evidence: Evidence,
+    recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
+    constraint: Extract<
+      ToolResultEncoding,
+      { readonly ok: false }
+    >["constraint"],
+  ): {
+    readonly nextStep: string;
+    readonly limits: Readonly<Record<string, JsonValue>>;
+  } {
+    const recorded = recordEvidence?.(evidence);
+    if (recorded?.ok) {
+      const recovery = retainedEvidenceOverflow(
+        evidence.evidence_id,
+        {},
+        this.retainedRecoveryTools,
+      );
+      const guidance =
+        recovery.next.operation === INSPECT_ANALYSIS_VIEW_OPERATION
+          ? "Use the continuation to page this error with inspect_analysis_view."
+          : recovery.next.guidance;
+      return {
+        nextStep: `${guidance} The connection remains usable.`,
+        limits: overflowLimits(recovery),
+      };
+    }
+    return {
+      nextStep:
+        constraint === "string-length"
+          ? "The original error could not be retained by this server, and repeating the unchanged call fails the same way. Narrow the request so its failure reports less."
+          : "The original error could not be retained by this server. Restart REA with a larger REA_MCP_MAX_RESPONSE_BYTES and a matching client receive buffer, then retry.",
+      limits:
+        recorded === undefined
+          ? { retention: "unavailable" }
+          : {
+              retention: "failed",
+              retention_error: projectAnalysisErrorWithoutPartialObservation(
+                recorded.error,
+              ),
+            },
+    };
+  }
+
   toErrorToolResult(
     error: AnalysisError,
     targetContent: boolean,
@@ -885,10 +936,7 @@ export class ToolResultDelivery {
           response_bytes_at_least: encoded.bytesAtLeast,
           response_code_units_at_least: encoded.codeUnitsAtLeast,
           constraint: encoded.constraint,
-          ...overflow.facts,
-          ...(overflow.next?.operation === undefined
-            ? {}
-            : { next_operation: overflow.next.operation }),
+          ...overflowLimits(overflow),
         },
         encoded.constraint === "string-length"
           ? mcpResultStringAllowance(nextStep)
