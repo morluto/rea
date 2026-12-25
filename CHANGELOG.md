@@ -1306,6 +1306,8 @@
 
 - Skip native MCP registration runs for changes confined to the Vitest project inventory.
 
+- Run native MCP registration checks when the CLI or stdio server entry points change. [#2190](https://github.com/morluto/rea/issues/2190).
+
 - Apply the local completeness enum check to constant tuples using their lexical bindings. [#21367](https://github.com/morluto/rea/pull/21367). Thanks @XiaoBinGan.
 
 - Count parenthesized and typed tool registrations in the source architecture check. [#21442](https://github.com/morluto/rea/pull/21442). Thanks @XiaoBinGan.

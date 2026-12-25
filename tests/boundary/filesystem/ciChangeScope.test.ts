@@ -2944,6 +2944,32 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   ).toBe(true);
 });
 
+it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
+  const workflow = stepRuns.parse(
+    await workflowFile("real-client-registration.yml"),
+  );
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  for (const [path, expected] of [
+    ["src/cli.ts", true],
+    ["src/cliOneShot.ts", true],
+    ["src/main.ts", true],
+    ["src/main/DrainingStdioTransport.ts", true],
+    ["src/server/createServer.ts", true],
+    ["src/main/DrainingStdioTransport.test.ts", false],
+    ["src/server/createServer.test.ts", false],
+    ["docs/getting-started/cli.md", false],
+  ] as const) {
+    const matched = pull_request.paths.findLast((pattern) =>
+      matchesGlob(path, pattern.startsWith("!") ? pattern.slice(1) : pattern),
+    );
+    expect(matched !== undefined && !matched.startsWith("!"), path).toBe(
+      expected,
+    );
+  }
+});
+
 it("runs the browser request journey in the real browser lane", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-browser.yml"));
   const commands = workflow.jobs["real-browser"]?.steps?.map(
