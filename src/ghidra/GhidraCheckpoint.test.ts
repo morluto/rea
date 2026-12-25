@@ -163,8 +163,7 @@ const publishFails = (
     () => {
       throw new Error("Expected the save to be refused");
     },
-    (cause: unknown) =>
-      cause as GhidraCheckpointBusyError & GhidraCheckpointSupersededError,
+    (cause: unknown) => cause,
   );
 const programs = async (directory: string) =>
   (await readdir(directory)).filter((name) => name.endsWith(".gzf"));
@@ -297,12 +296,12 @@ it.skipIf(process.platform === "win32").each(["restored", "analyzed"] as const)(
       expect(refused).toBeInstanceOf(GhidraCheckpointSupersededError);
       expect(refused).toMatchObject({
         stage: start === "analyzed" ? "restore" : "save",
+        message: expect.stringMatching(
+          start === "analyzed" ? /reopen the target/ : /were not saved/,
+        ),
       });
-      expect(refused.message).toMatch(
-        start === "analyzed" ? /reopen the target/ : /were not saved/,
-      );
       if (start === "analyzed")
-        expect(refused.message).not.toMatch(/edits were not saved/);
+        expect(String(refused)).not.toMatch(/edits were not saved/);
       expect(await savedManifest(f)).toBe(committed);
       expect((await readdir(f.selection.directory)).sort()).toEqual(files);
       expect(stale.hasResources).toBe(false);
@@ -330,9 +329,11 @@ it.skipIf(process.platform === "win32")(
     await failNextLeaseRelease();
     const refused = await publishFails(stale, staged);
     expect(refused).toBeInstanceOf(GhidraCheckpointSupersededError);
-    expect(refused).toMatchObject({ stage: "save" });
-    expect(refused.cleanupFailure?.cause).toMatchObject({
-      message: "controlled lease release failure",
+    expect(refused).toMatchObject({
+      stage: "save",
+      cleanupFailure: {
+        cause: { message: "controlled lease release failure" },
+      },
     });
     expect(stale.hasResources).toBe(true);
     await stale.retryCleanup();
@@ -519,8 +520,11 @@ it.skipIf(process.platform === "win32").each([
     now.mockRestore();
     expect(busy).toBeInstanceOf(GhidraCheckpointBusyError);
     expect(vi.mocked(acquireOwnedLease)).toHaveBeenCalledTimes(attempts);
-    expect(busy.wait).toEqual(wait ?? { waitMs: 30_000, source: "default" });
-    expect(busy.message).toContain(
+    expect(busy).toHaveProperty(
+      "wait",
+      wait ?? { waitMs: 30_000, source: "default" },
+    );
+    expect(String(busy)).toContain(
       `REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS is ${String(waitMs ?? 30_000)} ms (source ${waitMs === undefined ? "default" : "launch environment"}; default 30000, floor 50, maximum 600000)`,
     );
     expect(session.hasResources).toBe(false);
