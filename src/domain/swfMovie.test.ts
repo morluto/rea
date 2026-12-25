@@ -9,6 +9,7 @@ import {
 import {
   swfShape,
   gradientShape,
+  lastStyleShape,
   layeredShape,
   morphGradient,
   morphShape,
@@ -1622,6 +1623,26 @@ it("leaves compressed image data byte-for-byte even with no expansion allowance"
   if (!result.ok) throw new Error(result.error.message);
   expect(result.value.images[0]?.bytes.equals(png)).toBe(true);
 });
+
+it.each([
+  [2, 255, [0xff]],
+  [22, 254, [0xfe]],
+  [22, 255, [0xff, 0xff, 0]],
+  [22, 256, [0xff, 0, 1]],
+] as const)(
+  "uses the last fill and stroke of shape tag %i with %i styles",
+  (code, count, encodedCount) => {
+    const result = decode(
+      swfMovie([lastStyleShape(code, count, encodedCount)]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe("svg");
+    const svg = shape.bytes.toString();
+    expect(svg).toContain('fill="#1464b4"');
+    expect(svg).toContain('stroke="#321428"');
+  },
+);
 
 it.each([2, 22, 32, 83] as const)(
   "exports solid fills and round strokes for shape tag %i",
