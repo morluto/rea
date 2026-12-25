@@ -107,6 +107,7 @@ export const inspectAndroidJniLibrary = async (
   bytes: Buffer,
   options: {
     readonly signal?: AbortSignal;
+    readonly jnaSymbols?: ReadonlySet<string>;
     readonly pause?: ZstandardFramePause;
   } = {},
 ): Promise<Result<AndroidJniLibraryFacts, AndroidJniLibraryFailure>> => {
@@ -186,11 +187,16 @@ export const inspectAndroidJniLibrary = async (
         rawExports.coverage.reason ?? "Dynamic export inventory is incomplete",
       );
     for (const [sourceIndex, row] of rawExports.exports.entries()) {
-      if (row.name !== "JNI_OnLoad" && !row.name.startsWith("Java_")) continue;
+      if (
+        row.name !== "JNI_OnLoad" &&
+        !row.name.startsWith("Java_") &&
+        options.jnaSymbols?.has(row.name) !== true
+      )
+        continue;
       if (row.type !== "function") {
         exportsStatus = "partial";
         unknowns.add(
-          "JNI-named non-function or IFUNC exports are not direct implementation addresses",
+          "Non-function or IFUNC exports with a JNI or JNA name are not direct implementation addresses",
         );
         continue;
       }
@@ -203,7 +209,7 @@ export const inspectAndroidJniLibrary = async (
       if (row.version === "unknown") {
         exportsStatus = "partial";
         unknowns.add(
-          "JNI export version applicability is unknown; unresolved versions are not emitted as available bindings",
+          "Export version applicability is unknown; unresolved versions are not emitted as available bindings",
         );
         continue;
       }
@@ -219,7 +225,7 @@ export const inspectAndroidJniLibrary = async (
         ) {
           exportsStatus = "partial";
           unknowns.add(
-            "Some JNI function exports are outside executable file-backed PT_LOAD ranges",
+            "Some JNI or JNA function exports are outside executable file-backed PT_LOAD ranges",
           );
           continue;
         } else throw cause;

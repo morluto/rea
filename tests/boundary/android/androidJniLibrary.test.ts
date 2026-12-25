@@ -39,6 +39,7 @@ const projectSingleMethod = (
         examined_methods: 1,
       },
       unknowns: [],
+      jna_registrations: [],
       manifest_splits: {
         status: "observed",
         required_split_types: [],
@@ -599,4 +600,23 @@ it("keeps exports and earlier tables when the table scan reaches its limit", asy
     ".data",
   ]);
   expect(parsed.value.unknowns.join("\n")).toContain("64 MiB");
+});
+
+it("lists a requested JNA export and leaves other names out", async () => {
+  const { bytes } = jniElfFixture();
+  const renamed = Buffer.from(bytes);
+  renamed.write("uniffi_fixture_fn_exported\0", 0x1100 + 12);
+  const names = async (jnaSymbols?: ReadonlySet<string>) => {
+    const parsed = await inspectAndroidJniLibrary(
+      renamed,
+      jnaSymbols === undefined ? {} : { jnaSymbols },
+    );
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    return parsed.value.exports.map(({ name }) => name);
+  };
+  expect(await names()).toEqual(["JNI_OnLoad"]);
+  expect(await names(new Set(["uniffi_fixture_fn_exported"]))).toEqual([
+    "JNI_OnLoad",
+    "uniffi_fixture_fn_exported",
+  ]);
 });
