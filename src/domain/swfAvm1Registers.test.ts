@@ -514,11 +514,90 @@ it("respects script version, register count and return boundaries", () => {
     status: "unsupported",
   });
 });
-it("leaves pending operands and function register zero opaque", () => {
-  const write = [...literal("x"), ...store(1), 0x17];
+it.each([
+  [6, 0],
+  [6, 2],
+  [7, 0],
+  [8, 0],
+])("keeps a SWF %i function store in local register %i", (version, slot) => {
+  const code = [
+    ...literal("outside"),
+    ...store(0),
+    0x17,
+    ...fn(
+      4,
+      0,
+      [],
+      [...literal("inside"), ...store(slot), 0x17, ...read(slot), 0x3e],
+    ),
+    ...read(0),
+    0x26,
+    0,
+  ];
+  expect(inferAvm1(Buffer.from(code), version, new Budget(8192))).toEqual({
+    status: "inferred",
+    source: [
+      'var register0 = "outside";',
+      "var f = function() {",
+      `  var register${slot} = "inside";`,
+      `  return register${slot};`,
+      "};",
+      "trace(register0);",
+    ].join("\n"),
+  });
+});
+it("keeps zero distinct from parameter declarations without an assigned slot", () => {
   expect(
-    infer(fn(2, 0, [], [...literal("x"), ...store(0), 0x17])),
+    infer(
+      fn(2, 0, [[0, "label"]], [...literal("label"), 0x1c, ...store(0), 0x3e]),
+    ),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var f = function(label) {\n  var register0 = label;\n  return register0;\n};",
+  });
+});
+it("requires a local register bank and a preceding assignment", () => {
+  const write = [...literal("x"), ...store(0), 0x17];
+  expect(infer(fn(0, 0, [], write))).toMatchObject({ status: "unsupported" });
+  expect(infer([...write, ...fn(2, 0, [], [...read(0), 0x3e])])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    inferAvm1(Buffer.from([...fn(2, 0, [], write), 0]), 5, new Budget(8192)),
   ).toMatchObject({ status: "unsupported" });
+});
+it("distinguishes overlapping tests from a jump outside the function", () => {
+  const code = (distance: number) =>
+    fn(
+      2,
+      0,
+      [],
+      [
+        ...literal("ready"),
+        ...store(0),
+        0x17,
+        ...read(0),
+        0x9d,
+        2,
+        0,
+        11,
+        0,
+        ...read(0),
+        0x9d,
+        2,
+        0,
+        distance,
+        0,
+        6,
+        7,
+      ],
+    );
+  expect(infer(code(2))).toMatchObject({ status: "unsupported" });
+  expect(infer(code(3))).toMatchObject({ status: "malformed" });
+});
+it("leaves pending operands opaque", () => {
+  const write = [...literal("x"), ...store(1), 0x17];
   expect(infer(fn(2, 0, [], [...literal("y"), ...write, 0x26]))).toMatchObject({
     status: "unsupported",
   });

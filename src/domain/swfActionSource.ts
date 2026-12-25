@@ -75,6 +75,7 @@ interface ActionBindings {
   readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly caseInsensitive: boolean;
+  readonly actionEnd: number;
   readonly parent: ActionBindings | undefined;
 }
 
@@ -519,7 +520,7 @@ const storeRegister = (
   const offset = source.offset;
   if (body.length !== 1) throw new ScriptStop("malformed", offset);
   const index = body[0]!;
-  if (bindings.limit === undefined || (index === 0 && bindings.parent))
+  if (bindings.limit === undefined || (index === 0 && bindings.limit === 0))
     throw new ScriptStop("unsupported", offset);
   if (index > bindings.limit) throw new ScriptStop("malformed", offset);
   const value = source.pop();
@@ -702,7 +703,7 @@ export const inferAvm1 = (
         if (cursor + size > end) throw new ScriptStop("malformed", offset);
         const body = reader.range(cursor, size, "action");
         cursor += size;
-        if (code === 0x87 && version >= (bindings.parent ? 7 : 5)) {
+        if (code === 0x87 && version >= (bindings.parent ? 6 : 5)) {
           const next = cursor < end ? reader.u8(cursor) : undefined;
           if (
             storeRegister(
@@ -734,7 +735,12 @@ export const inferAvm1 = (
             depth + 1,
             pool,
             "function",
-            { ...fn.bindings, caseInsensitive: version < 7, parent: bindings },
+            {
+              ...fn.bindings,
+              caseInsensitive: version < 7,
+              actionEnd: cursor + fn.length,
+              parent: bindings,
+            },
           );
           const value = `${fn.signature} ${braced(block.source)}`;
           if (fn.functionName === null) source.push(value);
@@ -788,7 +794,11 @@ export const inferAvm1 = (
             }
             return block;
           }
-          if (target > end) throw new ScriptStop("malformed", offset);
+          if (target > end)
+            throw new ScriptStop(
+              target > bindings.actionEnd ? "malformed" : "unsupported",
+              offset,
+            );
           if (target <= cursor) {
             const first =
               target < straightLineStart
@@ -884,6 +894,7 @@ export const inferAvm1 = (
       unavailable: new Set(),
       references: new Set(),
       caseInsensitive: version < 7,
+      actionEnd: bytes.length,
       parent: undefined,
     }).source;
   });
