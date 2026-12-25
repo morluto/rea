@@ -1383,3 +1383,81 @@ it.each([
     expect(infer(code).status).not.toBe("inferred");
   },
 );
+
+const finalCaseJump = (shift: number, join = 0) =>
+  whileBody(continued(jump(2 + shift), 4 + join, [0xc2, 1]));
+
+it.each([
+  [0, "", "continue;"],
+  [5, "loop4: ", "break loop4;"],
+] as const)(
+  "recognizes a loop transfer at the end of the last case %i",
+  (shift, prefix, statement) => {
+    expect(infer(finalCaseJump(shift))).toEqual({
+      status: "inferred",
+      source: [
+        prefix + "while (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      break;",
+        "    case 0:",
+        "      " + statement,
+        "  }",
+        "  arg1 = int(int(arg1) + 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("can follow a guarded continue with a labeled break in the last case", () => {
+  const arm = [...condition(jump(6)), ...jump(7)];
+  const result = infer(whileBody(continued(arm, arm.length, [0xc2, 1])));
+  if (result.status !== "inferred") throw new Error(result.status);
+  expect(result.source).toContain(
+    "      if (arg1) {\n        continue;\n      }\n      break loop4;\n  }\n  arg1 = int(int(arg1) + 1);",
+  );
+});
+
+it.each([
+  finalCaseJump(0, 1),
+  finalCaseJump(5, -1),
+  finalCaseJump(1),
+  finalCaseJump(6),
+])(
+  "requires a proven last-case boundary and an exact loop destination %#",
+  (...code) => {
+    expect(infer(code).status).not.toBe("inferred");
+  },
+);
+
+it.each([[0xc2, 1], jump(0), [0xd1, 0x48]])(
+  "closes both final cases before their shared successor %#",
+  (...last) => {
+    const result = infer(continued(innerBreak(last)));
+    if (result.status !== "inferred") throw new Error(result.status);
+    expect(result.source.match(/switch \(arg1\)/gu)).toHaveLength(2);
+    expect(result.source).toContain("    }\n}\nreturn arg1;");
+  },
+);
+
+it("closes three final switches at the same loop continuation", () => {
+  const inner = innerBreak(innerBreak(jump(2)));
+  const result = infer(whileBody(continued(inner, inner.length, [0xc2, 1])));
+  if (result.status !== "inferred") throw new Error(result.status);
+  expect(result.source).toContain(
+    "              continue;\n          }\n      }\n  }\n  arg1 = int(int(arg1) + 1);",
+  );
+});
+
+it.each([
+  continued(innerBreak([0xd1])),
+  continued(innerBreak([0xc2, 1], 3)),
+  cases(innerBreak([0xc2, 1])),
+])(
+  "does not equate a shared successor with another case or an unbalanced join %#",
+  (...code) => {
+    expect(infer(code).status).not.toBe("inferred");
+  },
+);

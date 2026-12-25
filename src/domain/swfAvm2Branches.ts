@@ -218,7 +218,7 @@ export class Avm2Branches {
       this.#arms.pop();
       arm = this.#arms.at(-1);
     }
-    if (
+    while (
       this.#switch?.beforeInstruction(
         this.#arms.length !== 0 || this.#guardJoin !== undefined,
       )
