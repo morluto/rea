@@ -33,6 +33,8 @@
 
 - List the events recorded in a saved .NET trace (`.nettrace`) with `rea inspect-nettrace`, including counts by provider and events the recorder lost, without contacting a running process. [#2370](https://github.com/morluto/rea/issues/2370).
 
+- Decode recorded .NET exception types, messages, and runtime fields from a saved EventPipe trace when requested. Events with unresolved types retain their headers and payload locations. [#2370](https://github.com/morluto/rea/issues/2370).
+
 - Stop decoding a saved .NET trace when the caller cancels, including while reading a large event block or metadata record.
 
 - Stop native toolchain scans on short reads so missing bytes cannot hide a compiler marker or turn a longer string into a false match.

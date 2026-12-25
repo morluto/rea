@@ -1078,9 +1078,10 @@ record paging, and resource limits.
 
 Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
 recorded events and their providers, and reports events the recorder dropped.
-It does not decode payloads or contact a running process. See
+Set `max_exception_payload_bytes` to decode runtime exception payloads on the
+selected page. The reader never contacts a running process. See
 [saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
-loss and coverage.
+payloads, loss and coverage.
 
 ## Retained application Evidence inputs
 
