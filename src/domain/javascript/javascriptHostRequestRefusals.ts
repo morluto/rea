@@ -28,8 +28,6 @@ const carriesCredentials = (url: string): boolean => {
   const authority = parsedText.slice(scheme?.[0].length ?? 0);
   if (!/^[\\/]{2}/u.test(authority)) return false;
   if (scheme !== null) return hasUrlCredentials(URL.parse(parsedText));
-  // A scheme-less reference is a proven refusal only if both URL base
-  // grammars interpret it as containing credentials.
   return (
     hasUrlCredentials(URL.parse(parsedText, "https://base.invalid/")) &&
     hasUrlCredentials(URL.parse(parsedText, "extension://base.invalid/"))
