@@ -391,7 +391,8 @@ export const placeVectorTables = async (
     const resetClaims = await readResetClaims(bytes, inRegion, checkActive);
     const canHoldTable = (address: number): boolean =>
       memoryRegion(address) === region &&
-      (address % ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES === 0 || tables.length === 1);
+      (address % ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES === 0 ||
+        tables.length === 1);
     for (const evidence of programs)
       for (const [index, table] of inRegion.entries()) {
         const { base } = evidence;
