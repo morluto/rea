@@ -1600,6 +1600,47 @@ it("checks jumps after terminal cases against the guard's continuation", () => {
   }
 });
 
+const returningSwitch = (first: number, skip: number, end = 0x48) => {
+  const body = twoArms([0x26, 0x48, ...jump(first)], [0xd1, end]);
+  return [...condition([...body, ...jump(skip)]), ...traceCall, 0x27, 0x48];
+};
+
+it.each([
+  [0x48, "return arg1;"],
+  [0x03, "throw arg1;"],
+] as const)("keeps the else after a terminal switch %#", (end, last) => {
+  expect(infer(returningSwitch(2, traceCall.length, end))).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      return true;",
+      "    case 0:",
+      "      " + last,
+      "  }",
+      "} else {",
+      '  trace("hello");',
+      "}",
+      "return false;",
+    ].join("\n"),
+  });
+});
+
+it("requires the earlier exit to land exactly on the jump over the else", () => {
+  for (const code of [
+    returningSwitch(1, traceCall.length),
+    returningSwitch(3, traceCall.length),
+    returningSwitch(2, -1),
+    returningSwitch(2, 0),
+    returningSwitch(2, 1),
+    returningSwitch(2, traceCall.length + 1),
+    returningSwitch(2, traceCall.length + 3),
+  ]) {
+    expect(infer(code).status).not.toBe("inferred");
+  }
+});
+
 it("closes the guard and switch before their shared void return", () => {
   expect(infer([...condition(conditionalTable()), 0x47])).toEqual({
     status: "inferred",

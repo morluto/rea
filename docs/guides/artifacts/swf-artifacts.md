@@ -950,11 +950,15 @@ resume at the same instruction when earlier cases in both switches jump
 to it. More than 32 nested switches returns `limited`.
 
 A switch table can appear inside an `if` branch or a comparison in a
-sparse switch. Its labels must stay inside that branch. If the switch and
-the branch end at the same instruction, the listing closes the switch
-first and shows the shared code once. That includes a shared final
-`returnvoid`. If every case returns or throws, the listing resumes at
-the end of the branch only when the last case ends there. A jump left
+sparse switch. Its labels must stay inside that branch. Haxe can leave
+two jumps in the bytecode. One follows a return in an earlier case.
+The other skips the `else` branch. When the first targets the second
+and the last case ends there, REA keeps the `else` outside the switch.
+
+If the switch and the branch end at the same instruction, the listing
+closes the switch first and shows the shared code once. That includes a
+shared final `returnvoid`. If every case returns or throws, the listing
+resumes at the branch end only if the last case ends there. A jump left
 after a return can confirm that boundary but cannot set it.
 
 A loop body can end in a switch. When the cases jump to the loop test,
