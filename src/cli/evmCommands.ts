@@ -81,7 +81,7 @@ export const registerEvmCommands = (
         pcs: { description: "Byte PC to map; repeat for more" },
         sources: {
           description:
-            'Source files to verify, as JSON: [{"name":"A.sol","path":"/abs/A.sol"}]',
+            'Source files with absolute paths, as JSON (for example [{"name":"A.sol","path":"/abs/A.sol"}])',
         },
         max_artifact_bytes: { description: "Maximum compiler output bytes" },
         max_source_bytes: { description: "Maximum bytes per source file" },

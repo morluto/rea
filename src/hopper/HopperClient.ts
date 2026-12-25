@@ -7,6 +7,10 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import type { Socket } from "node:net";
+import {
+  attachLocalSocket,
+  type AttachedLocalSocket,
+} from "../process/LocalSocketConnection.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import writeFileAtomic from "write-file-atomic";
@@ -180,7 +184,7 @@ export class HopperClient<
     HopperRemoteError
   >;
   readonly #logger: Logger;
-  #socket: Socket | undefined;
+  #transport: AttachedLocalSocket | undefined;
   readonly #resources: HopperOwnedResources = {
     launch: undefined,
     processSupervisor: undefined,
@@ -836,9 +840,7 @@ export class HopperClient<
           controller.signal,
         );
       }
-      const socket = connected.value;
-      this.#socket = socket;
-      this.#attachSocket(socket);
+      this.#attachSocket(connected.value);
       const health = await this.#request(
         "health",
         {},
@@ -923,7 +925,7 @@ export class HopperClient<
             ),
           );
     } finally {
-      if (this.#socket?.destroyed === true) this.#socket = undefined;
+      if (this.#socket?.destroyed === true) this.#detachSocket();
 
       if (this.#resources.runtimeRoot === undefined) {
         this.#token = undefined;
@@ -979,7 +981,6 @@ export class HopperClient<
         deadline.signal,
       );
       if (attempt.ok) {
-        this.#socket = attempt.value;
         this.#attachSocket(attempt.value);
         return ok(undefined);
       }
@@ -1217,12 +1218,18 @@ export class HopperClient<
     return result;
   }
 
+  get #socket(): Socket | undefined {
+    return this.#transport?.socket;
+  }
+
   #attachSocket(socket: Socket): void {
     this.#responses.reset();
-    socket.on("data", this.#onSocketData);
-    socket.on("end", this.#onSocketEnd);
-    socket.on("error", this.#onSocketError);
-    socket.on("close", this.#onSocketClose);
+    this.#transport = attachLocalSocket(socket, {
+      data: this.#onSocketData,
+      end: this.#onSocketEnd,
+      error: this.#onSocketError,
+      close: this.#onSocketClose,
+    });
   }
 
   #acceptBridgeMessage(message: HopperBridgeMessage): boolean {
@@ -1253,18 +1260,15 @@ export class HopperClient<
     }
   }
 
-  #detachSocket(socket: Socket): void {
-    socket.off("data", this.#onSocketData);
-    socket.off("end", this.#onSocketEnd);
-    socket.off("error", this.#onSocketError);
-    socket.off("close", this.#onSocketClose);
+  #detachSocket(): void {
+    this.#transport?.detach();
+    this.#transport = undefined;
   }
 
   #releaseTransport(): void {
     const socket = this.#socket;
-    this.#socket = undefined;
+    this.#detachSocket();
     this.#failAll(new HopperProcessError(null));
-    if (socket !== undefined) this.#detachSocket(socket);
     socket?.destroy();
     this.#responses.reset();
   }

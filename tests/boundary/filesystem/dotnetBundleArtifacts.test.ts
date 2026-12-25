@@ -563,6 +563,82 @@ it.each([1, 2, 6])(
   },
 );
 
+it.each([
+  { place: "between members", first: "HIDDEN", last: "", count: 6 },
+  { place: "before the manifest", first: "", last: "HIDDEN", count: 6 },
+  { place: "in both places", first: "AB", last: "CDE", count: 5 },
+])(
+  "reports nonzero bundle bytes $place as unknown coverage and keeps members extractable",
+  async ({ first, last, count }) => {
+    const root = await createTestTempDirectory("rea-dotnet-interior-");
+    const padded = (text: string) =>
+      Buffer.concat([Buffer.alloc(3), Buffer.from(text), Buffer.alloc(2)]);
+    const files = [
+      {
+        path: "App.dll",
+        bytes: Buffer.from("owned assembly bytes"),
+        paddingAfter: padded(first),
+      },
+      {
+        path: "data.bin",
+        bytes: Buffer.from("second member"),
+        paddingAfter: padded(last),
+      },
+    ];
+    const fixture = dotnetBundleFixture(files);
+    const path = join(root, "padded.exe");
+    await writeFile(path, fixture.bytes);
+    const inventory = await inventoryArtifact(path, {
+      resourceScope: new ArtifactResourceScope(),
+    });
+    const holder = first === "" ? 1 : 0;
+    const offset = fixture.offsets[holder]! + files[holder]!.bytes.length + 3;
+    expect(inventory.coverage).toEqual({
+      scope: "container-entries",
+      status: "unknown",
+    });
+    expect(inventory.limitations).toEqual([
+      `${String(count)} nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(offset)}, were not exposed as entries.`,
+    ]);
+    const outputRoot = join(root, "output");
+    await extractFixture(path, "pe", outputRoot);
+    for (const file of files)
+      expect(
+        (await readFile(join(outputRoot, file.path))).equals(file.bytes),
+      ).toBe(true);
+  },
+);
+
+it("keeps complete coverage for zero-filled bundle alignment longer than one scan window", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-alignment-");
+  const alignment = Buffer.alloc(64 * 1024 + 7);
+  const inspect = async (name: string, paddingAfter: Buffer) => {
+    const path = join(root, name);
+    await writeFile(
+      path,
+      dotnetBundleFixture([
+        { path: "empty.txt", bytes: Buffer.alloc(0) },
+        { path: "App.dll", bytes: Buffer.from("assembly"), paddingAfter },
+        { path: "data.bin", bytes: Buffer.from("data") },
+      ]).bytes,
+    );
+    return inventoryArtifact(path, {
+      resourceScope: new ArtifactResourceScope(),
+    });
+  };
+  const aligned = await inspect("aligned.exe", alignment);
+  expect(aligned.coverage.status).toBe("complete");
+  expect(aligned.limitations).toEqual([]);
+
+  const changed = Buffer.from(alignment);
+  changed[changed.length - 1] = 1;
+  const hidden = await inspect("hidden.exe", changed);
+  expect(hidden.coverage.status).toBe("unknown");
+  expect(hidden.limitations).toEqual([
+    `1 nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(1024 + 8 + alignment.length - 1)}, were not exposed as entries.`,
+  ]);
+});
+
 it("downgrades coverage for bytes after the manifest and keeps members extractable", async () => {
   const root = await createTestTempDirectory("rea-dotnet-trailing-");
   const fixture = dotnetBundleFixture();

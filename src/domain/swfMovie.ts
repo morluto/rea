@@ -19,6 +19,7 @@ import { inspectAbc } from "./swfAbc.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { readClipActions } from "./swfClipActions.js";
 import { readButton } from "./swfButton.js";
+import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import type {
@@ -52,6 +53,7 @@ export interface SwfMovie {
   readonly metadata: SwfMetadata;
   readonly binaryData: readonly SwfBinaryData[];
   readonly scripts: readonly SwfScript[];
+  readonly trailing: { readonly offset: number; readonly bytes: number };
 }
 
 type SwfResult<T> = Result<T, RegionDecodeFailure>;
@@ -120,7 +122,7 @@ const decodeBody = (
   source: Buffer,
   signature: "FWS" | "CWS",
   size: number,
-): SwfResult<Buffer> => {
+): SwfResult<{ readonly body: Buffer; readonly sourceEnd: number }> => {
   if (signature === "FWS") {
     if (source.length < size)
       return truncated(
@@ -128,9 +130,7 @@ const decodeBody = (
         source.length,
         size,
       );
-    if (source.length !== size)
-      return malformed("FWS has bytes after its declared file length.");
-    return ok(source.subarray(HEADER_BYTES));
+    return ok({ body: source.subarray(HEADER_BYTES, size), sourceEnd: size });
   }
 
   const input = source.subarray(HEADER_BYTES);
@@ -150,10 +150,10 @@ const decodeBody = (
       "CWS zlib stream is invalid or expands past the declared file length.",
     );
   }
-  const { buffer, consumedBytes } = decoded;
-  if (consumedBytes !== input.length)
-    return malformed("CWS has bytes after its zlib stream.");
-  return ok(buffer);
+  return ok({
+    body: decoded.buffer,
+    sourceEnd: HEADER_BYTES + decoded.consumedBytes,
+  });
 };
 
 const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
@@ -377,6 +377,11 @@ class SwfTags {
       : malformed("SWF SymbolClass has bytes after its declared symbols.");
   }
 
+  addHandlerHeaders(): void {
+    for (const { metadata } of this.scripts)
+      addHandlerHeader(metadata, this.version, this.#sourceBytes);
+  }
+
   binaryData(): SwfBinaryData[] {
     return Array.from(
       this.binary,
@@ -472,7 +477,9 @@ const readTags = (
     return malformed("SWF tag stream has no End tag.");
   };
   const result = scan(start, body.length, null);
-  return result.ok ? ok(tags) : result;
+  if (!result.ok) return result;
+  tags.addHandlerHeaders();
+  return ok(tags);
 };
 
 const parseMovie = (
@@ -506,8 +513,22 @@ const parseMovie = (
       { effective: expandedBytes, required: expected },
       "memory",
     );
-  const complete = (body: Buffer) =>
-    readMovie(source, signature, version, size, body, limits);
+  const complete = (body: Buffer, sourceEnd: number) => {
+    const movie = readMovie(
+      source,
+      signature,
+      version,
+      size,
+      body,
+      sourceEnd,
+      limits,
+    );
+    return !movie.ok &&
+      movie.error.kind === "truncated" &&
+      sourceEnd < source.length
+      ? malformed("SWF content runs past its declared file length.")
+      : movie;
+  };
   if (signature === "ZWS") {
     const lengthEnd = HEADER_BYTES + 4;
     if (source.length < lengthEnd)
@@ -522,10 +543,16 @@ const parseMovie = (
       return truncated("ZWS LZMA block ends early.", source.length, required);
     if (source.length > required)
       return malformed("ZWS has bytes after its declared LZMA block.");
-    return ok({ lzma: source.subarray(lengthEnd), expected, complete });
+    return ok({
+      lzma: source.subarray(lengthEnd),
+      expected,
+      complete: (body) => complete(body, required),
+    });
   }
   const decoded = decodeBody(source, signature, size);
-  return decoded.ok ? complete(decoded.value) : decoded;
+  return decoded.ok
+    ? complete(decoded.value.body, decoded.value.sourceEnd)
+    : decoded;
 };
 
 const readMovie = (
@@ -534,6 +561,7 @@ const readMovie = (
   version: number,
   size: number,
   body: Buffer,
+  sourceEnd: number,
   limits: SwfReaderLimits,
 ): SwfResult<SwfMovie> => {
   if (body.length !== size - HEADER_BYTES)
@@ -572,5 +600,6 @@ const readMovie = (
     },
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
+    trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

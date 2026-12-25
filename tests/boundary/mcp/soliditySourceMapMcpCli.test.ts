@@ -32,23 +32,42 @@ cliTest("maps the same PCs through CLI and stdio MCP", async ({ cli }) => {
     }),
   );
   const sources = [{ name: "A.sol", path: sourcePath }];
+  const arguments_ = [
+    "map-solidity-source",
+    "output.json",
+    "A.sol",
+    "A",
+    "deployed",
+    "--pcs",
+    "0",
+    "--pcs",
+    "1",
+    "--json",
+  ];
   const result = await cli.run({
-    arguments: [
-      "map-solidity-source",
-      path,
-      "A.sol",
-      "A",
-      "deployed",
-      "--pcs",
-      "0",
-      "--pcs",
-      "1",
-      "--sources",
-      JSON.stringify(sources),
-      "--json",
-    ],
+    arguments: [...arguments_, "--sources", JSON.stringify(sources)],
+    cwd: root,
   });
   expect(result.exitCode, result.stderr).toBe(0);
+  const rejected = await cli.run({
+    arguments: [
+      ...arguments_,
+      "--sources",
+      JSON.stringify([{ name: "A.sol", path: "A.sol" }]),
+    ],
+    cwd: root,
+  });
+  expect(rejected.exitCode).toBe(1);
+  expect(rejected.json).toMatchObject({
+    code: "VALIDATION_ERROR",
+    fieldErrors: [
+      {
+        code: "invalid_format",
+        path: "sources.0.path",
+        message: "must be an absolute local filesystem path",
+      },
+    ],
+  });
   const call = await cli.sharedMcpCall?.();
   if (call === undefined) throw new Error("Expected a stdio MCP session");
   const response = await call("map_solidity_source", {

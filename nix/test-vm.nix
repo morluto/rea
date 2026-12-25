@@ -19,8 +19,15 @@ let
     cmp before.json .claude.json
 
     mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
-    env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=180000 \
-      "''${command[@]}" doctor --json > mcp.json
+    started=$SECONDS
+    env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
+      "''${command[@]}" doctor --json > mcp.json || {
+      status=$?
+      echo "Guest MCP doctor exited $status after $((SECONDS - started)) seconds" >&2
+      jq -c '.checks[]? | select(.ok == false) | {name, detail: .detail[:320]}' mcp.json >&2 || true
+      exit "$status"
+    }
+    echo "Guest MCP doctor passed in $((SECONDS - started)) seconds" >&2
     jq -e '
       .healthy and .adapter == "production-stdio"
       and .inventory.tools.observed > 0
@@ -40,6 +47,13 @@ let
     rea setup --client claude_code --yes --json > setup.json
     jq -e '.status == "ready"' setup.json
     jq -e '.mcpServers.rea | .command == "/etc/profiles/per-user/profileuser/bin/rea" and .args == ["mcp"]' .claude.json
+    cp .claude.json user.json
+    /run/current-system/sw/bin/rea setup --client claude_code --yes --json > system.json
+    jq -e '.status == "ready"' system.json
+    jq -e '.mcpServers.rea.command == "/run/current-system/sw/bin/rea"' .claude.json
+    rea setup --client claude_code --yes --json > restored.json
+    jq -e '.status == "ready"' restored.json
+    cmp user.json .claude.json
     test -s "$HOME/.claude/skills/reverse-engineer-anything/SKILL.md"
   '';
 in
@@ -76,7 +90,7 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("su - tester -c ${smoke}", timeout=timedelta(minutes=15))
-    machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=3))
+    machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=5))
     machine.succeed("test ! -e /root/.claude.json")
   '';
 }

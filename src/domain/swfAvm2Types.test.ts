@@ -29,6 +29,10 @@ it.each([
   [[0xd1, 0x86, 2], "(x as model.Item)"],
   [[0xd1, 0x60, 1, 0xb3], "(x is String)"],
   [[0xd1, 0x60, 2, 0x87], "(x as model.Item)"],
+  [[0xd1, 0xd2, 0x87], "AVM2.astypelate(x, y)"],
+  [[0xd2, 0xd1, 0xb3], "AVM2.istypelate(y, x)"],
+  [[0xd1, 0x62, 2, 0x82, 0xb3], "AVM2.istypelate(x, y)"],
+  [[0xd0, 0x46, 3, 0, 0xd2, 0x87], "AVM2.astypelate((this).getType(), y)"],
   [[0xd1, 0x60, 2, 0xb1], "(x instanceof model.Item)"],
   [[0x2c, 1, 0xd1, 0xb4], '("key" in x)'],
   [[0xd1, 0xd2, 0xa0, 0x97], "~((x + y))"],
@@ -48,6 +52,8 @@ it.each([
   [[0xd1, 0xd2, 0xc5], "AVM2"],
   [[0xd1, 0xd2, 0xc6], "AVM2"],
   [[0xd1, 0xd2, 0xc7], "AVM2"],
+  [[0xd1, 0xd2, 0x87], "AVM2"],
+  [[0xd1, 0xd2, 0xb3], "AVM2"],
 ] as const)("rejects a shadowed identifier in %j", (code, name) => {
   expect(infer(code, name)).toMatchObject({ status: "unsupported" });
 });
@@ -58,7 +64,9 @@ it.each([
   [[0xd1, 0x86, 99], "malformed", 1],
   [[0xd1, 0xb2, 4], "unsupported", 1],
   [[0xd1, 0x5d, 1, 0xb3], "unsupported", 3],
-  [[0xd1, 0xd2, 0x87], "unsupported", 2],
+  [[0xd1, 0xd2, 0x73, 0x87], "unsupported", 3],
+  [[0xd2, 0x87], "malformed", 1],
+  [[0xd2, 0xb3], "malformed", 1],
   [[0xd1, 0x2c, 1, 0xb3], "unsupported", 3],
   [[0x60, 1, 0xb3], "malformed", 2],
   [[0x5d, 1, 0x97], "unsupported", 2],
@@ -100,4 +108,31 @@ it.each([
 });
 it("does not allow the int keyword as a parameter", () => {
   expect(infer([0xd1], "int")).toEqual({ status: "unsupported", offset: 0 });
+});
+
+it("can use a type saved in an initialized local without evaluating it twice", () => {
+  const code = Buffer.from([0xd0, 0x46, 3, 0, 0xd7, 0xd1, 0xd3, 0xb3, 0x48]);
+  expect(
+    inferAvm2(code, pools, new Budget(4096), {
+      locals: 4,
+      parameterNames: ["value"],
+      scopeLimit: 0,
+      maxStack: 2,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local3 = (this).getType();\nreturn AVM2.istypelate(value, local3);",
+  });
+});
+it("never guesses a type from an uninitialized local", () => {
+  const code = Buffer.from([0xd1, 0xd2, 0x87, 0x48]);
+  expect(
+    inferAvm2(code, pools, new Budget(4096), {
+      locals: 3,
+      parameterNames: ["value"],
+      scopeLimit: 0,
+      maxStack: 2,
+    }),
+  ).toEqual({ status: "unsupported", offset: 1 });
 });

@@ -74,6 +74,6 @@ it.each([
 it("does not fold a protected throw into an unconditional exit", () => {
   expect(infer([0xd1, 3, 0x47], [1, 0, 2, 2, 0, 0])).toEqual({
     status: "unsupported",
-    offset: 0,
+    offset: 2,
   });
 });

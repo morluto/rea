@@ -66,6 +66,11 @@ export const ndsCrc16 = (bytes: Uint8Array): number => {
   return crc;
 };
 
+const DSI_BINARIES = [
+  ["ARM9i", 0x1c0],
+  ["ARM7i", 0x1d0],
+] as const;
+
 const UNIT_CODES = { 0: "nds", 2: "nds-dsi", 3: "dsi" } as const;
 
 export const hasNdsHeader = (prefix: Uint8Array): boolean => {
@@ -250,6 +255,15 @@ export const parseNdsHeader = (header: Uint8Array): NdsHeader => {
     limitations.push(
       `DS header CRC does not match: declared ${hex16(headerCrc.declared)}, computed ${hex16(headerCrc.computed)}; header fields may be corrupt.`,
     );
+  if (unit !== "nds")
+    for (const [name, at] of DSI_BINARIES) {
+      const romOffset = readUint32At(header, at, true);
+      const size = readUint32At(header, at + 12, true);
+      if (size > 0)
+        limitations.push(
+          `DS header declares a DSi ${name} binary at ${String(romOffset)} (${String(size)} bytes); it is not listed.`,
+        );
+    }
   const title = ascii(header, "title", 0x00, 12, limitations);
   const gameCode = ascii(header, "game_code", 0x0c, 4, limitations);
   const makerCode = ascii(header, "maker_code", 0x10, 2, limitations);

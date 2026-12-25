@@ -6,6 +6,7 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
+  catalogAbc,
   traceAbc,
   swfBinaryData as binary,
   swfMovie as movie,
@@ -225,10 +226,20 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-zws-");
     const path = join(root, "movie.swf");
-    const abc = traceAbc();
+    const abc = traceAbc([0x06, 2, 0x47], {
+      signature: [0, 0, 0, 0x40],
+      secondBody: [0x2c, 2, 0x48],
+    });
+    const catalog = catalogAbc();
+    const actions = Buffer.concat([
+      Buffer.of(4, 0x96, 7, 0, 0),
+      Buffer.from("again"),
+      Buffer.of(0, 0x1c, 0x9d, 2, 0, 0xef, 0xff, 7, 0),
+    ]);
     const tags = [
-      tag(12, Buffer.of(7, 0)),
+      tag(12, actions),
       tag(82, Buffer.concat([Buffer.alloc(5), abc])),
+      tag(82, Buffer.concat([Buffer.alloc(5), catalog])),
     ];
     const bytes = movie(tags, "ZWS");
     await writeFile(path, bytes);
@@ -242,15 +253,61 @@ cliTest(
       signature: "ZWS",
       normalized_sha256: sha256(movie(tags)),
     });
-    const [, action, script] = inventory.occurrences;
-    if (!action || !script) throw new Error("Expected both scripts");
+    const [, action, script, library] = inventory.occurrences;
+    if (!action || !script || !library)
+      throw new Error("Expected three scripts");
     expect(action.source_location).toBeNull();
     expect(script.source_location).toBeNull();
     expect(action.format_metadata).toMatchObject({
-      reconstruction: { source: "stop();" },
+      reconstruction: {
+        source: "do {\n  nextFrame();\n} while (again);\nstop();",
+      },
     });
     expect(script.format_metadata).toMatchObject({
-      abc: { methods: [{ reconstruction: { source: 'trace("hello");' } }] },
+      abc: {
+        methods: [
+          { reconstruction: { source: 'default xml namespace = "hello";' } },
+          { reconstruction: { source: 'return "hello";' } },
+        ],
+      },
+    });
+    expect(library).toMatchObject({
+      logical_path: "scripts/3.abc",
+      source_location: null,
+      format_metadata: {
+        kind: "swf-script",
+        normalized_payload_offset: movie(tags).indexOf(catalog),
+        abc: {
+          status: "decoded",
+          classes: [
+            {
+              name: "Catalog",
+              base: "Object",
+              instance_initializer: 0,
+              class_initializer: 1,
+              instance_traits: [
+                { name: "select", kind: "method", method_index: 3 },
+              ],
+            },
+          ],
+          script_initializers: [2],
+          script_traits: [[{ kind: "class", name: "Catalog", class_index: 0 }]],
+          methods: [
+            { method_index: 0, reconstruction: { source: "super();" } },
+            { method_index: 1, reconstruction: { status: "inferred" } },
+            {
+              method_index: 2,
+              reconstruction: { source: "class Catalog extends Object" },
+            },
+            {
+              method_index: 3,
+              parameters: [{ name: "flag", declared_type: "Boolean" }],
+              return_type: "int",
+              reconstruction: { source: "return (flag ? 1 : 2);" },
+            },
+          ],
+        },
+      },
     });
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -262,15 +319,76 @@ cliTest(
     const output = join(root, "output");
     const extracted = await call("extract_artifact", {
       output_root: output,
-      occurrence_ids: [action.occurrence_id, script.occurrence_id],
+      occurrence_ids: [
+        action.occurrence_id,
+        script.occurrence_id,
+        library.occurrence_id,
+      ],
     });
     expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
     expect(
-      (await readFile(join(output, "scripts/1.avm1"))).equals(Buffer.of(7, 0)),
+      (await readFile(join(output, "scripts/1.avm1"))).equals(actions),
     ).toBe(true);
     expect((await readFile(join(output, "scripts/2.abc"))).equals(abc)).toBe(
       true,
     );
+    expect(
+      (await readFile(join(output, library.logical_path))).equals(catalog),
+    ).toBe(true);
+    const cliOutput = join(root, "cli-output");
+    const selected = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        cliOutput,
+        "--occurrence-id",
+        library.occurrence_id,
+        "--json",
+      ],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    expect(
+      (await readFile(join(cliOutput, library.logical_path))).equals(catalog),
+    ).toBe(true);
+  },
+);
+
+cliTest(
+  "extracts payloads from a movie with bytes appended after it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-appended-");
+    const payload = Buffer.from("plain data");
+    const bytes = movie([binary(3, payload)], "CWS");
+    const path = join(root, "appended.swf");
+    await writeFile(path, Buffer.concat([bytes, Buffer.from("PK")]));
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inventory = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    ).substeps[0]?.evidence;
+    expect(inventory?.normalized_result).toMatchObject({
+      coverage: { status: "unknown" },
+      occurrences: [
+        { logical_path: "." },
+        { logical_path: "binary-data/3.bin" },
+      ],
+    });
+    expect(inventory?.limitations).toContain(
+      `2 byte(s) after the SWF movie, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+    );
+
+    const output = join(root, "extracted");
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", path, "--output-root", output, "--json"],
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    expect(
+      (await readFile(join(output, "binary-data/3.bin"))).equals(payload),
+    ).toBe(true);
   },
 );
 
@@ -282,18 +400,15 @@ cliTest(
     const aboveDefault = Buffer.from(valid);
     aboveDefault.writeUInt32LE(64 * 1024 * 1024 + 1, 4);
     const invalidTag = movie([tag(87, Buffer.from([1, 0]))]);
+    const shortLength = movie([tag(12, Buffer.from([7, 0]))]);
+    shortLength.writeUInt32LE(shortLength.length - 3, 4);
     const unsupported = (failureKind: string) => ({
       code: "unsupported_target",
       details: { format: "swf", failure_kind: failureKind },
     });
     for (const [name, bytes, expected, flags] of [
       ["zws", movie([], "ZWS").subarray(0, -1), unsupported("truncated"), []],
-      [
-        "trailing",
-        Buffer.concat([valid, Buffer.from([1])]),
-        unsupported("malformed"),
-        [],
-      ],
+      ["short-length", shortLength, unsupported("malformed"), []],
       ["short-binary-tag", invalidTag, unsupported("malformed"), []],
       [
         "tag-budget",
@@ -509,6 +624,7 @@ cliTest(
       format_metadata: {
         timeline: { sprite_id: 23, frame: 2 },
         clip: { depth: 4, key_code: 13, events: ["keyPress"] },
+        handler_header: 'on (keyPress "<Enter>")',
         reconstruction: { source: "nextFrame();" },
       },
     });
@@ -525,6 +641,7 @@ cliTest(
       source_location: null,
       format_metadata: {
         button: { character_id: 2, events: ["release"] },
+        handler_header: "on (release)",
         reconstruction: { source: "stop();" },
       },
     });

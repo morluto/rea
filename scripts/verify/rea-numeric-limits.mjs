@@ -1,14 +1,16 @@
+import { readFileSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript6";
-import { mapWithConcurrency } from "./bounded-file-reads.mjs";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const definitionsPath = join(root, "src/domain/analysisSettingDefinitions.ts");
 const NUMERIC_LIMIT_DECLARATION = "src/domain/numericLimitRegistry.ts";
 const registryPath = join(root, NUMERIC_LIMIT_DECLARATION);
 const ENVIRONMENT_PROPERTY = "env";
+const ENVIRONMENT_TOKEN = new RegExp(`\\b${ENVIRONMENT_PROPERTY}\\b`, "u");
 const LIMIT_NAME_PREFIX = "REA_";
 const LIMIT_NAME_PATTERN = new RegExp(`^${LIMIT_NAME_PREFIX}[A-Z0-9_]+$`, "u");
 
@@ -534,9 +536,8 @@ export const discoverNumericLimitUses = (files) => {
     const relativePath = file.path.split(sep).join("/");
     if (relativePath === NUMERIC_LIMIT_DECLARATION) continue;
     if (
-      !file.source.includes(LIMIT_NAME_PREFIX) &&
-      !file.source.includes(ENVIRONMENT_PROPERTY) &&
-      !file.source.includes("\\")
+      !ENVIRONMENT_TOKEN.test(file.source) &&
+      !mayContainStringText(file.source, LIMIT_NAME_PREFIX)
     )
       continue;
     const sourceFile = ts.createSourceFile(
@@ -1329,6 +1330,12 @@ export const loadExportedNumericLimitBounds = async () => {
   };
 };
 
+function* readSources(paths) {
+  for (const path of paths) {
+    yield { path: relative(root, path), source: readFileSync(path, "utf8") };
+  }
+}
+
 const direct =
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
@@ -1354,13 +1361,7 @@ if (direct) {
   }
 
   const discovered = discoverNumericLimitUses(
-    await mapWithConcurrency(
-      await listFiles(join(root, "src")),
-      async (path) => ({
-        path: relative(root, path),
-        source: await readFile(path, "utf8"),
-      }),
-    ),
+    readSources(await listFiles(join(root, "src"))),
   );
 
   for (const issue of discovered.unresolved)

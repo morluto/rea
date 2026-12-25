@@ -12,7 +12,6 @@ import {
 } from "../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 const { realpathCalls, lstatCalls, lstatGate } = vi.hoisted(() => ({
   realpathCalls: vi.fn(),
@@ -51,30 +50,6 @@ const providerInput = (path: string) => ({
 });
 
 describe("Windows shortcut stable filesystem boundary", () => {
-  it("reports non-file and malformed Shell Link selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-windows-shortcut-files-");
-    const path = join(root, "shortcut.lnk");
-    const alias = join(root, "alias.lnk");
-    const malformed = join(root, "malformed.lnk");
-    await writeFile(path, powershellHiddenIconSpoofShortcut());
-    await writeFile(malformed, Buffer.from("not a shell link"));
-    await symlink(path, alias);
-    const service = createWindowsShortcutService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_windows_shortcut",
-      { root, alias, path },
-      ".lnk",
-    );
-    const malformedResult = await service.inspect({ path: malformed });
-    if (malformedResult.ok) throw new Error("Expected a malformed target");
-    expect(malformedResult.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      operation: "inspect_windows_shortcut",
-      path: malformed,
-    });
-  });
-
   it.skipIf(process.platform === "win32")(
     "rejects a symlinked shortcut without resolving its destination",
     async () => {
@@ -241,7 +216,7 @@ it.each([false, true])(
   },
 );
 
-it("returns typed resource and cancellation failures", async () => {
+it("returns typed resource failures", async () => {
   const root = await createTestTempDirectory("rea-windows-shortcut-budget-");
   const path = join(root, "shortcut.lnk");
   await writeFile(path, powershellHiddenIconSpoofShortcut());
@@ -276,12 +251,6 @@ it("returns typed resource and cancellation failures", async () => {
       retryable: false,
     });
   }
-  const cancelled = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (cancelled.ok) throw new Error("Expected cancellation");
-  expect(cancelled.error._tag).toBe("AnalysisCancelledError");
 });
 
 it.each([

@@ -85,8 +85,9 @@ either.
 
 ### Lines and snippets
 
-Supply source files with `sources` to get lines and snippets. Each file is
-compared with the literal content or IPFS hash in the compiler metadata:
+Supply source files with `sources` to get lines and snippets. Use an absolute
+path for each file. REA compares each file with the literal content or IPFS
+hash in the compiler metadata:
 
 - `verified`: the bytes match.
 - `mismatch`: the file differs, so no line or snippet is shown.

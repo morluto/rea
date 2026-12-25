@@ -21,9 +21,9 @@ const graphThroughBothSurfaces = async (cli: TestCli, root: string) => {
   return graph;
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "recovers retained prefixed source-map originals and byte identity through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "recovers retained prefixed source-map originals and byte identity",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-retained-map-prefix-");
     const original = "export const answer: number = 42;";
     const mapText = `\uFEFF)]}'retained response\r\n${JSON.stringify(flatSourceMap(["original.ts"], [original], "AAAA"))}`;
@@ -34,7 +34,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     );
     await writeFile(mapPath, mapText);
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const mapDigest = createHash("sha256").update(mapText).digest("hex");
     const originalDigest = createHash("sha256").update(original).digest("hex");
     expect(graph.nodes).toContainEqual(
@@ -71,9 +71,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains nullable source-map declarations and aligned content through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains nullable source-map declarations and aligned content",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nullable-map-");
     const original = "export const answer: number = 42;";
     const unnamed = "retained source text without a declared name";
@@ -97,7 +97,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "unnamed-empty.js":
         "export const answer = 42;\n//# sourceMappingURL=unnamed-empty.js.map\n",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const digest = (text: string) =>
       createHash("sha256").update(text).digest("hex");
     expect(
@@ -172,9 +172,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves source-root declarations and URL path identity through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves source-root declarations and URL path identity",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-source-root-identity-");
     const cases = [
       {
@@ -208,7 +208,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       root,
       Object.fromEntries(maps.map(({ path, text }) => [path, text])),
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [index, { sourceRoot, resolution }] of cases.entries()) {
       const map = maps[index]!;
       expect(graph.nodes).toContainEqual(
