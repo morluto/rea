@@ -310,6 +310,11 @@ describe("tRPC binding identity and bundled syntax", () => {
       expectedProcedure("get-user", "query"),
       expectedProcedure("posts.get-author", "useQuery"),
     ]);
+    expect(
+      rpcEndpoints(
+        'store["get-user"].query({ id: 1 }); store["get-user"].useQuery();',
+      ),
+    ).toEqual([]);
   });
 });
 
