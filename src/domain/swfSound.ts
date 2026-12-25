@@ -1,3 +1,4 @@
+import { swfAdpcm } from "./swfAdpcm.js";
 import type { Budget } from "./budget.js";
 import { BinaryReader } from "./binaryContainer.js";
 import type { SwfSoundMetadata } from "./formatMetadata/swfMetadata.js";
@@ -49,11 +50,14 @@ export const exportSwfSound = (
     sample_bits: bits,
     sample_count: frames,
   } = metadata;
-  if (format !== 3 && !(format === 0 && bits === 8)) return sound;
+  const adpcm =
+    format === 1 && bits === 16 ? swfAdpcm(bytes, frames, channels) : undefined;
+  if (!adpcm && format !== 3 && !(format === 0 && bits === 8)) return sound;
   const width = (bits / 8) * channels;
-  if (frames * width !== bytes.length) return sound;
+  const dataBytes = frames * width;
+  if (!adpcm && dataBytes !== bytes.length) return sound;
   const rate = rates[metadata.rate_code]!;
-  const length = 44 + bytes.length + (bytes.length % 2);
+  const length = 44 + dataBytes + (dataBytes % 2);
   if (!allowance.tryCharge(length)) return sound;
 
   const wave = Buffer.alloc(length);
@@ -68,7 +72,8 @@ export const exportSwfSound = (
   wave.writeUInt16LE(width, 32);
   wave.writeUInt16LE(bits, 34);
   wave.write("data", 36);
-  wave.writeUInt32LE(bytes.length, 40);
-  bytes.copy(wave, 44);
+  wave.writeUInt32LE(dataBytes, 40);
+  if (adpcm) adpcm(wave.subarray(44));
+  else bytes.copy(wave, 44);
   return { metadata: { ...metadata, wave_rate_hz: rate }, bytes: wave };
 };
