@@ -1270,15 +1270,15 @@ unavailable coverage; a missing engine is not a pass.
 
 ## Behavioral depths
 
-| Depth | Location | What it proves |
-| --- | --- | --- |
-| Module | `src/**/*.test.ts` | One domain, service, or adapter through its narrow public surface |
-| Composition | `tests/composition/**` | Provider-neutral session and registry wiring with production I/O limited to fixture materialization |
-| Boundary | `tests/boundary/**` | One production boundary, such as filesystem, process, network, browser, CLI, or provider |
-| MCP boundary | `tests/boundary/mcp/**` | MCP transport and tool contracts with isolated sessions and explicit cleanup |
-| Acceptance | `tests/acceptance/**` | A compiled CLI or MCP journey |
-| Conformance | `tests/conformance/**` | Shared provider contracts with declared capabilities and opt-outs |
-| Evaluation | `tests/evaluation/**` | Deterministic evaluator parsing, scoring, and reports |
+| Depth        | Location                | What it proves                                                                                      |
+| ------------ | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| Module       | `src/**/*.test.ts`      | One domain, service, or adapter through its narrow public surface                                   |
+| Composition  | `tests/composition/**`  | Provider-neutral session and registry wiring with production I/O limited to fixture materialization |
+| Boundary     | `tests/boundary/**`     | One production boundary, such as filesystem, process, network, browser, CLI, or provider            |
+| MCP boundary | `tests/boundary/mcp/**` | MCP transport and tool contracts with isolated sessions and explicit cleanup                        |
+| Acceptance   | `tests/acceptance/**`   | A compiled CLI or MCP journey                                                                       |
+| Conformance  | `tests/conformance/**`  | Shared provider contracts with declared capabilities and opt-outs                                   |
+| Evaluation   | `tests/evaluation/**`   | Deterministic evaluator parsing, scoring, and reports                                               |
 
 Domain tests import their owner and inward dependencies. Application tests
 use explicit ports and recording adapters. Save full runtime assembly and
