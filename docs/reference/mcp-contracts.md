@@ -503,6 +503,12 @@ continuation, the response names `export_evidence_bundle` when the session
 tool family is available. Pass a destination path to export the full session.
 Complete bundle exports stream canonical JSON into an atomically published file.
 
+If a tool fails and the error itself exceeds the response budget, REA
+uses the same recovery choices for the retained error. Check
+`details.reported_limits.next_operation` for an available tool.
+If the catalog omits both paging and bundle export, the error stays in the
+session and the response includes its Evidence reference without a next call.
+
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
 This marks completion of the MCP exchange; Evidence coverage, partial facts

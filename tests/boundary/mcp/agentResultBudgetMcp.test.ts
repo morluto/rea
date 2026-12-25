@@ -162,6 +162,71 @@ const pageEvidenceJson = async (
   return pages.join("");
 };
 
+it.each([
+  ["artifact", undefined],
+  ["artifact,session", "export_evidence_bundle"],
+  ["artifact,application", "inspect_analysis_view"],
+] as const)(
+  "offers recovery for an oversized error within the %s catalog",
+  async (families, operation) => {
+    const client = await connect(
+      { REA_MCP_TOOL_FAMILIES: families },
+      new ToolResultDelivery(4096),
+    );
+    const { tools } = await client.listTools();
+    const names = new Set(tools.map(({ name }) => name));
+    const result = await client.callTool({
+      name: "inspect_artifact",
+      arguments: { path: "unused", ["x".repeat(16_384)]: true },
+    });
+    const { error } = parseMcpToolError(result);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          boundary: "mcp-response",
+          evidence_reference: {
+            kind: "retained-evidence",
+            evidence_id: expect.any(String),
+          },
+        },
+      },
+    });
+    for (const tool of ["inspect_analysis_view", "export_evidence_bundle"]) {
+      expect(names.has(tool)).toBe(operation === tool);
+      expect(error.remediation.action.includes(tool)).toBe(operation === tool);
+    }
+    if (operation === undefined)
+      expect(error.details).not.toHaveProperty(
+        "reported_limits.next_operation",
+      );
+    else
+      expect(error.details).toHaveProperty(
+        "reported_limits.next_operation",
+        operation,
+      );
+    if (operation !== "inspect_analysis_view") {
+      expect(error.details).not.toHaveProperty("reported_limits.continuation");
+      return;
+    }
+    expect(error.details).toMatchObject({
+      reported_limits: {
+        continuation: {
+          name: operation,
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: expect.any(String),
+            },
+            view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
+          },
+        },
+      },
+    });
+  },
+);
+
 it("stops encoding a retained resource when its MCP read is cancelled", async () => {
   const client = await connect();
   const delivered = await client.callTool({
