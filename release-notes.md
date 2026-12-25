@@ -4715,6 +4715,7 @@
 * **jvm:** verify source summaries against retained exports ([#22043](https://github.com/morluto/rea/issues/22043)) ([6dda2f6](https://github.com/morluto/rea/commit/6dda2f68046cce20281a1763c5037a76ccdb60e3))
 * keep deliberate fixture signals out of systemd-coredump ([#6886](https://github.com/morluto/rea/issues/6886)) ([b9e9851](https://github.com/morluto/rea/commit/b9e98515739e620916820dcd69cc755de0328bae))
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
+* **kuna:** share installation and specification setup ([#24140](https://github.com/morluto/rea/issues/24140)) ([1dc8b7c](https://github.com/morluto/rea/commit/1dc8b7c7ecd9252ad1ef5686249eab3aa4409f8b))
 * **kuna:** skip read-only directory cases when the suite runs as root ([#11811](https://github.com/morluto/rea/issues/11811)) ([2039c3b](https://github.com/morluto/rea/commit/2039c3b8256559c11707fadfbc890fe5cb6b3ce7))
 * **linux:** compare journal record header paging across CLI and MCP ([#20088](https://github.com/morluto/rea/issues/20088)) ([59b71c1](https://github.com/morluto/rea/commit/59b71c1905fc67d1ca066fbc7fe374316775f441))
 * **macho:** compare function starts evidence across CLI and MCP ([#19874](https://github.com/morluto/rea/issues/19874)) ([c6796bf](https://github.com/morluto/rea/commit/c6796bf070bf574951c0bad6f6720878ae960452))
