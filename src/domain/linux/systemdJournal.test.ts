@@ -259,6 +259,21 @@ describe("createJournalDecoder", () => {
     );
   });
 
+  it("reports the byte extent when the file ends inside a declared next object header", () => {
+    const firstObj = makeObject(1, 8);
+    const header = makeJournalHeader({
+      arenaSize: BigInt(firstObj.length + 6),
+      nObjects: 2n,
+    });
+    const result = decodeAll(
+      Buffer.concat([header, firstObj, Buffer.alloc(6)]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.limitations).toContain(
+      `the object chain ends before the next 16-byte object header at byte offset ${String(HEADER_SIZE + firstObj.length)}: 6 of 16 bytes are present`,
+    );
+  });
+
   it("does not emit a clamped MAX_SAFE_INTEGER tail-object limitation when tail_object_offset overflows 2^53-1", () => {
     const header = makeJournalHeader({
       tailObjectOffset: 1n << 60n,

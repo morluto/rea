@@ -111,6 +111,27 @@ it("reports a tail too short to hold an object header", async () => {
   });
 });
 
+it("reports a declared next object cut inside its header with its byte extent", async () => {
+  const full = journalBytes({
+    objects: [
+      { type: 1, size: 64 },
+      { type: 3, size: 48 },
+    ],
+  });
+  const inventory = await scanJournal(
+    "cut-next-object.journal",
+    full.subarray(0, HEADER_BYTES + 64 + 6),
+  );
+  expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+    object_count: 1,
+    valid_object_count: 1,
+    trailing_bytes: 6,
+  });
+  expect(inventory.limitations.join(" ")).toContain(
+    `the object chain ends before the next 16-byte object header at byte offset ${String(HEADER_BYTES + 64)}: 6 of 16 bytes are present`,
+  );
+});
+
 it("keeps an object with an unknown type rather than guessing it", async () => {
   const inventory = await scanJournal(
     "unknown-type.journal",

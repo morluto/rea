@@ -332,6 +332,7 @@ class JournalScanner {
   #skipRemaining = 0; // not-an-allowance: bytes still to skip, not a resource allowance.
   readonly #objectHeader = new Uint8Array(JOURNAL_OBJECT_HEADER_BYTES);
   #objectHeaderFilled = 0;
+  #cutObjectHeader: { offset: number; availableBytes: number } | undefined;
 
   #header: JournalHeaderFacts | null = null;
   #refusal: RegionDecodeFailure | null = null;
@@ -557,6 +558,11 @@ class JournalScanner {
     }
     const nextOffset = align8(this.#lastObjectEnd);
     if (nextOffset + JOURNAL_OBJECT_HEADER_BYTES > this.#fileBytes) {
+      const remaining = this.#fileBytes - nextOffset;
+      this.#cutObjectHeader = {
+        offset: remaining >= 0 ? nextOffset : this.#fileBytes,
+        availableBytes: Math.max(0, remaining),
+      };
       this.#phase = "closed";
       return;
     }
@@ -599,7 +605,22 @@ class JournalScanner {
       !this.#tailReached &&
       Number(this.#tailObjectOffset) >= this.#lastObjectEnd;
 
+    const cutObjectHeader =
+      this.#cutObjectHeader ??
+      (this.#objectHeaderFilled > 0
+        ? {
+            offset: this.#fileBytes - this.#objectHeaderFilled,
+            availableBytes: this.#objectHeaderFilled,
+          }
+        : undefined);
     if (header.header_size > 0) {
+      if (
+        cutObjectHeader !== undefined &&
+        (tailUnreached || header.n_objects > this.#objectCount)
+      )
+        this.#limitations.push(
+          `the object chain ends before the next 16-byte object header at byte offset ${String(cutObjectHeader.offset)}: ${String(cutObjectHeader.availableBytes)} of 16 bytes are present`,
+        );
       if (this.#objectCount !== header.n_objects)
         this.#limitations.push(
           `the header declares ${String(header.n_objects)} object(s) but the object chain yielded ${String(this.#objectCount)} readable object header(s)`,
