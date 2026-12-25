@@ -13,7 +13,8 @@ import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import {
   CliOutcome,
-  logProjected,
+  cliFailureOutcome,
+  logCliOutcome,
   projectedCliOutcome,
 } from "../../../src/cliLogging.js";
 import {
@@ -141,7 +142,9 @@ describe("CLI human-TTY failure rendering", () => {
     registerCliCommand(cli, "inspect-target", {
       args: z.object({}),
       run: () =>
-        logProjected(silentLogger, "inspect-target", async () => projection),
+        logCliOutcome(silentLogger, "inspect-target", async () =>
+          cliFailureOutcome(projection),
+        ),
     });
 
     const previousExitCode = process.exitCode;
