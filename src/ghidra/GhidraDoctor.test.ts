@@ -330,6 +330,11 @@ describe("Windows Ghidra doctor authority", () => {
     vi.mocked(nativeLoader.systemWindowsNativeAuthority).mockReturnValue({
       available: true,
       authority: {
+        imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+        imageIdentity: {
+          volumeSerial: "0000000000000001",
+          fileId: "00000000000000000000000000000001",
+        },
         inspection: {
           abiVersion: 1,
           nodeApiVersion: 8,

@@ -9,12 +9,11 @@ export interface NativeOperationFactContract<Operation extends string, Fact> {
   readonly schema: z.ZodType<Fact>;
 }
 
-const factContract = <Operation extends string, Fact>(
+const factContract = <Operation extends string, Schema extends z.ZodType>(
   operation: Operation,
   subject: string,
-  schema: z.ZodType<Fact>,
-): NativeOperationFactContract<Operation, Fact> =>
-  Object.freeze({ operation, subject, schema });
+  schema: Schema,
+) => Object.freeze({ operation, subject, schema });
 
 export const listNamesFact = factContract(
   "list_names",

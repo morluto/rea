@@ -47,7 +47,7 @@ import type {
   ToolAdmission,
   WithAdmittedAnalysis,
 } from "./analysisAdmission.js";
-import { canReferenceInlineEvidence } from "./evidenceInputRegistration.js";
+import { toolInputRegistration } from "./evidenceInputRegistration.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
 import {
@@ -69,7 +69,10 @@ import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js"
 
 const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
-  schema: Schema,
+  {
+    schema,
+    canonical,
+  }: { readonly schema: Schema; readonly canonical: z.ZodType | undefined },
   pageable: boolean,
   isViewReaderEnabled: () => boolean,
   record: () => EvidenceWriter["recordEvidence"] | undefined,
@@ -89,6 +92,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             context.validation = {
               issues: result.issues as readonly z.core.$ZodIssue[],
               input: value,
+              schema: canonical,
             };
           if (zod && result.issues === undefined)
             context?.captureCallerParameters(tool, value, result.value);
@@ -371,7 +375,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     },
     callback: ToolCallback<InputArgs>,
   ): RegisteredTool {
-    if (canReferenceInlineEvidence(config.inputSchema))
+    const registration = toolInputRegistration(config.inputSchema);
+    if (registration?.canReferenceEvidence === true)
       this.registerEvidenceReferenceAlternative(name);
     const advertised = this.advertisesTool(name);
     const presented = advertised ? this.presentInput(name, config) : config;
@@ -392,7 +397,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             : {
                 inputSchema: captureInputValidation(
                   name,
-                  presented.inputSchema as StandardSchemaWithJSON,
+                  {
+                    schema: presented.inputSchema as StandardSchemaWithJSON,
+                    canonical: registration?.schema,
+                  },
                   this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
                   () =>
                     this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
@@ -438,7 +446,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             : this.analysisSettings.run(invoke));
         } catch (cause: unknown) {
           if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
-          result = this.delivery.toErrorToolResult(cause, true);
+          result = await this.delivery.toErrorToolResult(cause, true);
         }
         if (request !== undefined)
           request.projectedErrorEncoding = projectedErrorEncoding(result);

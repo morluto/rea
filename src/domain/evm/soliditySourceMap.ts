@@ -92,6 +92,7 @@ const mappingSchema = z.strictObject({
       language: z.string().nullable(),
       span_status: z.enum([
         "verified",
+        "association_unverified",
         "source_unverified",
         "out_of_range",
         "not_char_boundary",
@@ -111,6 +112,7 @@ export const soliditySourceMapDecodingSchema = z.strictObject({
     bytes: count,
   }),
   association: z.enum(["aligned", "mismatch"]),
+  artifact_binding: z.enum(["matched", "unverified"]),
   generated_sources: z.enum(["present", "none", "not_reported"]),
   coverage: z.strictObject({
     entries: count,
@@ -148,6 +150,7 @@ export interface SoliditySourceMapRequest {
   readonly sourceUnit: string;
   readonly contract: string;
   readonly code: "creation" | "deployed";
+  readonly artifactBinding: SoliditySourceMapDecoding["artifact_binding"];
   readonly pcs: readonly number[];
   readonly suppliedSources: ReadonlyMap<string, Uint8Array>;
   readonly ipfsCid: (content: Uint8Array) => string | undefined;
@@ -486,6 +489,7 @@ const describeSource = (
   { start, length }: MapEntry,
   maxSnippetBytes: number,
   lines: SourceLines,
+  artifactBinding: SoliditySourceMapRequest["artifactBinding"],
 ): NonNullable<SoliditySourceMapping["source"]> => {
   const { name, kind, language, bytes } = source;
   const without = (
@@ -506,7 +510,8 @@ const describeSource = (
     name,
     kind,
     language,
-    span_status: "verified",
+    span_status:
+      artifactBinding === "matched" ? "verified" : "association_unverified",
     line: lines.get(source)?.get(start) ?? null,
     snippet: { text, truncated: snippetEnd < end },
   };
@@ -599,7 +604,13 @@ export const decodeSoliditySourceMap = async (
       source:
         source === undefined
           ? null
-          : describeSource(source, entry, request.maxSnippetBytes, lines),
+          : describeSource(
+              source,
+              entry,
+              request.maxSnippetBytes,
+              lines,
+              request.artifactBinding,
+            ),
     });
   };
 
@@ -613,6 +624,7 @@ export const decodeSoliditySourceMap = async (
   return ok({
     bytecode: { sha256: sha256Hex(code), bytes: code.length },
     association: aligned ? "aligned" : "mismatch",
+    artifact_binding: request.artifactBinding,
     generated_sources: generatedSourcesStatus(generatedSources),
     coverage: {
       entries,

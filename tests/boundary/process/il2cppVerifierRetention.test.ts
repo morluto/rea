@@ -46,7 +46,7 @@ export class Client {
   return {structuredContent:{normalized_result:{items:rows.slice(offset,offset+(input.view.limit??16)).map((row,index)=>({...row,index:offset+index})),coverage:{next_offset:null}}}};
  }
 }
-export class StdioClientTransport {async close(){} }
+export const createOwnedMcpStdioTransport=async()=>({async close(){}});
 export const execFile=Object.assign(()=>{}, {[promisify.custom]:async()=>({stdout:JSON.stringify({normalized_result:report})})});
 export const toolContract=()=>({outputSchema:{parse:value=>value}});
 export const requireMcpOutput=response=>{if(response.isError)throw Error('Unexpected failed tool');return response.structuredContent;};
@@ -59,7 +59,7 @@ export const hashVerifierFile=async()=>identity;
       `
 import {registerHooks} from 'node:module';import {pathToFileURL} from 'node:url';
 registerHooks({resolve(specifier,context,next){
- if(context.parentURL?.endsWith('/scripts/verify-il2cpp-metadata.mjs')&&['node:child_process','@modelcontextprotocol/client','@modelcontextprotocol/client/stdio','../dist/contracts/toolContracts.js','./lib/mcp-verifier-results.mjs','./lib/verifier-file-resources.mjs'].includes(specifier))return {shortCircuit:true,url:pathToFileURL(process.env.RECORDING).href};
+ if(context.parentURL?.endsWith('/scripts/verify-il2cpp-metadata.mjs')&&['node:child_process','@modelcontextprotocol/client','./lib/owned-mcp-stdio.mjs','../dist/contracts/toolContracts.js','./lib/mcp-verifier-results.mjs','./lib/verifier-file-resources.mjs'].includes(specifier))return {shortCircuit:true,url:pathToFileURL(process.env.RECORDING).href};
  return next(specifier,context);
 }});
 `,
