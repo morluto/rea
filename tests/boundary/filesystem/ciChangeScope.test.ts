@@ -2148,6 +2148,30 @@ it.each([
     "src/server/mcpProgress.ts",
   ),
   [
+    "scripts/lib/mcp-verifier-results.mjs",
+    {
+      package: true,
+      apple: true,
+      readiness: true,
+      browser: true,
+      packet_capture: true,
+      signal_recording: true,
+      binary_layout: true,
+      evm: true,
+      apk_signature: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      agentenv: false,
+      sqlite: false,
+      nativeaot: false,
+    },
+  ],
+  [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
       browser: true,
@@ -2770,6 +2794,18 @@ const stepRuns = z.object({
   ),
 });
 
+it("selects the JVM source workflow when its MCP results helper changes", async () => {
+  const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/mcp-verifier-results.mjs", path),
+    ),
+  ).toBe(true);
+});
+
 it("runs the browser request journey in the real browser lane", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-browser.yml"));
   const commands = workflow.jobs["real-browser"]?.steps?.map(
@@ -3020,6 +3056,30 @@ it("outputs only changed, tracked JS and TS paths for fast PR typed lint", async
   expect(await classify(directory, base, head, "push")).toMatchObject({
     typedLintFiles: [],
   });
+});
+
+it("selects typed lint for website JavaScript without running source CI", async () => {
+  const { directory, base } = await fixture();
+  const script = "website/public/assets/guide-search.js";
+  const html = "website/public/get-started/index.html";
+  const htmlOnly = await change(directory, [html]);
+  expect(
+    await classify(directory, base, htmlOnly, "pull_request"),
+  ).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [],
+  });
+
+  const head = await change(directory, [script]);
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [script],
+  });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    `typed_lint_files=${JSON.stringify([script])}\n`,
+  );
 });
 
 it("requests full typed lint when changed paths exceed the CI output budget", () => {

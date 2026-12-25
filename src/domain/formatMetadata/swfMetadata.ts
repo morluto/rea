@@ -107,7 +107,8 @@ export type SwfConversionLimits = z.infer<typeof conversionLimits>;
 
 export const swfImageMetadataSchema = z.strictObject({
   kind: z.literal("swf-image"),
-  tag_code: z.literal(21),
+  tag_code: z.literal([21, 35, 90]),
+  deblock_raw: z.int().min(0).max(0xffff).exactOptional(),
   character_id: z.int().min(1).max(0xffff).nullable(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
@@ -117,6 +118,18 @@ export const swfImageMetadataSchema = z.strictObject({
   height: z.int().positive().nullable(),
 });
 export type SwfImageMetadata = z.infer<typeof swfImageMetadataSchema>;
+
+export const swfImageAlphaMetadataSchema = z.strictObject({
+  kind: z.literal("swf-image-alpha"),
+  tag_code: z.literal([35, 90]),
+  character_id: z.int().min(1).max(0xffff),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  width: z.int().positive(),
+  height: z.int().positive(),
+  encoding: z.literal("zlib"),
+});
+export type SwfImageAlphaMetadata = z.infer<typeof swfImageAlphaMetadataSchema>;
 
 export const swfShapeMetadataSchema = z.strictObject({
   kind: z.literal("swf-shape"),
@@ -144,6 +157,28 @@ export const swfSoundMetadataSchema = z.strictObject({
   seek_samples: z.int().min(-32768).max(32767).nullable(),
 });
 export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;
+
+export const swfSoundBlockMetadataSchema = swfSoundMetadataSchema
+  .pick({
+    normalized_tag_offset: true,
+    normalized_payload_offset: true,
+    sound_format: true,
+    rate_code: true,
+    sample_bits: true,
+    channels: true,
+    seek_samples: true,
+  })
+  .extend({
+    kind: z.literal("swf-sound-block"),
+    normalized_header_offset: z.int().min(8),
+    header_code: z.literal([18, 45]),
+    sprite_id: z.int().min(1).max(0xffff).nullable(),
+    frame: z.int().positive(),
+    samples_per_block: z.int().min(0).max(0xffff),
+    latency_seek: z.int().min(-32768).max(32767).nullable(),
+    sample_count: z.int().min(0).max(0xffff).nullable(),
+  });
+export type SwfSoundBlockMetadata = z.infer<typeof swfSoundBlockMetadataSchema>;
 
 const swfScriptSourceSchema = z.union([
   z.strictObject({ status: z.literal("inferred"), source: z.string() }),

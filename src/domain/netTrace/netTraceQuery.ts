@@ -15,6 +15,12 @@ export const NETTRACE_BUDGETS = {
     default_value: NETTRACE_MAX_FILE_BYTES,
     unit: "bytes",
   },
+  max_exception_payload_bytes: {
+    minimum: 1,
+    maximum: 4 * 1024 * 1024,
+    default_value: 4 * 1024 * 1024,
+    unit: "bytes",
+  },
   max_events: {
     minimum: 1,
     maximum: NETTRACE_MAX_EVENTS,
@@ -48,5 +54,13 @@ export const inspectNetTraceInputSchema = z.strictObject({
   max_events: parameterBudgetSchema(NETTRACE_BUDGETS.max_events).describe(
     "Maximum events listed in this page (up to 20000); every event is still counted in page.total",
   ),
+  max_exception_payload_bytes: parameterBudgetSchema(
+    NETTRACE_BUDGETS.max_exception_payload_bytes,
+  )
+    .unwrap()
+    .optional()
+    .describe(
+      "Opt into decoding Microsoft-Windows-DotNETRuntime ExceptionThrown version 1 payloads on this page, using at most this many source bytes (up to 4 MiB). Omit to leave payloads opaque.",
+    ),
 });
 export type InspectNetTraceInput = z.output<typeof inspectNetTraceInputSchema>;
