@@ -151,6 +151,17 @@ body are excluded. `procedure_references` returns internal and external edges;
 The reference collector's semantics participate in the analysis profile, so
 older snapshots cannot replay the former incomplete results under this profile.
 
+To find the code that uses any part of a table, structure or string, pass its
+address with `direction: "incoming"` and `size` in bytes (Ghidra only). A plain
+address lookup covers only that one address, so it misses code that reads the
+middle of a table or points past the start of a string. With `size`, `range`
+gives the first and last byte covered, and each edge's `target_address` is the
+exact byte referenced. Include the terminator in `size` if a reference to it
+matters to you. The CLI equivalent is
+`rea procedure-references ./program 0x402000 --direction incoming --size 256 --provider ghidra`.
+An index computed at run time is usually recorded only at the start of the table,
+or not at all, so an empty range is not proof that nothing uses it.
+
 For a bounded handoff, request `procedure_references` with `detail: "summary"`.
 The summary retains the complete observation and reports the selected procedure,
 direction and counts. Page it with `inspect_analysis_view`, using the summary's
