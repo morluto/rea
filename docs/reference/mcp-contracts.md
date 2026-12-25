@@ -2911,9 +2911,13 @@ The preview's `loaded_count` reports the tools already available on the connecti
 Call the discovery tool again with the exact names of the tools you want to
 load. A normal search loads the matching page in one call.
 
-Search ranks tools that match all words first, then partial matches by matched
-word count, name matches, and canonical name; try fewer or different keywords
-when no word matches.
+Search accepts the MCP name or the CLI spelling. For example, a query of
+`inspect-artifact` ranks `inspect_artifact` ahead of longer names containing it.
+Use the MCP name in `names` to load an exact selection.
+
+Search ranks by the number of matching words, then by a full name match for
+a single word, the number of words matching the name, and the canonical name.
+Try fewer or different keywords when no word matches.
 Both reply representations must fit the configured response budget before any
 tools load. An oversized page returns a resource constraint; reduce `limit` or
 request fewer exact names and retry. Input schemas are retained in full within

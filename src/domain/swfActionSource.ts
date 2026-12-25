@@ -75,12 +75,16 @@ interface ActionBindings {
   readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly caseInsensitive: boolean;
+  readonly actionEnd: number;
   readonly parent: ActionBindings | undefined;
 }
 
+const bindingKey = (name: string, caseInsensitive: boolean) =>
+  caseInsensitive ? name.toLowerCase() : name;
+
 const variable = (name: string, bindings: ActionBindings, offset: number) => {
   if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
-  const key = bindings.caseInsensitive ? name.toLowerCase() : name;
+  const key = bindingKey(name, bindings.caseInsensitive);
   for (
     let scope: ActionBindings | undefined = bindings;
     scope;
@@ -89,7 +93,7 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
     if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) scope.references.add(key);
     if (scope.unavailable.has(name) || scope.unavailable.has(key))
       throw new ScriptStop("unsupported", offset);
-    if (scope.parameters.has(name) || name === "this" || name === "arguments")
+    if (scope.parameters.has(key) || name === "this" || name === "arguments")
       break;
   }
   return name;
@@ -438,7 +442,12 @@ const bindingName = (name: string, offset: number) => {
   return name;
 };
 
-const functionHeader = (code: number, header: Buffer, offset: number) => {
+const functionHeader = (
+  code: number,
+  header: Buffer,
+  offset: number,
+  caseInsensitive: boolean,
+) => {
   const reader = new BinaryReader(header, true, "swf");
   let at = 0;
   const name = () => {
@@ -463,7 +472,7 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
     if (index > limit || registers.has(index))
       throw new ScriptStop("malformed", offset);
     registers.set(index, param);
-    unavailable.add(param);
+    unavailable.add(bindingKey(param, caseInsensitive));
   };
   if (code === 0x8e) {
     const flags = reader.u16(at + 1);
@@ -487,12 +496,15 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
       scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
       offset,
     );
-    if (unavailable.has(param)) throw new ScriptStop("unsupported", offset);
+    if (unavailable.has(bindingKey(param, caseInsensitive)))
+      throw new ScriptStop("unsupported", offset);
     if (slot) bind(slot, param);
     params.push(param);
   }
   if (at + 2 !== header.length) throw new ScriptStop("malformed", offset);
-  const parameters = new Set(params);
+  const parameters = new Set(
+    params.map((param) => bindingKey(param, caseInsensitive)),
+  );
   if (parameters.size !== params.length)
     throw new ScriptStop("unsupported", offset);
   return {
@@ -519,7 +531,7 @@ const storeRegister = (
   const offset = source.offset;
   if (body.length !== 1) throw new ScriptStop("malformed", offset);
   const index = body[0]!;
-  if (bindings.limit === undefined || (index === 0 && bindings.parent))
+  if (bindings.limit === undefined || (index === 0 && bindings.limit === 0))
     throw new ScriptStop("unsupported", offset);
   if (index > bindings.limit) throw new ScriptStop("malformed", offset);
   const value = source.pop();
@@ -702,7 +714,7 @@ export const inferAvm1 = (
         if (cursor + size > end) throw new ScriptStop("malformed", offset);
         const body = reader.range(cursor, size, "action");
         cursor += size;
-        if (code === 0x87 && version >= (bindings.parent ? 7 : 5)) {
+        if (code === 0x87 && version >= (bindings.parent ? 6 : 5)) {
           const next = cursor < end ? reader.u8(cursor) : undefined;
           if (
             storeRegister(
@@ -720,7 +732,7 @@ export const inferAvm1 = (
         if (code === 0x9b || code === 0x8e) {
           let fn: ReturnType<typeof functionHeader>;
           try {
-            fn = functionHeader(code, body, offset);
+            fn = functionHeader(code, body, offset, bindings.caseInsensitive);
           } catch (cause) {
             if (cause instanceof BinaryFormatFailure)
               throw new ScriptStop("malformed", offset);
@@ -734,7 +746,12 @@ export const inferAvm1 = (
             depth + 1,
             pool,
             "function",
-            { ...fn.bindings, caseInsensitive: version < 7, parent: bindings },
+            {
+              ...fn.bindings,
+              caseInsensitive: version < 7,
+              actionEnd: cursor + fn.length,
+              parent: bindings,
+            },
           );
           const value = `${fn.signature} ${braced(block.source)}`;
           if (fn.functionName === null) source.push(value);
@@ -788,7 +805,11 @@ export const inferAvm1 = (
             }
             return block;
           }
-          if (target > end) throw new ScriptStop("malformed", offset);
+          if (target > end)
+            throw new ScriptStop(
+              target > bindings.actionEnd ? "malformed" : "unsupported",
+              offset,
+            );
           if (target <= cursor) {
             const first =
               target < straightLineStart
@@ -852,7 +873,11 @@ export const inferAvm1 = (
           } else {
             if (skipped.jump <= target)
               throw new ScriptStop("unsupported", offset);
-            if (skipped.jump > end) throw new ScriptStop("malformed", offset);
+            if (skipped.jump > end)
+              throw new ScriptStop(
+                skipped.jump > bindings.actionEnd ? "malformed" : "unsupported",
+                offset,
+              );
             const taken = translate(
               target,
               skipped.jump,
@@ -884,6 +909,7 @@ export const inferAvm1 = (
       unavailable: new Set(),
       references: new Set(),
       caseInsensitive: version < 7,
+      actionEnd: bytes.length,
       parent: undefined,
     }).source;
   });
