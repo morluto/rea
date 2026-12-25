@@ -1252,7 +1252,7 @@
 
 - Inspect recorded threads, exceptions, modules and present memory ranges in a Windows minidump with `rea inspect-windows-minidump` or `inspect_windows_minidump`. Artifact inspection recognizes the dump signature and suggests the dedicated reader. The report preserves recorded UTF-16LE module-name bytes. [#2355](https://github.com/morluto/rea/issues/2355). Thanks @Kizuno18.
 
-- Open Windows minidumps that store thread stacks inside larger memory ranges, such as full-memory dumps, instead of refusing them because of overlapping stacks. The report shows where each stack is stored in the file. Thanks @Plastic-time.
+- Open Windows minidumps that store thread stacks inside larger memory ranges, such as full-memory dumps, instead of refusing them because of overlapping stacks. The report shows where each stack is stored in the file. [#24589](https://github.com/morluto/rea/pull/24589). Thanks @Plastic-time.
 
 - Run the hosted JavaScript recovery verifier when the recovery MCP binding changes.
 
