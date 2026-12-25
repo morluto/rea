@@ -139,3 +139,54 @@ it("charges the step and test to the enclosing listing", () => {
   const code = [...init, ...loop([6])];
   expect(infer(code, code.length + 60)).toMatchObject({ status: "limited" });
 });
+
+const guard = [...slot(1), 0x12, ...jump(5, 0x9d)];
+const toUpdate = -(update.length + condition.length + guard.length + 10);
+it.each([
+  [toUpdate, "continue;"],
+  [6, "break;"],
+] as const)(
+  "keeps a guarded transfer to %i in the counter loop",
+  (distance, word) => {
+    const body = [...guard, ...jump(distance), 6];
+    expect(infer([...init, ...loop(body)])).toMatchObject({
+      source: expect.stringContaining(
+        `if (n) {\n      ${word}\n    }\n    play();`,
+      ),
+    });
+  },
+);
+it("does not round a nearby instruction to a break or continue target", () => {
+  for (const delta of [toUpdate + 1, 7]) {
+    expect(
+      infer([...init, ...loop([...guard, ...jump(delta), 6]), 7]),
+    ).toMatchObject({ status: "unsupported" });
+  }
+  expect(
+    infer([...init, ...loop([...guard, ...jump(20), 6]), 7]),
+  ).toMatchObject({ status: "malformed" });
+});
+const inner = [
+  ...number(0),
+  ...store(3),
+  ...loop(
+    [6],
+    [...slot(3), 0x50, ...store(3)],
+    [...push(4, 3, 4, 2), 0x48, 0x12],
+  ),
+];
+it("keeps a nested counter initialization inside the outer loop", () => {
+  const result = infer([...init, ...loop(inner)]);
+  expect(result).toMatchObject({ status: "inferred" });
+  if (result.status === "inferred") {
+    expect(result.source.match(/for \(;/gu)).toHaveLength(2);
+    expect(result.source).toContain(
+      "    var register3 = 0;\n    for (; (register3 < register2)",
+    );
+  }
+});
+it("leaves a counter unbound if the outer loop can skip it", () => {
+  expect(infer([...init, ...loop(inner), ...slot(3), 0x26])).toMatchObject({
+    status: "unsupported",
+  });
+});

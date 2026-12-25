@@ -644,10 +644,11 @@ export const inferAvm1 = (
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
+      loop?: { step: number; exit: number },
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
-        !scope.parent && (kind === "branch" || kind === "alternate")
+        loop || (!scope.parent && (kind === "branch" || kind === "alternate"))
           ? { ...scope, registers: new Map(scope.registers) }
           : scope;
       const source = new ScriptExpressions(budget);
@@ -763,7 +764,7 @@ export const inferAvm1 = (
               body,
               source,
               bindings,
-              !bindings.parent || kind === "function",
+              !bindings.parent || kind === "function" || loop !== undefined,
               next,
             )
           ) {
@@ -917,6 +918,7 @@ export const inferAvm1 = (
             pool,
             "branch",
             bindings,
+            step ? { step: step.start, exit: target } : undefined,
           );
           cursor = target;
           const test = condition.negated ?? `!(${condition.text})`;
@@ -927,6 +929,16 @@ export const inferAvm1 = (
               `for (; ${test}; ${step.update}) ${braced(skipped.source)}`,
             );
             step = undefined;
+          } else if (
+            loop &&
+            (skipped.jump === loop.step || skipped.jump === loop.exit)
+          ) {
+            const transfer =
+              skipped.jump === loop.step ? "continue;" : "break;";
+            const lines = skipped.source
+              ? skipped.source + "\n" + transfer
+              : transfer;
+            source.emit(`if (${test}) ${braced(lines)}`);
           } else if (skipped.jump === undefined || skipped.jump === testStart) {
             if (
               skipped.jump === testStart &&
