@@ -76,9 +76,14 @@ const dependencies = ({
 });
 
 describe("MCP runtime errors", () => {
-  it.each([undefined, "http"] as const)(
-    "starts with a warning over %s transport when only the Ghidra settings are invalid",
-    async (transport) => {
+  it.each([
+    [undefined, "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    ["http", "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    [undefined, "REA_IDA_MCP_CONFIG", "relative.json"],
+    ["http", "REA_IDA_MCP_CONFIG", "relative.json"],
+  ] as const)(
+    "starts with a warning over %s transport when only %s is invalid",
+    async (transport, setting, value) => {
       const output: string[] = [];
       const shutdown: Array<() => void> = [];
       const status = await run({
@@ -89,12 +94,12 @@ describe("MCP runtime errors", () => {
           serve: () => ({ close: () => Promise.resolve() }),
         }),
         ...(transport === undefined ? {} : { transport }),
-        env: { REA_GHIDRA_PROJECT_PATH: resolve("packed.gzf") },
+        env: { [setting]: value },
       });
       shutdown[0]?.();
       await nextTurn();
       expect(status).toBe(0);
-      expect(output.join("")).toContain("REA_GHIDRA_PROJECT_PATH");
+      expect(output.join("")).toContain(setting);
     },
   );
 

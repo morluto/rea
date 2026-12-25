@@ -88,6 +88,37 @@ describe("release exposure credential marker boundaries", () => {
     expect(ruleIds(`gho_${"a".repeat(36)}`)).toEqual(["github.token"]);
   });
 
+  it("reports both GitHub App installation token formats", () => {
+    const stateless = `ghs_${"1".repeat(7)}_${[
+      `eyJ${"a".repeat(33)}`,
+      `eyJ${"b".repeat(300)}`,
+      `${"c".repeat(170)}-`,
+    ].join(".")}`;
+    for (const token of [`ghs_${"a".repeat(36)}`, stateless]) {
+      expect(ruleIds(token)).toEqual(["github.token"]);
+      expect(ruleIds(JSON.stringify({ token }))).toEqual(["github.token"]);
+      expect(ruleIds(`https://x-access-token:${token}@github.com`)).toEqual([
+        "github.token",
+      ]);
+    }
+    expect(
+      JSON.stringify(scanCredentialMarkers(stateless, "config.json")),
+    ).not.toContain("ghs_");
+  });
+
+  it.each([
+    "ghs_APPID_JWT",
+    `ghs_${"installation_token_".repeat(6)}`,
+    `ghs_config.${"section-name.".repeat(6)}value`,
+    `ghs_1234567_${"a".repeat(80)}`,
+    `ghs_1234567_eyJ${"a".repeat(8)}`,
+    `my_ghs_1234567_eyJ${"a".repeat(80)}`,
+    `gho_1234567_eyJ${"a".repeat(80)}`,
+    `ghs_${"a".repeat(37)}`,
+  ])("ignores text outside both GitHub token formats: %s", (text) => {
+    expect(ruleIds(text)).toEqual([]);
+  });
+
   it("keeps a Google API key to its exact length", () => {
     expect(ruleIds(`${GOOGLE_KEY}-`)).toEqual([]);
     expect(ruleIds(`${GOOGLE_KEY}A`)).toEqual([]);

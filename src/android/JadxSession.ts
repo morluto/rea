@@ -36,7 +36,10 @@ import {
   type AndroidJniLibraries,
 } from "./AndroidJniLibraries.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
+import {
+  JADX_STARTUP_HANDSHAKE_MS,
+  jadxOperationTimeoutGuidance,
+} from "./JadxOperationTimeout.js";
 import { JadxMcpTransport, type JadxLauncher } from "./JadxMcpTransport.js";
 import {
   parseJadxClassPage,
@@ -170,7 +173,9 @@ export class JadxSession {
       throwIfJadxInterrupted(signal);
       this.transport.beginOperation();
       if (!this.#connected) {
-        await this.#client.connect(this.transport, { timeout: 30_000 });
+        await this.#client.connect(this.transport, {
+          timeout: JADX_STARTUP_HANDSHAKE_MS,
+        });
         this.#connected = true;
       }
       const server = this.#client.getServerVersion();

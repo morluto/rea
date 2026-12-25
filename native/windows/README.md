@@ -15,6 +15,11 @@ The artifact lane requires Linux, MinGW-w64 `x86_64-w64-mingw32-g++`,
 Node-API headers are reused from the build cache or downloaded from the
 pinned official Node release with its published SHA-256 checked.
 
+Run the build with the same toolchain when comparing two checkouts. The linker
+uses a repository-relative output name when choosing the preferred image base,
+so the checkout path does not change the addon digest. To compare both builds,
+check `artifactSha256` in each `build/manifest.json`.
+
 ```sh
 npm run build:windows-native
 npm run verify:windows-native:artifact

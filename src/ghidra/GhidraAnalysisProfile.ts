@@ -35,6 +35,7 @@ import { invariantViolation } from "../domain/internalInvariant.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import {
   isLegacyMipsAdmission,
+  ghidraMipsAnalysisThreads,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
   isGhidraMipsGnuFloatTarget,
@@ -230,8 +231,24 @@ export const resolveGhidraAnalysisProfile = async (
     : null;
   if (pspExtension !== null && !pspExtension.ok) return pspExtension;
   const provider = { ...identity, version: installation.providerVersion };
-  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) =>
-    createGhidraProfile(provider, parameters, target);
+  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) => {
+    const threads = ghidraMipsAnalysisThreads(
+      target,
+      {
+        platform: installation.platform,
+        languageId: parameters.language_id,
+      },
+      analysis.analyzerOptions,
+    );
+    return createGhidraProfile(
+      provider,
+      {
+        ...parameters,
+        ...(threads === undefined ? {} : { analysis_threads: threads }),
+      },
+      target,
+    );
+  };
   const analyzerParameters = ghidraAnalyzerParameters(analysis);
   if (target.format === "gamecube-dol") {
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);

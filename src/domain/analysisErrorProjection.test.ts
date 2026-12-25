@@ -525,6 +525,36 @@ it.each([
   },
 );
 
+it.each([
+  [[], "No available analysis provider has confirmed support"],
+  [["ida"], "Choose another provider (ida)"],
+] as const)(
+  "with providers %j offered, keeps the target recovery and says %s",
+  (offeredProviderIds, message) => {
+    const remediation = "Reopen the file as the program it contains.";
+    const projected = projectAnalysisError(
+      new ProviderSelectionError({
+        reason: "target_unsupported",
+        requestedProviderId: "ghidra",
+        candidateIds: ["ghidra", "ida"],
+        offeredProviderIds,
+        rejections: [
+          {
+            providerId: "ghidra",
+            origin: "target",
+            code: "target_kind_unsupported",
+            reason: "This provider imports executable targets.",
+            remediation,
+            diagnostics: {},
+          },
+        ],
+      }),
+    );
+    expect(projected.message).toContain(message);
+    expect(projected.remediation.action).toBe(remediation);
+  },
+);
+
 it("keeps a refusing provider's recovery on a target selection failure", () => {
   const selection = {
     reason: "target_unsupported" as const,
@@ -549,6 +579,35 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
     projectAnalysisError(new ProviderSelectionError(selection)).remediation
       .action,
   ).toBe(selection.userMessage);
+});
+
+it("names another provider for target_unsupported only from registry-offered ids", () => {
+  const inferred = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+    }),
+  );
+  expect(inferred.message).not.toContain("ghidra");
+  expect(inferred.message).not.toContain("Choose another provider");
+  expect(inferred.message).toContain(
+    "No other available provider has confirmed support for it. Open a supported extracted binary.",
+  );
+  expect(inferred.remediation.action).toBe(inferred.message);
+
+  const offered = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+      offeredProviderIds: ["ghidra"],
+    }),
+  );
+  expect(offered.message).toContain("ghidra");
+  expect(offered.message).not.toContain("ida");
+  expect(offered.message).toContain("Choose another provider");
+  expect(offered.remediation.action).toBe(offered.message);
 });
 
 it.each([false, true])(

@@ -95,6 +95,9 @@ export class ArArtifactReader extends PositionalArtifactReader<
         ? headerWindow.bytes.subarray(start, start + length)
         : undefined;
     };
+    const readBuffered = async (position: number, length: number) =>
+      readFromWindow(position, length) ?? (await read(position, length));
+    let unexpectedPadding = false;
     let headers = 0;
     let symbolTables = 0;
     let leadingCoffLinkerMembers = 0;
@@ -140,18 +143,12 @@ export class ArArtifactReader extends PositionalArtifactReader<
         archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&
         (headers === 2 || (headers === 3 && nameTable !== undefined));
-      const step = await readArMember(
-        async (position, length) =>
-          readFromWindow(position, length) ?? (await read(position, length)),
-        fileSize,
-        offset,
-        {
-          archiveKind,
-          allowCoffEcIndex,
-          nameTable,
-          maxNameBytes: this.limits.name_bytes,
-        },
-      );
+      const step = await readArMember(readBuffered, fileSize, offset, {
+        archiveKind,
+        allowCoffEcIndex,
+        nameTable,
+        maxNameBytes: this.limits.name_bytes,
+      });
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
@@ -298,6 +295,15 @@ export class ArArtifactReader extends PositionalArtifactReader<
         );
         break;
       }
+      if (!unexpectedPadding && next > memberEnd) {
+        const byte = (await readBuffered(memberEnd, 1))[0];
+        if (byte !== 0x0a && byte !== 0) {
+          unexpectedPadding = true;
+          limitations.push(
+            `Unexpected ar member padding at byte ${String(memberEnd)}. The byte is outside the stored member.`,
+          );
+        }
+      }
       nearPreviousHeader = next - offset <= AR_HEADER_PREFETCH_GAP_BYTES;
       offset = next;
     }
@@ -324,6 +330,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       coverage: {
         status:
           offset === fileSize &&
+          !unexpectedPadding &&
           unsafeNames === 0 &&
           misplacedNameTables === 0 &&
           thinSecondLinkers === 0

@@ -161,13 +161,19 @@ const heapRange = (
     : undefined;
 };
 
+const ESCAPED_COMMON_NAME =
+  /(?:^|\n| \+ )CN=((?:\\[^]|[^\\\n])*?)(?= \+ |\n|$)/u;
+
 const commonName = (distinguishedName: string): string | null => {
-  for (const line of distinguishedName.split(/\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("CN=")) return trimmed.slice(3) || null;
-  }
-  const match = /(?:^|,)\s*CN\s*=\s*([^,]+)/u.exec(distinguishedName);
-  return match?.[1]?.trim() || null;
+  const escaped = ESCAPED_COMMON_NAME.exec(distinguishedName)?.[1] ?? "";
+  const value = escaped.replace(
+    /\\(?:([0-9A-F]{2})|([^]))/gu,
+    (_match, hex: string | undefined, character: string) =>
+      hex === undefined
+        ? character
+        : String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+  return value || null;
 };
 
 const parseCertificates = (parent: Element): XarCertificateNames[] => {

@@ -4,8 +4,12 @@ const BATCH_CHARACTERS = 64 * 1024;
 
 function bufferedWriter(writer, open) {
   const buffered = Object.create(writer);
-  buffered.writerForDir = (dir) =>
-    bufferedWriter(writer.writerForDir(dir), open);
+  const directories = new Map();
+  buffered.writerForDir = (dir) => {
+    if (!directories.has(dir))
+      directories.set(dir, bufferedWriter(writer.writerForDir(dir), open));
+    return directories.get(dir);
+  };
   buffered.writeFile = (name) => {
     const output = writer.writeFile(name);
     if (name === null || name === "-") return output;

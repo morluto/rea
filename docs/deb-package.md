@@ -88,6 +88,12 @@ An empty, readable `md5sums` has `count: 0` and still produces a cross-check.
 For example, with two regular files in the data inventory, `listed` is 0
 and `missing_from_md5sums` is 2 even when coverage is `complete`.
 
+Debian packaging tools leave conffiles out of `md5sums`, because the
+administrator may edit them. `conffiles_missing_from_md5sums` says how many of
+`missing_from_md5sums` the package declares in `conffiles`. When the two counts
+are equal, no other file is missing from `md5sums`. The field is absent when
+`conffiles` is not valid UTF-8, and in Evidence saved before the field existed.
+
 gzip, Zstandard, xz, and uncompressed control/data members are decoded
 in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
 `max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are

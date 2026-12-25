@@ -32,6 +32,7 @@ const MANIFEST_VERSION = "incur.v1";
 
 type JsonSchema = Record<string, unknown> & {
   readonly type?: unknown;
+  readonly anyOf?: readonly JsonSchema[];
   readonly properties?: Readonly<Record<string, JsonSchema>>;
   readonly required?: readonly string[];
   readonly default?: unknown;
@@ -52,9 +53,20 @@ export const commandInputJsonSchema = (schema: z.ZodType): JsonSchema => {
 };
 
 const tableType = (property: JsonSchema | undefined): string => {
-  const type = property?.type;
-  if (typeof type !== "string") return "unknown";
-  return type === "integer" ? "number" : type;
+  const types = new Set<string>();
+  const collect = ({ type, anyOf }: JsonSchema): boolean => {
+    if (type === undefined)
+      return anyOf !== undefined && anyOf.length > 0 && anyOf.every(collect);
+    const names: readonly unknown[] = Array.isArray(type) ? type : [type];
+    for (const name of names) {
+      if (typeof name !== "string") return false;
+      types.add(name === "integer" ? "number" : name);
+    }
+    return names.length > 0;
+  };
+  return property !== undefined && collect(property)
+    ? [...types].join(" or ")
+    : "unknown";
 };
 
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
