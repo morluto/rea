@@ -206,10 +206,47 @@ mcpTest(
       },
       ok,
     );
+    server.registerTool(
+      "trace_javascript_semantics",
+      { inputSchema: z.strictObject({ query: z.string().optional() }) },
+      ok,
+    );
+    server.registerTool(
+      "search_instructions",
+      { inputSchema: z.strictObject({ pattern: z.string().optional() }) },
+      ok,
+    );
     const client = await mcp.connect(server, {
       name: "argument-shapes",
       version: "0",
     });
+    for (const [name, given, expected] of [
+      ["trace_javascript_semantics", "pattern", "query"],
+      ["search_instructions", "query", "pattern"],
+    ] as const) {
+      const error = parseMcpToolError(
+        await client.callTool({
+          name,
+          arguments: { [given]: "entry" },
+        }),
+      ).error;
+      expect.soft(error.details, name).toEqual(
+        expect.objectContaining({
+          issues: [
+            {
+              path: [given],
+              reason: "unknown_argument",
+              expected,
+              message: `Unrecognized argument '${given}'; did you mean '${expected}'?`,
+            },
+          ],
+        }),
+      );
+      expect
+        .soft(error.remediation.action, name)
+        .toContain(`Use '${expected}' instead of '${given}'.`);
+      expect.soft(error.remediation.action, name).not.toMatch(/seed|mnemonic/);
+    }
     const inspect = async (name: string, args: Record<string, unknown>) =>
       parseMcpToolError(await client.callTool({ name, arguments: args })).error
         .details;

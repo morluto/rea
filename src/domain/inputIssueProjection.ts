@@ -286,9 +286,13 @@ const projectUnrecognizedKeyIssues = (
       return issue;
     chargeProjectionBytes(
       budget,
-      6 * hint.expected.length + 6 * hint.message.length + 32,
+      6 *
+        (hint.expected.length +
+          hint.message.length +
+          hint.argumentRemediation.length) +
+        32,
     );
-    return { ...issue, expected: hint.expected, message: hint.message };
+    return { ...issue, ...hint };
   });
 };
 

@@ -225,6 +225,9 @@ describe("input issue argument guidance", () => {
             path: [from],
             reason: "unknown_argument",
             expected: to,
+            argumentRemediation: expect.stringMatching(
+              new RegExp(`${to}.*${from}`, "i"),
+            ),
             message: expect.stringMatching(new RegExp(`${from}.*${to}`, "i")),
           },
           ...("otherIssues" in extras ? extras.otherIssues : []),
@@ -316,6 +319,7 @@ describe("input issue argument guidance suppression", () => {
       path: ["address"],
       reason: "unknown_argument",
       expected: "procedure",
+      argumentRemediation: expect.stringMatching(/procedure.*address/i),
       message: expect.stringMatching(/address.*procedure/i),
     });
     const missingAction = projectAnalysisError(errorMissing).remediation.action;
@@ -422,6 +426,7 @@ describe("bounded input issue projection", () => {
         path: ["address"],
         reason: "unknown_argument",
         expected: "procedure",
+        argumentRemediation: expect.stringMatching(/procedure.*address/i),
         message: expect.stringMatching(/address.*procedure/i),
       },
     ]);
