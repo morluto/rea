@@ -89,7 +89,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_delphi_map"),
     callerPathHelp(
-      "Look up recorded symbols or source lines in a local Delphi MAP",
+      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
       "Local UTF-8 MAP file",
     ),
     inspectWithService(

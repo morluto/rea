@@ -118,6 +118,101 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
+  "pages recorded MAP segments without binding them to an executable",
+  async ({ client }) => {
+    const text = [
+      "Detailed map of segments",
+      " 0001:000A 0003 C=CODE S=.text G=(none) M=UnitA ACBP=79",
+      " 0002:0010 0004 C=DATA S=.data G=DGROUP M=UnitB",
+      " 0001:000A 0005 C=CODE S=.text G=(none) M=BadAttributes ACBP=GG",
+      " 0001:000A BADLEN C=CODE S=.text G=(none) M=Broken",
+      " 0001:000A 0000 C=CODE S=.text G=(none) M=My Objects\\Two.obj ALIGN=8",
+      "Address Publics by Value",
+      " 0001:000A UnitA.Procedure",
+      "",
+    ].join("\r\n");
+    const path = await createTestTempFile(
+      "rea-delphi-segments-",
+      "program.map",
+      text,
+    );
+    const args = { path, collection: "segments", address: "1:a", limit: 1 };
+    const result = await runCli(path, [
+      "--collection",
+      "segments",
+      "--address",
+      args.address,
+      "--limit",
+      "1",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const first = await callStructured(client, operation, args);
+    expectCliMcpEvidenceParity(result.json, first, path);
+    expect(schema.parse(first).normalized_result).toMatchObject({
+      artifact: { sha256: createHash("sha256").update(text).digest("hex") },
+      executable_association: "unverified",
+      tables: {
+        segments: {
+          first_header_line: 1,
+          malformed_rows: 2,
+          first_malformed_line: 4,
+        },
+      },
+      page: {
+        status: "partial",
+        table_present: true,
+        observed_matches: 2,
+        next_offset: 1,
+      },
+      rows: [
+        {
+          kind: "segment",
+          address: "0001:000A",
+          length_hex: "0003",
+          segment_class: "CODE",
+          segment_name: ".text",
+          segment_group: "(none)",
+          module: "UnitA",
+          attributes: { name: "ACBP", value: "79" },
+          map_line: 2,
+        },
+      ],
+    });
+    const next = schema.parse(
+      await callStructured(client, operation, { ...args, offset: 1 }),
+    ).normalized_result;
+    expect(next.rows).toMatchObject([
+      {
+        address: "0001:000A",
+        length_hex: "0000",
+        module: "My Objects\\Two.obj",
+        attributes: { name: "ALIGN", value: "8" },
+        map_line: 6,
+      },
+    ]);
+    expect(next.page.next_offset).toBeNull();
+
+    const otherSegment = schema.parse(
+      await callStructured(client, operation, {
+        path,
+        collection: "segments",
+        address: "2:10",
+      }),
+    ).normalized_result;
+    expect(otherSegment.rows).toMatchObject([
+      { module: "UnitB", segment_group: "DGROUP", attributes: null },
+    ]);
+
+    const defaults = schema.parse(
+      await callStructured(client, operation, { path }),
+    ).normalized_result;
+    expect(defaults.rows).toMatchObject([{ symbol: "UnitA.Procedure" }]);
+    expect(defaults.tables).not.toHaveProperty("segments");
+    expect(defaults.page.status).toBe("complete");
+  },
+);
+
+fileInspectionTest(
   "preserves recorded source positions and partial coverage",
   async ({ client }) => {
     const path = await createTestTempFile(
