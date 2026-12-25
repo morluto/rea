@@ -1,7 +1,6 @@
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { PcapRequest } from "../../../src/domain/pcap/pcapAnalysis.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -11,7 +10,7 @@ import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "pcap", name: "Packet capture analysis", version: null };
 
@@ -97,15 +96,11 @@ it("advertises exact valid pcap schemas and records inline evidence through MCP"
     { pcapAnalysis: provider },
   );
   onTestFinished(() => server.close());
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client(
-    { name: "pcap-boundary", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "pcap-boundary",
+    version: "0.0.0",
+  });
   onTestFinished(() => client.close());
-  await client.connect(clientTransport);
 
   const { tools } = await client.listTools();
   assertAdvertisedMcpContracts(

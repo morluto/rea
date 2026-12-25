@@ -316,6 +316,35 @@ it("keeps an asynchronous input error primary before same-turn cancellation", as
   expect(fixture.cleanup).toHaveBeenCalledOnce();
 });
 
+it("retains a failed stdin write even when the worker exits successfully", async () => {
+  const failure = new Error("worker input refused");
+  const input = new Writable({
+    write(_chunk, _encoding, callback) {
+      fixture.child.complete();
+      callback(failure);
+    },
+  });
+  const fixture = ownedInput(input);
+  await expect(
+    runOwnedCommand(
+      spawn,
+      { timeoutMs: 2_000, diagnosticBytes: 1024, stdin: Buffer.from("{}\n") },
+      {
+        launcher: async () => ({
+          process: fixture.child,
+          ownership: fixture.ownership,
+          cleanup: fixture.cleanup,
+        }),
+      },
+    ),
+  ).rejects.toMatchObject({
+    reason: "process",
+    collectionFailure: true,
+    processError: failure,
+  });
+  expect(fixture.cleanup).toHaveBeenCalledOnce();
+});
+
 it("collects an asynchronous Writable final callback error before process cleanup", async () => {
   const inputError = new Error("asynchronous final callback failure");
   const input = new Writable({

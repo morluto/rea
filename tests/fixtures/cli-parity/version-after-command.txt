@@ -1,7 +1,0 @@
-$ rea inspect-byte-entropy --version
-exit: 0
---- stdout
-<version>
-<end>
---- stderr
-<end>

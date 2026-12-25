@@ -12,11 +12,10 @@ import {
   referenceSourceImportAnalysisError,
   type ReferenceSourceImportOptions,
 } from "../application/ReferenceSourceImportTypes.js";
-import { err } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { parseConfig } from "../config/parseConfig.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   AnalysisInputError,
   type AnalysisInputIssue,
@@ -24,7 +23,8 @@ import {
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { logCliResult, logProjected } from "../cliLogging.js";
+import { sessionStatusOutcome } from "./directAnalysisFailure.js";
+import { logCliOutcome, logCliResult } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Logger } from "pino";
@@ -44,16 +44,10 @@ const nativeRegistrar = (
   return <Contract extends (typeof NATIVE_TOOL_CONTRACTS)[number]>(
     contract: Contract,
     projection: NoInfer<
-      Parameters<typeof registerContractCommand<Contract, unknown>>[3]
+      Parameters<typeof registerContractCommand<Contract>>[3]
     >,
   ): void =>
-    registerContractCommand<Contract, unknown>(
-      cli,
-      logger,
-      contract,
-      projection,
-      run,
-    );
+    registerContractCommand<Contract>(cli, logger, contract, projection, run);
 };
 
 type NativeRegistrar = ReturnType<typeof nativeRegistrar>;
@@ -134,8 +128,8 @@ const registerCapabilityCommands = (
           ? "List provider capabilities and side effects"
           : "List configured analysis providers",
       run: () =>
-        logCliResult(logger, command, "Analysis failed", () =>
-          runSessionStatus(logger),
+        logCliOutcome(logger, command, () =>
+          runSessionStatus(logger).then(sessionStatusOutcome),
         ),
     });
   }
@@ -183,56 +177,39 @@ const referenceSourceExcludePathsSchema = z.object({
 const EXCLUDE_PATHS_INPUT_MESSAGE =
   "--exclude-paths must be a JSON array of nonempty Git-ignore rules. Each rule uses Git-ignore syntax, including wildcards, directory suffixes, and negations, rather than a literal path match.";
 
+const IMPORT_FAILURE = "Import failed";
+
 const invalidReferenceSourceExcludePaths = (
   issues: readonly AnalysisInputIssue[],
-) => ({
-  error: "Import failed" as const,
-  ...projectAnalysisError(
+) =>
+  err(
     new AnalysisInputError(
       CLI_COMMANDS.importReferenceSource,
       { userMessage: EXCLUDE_PATHS_INPUT_MESSAGE },
       issues,
     ),
-  ),
-});
+  );
 
 const parseReferenceSourceExcludePaths = (
   encoded: string | undefined,
-):
-  | {
-      readonly ok: true;
-      readonly rules: readonly string[] | undefined;
-    }
-  | {
-      readonly ok: false;
-      readonly failure: ReturnType<typeof invalidReferenceSourceExcludePaths>;
-    } => {
-  if (encoded === undefined) return { ok: true, rules: undefined };
+): Result<readonly string[] | undefined, AnalysisInputError> => {
+  if (encoded === undefined) return ok(undefined);
   const decoded = safeParseJson(encoded);
   if (!decoded.ok)
-    return {
-      ok: false,
-      failure: invalidReferenceSourceExcludePaths([
-        {
-          path: ["excludePaths"],
-          reason: "invalid_format",
-          expected: "JSON",
-        },
-      ]),
-    };
-  const parsed = referenceSourceExcludePathsSchema.safeParse({
-    excludePaths: decoded.value,
-  });
-  if (!parsed.success)
-    return {
-      ok: false,
-      failure: invalidReferenceSourceExcludePaths(
-        projectInputIssues(parsed.error.issues, {
-          excludePaths: decoded.value,
-        }),
-      ),
-    };
-  return { ok: true, rules: parsed.data.excludePaths };
+    return invalidReferenceSourceExcludePaths([
+      {
+        path: ["excludePaths"],
+        reason: "invalid_format",
+        expected: "JSON",
+      },
+    ]);
+  const input = { excludePaths: decoded.value };
+  const parsed = referenceSourceExcludePathsSchema.safeParse(input);
+  return parsed.success
+    ? ok(parsed.data.excludePaths)
+    : invalidReferenceSourceExcludePaths(
+        projectInputIssues(parsed.error.issues, input),
+      );
 };
 
 const registerReferenceSourceCommand = (
@@ -282,42 +259,39 @@ const registerReferenceSourceCommand = (
     ),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(logger, "import-reference-source", async () => {
-          const excludePaths = parseReferenceSourceExcludePaths(
-            options.excludePaths,
-          );
-          if (!excludePaths.ok) return excludePaths.failure;
-          const config = parseConfig(environment);
-          if (!config.ok)
-            return {
-              error: "Import failed",
-              ...projectAnalysisError(config.error),
-            };
-          const memberMutationAllowance =
-            resolveJavaScriptMemberMutationAllowance(environment);
-          if (!memberMutationAllowance.ok)
-            return {
-              error: "Import failed",
-              ...projectAnalysisError(memberMutationAllowance.error),
-            };
-          return runReferenceSourceImport(
-            {
-              root: args.root,
-              memberMutationAllowance: memberMutationAllowance.value,
-              caller: "rea-cli",
-              policy: config.value.referenceSourcePolicy,
-              importer: PRODUCT_IDENTITY.packageName,
-              importerVersion: PRODUCT_IDENTITY.packageVersion,
-              signal,
-              ...(excludePaths.rules === undefined
-                ? {}
-                : { excludePaths: excludePaths.rules }),
-            },
-            options.detail === "summary"
-              ? (options.outlineDepth ?? 2)
-              : undefined,
-          );
-        }),
+        logCliResult(
+          logger,
+          CLI_COMMANDS.importReferenceSource,
+          IMPORT_FAILURE,
+          async () => {
+            const excludePaths = parseReferenceSourceExcludePaths(
+              options.excludePaths,
+            );
+            if (!excludePaths.ok) return excludePaths;
+            const config = parseConfig(environment);
+            if (!config.ok) return config;
+            const memberMutationAllowance =
+              resolveJavaScriptMemberMutationAllowance(environment);
+            if (!memberMutationAllowance.ok) return memberMutationAllowance;
+            return runReferenceSourceImport(
+              {
+                root: args.root,
+                memberMutationAllowance: memberMutationAllowance.value,
+                caller: "rea-cli",
+                policy: config.value.referenceSourcePolicy,
+                importer: PRODUCT_IDENTITY.packageName,
+                importerVersion: PRODUCT_IDENTITY.packageVersion,
+                signal,
+                ...(excludePaths.value === undefined
+                  ? {}
+                  : { excludePaths: excludePaths.value }),
+              },
+              options.detail === "summary"
+                ? (options.outlineDepth ?? 2)
+                : undefined,
+            );
+          },
+        ),
       ),
   });
 };
@@ -325,7 +299,7 @@ const registerReferenceSourceCommand = (
 const runReferenceSourceImport = async (
   options: ReferenceSourceImportOptions & { readonly signal: AbortSignal },
   outlineDepth: number | undefined,
-): Promise<unknown> => {
+) => {
   const resources = new ArtifactResourceScope();
   const result = await finishAnalysisCommand(
     async () => {
@@ -340,8 +314,8 @@ const runReferenceSourceImport = async (
     options.signal,
     "reference source",
   );
-  if (!result.ok) return { error: "Import failed", ...result.error };
+  if (!result.ok) return err({ error: IMPORT_FAILURE, ...result.error });
   return outlineDepth === undefined
-    ? result.value
-    : createHistoricalSourceSummary(result.value, outlineDepth);
+    ? result
+    : ok(createHistoricalSourceSummary(result.value, outlineDepth));
 };

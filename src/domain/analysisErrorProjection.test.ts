@@ -517,6 +517,35 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
   ).toBe(selection.userMessage);
 });
 
+it("names another provider for target_unsupported only from registry-offered ids", () => {
+  const inferred = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+    }),
+  );
+  expect(inferred.message).not.toContain("ghidra");
+  expect(inferred.message).not.toContain("Choose another provider");
+  expect(inferred.message).toContain(
+    "No other available provider has confirmed support for it. Open a supported extracted binary.",
+  );
+  expect(inferred.remediation.action).toBe(inferred.message);
+
+  const offered = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+      offeredProviderIds: ["ghidra"],
+    }),
+  );
+  expect(offered.message).toContain("ghidra");
+  expect(offered.message).not.toContain("ida");
+  expect(offered.message).toContain("Choose another provider");
+  expect(offered.remediation.action).toBe(offered.message);
+});
+
 it.each([false, true])(
   "marks occupied capacity retryable only while cleanup is confirmed: %s",
   (cleanupIncomplete) => {

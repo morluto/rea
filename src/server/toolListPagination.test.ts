@@ -135,7 +135,7 @@ describe("tools/list pagination", () => {
       label: "a following tool",
       following: [{ name: "small_tool", inputSchema: { type: "object" } }],
     },
-  ])("measures the oversized catalog once with $label", ({ following }) => {
+  ])("skips hashing a refused first page with $label", ({ following }) => {
     const message = toolsListMessage([
       {
         name: "oversized_tool",
@@ -144,6 +144,7 @@ describe("tools/list pagination", () => {
       },
       ...following,
     ]);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
     const measure = vi.spyOn(
       toolResultEncoding,
       "measureMcpResultWithinBudget",
@@ -152,7 +153,11 @@ describe("tools/list pagination", () => {
       const result = paginateToolsList(message, undefined, pageBudget(512));
       expect("error" in result && result.error.code).toBe(-32000);
       expect(measure).toHaveBeenCalledTimes(1);
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list"),
+      ).toHaveLength(0);
     } finally {
+      digest.mockRestore();
       measure.mockRestore();
     }
   });
@@ -454,13 +459,21 @@ describe("tools/list cursor identity", () => {
     expect(paginateToolsList(message, undefined, pageBudget(exact))).toEqual(
       expected,
     );
-    const smaller = paginateToolsList(
-      message,
-      undefined,
-      pageBudget(exact - 1),
-    );
-    expect(smaller).toMatchObject({ result: { tools: tools.slice(0, 1) } });
-    expect(Buffer.byteLength(JSON.stringify(smaller))).toBeLessThan(exact);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
+    try {
+      const smaller = paginateToolsList(
+        message,
+        undefined,
+        pageBudget(exact - 1),
+      );
+      expect(smaller).toMatchObject({ result: { tools: tools.slice(0, 1) } });
+      expect(Buffer.byteLength(JSON.stringify(smaller))).toBeLessThan(exact);
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list"),
+      ).toHaveLength(1);
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it("returns a fitting final page without a cursor on a resumed listing", () => {

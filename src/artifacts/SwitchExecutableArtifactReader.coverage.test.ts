@@ -164,6 +164,23 @@ const imageCoverage = async (
   return { status: snapshot.coverage.status, limitations };
 };
 
+it.each([
+  { offset: 0x08, size: 4, nonzeroOffset: 0x0b },
+  { offset: 0x6c, size: 28, nonzeroOffset: 0x87 },
+])(
+  "reports nonzero bytes in the reserved NSO header range at $offset",
+  async ({ offset, size, nonzeroOffset }) => {
+    const image = buildNso({ compress: [false, false, false] });
+    image[nonzeroOffset] = 0xa5;
+    expect(await imageCoverage("reserved.nso", image)).toEqual({
+      status: "unknown",
+      limitations: [
+        `NSO reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
+      ],
+    });
+  },
+);
+
 it("reports bytes between NSO stored segments as unknown coverage", async () => {
   const image = buildNso({ compress: [false, false, false] });
   const gapOffset = image.readUInt32LE(0x10) + image.readUInt32LE(0x60);

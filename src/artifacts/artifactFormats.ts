@@ -655,7 +655,11 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
-      new UbiImageArtifactReader(path, sourceOf(options)),
+      new UbiImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ubi_image,
+      ),
   }),
   romfs: container("romfs", {
     roleContainer: true,
@@ -726,6 +730,11 @@ const NON_ZIP_FORMATS = {
     ...headerOnly,
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
+  }),
+  nettrace: described("nettrace", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
   }),
   sqlite: described("sqlite", {
     ...headerOnly,

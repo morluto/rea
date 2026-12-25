@@ -743,7 +743,10 @@ REA retains that unresolved owner and blocks further captures in the session.
 
 On Linux, Chromium-based apps can leave a readable process environment without
 `REA_PROCESS_RUN_ID`. Cleanup reports an absent token separately from a token
-belonging to another run. In both cases the token check fails closed.
+belonging to another run. A different token always blocks cleanup. An absent
+token does too, unless REA started the process group itself and the process it
+started has not exited: only that process and its descendants can be in the
+group, so REA can stop the whole group.
 
 On macOS, changing a Node process's `process.title` can make its run token
 unreadable. Node documents that [setting the title overwrites argv memory](https://nodejs.org/download/release/v24.18.0/docs/api/process.html#processtitle).

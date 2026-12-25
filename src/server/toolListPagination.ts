@@ -47,9 +47,6 @@ const decodeToolListCursor = (raw: string): ToolListCursor | undefined => {
   }
 };
 
-const toolListDigest = (tools: readonly unknown[]): string =>
-  digestCanonicalValue(tools, "tools/list");
-
 const toolsListCursorError = (
   message: JSONRPCResultResponse,
   text: string,
@@ -110,7 +107,10 @@ const pageToolsListMessage = (
 const pageFromOffset = (
   message: JSONRPCResultResponse,
   tools: readonly unknown[],
-  { offset, digest }: Pick<ToolListCursor, "offset" | "digest">,
+  {
+    offset,
+    digest,
+  }: { readonly offset: number; readonly digest: () => string },
   budget: McpToolsListPageBudget,
 ): JSONRPCMessage => {
   const available =
@@ -129,7 +129,11 @@ const pageFromOffset = (
   if (end === tools.length && end > offset)
     return pageToolsListMessage(message, tools.slice(offset), undefined);
   while (end > offset) {
-    const nextCursor = encodeToolListCursor({ v: 1, offset: end, digest });
+    const nextCursor = encodeToolListCursor({
+      v: 1,
+      offset: end,
+      digest: digest(),
+    });
     const cursorBytes = jsonByteLength({ nextCursor }) - 1;
     if (bytes + cursorBytes <= available)
       return pageToolsListMessage(
@@ -164,7 +168,9 @@ export const paginateToolsList = (
     measureMcpResultWithinBudget(message, budget.bytes).ok
   )
     return message;
-  const digest = toolListDigest(tools);
+  let catalogDigest: string | undefined;
+  const digest = () =>
+    (catalogDigest ??= digestCanonicalValue(tools, "tools/list"));
   let offset = 0;
   if (cursor !== undefined) {
     const parsed = decodeToolListCursor(cursor);
@@ -173,7 +179,7 @@ export const paginateToolsList = (
         message,
         "Invalid tools/list cursor. Restart tools/list without a cursor.",
       );
-    if (parsed.digest !== digest)
+    if (parsed.digest !== digest())
       return toolsListCursorError(
         message,
         "The tool catalog changed while listing tools. Restart tools/list without a cursor.",
