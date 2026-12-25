@@ -113,6 +113,22 @@ for (const little of [true, false]) {
       },
     });
   });
+  it(`reads the dynamic table up to its end entry when the segment also covers other data (${little ? "LE" : "BE"})`, async () => {
+    const bytes = fixture(little);
+    const { u32 } = mipsElfWriters(bytes, little);
+    u32(301, 100);
+    u32(301, 104);
+    bytes.fill(0xa5, 288, 557);
+    const target = await resolve(bytes);
+    assert.deepEqual(target.mips.sharedLoad, {
+      status: "complete",
+      relocationCount: 2,
+      relocationTypes: [0, 3],
+      symbolRelativeCount: 0,
+      loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
+      prelinkBase: null,
+    });
+  });
   it(`retains the dynamic PIE flag and refuses the shared-library lane (${little ? "LE" : "BE"})`, async () => {
     const bytes = fixture(little);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -298,6 +314,14 @@ const malformed: [string, (bytes: Buffer) => void, RegExp, boolean?][] = [
     "inconsistent dynamic address",
     (b) => b.writeUInt32LE(0x10000, 92),
     /matching file-backed PT_LOAD/u,
+  ],
+  [
+    "dynamic segment smaller than one entry",
+    (b) => {
+      b.writeUInt32LE(7, 100);
+      b.writeUInt32LE(7, 104);
+    },
+    /no complete entry/u,
   ],
   ["missing dynamic table", (b) => b.writeUInt32LE(0, 84), /no PT_DYNAMIC/u],
   ["repeated dynamic tables", (b) => b.writeUInt32LE(2, 52), /duplicate/u],
