@@ -4812,6 +4812,7 @@
 * reuse the graph fixture completion helper ([#18788](https://github.com/morluto/rea/issues/18788)) ([c05cb46](https://github.com/morluto/rea/commit/c05cb4630f7be9789e50fa71d7be68cd2ab2e9a4))
 * **reverse:** register launch-error cleanup with the test runner ([#24128](https://github.com/morluto/rea/issues/24128)) ([caebd87](https://github.com/morluto/rea/commit/caebd87fcdcdd6714c48cba3ea8aeb2b1660ac73))
 * **rizin:** separate deadline and exit fixture timing ([#19376](https://github.com/morluto/rea/issues/19376)) ([1341ec9](https://github.com/morluto/rea/commit/1341ec96f541e9238be3472f84bc5aa4113df762))
+* **rizin:** share the fake command loop ([#24158](https://github.com/morluto/rea/issues/24158)) ([71ac57d](https://github.com/morluto/rea/commit/71ac57d3f96b15c8d141d3aa56baf2868d243a81))
 * **rust:** compare compiler hash limits and recovery across CLI and MCP ([#20729](https://github.com/morluto/rea/issues/20729)) ([f11fb49](https://github.com/morluto/rea/commit/f11fb49da460a33c928423472d5d995ec6cdfc7d))
 * **rust:** compare dependency limit and recovery across CLI and MCP ([f11fb49](https://github.com/morluto/rea/commit/f11fb49da460a33c928423472d5d995ec6cdfc7d))
 * **semantic:** reuse opt-in assignment graph queries ([#18808](https://github.com/morluto/rea/issues/18808)) ([6500484](https://github.com/morluto/rea/commit/65004845d7529f736856e4d6ddc2e3cb3900e61c))
