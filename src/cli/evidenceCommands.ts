@@ -20,9 +20,9 @@ import { clusterArtifactEvidenceCommand } from "../application/artifacts/Artifac
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { err, ok } from "../domain/result.js";
-import { logCliResult } from "../cliLogging.js";
+import { logCliResult, cliOutcomeFromProjection } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -132,7 +132,7 @@ export const registerEvidenceCommands = (
         operation,
         signal,
       );
-      return publishCliAnalysisEvidence(clustered, {
+      return publishCliEvidenceOutcome(cliOutcomeFromProjection(clustered), {
         operation,
         signal,
         detail: delivery?.detail,
