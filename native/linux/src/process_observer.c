@@ -267,17 +267,38 @@ static struct sockaddr_un address_of(const char *path) {
   return address;
 }
 
-static bool command(const char *expected) {
-  char line[COMMAND_BYTES];
+static void read_command(char line[COMMAND_BYTES]) {
   size_t length = 0;
-  while (length < sizeof line - 1) {
+  while (length < COMMAND_BYTES - 1) {
     ssize_t size = read(STDIN_FILENO, line + length, 1);
     if (size < 0 && errno == EINTR) continue;
     if (size <= 0) exit(0);
     if (line[length++] == '\n') break;
   }
   line[length] = 0;
+}
+
+static bool command(const char *expected) {
+  char line[COMMAND_BYTES];
+  read_command(line);
   return strcmp(line, expected) == 0;
+}
+
+static pid_t expected_target(void) {
+  char line[COMMAND_BYTES];
+  char newline;
+  int pid;
+  read_command(line);
+  if (sscanf(line, "attach %d%c", &pid, &newline) != 2 || newline != '\n' || pid <= 0) exit(76);
+  return pid;
+}
+
+static void report_launcher(const char *type, pid_t pid, const char *stage, int code) {
+  if (stage == NULL)
+    printf("{\"type\":\"%s\",\"pid\":%d}\n", type, pid);
+  else
+    printf("{\"type\":\"%s\",\"pid\":%d,\"stage\":\"%s\",\"system_error\":%d}\n", type, pid, stage, code);
+  if (fflush(stdout) != 0) exit(73);
 }
 
 static void wait_readable(int fd) {
@@ -306,6 +327,7 @@ static int observe(const char *path, const char *limit) {
   }
   printf("{\"type\":\"listening\"}\n");
   fflush(stdout);
+  pid_t target = expected_target();
   wait_readable(listener);
   int launcher = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
   struct ucred peer;
@@ -313,7 +335,11 @@ static int observe(const char *path, const char *limit) {
   if (launcher < 0 || getsockopt(launcher, SOL_SOCKET, SO_PEERCRED, &peer, &size) != 0 || peer.uid != geteuid()) return 75;
   close(listener);
   unlink(path);
-  bool observing = open_rings(peer.pid, &stage);
+  if (peer.pid != target) {
+    report_launcher("refused", peer.pid, "peer_pid", EPERM);
+    return 75;
+  }
+  bool observing = open_rings(target, &stage);
   if (observing) {
     stage = "allocate";
     batch = calloc((size_t)ring_count * (DATA_PAGES * page_size / SMALLEST_RECORD_BYTES), sizeof *batch);
@@ -322,11 +348,10 @@ static int observe(const char *path, const char *limit) {
   if (!observing) {
     int code = errno;
     close_rings();
-    printf("{\"type\":\"refused\",\"pid\":%d,\"stage\":\"%s\",\"system_error\":%d}\n", peer.pid, stage, code);
+    report_launcher("refused", target, stage, code);
   } else {
-    printf("{\"type\":\"ready\",\"pid\":%d}\n", peer.pid);
+    report_launcher("ready", target, NULL, 0);
   }
-  fflush(stdout);
   if (!command("release\n")) return 76;
   if (send(launcher, "r", 1, MSG_NOSIGNAL) != 1) return 77;
   wait_readable(launcher);

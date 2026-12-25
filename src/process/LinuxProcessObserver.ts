@@ -22,7 +22,7 @@ const RECORD_LIMIT = 16_384;
 const RESPONSE_GRACE_MS = 5_000;
 
 const manifestSchema = z.strictObject({
-  protocolVersion: z.literal(1),
+  protocolVersion: z.literal(2),
   packageVersion: z.literal(PACKAGE_METADATA.version),
   architecture: z.string(),
   artifact: z.string().regex(/^rea-process-observer-[a-z0-9]+$/u),
@@ -207,6 +207,7 @@ export class LinuxProcessObserver {
   }
 
   async attach(expectedPid: number): Promise<ProcessObserverAttachment> {
+    this.#send(`attach ${String(expectedPid)}\n`);
     const message = await this.#next();
     if (message.type !== "ready" && message.type !== "refused")
       throw new ProcessObserverError("process observer broke its protocol");

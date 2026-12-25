@@ -8,8 +8,10 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -667,5 +669,41 @@ observedIt.each(["stop", "close"] as const)(
       (await fixture.facts()).filter(({ name }) => name === "root"),
     ).toHaveLength(1);
     expect(await fixture.leftovers()).toEqual([]);
+  },
+);
+
+observedIt(
+  "opens no events for a peer that is not the spawned target",
+  { timeout: 30_000 },
+  async () => {
+    const root = await createTestTempDirectory("rea-observer-peer-");
+    const socketPath = join(root, "observer.sock");
+    const { executable } = probe.observer?.launch("unused", []) ?? {};
+    if (executable === undefined) throw new Error("Expected an observer");
+    const helper = spawn(executable, ["observe", socketPath, "16"], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    onTestFinished(() => {
+      helper.kill("SIGKILL");
+    });
+    const messages = createInterface({ input: helper.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const next = async (): Promise<unknown> => {
+      const line = await messages.next();
+      return line.done === true ? undefined : JSON.parse(line.value);
+    };
+    expect(await next()).toEqual({ type: "listening" });
+    const peer = connectSocket(socketPath);
+    onTestFinished(() => {
+      peer.destroy();
+    });
+    helper.stdin.write(`attach ${String(helper.pid)}\n`);
+    expect(await next()).toMatchObject({
+      type: "refused",
+      pid: process.pid,
+      stage: "peer_pid",
+    });
+    expect(await next()).toBeUndefined();
   },
 );

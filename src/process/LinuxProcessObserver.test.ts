@@ -21,7 +21,7 @@ const start = async (
   await writeFile(
     join(directory, "manifest.json"),
     JSON.stringify({
-      protocolVersion: 1,
+      protocolVersion: 2,
       packageVersion: PACKAGE_METADATA.version,
       architecture: process.arch,
       artifact,
@@ -72,6 +72,7 @@ it("reports an installation without the observer", async () => {
 posixIt.each([
   ["a changed binary", { artifactSha256: "0".repeat(64) }],
   ["another version", { packageVersion: "0.0.0" }],
+  ["another protocol", { protocolVersion: 1 }],
   ["another architecture", { architecture: "other" }],
   ["a path outside its directory", { artifact: "../observer" }],
 ])("refuses to run %s", async (_name, manifest) => {

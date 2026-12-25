@@ -36,7 +36,7 @@ if (built.error !== undefined) throw built.error;
 if (built.status !== 0)
   throw new Error(`Process observer build failed: ${built.stderr}`);
 const manifest = {
-  protocolVersion: 1,
+  protocolVersion: 2,
   packageVersion: version,
   architecture: process.arch,
   artifact,
