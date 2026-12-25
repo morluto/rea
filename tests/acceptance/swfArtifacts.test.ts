@@ -450,6 +450,38 @@ cliTest(
       expect(response.exitCode, response.stdout + response.stderr).toBe(0);
       const inventory = readInventory(response.json);
       const [, svg, raw] = inventory.occurrences;
+      await call("open_binary", { path });
+      if (signature === "FWS") {
+        const limits = { swf: { tag_count: 3 } };
+        const limited = await cli.run({
+          arguments: [
+            "inspect-artifact",
+            path,
+            "--artifact-limits",
+            JSON.stringify(limits),
+            "--json",
+          ],
+        });
+        expect(limited.exitCode, limited.stdout + limited.stderr).toBe(0);
+        const fallback = readInventory(limited.json);
+        const bounded = await call("inspect_artifact", {
+          artifact_limits: limits,
+        });
+        expect(readInventory(bounded.structuredContent)).toEqual(fallback);
+        expect(fallback.occurrences[1]).toMatchObject({
+          logical_path: "shapes/1.bin",
+          format_metadata: {
+            conversion: "limited",
+            conversion_limits: [
+              {
+                parameter: "artifact_limits.swf.tag_count",
+                effective: 3,
+                required_at_least: 4,
+              },
+            ],
+          },
+        });
+      }
       expect(svg).toMatchObject({
         logical_path: "shapes/1.svg",
         source_location: null,
@@ -470,7 +502,6 @@ cliTest(
           character_id: 42,
         },
       });
-      await call("open_binary", { path });
       const result = await call("inspect_artifact", {});
       expect(readInventory(result.structuredContent)).toEqual(inventory);
       const output = join(root, signature);

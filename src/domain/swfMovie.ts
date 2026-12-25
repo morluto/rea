@@ -620,13 +620,17 @@ const readMovie = (
   const tags = readTags(reader, firstTag, version, limits);
   if (!tags.ok) return tags;
   const frameRate = reader.u16(stageBytes);
+  const inflatedBytes = signature === "FWS" ? 0 : body.length;
   const media = new Budget(
-    Math.min(
-      limits.movie_bytes,
-      signature === "FWS" ? expandedBytes : expandedBytes - body.length,
-    ),
+    Math.min(limits.movie_bytes, expandedBytes - inflatedBytes),
   );
-  const shapeWork = new Budget(limits.tag_count);
+  const shapeBudgets = {
+    work: new Budget(limits.tag_count),
+    output: media,
+    movieBytes: limits.movie_bytes,
+    expandedBytes,
+    inflatedBytes,
+  };
   const normalizedSha = createHash("sha256")
     .update("FWS")
     .update(source.subarray(3, HEADER_BYTES))
@@ -653,9 +657,7 @@ const readMovie = (
     sounds: Array.from(tags.value.sounds.values(), (sound) =>
       exportSwfSound(sound, media),
     ),
-    shapes: tags.value.shapes.map((tag) =>
-      exportSwfShape(tag, shapeWork, media),
-    ),
+    shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, shapeBudgets)),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

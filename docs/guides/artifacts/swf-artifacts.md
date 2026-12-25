@@ -889,6 +889,13 @@ tag payload, starting with the character ID. The `conversion` field reports
 share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
 share the media allowance described below.
 
+For a limited shape, `conversion_limits` lists each control that blocked
+the next operation. Each entry gives its `parameter`, the `effective`
+maximum and the `required_at_least` value for that operation. Increase the
+listed fields in `artifact_limits` and rerun inspection. The full shape
+may need more room. The byte counts include earlier media, and the
+expansion count also includes the decoded body of a compressed movie.
+
 ### Extract event sounds
 
 A `DefineSound` tag (14) has one occurrence named by its character ID.

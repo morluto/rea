@@ -96,6 +96,21 @@ export const swfShapeMetadataSchema = z.strictObject({
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),
+  conversion_limits: z
+    .array(
+      z.strictObject({
+        parameter: z.enum([
+          "artifact_limits.swf.tag_count",
+          "artifact_limits.swf.movie_bytes",
+          "artifact_limits.expanded_bytes",
+        ]),
+        effective: z.int().nonnegative(),
+        required_at_least: z.int().positive(),
+      }),
+    )
+    .min(1)
+    .max(2)
+    .exactOptional(),
 });
 export type SwfShapeMetadata = z.infer<typeof swfShapeMetadataSchema>;
 

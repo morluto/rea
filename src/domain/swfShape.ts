@@ -1,5 +1,6 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
+import { decodeLimit, parseFailureFromCause } from "./parseFailure.js";
 import type { SwfShapeMetadata } from "./formatMetadata/swfMetadata.js";
 import { appendToMapList } from "./appendToMapList.js";
 
@@ -11,10 +12,55 @@ export interface SwfShapeRecord {
 }
 
 class ShapeStop extends Error {
-  constructor(readonly reason: "unsupported" | "malformed" | "limited") {
+  constructor(readonly reason: "unsupported" | "malformed") {
     super(reason);
   }
 }
+
+interface ShapeBudgets {
+  readonly work: Budget;
+  readonly output: Budget;
+  readonly movieBytes: number;
+  readonly expandedBytes: number;
+  readonly inflatedBytes: number;
+}
+
+const tagLimit = "artifact_limits.swf.tag_count";
+const mediaLimit = "swf-generated-media-bytes";
+
+const stoppedBy = (
+  cause: unknown,
+  { movieBytes, expandedBytes, inflatedBytes }: ShapeBudgets,
+): NonNullable<SwfShapeMetadata["conversion_limits"]> => {
+  const failure = parseFailureFromCause(cause)?.failure;
+  if (failure?.kind !== "limit") throw cause;
+  const { name, maximum, lowerBound } = failure.limit;
+  if (lowerBound === undefined) throw cause;
+  if (name === tagLimit)
+    return [
+      {
+        parameter: tagLimit,
+        effective: maximum,
+        required_at_least: lowerBound,
+      },
+    ];
+  if (name !== mediaLimit) throw cause;
+  const limits: NonNullable<SwfShapeMetadata["conversion_limits"]> = [];
+  if (lowerBound > movieBytes)
+    limits.push({
+      parameter: "artifact_limits.swf.movie_bytes",
+      effective: movieBytes,
+      required_at_least: lowerBound,
+    });
+  const expanded = inflatedBytes + lowerBound;
+  if (expanded > expandedBytes)
+    limits.push({
+      parameter: "artifact_limits.expanded_bytes",
+      effective: expandedBytes,
+      required_at_least: expanded,
+    });
+  return limits;
+};
 
 class ShapeReader {
   #bit = 16;
@@ -93,8 +139,13 @@ interface Paint {
   readonly edges: Edge[];
 }
 
-const reserve = (budget: Budget, size = 1) => {
-  if (!budget.tryCharge(size)) throw new ShapeStop("limited");
+const reserve = (budget: Budget, size = 1, name = tagLimit) => {
+  if (!budget.tryCharge(size))
+    throw decodeLimit("swf", "Shape conversion exceeds its allowance.", {
+      name,
+      maximum: budget.maximum,
+      lowerBound: budget.used + size,
+    });
 };
 
 const styles = (input: ShapeReader, work: Budget, stroke: boolean) => {
@@ -231,7 +282,7 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   readEdges(input, work, fills, strokes);
   const chunks: string[] = [];
   const add = (ascii: string) => {
-    reserve(output, ascii.length);
+    reserve(output, ascii.length, mediaLimit);
     chunks.push(ascii);
   };
   add(
@@ -251,17 +302,15 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   return Buffer.from(chunks.join(""));
 };
 
-export const exportSwfShape = (
-  tag: SwfShapeRecord,
-  work: Budget,
-  output: Budget,
-) => {
+export const exportSwfShape = (tag: SwfShapeRecord, budgets: ShapeBudgets) => {
+  const { work, output } = budgets;
   const { code, tagOffset, payloadOffset, bytes } = tag;
   const source = new BinaryReader(bytes, true, "swf");
   const id = bytes.length < 2 ? null : source.u16(0) || null;
   const result = (
     conversion: SwfShapeMetadata["conversion"],
     value: Buffer = bytes,
+    limits?: SwfShapeMetadata["conversion_limits"],
   ) => ({
     bytes: value,
     metadata: {
@@ -271,6 +320,7 @@ export const exportSwfShape = (
       normalized_tag_offset: tagOffset,
       normalized_payload_offset: payloadOffset,
       conversion,
+      ...(limits ? { conversion_limits: limits } : {}),
     } satisfies SwfShapeMetadata,
   });
   if (!id) return result("malformed");
@@ -281,7 +331,7 @@ export const exportSwfShape = (
     output.restore(mark);
     if (error instanceof ShapeStop) return result(error.reason);
     if (error instanceof BinaryFormatFailure) return result("malformed");
-    throw error;
+    return result("limited", bytes, stoppedBy(error, budgets));
   }
 };
 
