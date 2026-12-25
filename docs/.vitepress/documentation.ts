@@ -321,6 +321,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
       guideAtRoute(
+        "Apple privacy manifests",
+        "/privacy-manifests",
+        "guides/apple/",
+      ),
+      guideAtRoute(
         "Apple provisioning profiles",
         "/provisioning-profiles",
         "guides/apple/",

@@ -336,7 +336,7 @@ export const readMachoDyldInfoCommand = (
 ) =>
   decodeMachoWordFields(DYLD_INFO_WORD_FIELDS, body.subarray(8), littleEndian);
 
-type MachoSymtabDeclaration = Readonly<
+export type MachoSymtabDeclaration = Readonly<
   Record<(typeof SYMTAB_WORD_FIELDS)[number], number>
 >;
 
