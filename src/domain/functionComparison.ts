@@ -1,6 +1,15 @@
+import {
+  FUNCTION_COMPARISON_PROFILE,
+  FUNCTION_COMPARISON_PROVIDER,
+} from "./comparisonEvidenceIdentity.js";
+import { createEvidence, type Evidence } from "./evidence.js";
+import { unknownTarget } from "./targetIdentity.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { parseFunctionEvidence } from "./functionDossierEvidence.js";
+import {
+  functionSnapshotCoordinateContext,
+  type FunctionSnapshot,
+} from "./functionDossierEvidence.js";
 import { functionMatch } from "./functionComparisonNormalization.js";
 import {
   functionComparisonResultSchema,
@@ -8,29 +17,63 @@ import {
 } from "./functionComparisonSchemas.js";
 import { overallStatus, summarize } from "./functionComparisonResults.js";
 import { compareDimensions } from "./functionComparisonDimensions.js";
+import { normalizedViews } from "./functionComparisonNormalizedViews.js";
 
-/** Compare two complete function Evidence records without fuzzy matching. */
+export interface FunctionComparisonRequest {
+  readonly includeNormalizedViews?: boolean;
+  readonly maxNamedSymbolCodeUnits?: number;
+  readonly maxNormalizedDiffEdits?: number;
+  readonly normalizedDiffTimeoutMs?: number;
+}
+
 export const compareFunctions = (
-  leftInput: unknown,
-  rightInput: unknown,
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
 ): FunctionComparisonResult => {
-  const left = parseFunctionEvidence(leftInput);
-  const right = parseFunctionEvidence(rightInput);
   const links = [left.evidence.evidence_id, right.evidence.evidence_id];
   const providersDiffer =
     canonicalJson(left.evidence.provider, "Function comparison") !==
     canonicalJson(right.evidence.provider, "Function comparison");
-  const dimensions = compareDimensions(left, right, { links, providersDiffer });
-  const match = functionMatch(left, right);
+  const coordinateContext = functionSnapshotCoordinateContext(left, right);
+  const match = functionMatch(left, right, coordinateContext);
+  const dimensions = compareDimensions(left, right, {
+    links,
+    providersDiffer,
+    sameIdentity:
+      match.method === "same-entry" || match.method === "same-evidence",
+    coordinateContext,
+  });
   const changes = dimensions.filter(({ status }) => status !== "unchanged");
   return functionComparisonResultSchema.parse({
     status: overallStatus(dimensions, match.status),
     function_match: match,
-    left_subject_sha256: left.subject.digest.sha256,
-    right_subject_sha256: right.subject.digest.sha256,
+    left_subject_sha256: left.target.sha256,
+    right_subject_sha256: right.target.sha256,
     summary: summarize(dimensions),
     dimensions,
     changes,
+    ...(request.includeNormalizedViews === true
+      ? {
+          normalized_views: normalizedViews(left, right, {
+            links,
+            providersDiffer,
+            sameEvidence: links[0] === links[1],
+            ...(request.maxNamedSymbolCodeUnits === undefined
+              ? {}
+              : { namedSymbolCodeUnits: request.maxNamedSymbolCodeUnits }),
+            ...(request.maxNormalizedDiffEdits === undefined
+              ? {}
+              : { diffEdits: request.maxNormalizedDiffEdits }),
+            ...(request.normalizedDiffTimeoutMs === undefined
+              ? {}
+              : { diffTimeoutMs: request.normalizedDiffTimeoutMs }),
+            callsStatus:
+              dimensions.find(({ dimension }) => dimension === "calls")
+                ?.status ?? "unknown",
+          }),
+        }
+      : {}),
     limitations: [
       ...new Set([
         ...left.limitations.map((item) => `Left: ${item}`),
@@ -43,4 +86,49 @@ export const compareFunctions = (
       ]),
     ].sort((a, b) => compareUnicodeCodePoints(a, b)),
   });
+};
+
+export const compareFunctionSnapshotsWithEvidence = (
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
+): { comparison: FunctionComparisonResult; evidence: Evidence } => {
+  const comparison = compareFunctions(left, right, request);
+  const leftId = left.evidence.evidence_id;
+  const rightId = right.evidence.evidence_id;
+  const evidence = createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    FUNCTION_COMPARISON_PROVIDER,
+    {
+      predicateType: "rea.function-comparison",
+      operation: "compare_functions",
+      analysisProfile: FUNCTION_COMPARISON_PROFILE,
+      parameters: {
+        left_evidence_id: leftId,
+        right_evidence_id: rightId,
+        ...(comparison.normalized_views === undefined
+          ? {}
+          : { include_normalized_views: true }),
+        ...(request.maxNamedSymbolCodeUnits === undefined
+          ? {}
+          : { max_named_symbol_code_units: request.maxNamedSymbolCodeUnits }),
+        ...(request.maxNormalizedDiffEdits === undefined
+          ? {}
+          : { max_normalized_diff_edits: request.maxNormalizedDiffEdits }),
+        ...(request.normalizedDiffTimeoutMs === undefined
+          ? {}
+          : { normalized_diff_timeout_ms: request.normalizedDiffTimeoutMs }),
+      },
+      result: comparison,
+      confidence: "derived",
+      authority: "analyst-inference",
+      limitations: [
+        ...comparison.limitations,
+        // optional-fact-default: views are absent only when the caller did not request them.
+        ...(comparison.normalized_views?.limitations ?? []),
+      ],
+      evidenceLinks: [leftId, rightId],
+    },
+  );
+  return { comparison, evidence };
 };

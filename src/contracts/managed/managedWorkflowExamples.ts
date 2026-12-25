@@ -1,3 +1,4 @@
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidence } from "../../domain/evidence.js";
 import type {
   ManagedMemberInspection,
@@ -17,38 +18,48 @@ const NATIVE_EXAMPLE_PROVIDER = {
   version: "1",
 } as const;
 
+const managedModuleFacts = (name: string, mvid: string, sha256: string) =>
+  ({
+    module: {
+      name,
+      generation: 0,
+      mvid,
+      enc_id: null,
+      enc_base_id: null,
+      token: "0x00000001",
+      row_offset: 0,
+    },
+    metadata: {
+      status: "complete",
+      version: "v4.0.30319",
+      table_row_counts: {},
+    },
+    identity_scope: {
+      token_identity: "build-local",
+      requires_artifact_sha256: sha256,
+      requires_mvid: mvid,
+    },
+  }) satisfies Pick<
+    ManagedMemberInspection,
+    "module" | "metadata" | "identity_scope"
+  >;
+
 const emptyManagedMembers = (
   sha256: string,
   mvid: string,
 ): ManagedMemberInspection => ({
   signature_resolution: null,
+  assembly: null,
   artifact: {
     path: `/examples/${sha256.slice(0, 8)}.dll`,
     sha256,
     byte_length: 4096,
     format: "pe",
   },
-  module: {
-    name: "Example.dll",
-    generation: 0,
-    mvid,
-    enc_id: null,
-    enc_base_id: null,
-    token: "0x00000001",
-    row_offset: 0,
-  },
-  metadata: {
-    status: "complete",
-    version: "v4.0.30319",
-    table_row_counts: {},
-  },
-  identity_scope: {
-    token_identity: "build-local",
-    requires_artifact_sha256: sha256,
-    requires_mvid: mvid,
-  },
+  ...managedModuleFacts("Example.dll", mvid, sha256),
   types: [],
   nesting_read: true,
+  method_rows: { offset: 0, count: 0, total: 0 },
   exported_types: [],
   fields: [],
   methods: [],
@@ -62,13 +73,17 @@ const emptyManagedMembers = (
 });
 
 const evidence = (result: ManagedMemberInspection) =>
-  createEvidence(undefined, MANAGED_STATIC_EXAMPLE_PROVIDER, {
-    operation: "inspect_managed_members",
-    parameters: {},
-    result,
-    rawResult: null,
-    limitations: result.limitations,
-  });
+  createEvidence(
+    unknownTarget("not-observed"),
+    MANAGED_STATIC_EXAMPLE_PROVIDER,
+    {
+      operation: "inspect_managed_members",
+      parameters: {},
+      result,
+      rawResult: null,
+      limitations: result.limitations,
+    },
+  );
 
 const runtimeMembers = (): ManagedMemberInspection => {
   const result = emptyManagedMembers(
@@ -77,6 +92,8 @@ const runtimeMembers = (): ManagedMemberInspection => {
   );
   return {
     ...result,
+    signature_resolution: "type-names-v2",
+    method_rows: { offset: 0, count: 1, total: 1 },
     methods: [
       {
         token: "0x06000001",
@@ -109,6 +126,7 @@ const runtimeMembers = (): ManagedMemberInspection => {
           max_stack: 8,
           init_locals: false,
           local_var_sig_token: null,
+          local_var_signature: null,
           il_size: 1,
           il_sha256: "4".repeat(64),
           normalized_il_sha256: "5".repeat(64),
@@ -125,7 +143,6 @@ const runtimeMembers = (): ManagedMemberInspection => {
   };
 };
 
-/** Minimal valid managed member comparison request for public contracts. */
 export const MANAGED_MEMBER_COMPARISON_EXAMPLE = {
   left: evidence(
     emptyManagedMembers("0".repeat(64), "00112233-4455-6677-8899-aabbccddeeff"),
@@ -137,38 +154,24 @@ export const MANAGED_MEMBER_COMPARISON_EXAMPLE = {
 
 const runtimeExampleEvidence = evidence(runtimeMembers());
 
-/** Minimal valid managed application graph projection request. */
 export const MANAGED_APPLICATION_GRAPH_EXAMPLE = {
   managed_members: runtimeExampleEvidence,
 };
 
 const boundaryEvidence = () => {
+  const sha256 = "6".repeat(64);
   const result: ManagedNativeBoundaryInspection = {
     artifact: {
       path: "/examples/ManagedInterop.exe",
-      sha256: "6".repeat(64),
+      sha256,
       byte_length: 8192,
       format: "pe",
     },
-    module: {
-      name: "ManagedInterop.exe",
-      generation: 0,
-      mvid: "00112233-4455-4677-8899-aabbccddeeff",
-      enc_id: null,
-      enc_base_id: null,
-      token: "0x00000001",
-      row_offset: 0,
-    },
-    metadata: {
-      status: "complete",
-      version: "v4.0.30319",
-      table_row_counts: {},
-    },
-    identity_scope: {
-      token_identity: "build-local",
-      requires_artifact_sha256: "6".repeat(64),
-      requires_mvid: "00112233-4455-4677-8899-aabbccddeeff",
-    },
+    ...managedModuleFacts(
+      "ManagedInterop.exe",
+      "00112233-4455-4677-8899-aabbccddeeff",
+      sha256,
+    ),
     cli_native: {
       il_only: true,
       requires_32bit: false,
@@ -217,13 +220,17 @@ const boundaryEvidence = () => {
     coverage: { state: "complete", issues: [] },
     limitations: [],
   };
-  return createEvidence(undefined, MANAGED_STATIC_EXAMPLE_PROVIDER, {
-    operation: "inspect_managed_native_boundaries",
-    parameters: {},
-    result,
-    rawResult: null,
-    limitations: result.limitations,
-  });
+  return createEvidence(
+    unknownTarget("not-observed"),
+    MANAGED_STATIC_EXAMPLE_PROVIDER,
+    {
+      operation: "inspect_managed_native_boundaries",
+      parameters: {},
+      result,
+      rawResult: null,
+      limitations: result.limitations,
+    },
+  );
 };
 
 const nativeExportEvidence = () => {
@@ -244,6 +251,7 @@ const nativeExportEvidence = () => {
     exports: coverage([
       {
         name: "open_native",
+        runtime_name: "open_native",
         address: "0x1000",
         weak: false,
         reexport: false,
@@ -251,6 +259,7 @@ const nativeExportEvidence = () => {
       },
     ]),
     segments: coverage([]),
+    encryption: coverage([]),
     provenance: [],
     limitations: [
       "Selected Mach-O slice container offset is unknown in this synthetic example.",
@@ -281,7 +290,6 @@ const coverage = <Item>(items: readonly Item[]) => ({
   limitations: [],
 });
 
-/** Minimal valid managed decompiler reconstruction import request. */
 export const MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE = {
   static_members: runtimeExampleEvidence,
   decompiler: {
@@ -311,7 +319,6 @@ export const MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE = {
   ],
 };
 
-/** Minimal valid managed/native verification request. */
 export const MANAGED_NATIVE_VERIFICATION_EXAMPLE = {
   managed_boundaries: boundaryEvidence(),
   native_observations: [nativeExportEvidence()],

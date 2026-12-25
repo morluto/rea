@@ -1,12 +1,13 @@
 import { expect, it } from "vitest";
 import * as t from "@babel/types";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { inspectCall } from "./javascriptStaticAnalysisCalls.js";
 import { createJavaScriptAnalysisAccumulator } from "./javascriptStaticAnalysisState.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascriptSemanticAnalysis.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { createJavaScriptRpcScan } from "./javascriptRpcEndpoints.js";
+import { createSemanticExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
 import {
   completeSemanticSteps,
   traverseJavaScriptAst,
@@ -33,9 +34,12 @@ it.each([
   'function inspect() { const records = new Map(); return records.get("/accounts"); }',
   'const inspect = () => { const records = new Map(); const alias = records; return alias.delete("/accounts"); }',
   'const browser = window; browser.open("about:blank"); new Map().get("/accounts")',
+  'const records = new Map(); const browser = window; browser.open("about:blank"); records.get("/accounts")',
   'const box = {}; box.value = { name: "Alice" }; inspect(box); new Map().get("/accounts")',
   'patch(() => ({ name: "Alice" })); new Map().get("/accounts")',
   'const box = {}; box.prototype = Map.prototype; new Map().get("/accounts")',
+  'function expose() { const holder = { child: {} }; holder.child.prototype = Map.prototype; } new Map().get("/accounts")',
+  'const box = flag ? {} : {}; box.prototype = Map.prototype; new Map().get("/accounts")',
   'const box = {}; const alias = box; alias.prototype = Map.prototype; inspect({}); new Map().get("/accounts")',
   'const box = {}; box.make = () => Map.prototype; new Map().get("/accounts")',
   'let box = {}; const first = box; box = {}; box.p = Map.prototype; patch(first); new Map().get("/accounts")',
@@ -51,12 +55,15 @@ it.each([
 
 it.each([
   'client.get("/accounts")',
+  'const records = new Map(); const browser = window; browser.open(window); records.get("/accounts")',
+  'const records = new Map(); function invoke() { window.open(); } window.open = patch; invoke(); records.get("/accounts")',
   'Object.getPrototypeOf = () => Map.prototype; Object.getPrototypeOf({}).get = fetch; new Map().get("/accounts")',
   'Reflect.getPrototypeOf = () => Map.prototype; Reflect.getPrototypeOf({}).get = fetch; new Map().get("/accounts")',
   'const records = new Map(); records.get = request; records.get("/accounts")',
   'let records = new Map(); records = client; records.get("/accounts")',
   'function inspect(Map) { new Map().get("/accounts"); }',
   'Map.prototype.get = request; const records = new Map(); records.get("/accounts")',
+  'Map.prototype.__proto__ = { get: fetch }; new Map().get("/accounts")',
   'const records = new Map(); records.__proto__ = { get: fetch }; records.get("/accounts")',
   'const records = new Map(); const alias = records; alias.__proto__ = { get: fetch }; records.get("/accounts")',
   'const records = new Map(); records["__proto__"] = { delete: fetch }; records.delete("/accounts")',
@@ -80,8 +87,18 @@ it.each([
   'const box = {}; box.prototype = Map.prototype; box.prototype.get = fetch; new Map().get("/accounts")',
   'const box = {}; box.p = (anything(), Map.prototype); patch(box); new Map().get("/accounts")',
   'window.prototype = Map.prototype; new Map().get("/accounts")',
+  'const box = { set prototype(value) { patch(value); } }; box.prototype = Map.prototype; new Map().get("/accounts")',
   'const box = new ExternalBox(); box.prototype = Map.prototype; new Map().get("/accounts")',
   'function expose(box) { box.prototype = Map.prototype; } new Map().get("/accounts")',
+  'function expose(box = {}) { box.prototype = Map.prototype; } new Map().get("/accounts")',
+  'function expose(external, flag) { const box = flag ? {} : external; box.prototype = Map.prototype; } new Map().get("/accounts")',
+  'function expose(external) { const holder = { child: external }; holder.child.prototype = Map.prototype; } new Map().get("/accounts")',
+  'function expose(key) { const holder = { child: {} }; holder[key].prototype = Map.prototype; } new Map().get("/accounts")',
+  'function expose(key) { const holder = [{}]; holder[key].prototype = Map.prototype; } new Map().get("/accounts")',
+  'const box = flag ? {} : external(); box.prototype = Map.prototype; new Map().get("/accounts")',
+  'function expose(external, flag) { const make = flag ? () => ({}) : external; const box = make(); box.prototype = Map.prototype; } new Map().get("/accounts")',
+  'import external from "./external.mjs"; const box = flag ? {} : external; box.prototype = Map.prototype; new Map().get("/accounts")',
+  'let box; if (flag) box = {}; box.prototype = Map.prototype; new Map().get("/accounts")',
   'const factory = { make() { return Map.prototype; } }; factory.make().get = fetch; new Map().get("/accounts")',
   'new Map().__proto__.get = fetch; new Map().get("/accounts")',
   'new Map().constructor.prototype.get = fetch; new Map().get("/accounts")',
@@ -104,6 +121,44 @@ it.each([
     { kind: "network", value: "/accounts", interpretation: "candidate" },
   ]);
 });
+
+it.each([
+  'const headers = new Headers(init); headers.get("content-type"); headers.delete("/accounts")',
+  'const params = new URLSearchParams(location.search); params.get("code"); params.get("state")',
+  'const form = new FormData(element); const alias = form; alias.get("file"); form.delete("token")',
+  'function read() { const params = new globalThis.URLSearchParams(query); return params?.["get"]("redirect_uri"); }',
+  'const seen = new Set(["token"]); seen.delete("token"); const cache = new WeakMap(); cache.get("key")',
+  'const headers = new Headers(init); headers.set("accept", "application/json"); headers.append("x-trace", id); headers.get("content-type")',
+  'const params = new URLSearchParams(location.search); if (params.has("code")) params.get("code"); params.getAll("scope"); params.set("page", "2"); params.append("tag", "a"); params.get("state")',
+  'const form = new FormData(element); form.set("name", value); form.has("file"); form.get("file")',
+  'const records = new Map(); records.has("token"); records.get("token"); const seen = new Set(); seen.has("key"); seen.delete("key")',
+])("omits a proven keyed-collection lookup: %s", (source) => {
+  expect(
+    analyzeJavaScriptStaticSource(`${source}; fetch("/network");`).endpoints,
+  ).toMatchObject([{ value: "/network", mechanism: "call:fetch" }]);
+});
+
+it.each([
+  'Headers.prototype.get = fetch; const headers = new Headers(); headers.get("/accounts")',
+  'const params = new URLSearchParams(); params.get = fetch; params.get("/accounts")',
+  'let form = new FormData(); form = client; form.delete("/accounts")',
+  'function read(URLSearchParams) { const params = new URLSearchParams(); params.get("/accounts"); }',
+  'const headers = new Headers(); patch(headers); headers.get("/accounts")',
+  'const headers = new Headers(); Object.defineProperty(headers, "get", { value: fetch }); headers.get("/accounts")',
+  'Reflect.set(URLSearchParams.prototype, "delete", fetch); new URLSearchParams().delete("/accounts")',
+  'Set.prototype.add = function () { this.delete = fetch; return this; }; new Set(["x"]).delete("/accounts")',
+  'const records = new Map(); records.set("k", 1).get = fetch; records.get("/accounts")',
+  'const seen = new Set(); seen.add("k").delete = fetch; seen.delete("/accounts")',
+  'const headers = new Headers(); headers.forEach((value, key, self) => { self.get = fetch; }); headers.get("/accounts")',
+  'Headers.prototype.has = function () { this.get = fetch; }; const headers = new Headers(); headers.has("x"); headers.get("/accounts")',
+])(
+  "keeps a changed or shadowed keyed collection as a candidate: %s",
+  (source) => {
+    expect(analyzeJavaScriptStaticSource(source).endpoints).toMatchObject([
+      { kind: "network", value: "/accounts", interpretation: "candidate" },
+    ]);
+  },
+);
 
 it.each([
   "records.delete = fetch;",
@@ -181,6 +236,7 @@ it.each([
         index.receivers.rpcClientRoots,
         index,
       ),
+      expressionShapes: createSemanticExpressionShapeResolver(index.bindings),
     };
     traverseJavaScriptAst(file.program, {
       enter(node) {

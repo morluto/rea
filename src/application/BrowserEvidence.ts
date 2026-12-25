@@ -1,11 +1,19 @@
-import type { ProviderIdentity } from "./AnalysisProvider.js";
+import {
+  unknownTarget,
+  type NonFileTargetIdentity,
+} from "../domain/targetIdentity.js";
+import { isDeepStrictEqual } from "node:util";
+import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
 import {
   createEvidence,
   type Evidence,
   type EvidenceObservation,
 } from "../domain/evidence.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  browserUrlTargetIdentity,
+  sanitizeBrowserUrl,
+  FILE_PAGE_ORIGIN,
+} from "../domain/browserObservation.js";
 import type {
   InspectWebPageInput,
   ListBrowserTargetsInput,
@@ -16,6 +24,7 @@ import type {
 } from "../domain/browserObservationSchemas.js";
 import type {
   AnalyzeWebBundleInput,
+  WebBundleAcquisitionPartialObservation,
   WebBundleAnalysis,
 } from "../domain/webBundleAnalysis.js";
 import type {
@@ -31,12 +40,21 @@ import type {
   BrowserCaptureComparisonInput,
 } from "../domain/browserCaptureComparison.js";
 import { commitBrowserScenarioNormalization } from "../domain/browserScenarioNormalization.js";
+import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import type {
   CaptureWebScreenshotInput,
   CompareWebScreenshotsInput,
   WebScreenshot,
   WebScreenshotDiff,
 } from "../domain/webScreenshot.js";
+
+import type { JsonValue } from "../domain/jsonValue.js";
+
+export interface BrowserEvidenceReport {
+  readonly source: JsonValue;
+  readonly facts: BrowserEvidenceResult;
+  readonly evidenceLinks?: readonly string[];
+}
 
 type BrowserEvidenceInput =
   | ListBrowserTargetsInput
@@ -51,51 +69,113 @@ type BrowserEvidenceResult =
   | BrowserTargetList
   | WebPageInspection
   | WebBundleAnalysis
+  | WebBundleAcquisitionPartialObservation
   | WebObservationSession
   | WebMcpDiscovery
   | BrowserCaptureComparison
   | WebScreenshot
   | WebScreenshotDiff;
-type BrowserEvidenceOperation =
-  | "list_browser_targets"
-  | "inspect_web_page"
-  | "analyze_web_bundle"
-  | "observe_web_session"
-  | "discover_webmcp_tools"
-  | "compare_web_captures"
-  | "capture_web_screenshot"
-  | "compare_web_screenshots";
+const browserPredicates = {
+  list_browser_targets: "rea.browser-target-list",
+  inspect_web_page: "rea.web-page-inspection",
+  analyze_web_bundle: "rea.web-bundle-analysis",
+  observe_web_session: "rea.web-observation-session",
+  discover_webmcp_tools: "rea.webmcp-discovery",
+  compare_web_captures: "rea.web-capture-diff",
+  capture_web_screenshot: "rea.web-screenshot",
+  compare_web_screenshots: "rea.web-screenshot-diff",
+} as const;
 
-/** Create Evidence for one request-scoped external browser observation. */
+type BrowserEvidenceOperation = keyof typeof browserPredicates;
+
+const isBundleAcquisition = (
+  result: BrowserEvidenceResult,
+): result is WebBundleAcquisitionPartialObservation =>
+  "kind" in result && result.kind === "web-bundle-acquisition";
+
 export const createBrowserEvidence = (
   operation: BrowserEvidenceOperation,
   input: BrowserEvidenceInput,
-  result: BrowserEvidenceResult,
+  report: BrowserEvidenceReport,
   provider: ProviderIdentity,
-): Evidence =>
-  createEvidence(undefined, provider, {
-    predicateType: browserPredicate(operation),
+): Evidence => {
+  const result = report.facts;
+  const acquisition = isBundleAcquisition(result);
+  const observed = acquisition ? result.inspection : result;
+  const comparison =
+    operation === "compare_web_captures" ||
+    operation === "compare_web_screenshots";
+  return createEvidence(browserSubject(operation, observed), provider, {
+    predicateType: browserPredicates[operation],
     operation,
-    parameters: browserParameters(input, result),
-    result: jsonValueSchema.parse(result),
-    confidence: "observed",
-    authority: "external-service",
-    environment:
-      "browser" in result
+    evidenceLinks: report.evidenceLinks ?? [],
+    parameters: {
+      ...browserParameters(input, result),
+      ...(comparison
         ? {
-            id: `${result.browser.product}@${result.browser.revision}`,
+            comparison_input_sha256: digestCanonicalValue(
+              input,
+              "Browser comparison input",
+            ),
+          }
+        : {}),
+    },
+    result,
+    rawResult: isDeepStrictEqual(report.source, result) ? null : report.source,
+    confidence: comparison ? "derived" : "observed",
+    authority: comparison ? "analyst-inference" : "external-service",
+    environment:
+      "browser" in observed
+        ? {
+            id: `${observed.browser.product}@${observed.browser.revision}`,
             platform: "unknown",
             architecture: "unknown",
             isolation: "none",
           }
         : null,
     limitations: [
-      ...result.limitations,
-      ...("browser" in result
+      ...observed.limitations,
+      ...(acquisition && result.source_maps.limitation !== undefined
+        ? [result.source_maps.limitation]
+        : []),
+      ...("browser" in observed
         ? ["Browser host platform and architecture were not observed."]
         : []),
     ],
   });
+};
+
+const browserSubject = (
+  operation: BrowserEvidenceOperation,
+  observed: Exclude<
+    BrowserEvidenceResult,
+    WebBundleAcquisitionPartialObservation
+  >,
+): NonFileTargetIdentity => {
+  switch (operation) {
+    case "list_browser_targets":
+    case "compare_web_captures":
+    case "compare_web_screenshots":
+      return unknownTarget("not-observed");
+    case "analyze_web_bundle":
+      if ("capture" in observed && "target_url" in observed.capture)
+        return browserUrlTargetIdentity(observed.capture.target_url);
+      if ("target" in observed && "url" in observed.target)
+        return browserUrlTargetIdentity(observed.target.url);
+      break;
+    case "observe_web_session":
+      if ("target" in observed && "initial_url" in observed.target)
+        return browserUrlTargetIdentity(observed.target.initial_url);
+      break;
+    case "inspect_web_page":
+    case "discover_webmcp_tools":
+    case "capture_web_screenshot":
+      if ("target" in observed && "url" in observed.target)
+        return browserUrlTargetIdentity(observed.target.url);
+      break;
+  }
+  throw new Error(`Browser ${operation} result does not report its document`);
+};
 
 const browserParameters = (
   input: BrowserEvidenceInput,
@@ -126,6 +206,13 @@ const browserParameters = (
         before_artifact_sha256: input.before.sha256,
         after_artifact_sha256: input.after.sha256,
         channel_threshold: input.channel_threshold,
+        region_cell_pixels: input.region_cell_pixels,
+        max_regions: input.max_regions,
+        include_diff_image: input.include_diff_image,
+        ...(input.regions === undefined ? {} : { regions: input.regions }),
+        ...(input.max_region_pixel_visits === undefined
+          ? {}
+          : { max_region_pixel_visits: input.max_region_pixel_visits }),
       };
     throw new Error("Browser comparison input did not match a comparison type");
   }
@@ -135,9 +222,21 @@ const browserParameters = (
     allowed_origins:
       input.allowed_origins.length > 0
         ? input.allowed_origins
-        : "target_id" in input && observedOrigin !== undefined
+        : "target_id" in input &&
+            observedOrigin !== undefined &&
+            observedOrigin !== FILE_PAGE_ORIGIN
           ? [observedOrigin]
           : [],
+    ...("allowed_file_paths" in input && input.allowed_file_paths.length > 0
+      ? { allowed_file_paths: input.allowed_file_paths }
+      : {}),
+    ...("discovery_timeout_ms" in input &&
+    input.discovery_timeout_ms !== undefined
+      ? { discovery_timeout_ms: input.discovery_timeout_ms }
+      : {}),
+    ...("command_timeout_ms" in input && input.command_timeout_ms !== undefined
+      ? { command_timeout_ms: input.command_timeout_ms }
+      : {}),
   };
   if (!("target_id" in input)) return scope;
   return {
@@ -145,6 +244,10 @@ const browserParameters = (
     target_id: input.target_id,
     ...("observation_ms" in input
       ? { observation_ms: input.observation_ms }
+      : {}),
+    ...("timeline_retained_bytes" in input &&
+    input.timeline_retained_bytes !== undefined
+      ? { timeline_retained_bytes: input.timeline_retained_bytes }
       : {}),
     ...("include_accessibility_text" in input
       ? {
@@ -162,6 +265,12 @@ const browserParameters = (
     ...("fetch_source_maps" in input
       ? {
           fetch_source_maps: input.fetch_source_maps,
+          ...(input.source_map_limits === undefined
+            ? {}
+            : { source_map_limits: input.source_map_limits }),
+          ...(input.semantic_precision === undefined
+            ? {}
+            : { semantic_precision: input.semantic_precision }),
           ...(input.max_heap_mb === undefined
             ? {}
             : { max_heap_mb: input.max_heap_mb }),
@@ -171,6 +280,11 @@ const browserParameters = (
           ...(input.total_analysis_timeout_ms === undefined
             ? {}
             : { total_analysis_timeout_ms: input.total_analysis_timeout_ms }),
+          ...(input.source_map_fetch_timeout_ms === undefined
+            ? {}
+            : {
+                source_map_fetch_timeout_ms: input.source_map_fetch_timeout_ms,
+              }),
         }
       : {}),
   };
@@ -190,6 +304,7 @@ const browserResultTargetOrigin = (
     typeof result.inspection.target.origin === "string"
   )
     return result.inspection.target.origin;
+  if ("capture" in result) return result.capture.target_origin ?? undefined;
   if (!("target" in result)) return undefined;
   if ("origin" in result.target) return result.target.origin;
   if ("initial_url" in result.target)
@@ -200,24 +315,3 @@ const browserResultTargetOrigin = (
 const isScreenshotComparison = (
   input: BrowserEvidenceInput,
 ): input is CompareWebScreenshotsInput => "channel_threshold" in input;
-
-const browserPredicate = (operation: BrowserEvidenceOperation): string => {
-  switch (operation) {
-    case "list_browser_targets":
-      return "rea.browser-target-list";
-    case "inspect_web_page":
-      return "rea.web-page-inspection";
-    case "analyze_web_bundle":
-      return "rea.web-bundle-analysis";
-    case "observe_web_session":
-      return "rea.web-observation-session";
-    case "discover_webmcp_tools":
-      return "rea.webmcp-discovery";
-    case "compare_web_captures":
-      return "rea.web-capture-diff";
-    case "capture_web_screenshot":
-      return "rea.web-screenshot";
-    case "compare_web_screenshots":
-      return "rea.web-screenshot-diff";
-  }
-};

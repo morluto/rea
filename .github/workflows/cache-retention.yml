@@ -1,0 +1,138 @@
+name: Cache retention
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-retention-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  retain:
+    name: Retain Turbo snapshots and npm download caches
+    if: >-
+      (github.event.workflow_run.conclusion == 'success' ||
+      github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'timed_out') &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      (github.event.workflow_run.event == 'push' ||
+      github.event.workflow_run.event == 'schedule' ||
+      github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Load and verify exact cache retention inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRUSTED_SHA: ${{ github.workflow_sha }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+
+          owner, repository = os.environ["GITHUB_REPOSITORY"].split("/")
+          groups = [
+              ("trusted-retention", os.environ["TRUSTED_SHA"], [
+                  ".nvmrc", "scripts/ci/cache-retention.mjs", "scripts/ci/github-api.mjs",
+              ]),
+              ("triggering-source", os.environ["TRIGGER_SHA"], [
+                  ".npmrc", ".nvmrc", "knip.json", "package-lock.json", "package.json", "tsconfig.json",
+              ]),
+          ]
+          variables = {"owner": owner, "repo": repository}
+          declarations = ["$owner: String!", "$repo: String!"]
+          query_fields = []
+          trees = {}
+          requests = []
+          for directory, revision, paths in groups:
+              if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                  raise SystemExit("Cache retention requires exact source commits")
+              for path in paths:
+                  source = pathlib.PurePosixPath(path)
+                  parent = "" if source.parent == pathlib.PurePosixPath(".") else source.parent.as_posix()
+                  tree = (revision, parent)
+                  if tree not in trees:
+                      tree_key = "tree" + str(len(trees))
+                      trees[tree] = tree_key
+                      declarations.append("$" + tree_key + ": String!")
+                      variables[tree_key] = revision + ":" + tree[1]
+                      query_fields.append(
+                          f"{tree_key}: object(expression: ${tree_key}) "
+                          "{ ... on Tree { entries { name mode oid } } }"
+                      )
+                  blob_key = "blob" + str(len(requests))
+                  declarations.append("$" + blob_key + ": String!")
+                  variables[blob_key] = revision + ":" + path
+                  query_fields.append(
+                      f"{blob_key}: object(expression: ${blob_key}) "
+                      "{ ... on Blob { oid byteSize text isBinary isTruncated } }"
+                  )
+                  requests.append((directory, source, trees[tree], blob_key))
+          query = (
+              "query (" + ", ".join(declarations) + ") { repository(owner:$owner,name:$repo) { "
+              + " ".join(query_fields) + " } }"
+          )
+          with tempfile.TemporaryDirectory(prefix="rea-retention-graphql-", dir=os.environ["RUNNER_TEMP"]) as temp:
+              request = pathlib.Path(temp) / "query.json"
+              request.write_text(json.dumps({"query": query, "variables": variables}))
+              result = subprocess.check_output(
+                  ["gh", "api", "graphql", "--method", "POST", "--input", str(request)], timeout=35,
+              )
+          response = json.loads(result)
+          if response.get("errors"):
+              raise SystemExit("GitHub refused the cache retention input query")
+          objects = response["data"]["repository"]
+          validated = {}
+          for directory, source, tree, key in requests:
+              candidates = [entry for entry in objects[tree]["entries"] if entry["name"] == source.name]
+              if len(candidates) != 1 or candidates[0]["mode"] not in (0o100644, 0o100755):
+                  raise SystemExit(f"Cache retention input is not a tracked regular file: {source}")
+              blob = objects[key]
+              if blob["isBinary"] is not False or blob["isTruncated"] or not isinstance(blob["text"], str):
+                  raise SystemExit(f"GitHub returned incomplete cache retention input: {source}")
+              data = blob["text"].encode("utf-8")
+              oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+              if len(data) != blob["byteSize"] or not oid == blob["oid"] == candidates[0]["oid"]:
+                  raise SystemExit(f"Cache retention input did not match its Git object: {source}")
+              validated[pathlib.Path(directory) / source] = data
+          for path, data in validated.items():
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(data)
+          PY
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: trusted-retention/.nvmrc
+      - name: Retain current Turbo snapshots and npm download caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CACHE_PREFIX: rea-static-v1-Linux-ARM64-
+          CACHE_KEEP_KEY: rea-static-v1-Linux-ARM64-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+          CACHE_KNIP_PREFIX: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-
+          CACHE_KNIP_KEEP_KEY: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+          CACHE_KNIP_ARM64_PREFIX: knip-meta-v2-${{ runner.os }}-ARM64-
+          CACHE_KNIP_ARM64_KEEP_KEY: knip-meta-v2-${{ runner.os }}-ARM64-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+          CACHE_PORTABLE_PREFIX: rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-
+          CACHE_PORTABLE_ARM64_PREFIX: rea-portable-build-v2-${{ runner.os }}-ARM64-
+          CACHE_WINDOWS_BUILD_PREFIX: rea-windows-build-v1-Windows-X64-
+          DEDUPE_NPM_DOWNLOADS: "true"
+          CACHE_DEEP_PREFIX: rea-static-deep-v1-Linux-ARM64-
+          CACHE_DEEP_KEEP_KEY: rea-static-deep-v1-Linux-ARM64-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+        run: node trusted-retention/scripts/ci/cache-retention.mjs

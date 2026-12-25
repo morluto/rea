@@ -289,13 +289,10 @@ it("does not attribute overwritten require members to Node's resolver", async ()
     "computed.cjs":
       "const key = 'resolve';\nrequire[key] = () => 'custom';\nconsole.log(require.resolve('./loaded.cjs'));",
     "control.cjs": "console.log(typeof require.resolve('./loaded.cjs'));",
-    // A member overwrite does not change bare loader calls.
     "bare-after-overwrite.cjs":
       "require.resolve = () => 'custom';\nconsole.log(require('./loaded.cjs'));",
-    // A local loader's member write does not touch Node's loader.
     "local-loader.cjs":
       "function patch(require) { require.resolve = () => 'custom'; }\npatch({});\nconsole.log(typeof require.resolve('./loaded.cjs'));",
-    // Optional calls and inert wrappers do not let the loader escape.
     "optional-call.cjs":
       "require?.('./loaded.cjs');\nconsole.log(typeof (require).resolve('./loaded.cjs'));",
     "loaded.cjs": "module.exports = 'real';\n",
@@ -332,7 +329,10 @@ it("does not attribute overwritten require members to Node's resolver", async ()
   if (!result.ok) throw result.error;
   expect(
     result.value.relationships
-      .filter(({ kind }) => kind === "requires")
+      .filter(
+        ({ kind, resolution }) =>
+          kind === "requires" && resolution === "internal",
+      )
       .map(({ from_path, to }) => [from_path, to])
       .sort((left, right) => (left[0] ?? "").localeCompare(right[0] ?? "")),
   ).toEqual([
@@ -341,4 +341,17 @@ it("does not attribute overwritten require members to Node's resolver", async ()
     ["local-loader.cjs", "loaded.cjs"],
     ["optional-call.cjs", "loaded.cjs"],
   ]);
+  expect(
+    result.value.relationships.filter(
+      ({ kind, resolution }) => kind === "requires" && resolution === "unknown",
+    ),
+  ).toEqual(
+    ["assigned.cjs", "computed.cjs", "defined.cjs"].map((from_path) => ({
+      from_path,
+      to: "./loaded.cjs",
+      kind: "requires",
+      resolution: "unknown",
+      parse_state: "partial",
+    })),
+  );
 });

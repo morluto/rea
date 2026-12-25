@@ -14,8 +14,7 @@ it.skipIf(process.platform !== "darwin")(
     await writeFile(program, thinMach(0xfeedfacf, 0x100000c));
     await mkdir(join(root, "Contents"));
     const path = join(root, "Contents/Info.plist");
-    const source =
-      "<plist><dict><key>number</key><integer> 42 </integer></dict></plist>";
+    const source = "{ number = ;";
     await writeFile(path, source);
     const { call } = await connectLocalToolsMcp({
       HOME: root,
@@ -53,17 +52,14 @@ it.skipIf(process.platform !== "darwin")(
     expect(selectedTarget.isError).not.toBe(true);
     const direct = parseMcpToolError(await call("inspect_plist", {})).error;
     expect(direct).toMatchObject({
-      code: "invalid_request",
+      code: "target_unavailable",
       details: {
-        issues: [
-          {
-            path: ["path"],
-            message: expect.stringContaining("Property List error:"),
-          },
-        ],
+        path,
+        reason: expect.stringContaining("Property List error:"),
         captured_output: { exit_code: 1, truncated: false },
       },
     });
+    expect(direct.details).not.toHaveProperty("issues");
     expect(await readFile(path, "utf8")).toBe(source);
   },
 );

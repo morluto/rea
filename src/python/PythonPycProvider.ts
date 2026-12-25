@@ -1,0 +1,122 @@
+import { inspectBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
+import { PYTHON_PYC_PROVIDER_IDENTITY } from "./PythonPycProviderIdentity.js";
+import {
+  closeArtifactScope,
+  type StableArtifactSnapshot,
+  ArtifactResourceScope,
+} from "../resources/index.js";
+import type { PythonPycPort } from "../ports/python/PythonPycPort.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import {
+  PYTHON_PYC_READ_BUDGETS,
+  pythonPycBudgetLimit,
+  type InspectPythonPycInput,
+  type PythonPycLimits,
+} from "../domain/python/pythonPyc.js";
+import {
+  PYTHON_PYC_FORMAT,
+  pythonPycLimitControls,
+} from "./PythonPyc.errors.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
+import { parsePythonPyc } from "./PythonPycParser.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
+
+const OPERATION = "inspect_python_pyc";
+
+const parserLimitRecovery = (
+  input: InspectPythonPycInput,
+  fields: readonly (keyof PythonPycLimits)[],
+  required?: number | bigint,
+) => {
+  const [only] = fields;
+  if (fields.length === 1 && only !== undefined)
+    return {
+      retryable: false as const,
+      limit: {
+        ...pythonPycBudgetLimit(only, input[only]),
+        ...(typeof required === "number" ? { required_value: required } : {}),
+      },
+    };
+  const actions = fields.map((field) => {
+    const selected = input[field];
+    const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
+    return selected < maximum
+      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
+      : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
+  });
+  return {
+    retryable: false as const,
+    ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
+    remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
+  };
+};
+
+const failureFor = (
+  cause: unknown,
+  input: InspectPythonPycInput,
+  snapshot?: StableArtifactSnapshot,
+) => {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
+      operation: OPERATION,
+      providerId: PYTHON_PYC_PROVIDER_IDENTITY.id,
+      path: input.path,
+      description: "pyc",
+      recognise: (failure) => {
+        if (!isParseLimit(failure, PYTHON_PYC_FORMAT)) return undefined;
+        const { name } = failure.failure.limit;
+        return parseLimitConstraint(
+          OPERATION,
+          name === "max_depth" ? "capacity" : "memory",
+          failure,
+          parserLimitRecovery(
+            input,
+            pythonPycLimitControls(name),
+            failure.failure.limit.required,
+          ),
+        );
+      },
+      fileSize: (failure) =>
+        new AnalysisResourceConstraintError(
+          OPERATION,
+          "file-size",
+          failure.message,
+          { max_file_bytes: input.max_file_bytes },
+          {
+            cause: failure,
+            ...parserLimitRecovery(input, ["max_file_bytes"]),
+          },
+        ),
+    },
+    snapshot,
+  );
+};
+
+export class PythonPycProvider implements PythonPycPort {
+  readonly identity = PYTHON_PYC_PROVIDER_IDENTITY;
+  readonly #resources = new ArtifactResourceScope();
+
+  close(): Promise<void> {
+    return closeArtifactScope(
+      this.#resources,
+      PYTHON_PYC_PROVIDER_IDENTITY,
+      OPERATION,
+    );
+  }
+
+  inspect(input: InspectPythonPycInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) => selected.max_file_bytes,
+      parsePythonPyc,
+      failureFor,
+    );
+  }
+}

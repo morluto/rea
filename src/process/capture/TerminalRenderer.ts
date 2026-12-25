@@ -8,10 +8,8 @@ import type {
 } from "../../domain/process/processCapture.js";
 
 const require = createRequire(import.meta.url);
-// SAFETY: both pinned xterm packages publish CommonJS at runtime and matching declarations.
 const HeadlessPackage =
   require("@xterm/headless") as typeof import("@xterm/headless");
-// SAFETY: the addon package is pinned with the compatible headless xterm release.
 const SerializePackage =
   require("@xterm/addon-serialize") as typeof import("@xterm/addon-serialize");
 
@@ -29,24 +27,18 @@ interface TerminalRendererOptions {
   readonly recordEvent?: RecordProcessCaptureEvent;
 }
 
-/**
- * Owns one headless terminal and serializes writes into deterministic frames.
- * Reconstructs bounded terminal states while raw PTY chunks remain authoritative.
- *
- * Rendered frames answer what an operator saw after control-sequence handling;
- * raw frames preserve byte/chunk differences that can render identically.
- * Comparisons retain both because neither representation subsumes the other.
- */
 export class TerminalRenderer {
   readonly #terminal: InstanceType<typeof HeadlessPackage.Terminal>;
   readonly #serializeAddon = new SerializePackage.SerializeAddon();
   readonly #frames: RenderedTerminalFrame[] = [];
   #pending: Promise<void> = Promise.resolve();
+  #operations: Array<() => void | Promise<void>> = [];
   #capturedBytes = 0;
   #observedBytes = 0;
   #observedFrames = 0;
   #truncated = false;
   #unknownSizeFrames = 0;
+  #normalizationOverBudgetFrames = 0;
 
   constructor(private readonly options: TerminalRendererOptions) {
     this.#terminal = new HeadlessPackage.Terminal({
@@ -58,12 +50,11 @@ export class TerminalRenderer {
     this.#terminal.loadAddon(this.#serializeAddon);
   }
 
-  /** Queue one PTY chunk and capture state only after xterm has parsed it. */
-  write(data: string, atMs: number): void {
+  write(data: string | (() => string), atMs: number): void {
     this.#queue(
       () =>
         new Promise<void>((resolveWrite, rejectWrite) => {
-          this.#terminal.write(data, () => {
+          this.#terminal.write(typeof data === "string" ? data : data(), () => {
             try {
               this.#capture(atMs);
               resolveWrite();
@@ -75,7 +66,6 @@ export class TerminalRenderer {
     );
   }
 
-  /** Queue a terminal resize after every preceding write. */
   resize(columns: number, rows: number, atMs: number): void {
     this.#queue(() => {
       this.#terminal.resize(columns, rows);
@@ -83,18 +73,21 @@ export class TerminalRenderer {
     });
   }
 
-  /** Await all queued parsing and return immutable rendered observations. */
   async frames(): Promise<readonly RenderedTerminalFrame[]> {
-    await this.#pending;
+    do {
+      const operations = this.#operations;
+      this.#operations = [];
+      for (const operation of operations)
+        this.#pending = this.#pending.then(operation);
+      await this.#pending;
+    } while (this.#operations.length > 0);
     return structuredClone(this.#frames);
   }
 
-  /** Whether a rendered observation exceeded its independent capture budget. */
   truncated(): boolean {
     return this.#truncated;
   }
 
-  /** Budget accounting after awaiting queued writes with frames(). */
   retention(): TerminalRetention {
     return {
       budget_bytes: this.options.maxBytes,
@@ -105,22 +98,23 @@ export class TerminalRenderer {
       ...(this.#unknownSizeFrames === 0
         ? {}
         : { unknown_size_frames: this.#unknownSizeFrames }),
+      ...(this.#normalizationOverBudgetFrames === 0
+        ? {}
+        : {
+            normalization_over_budget_frames:
+              this.#normalizationOverBudgetFrames,
+          }),
     };
   }
 
-  /** Release addon and terminal resources after all writes settle. */
   async dispose(): Promise<void> {
-    // frames() owns observation failures; cleanup reports only disposal failures.
     await this.#pending.catch(() => undefined);
-    // xterm owns and disposes every addon loaded through loadAddon().
+    this.#operations = [];
     this.#terminal.dispose();
   }
 
   #queue(operation: () => void | Promise<void>): void {
-    this.#pending = this.#pending.then(operation);
-    // PTY callbacks can fail before capture completion awaits frames(). Keep
-    // the original rejection observable there without an unhandled rejection.
-    void this.#pending.catch(() => undefined);
+    this.#operations.push(operation);
   }
 
   #capture(atMs: number): void {
@@ -131,17 +125,19 @@ export class TerminalRenderer {
     let bytes = 0;
     for (let row = 0; row < this.#terminal.rows; row += 1) {
       const line = buffer.getLine(buffer.viewportY + row);
-      const paddedLine = (
-        line?.translateToString(false, 0, this.#terminal.cols) ?? ""
-      ).padEnd(this.#terminal.cols, " ");
+      const renderedLine =
+        line?.translateToString(false, 0, this.#terminal.cols) ??
+        " ".repeat(this.#terminal.cols);
       const trailingSpaceBytes = Buffer.byteLength(
-        paddedLine.match(TRAILING_SPACES)?.[0] ?? "",
+        renderedLine.match(TRAILING_SPACES)?.[0] ?? "",
       );
       const normalized = this.options.normalize(
-        paddedLine,
+        renderedLine,
         Math.min(Number.MAX_SAFE_INTEGER, remainingBytes + trailingSpaceBytes),
       );
       if (normalized.state === "over_budget") {
+        if (normalized.reason === "normalization")
+          this.#normalizationOverBudgetFrames += 1;
         this.#unknownSizeFrames += 1;
         this.#truncated = true;
         return;
@@ -155,8 +151,6 @@ export class TerminalRenderer {
       }
       remainingBytes -= lineBytes;
       bytes += lineBytes;
-      // Trailing blank cells carry no information beyond `columns`; dropping
-      // them keeps sparse screens from costing a full row per blank line.
       lines.push(normalizedLine);
     }
     const normalizedState = this.options.normalize(
@@ -164,6 +158,8 @@ export class TerminalRenderer {
       remainingBytes,
     );
     if (normalizedState.state === "over_budget") {
+      if (normalizedState.reason === "normalization")
+        this.#normalizationOverBudgetFrames += 1;
       this.#unknownSizeFrames += 1;
       this.#truncated = true;
       return;

@@ -71,7 +71,7 @@ it.each([
         ({ facet }) => facet === "objc_properties_categories",
       ),
     ).toMatchObject({ status: "complete", reason: null });
-    expect(await readFile(path)).toEqual(bytes);
+    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
   },
 );
 
@@ -84,7 +84,6 @@ it.each([
     const directory = await createTestTempDirectory("rea-dispatch-strings-");
     const path = join(directory, "fixture.bin");
     const bytes = machoWithPropertyAttributes("Tq,N");
-    // Invalid UTF-8 and a NUL-only name remain distinct from EF BB BF payload.
     bytes.set(name, 0x600);
     await writeFile(path, bytes);
     const target = await parseBinaryTarget(path);
@@ -105,6 +104,6 @@ it.each([
       status: "partial",
       reason: expect.stringContaining("property_decode_failed"),
     });
-    expect(await readFile(path)).toEqual(bytes);
+    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
   },
 );

@@ -1,10 +1,11 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import type { _electron as electron } from "playwright-core";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../artifacts/AnalysisCleanupLease.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+  ArtifactReaderFailure,
+  type ArtifactResourceScope,
+} from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { observeOwnedProcessLineage } from "../process/ProcessOwnershipObservation.js";
 import type {
@@ -12,12 +13,14 @@ import type {
   ProcessCleanupResult,
   ProcessLineageObservation,
 } from "../process/ProcessOwnership.js";
-import { runWithExecutionLimits } from "./PlaywrightElectronActiveActions.js";
-import { cleanupElectronProcesses } from "./ElectronProcessCleanup.js";
+import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
+import {
+  cleanupElectronProcesses,
+  systemElectronCleanupHost,
+} from "./ElectronProcessCleanup.js";
 
 type ElectronApplication = Awaited<ReturnType<typeof electron.launch>>;
 
-/** Transport acknowledgement and process-family release are independent facts. */
 export class ElectronCaptureCleanup {
   readonly #transport: AnalysisCleanupLease;
   readonly #processes: AnalysisCleanupLease;
@@ -30,12 +33,11 @@ export class ElectronCaptureCleanup {
     application: Pick<ElectronApplication, "close">,
     ownership: PersistentOwnedProcessGroup | undefined,
     lineage: ProcessLineageObservation | undefined,
+    private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {
     this.#ownership = ownership;
     this.#lineage = lineage;
     this.#transport = new AnalysisCleanupLease(async () => {
-      // A deadline stops this wait, not the underlying Playwright close. Reuse
-      // a still-running/fulfilled close; only a physical rejection permits retry.
       if (this.#closeOperation === undefined) {
         const closing = Promise.resolve().then(() => application.close());
         this.#closeOperation = closing;
@@ -109,11 +111,10 @@ export class ElectronCaptureCleanup {
   ): Promise<ProcessCleanupResult> {
     const current = await observeOwnedProcessLineage(ownership);
     if (current.status === "verified") this.#lineage = current;
-    // Cached POSIX group IDs are candidates only; the shared primitive checks
-    // current tokens/start identities. Windows requires this attempt's lineage.
     return cleanupElectronProcesses(
       ownership,
-      process.platform === "win32" ? current : (this.#lineage ?? current),
+      this.platform === "win32" ? current : (this.#lineage ?? current),
+      systemElectronCleanupHost(this.platform),
     );
   }
 }

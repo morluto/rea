@@ -326,8 +326,6 @@ cliTest(
     expect(
       graph.edges.filter((edge) => edge.source_node_id === edge.target_node_id),
     ).toEqual([]);
-    // ./util.ts is a literal self-import and ./util.js resolves under NodeNext
-    // emitted-name semantics back to util.ts itself, as ./c.cjs does for CJS.
     expect(graph.limitations).toContainEqual(
       expect.stringMatching(/^3 import specifiers .*were omitted;/u),
     );

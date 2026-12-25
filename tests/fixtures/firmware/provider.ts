@@ -1,19 +1,39 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { access, rm, writeFile } from "node:fs/promises";
-import { expect, onTestFinished } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { onTestFinished } from "vitest";
 import { createFirmwareAnalysisProvider } from "../../../src/composition/firmware.js";
 import { FirmwareAnalysisService } from "../../../src/application/firmware/FirmwareAnalysisService.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../temporaryDirectory.js";
 
-/** Exercise real subprocess ownership with synthetic pinned producer representations. */
-export const firmwareFixture = async (mode = "normal", banner?: string) => {
+export const firmwareFixture = async (
+  mode = "normal",
+  banner?: string,
+  environment: Readonly<Record<string, string>> = {},
+) => {
   const root = await createTestTempDirectory("rea-firmware-test-");
   const path = join(root, "input.bin");
   await writeFile(path, Buffer.from("fixture-input-data"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const commands = {
+    binwalk: join(root, "binwalk"),
+    unblob: join(root, "unblob"),
+  };
+  for (const engine of ["binwalk", "unblob"] as const) {
+    const invocation = [
+      process.execPath,
+      "--jitless",
+      ...(process.versions.node.startsWith("22.") ? ["--no-expose-wasm"] : []),
+      fileURLToPath(new URL("./producer.mjs", import.meta.url)),
+      engine,
+    ]
+      .map((argument) => `'${argument.replaceAll("'", "'\\''")}'`)
+      .join(" ");
+    await writeFile(commands[engine], `#!/bin/sh\nexec ${invocation} "$@"\n`, {
+      mode: 0o700,
+    });
+  }
   const launches: {
     cwd: string | undefined;
     pid: number | undefined;
@@ -23,39 +43,23 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
   const provider = createFirmwareAnalysisProvider(
     {
       ...process.env,
-      REA_BINWALK_COMMAND: "/usr/bin/true",
-      REA_UNBLOB_COMMAND: process.execPath,
+      ...environment,
+      REA_BINWALK_COMMAND: commands.binwalk,
+      REA_UNBLOB_COMMAND: commands.unblob,
+      REA_FIRMWARE_FIXTURE_MODE: mode,
+      ...(banner === undefined ? {} : { REA_FIRMWARE_FIXTURE_VERSION: banner }),
     },
     async (options) => {
-      const start = options.arguments.indexOf("--") + 2;
-      const args = options.arguments.slice(start);
-      const engine =
-        options.arguments[start - 1]?.endsWith("/true") === true
-          ? "binwalk"
-          : "unblob";
-      const spawned = await spawnOwnedProviderProcess({
-        ...options,
-        command: process.execPath,
-        expectedCommand: process.execPath,
-        arguments: [
-          fileURLToPath(new URL("./producer.mjs", import.meta.url)),
-          ...args,
-        ],
-        env: {
-          ...options.env,
-          REA_FIRMWARE_FIXTURE_MODE: mode,
-          REA_FIRMWARE_FIXTURE_ENGINE: engine,
-          ...(banner === undefined
-            ? {}
-            : { REA_FIRMWARE_FIXTURE_VERSION: banner }),
-        },
-      });
+      const spawned = await spawnOwnedProviderProcess(options);
+      const limiterProbe =
+        options.arguments.length === 1 &&
+        ["--version", "--help"].includes(options.arguments[0] ?? "");
       launches.push({
         cwd: options.cwd,
         pid: spawned.process.pid,
         args: options.arguments,
       });
-      if (mode === "cleanup-failure") {
+      if (mode === "cleanup-failure" && !limiterProbe) {
         return {
           ...spawned,
           cleanup: () =>
@@ -86,26 +90,10 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
     output: join(root, "output"),
     root,
     launches,
+    commands,
     close,
     restoreCleanup: () => {
       cleanupUnverified = false;
     },
   };
-};
-
-/** Verify only the acquired process groups and private runtime directories. */
-export const assertFirmwareCleanup = async (
-  launches: Awaited<ReturnType<typeof firmwareFixture>>["launches"],
-): Promise<void> => {
-  for (const launch of launches) {
-    const pid = launch.pid;
-    if (pid !== undefined)
-      expect(() => process.kill(-pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
-    if (launch.cwd !== undefined)
-      await expect(access(launch.cwd)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-  }
 };

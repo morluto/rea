@@ -1,8 +1,6 @@
-/** Raw coordinates are independent of WHATWG's normalized origin and pathname. */
 export interface RecordedTransportUrl {
   readonly origin: string | null;
   readonly path: string | null;
-  /** WHATWG query spelling, retaining an explicit empty delimiter; selected only on request. */
   readonly query?: string;
   readonly credentials:
     | { readonly start: number; readonly end: number }
@@ -17,19 +15,37 @@ export interface RecordedTransportUrl {
  */
 export const parseRecordedTransportUrl = (
   value: string,
-  options: { readonly includeQuery?: boolean } = {},
+  options: {
+    readonly includeQuery?: boolean;
+    readonly credentialBaseUrl?: string;
+  } = {},
 ): RecordedTransportUrl => {
-  const prefix = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(
-    value,
-  );
   const absolute = URL.parse(value);
-  // Resolve references only to recognize credentials (including WHATWG's
-  // backslash/control-character spellings), never to supply a projected origin.
-  const parsed = absolute ?? URL.parse(value, "https://rea.invalid");
+  const credentialBase =
+    options.credentialBaseUrl === undefined
+      ? null
+      : URL.parse(options.credentialBaseUrl);
+  if (credentialBase !== null) {
+    credentialBase.username = "";
+    credentialBase.password = "";
+  }
+  const parsed =
+    credentialBase === null
+      ? (absolute ?? URL.parse(value, "https://rea.invalid"))
+      : URL.parse(value, credentialBase);
   const hasCredentials =
     parsed !== null && (parsed.username !== "" || parsed.password !== "");
   const origin =
     absolute !== null && absolute.origin !== "null" ? absolute.origin : null;
+  const relativePrefix =
+    absolute === null &&
+    (credentialBase === null ||
+      /^(?:https?|wss?|ftp|file):$/u.test(credentialBase.protocol))
+      ? /^[\x00-\x20]*[/\\]{2,}/u.exec(value)
+      : null;
+  const prefix =
+    relativePrefix ??
+    /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(value);
   if (prefix === null)
     return {
       origin,
@@ -61,8 +77,6 @@ export const parseRecordedTransportUrl = (
         : hasCredentials
           ? "ambiguous"
           : null;
-  // Only an explicit, unpadded scheme://authority has a recorded absolute path.
-  // Backslashes are authority/path separators for special schemes in WHATWG.
   if (
     origin === null ||
     !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(value) ||
@@ -90,7 +104,20 @@ export const parseRecordedTransportUrl = (
   };
 };
 
-/** WHATWG form decoding; native fallback preserves replacement behavior on malformed escapes/UTF-8. */
+export const stripRecordedTransportUrlUserInfo = (
+  value: string,
+  credentialBaseUrl?: string,
+): string | null => {
+  if (!value.includes("@")) return value;
+  const { credentials } = parseRecordedTransportUrl(
+    value,
+    credentialBaseUrl === undefined ? undefined : { credentialBaseUrl },
+  );
+  if (credentials === "ambiguous") return null;
+  if (credentials === null) return value;
+  return value.slice(0, credentials.start) + value.slice(credentials.end);
+};
+
 const formComponent = (raw: string): string => {
   if (!/[%+\uD800-\uDFFF]/u.test(raw)) return raw;
   if (!/[\uD800-\uDFFF]/u.test(raw)) {
@@ -103,7 +130,6 @@ const formComponent = (raw: string): string => {
   return new URLSearchParams(`value=${raw}`).get("value") ?? "";
 };
 
-/** Separator coordinates shared by name projection and selected-value matching. */
 function* queryFields(
   query: string,
 ): IterableIterator<readonly [number, number, number]> {
@@ -119,10 +145,33 @@ function* queryFields(
   }
 }
 
-/** Scan one field at a time; selection avoids decoding unrelated values. */
+export const mapRecordedUrlQueryValues = (
+  value: string,
+  mapValue: (raw: string) => string,
+): string => {
+  const start = value.indexOf("?");
+  const hash = value.indexOf("#");
+  if (start < 0 || (hash >= 0 && hash < start) || !URL.canParse(value))
+    return value;
+  const query = value.slice(start, hash < 0 ? value.length : hash);
+  const parts: string[] = [];
+  let offset = 0;
+  for (const [, nameEnd, end] of queryFields(query)) {
+    if (nameEnd === end) continue;
+    const valueStart = nameEnd + 1;
+    const raw = query.slice(valueStart, end);
+    const mapped = mapValue(raw);
+    if (mapped === raw) continue;
+    parts.push(query.slice(offset, valueStart), mapped);
+    offset = end;
+  }
+  if (offset === 0) return value;
+  return value.slice(0, start) + parts.join("") + value.slice(start + offset);
+};
+
 export function* iterateUrlQueryParameters(
   query: string,
-  selected?: ReadonlyMap<string, string>,
+  selected?: ReadonlyMap<string, unknown> | ReadonlySet<string>,
 ): IterableIterator<[string, string]> {
   for (const [start, nameEnd, end] of queryFields(query)) {
     const name = formComponent(query.slice(start, nameEnd));
@@ -134,7 +183,17 @@ export function* iterateUrlQueryParameters(
   }
 }
 
-/** WHATWG form-query names, preserving order, repeats and empty names without decoding values. */
+export const singleQueryValues = (
+  query: string | undefined,
+): ReadonlyMap<string, string> | undefined => {
+  const values = new Map<string, string>();
+  for (const [name, value] of iterateUrlQueryParameters(query ?? "")) {
+    if (values.has(name) && values.get(name) !== value) return undefined;
+    values.set(name, value);
+  }
+  return values;
+};
+
 export function* parseUrlQueryParameterNames(
   query: string,
 ): IterableIterator<string> {
@@ -142,7 +201,6 @@ export function* parseUrlQueryParameterNames(
     yield formComponent(query.slice(start, nameEnd));
 }
 
-/** Scan a raw path once, retaining only caller-selected coordinates. */
 export const recordedPathSegments = (
   path: string,
   indexes: Iterable<number>,
@@ -165,4 +223,26 @@ export const recordedPathSegments = (
     index += 1;
   }
   return result;
+};
+
+export const redactRecordedTransportUrl = (
+  value: string | null,
+): {
+  readonly url: string | null;
+  readonly url_credentials_redacted: boolean;
+} => {
+  if (value === null) return { url: null, url_credentials_redacted: false };
+  const candidate = value.trimStart();
+  const { credentials } = parseRecordedTransportUrl(candidate);
+  if (credentials === null)
+    return { url: value, url_credentials_redacted: false };
+  if (credentials === "ambiguous")
+    return { url: null, url_credentials_redacted: true };
+  const padding = value.length - candidate.length;
+  return {
+    url:
+      value.slice(0, padding + credentials.start) +
+      value.slice(padding + credentials.end),
+    url_credentials_redacted: true,
+  };
 };

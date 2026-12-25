@@ -1,28 +1,28 @@
-import { readArtifactFileChunks } from "../artifacts/readArtifactFileChunks.js";
 import {
+  readArtifactFileChunks,
   ArtifactReaderFailure,
   type ArtifactTraversalOptions,
-} from "../artifacts/ArtifactReader.js";
-import { createHash } from "node:crypto";
-import { chmod, open } from "node:fs/promises";
-import { join } from "node:path";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { DirectoryArtifactReader } from "../artifacts/DirectoryArtifactReader.js";
-import {
+  ArtifactResourceScope,
   assertArtifactReadActive,
   mapArtifactFileFailure,
   withArtifactFileHandle,
   withArtifactRegularFile,
-} from "../artifacts/ArtifactFileOperation.js";
+  DirectoryArtifactReader,
+  projectSelectedArtifactFileFailure,
+} from "../resources/index.js";
+import { createHash } from "node:crypto";
+import { chmod, open } from "node:fs/promises";
+import { join } from "node:path";
 import {
-  AnalysisInputError,
+  AnalysisArtifactChangedError,
   AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
+import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 
-/** One decode's descriptors and root; removal follows confirmed child cleanup. */
 export class ApktoolWorkspace {
   readonly #files = new ArtifactResourceScope();
   #snapshot:
@@ -54,7 +54,6 @@ export class ApktoolWorkspace {
     await this.root.close();
   }
 
-  /** Stream one admitted input into a separately owned immutable snapshot. */
   async snapshotInput(path: string, operation: string, signal?: AbortSignal) {
     let admitted = false;
     try {
@@ -62,9 +61,8 @@ export class ApktoolWorkspace {
         path,
         this.#files,
         signal,
-        async (source) => {
+        async ({ handle: source, initial }) => {
           admitted = true;
-          const initial = await source.stat();
           const output = join(this.path, "input.apk");
           const file = await open(output, "wx", 0o600);
           await withArtifactFileHandle(
@@ -87,37 +85,32 @@ export class ApktoolWorkspace {
                   );
                 copied += value.length;
                 if (copied > initial.size)
-                  throw new AnalysisInputError(operation, {
-                    cause: new Error(
-                      `The selected APK changed while being copied: ${path}`,
-                    ),
-                  });
-                hash.update(value);
-                let offset = 0;
-                while (offset < value.length) {
-                  assertArtifactReadActive(signal);
-                  const written = await destination.write(
-                    value,
-                    offset,
-                    value.length - offset,
+                  throw new AnalysisArtifactChangedError(
+                    operation,
+                    path,
+                    "APK size exceeded the observed size during snapshot copying",
                   );
-                  if (written.bytesWritten === 0)
-                    throw new AnalysisProtocolError(
+                hash.update(value);
+                await writeFileHandleChunk(
+                  destination,
+                  value,
+                  () =>
+                    new AnalysisProtocolError(
                       "APK snapshot write made no progress",
-                    );
-                  offset += written.bytesWritten;
-                }
+                    ),
+                  () => assertArtifactReadActive(signal),
+                );
               }
               const final = await source.stat();
               if (
                 copied !== initial.size ||
                 !sameRegularFileState(initial, final)
               )
-                throw new AnalysisInputError(operation, {
-                  cause: new Error(
-                    `The selected APK changed while being copied: ${path}`,
-                  ),
-                });
+                throw new AnalysisArtifactChangedError(
+                  operation,
+                  path,
+                  "APK size or file state changed during snapshot copying",
+                );
               this.#snapshot = {
                 path,
                 bytes: copied,
@@ -131,17 +124,20 @@ export class ApktoolWorkspace {
         "follow",
       );
     } catch (cause) {
-      throw mapArtifactFileFailure(cause, (physical) =>
-        admitted ||
-        (physical instanceof ArtifactReaderFailure &&
-          physical.reason === "cancelled")
-          ? physical
-          : new AnalysisInputError(operation, { cause: physical }),
-      );
+      throw mapArtifactFileFailure(cause, (physical) => {
+        if (admitted) return physical;
+        const selected = projectSelectedArtifactFileFailure(
+          physical,
+          operation,
+          path,
+          "APK",
+        );
+        if (selected !== undefined) return selected;
+        return physical;
+      });
     }
   }
 
-  /** Reject non-regular output before reading; every failed close retains its owner. */
   async readText(
     path: string,
     budget: number,
@@ -149,7 +145,6 @@ export class ApktoolWorkspace {
   ): Promise<{
     text: string | null;
     truncated: boolean;
-    /** Raw bytes represented by the retained prefix, before UTF-8 decoding. */
     sourceBytes: number;
   }> {
     let admitted = false;
@@ -158,10 +153,9 @@ export class ApktoolWorkspace {
         path,
         this.#files,
         signal,
-        async (file) => {
+        async ({ handle: file, initial }) => {
           admitted = true;
-          const initial = await file.stat();
-          const bytes = Buffer.alloc(budget + 1);
+          const bytes = Buffer.alloc(Math.min(initial.size, budget) + 1);
           let length = 0;
           while (length < bytes.length) {
             assertArtifactReadActive(signal);
@@ -183,7 +177,7 @@ export class ApktoolWorkspace {
           const sourceBytes = Math.min(length, budget);
           try {
             return {
-              text: new TextDecoder("utf-8", { fatal: true }).decode(
+              text: strictUtf8Decoder("strip-signature").decode(
                 bytes.subarray(0, sourceBytes),
                 { stream: truncated },
               ),

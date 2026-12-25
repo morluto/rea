@@ -1,13 +1,21 @@
-import canonicalize from "canonicalize";
+import { serializeCanonicalValue } from "../canonicalDigest.js";
+import { sameJsonValue } from "../comparisonSemantics.js";
 import { z } from "zod";
-import { processSourceTruncated } from "./processCaptureCoverage.js";
+import {
+  PROCESS_TREE_COVERAGE_LIMITATIONS,
+  processSourceTruncated,
+} from "./processCaptureCoverage.js";
 import type {
   ProcessObservationLocation,
   ProcessObservationSource,
 } from "./processObservation.js";
 
 import type { ProcessCapture } from "./processCaptureParsing.js";
-import { comparableTerminalFrame } from "./processObservation.js";
+import type { FileState } from "./processCapture.js";
+import {
+  comparableProcessObservationPayload,
+  comparableTerminalFrame,
+} from "./processObservation.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import type { ProcessTraceSpecification } from "./processTraceSpecification.js";
@@ -18,12 +26,13 @@ import {
 } from "./processTraceDimensionProjection.js";
 
 import {
-  compareProcessTraces,
+  evaluateProcessTraceComparison,
   processTraceOutcomesDiffer,
 } from "./processTraceComparison.js";
 const OPERATION = "compare_process_captures";
 
-/** Comparison classification that never equates incomplete evidence. */
+const DIFFERING_FIELD_LIMIT = 8;
+
 export const comparisonStatusSchema = z.enum([
   "unchanged",
   "added",
@@ -35,7 +44,6 @@ export const comparisonStatusSchema = z.enum([
 ]);
 type ComparisonStatus = z.infer<typeof comparisonStatusSchema>;
 
-/** Canonical ordered dimensions that contribute to an overall process status. */
 export const PROCESS_COMPARISON_DIMENSIONS = [
   "terminal",
   "interaction",
@@ -43,12 +51,19 @@ export const PROCESS_COMPARISON_DIMENSIONS = [
   "filesystem",
   "process",
 ] as const;
+export type ProcessComparisonDimension =
+  (typeof PROCESS_COMPARISON_DIMENSIONS)[number];
 
-/** Derive the overall comparison status from every process dimension. */
-export const deriveProcessComparisonStatus = (
+export interface ProcessCaptureComparisonOptions {
+  readonly maxCaptureAgeMs?: number;
+  readonly traceSpecification?: ProcessTraceSpecification;
+}
+
+const deriveProcessComparisonStatus = (
   dimensions: readonly ComparisonStatus[],
 ): ComparisonStatus => {
   if (dimensions.includes("truncated")) return "truncated";
+  if (dimensions.includes("contradiction")) return "contradiction";
   if (
     dimensions.some((status) =>
       ["changed", "added", "removed"].includes(status),
@@ -58,7 +73,6 @@ export const deriveProcessComparisonStatus = (
   return dimensions.includes("unknown") ? "unknown" : "unchanged";
 };
 
-/** Pure normalized comparison between two captures. */
 export const processCaptureComparisonSchema = z
   .object({
     status: comparisonStatusSchema,
@@ -72,16 +86,17 @@ export const processCaptureComparisonSchema = z
       z.object({ status: z.literal("unknown"), reason: z.string() }),
       z.object({
         status: z.literal("found"),
-        dimension: z.enum([
-          "terminal",
-          "interaction",
-          "exit",
-          "filesystem",
-          "process",
-        ]),
-        index: z.number().int().nonnegative(),
-        left_at_ms: z.number().int().nonnegative().nullable(),
-        right_at_ms: z.number().int().nonnegative().nullable(),
+        dimension: z.enum(PROCESS_COMPARISON_DIMENSIONS),
+        index: z.int().nonnegative(),
+        left_at_ms: z.int().nonnegative().nullable(),
+        right_at_ms: z.int().nonnegative().nullable(),
+        fields: z
+          .array(z.string().min(1))
+          .max(DIFFERING_FIELD_LIMIT)
+          .optional()
+          .describe(
+            "Sorted names of the fields the selected projection compared and that differ, with array positions as bracketed indices and `$` for a whole observation. Bounded to eight names; `left` and `right` retain the complete observations.",
+          ),
         left: jsonValueSchema.nullable(),
         right: jsonValueSchema.nullable(),
       }),
@@ -98,38 +113,91 @@ export const processCaptureComparisonSchema = z
         code: "custom",
         message: "Process comparison status contradicts its dimensions",
         path: ["status"],
+        params: { constraint: "status-matches-dimensions" },
       });
   });
 export type ProcessCaptureComparison = z.infer<
   typeof processCaptureComparisonSchema
 >;
 
-const terminalObservations = (capture: ProcessCapture): readonly unknown[] =>
-  [
-    ...capture.frames.map((frame) => ({
-      kind: "raw" as const,
-      ...comparableTerminalFrame(frame),
-    })),
-    ...capture.rendered_frames.map((frame) => ({
-      kind: "rendered" as const,
-      ...frame,
-    })),
-  ].sort((left, right) => {
-    const time = left.at_ms - right.at_ms;
-    if (time !== 0) return time;
-    if (left.kind !== right.kind) return left.kind === "raw" ? -1 : 1;
-    return left.sequence - right.sequence;
-  });
+const rawTerminalObservations = (capture: ProcessCapture): readonly unknown[] =>
+  capture.frames.map((frame) => ({
+    kind: "raw" as const,
+    ...comparableTerminalFrame(frame),
+  }));
 
-const filesystemObservations = (capture: ProcessCapture): readonly unknown[] =>
-  capture.filesystem_checkpoints;
+const renderedTerminalObservations = (
+  capture: ProcessCapture,
+): readonly unknown[] =>
+  capture.rendered_frames.map((frame) => ({
+    kind: "rendered" as const,
+    ...frame,
+  }));
 
-const sameJsonValue = (left: unknown, right: unknown): boolean => {
-  const encodedLeft = canonicalize(left);
-  return encodedLeft !== undefined && encodedLeft === canonicalize(right);
+const terminalObservations = (capture: ProcessCapture): readonly unknown[] => [
+  ...rawTerminalObservations(capture),
+  ...renderedTerminalObservations(capture),
+];
+
+const containerEntries = (value: unknown): readonly string[] | null =>
+  Array.isArray(value)
+    ? value.map((_entry, index) => String(index))
+    : value !== null && typeof value === "object"
+      ? Object.keys(value)
+      : null;
+
+const differingFieldPaths = (
+  left: unknown,
+  right: unknown,
+): readonly string[] => {
+  const output: string[] = [];
+  const walk = (
+    leftValue: unknown,
+    rightValue: unknown,
+    path: string,
+  ): void => {
+    if (output.length >= DIFFERING_FIELD_LIMIT) return;
+    if (sameJsonValue(leftValue, rightValue)) return;
+    const leftKeys = containerEntries(leftValue);
+    const rightKeys = containerEntries(rightValue);
+    if (
+      leftKeys === null ||
+      rightKeys === null ||
+      Array.isArray(leftValue) !== Array.isArray(rightValue)
+    ) {
+      output.push(path.length === 0 ? "$" : path);
+      return;
+    }
+    for (const key of [...new Set([...leftKeys, ...rightKeys])].sort())
+      walk(
+        Reflect.get(leftValue as object, key),
+        Reflect.get(rightValue as object, key),
+        Array.isArray(leftValue)
+          ? `${path}[${key}]`
+          : path.length === 0
+            ? key
+            : `${path}.${key}`,
+      );
+  };
+  walk(left, right, "");
+  return output.sort();
 };
 
-/** Canonical observations for one process-comparison dimension. */
+const exitComparisonObservation = (
+  capture: ProcessCapture,
+  ignoredFields?: readonly string[],
+): unknown =>
+  comparableProcessObservationPayload(
+    {
+      ...capture.exit,
+      settlement: comparableProcessObservationPayload(
+        capture.settlement,
+        ignoredFields,
+      ),
+    },
+    ignoredFields,
+  );
+
 export const processDimensionObservations = (
   capture: ProcessCapture,
   dimension: (typeof PROCESS_COMPARISON_DIMENSIONS)[number],
@@ -140,11 +208,65 @@ export const processDimensionObservations = (
     case "interaction":
       return capture.interaction_events;
     case "exit":
-      return [{ ...capture.exit, settlement: capture.settlement }];
+      return [exitComparisonObservation(capture)];
     case "filesystem":
-      return filesystemObservations(capture);
+      return capture.filesystem_checkpoints;
     case "process":
       return capture.process_samples;
+  }
+};
+
+const comparableProcessDimensionObservations = (
+  capture: ProcessCapture,
+  dimension: ProcessComparisonDimension,
+): readonly unknown[] => {
+  switch (dimension) {
+    case "terminal":
+      return [
+        ...capture.frames.map(({ sequence, data }) => ({
+          kind: "raw" as const,
+          sequence,
+          data,
+        })),
+        ...capture.rendered_frames.map(({ at_ms: _atMs, ...frame }) => ({
+          kind: "rendered" as const,
+          ...frame,
+        })),
+      ];
+    case "interaction":
+      return capture.interaction_events.map(
+        ({ dispatched_at_ms: _dispatchedAtMs, ...event }) => event,
+      );
+    case "exit": {
+      const { finalization, ...exit } = capture.exit;
+      const { elapsed_ms: _settlementElapsedMs, ...settlement } =
+        capture.settlement;
+      return [
+        {
+          ...exit,
+          ...(finalization === undefined
+            ? {}
+            : {
+                finalization: {
+                  requested_ms: finalization.requested_ms,
+                  exit_code: finalization.exit_code,
+                  signals: finalization.signals.map(
+                    ({ sent_at_ms: _sentAtMs, ...signal }) => signal,
+                  ),
+                },
+              }),
+          settlement,
+        },
+      ];
+    }
+    case "filesystem":
+      return capture.filesystem_checkpoints.map(
+        ({ at_ms: _atMs, ...checkpoint }) => checkpoint,
+      );
+    case "process":
+      return capture.process_samples.map(
+        ({ at_ms: _atMs, ...sample }) => sample,
+      );
   }
 };
 
@@ -163,14 +285,117 @@ const hasUnknown = (
   scope: ProcessCapture["residual_unknowns"][number]["scope"],
 ): boolean => capture.residual_unknowns.some((item) => item.scope === scope);
 
-type DivergenceDimension = Exclude<
-  ProcessCaptureComparison["first_divergence"],
-  { readonly status: "none" | "unknown" }
->["dimension"];
+const hasUnknownFilesystemEffects = (capture: ProcessCapture): boolean =>
+  capture.filesystem_effects.some(({ status }) => status === "unknown") ||
+  capture.filesystem_checkpoints.some(({ effects }) =>
+    effects.some(({ status }) => status === "unknown"),
+  );
 
-// Interactions record when their outcome was observed as the dispatch time;
-// every other timed observation uses at_ms.
-const EVENT_TIME_FIELD: Readonly<Record<DivergenceDimension, string>> = {
+const indexCheckpointFiles = (files: readonly FileState[]) => {
+  const index = new Map<string, FileState | null>();
+  for (const file of files)
+    index.set(file.path, index.has(file.path) ? null : file);
+  return index;
+};
+
+const checkpointProvesAbsence = (
+  capture: ProcessCapture,
+  checkpoint: ProcessCapture["filesystem_checkpoints"][number],
+  files: ReadonlyMap<string, FileState | null>,
+): ((path: string) => boolean) => {
+  const coverage =
+    checkpoint.name === "before"
+      ? capture.truncation_details.filesystem_before
+      : checkpoint.name === "after_settlement"
+        ? capture.truncation_details.filesystem_after
+        : undefined;
+  if (
+    coverage === undefined ||
+    coverage.enumeration_truncated ||
+    coverage.unobserved_subtrees === undefined
+  )
+    return () => false;
+  const gaps = coverage.unobserved_subtrees;
+  let excluded: Map<string, boolean> | undefined;
+  return (path) => {
+    const colon = path.indexOf(":");
+    if (colon < 1) return false;
+    const root = `${path.slice(0, colon)}:.`;
+    if (files.get(root)?.type !== "directory") return false;
+    if (gaps.length === 0) return true;
+    if (excluded === undefined) {
+      excluded = new Map();
+      for (const gap of gaps)
+        if (!excluded.has(gap.path) || gap.reason === "observer_owned")
+          excluded.set(gap.path, gap.reason === "observer_owned");
+    }
+    // An unobserved root covers every descendant. A symlink gap covers
+    // descendants only, whereas an observer-owned entry also hides itself.
+    if (path !== root && (excluded.has(root) || excluded.get(path)))
+      return false;
+    for (let i = 0; i < path.length; i++)
+      if (
+        (path[i] === "/" || path[i] === "\\") &&
+        excluded.has(path.slice(0, i))
+      )
+        return false;
+    return true;
+  };
+};
+
+const hasKnownFilesystemDifference = (
+  left: ProcessCapture,
+  right: ProcessCapture,
+): boolean =>
+  left.filesystem_checkpoints.some((checkpoint) => {
+    const peer = right.filesystem_checkpoints.find(
+      ({ name }) => name === checkpoint.name,
+    );
+    if (peer === undefined) return false;
+    const files = indexCheckpointFiles(checkpoint.files);
+    const peers = indexCheckpointFiles(peer.files);
+    const missingRight = checkpointProvesAbsence(right, peer, peers);
+    const missingLeft = checkpointProvesAbsence(left, checkpoint, files);
+    for (const [path, file] of files) {
+      if (file === null) continue;
+      const other = peers.get(path);
+      if (other === undefined) {
+        if (missingRight(path)) return true;
+        continue;
+      }
+      if (other === null) continue;
+      if (
+        file.type !== other.type ||
+        file.mode !== other.mode ||
+        file.size !== other.size
+      )
+        return true;
+      if (
+        file.type === "file" &&
+        other.type === "file" &&
+        file.sha256 !== null &&
+        other.sha256 !== null &&
+        file.sha256 !== other.sha256
+      )
+        return true;
+      if (
+        file.type === "symlink" &&
+        other.type === "symlink" &&
+        file.symlink_target_hex !== other.symlink_target_hex
+      )
+        return true;
+    }
+    for (const [path, file] of peers)
+      if (file !== null && !files.has(path) && missingLeft(path)) return true;
+    return false;
+  });
+
+type FoundDivergence = Extract<
+  ProcessCaptureComparison["first_divergence"],
+  { readonly status: "found" }
+>;
+
+const EVENT_TIME_FIELD: Readonly<Record<ProcessComparisonDimension, string>> = {
   terminal: "at_ms",
   interaction: "dispatched_at_ms",
   exit: "at_ms",
@@ -179,7 +404,7 @@ const EVENT_TIME_FIELD: Readonly<Record<DivergenceDimension, string>> = {
 };
 
 const eventTime = (
-  dimension: DivergenceDimension,
+  dimension: ProcessComparisonDimension,
   value: unknown,
 ): number | null => {
   if (typeof value !== "object" || value === null) return null;
@@ -190,24 +415,28 @@ const eventTime = (
 };
 
 const firstCollectionDivergence = (
-  dimension: DivergenceDimension,
-  left: readonly unknown[],
-  right: readonly unknown[],
-): Extract<
-  ProcessCaptureComparison["first_divergence"],
-  { readonly status: "found" }
-> | null => {
-  const length = Math.max(left.length, right.length);
+  dimension: ProcessComparisonDimension,
+  leftComparable: readonly unknown[],
+  rightComparable: readonly unknown[],
+  leftObserved: readonly unknown[],
+  rightObserved: readonly unknown[],
+): FoundDivergence | null => {
+  const length = Math.max(leftComparable.length, rightComparable.length);
   for (let index = 0; index < length; index += 1) {
-    const leftValue = left[index] ?? null;
-    const rightValue = right[index] ?? null;
-    if (sameJsonValue(leftValue, rightValue)) continue;
+    const leftComparisonValue = leftComparable[index] ?? null;
+    const rightComparisonValue = rightComparable[index] ?? null;
+    if (sameJsonValue(leftComparisonValue, rightComparisonValue)) continue;
+    const leftValue = leftObserved[index] ?? null;
+    const rightValue = rightObserved[index] ?? null;
     return {
       status: "found",
       dimension,
       index,
       left_at_ms: eventTime(dimension, leftValue),
       right_at_ms: eventTime(dimension, rightValue),
+      fields: [
+        ...differingFieldPaths(leftComparisonValue, rightComparisonValue),
+      ],
       left: jsonValueSchema.parse(leftValue),
       right: jsonValueSchema.parse(rightValue),
     };
@@ -215,11 +444,53 @@ const firstCollectionDivergence = (
   return null;
 };
 
+const firstTerminalDivergence = (
+  left: ProcessCapture,
+  right: ProcessCapture,
+  timedSources: TimedSources | null,
+): FoundDivergence | null => {
+  const leftRaw = rawTerminalObservations(left);
+  const rightRaw = rawTerminalObservations(right);
+  const leftRendered = renderedTerminalObservations(left);
+  const rightRendered = renderedTerminalObservations(right);
+  const semanticRaw = (capture: ProcessCapture): readonly unknown[] =>
+    capture.frames.map(({ sequence, data }) => ({
+      kind: "raw" as const,
+      sequence,
+      data,
+    }));
+  const semanticRendered = (capture: ProcessCapture): readonly unknown[] =>
+    capture.rendered_frames.map(({ at_ms: _atMs, ...frame }) => ({
+      kind: "rendered" as const,
+      ...frame,
+    }));
+  const candidate = chooseFirstDivergence([
+    firstCollectionDivergence(
+      "terminal",
+      timedSources?.has("terminal_raw") === true ? leftRaw : semanticRaw(left),
+      timedSources?.has("terminal_raw") === true
+        ? rightRaw
+        : semanticRaw(right),
+      leftRaw,
+      rightRaw,
+    ),
+    firstCollectionDivergence(
+      "terminal",
+      timedSources?.has("terminal_rendered") === true
+        ? leftRendered
+        : semanticRendered(left),
+      timedSources?.has("terminal_rendered") === true
+        ? rightRendered
+        : semanticRendered(right),
+      leftRendered,
+      rightRendered,
+    ),
+  ]);
+  return candidate.status === "found" ? candidate : null;
+};
+
 const chooseFirstDivergence = (
-  candidates: ReadonlyArray<Extract<
-    ProcessCaptureComparison["first_divergence"],
-    { readonly status: "found" }
-  > | null>,
+  candidates: ReadonlyArray<FoundDivergence | null>,
 ): ProcessCaptureComparison["first_divergence"] => {
   const found = candidates.filter(
     (candidate): candidate is NonNullable<typeof candidate> =>
@@ -240,10 +511,64 @@ const chooseFirstDivergence = (
   );
 };
 
+const CAPTURE_LOCAL_TIMING_FIELDS = new Set([
+  "at_ms",
+  "dispatched_at_ms",
+  "elapsed_ms",
+  "sent_at_ms",
+]);
+
+const includesCaptureLocalTiming = (value: unknown): boolean => {
+  if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return value.some(includesCaptureLocalTiming);
+  return Object.entries(value).some(
+    ([field, nested]) =>
+      CAPTURE_LOCAL_TIMING_FIELDS.has(field) ||
+      includesCaptureLocalTiming(nested),
+  );
+};
+
+type TimedSources = ReadonlyMap<
+  ProcessObservationSource,
+  readonly string[] | undefined
+>;
+
+const explicitlyTimedSources = (
+  specification: ProcessTraceSpecification | undefined,
+): TimedSources =>
+  new Map(
+    specification?.events.flatMap((event) => {
+      const exact = comparableProcessObservationPayload(
+        event.exact,
+        event.ignore_fields,
+      );
+      return includesCaptureLocalTiming(exact)
+        ? [[event.source, event.ignore_fields] as const]
+        : [];
+    }),
+  );
+
+const timedProcessDimensionObservations = (
+  capture: ProcessCapture,
+  dimension: Exclude<ProcessComparisonDimension, "terminal">,
+  observed: readonly unknown[],
+  timedSources: TimedSources,
+): readonly unknown[] => {
+  if (dimension === "exit")
+    return [exitComparisonObservation(capture, timedSources.get("lifecycle"))];
+  if (dimension !== "interaction") return observed;
+  const ignoredFields = timedSources.get("interaction");
+  return ignoredFields === undefined
+    ? observed
+    : observed.map((value) =>
+        comparableProcessObservationPayload(value, ignoredFields),
+      );
+};
+
 const assertComparable = (
   left: ProcessCapture,
   right: ProcessCapture,
-  options: { readonly maxCaptureAgeMs?: number; readonly now?: () => number },
+  options: { readonly maxCaptureAgeMs?: number },
 ): void => {
   if (
     left.manifest.comparison_contract_sha256 !==
@@ -264,7 +589,7 @@ const assertComparable = (
   }
   if (options.maxCaptureAgeMs === undefined) return;
   const maxCaptureAgeMs = options.maxCaptureAgeMs;
-  const now = (options.now ?? Date.now)();
+  const now = Date.now();
   const stale = (
     [
       ["left", left],
@@ -288,7 +613,6 @@ const assertComparable = (
     ]);
 };
 
-/** Name top-level contract fields whose canonical values differ. */
 const differingContractFields = (
   left: Readonly<Record<string, unknown>>,
   right: Readonly<Record<string, unknown>>,
@@ -298,7 +622,8 @@ const differingContractFields = (
       (field) =>
         !Object.hasOwn(left, field) ||
         !Object.hasOwn(right, field) ||
-        canonicalize(left[field]) !== canonicalize(right[field]),
+        serializeCanonicalValue(left[field]) !==
+          serializeCanonicalValue(right[field]),
     )
     .sort();
 
@@ -317,9 +642,11 @@ const LOCATION_SOURCES = {
 const applyTraceVerdict = (
   dimensions: ComparisonDimensions,
   specification: ProcessTraceSpecification,
-  trace: ReturnType<typeof compareProcessTraces>,
+  evaluation: ReturnType<typeof evaluateProcessTraceComparison>,
   captures: readonly [left: ProcessCapture, right: ProcessCapture],
 ): ComparisonDimensions => {
+  const { result: trace, diagnostics } = evaluation;
+  if (trace.verdict === "nonconforming") return dimensions;
   const traceShowsDifference = processTraceOutcomesDiffer(trace);
   const traceStatus =
     trace.verdict === "unknown"
@@ -329,31 +656,35 @@ const applyTraceVerdict = (
         : "changed";
   const sources = new Set(specification.events.map(({ source }) => source));
   const covered = dimensionsForTraceSources(sources);
-  // A different verdict names the failing events and observations; attribute
-  // it only to their dimensions; unrelated comparisons keep their own status,
-  // including unknown coverage and independently observed additions/removals.
-  const diagnosticSources = new Set<ProcessObservationSource>([
-    ...specification.events
-      .filter(({ id }) => trace.diagnostic?.event_ids.includes(id) === true)
-      .map(({ source }) => source),
-    ...(trace.diagnostic?.locations ?? []).map(
-      ({ collection }) => LOCATION_SOURCES[collection],
-    ),
-  ]);
-  const attributed =
-    diagnosticSources.size > 0
-      ? dimensionsForTraceSources(diagnosticSources)
-      : covered;
+  let attributed = covered;
+  if (trace.verdict === "different" && traceShowsDifference) {
+    const diagnosticSources = new Set<ProcessObservationSource>();
+    const eventIds = new Set<string>();
+    for (const diagnostic of diagnostics) {
+      for (const id of diagnostic.event_ids) eventIds.add(id);
+      for (const { collection } of diagnostic.locations)
+        diagnosticSources.add(LOCATION_SOURCES[collection]);
+    }
+    if (eventIds.size > 0)
+      for (const { id, source } of specification.events)
+        if (eventIds.has(id)) diagnosticSources.add(source);
+    if (diagnosticSources.size > 0)
+      attributed = dimensionsForTraceSources(diagnosticSources);
+  }
   const statusFor = (
     dimension: (typeof PROCESS_COMPARISON_DIMENSIONS)[number],
   ): ComparisonStatus => {
     const exact = dimensions[dimension];
     if (!covered.has(dimension)) return exact;
-    if (trace.verdict === "nonconforming") return exact;
     if (trace.verdict === "different")
       return traceShowsDifference && attributed.has(dimension)
         ? "changed"
         : exact;
+    if (
+      dimension === "filesystem" &&
+      captures.some(hasUnknownFilesystemEffects)
+    )
+      return exact;
     if (
       trace.verdict === "unknown" &&
       ["changed", "added", "removed"].includes(exact)
@@ -379,7 +710,7 @@ const applyTraceVerdict = (
 
 type ComparisonDimensions = Pick<
   ProcessCaptureComparison,
-  "terminal" | "interaction" | "exit" | "filesystem" | "process"
+  ProcessComparisonDimension
 >;
 
 const compareDimensions = (
@@ -388,69 +719,76 @@ const compareDimensions = (
   sameNormalization: boolean,
 ): ComparisonDimensions => {
   const classify = (
-    scope: ProcessCapture["residual_unknowns"][number]["scope"],
-    leftValues: readonly unknown[],
-    rightValues: readonly unknown[],
+    dimension: ProcessComparisonDimension,
     source: ProcessObservationSource,
-  ): ComparisonStatus =>
-    !sameNormalization ||
-    hasUnknown(left, scope) ||
-    hasUnknown(right, scope) ||
-    processSourceTruncated(left, source) ||
-    processSourceTruncated(right, source)
-      ? "unknown"
-      : classifyCollection(leftValues, rightValues);
+  ): ComparisonStatus => {
+    if (!sameNormalization) return "unknown";
+    const truncated =
+      processSourceTruncated(left, source) ||
+      processSourceTruncated(right, source);
+    if (
+      dimension === "filesystem" &&
+      (truncated ||
+        hasUnknownFilesystemEffects(left) ||
+        hasUnknownFilesystemEffects(right))
+    ) {
+      return hasKnownFilesystemDifference(left, right) ? "changed" : "unknown";
+    }
+    if (
+      truncated ||
+      hasUnknown(left, dimension) ||
+      hasUnknown(right, dimension)
+    )
+      return "unknown";
+    return classifyCollection(
+      comparableProcessDimensionObservations(left, dimension),
+      comparableProcessDimensionObservations(right, dimension),
+    );
+  };
   return {
-    terminal: classify(
-      "terminal",
-      terminalObservations(left),
-      terminalObservations(right),
-      "terminal_rendered",
-    ),
-    interaction: classify(
-      "interaction",
-      left.interaction_events,
-      right.interaction_events,
-      "interaction",
-    ),
+    terminal: classify("terminal", "terminal_rendered"),
+    interaction: classify("interaction", "interaction"),
     exit:
       hasUnknown(left, "exit") || hasUnknown(right, "exit")
         ? "unknown"
         : sameJsonValue(
-              { exit: left.exit, settlement: left.settlement },
-              { exit: right.exit, settlement: right.settlement },
+              comparableProcessDimensionObservations(left, "exit"),
+              comparableProcessDimensionObservations(right, "exit"),
             )
           ? "unchanged"
           : "changed",
-    filesystem: classify(
-      "filesystem",
-      filesystemObservations(left),
-      filesystemObservations(right),
-      "filesystem",
-    ),
-    process: classify(
-      "process",
-      left.process_samples,
-      right.process_samples,
-      "process",
-    ),
+    filesystem: classify("filesystem", "filesystem"),
+    process: classify("process", "process"),
   };
 };
 
-/**
- * Compare two process capture observations without treating absence as proof.
- *
- * Observed differences outrank residual unknowns. A capture may therefore be
- * definitively changed in one dimension while completeness remains unknown.
- */
+const LEGACY_SAMPLING_LIMITATION =
+  "Process trees are sampled and may omit short-lived descendants.";
+
+const comparisonLimitations = (
+  left: ProcessCapture,
+  right: ProcessCapture,
+  sameNormalization: boolean,
+): string[] => {
+  const captures = [left, right];
+  const reasons = new Set<string>();
+  for (const capture of captures)
+    for (const reason of capture.limitations) reasons.add(reason);
+  for (const capture of captures)
+    for (const { reason } of capture.residual_unknowns) reasons.add(reason);
+  reasons.delete(LEGACY_SAMPLING_LIMITATION);
+  if (!sameNormalization) reasons.add("Capture normalization rules differ.");
+  for (const { truncation_details } of captures)
+    reasons.add(
+      PROCESS_TREE_COVERAGE_LIMITATIONS[truncation_details.process.coverage],
+    );
+  return [...reasons];
+};
+
 export const compareProcessCaptures = (
   left: ProcessCapture,
   right: ProcessCapture,
-  options: {
-    readonly maxCaptureAgeMs?: number;
-    readonly now?: () => number;
-    readonly traceSpecification?: ProcessTraceSpecification;
-  } = {},
+  options: ProcessCaptureComparisonOptions = {},
 ): ProcessCaptureComparison => {
   assertComparable(left, right, options);
   const sameNormalization = sameJsonValue(
@@ -458,25 +796,85 @@ export const compareProcessCaptures = (
     right.normalization,
   );
   const exactDimensions = compareDimensions(left, right, sameNormalization);
-  const trace =
+  const traceEvaluation =
     options.traceSpecification === undefined
       ? undefined
-      : compareProcessTraces(left, right, options.traceSpecification);
+      : evaluateProcessTraceComparison(left, right, options.traceSpecification);
+  const trace = traceEvaluation?.result;
   const dimensions =
-    trace === undefined || options.traceSpecification === undefined
+    traceEvaluation === undefined || options.traceSpecification === undefined
       ? exactDimensions
-      : applyTraceVerdict(exactDimensions, options.traceSpecification, trace, [
-          left,
-          right,
-        ]);
-  const divergenceCandidates = PROCESS_COMPARISON_DIMENSIONS.map((dimension) =>
-    dimensions[dimension] === "unknown"
-      ? null
-      : firstCollectionDivergence(
-          dimension,
-          processDimensionObservations(left, dimension),
-          processDimensionObservations(right, dimension),
-        ),
+      : applyTraceVerdict(
+          exactDimensions,
+          options.traceSpecification,
+          traceEvaluation,
+          [left, right],
+        );
+  const timedSources = explicitlyTimedSources(options.traceSpecification);
+  const timedDimensions = dimensionsForTraceSources(
+    new Set(timedSources.keys()),
+  );
+  const ignoredInteractionFields = timedSources.get("interaction");
+  const capturesTruncated = left.truncated || right.truncated;
+  const unresolvedFilesystemEffects =
+    !capturesTruncated &&
+    (hasUnknownFilesystemEffects(left) || hasUnknownFilesystemEffects(right));
+  const divergenceCandidates = PROCESS_COMPARISON_DIMENSIONS.map(
+    (dimension) => {
+      if (
+        capturesTruncated ||
+        unresolvedFilesystemEffects ||
+        dimensions[dimension] === "unknown"
+      )
+        return null;
+      const observedLeft = processDimensionObservations(left, dimension);
+      const observedRight = processDimensionObservations(right, dimension);
+      const timedCandidate =
+        dimensions[dimension] === "changed" && timedDimensions.has(dimension)
+          ? dimension === "terminal"
+            ? firstTerminalDivergence(left, right, timedSources)
+            : firstCollectionDivergence(
+                dimension,
+                timedProcessDimensionObservations(
+                  left,
+                  dimension,
+                  observedLeft,
+                  timedSources,
+                ),
+                timedProcessDimensionObservations(
+                  right,
+                  dimension,
+                  observedRight,
+                  timedSources,
+                ),
+                observedLeft,
+                observedRight,
+              )
+          : null;
+      if (
+        dimension === "interaction" &&
+        timedCandidate !== null &&
+        trace?.verdict === "different" &&
+        ignoredInteractionFields !== undefined &&
+        ignoredInteractionFields.length > 0
+      )
+        return timedCandidate;
+      const semanticCandidate =
+        dimension === "terminal"
+          ? firstTerminalDivergence(left, right, null)
+          : firstCollectionDivergence(
+              dimension,
+              comparableProcessDimensionObservations(left, dimension),
+              comparableProcessDimensionObservations(right, dimension),
+              observedLeft,
+              observedRight,
+            );
+      const firstCandidate = chooseFirstDivergence([
+        semanticCandidate,
+        timedCandidate,
+      ]);
+      return firstCandidate.status === "found" ? firstCandidate : null;
+    },
   );
   const observedFirstDivergence = chooseFirstDivergence(
     divergenceCandidates.map((candidate) =>
@@ -487,12 +885,17 @@ export const compareProcessCaptures = (
         : candidate,
     ),
   );
-  const firstDivergence =
-    left.truncated || right.truncated
+  const firstDivergence = capturesTruncated
+    ? ({
+        status: "unknown",
+        reason:
+          "Incomplete observations prevent locating the first divergence; unaffected dimensions retain their comparisons.",
+      } as const)
+    : unresolvedFilesystemEffects
       ? ({
           status: "unknown",
           reason:
-            "Incomplete observations prevent locating the first divergence; unaffected dimensions retain their comparisons.",
+            "Unresolved filesystem effects prevent locating the first divergence, even when another change is observed.",
         } as const)
       : trace?.verdict === "equivalent" &&
           deriveProcessComparisonStatus(
@@ -503,15 +906,21 @@ export const compareProcessCaptures = (
         ? ({ status: "none" } as const)
         : observedFirstDivergence.status === "found"
           ? observedFirstDivergence
-          : !sameNormalization ||
-              left.residual_unknowns.length > 0 ||
-              right.residual_unknowns.length > 0
+          : trace?.verdict === "different" || trace?.verdict === "unknown"
             ? ({
                 status: "unknown",
                 reason:
-                  "Residual unknowns prevent proving that no divergence occurred.",
+                  "The declared trace differs or has insufficient journal evidence; per-source observations cannot locate its first cross-source divergence.",
               } as const)
-            : observedFirstDivergence;
+            : !sameNormalization ||
+                left.residual_unknowns.length > 0 ||
+                right.residual_unknowns.length > 0
+              ? ({
+                  status: "unknown",
+                  reason:
+                    "Residual unknowns prevent proving that no divergence occurred.",
+                } as const)
+              : observedFirstDivergence;
   const observedStatus = deriveProcessComparisonStatus(
     PROCESS_COMPARISON_DIMENSIONS.map((dimension) => dimensions[dimension]),
   );
@@ -520,12 +929,6 @@ export const compareProcessCaptures = (
     ...dimensions,
     first_divergence: firstDivergence,
     ...(trace === undefined ? {} : { trace }),
-    limitations: [
-      ...left.limitations,
-      ...right.limitations,
-      ...left.residual_unknowns.map(({ reason }) => reason),
-      ...right.residual_unknowns.map(({ reason }) => reason),
-      ...(sameNormalization ? [] : ["Capture normalization rules differ."]),
-    ],
+    limitations: comparisonLimitations(left, right, sameNormalization),
   };
 };

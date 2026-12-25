@@ -16,8 +16,9 @@ import {
 } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { waitForProcessOwnershipInspection } from "../../../src/process/ProcessInspectionCancellation.js";
+import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
-// Long enough for an ordinary owned launch, short enough to keep the cold case quick.
 const PROBE_TIMEOUT_MS = 2_000;
 
 let inspectionResources = createInspectionResources();
@@ -27,10 +28,8 @@ afterEach(async () => {
   inspectionResources = createInspectionResources();
 });
 
-// Prepare the real inspector once; each case models its own first-time preparation.
 beforeAll(() => prepareProcessOwnershipInspection());
 
-/** Java-shaped Node command that records whether it was launched; not a JVM. */
 const writeJava = async () => {
   const home = await createTestTempDirectory("rea-java-preparation-");
   const launched = join(home, "launched");
@@ -63,7 +62,6 @@ it.runIf(process.platform === "darwin")(
     let cold = true;
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
       async (signal) => {
-        // A cold Swift SDK cache makes the first preparation outlast the probe.
         if (cold) {
           await delay(PROBE_TIMEOUT_MS + 1_000, undefined, { signal });
           cold = false;
@@ -87,9 +85,8 @@ it.runIf(process.platform === "linux")(
   async () => {
     const java = await writeJava();
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
-      // A stalled `ps` check has no time limit of its own.
       async (signal) => {
-        await delay(60_000, undefined, { signal });
+        await waitForProcessOwnershipInspection(60_000, signal);
       },
     );
 
@@ -104,7 +101,9 @@ it.runIf(process.platform === "linux")(
         ),
       },
     });
-    await expect(access(java.launched)).rejects.toThrow();
+    await expect(access(java.launched)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -120,7 +119,7 @@ it.skipIf(process.platform === "win32")(
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
       async (signal) => {
         entered();
-        await delay(60_000, undefined, { signal });
+        await waitForProcessOwnershipInspection(60_000, signal);
       },
     );
 
@@ -129,10 +128,11 @@ it.skipIf(process.platform === "win32")(
     controller.abort();
     const result = await outcome;
 
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("Expected a cancelled Java probe");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    await expect(access(java.launched)).rejects.toThrow();
+    await expect(access(java.launched)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -156,7 +156,6 @@ it.skipIf(process.platform === "win32")(
 
     const result = await probe(java.command);
 
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("Expected a failed Java probe");
     expect(result.error).toBeInstanceOf(ProviderAdapterError);
     expect(result.error).toMatchObject({
@@ -165,7 +164,9 @@ it.skipIf(process.platform === "win32")(
         compiler_outcome: { outcome: "exited", code: 1 },
       },
     });
-    await expect(access(java.launched)).rejects.toThrow();
+    await expect(access(java.launched)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -187,7 +188,7 @@ it.runIf(process.platform === "darwin")(
     let denied = true;
     const close = vi.fn(async () => {
       if (denied) throw cleanup;
-      cleanup.resolveCleanup();
+      releaseOwnedCleanup(cleanup);
     });
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
       async () => {
@@ -208,7 +209,10 @@ it.runIf(process.platform === "darwin")(
         throw new Error("Expected an owned cleanup failure");
       expect(result.error.cleanupResources).toEqual(["controlled-helper-root"]);
       expect(result.error.cleanupPrimary?.cause).toBe(reason);
-      await expect(inspectionResources.close()).rejects.toThrow();
+      await expect(inspectionResources.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { resources: ["controlled-helper-root"] },
+      });
       denied = false;
       await inspectionResources.close();
       expect(result.error.cleanupIncomplete).toBe(false);
@@ -216,7 +220,9 @@ it.runIf(process.platform === "darwin")(
       expect(result.error.cleanupPrimary?.cause).toBe(reason);
       expect(reason.cleanupIncomplete).toBe(true);
       expect(close).toHaveBeenCalledTimes(2);
-      await expect(access(java.launched)).rejects.toThrow();
+      await expect(access(java.launched)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       denied = false;
       await inspectionResources.close();
@@ -239,6 +245,8 @@ it.runIf(process.platform === "darwin")(
     if (result.ok || !(result.error instanceof AnalysisCancelledError))
       throw new Error("Expected cancelled handoff");
     expect(result.error.cause).toBe(reason);
-    await expect(access(java.launched)).rejects.toThrow();
+    await expect(access(java.launched)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );

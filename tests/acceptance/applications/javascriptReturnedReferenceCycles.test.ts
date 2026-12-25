@@ -7,16 +7,29 @@ import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/j
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { findSourceModule } from "../../support/javascriptApplicationFixture.js";
 
 const verify = (value: unknown) => {
   const result = javascriptApplicationAnalysisResultSchema.parse(
     parseEvidence(value).normalized_result,
   );
   expect(result.statistics).toMatchObject({
-    parsed_javascript_files: 3,
+    parsed_javascript_files: 6,
     skipped_javascript_files: 0,
     parse_failures: 0,
   });
+  const lazy = findSourceModule(result.graph, "lazy.js");
+  expect(lazy).toBeDefined();
+  expect(result.graph.edges).toContainEqual(
+    expect.objectContaining({
+      source_node_id: lazy?.node_id,
+      relation: "imports",
+      properties: expect.objectContaining({
+        kind: "dynamic-import",
+        specifier: "./independent.js",
+      }),
+    }),
+  );
   const endpoints = result.graph.nodes
     .filter(({ kind }) => kind === "endpoint")
     .flatMap(({ observations }) =>
@@ -25,6 +38,10 @@ const verify = (value: unknown) => {
         interpretation: properties.interpretation,
       })),
     );
+  expect(endpoints).toContainEqual({
+    value: "/health",
+    interpretation: undefined,
+  });
   expect(endpoints).toContainEqual({
     value: "/preserved",
     interpretation: undefined,
@@ -38,6 +55,28 @@ const verify = (value: unknown) => {
     interpretation: "candidate",
   });
   expect(endpoints.some(({ value }) => value === "/intrinsic")).toBe(false);
+  expect(endpoints).toContainEqual({
+    value: "/copied-factory",
+    interpretation: undefined,
+  });
+  expect(endpoints).toContainEqual({
+    value: "/copied-module",
+    interpretation: undefined,
+  });
+  for (const [path, expression] of [
+    ["copied-factory.cjs", 'box.make().require("./possible.cjs")'],
+    ["copied-module.cjs", 'box.loader.require("./possible.cjs")'],
+  ] as const) {
+    const source = findSourceModule(result.graph, path);
+    expect(source).toBeDefined();
+    expect(result.graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: source?.node_id,
+        relation: "imports",
+        properties: expect.objectContaining({ specifier: null, expression }),
+      }),
+    );
+  }
   expect(result.semantic_graph.unknowns).toContainEqual(
     expect.objectContaining({
       reason: "dynamic-property",
@@ -80,6 +119,28 @@ function walk(flag) {
 }
 new Map().get("/growing");`,
     );
+    await writeFile(
+      join(root, "copied-factory.cjs"),
+      `let box={make:()=>module};
+while(flag) box={...box};
+box.make().require("./possible.cjs");
+fetch("/copied-factory");`,
+    );
+    await writeFile(
+      join(root, "copied-module.cjs"),
+      `let box={loader:module};
+while(flag) box={...box};
+box.loader.require("./possible.cjs");
+fetch("/copied-module");`,
+    );
+    await writeFile(
+      join(root, "lazy.js"),
+      `export const lazy = () => import("./independent.js");
+export function countdown(n) { return n > 0 ? countdown(n - 1) : 0; }
+const settings = {};
+settings.debug = true;
+fetch("/health");`,
+    );
     const response = await cli.run({
       arguments: [
         "analyze-javascript-application",
@@ -104,5 +165,4 @@ new Map().get("/growing");`,
     expect(analyzed.isError, JSON.stringify(analyzed.content)).not.toBe(true);
     verify(analyzed.structuredContent);
   },
-  90_000,
 );

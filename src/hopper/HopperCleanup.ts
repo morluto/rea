@@ -1,15 +1,18 @@
 import type { Socket } from "node:net";
 
-import type { ProgressReporter } from "../application/ProgressReporter.js";
+import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { HopperError } from "../domain/hopperErrors.js";
-import { HopperProcessError } from "../domain/hopperErrors.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
+import { HopperProcessError } from "./HopperErrors.js";
 
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
-import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import {
+  type BridgeRuntimeRoots,
+  closeBridgeRuntimeRoots,
+} from "../providers/BridgeRuntimeRoots.js";
 import type {
   ProcessCleanupResult,
   ProcessIdentityObservation,
@@ -22,29 +25,60 @@ import {
   type HopperDiagnostic,
   providerCleanupFailure,
 } from "./HopperDiagnostics.js";
-import type { HopperRequestActivity } from "./HopperRequestQueue.js";
-import {
-  isHopperCleanupRequired,
-  isHopperShutdownAcknowledgement,
-} from "./HopperSessionValues.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
+import { parseHopperShutdownReply } from "./HopperReplyContracts.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { retainArtifactCommandCleanup } from "../providers/OwnedCommandCleanup.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+
+export class HopperCleanupRetry {
+  #pending:
+    | {
+        readonly release: AnalysisCleanupRelease;
+        cleanupResources: readonly string[];
+      }
+    | undefined;
+
+  observe(outcome: Result<null, AnalysisError> | undefined): void {
+    if (outcome === undefined || outcome.ok) {
+      if (this.#pending === undefined) return;
+      this.#pending.cleanupResources = [];
+      this.#pending.release.confirm();
+      this.#pending = undefined;
+      return;
+    }
+    const { error } = outcome;
+    if (!error.cleanupIncomplete || error.hasCleanupOwner) return;
+    const owner = (this.#pending ??= {
+      release: new AnalysisCleanupRelease(),
+      cleanupResources: [],
+    });
+    owner.cleanupResources = error.cleanupResources;
+    owner.release.bind(error).bindCleanupResourceOwner(owner);
+  }
+}
 
 interface CleanupIssue {
   readonly resource: string;
   readonly reason: string;
 }
 
+type ExternalApplicationExitObservation =
+  | Awaited<ReturnType<typeof observeProcessStartIdentityExit>>
+  | undefined;
+
 interface CleanupState {
   readonly issues: CleanupIssue[];
   readonly resources: Set<string>;
   cleanupResult: ProcessCleanupResult | undefined;
   processStopped: boolean;
+  shutdownRequest: JsonValue | undefined;
+  applicationExit: ExternalApplicationExitObservation;
 }
 
-/** Owned capabilities survive failed cleanup until their release is verified. */
-export interface HopperOwnedResources {
+export interface HopperOwnedResources extends BridgeRuntimeRoots {
   launch: BridgeLaunch | undefined;
   processSupervisor: ProviderProcessSupervisor | undefined;
-  runtimeRoot: PrivateRuntimeRoot | undefined;
   shutdownConfirmed: boolean;
   externalApplication:
     | {
@@ -52,23 +86,23 @@ export interface HopperOwnedResources {
         readonly identity: ProcessIdentityObservation;
       }
     | undefined;
+  readonly inspections: ArtifactResourceScope;
 }
 
 export interface HopperCleanupInput {
   readonly socket: Socket | undefined;
   readonly resources: HopperOwnedResources;
-  readonly activeRequest: HopperRequestActivity | null;
+  readonly activeRequest: BridgeRequestActivity | null;
   readonly retainDocument: boolean;
   readonly progress: ProgressReporter | undefined;
   readonly logger: Logger;
   readonly onDiagnostic: ((event: HopperDiagnostic) => void) | undefined;
   request(
     method: "shutdown" | "shutdown_document",
-  ): Promise<Result<JsonValue, HopperError>>;
+  ): Promise<Result<JsonValue, AnalysisError>>;
   releaseTransport(socket: Socket | undefined): void;
 }
 
-/** Close Hopper phases and retain every resource whose cleanup is unverified. */
 export const cleanupHopperSession = async (
   input: HopperCleanupInput,
 ): Promise<Result<null, AnalysisError>> => {
@@ -77,6 +111,8 @@ export const cleanupHopperSession = async (
     resources: new Set(),
     cleanupResult: undefined,
     processStopped: input.resources.processSupervisor === undefined,
+    shutdownRequest: undefined,
+    applicationExit: undefined,
   };
   await confirmExternalApplicationExit(
     input.resources,
@@ -99,31 +135,14 @@ export const cleanupHopperSession = async (
   )
     input.releaseTransport(input.socket);
   await stopProcess(input, state);
-  // A late authenticated application may exit while shutdown is in flight.
-  await confirmExternalApplicationExit(
+  state.applicationExit = await confirmExternalApplicationExit(
     input.resources,
     input.socket,
     input.releaseTransport,
   );
   recordUnconfirmedDocument(input, state);
   await report(input.progress, 0.75, "removing Hopper private runtime files");
-  if (
-    input.resources.runtimeRoot !== undefined &&
-    (!state.processStopped ||
-      (!input.resources.shutdownConfirmed &&
-        (input.resources.launch?.preparedImagePath !== undefined ||
-          input.resources.launch?.providerLifetime === "external-application")))
-  ) {
-    const resource = input.resources.runtimeRoot.path;
-    state.resources.add(resource);
-    state.issues.push({
-      resource,
-      reason:
-        "Private runtime retained because process or native document closure was not confirmed",
-    });
-  } else {
-    await closeRuntimeRoot(input, state);
-  }
+  await releaseRuntimeRoot(input.resources, state);
   if (state.processStopped && input.resources.shutdownConfirmed) {
     const launch = input.resources.launch;
     try {
@@ -133,11 +152,62 @@ export const cleanupHopperSession = async (
       state.resources.add("hopper-lease");
       state.issues.push({
         resource: "hopper-lease",
-        reason: cause instanceof Error ? cause.message : String(cause),
+        reason: errorMessage(cause),
       });
     }
   }
+  await releaseInspections(input, state);
   return cleanupOutcome(input, state);
+};
+
+const releaseRuntimeRoot = async (
+  resources: HopperOwnedResources,
+  state: CleanupState,
+): Promise<void> => {
+  if (
+    resources.runtimeRoot !== undefined &&
+    (!state.processStopped ||
+      (!resources.shutdownConfirmed &&
+        (resources.launch?.preparedImagePath !== undefined ||
+          resources.launch?.providerLifetime === "external-application")))
+  ) {
+    const resource = resources.runtimeRoot.path;
+    state.resources.add(resource);
+    state.issues.push({
+      resource,
+      reason:
+        "Private runtime retained because process or native document closure was not confirmed",
+    });
+    return;
+  }
+  const { failures } = await closeBridgeRuntimeRoots(resources);
+  for (const { path, cause } of failures) {
+    state.resources.add(path);
+    state.issues.push({
+      resource: path,
+      reason:
+        cause instanceof Error
+          ? cause.message
+          : "private runtime root cleanup failed",
+    });
+  }
+};
+
+const releaseInspections = async (
+  input: HopperCleanupInput,
+  state: CleanupState,
+): Promise<void> => {
+  try {
+    await input.resources.inspections.retryCleanup();
+  } catch (cause: unknown) {
+    const resources = input.resources.inspections.cleanupResources;
+    for (const resource of resources.length === 0
+      ? ["hopper-process-inspection"]
+      : resources) {
+      state.resources.add(resource);
+      state.issues.push({ resource, reason: errorMessage(cause) });
+    }
+  }
 };
 
 export const confirmExternalApplicationExit = async (
@@ -145,21 +215,33 @@ export const confirmExternalApplicationExit = async (
   socket: Socket | undefined,
   releaseTransport: (socket: Socket | undefined) => void,
   observeExit: typeof observeProcessStartIdentityExit = observeProcessStartIdentityExit,
-): Promise<void> => {
+): Promise<ExternalApplicationExitObservation> => {
   const application = resources.externalApplication;
   if (
     resources.shutdownConfirmed ||
     resources.launch?.providerLifetime !== "external-application" ||
     application?.identity.state !== "readable"
   )
-    return;
-  if (
-    (await observeExit(application.pid, application.identity.identity)) ===
-    "exited"
-  ) {
+    return undefined;
+  let observed: Awaited<ReturnType<typeof observeExit>>;
+  try {
+    observed = await observeExit(
+      application.pid,
+      application.identity.identity,
+    );
+  } catch (cause: unknown) {
+    if (
+      retainArtifactCommandCleanup(cause, resources.inspections, "close_binary")
+        .length === 0
+    )
+      throw cause;
+    return "unverified";
+  }
+  if (observed === "exited") {
     resources.shutdownConfirmed = true;
     releaseTransport(socket);
   }
+  return observed;
 };
 
 const requestShutdown = async (
@@ -172,6 +254,16 @@ const requestShutdown = async (
     input.socket.destroyed ||
     input.activeRequest !== null
   ) {
+    state.shutdownRequest = {
+      status: "not_sent",
+      reason: input.resources.shutdownConfirmed
+        ? "shutdown_already_confirmed"
+        : input.socket === undefined
+          ? "no_bridge_transport"
+          : input.socket.destroyed
+            ? "bridge_transport_closed"
+            : "bridge_operation_active",
+    };
     if (input.activeRequest !== null)
       input.logger.warn(
         {
@@ -191,22 +283,51 @@ const requestShutdown = async (
   const shutdown = await input
     .request(method)
     .catch((cause: unknown) => err(shutdownRequestFailure(method, cause)));
+  const outcome = shutdown.ok
+    ? parseHopperShutdownReply(method, shutdown.value)
+    : undefined;
+  let fallback: Result<JsonValue, AnalysisError> | undefined;
   if (
-    shutdown.ok &&
-    isHopperCleanupRequired(shutdown.value) &&
+    outcome?.ok === true &&
+    outcome.value === "cleanup_required" &&
     input.resources.launch?.shutdownMode === "process-cleanup"
   ) {
     state.cleanupResult = await input.resources.launch
       .cleanup()
       .catch(providerCleanupFailure);
     if (!state.cleanupResult.cleaned) {
-      input.resources.shutdownConfirmed = await fallbackDocumentShutdown(input);
+      fallback = await fallbackDocumentShutdown(input);
+      input.resources.shutdownConfirmed =
+        fallback.ok &&
+        isConfirmed(
+          parseHopperShutdownReply("shutdown_document", fallback.value),
+        );
     }
-  } else if (shutdown.ok) {
-    input.resources.shutdownConfirmed = isHopperShutdownAcknowledgement(
-      shutdown.value,
-    );
+  } else if (outcome !== undefined) {
+    input.resources.shutdownConfirmed = isConfirmed(outcome);
   }
+  state.shutdownRequest = {
+    method,
+    status: !shutdown.ok
+      ? "failed"
+      : input.resources.shutdownConfirmed
+        ? "confirmed"
+        : "unconfirmed",
+    ...(shutdown.ok ? {} : shutdownErrorDetails(shutdown.error)),
+    ...(fallback === undefined
+      ? {}
+      : {
+          fallback: {
+            method: "shutdown_document",
+            status: !fallback.ok
+              ? "failed"
+              : input.resources.shutdownConfirmed
+                ? "confirmed"
+                : "unconfirmed",
+            ...(fallback.ok ? {} : shutdownErrorDetails(fallback.error)),
+          },
+        }),
+  };
   if (
     !shutdown.ok ||
     (!input.resources.shutdownConfirmed && state.cleanupResult === undefined)
@@ -215,6 +336,7 @@ const requestShutdown = async (
       {
         status: shutdown.ok ? "invalid-acknowledgement" : "failed",
         ...(shutdown.ok ? {} : shutdownFailureDetails(shutdown.error)),
+        ...replyContractDetails(outcome),
       },
       "Hopper document shutdown was not confirmed",
     );
@@ -222,24 +344,37 @@ const requestShutdown = async (
 
 const fallbackDocumentShutdown = async (
   input: HopperCleanupInput,
-): Promise<boolean> => {
+): Promise<Result<JsonValue, AnalysisError>> => {
   const fallback = await input
     .request("shutdown_document")
     .catch((cause: unknown) =>
       err(shutdownRequestFailure("shutdown_document", cause)),
     );
-  const confirmed =
-    fallback.ok && isHopperShutdownAcknowledgement(fallback.value);
-  if (!confirmed)
+  const outcome = fallback.ok
+    ? parseHopperShutdownReply("shutdown_document", fallback.value)
+    : undefined;
+  if (outcome === undefined || !isConfirmed(outcome))
     input.logger.warn(
       {
         status: fallback.ok ? "invalid-acknowledgement" : "failed",
         ...(fallback.ok ? {} : shutdownFailureDetails(fallback.error)),
+        ...replyContractDetails(outcome),
       },
       "Hopper document shutdown fallback was not confirmed",
     );
-  return confirmed;
+  return fallback;
 };
+
+const isConfirmed = (
+  outcome: ReturnType<typeof parseHopperShutdownReply>,
+): boolean => outcome.ok && outcome.value === "confirmed";
+
+const replyContractDetails = (
+  outcome: ReturnType<typeof parseHopperShutdownReply> | undefined,
+): Record<string, JsonValue> =>
+  outcome === undefined || outcome.ok
+    ? {}
+    : { reply_contract: outcome.error.diagnostics ?? null };
 
 const shutdownRequestFailure = (
   operation: "shutdown" | "shutdown_document",
@@ -248,8 +383,17 @@ const shutdownRequestFailure = (
   return new HopperProcessError(null, { operation, cause });
 };
 
+const shutdownErrorDetails = (
+  error: AnalysisError,
+): Record<string, JsonValue> => ({
+  error_tag: error._tag,
+  ...(error instanceof HopperProcessError
+    ? { provider_state: error.providerState }
+    : {}),
+});
+
 const shutdownFailureDetails = (
-  error: HopperError,
+  error: AnalysisError,
 ): Record<string, JsonValue> => ({
   errorTag: error._tag,
   ...(error instanceof HopperProcessError && error.operation !== undefined
@@ -304,7 +448,6 @@ const stopProcess = async (
   try {
     input.onDiagnostic?.(diagnostic);
   } catch (cause: unknown) {
-    // Diagnostic consumers cannot change the already-observed cleanup result.
     void cause;
   }
   input.logger.info(diagnostic, "Owned Hopper launcher shutdown completed");
@@ -340,7 +483,6 @@ const recordUnconfirmedDocument = (
     state.processStopped &&
     input.resources.launch?.providerLifetime === "launcher-process"
   ) {
-    // Startup never connected a document; the verified provider lifetime ended.
     input.resources.shutdownConfirmed = true;
   }
   if (
@@ -356,27 +498,6 @@ const recordUnconfirmedDocument = (
         ? "authenticated shutdown acknowledgement was not observed"
         : `bridge operation ${input.activeRequest.operation} remained active after caller ${input.activeRequest.callerState}`,
   });
-};
-
-const closeRuntimeRoot = async (
-  input: HopperCleanupInput,
-  state: CleanupState,
-): Promise<void> => {
-  const runtimeRoot = input.resources.runtimeRoot;
-  try {
-    await runtimeRoot?.close();
-    input.resources.runtimeRoot = undefined;
-  } catch (cause: unknown) {
-    const resource = runtimeRoot?.path ?? "hopper-runtime-root";
-    state.resources.add(resource);
-    state.issues.push({
-      resource,
-      reason:
-        cause instanceof Error
-          ? cause.message
-          : "private runtime root cleanup failed",
-    });
-  }
 };
 
 const cleanupOutcome = (
@@ -402,18 +523,36 @@ const cleanupOutcome = (
                 input.resources.externalApplication === undefined
                   ? "not_observed"
                   : input.resources.externalApplication.identity.state,
+              ...(state.shutdownRequest === undefined
+                ? {}
+                : { shutdown_request: state.shutdownRequest }),
+              ...(state.applicationExit === undefined
+                ? {}
+                : { application_exit: state.applicationExit }),
             }
           : {}),
       },
       state.resources.has("hopper-document")
         ? {
-            remediationAction:
-              "Export the Evidence bundle before close_binary clears session records. Let Hopper finish initial analysis or complete its pending dialog, then retry close_binary on this connection so REA can authenticate and close the retained document. If no matching bridge becomes available, manually close the reported document in Hopper, then restart the MCP connection. A helper exit or open:false does not establish that retained cleanup is complete.",
+            remediationAction: retainedDocumentRemediation(input.activeRequest),
+            continuingCallerGuidance: {
+              remediationAction: RETAINED_DOCUMENT_CONTINUING_REMEDIATION,
+            },
           }
         : undefined,
     ),
   );
 };
+
+const RETAINED_DOCUMENT_CONTINUING_REMEDIATION =
+  "Export the Evidence bundle before close_binary clears session records. Let Hopper finish initial analysis or complete its pending dialog, then retry close_binary on this connection so REA can authenticate and close the retained document. If no matching bridge becomes available, manually close the reported document in Hopper, then restart the MCP connection. A helper exit or open:false does not establish that retained cleanup is complete.";
+
+const retainedDocumentRemediation = (
+  activeRequest: BridgeRequestActivity | null,
+): string =>
+  activeRequest === null
+    ? "Hopper may still hold the document REA opened, running initial analysis or waiting on a dialog. Let it finish or complete the dialog, then close that document in Hopper, or quit Hopper if it has no other work. This command has ended, so no REA connection remains to close the document."
+    : `Hopper is still running ${activeRequest.operation} on the document REA opened (see active_request in details), and REA cannot interrupt it. Let Hopper finish and then close that document in Hopper, or quit Hopper to stop the work now if it has no other work. This command has ended, so no REA connection remains to close the document.`;
 
 const cleanupIssueDetails = (issues: readonly CleanupIssue[]): JsonValue =>
   issues.map((issue) => ({
@@ -421,7 +560,7 @@ const cleanupIssueDetails = (issues: readonly CleanupIssue[]): JsonValue =>
     reason: issue.reason,
   }));
 
-const activityDetails = (activity: HopperRequestActivity): JsonValue => ({
+const activityDetails = (activity: BridgeRequestActivity): JsonValue => ({
   request_id: activity.requestId,
   operation: activity.operation,
   elapsed_ms: activity.elapsedMs,
@@ -434,13 +573,14 @@ const report = async (
   completed: number,
   message: string,
 ): Promise<void> => {
-  // best-effort cleanup: progress reporting must not fail session cleanup.
-  await progress
-    ?.report({
+  try {
+    await progress?.report({
       phase: "hopper_cleanup",
       completed,
       total: 1,
       message,
-    })
-    .catch(() => undefined);
+    });
+  } catch {
+    return;
+  }
 };

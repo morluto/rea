@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -28,12 +28,10 @@ process.on("message", (message) => {
 });
 
 if (!process.connected) {
-  // The public wrapper can disappear before ESM startup installs listeners.
-  // A disconnected supervisor has no authority to start a new command.
   process.exitCode = signalExitCodes.SIGTERM;
 } else if (
   typeof lockName !== "string" ||
-  !/^[a-z][a-z0-9-]*$/u.test(lockName) ||
+  !(lockName === "--unlocked" || /^[a-z][a-z0-9-]*$/u.test(lockName)) ||
   command.length === 0
 ) {
   console.error("Usage: run-exclusive.mjs <lock-name> <command> [args...]");
@@ -45,19 +43,19 @@ if (!process.connected) {
 
 async function run() {
   try {
-    await mkdir(lockRoot, { recursive: true });
-    // SQLite owns acquisition and OS-backed lock release, including process
-    // death. Keep the database pathname stable; deleting it would split owners.
-    database = new DatabaseSync(join(lockRoot, `${lockName}.sqlite`));
-    try {
-      database.exec("BEGIN EXCLUSIVE");
-    } catch (cause) {
-      if (isBusyError(cause))
-        throw new Error(
-          `Another ${lockName} command is already running. Wait for it to finish.`,
-          { cause },
-        );
-      throw cause;
+    if (lockName !== "--unlocked") {
+      await mkdir(lockRoot, { recursive: true });
+      database = new DatabaseSync(join(lockRoot, `${lockName}.sqlite`));
+      try {
+        database.exec("BEGIN EXCLUSIVE");
+      } catch (cause) {
+        if (isBusyError(cause))
+          throw new Error(
+            `Another ${lockName} command is already running. Wait for it to finish.`,
+            { cause },
+          );
+        throw cause;
+      }
     }
     if (shutdownSignal === undefined) {
       const result = await runCommand();
@@ -85,6 +83,7 @@ async function runCommand() {
       arguments: command.slice(1),
       cwd: process.cwd(),
       environment: process.env,
+      stdin: "pipe",
     });
     windowsOwnership = superviseWindowsOwnedProcess(child, {
       onCleanupDiagnostic: reportCleanupDiagnostic,
@@ -126,9 +125,6 @@ async function runCommand() {
     child.on("error", rememberChildError);
     child.once("close", (code) => {
       child.off("error", rememberChildError);
-      // During POSIX cancellation the group leader must stay alive, retaining
-      // both its group identity and SQLite ownership until the entire group is
-      // killed. A completed command can still have uncooperative descendants.
       if (shutdownSignal !== undefined && process.platform !== "win32") return;
       if (hasChildError) reject(childError);
       else resolveResult({ code });
@@ -156,8 +152,6 @@ function handleSignal(signal) {
     windowsOwnership?.requestCleanup();
     return;
   }
-  // Establish cancellation before signalling the group. This supervisor is
-  // its live leader, so the group identifier cannot be reused during cleanup.
   process.kill(-process.pid, signal);
   forceTimer = setTimeout(() => process.kill(-process.pid, "SIGKILL"), 1_000);
 }

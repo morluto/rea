@@ -1,4 +1,4 @@
-import type { parseOtoolLoadCommands } from "./otool.js";
+import type { BinaryMachoProjection } from "../MachoBinaryProjection.js";
 
 const MACHO_UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu;
 
@@ -12,9 +12,8 @@ interface UuidArchitectureSelection {
   readonly dwarfdumpName: string;
 }
 
-/** Reconcile the selected slice's UUID observations from otool and dwarfdump. */
 export const reconcileMachoUuid = (
-  commands: ReturnType<typeof parseOtoolLoadCommands>["commands"],
+  commands: BinaryMachoProjection["commands"],
   dwarfdumpOutput: string,
   artifactPath: string,
   selectedArchitecture: UuidArchitectureSelection | null,
@@ -53,8 +52,6 @@ const parseDwarfdumpRows = (
 ): DwarfdumpRows => {
   if (output.trim().length === 0) return { kind: "rows", rows: [] };
 
-  // Frame the documented row header, then consume the exact operand path.
-  // Paths may contain newlines and text that resembles another UUID row.
   const header = /UUID:[ \t]*([^\s]+)[ \t]+\(([^)\r\n]+)\) /uy;
   const rows: DwarfdumpUuidRow[] = [];
   let offset = 0;
@@ -137,7 +134,7 @@ const selectDwarfdumpRow = (
 };
 
 const loadCommandUuid = (
-  commands: ReturnType<typeof parseOtoolLoadCommands>["commands"],
+  commands: BinaryMachoProjection["commands"],
 ): UuidObservation => {
   const loadCommands = commands.filter(({ kind }) => kind === "LC_UUID");
   if (loadCommands.length === 0) return { kind: "absent" };
@@ -153,8 +150,8 @@ const loadCommandUuid = (
       kind: distinct.size > 1 ? "conflict" : "invalid",
       reason:
         distinct.size > 1
-          ? `otool returned conflicting LC_UUID values ${observed.map((value) => JSON.stringify(value)).join(" and ")}`
-          : `otool returned ${String(loadCommands.length)} LC_UUID commands`,
+          ? `binary load commands returned conflicting LC_UUID values ${observed.map((value) => JSON.stringify(value)).join(" and ")}`
+          : `binary load commands returned ${String(loadCommands.length)} LC_UUID commands`,
     };
   }
   const value = loadCommands[0]?.fields.uuid;
@@ -162,7 +159,7 @@ const loadCommandUuid = (
     ? { kind: "valid", value }
     : {
         kind: "invalid",
-        reason: `otool LC_UUID contains malformed UUID ${JSON.stringify(value ?? null)}`,
+        reason: `binary load commands LC_UUID contains malformed UUID ${JSON.stringify(value ?? null)}`,
       };
 };
 
@@ -179,30 +176,27 @@ const reconcileObservations = (
     return {
       value: null,
       limitations: [
-        `dwarfdump --uuid (${dwarfdump.value}) conflicts with otool LC_UUID (${loadUuid.value}); the image UUID is unknown.`,
+        `dwarfdump --uuid (${dwarfdump.value}) conflicts with binary load commands LC_UUID (${loadUuid.value}); the image UUID is unknown.`,
       ],
     };
   }
-  if (dwarfdump.kind === "valid" && loadUuid.kind === "conflict")
-    return { value: null, limitations: [loadUuid.reason] };
-  if (loadUuid.kind === "valid" && dwarfdump.kind === "conflict")
-    return { value: null, limitations: [dwarfdump.reason] };
-  if (dwarfdump.kind === "valid")
+  const valid = dwarfdump.kind === "valid" ? dwarfdump : loadUuid;
+  const other = dwarfdump.kind === "valid" ? loadUuid : dwarfdump;
+  if (valid.kind === "valid") {
+    if (other.kind === "conflict")
+      return { value: null, limitations: [other.reason] };
+    const source =
+      dwarfdump.kind === "valid"
+        ? "dwarfdump UUID"
+        : "binary load commands LC_UUID";
     return {
-      value: dwarfdump.value,
+      value: valid.value,
       limitations:
-        loadUuid.kind === "invalid"
-          ? [`${loadUuid.reason}; using the unambiguous dwarfdump UUID.`]
+        other.kind === "invalid"
+          ? [`${other.reason}; using the unambiguous ${source}.`]
           : [],
     };
-  if (loadUuid.kind === "valid")
-    return {
-      value: loadUuid.value,
-      limitations:
-        dwarfdump.kind === "invalid"
-          ? [`${dwarfdump.reason}; using the unambiguous otool LC_UUID.`]
-          : [],
-    };
+  }
 
   return {
     value: null,

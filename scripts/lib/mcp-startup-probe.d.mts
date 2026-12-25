@@ -1,15 +1,10 @@
-interface McpStartupPolicy {
-  readonly initializeBudgetMs: number;
-  readonly toolsListBudgetMs: number;
-  readonly firstCatalogBudgetMs: number;
-  readonly doctorDeadlineMs: number;
-}
+import type { McpStartupBudgets } from "../../src/config/mcpStartupBudgets.js";
 
 interface McpProcessOptions {
   readonly command: string;
   readonly args: readonly string[];
   readonly environment: Readonly<Record<string, string | undefined>>;
-  readonly policy: McpStartupPolicy;
+  readonly policy: McpStartupBudgets;
 }
 
 interface McpModuleProfileOptions extends McpProcessOptions {
@@ -22,7 +17,6 @@ interface RssMeasurement {
   readonly peak_bytes: number | null;
 }
 
-/** Measure the first usable MCP catalog through a child-process boundary. */
 export function measureMcpStartup(options: McpProcessOptions): Promise<{
   readonly process_started_to_initialized_ms: number;
   readonly initialized_to_tools_list_ms: number;
@@ -31,7 +25,6 @@ export function measureMcpStartup(options: McpProcessOptions): Promise<{
   readonly rss: RssMeasurement;
 }>;
 
-/** Profile ESM file loading in a separate diagnostic MCP child. */
 export function profileMcpModuleLoading(
   options: McpModuleProfileOptions,
 ): Promise<{
@@ -44,10 +37,8 @@ export function profileMcpModuleLoading(
   readonly truncated: boolean;
 }>;
 
-/** Parse Linux procfs VmRSS text into bytes. */
 export function parseLinuxVmRssBytes(status: string): number | null;
 
-/** Collect unique file-backed ESM module URLs from Node diagnostics. */
 export function createEsmModuleProfileCollector(packageName?: string): {
   append(chunk: string): void;
   result(): {

@@ -9,6 +9,15 @@ on:
         required: false
         type: string
         default: ""
+      remote_cache_write:
+        description: Trusted release qualification may publish the remote cache.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      TURBO_TOKEN:
+        description: Remote cache token. Only trusted callers pass it.
+        required: false
 
 permissions:
   contents: read
@@ -16,6 +25,9 @@ permissions:
 env:
   NODE_OPTIONS: --max-old-space-size=768
   HUSKY: "0"
+  TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
   UV_CONCURRENT_BUILDS: "1"
   UV_CONCURRENT_INSTALLS: "1"
   UV_PYTHON_DOWNLOADS: never
@@ -28,18 +40,70 @@ jobs:
       fail-fast: false
       matrix:
         image: ["ubuntu:24.04", "debian:trixie-slim"]
-    container: ${{ matrix.image }}
+    container:
+      image: mirror.gcr.io/library/${{ matrix.image }}
     steps:
       - name: Install fixture and debugger prerequisites in the disposable container
         shell: bash
         run: |
-          apt-get update -qq
-          apt-get install --yes --no-install-recommends \
-            ca-certificates git python3-venv gcc libc6-dev strace gdb
+          packages=(--yes --no-install-recommends ca-certificates git python3-venv gcc libc6-dev strace gdb)
+          apt_archives=$(mktemp -d "${TMPDIR:-/tmp}/rea-crash-apt.XXXXXXXXXX")
+          trap 'rm -rf -- "$apt_archives"' EXIT
+          chmod 0755 "$apt_archives"
+          archive_options=(-o "Dir::Cache::archives=$apt_archives")
+          os_release="${REA_OS_RELEASE:-/etc/os-release}"
+          is_ubuntu_noble=false
+          if [ -r "$os_release" ]; then
+            . "$os_release"
+            if [[ "${ID:-}" == ubuntu && "${VERSION_CODENAME:-}" == noble ]]; then
+              is_ubuntu_noble=true
+            fi
+          fi
+          refresh_timeout=150
+          if [[ "$is_ubuntu_noble" == true ]]; then
+            refresh_timeout=75
+          fi
+          deadline=$((SECONDS + 330))
+          bounded_apt() {
+            local limit="$1"
+            shift
+            local remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || return 124
+            if (( remaining < limit )); then
+              limit="$remaining"
+            fi
+            timeout --kill-after=5s "${limit}s" apt-get "$@"
+          }
+          acquire_packages() {
+            stage="index refresh"
+            bounded_apt "$refresh_timeout" -o Acquire::Retries=2 -o Acquire::Languages=none --error-on=any update || return "$?"
+            stage="package download"
+            bounded_apt 180 "${archive_options[@]}" -o Acquire::Retries=2 --download-only install "${packages[@]}"
+          }
+          fail_acquisition() {
+            echo "::error::Recorded-crash APT ${stage} failed (exit $1)"
+            exit "$1"
+          }
+          acquire_packages || {
+            status=$?
+            if [[ "$is_ubuntu_noble" != true ]] || (( SECONDS >= deadline )); then
+              fail_acquisition "$status"
+            fi
+            echo "Recorded-crash APT ${stage} failed (exit ${status}); retrying with the Ubuntu Azure archive" >&2
+            sources_root="${REA_APT_SOURCES_ROOT:-/etc/apt}"
+            for source in "${sources_root}/sources.list" "${sources_root}/sources.list.d/ubuntu.sources"; do
+              if [ -f "$source" ]; then
+                sed -i.azure.bak -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu(/|[[:space:]]|$)#http://azure.archive.ubuntu.com/ubuntu\2#g' "$source"
+              fi
+            done
+            acquire_packages || fail_acquisition "$?"
+          }
+          apt-get "${archive_options[@]}" --no-download install "${packages[@]}"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version-file: .nvmrc
       - name: Cache npm package downloads
         id: npm-cache
@@ -58,8 +122,13 @@ jobs:
           core_pwndbg_root="${RUNNER_TEMP}/rea-core-pwndbg"
           core_pwndbg_venv="${RUNNER_TEMP}/rea-core-pwndbg-venv"
           python3 -m venv "${core_decoder_root}"
-          "${core_decoder_root}/bin/python" -m pip install --disable-pip-version-check \
-            'pwntools==4.15.0' 'pyelftools==0.33' 'unicorn==2.1.2' 'uv==0.12.0'
+          decoder_packages=('pwntools==4.15.0' 'pyelftools==0.33' 'unicorn==2.1.2' 'uv==0.12.0')
+          pip_install=("${core_decoder_root}/bin/python" -m pip install --disable-pip-version-check --timeout 20 --retries 2)
+          if ! "${pip_install[@]}" "${decoder_packages[@]}"; then
+            # pip cannot retry a successfully returned but truncated index document.
+            echo '::warning::Decoder dependency install failed; retrying once without the pip cache'
+            "${pip_install[@]}" --no-cache-dir "${decoder_packages[@]}"
+          fi
           git init "${core_pwndbg_root}"
           git -C "${core_pwndbg_root}" remote add origin https://github.com/pwndbg/pwndbg.git
           git -C "${core_pwndbg_root}" fetch --depth=1 origin 55596aa676a2756efb8d67034f31675170eabe48
@@ -74,13 +143,15 @@ jobs:
           echo "REA_PWNDBG_GDBINIT=${core_pwndbg_root}/gdbinit.py" >> "${GITHUB_ENV}"
           echo "REA_PWNDBG_VENV_PATH=${core_pwndbg_venv}" >> "${GITHUB_ENV}"
           echo "REA_VERIFY_STRACE_COMMAND=$(command -v strace)" >> "${GITHUB_ENV}"
-      - name: Build and install the exact package in isolated runner storage
-        shell: bash
-        run: |
-          npm run build:cached
-          npm pack --ignore-scripts --json --pack-destination "${RUNNER_TEMP}" > "${RUNNER_TEMP}/rea-core-pack.json"
-          core_package_name=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[0].filename' "${RUNNER_TEMP}/rea-core-pack.json")
-          npm install --prefix "${RUNNER_TEMP}/rea-core-installed" --ignore-scripts --no-fund --no-audit "${RUNNER_TEMP}/${core_package_name}"
+      - name: Build the exact package
+        run: npm run build:cached
+      - name: Install the exact package with locked runtime dependencies
+        id: installed
+        uses: ./.github/actions/install-verifier-package
+        with:
+          pack-scripts: "false"
       - name: Verify installed CLI and MCP against the source-owned recording
         shell: bash
-        run: node scripts/verify-recorded-crash.mjs "${RUNNER_TEMP}/rea-core-installed/node_modules/rea-agents/scripts/rea.mjs"
+        env:
+          REA_VERIFY_SERVER_COMMAND: ${{ steps.installed.outputs.command }}
+        run: node scripts/verify-recorded-crash.mjs "$REA_VERIFY_SERVER_COMMAND"

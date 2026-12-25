@@ -1,10 +1,11 @@
 export function selectRecoveryRelease(input: {
+  runId: number;
   repository: string;
   version: string;
   run: unknown;
   jobs: unknown;
-  release: unknown;
-  tagSha: string;
+  release?: unknown;
+  tagSha?: string;
 }): {
   version: string;
   source_sha: string;
@@ -26,3 +27,4 @@ export function verifyRecoveryPackage(input: {
   runAttempt: number;
   integrity: string;
 }>;
+export function parseRecoveryJobs(input: unknown): unknown[];

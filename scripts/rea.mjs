@@ -1,179 +1,223 @@
 #!/usr/bin/env node
 
-import { access } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Route production MCP before importing Incur. Incur owns registration helpers
-// such as `mcp add`, while the MCP runtime serves the tool catalog over stdio
-// or, with `--http`, over streamable HTTP.
+import {
+  compiledRuntimeExists,
+  missingCompiledRuntimeMessage,
+} from "./lib/cli-compiled-runtime.mjs";
+import { prepareCliProcessEnvironment } from "./lib/cli-process-environment.mjs";
+import { unsupportedRuntimeMessage } from "./lib/runtime-admission.mjs";
+
 const args = process.argv.slice(2);
 const { default: packageJson } = await import("../package.json", {
   with: { type: "json" },
 });
-process.env.REA_PACKAGE_VERSION = packageJson.version;
-const isMcpEntry = args[0] === "--mcp" || args[0] === "mcp";
-const isMcpMode = isMcpEntry && args.length === 1;
-const isMcpDoctorMode = args[0] === "mcp" && args[1] === "doctor";
-// Only flags may follow the entry: `mcp add --http` stays Incur's `mcp add`,
-// while `mcp -h --http` reaches the HTTP entry's own help.
-const isMcpHttpMode =
-  isMcpEntry &&
-  (args[1]?.startsWith("-") ?? false) &&
-  args.slice(1).includes("--http");
-/** Exit status of a writer terminated by SIGPIPE (128 + 13). */
-const SIGPIPE_EXIT_STATUS = 141;
-// Set once the reader of CLI output has closed the pipe.
-let stdoutClosed = false;
+const unsupportedRuntime = unsupportedRuntimeMessage(
+  packageJson.engines?.node,
+  process.versions.node,
+);
+if (unsupportedRuntime !== undefined) {
+  process.stderr.write(`${unsupportedRuntime}\n`);
+  process.exit(1);
+}
+prepareCliProcessEnvironment(
+  process.env,
+  process.platform,
+  packageJson.version,
+);
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
-// Windows home lookup throws for an empty USERPROFILE. Dependencies resolve
-// home during import, before REA's own resolver can apply its account fallback.
-if (process.platform === "win32" && process.env.USERPROFILE === "") {
-  delete process.env.USERPROFILE;
-}
-
-// Playwright's registry assumes one of its three desktop host platforms when
-// it chooses the browser cache directory. Termux reports `android`, although
-// its Node runtime and filesystem are POSIX-compatible. Keep the cache path
-// explicit so REA can start on Termux. Browser launch still requires a
-// caller-supplied Android-compatible Chromium executable.
-if (
-  process.platform === "android" &&
-  process.env.PLAYWRIGHT_BROWSERS_PATH === undefined
-) {
-  const cacheRoot =
-    process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? ".", ".cache");
-  process.env.PLAYWRIGHT_BROWSERS_PATH = join(cacheRoot, "ms-playwright");
-}
-
-const runtimeFiles =
-  isMcpMode || isMcpHttpMode
+const builtinArgumentRuntime = "dist/cli-runtime/cliBuiltinArguments.js";
+const builtinArguments = (await compiledRuntimeExists(packageRoot, [
+  builtinArgumentRuntime,
+]))
+  ? await import("../dist/cli-runtime/cliBuiltinArguments.js")
+  : undefined;
+const entry = builtinArguments?.classifyCliEntrypoint(args, process.env);
+const EXIT_DRAIN_GRACE_MS = 1_000;
+const SIGPIPE_EXIT_STATUS = 141;
+let stdoutClosed = false;
+let pendingStdoutWrite = Promise.resolve();
+const runtimeFiles = [
+  builtinArgumentRuntime,
+  ...(entry?.kind === "mcp-stdio" || entry?.kind === "mcp-http"
     ? ["dist/mcp/main.js"]
-    : isMcpDoctorMode
+    : entry?.kind === "mcp-doctor"
       ? ["dist/mcp/main.js", "dist/cli-runtime/mcpDoctor.js"]
       : [
           "dist/cli-runtime/cli.js",
-          "dist/cli-runtime/cliOutput.js",
+          "dist/cli-runtime/cliOneShot.js",
           "dist/cli-runtime/cliResultOutput.js",
-        ];
+        ]),
+];
 
-if (!(await compiledRuntimeExists(runtimeFiles))) {
-  process.stderr.write(
-    `REA's compiled runtime is missing. Run \`npm ci && npm run build:cached\` in ${packageRoot} to install dependencies and build REA, then restart it. If this is an installed package, reinstall rea-agents.\n`,
-  );
+if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
+  process.stderr.write(missingCompiledRuntimeMessage(packageRoot));
   process.exitCode = 1;
-} else if (isMcpMode) {
+} else if (
+  args.length === 1 &&
+  args[0] === "--version" &&
+  process.env.COMPLETE === undefined &&
+  process.env.REA_LOG_LEVEL === undefined &&
+  (await compiledRuntimeExists(packageRoot, [
+    "dist/generatedPackageMetadata.js",
+  ]))
+) {
+  const { PACKAGE_METADATA } =
+    await import("../dist/generatedPackageMetadata.js");
+  guardClosedStdout();
+  writeStdout(`${PACKAGE_METADATA.version}\n`);
+  await pendingStdoutWrite;
+} else if (entry?.kind === "mcp-stdio") {
   const { runEntrypoint } = await import("../dist/mcp/main.js");
   await runEntrypoint();
-} else if (isMcpHttpMode) {
+} else if (entry?.kind === "mcp-http") {
   const { runMcpHttpEntrypoint } = await import("../dist/mcp/main.js");
-  await runMcpHttpEntrypoint(args.slice(1));
-} else if (isMcpDoctorMode) {
+  await runMcpHttpEntrypoint(entry.command);
+} else if (entry?.kind === "mcp-doctor") {
   guardClosedStdout();
-  const { runProductionMcpDoctorCli } =
-    await import("../dist/cli-runtime/mcpDoctor.js");
-  const result = await runProductionMcpDoctorCli(args.slice(2), {
-    dispatcherPath: fileURLToPath(import.meta.url),
-    packageRoot,
-  });
-  writeStdout(result.output);
-  process.exitCode = result.exitCode;
-} else {
-  const { cliConfigurationError, createCli } =
-    await import("../dist/cli-runtime/cli.js");
-  const { createCliResultOutput } =
-    await import("../dist/cli-runtime/cliResultOutput.js");
-  const {
-    normalizeCliArguments,
-    renderCliOutputArgumentError,
-    renderEmptyFilteredCliOutput,
-    validateCliOutputArguments,
-  } = await import("../dist/cli-runtime/cliOutput.js");
-  guardClosedStdout();
-  const cliArgs = normalizeCliArguments(args);
-  const outputArguments = validateCliOutputArguments(cliArgs);
-  const configurationError = cliConfigurationError(process.env);
-  if (configurationError !== undefined) {
-    process.stderr.write(`${configurationError}\n`);
-    process.exitCode = 1;
-  } else if (!outputArguments.ok) {
-    writeStdout(renderCliOutputArgumentError(outputArguments));
-    process.exitCode = 1;
-  } else {
-    let wroteOutput = false;
-    const resultOutput = createCliResultOutput(cliArgs, process.stdout);
-    try {
-      await createCli(process.env, resultOutput).serve(cliArgs, {
-        stdout: (output) => {
-          if (resultOutput?.handled) {
-            if (resultOutput.failed && !stdoutClosed)
-              process.stderr.write(output);
-            return;
-          }
-          if (output.length > 0) wroteOutput = true;
-          writeStdout(output);
-        },
-        // A command failure caused by the closed pipe keeps the pipe's status.
-        exit: (code) => process.exit(stdoutClosed ? SIGPIPE_EXIT_STATUS : code),
-      });
-    } catch (cause) {
-      if (wroteOutput) throw cause;
-      const recovered = await resultOutput
-        ?.recoverFormattingFailure(cause)
-        .catch((writeFailure) => {
-          // Recovery writes outside Incur's command boundary. A reader that
-          // declined this document keeps the same quiet SIGPIPE outcome.
-          if (!stdoutClosed) throw writeFailure;
-          return true;
-        });
-      if (!recovered) throw cause;
-      process.exitCode = stdoutClosed ? SIGPIPE_EXIT_STATUS : 1;
-    }
-    if (!wroteOutput && !resultOutput?.handled)
-      writeStdout(renderEmptyFilteredCliOutput(cliArgs) ?? "");
+  const { arguments: doctorCliArguments, timings: timingRequested } = entry;
+  const started = performance.now();
+  try {
+    const { runProductionMcpDoctorCli } =
+      await import("../dist/cli-runtime/mcpDoctor.js");
+    const result = await runProductionMcpDoctorCli(doctorCliArguments, {
+      dispatcherPath: fileURLToPath(import.meta.url),
+      packageRoot,
+      stdoutIsTerminal: process.stdout.isTTY === true,
+    });
+    writeStdout(result.output);
+    process.exitCode = result.exitCode;
+  } finally {
+    if (timingRequested)
+      process.stderr.write(
+        `${JSON.stringify({ rea_timings: { version: 1, command_ms: Math.round(performance.now() - started) } })}\n`,
+      );
   }
+} else {
+  const { runOneShotCli } = await import("../dist/cli-runtime/cliOneShot.js");
+  guardClosedStdout();
+  let dispatchFailure;
+  let closeCliResources;
+  let exiting = false;
+  try {
+    await runOneShotCli(args, {
+      environment: process.env,
+      persistentUserConfig: true,
+      runtime: {
+        packageName: packageJson.name,
+        packageVersion: packageJson.version,
+        versions: process.versions,
+        platform: process.platform,
+        architecture: process.arch,
+      },
+      stdoutIsTerminal: process.stdout.isTTY === true,
+      resultDestination: process.stdout,
+      closedStdoutStatus: SIGPIPE_EXIT_STATUS,
+      writeStdout,
+      finishStdout: () => pendingStdoutWrite,
+      writeStderr: (text) => {
+        process.stderr.write(text);
+      },
+      stdoutClosed: () => stdoutClosed,
+      exitCode: () =>
+        typeof process.exitCode === "number" ? process.exitCode : 0,
+      setExitCode: (code) => {
+        process.exitCode = code;
+      },
+      ownCliResources: (close) => {
+        closeCliResources = close;
+      },
+      exitRequested: () => exiting,
+      exit: (code, finishOutput) => {
+        if (exiting) return;
+        exiting = true;
+        void (async () => {
+          let status = code;
+          try {
+            await closeCliResources();
+          } catch (cleanup) {
+            process.stderr.write(
+              `Failed to close CLI resources: ${cleanupFailureText(cleanup)}\n`,
+            );
+            if (status === 0) status = 1;
+          }
+          try {
+            await finishOutput();
+          } catch (cause) {
+            if (!stdoutClosed)
+              process.stderr.write(`${cleanupFailureText(cause)}\n`);
+            if (status === 0) status = 1;
+          }
+          process.exitCode = stdoutClosed ? SIGPIPE_EXIT_STATUS : status;
+          setTimeout(
+            () => process.exit(process.exitCode),
+            EXIT_DRAIN_GRACE_MS,
+          ).unref();
+        })();
+      },
+    });
+  } catch (cause) {
+    if (isClosedReaderFailure(cause)) {
+      stdoutClosed = true;
+      process.exitCode = SIGPIPE_EXIT_STATUS;
+    }
+    dispatchFailure =
+      cause === undefined
+        ? new Error("CLI dispatch failed without a rejection reason")
+        : cause;
+  } finally {
+    try {
+      await closeCliResources?.();
+    } catch (cleanup) {
+      if (!exiting) {
+        if (dispatchFailure === undefined) {
+          process.stderr.write(
+            `Failed to close CLI resources: ${cleanupFailureText(cleanup)}\n`,
+          );
+          if (process.exitCode === undefined || process.exitCode === 0)
+            process.exitCode = 1;
+        } else {
+          dispatchFailure = new AggregateError(
+            [dispatchFailure, cleanup],
+            "CLI dispatch failed and the JavaScript analysis worker remained owned",
+          );
+        }
+      }
+    }
+  }
+  if (
+    !exiting &&
+    dispatchFailure !== undefined &&
+    !(stdoutClosed && isClosedReaderFailure(dispatchFailure))
+  )
+    throw dispatchFailure;
 }
 
-/**
- * A reader that closes the pipe early, as `rea ... | head` does, has declined
- * the rest of the output. Stop writing without reporting a failure, and exit
- * with the status a SIGPIPE-terminated writer reports. MCP stdio keeps its own
- * client lifecycle.
- */
+function cleanupFailureText(cleanup) {
+  if (cleanup instanceof Error) return cleanup.stack ?? cleanup.message;
+  return String(cleanup);
+}
+
 function guardClosedStdout() {
   process.stdout.on("error", (cause) => {
-    if (cause?.code === "EPIPE") {
+    if (isClosedReaderFailure(cause)) {
       stdoutClosed = true;
       process.exitCode = SIGPIPE_EXIT_STATUS;
       return;
     }
-    // Other failures stay unhandled unless a pending JSON write reports them.
     if (process.stdout.listenerCount("error") === 1) throw cause;
   });
 }
 
+function isClosedReaderFailure(cause) {
+  return cause?.code === "EPIPE" || cause?.code === "ENOTCONN";
+}
+
 function writeStdout(output) {
-  if (!stdoutClosed) process.stdout.write(output);
-}
-
-async function compiledRuntimeExists(paths) {
-  for (const path of paths) {
-    try {
-      await access(resolve(packageRoot, path));
-    } catch (cause) {
-      if (isMissing(cause)) return false;
-      throw cause;
-    }
-  }
-  return true;
-}
-
-function isMissing(cause) {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    cause.code === "ENOENT"
-  );
+  if (stdoutClosed || output.length === 0) return;
+  pendingStdoutWrite = new Promise((done) => {
+    process.stdout.write(output, () => done());
+  });
 }

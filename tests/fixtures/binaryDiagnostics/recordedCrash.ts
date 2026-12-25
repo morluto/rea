@@ -4,8 +4,6 @@ import {
   type RecordedCrashArchitecture,
 } from "../../../src/domain/native/recordedCrash.js";
 
-// One note is a 12-byte header, the "CORE\0" owner padded to 8 bytes, then the
-// descriptor. The first note starts at the end of the owned header and phdr.
 const NOTE_START = 0x80;
 const OWNER_START = NOTE_START + 12;
 const DESCRIPTOR_START = OWNER_START + 8;
@@ -13,7 +11,6 @@ const NOTE_HEADER_BYTES = 20;
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
 
-/** Source-owned observation seam; these bytes do not simulate a verified ELF engine. */
 export const recordedCrashFixture = (
   path = "/artifacts/source-owned.core",
   architecture: RecordedCrashArchitecture = "x86_64-little-endian",
@@ -23,7 +20,6 @@ export const recordedCrashFixture = (
   const descriptor = Buffer.alloc(profile.prstatusBytes);
   descriptor.writeInt32LE(123, 32);
   descriptor.writeInt16LE(11, 12);
-  // One distinguishable register carries a full uint64 so retention is asserted.
   descriptor.writeBigUInt64LE(
     0x1122334455667788n,
     profile.registerOffset + 14 * profile.registerBytes,
@@ -42,6 +38,7 @@ export const recordedCrashFixture = (
       {
         index: 0,
         type: "PT_NOTE",
+        type_id: 4,
         header_location: { offset: "0x40", bytes: "0x38" },
         offset: "0x80",
         file_size: hex(noteBytes),
@@ -58,6 +55,7 @@ export const recordedCrashFixture = (
         index: 0,
         segment_index: 0,
         type: "NT_PRSTATUS",
+        type_id: 1,
         location: { offset: hex(NOTE_START), bytes: hex(noteBytes) },
         owner_location: { offset: hex(OWNER_START), bytes: "0x5" },
         owner_bytes_base64: Buffer.from("CORE\0").toString("base64"),
@@ -102,7 +100,6 @@ export const recordedCrashFixture = (
   };
 };
 
-/** Source-owned SIGSEGV descriptor for scalar/source binding regressions. */
 export const recordedCrashSignalFixture = (
   path?: string,
   architecture: RecordedCrashArchitecture = "x86_64-little-endian",
@@ -127,6 +124,7 @@ export const recordedCrashSignalFixture = (
     index: 1,
     segment_index: 0,
     type: "NT_SIGINFO",
+    type_id: 0x53494749,
     location: { offset: hex(signalNoteStart), bytes: hex(signalNoteBytes) },
     owner_location: { offset: hex(signalNoteStart + 12), bytes: "0x5" },
     owner_bytes_base64: Buffer.from("CORE\0").toString("base64"),
@@ -149,7 +147,6 @@ export const recordedCrashSignalFixture = (
   return value;
 };
 
-/** Source-owned ELF64 NT_FILE descriptor with exact pathname bytes. */
 export const recordedCrashFileMappingFixture = (
   paths: readonly Buffer[],
   path?: string,
@@ -170,6 +167,7 @@ export const recordedCrashFileMappingFixture = (
     {
       ...note,
       type: "NT_FILE",
+      type_id: 0x46494c45,
       location: { offset: hex(NOTE_START), bytes: hex(bytes) },
       descriptor_location: {
         offset: hex(DESCRIPTOR_START),
@@ -187,7 +185,6 @@ export const recordedCrashFileMappingFixture = (
   return value;
 };
 
-/** Construct only the original byte ranges consumed by the provider protocol tests. */
 export const recordedCrashFixtureBytes = (value: RecordedCrash): Buffer => {
   const bytes = Buffer.alloc(value.artifact.bytes);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
@@ -202,7 +199,7 @@ export const recordedCrashFixtureBytes = (value: RecordedCrash): Buffer => {
   bytes.writeUInt16LE(value.segments.length, 56);
   for (const segment of value.segments) {
     const start = Number(BigInt(segment.header_location.offset));
-    bytes.writeUInt32LE(segment.type === "PT_NOTE" ? 4 : 0, start);
+    bytes.writeUInt32LE(segment.type_id, start);
     bytes.writeUInt32LE(Number(BigInt(segment.flags)), start + 4);
     for (const [field, offset] of [
       [segment.offset, 8],
@@ -221,14 +218,7 @@ export const recordedCrashFixtureBytes = (value: RecordedCrash): Buffer => {
       Number(BigInt(note.descriptor_location.bytes)),
       start + 4,
     );
-    bytes.writeUInt32LE(
-      note.type === "NT_PRSTATUS"
-        ? 1
-        : note.type === "NT_FILE"
-          ? 0x46494c45
-          : 0x53494749,
-      start + 8,
-    );
+    bytes.writeUInt32LE(note.type_id, start + 8);
     Buffer.from(note.owner_bytes_base64, "base64").copy(
       bytes,
       Number(BigInt(note.owner_location.offset)),
@@ -247,7 +237,6 @@ export const RECORDED_CRASH_TEST_PROVIDER = {
   version: "1",
 } as const;
 
-/** Source-owned debugger representation with deliberately unreported permission flags. */
 export const recordedCrashDebuggerFixture = (): Extract<
   RecordedCrash["debugger"],
   { status: "available" }
