@@ -159,6 +159,20 @@ describe("Ren'Py archive layout", () => {
     ]);
   });
 
+  it("lists conflicting and deeply nested names by index", async () => {
+    const { entries } = await layout([
+      { name: "a", segments: [segment(25, 25)] },
+      { name: "A/b.txt", segments: [segment(50, 25)] },
+      { name: `${"x/".repeat(30_000)}y`, segments: [segment(75, 25)] },
+    ]);
+    expect(entries.map(({ path }) => path)).toEqual([
+      "a",
+      "unnamed/000001.bin",
+      "unnamed/000002.bin",
+    ]);
+    expect(entries[1]?.metadata.stored_name).toBe("A/b.txt");
+  });
+
   it("lists unsafe and repeated names by index", async () => {
     const { entries, limitations } = await layout([
       { name: "../evil.py", segments: [segment(25, 25)] },

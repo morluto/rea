@@ -27,9 +27,13 @@ count, index offset, stored index size and `index_key`, the value that version
 encrypt the files.
 
 Each member's `format_metadata` (`kind: "renpy-archive-entry"`) gives its index,
-stored name and segment count. A member with an unsafe name such as `../file`, or
-a name already used (ignoring case and Unicode composition), is listed as `unnamed/<index>.bin`, or under
-`unnamed-2` and so on when the archive already uses that name.
+stored name and segment count.
+
+A member is listed as `unnamed/<index>.bin` when it has an unsafe name such as
+`../file`, a name already used (ignoring case and Unicode composition), or a name
+that would make one path both a file and a folder. The same applies to a name with
+more than 64 parts, and to names that would add more than 262,144 folders. The
+directory is `unnamed-2` and so on when the archive already uses `unnamed`.
 
 Some indexes split a file over several ranges or keep its first bytes in the
 index. These members are listed, but their bytes are not extracted. They have no

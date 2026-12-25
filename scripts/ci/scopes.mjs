@@ -287,6 +287,7 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/RenpyArchiveArtifactReader*.ts",
     "src/domain/renpyArchive*.ts",
+    "src/domain/memberPathClaims*.ts",
     "src/domain/formatMetadata/renpyArchiveMetadata.ts",
     "src/artifacts/renpyIndexPickle.ts",
     "docs/guides/artifacts/renpy-archives.md",

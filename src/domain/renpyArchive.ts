@@ -1,4 +1,3 @@
-import { logicalPathNfc } from "./artifactIdentity.js";
 import type {
   RenpyArchiveEntryMetadata,
   RenpyArchiveMetadata,
@@ -8,7 +7,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "./parseFailure.js";
-import { isPortablePathSegment } from "./portablePathSegment.js";
+import { MemberPathClaims } from "./memberPathClaims.js";
 import { unaccountedBytes } from "./unaccountedBytes.js";
 
 export const RENPY_ARCHIVE_FORMAT = "renpy-archive";
@@ -139,16 +138,9 @@ export const layoutRenpyArchive = async (
   },
   isPadding: (offset: number) => Promise<boolean>,
 ): Promise<RenpyArchiveLayout> => {
-  const used = new Set<string>();
-  const paths = index.files.map(({ name }) => {
-    const path = logicalPathNfc(name);
-    const key = logicalPathNfc(path.toLowerCase());
-    if (used.has(key) || !path.split("/").every(isPortablePathSegment))
-      return undefined;
-    used.add(key);
-    return path;
-  });
-  const fallbackDirectory = unusedDirectory(used);
+  const claims = new MemberPathClaims();
+  const paths = index.files.map(({ name }) => claims.claim(name));
+  const fallbackDirectory = claims.unusedDirectory();
   const extents: Extent[] = [
     { offset: 0, size: header.bytes },
     { offset: header.indexOffset, size: index.storedBytes },
@@ -189,7 +181,7 @@ export const layoutRenpyArchive = async (
   );
   if (renamed > 0)
     limitations.push(
-      `${String(renamed)} Ren'Py archive member(s) have a repeated or unsafe name and are listed by index.`,
+      `${String(renamed)} Ren'Py archive member(s) have a repeated, conflicting, unsafe or too deeply nested name and are listed by index.`,
     );
   for (const extent of await paddingExtents(extents, isPadding))
     extents.push(extent);
@@ -211,15 +203,6 @@ export const layoutRenpyArchive = async (
       file_count: index.files.length,
     },
   };
-};
-
-const unusedDirectory = (used: ReadonlySet<string>): string => {
-  const roots = new Set<string>();
-  for (const path of used) roots.add(path.split("/", 1)[0]!);
-  let name = "unnamed";
-  for (let suffix = 2; roots.has(name); suffix++)
-    name = `unnamed-${String(suffix)}`;
-  return name;
 };
 
 interface PlacedSegment {
