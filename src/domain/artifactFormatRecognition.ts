@@ -91,6 +91,7 @@ import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import {
@@ -120,6 +121,7 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
   "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -453,6 +455,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "evtx" }
       : undefined,
   when("nettrace", hasNetTraceHeader),
+  when("windows-minidump", hasWindowsMinidumpSignature),
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)

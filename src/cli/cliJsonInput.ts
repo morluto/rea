@@ -49,6 +49,12 @@ const retainJsonInput = registerCliScopeCleanup(
   "JSON input cleanup failed",
 );
 
+type CliJsonInputFailure = {
+  readonly ok: false;
+  readonly kind: "invalid-inline" | "input-failure";
+  readonly error: JsonValue;
+};
+
 export const parseCliJsonInput = async (
   value: string,
   operation: string,
@@ -58,11 +64,11 @@ export const parseCliJsonInput = async (
     readonly stdin?: Readable;
   },
 ): Promise<
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: JsonValue }
+  { readonly ok: true; readonly value: unknown } | CliJsonInputFailure
 > => {
-  const cancelled = (cause: unknown) => ({
-    ok: false as const,
+  const cancelled = (cause: unknown): CliJsonInputFailure => ({
+    ok: false,
+    kind: "input-failure",
     error: {
       error: "Application workflow failed",
       ...projectAnalysisError(cancelledBy(operation, carriedReason(cause))),
@@ -79,6 +85,7 @@ export const parseCliJsonInput = async (
         ? { ok: true, value: sealed.value }
         : {
             ok: false,
+            kind: "input-failure",
             error: {
               error: "Application workflow failed",
               ...projectAnalysisError(sealed.error),
@@ -107,6 +114,7 @@ export const parseCliJsonInput = async (
       ? { ok: true, value: finalized.value }
       : {
           ok: false,
+          kind: "input-failure",
           error: {
             error: "Application workflow failed",
             ...projectAnalysisError(finalized.error),
@@ -335,7 +343,7 @@ const jsonFileCleanupError = (
   path: string,
   operation: string,
   failure: RegularFileCleanupFailure,
-) => {
+): CliJsonInputFailure => {
   const cleanup = new ProviderCleanupError(
     "json-input-file",
     [path],
@@ -349,7 +357,8 @@ const jsonFileCleanupError = (
   );
   const primary = jsonFileCleanupPrimary(path, operation, failure);
   return {
-    ok: false as const,
+    ok: false,
+    kind: "input-failure",
     error: {
       error: "Application workflow failed",
       ...projectAnalysisError(
@@ -399,19 +408,24 @@ const jsonFileReadError = (
   path: string,
   operation: string,
   failure: ReturnType<typeof observeReadFailure>,
-) => {
+): CliJsonInputFailure => {
   if (!failure.physical) {
     if (
       ["{", "["].includes(path.trimStart()[0] ?? "") &&
       cannotBeAnExistingFile(failure.code) &&
       !hasExplicitJsonFileExtension(path)
     )
-      return { ok: false as const, error: inputError(operation) };
+      return {
+        ok: false,
+        kind: "invalid-inline",
+        error: inputError(operation),
+      };
     if (!(failure.cause instanceof Error) || failure.code === undefined)
       throw failure.cause;
   }
   return {
-    ok: false as const,
+    ok: false,
+    kind: "input-failure",
     error: {
       error: "Application workflow failed",
       ...projectAnalysisError(jsonFileReadFailure(path, operation, failure)),
