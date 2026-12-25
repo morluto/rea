@@ -30,7 +30,7 @@ import {
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
-import { hasTrxHeaderPrefix } from "./firmware/trx.js";
+import { hasTrxHeaderPrefix, parseTrxLayout } from "./firmware/trx.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
 import {
@@ -353,7 +353,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
-  when("trx", hasTrxHeaderPrefix),
+  ({ prefix, fileSize }) => {
+    if (!hasTrxHeaderPrefix(prefix)) return undefined;
+    return parseTrxLayout(prefix, fileSize).ok
+      ? { state: "recognized", format: "trx" }
+      : { state: "signature", format: "trx" };
+  },
   ({ prefix, fileSize }) => {
     if (!hasNsoMagic(prefix, fileSize)) return undefined;
     const header = parseNsoHeader(prefix, fileSize);

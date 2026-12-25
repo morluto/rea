@@ -809,6 +809,14 @@ it.each([
     },
     fallback: recognizedFormat("nso"),
   },
+  {
+    label: "a TRX signature without a valid layout",
+    prepare: (bytes: Buffer) => {
+      bytes.write("HDR0", 0, "ascii");
+      bytes.writeUInt16LE(1, 14);
+    },
+    fallback: recognizedFormat("trx"),
+  },
 ])(
   "keeps $label until a pending ISO descriptor is resolved",
   ({ prepare, fallback }) => {
@@ -1038,6 +1046,7 @@ it.each(["readme.txt", "report--NRO0"])(
 it.each([
   ["nro", buildNro],
   ["nso", buildNso],
+  ["trx", () => buildTrxImage()],
 ] as const)(
   "recognizes a complete %s without reading an unrelated ISO descriptor",
   (format, build) => {

@@ -4,7 +4,9 @@
 image (router firmware for Asus, Netgear, Linksys and OpenWrt `bcm47xx`
 builds, often named `*.trx`) by its little-endian `"HDR0"` magic at byte
 offset 0 together with a header version of 1 or 2, independent of the file
-name. Four ASCII bytes alone are not claimed.
+name. Four ASCII bytes alone are not claimed. When the header's length or
+offsets do not fit the file, a later format that matches, such as an ISO 9660
+image, takes precedence.
 
 REA reads the header offline, checks its CRC-32 and exposes each partition as
 its stored bytes. It does not decompress the LZMA loader or kernel, mount the
