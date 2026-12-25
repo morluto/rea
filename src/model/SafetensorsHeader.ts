@@ -279,7 +279,15 @@ const declaredCountOf = (value: HeaderValue | undefined): string | null => {
     : null;
 };
 
-export const readSafetensorsIndex = async (reader: ModelHeaderReader) => {
+type SafetensorsIndexProgress = {
+  readonly metadata: ModelMetadata[];
+  onMappingsStart(limitations: readonly string[]): void;
+};
+
+export const readSafetensorsIndex = async (
+  reader: ModelHeaderReader,
+  progress: SafetensorsIndexProgress,
+) => {
   const budget = new ModelReportBudget();
   reader.guarantee(reader.size);
   budget.charge(2 * reader.size);
@@ -303,7 +311,16 @@ export const readSafetensorsIndex = async (reader: ModelHeaderReader) => {
       "metadata.total_size must be an unsigned 64-bit integer",
     );
   const declaredParameters = declaredCountOf(parameters);
-  const metadata: ModelMetadata[] = [];
+  const limitations = [
+    "Only the selected index was read. Shard names, total size and total parameters are declarations. Counts group exact reference strings. No shard files, tensor ranges or weights were verified.",
+    ...(parameters !== undefined && declaredParameters === null
+      ? [
+          "metadata.total_parameters is not an unsigned 64-bit integer, so its value was omitted.",
+        ]
+      : []),
+  ];
+  progress.onMappingsStart(limitations);
+  const { metadata } = progress;
   const counts = new Map<string, number>();
   const add = (key: string, value: string | number, pointer: string | null) => {
     budget.charge(256 + 2 * key.length + 2 * (pointer?.length ?? 0));
@@ -356,14 +373,7 @@ export const readSafetensorsIndex = async (reader: ModelHeaderReader) => {
       declared_total_size: size?.toString() ?? null,
       declared_total_parameters: declaredParameters,
     },
-    limitations: [
-      "Only the selected index was read. Shard names, total size and total parameters are declarations. Counts group exact reference strings. No shard files, tensor ranges or weights were verified.",
-      ...(parameters !== undefined && declaredParameters === null
-        ? [
-            "metadata.total_parameters is not an unsigned 64-bit integer, so its value was omitted.",
-          ]
-        : []),
-    ],
+    limitations,
   };
 };
 

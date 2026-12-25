@@ -547,7 +547,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           })
         : {
             ...(format === "safetensors-index"
-              ? await readSafetensorsIndex(reader)
+              ? await readSafetensorsIndex(reader, {
+                  metadata: partial.metadata,
+                  onMappingsStart: (limitations) => {
+                    partial.coverage.metadata = "partial";
+                    partial.limitations.push(...limitations);
+                  },
+                })
               : await readSafetensorsHeader(reader)),
             unindexed_bytes: 0,
           };

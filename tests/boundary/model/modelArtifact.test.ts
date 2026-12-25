@@ -19,7 +19,10 @@ import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 import { GgufHeader } from "../../../src/model/GgufHeader.js";
 import { createModelArtifactService } from "../../../src/composition/model.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { modelArtifactSchema } from "../../../src/domain/model/modelArtifact.js";
+import {
+  modelArtifactPartialSchema,
+  modelArtifactSchema,
+} from "../../../src/domain/model/modelArtifact.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   ggufFixture,
@@ -2313,6 +2316,51 @@ it("retains shard index facts when the selected path disappears after parsing", 
       declared_total_size: "9007199254740993",
       declared_total_parameters: "9007199254740995",
     },
+  });
+});
+
+it("retains checked shard mappings when a later mapping exceeds report capacity", async () => {
+  const entries = Array.from(
+    { length: 80_000 },
+    (_, index) => `"t${String(index)}":"one.safetensors"`,
+  );
+  const result = await inspectFixtureHeader(
+    Buffer.from(`{"weight_map":{${entries.join(",")}}}`),
+  );
+  if (result.ok) throw new Error("Oversized shard index was accepted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+  });
+  const partial = modelArtifactPartialSchema.parse(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  );
+  expect(partial).toMatchObject({
+    format: "safetensors-index",
+    coverage: { header: "partial", metadata: "partial" },
+  });
+  expect(partial.shard_index).toBeUndefined();
+  expect(partial.limitations).toContainEqual(
+    expect.stringContaining("Only the selected index was read."),
+  );
+  expect(partial.metadata.length).toBeGreaterThan(0);
+  expect(partial.metadata.length).toBeLessThan(entries.length);
+  expect(partial.metadata.at(-1)).toMatchObject({
+    key: `weight_map.t${String(partial.metadata.length - 1)}`,
+    value: "one.safetensors",
+  });
+});
+
+it("retains checked shard mappings when a later reference is refused", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.from('{"weight_map":{"a":"one.safetensors","b":"two.bin"}}'),
+  );
+  if (result.ok) throw new Error("Unsupported shard reference was accepted");
+  expect(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  ).toMatchObject({
+    coverage: { metadata: "partial" },
+    metadata: [{ key: "weight_map.a", value: "one.safetensors" }],
   });
 });
 

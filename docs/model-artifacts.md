@@ -90,7 +90,8 @@ budgets. Both hash modes cover only the selected index.
 Look up `weight_map.output.weight` in the metadata collection. Each
 `SHARD_REFERENCE` row carries the original string and JSON pointer.
 Derived `SHARD_TENSOR_COUNT` rows use `shard_counts.<filename>` and group
-exact strings. Page these rows through the retained metadata view. No
+exact strings. Page these rows through the retained metadata view. If the read stops at a
+later mapping, partial Evidence keeps the rows already checked. No
 shard is opened. Tensor rows are empty and `totals.parameter_count` and
 `totals.tensor_bytes` are null because the index supplies no physical tensor
 descriptors.
