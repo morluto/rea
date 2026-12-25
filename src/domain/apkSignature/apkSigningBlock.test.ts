@@ -588,4 +588,41 @@ describe("classic ZIP disk declarations", () => {
       error: { kind: "malformed-zip", offset: eocd + 8 },
     });
   });
+
+  it("rejects short readRange reads on ZIP tail and APK signing block as read-coverage integrity failures", async () => {
+    const bytes = apkWithBlock([
+      { id: APK_BLOCK_ID.signatureV2, value: [1, 2, 3, 4] },
+    ]);
+    const full = bufferByteSource(bytes, 4);
+    await expect(
+      parseZipTailFromReader({
+        ...full,
+        readRange: async (offset, length) =>
+          (await full.readRange(offset, length)).subarray(0, length - 1),
+      }),
+    ).rejects.toMatchObject({
+      _tag: "ArtifactOperationError",
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+
+    const tail = await parseZipTailFromReader(full);
+    if (!tail.ok) throw new Error("Expected valid tail");
+    await expect(
+      locateApkSigningBlockFromReader(
+        {
+          ...full,
+          readRange: async (offset, length) =>
+            offset === 10
+              ? (await full.readRange(offset, length)).subarray(0, length - 1)
+              : full.readRange(offset, length),
+        },
+        tail.value.tail,
+      ),
+    ).rejects.toMatchObject({
+      _tag: "ArtifactOperationError",
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  });
 });

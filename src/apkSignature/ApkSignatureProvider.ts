@@ -17,6 +17,7 @@ import {
   withStableArtifactHandle,
   assertArtifactReadActive,
   ArtifactResourceScope,
+  readAdmittedRange,
   type StableArtifactHandle,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -409,12 +410,17 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     artifact: { path: string; sha256: string; bytes: number },
     budgets: ApkSignatureBudgetValues,
   ): Promise<Result<ApkSignatureExecution, AnalysisError>> {
-    const tailRead = await parseZipTailFromReader(handle);
+    const coveredHandle: StableArtifactHandle = {
+      ...handle,
+      readRange: (offset, length) =>
+        readAdmittedRange("APK", handle, offset, length),
+    };
+    const tailRead = await parseZipTailFromReader(coveredHandle);
     if (!tailRead.ok)
       return err(mapApkBlockError(tailRead.error, artifact.path));
     const { tail, eocdBytes } = tailRead.value;
     const block = await locateApkSigningBlockFromReader(
-      handle,
+      coveredHandle,
       tail,
       budgets.max_signing_block_pairs,
     );
@@ -423,12 +429,14 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     const centralDirectory =
       tail.centralDirectorySize === 0
         ? new Uint8Array(0)
-        : await handle.readRange(
+        : await readAdmittedRange(
+            "APK central directory",
+            handle,
             tail.centralDirectoryOffset,
             tail.centralDirectorySize,
           );
     const v1Read = await readV1(
-      handle,
+      coveredHandle,
       centralDirectory,
       tail,
       block.value,
@@ -475,7 +483,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       );
 
     const matcher = await buildDigestMatcher(
-      handle,
+      coveredHandle,
       tail,
       block.value?.blockStart ?? null,
       centralDirectory,

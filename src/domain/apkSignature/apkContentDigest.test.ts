@@ -158,4 +158,29 @@ describe("computeApkContentDigest", () => {
       expect(maxReadLength).toBeLessThanOrEqual(1024 * 1024);
     }
   });
+
+  it("rejects short readRange reads during digest computation as read-coverage integrity failures", async () => {
+    const bytes = withBlock();
+    const tail = await parseZipTailFromReader(bufferByteSource(bytes, 4));
+    if (!tail.ok) throw new Error("bad fixture");
+    await expect(
+      computeApkContentDigestStreaming(
+        {
+          size: bytes.length,
+          readRange: async (offset, length) =>
+            bytes.subarray(offset, offset + Math.max(0, length - 1)),
+        },
+        {
+          tail: tail.value.tail,
+          blockStart: ENTRIES.length,
+          algorithm: "sha256",
+        },
+        nodeSha2Hash,
+      ),
+    ).rejects.toMatchObject({
+      _tag: "ArtifactOperationError",
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  });
 });
