@@ -11,6 +11,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { mcpTextValue } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
@@ -54,6 +55,8 @@ const transport = new StdioClientTransport({
   env: environment,
   stderr: "pipe",
 });
+root.releaseAfter(() => client.close());
+root.releaseAfter(() => transport.close());
 let transportDiagnostics = "";
 transport.stderr?.on("data", (chunk) => {
   transportDiagnostics = (transportDiagnostics + chunk.toString()).slice(-4096);
@@ -571,6 +574,7 @@ try {
       }
       await assertEvmVerifierWorkerReleased(worker);
     },
+    root,
   );
   cases++;
   for (const phase of ["identity", "worker"]) {
@@ -589,6 +593,7 @@ try {
             );
           throw failure;
         },
+        root,
       ),
       (cause) => cause === failure,
     );
@@ -612,7 +617,7 @@ try {
     );
   });
   const controller = new AbortController();
-  try {
+  await withVerifierCleanup(async () => {
     await cancellationClient.connect(cancellationTransport);
     let settled = false;
     const cancelled = artifactMcpCall(
@@ -652,14 +657,14 @@ try {
     });
     await assertEvmVerifierWorkerReleased(worker);
     cases++;
-  } finally {
-    controller.abort();
-    try {
-      await cancellationClient.close();
-    } finally {
-      await cancellationTransport.close();
-    }
-  }
+  }, [
+    () => controller.abort(),
+    () =>
+      root.closeEarly([
+        () => cancellationClient.close(),
+        () => cancellationTransport.close(),
+      ]),
+  ]);
   for (const name of [
     "/lib.sol:L",
     "./lib.sol:L",
@@ -887,16 +892,10 @@ try {
     failures.push(new Error("MCP diagnostic output: " + transportDiagnostics));
   failures.push(cause);
 } finally {
-  for (const close of [
-    () => client.close(),
-    () => transport.close(),
-    () => root.release(),
-  ]) {
-    try {
-      await close();
-    } catch (cause) {
-      failures.push(cause);
-    }
+  try {
+    await root.release();
+  } catch (cause) {
+    failures.push(cause);
   }
 }
 const verifier = await completeVerifierRun(run);

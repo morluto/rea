@@ -18,6 +18,7 @@ import {
 } from "../../dist/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../dist/process/ProcessOwnership.js";
 import { readProcessRunTokens } from "../../dist/process/ProcessRunTokenObservations.js";
+import { onceConfirmed } from "./verifier-fixture.mjs";
 
 export async function createEvmVerifierGate(root, environment) {
   const preload = join(root, "worker-gate.mjs");
@@ -61,7 +62,12 @@ export async function createEvmVerifierGate(root, environment) {
   };
 }
 
-export async function withEvmVerifierCli(arguments_, environment, action) {
+export async function withEvmVerifierCli(
+  arguments_,
+  environment,
+  action,
+  fixture,
+) {
   const launched = await spawnOwnedProviderProcess({
     command: process.execPath,
     arguments: arguments_,
@@ -92,6 +98,13 @@ export async function withEvmVerifierCli(arguments_, environment, action) {
       timeout.abort();
     }
   };
+  const stop = fixture.releaseAfter(
+    onceConfirmed(async () => {
+      const stopped = await owner.stop();
+      assert.notEqual(stopped.status, "incomplete", JSON.stringify(stopped));
+      assert.equal(await waitForClose(1000), true, "CLI output remained open");
+    }),
+  );
   let result, failure, identity;
   const cleanupFailures = [];
   try {
@@ -121,20 +134,16 @@ export async function withEvmVerifierCli(arguments_, environment, action) {
       cleanupFailures.push(cause);
     }
     try {
-      const stopped = await owner.stop();
-      assert.notEqual(stopped.status, "incomplete", JSON.stringify(stopped));
-      assert.equal(await waitForClose(1000), true, "CLI output remained open");
+      await stop();
     } catch (cause) {
       cleanupFailures.push(cause);
     }
   }
   if (cleanupFailures.length > 0) {
-    const error = new AggregateError(
+    throw new AggregateError(
       [...(failure === undefined ? [] : [failure]), ...cleanupFailures],
       "CLI verifier cleanup failed",
     );
-    Object.defineProperty(error, "cleanupOwner", { value: owner });
-    throw error;
   }
   if (failure !== undefined) throw failure;
   return result;
