@@ -286,8 +286,12 @@ pool change or register store.
 
 MTASC can place a register update before the loop test and skip it on
 entry. REA prints the step in a `for` header when the back edge returns
-to that exact update. The initializer stays before the loop. A step that
-writes back to the same register can appear as `register2++` or `register2--`.
+to that exact update. The initializer stays before the loop. A conditional
+jump to the step becomes `continue` and a jump past the back edge becomes
+`break`. A nested counter first set in the body stays local to that part
+of the listing, since the outer loop can run zero times. If a later loop
+initializes the same register, its body gets a fresh declaration. A step
+that writes back to the same register can appear as `register2++` or `register2--`.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
