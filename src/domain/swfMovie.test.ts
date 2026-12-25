@@ -370,6 +370,46 @@ it("keeps a standalone JPEG after the legacy end and start markers", () => {
   );
 });
 
+it("accepts a GIF with only a local color table", () => {
+  const local = Buffer.from(
+    "474946383961030002007700002c0000000003000200800000000000000202845f003b",
+    "hex",
+  );
+  const result = decode(
+    swfMovie([swfTag(21, Buffer.concat([Buffer.of(52, 0), local]))]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images[0]?.metadata).toMatchObject({
+    conversion: "embedded",
+    image_format: "gif",
+    width: 3,
+    height: 2,
+  });
+  expect(result.value.images[0]?.bytes.equals(local)).toBe(true);
+});
+
+it("keeps a GIF trailer separate from the declared global color table", () => {
+  const { gif } = embeddedImages();
+  const id = Buffer.of(51, 0);
+  const missing = Buffer.from("474946383961030002008000003b", "hex");
+  const trailerInTable = Buffer.concat([gif.subarray(0, 18), Buffer.of(0x3b)]);
+  const oversized = Buffer.from(gif);
+  oversized[10] = 0xf7;
+  const bad = [missing, trailerInTable, oversized].map((image) =>
+    Buffer.concat([id, image]),
+  );
+  const result = decode(swfMovie(bad.map((b) => swfTag(21, b))));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.images).toHaveLength(bad.length);
+  for (const [index, entry] of result.value.images.entries()) {
+    expect(entry.metadata).toMatchObject({
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(bad[index]!)).toBe(true);
+  }
+});
+
 it("keeps malformed or unknown image records and subsequent scripts intact", () => {
   const { jpeg, png, gif } = embeddedImages();
   const size = Buffer.from(jpeg);

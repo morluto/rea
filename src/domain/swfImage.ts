@@ -61,6 +61,9 @@ const imageSize = (
       ? readPngHeaderDimensions(bytes)
       : undefined;
   if (bytes.length < 14 || bytes.at(-1) !== 0x3b) return;
+  const packed = bytes[10]!;
+  const tableBytes = packed & 0x80 ? 3 * (2 << (packed & 7)) : 0;
+  if (13 + tableBytes >= bytes.length) return;
   const reader = new BinaryReader(bytes, true, "swf");
   const width = reader.u16(6);
   const height = reader.u16(8);
