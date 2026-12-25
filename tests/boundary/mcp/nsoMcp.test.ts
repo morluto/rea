@@ -67,3 +67,41 @@ it("retains NSO segments while qualifying unexplained tails through compiled MCP
     }
   }
 });
+
+it("gives one retry size for successive NSO segment refusals", async () => {
+  const root = await createTestTempDirectory("rea-nso-budget-");
+  const path = join(root, "main.nso");
+  await writeFile(
+    path,
+    buildNso({
+      segments: [defaultText(), Buffer.alloc(64, 2), Buffer.alloc(8, 3)],
+      compress: [true, true, true],
+    }),
+  );
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "session,artifact",
+    REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+  });
+  await callOk(call, "open_binary", { path });
+  try {
+    const inspect = async (expanded_bytes: number) => {
+      const result = evidenceResult(
+        await call("inspect_artifact", { artifact_limits: { expanded_bytes } }),
+        artifactInspectionResultSchema,
+      );
+      return result.substeps[0]!.evidence.normalized_result;
+    };
+    for (const limit of [17, 130, 212]) {
+      const inventory = await inspect(limit);
+      expect(inventory.coverage.status).toBe("unknown");
+      expect(inventory.limitations.join(" ")).toContain("213 bytes");
+    }
+    const complete = await inspect(213);
+    expect(complete.coverage.status).toBe("complete");
+    expect(
+      complete.occurrences.map((entry) => entry.hash_status),
+    ).not.toContain("unavailable");
+  } finally {
+    await callOk(call, "close_binary");
+  }
+});

@@ -31,9 +31,17 @@ const amfValue = z.strictObject({
   parent: z.int().nonnegative().nullable(),
   key: z.union([z.string(), z.int().nonnegative()]).nullable(),
   encoding: z.literal(3).exactOptional(),
+  fixed: z.boolean().exactOptional(),
+  type_name: z.string().exactOptional(),
+  weak_keys: z.boolean().exactOptional(),
   kind: z.enum([
     "integer",
     "byte-array",
+    "vector-int",
+    "vector-uint",
+    "vector-double",
+    "vector-object",
+    "dictionary",
     "xml-document",
     "number",
     "boolean",
@@ -81,6 +89,31 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   amf: amfPacket.exactOptional(),
 });
 
+export const swfShapeMetadataSchema = z.strictObject({
+  kind: z.literal("swf-shape"),
+  character_id: z.int().min(1).max(0xffff).nullable(),
+  tag_code: z.literal([2, 22, 32, 83]),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),
+  conversion_limits: z
+    .array(
+      z.strictObject({
+        parameter: z.enum([
+          "artifact_limits.swf.tag_count",
+          "artifact_limits.swf.movie_bytes",
+          "artifact_limits.expanded_bytes",
+        ]),
+        effective: z.int().nonnegative(),
+        required_at_least: z.int().positive(),
+      }),
+    )
+    .min(1)
+    .max(2)
+    .exactOptional(),
+});
+export type SwfShapeMetadata = z.infer<typeof swfShapeMetadataSchema>;
+
 export const swfSoundMetadataSchema = z.strictObject({
   kind: z.literal("swf-sound"),
   character_id: z.int().min(1).max(0xffff),
@@ -91,6 +124,7 @@ export const swfSoundMetadataSchema = z.strictObject({
   sample_bits: z.literal([8, 16]),
   channels: z.literal([1, 2]),
   sample_count: z.int().min(0).max(0xffff_ffff),
+  wave_rate_hz: z.literal([5512, 11025, 22050, 44100]).exactOptional(),
   seek_samples: z.int().min(-32768).max(32767).nullable(),
 });
 export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;

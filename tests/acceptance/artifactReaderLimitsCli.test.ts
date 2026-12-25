@@ -22,6 +22,8 @@ import {
   androidVbmetaDescriptorCountOverflow,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
+import { buildAndroidSparseImage } from "../../src/domain/firmware/androidSparseImage.fixture.js";
+import { buildSyntheticAndroidDtbo } from "../fixtures/androidDtbo.js";
 import { buildRomfsImage } from "../../src/domain/firmware/romfs.fixture.js";
 import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import {
@@ -57,10 +59,7 @@ interface ReaderCase {
   readonly raised: ArtifactReaderLimitsInput;
   readonly parameter: string;
   readonly value: number;
-  readonly expansion?: {
-    readonly bytes: number;
-    readonly boundary: "capacity" | "memory";
-  };
+  readonly expansionBytes?: number;
 }
 
 const readers: readonly ReaderCase[] = [
@@ -85,7 +84,7 @@ const readers: readonly ReaderCase[] = [
 
   {
     format: "bun-standalone",
-    expansion: { bytes: 43, boundary: "capacity" },
+    expansionBytes: 43,
     create: () =>
       elfAppendedBunPayload(
         bunModuleGraphPayload({
@@ -120,7 +119,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "node-sea",
-    expansion: { bytes: 11, boundary: "memory" },
+    expansionBytes: 11,
     create: () =>
       nodeSeaElf({
         main: "first",
@@ -134,6 +133,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "godot-pck",
+    expansionBytes: 13,
     create: () =>
       buildGodotPck(2, [{ path: "res://main.gd", data: "extends Node\n" }]),
     lower: { godot: { directory_bytes: 1 } },
@@ -143,7 +143,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "deno-standalone",
-    expansion: { bytes: 8, boundary: "capacity" },
+    expansionBytes: 8,
     create: () =>
       denoElf(
         buildDenoSection({
@@ -161,7 +161,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "wxapkg",
-    expansion: { bytes: 7, boundary: "memory" },
+    expansionBytes: 7,
     create: () =>
       buildWxapkg([
         { path: "/app.js", data: "app" },
@@ -174,7 +174,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "iso9660",
-    expansion: { bytes: 25, boundary: "capacity" },
+    expansionBytes: 25,
     create: () =>
       buildIso9660Image({
         files: [
@@ -223,8 +223,27 @@ const readers: readonly ReaderCase[] = [
   },
 ];
 
-for (const { format, create, expansion } of readers) {
-  if (expansion === undefined) continue;
+const expansionCases = [
+  ...readers,
+  {
+    format: "android-dtbo",
+    create: () =>
+      buildSyntheticAndroidDtbo({ entries: [{ payload: Buffer.alloc(72) }] }),
+    expansionBytes: 72,
+  },
+  {
+    format: "android-sparse-image",
+    create: () =>
+      buildAndroidSparseImage({
+        blockSize: 4,
+        chunks: [{ type: "raw", data: Buffer.alloc(72) }],
+      }),
+    expansionBytes: 72,
+  },
+];
+
+for (const { format, create, expansionBytes } of expansionCases) {
+  if (expansionBytes === undefined) continue;
   test(`reports an exact ${format} expansion budget for a single retry`, async ({
     cli,
     workspace,
@@ -241,21 +260,21 @@ for (const { format, create, expansion } of readers) {
           JSON.stringify({ expanded_bytes }),
         ],
       });
-    const refused = await inspect(1);
+    const refused = await inspect(expansionBytes - 1);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
       details: {
-        boundary: expansion.boundary,
+        boundary: "capacity",
         reader_limit: {
           parameter: "artifact_limits.expanded_bytes",
-          effective_value: 1,
-          required_value: expansion.bytes,
+          effective_value: expansionBytes - 1,
+          required_value: expansionBytes,
           can_increase: true,
         },
       },
     });
-    const recovered = await inspect(expansion.bytes);
+    const recovered = await inspect(expansionBytes);
     expect(recovered.exitCode, recovered.stderr).toBe(0);
     expect(readInspection(recovered.json).inventory.manifest.root_format).toBe(
       format,

@@ -99,7 +99,9 @@ and the heap ranges that the TOC declares account for every heap byte: each
 file's data, each extended attribute's data, the TOC checksum, and the
 signature and x-signature blobs. Nonzero header bytes past the 28-byte header,
 bytes inside the declared compressed TOC extent after the TOC zlib stream, a
-`toc_length_uncompressed` that disagrees with the inflated TOC, and heap bytes
+`toc_length_uncompressed` that disagrees with the inflated TOC, a stored TOC
+checksum that differs from the digest of the compressed TOC or cannot be
+checked, and heap bytes
 after the last range or in a gap between ranges leave coverage `unknown`, and
 a limitation names the relevant sizes and, for unaccounted bytes, their first
 file offset. The one exception is a notarization ticket

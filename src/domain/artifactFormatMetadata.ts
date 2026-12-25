@@ -128,6 +128,7 @@ import {
   swfMetadataSchema,
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
+  swfShapeMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -208,6 +209,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfMetadataSchema,
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
+  swfShapeMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -570,6 +572,11 @@ const declarationsByKind: {
     }),
   },
   "swf-binary-data": declaredFields("symbol_names"),
+  "swf-shape": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
   "swf-sound": declaredFields(
     "sound_format",
     "rate_code",

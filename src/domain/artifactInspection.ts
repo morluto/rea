@@ -745,6 +745,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "jvm-class",
     "sqlite",
     "evtx",
+    "nettrace",
     "python-pyc",
   ];
 
@@ -874,6 +875,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_evtx_archive",
     rationale:
       "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
+  nettrace: {
+    operation: "inspect_nettrace",
+    rationale:
+      "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
   },
   uefi: {
     operation: "inspect_uefi_firmware",

@@ -1135,6 +1135,11 @@ it("keeps Windows native runner load and self-test failures out of command-launc
 const fakeWindowsAuthority = (
   throwOnSpawn: () => Error,
 ): WindowsNativeAuthority => ({
+  imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+  imageIdentity: {
+    volumeSerial: "0000000000000001",
+    fileId: "00000000000000000000000000000001",
+  },
   inspection: {
     abiVersion: 1,
     nodeApiVersion: 8,

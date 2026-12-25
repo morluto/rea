@@ -151,6 +151,60 @@ cliTest(
 );
 
 cliTest(
+  "reports all undecoded vendor boot regions through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-boot-coverage-");
+    const path = join(root, "vendor_boot.img");
+    const bytes = appendAvbFooter(
+      buildVendorBootImage({
+        version: 4,
+        headerSize: 4096,
+        entrySize: 124,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk") }],
+      }),
+    );
+    bytes[bytes.length - 1] = 1;
+    await writeFile(path, bytes);
+    const run = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(run.json).normalized_result,
+    );
+    const graph = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    const call = await cli.sharedMcpCall!();
+    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    try {
+      const reply = evidenceResult(
+        await call("inspect_artifact", {}),
+        artifactInspectionResultSchema,
+      );
+      const inventory = reply.substeps[0]!.evidence.normalized_result;
+      for (const result of [graph, inventory]) {
+        expect(result.coverage.status).toBe("unknown");
+        expect(result.limitations).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("Header bytes after the v4 structure"),
+            expect.stringContaining("longer than the 108-byte v4 structure"),
+            expect.stringContaining(
+              `AVB footer reserved bytes, the first at offset ${String(bytes.length - 1)}`,
+            ),
+          ]),
+        );
+        expect(result.occurrences).toContainEqual(
+          expect.objectContaining({ logical_path: "vendor_ramdisk/one" }),
+        );
+      }
+    } finally {
+      await call("close_binary", {});
+    }
+  },
+);
+
+cliTest(
   "retains Android boot image facts through packaged MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-boot-mcp-");
