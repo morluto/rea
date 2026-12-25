@@ -580,7 +580,7 @@ const declarationsByKind: {
     declaration: ({ tag_code, character_id, deblock_raw }) => ({
       tag_code,
       character_id,
-      ...(deblock_raw === undefined ? {} : { deblock_raw }),
+      ...(tag_code === 90 ? { deblock_raw: deblock_raw ?? null } : {}),
     }),
     unreadable: ({ character_id, tag_code, deblock_raw }) => {
       const fields = character_id === null ? ["character_id"] : [];
