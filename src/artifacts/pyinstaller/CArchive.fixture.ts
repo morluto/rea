@@ -177,6 +177,8 @@ export const cookieRangeOutsideFile = (): Buffer => {
   return Buffer.concat([ELF_PREFIX, cookie]);
 };
 
+export const PYZ_FIXTURE_HEADER_BYTES = 17;
+
 export const pyzArchive = (input: {
   readonly magic: Buffer;
   readonly modules: readonly PyzFixtureModule[];
@@ -184,7 +186,7 @@ export const pyzArchive = (input: {
 }): Buffer => {
   const blobs: Buffer[] = [];
   const entries: Buffer[] = [];
-  let offset = 12;
+  let offset = PYZ_FIXTURE_HEADER_BYTES;
   for (const module of input.modules) {
     const compressed =
       module.typeCode === 3 && module.legacyNamespacePayload !== true
@@ -193,20 +195,18 @@ export const pyzArchive = (input: {
             deflateSync(module.body),
             module.compressedSuffix ?? Buffer.alloc(0),
           ]);
-    entries.push(marshalPair(module, offset, compressed.length));
+    if (module.unlisted !== true)
+      entries.push(marshalPair(module, offset, compressed.length));
     if (compressed.length > 0) {
       blobs.push(compressed);
       offset += compressed.length;
     }
   }
   const toc = input.toc ?? marshalList(entries);
-  const header = Buffer.alloc(12);
+  const header = Buffer.alloc(PYZ_FIXTURE_HEADER_BYTES);
   Buffer.from("PYZ\0").copy(header, 0);
   input.magic.copy(header, 4, 0, 4);
-  header.writeUInt32BE(
-    12 + blobs.reduce((sum, blob) => sum + blob.length, 0),
-    8,
-  );
+  header.writeUInt32BE(offset, 8);
   return Buffer.concat([header, ...blobs, toc]);
 };
 
@@ -222,6 +222,7 @@ export const storedPyzMember = (
 export interface PyzFixtureModule {
   readonly internedName?: boolean;
   readonly legacyNamespacePayload?: boolean;
+  readonly unlisted?: boolean;
   readonly compressedSuffix?: Buffer;
   readonly name: string | Buffer;
   readonly typeCode: number;

@@ -408,6 +408,60 @@ it.each([
   },
 );
 
+it("retains a private runtime after failed removal and retries only that cleanup", async () => {
+  const parent = await createTestTempDirectory("rea-hopper-runtime-retry-");
+  const runtimeRoot = await PrivateRuntimeRoot.create({ parent });
+  const close = vi
+    .spyOn(runtimeRoot, "close")
+    .mockRejectedValueOnce(new Error("directory busy"));
+  const resources: HopperOwnedResources = {
+    runtimeRoot,
+    launch: undefined,
+    processSupervisor: undefined,
+    shutdownConfirmed: true,
+    externalApplication: undefined,
+    inspections: new ArtifactResourceScope(),
+  };
+  const request = vi.fn(async () => ok(null));
+  const cleanup = () =>
+    cleanupHopperSession({
+      socket: undefined,
+      resources,
+      activeRequest: null,
+      retainDocument: false,
+      progress: undefined,
+      logger: loggerHarness().logger,
+      onDiagnostic: undefined,
+      request,
+      releaseTransport: () => undefined,
+    });
+  try {
+    expect(await cleanup()).toMatchObject({
+      ok: false,
+      error: {
+        cleanupResources: [runtimeRoot.path],
+        diagnostics: {
+          issues: [{ resource: runtimeRoot.path, reason: "directory busy" }],
+          runtime_root: runtimeRoot.path,
+        },
+      },
+    });
+    expect(resources.runtimeRoot).toBe(runtimeRoot);
+    await expect(access(runtimeRoot.path)).resolves.toBeUndefined();
+    expect(await cleanup()).toEqual(ok(null));
+    expect(resources.runtimeRoot).toBeUndefined();
+    await expect(access(runtimeRoot.path)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await cleanup()).toEqual(ok(null));
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    close.mockRestore();
+    await runtimeRoot.close();
+  }
+});
+
 it("keeps a prepared backing image when native document closure cannot be confirmed", async () => {
   const parent = await createTestTempDirectory("rea-hopper-backing-lifetime-");
   const runtimeRoot = await PrivateRuntimeRoot.create({ parent });

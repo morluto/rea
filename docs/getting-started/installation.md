@@ -168,6 +168,9 @@ it and runs `nix profile upgrade rea` against a local test flake. The
 saved commands must still work after the upgrade and rollback. The
 guest uses `--impure` to select prebuilt packages from its offline store.
 A normal installation does not need that flag.
+The guest also activates a NixOS specialisation with a different REA
+package and returns to the booted system. The first user's saved MCP
+command must launch the selected package after each switch.
 A fourth user removes an XDG profile entry before uninstalling REA.
 The guest checks that rolling back the profile lets `rea uninstall` remove
 the three client registrations while preserving an unrelated server.
@@ -204,8 +207,9 @@ module with `extraSpecialArgs = { inherit rea; };`.
 
 Apply the configuration, check `command -v rea` and run `rea setup` as
 your user. When you use the Home Manager profile launcher, the saved MCP
-command follows the profile across generations. Rerun setup after an
-update to refresh the bundled skill.
+command follows the profile across generations. After switching packages
+or returning to an earlier generation, restart the client to pick up the
+selected REA and Node runtime. Rerun setup to refresh the bundled skill.
 
 ### Build from a checkout
 

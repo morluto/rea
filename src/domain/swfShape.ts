@@ -1,6 +1,11 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
-import { decodeLimit, parseFailureFromCause } from "./parseFailure.js";
+import {
+  reserve,
+  mediaLimit,
+  stoppedBy,
+  type SwfMediaBudgets,
+} from "./swfMedia.js";
 import type { SwfShapeMetadata } from "./formatMetadata/swfMetadata.js";
 import { appendToMapList } from "./appendToMapList.js";
 
@@ -16,51 +21,6 @@ class ShapeStop extends Error {
     super(reason);
   }
 }
-
-interface ShapeBudgets {
-  readonly work: Budget;
-  readonly output: Budget;
-  readonly movieBytes: number;
-  readonly expandedBytes: number;
-  readonly inflatedBytes: number;
-}
-
-const tagLimit = "artifact_limits.swf.tag_count";
-const mediaLimit = "swf-generated-media-bytes";
-
-const stoppedBy = (
-  cause: unknown,
-  { movieBytes, expandedBytes, inflatedBytes }: ShapeBudgets,
-): NonNullable<SwfShapeMetadata["conversion_limits"]> => {
-  const failure = parseFailureFromCause(cause)?.failure;
-  if (failure?.kind !== "limit") throw cause;
-  const { name, maximum, lowerBound } = failure.limit;
-  if (lowerBound === undefined) throw cause;
-  if (name === tagLimit)
-    return [
-      {
-        parameter: tagLimit,
-        effective: maximum,
-        required_at_least: lowerBound,
-      },
-    ];
-  if (name !== mediaLimit) throw cause;
-  const limits: NonNullable<SwfShapeMetadata["conversion_limits"]> = [];
-  if (lowerBound > movieBytes)
-    limits.push({
-      parameter: "artifact_limits.swf.movie_bytes",
-      effective: movieBytes,
-      required_at_least: lowerBound,
-    });
-  const expanded = inflatedBytes + lowerBound;
-  if (expanded > expandedBytes)
-    limits.push({
-      parameter: "artifact_limits.expanded_bytes",
-      effective: expandedBytes,
-      required_at_least: expanded,
-    });
-  return limits;
-};
 
 class ShapeReader {
   #bit = 16;
@@ -92,8 +52,10 @@ class ShapeReader {
     return value >= 2 ** (count - 1) ? value - 2 ** count : value;
   }
 
-  short() {
-    const value = this.source.u16(this.#bit >>> 3);
+  short(signed = false) {
+    const value = signed
+      ? this.source.i16(this.#bit >>> 3)
+      : this.source.u16(this.#bit >>> 3);
     this.#bit += 16;
     return value;
   }
@@ -108,12 +70,28 @@ class ShapeReader {
     return { x, y, w, h };
   }
 
-  color(attribute: "fill" | "stroke") {
+  matrix() {
+    const pair = (fallback: number) => {
+      if (!this.bits(1)) return [fallback, fallback] as const;
+      const width = this.bits(5);
+      return [this.signed(width) / 65536, this.signed(width) / 65536] as const;
+    };
+    const [a, d] = pair(1);
+    const [b, c] = pair(0);
+    const width = this.bits(5);
+    const x = this.signed(width);
+    const y = this.signed(width);
+    this.align();
+    if (a * d === b * c) throw new ShapeStop("unsupported");
+    return `matrix(${a} ${b} ${c} ${d} ${x} ${y})`;
+  }
+
+  color(attribute: "fill" | "stroke" | "stop") {
     const color = this.bits(24).toString(16).padStart(6, "0");
     const alpha = this.code >= 32 ? this.bits(8) : 255;
     const opacity =
       alpha === 255 ? "" : ` ${attribute}-opacity="${alpha / 255}"`;
-    return `${attribute}="#${color}"${opacity}`;
+    return `${attribute === "stop" ? "stop-color" : attribute}="#${color}"${opacity}`;
   }
 
   count() {
@@ -136,37 +114,109 @@ interface Edge {
 
 interface Paint {
   readonly attrs: string;
+  readonly define?: (add: Append) => void;
+  readonly noClose?: boolean;
   readonly edges: Edge[];
 }
 
-const reserve = (budget: Budget, size = 1, name = tagLimit) => {
-  if (!budget.tryCharge(size))
-    throw decodeLimit("swf", "Shape conversion exceeds its allowance.", {
-      name,
-      maximum: budget.maximum,
-      lowerBound: budget.used + size,
-    });
+type Append = (chunk: string) => void;
+
+const paintStyle = (
+  input: ShapeReader,
+  work: Budget,
+  attribute: "fill" | "stroke",
+  index: number,
+): Paint => {
+  const kind = input.bits(8);
+  if (kind === 0) return { attrs: input.color(attribute), edges: [] };
+  const id = attribute + String(index + 1);
+  if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
+    throw new ShapeStop("unsupported");
+  const matrix = input.matrix();
+  const spread = ["pad", "reflect", "repeat"][input.bits(2)];
+  const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
+  const count = input.bits(4);
+  if (
+    !count ||
+    !spread ||
+    !interpolation ||
+    (input.code !== 83 &&
+      (kind === 0x13 ||
+        count > 8 ||
+        spread !== "pad" ||
+        interpolation !== "sRGB"))
+  )
+    throw new ShapeStop("malformed");
+  reserve(work, count);
+  let previous = -1;
+  const stops = Array.from({ length: count }, () => {
+    const ratio = input.bits(8);
+    if (ratio < previous) throw new ShapeStop("malformed");
+    previous = ratio;
+    return { ratio, color: input.color("stop") };
+  });
+  const focal = kind === 0x13 ? input.short(true) : 0;
+  if (Math.abs(focal) > 256) throw new ShapeStop("malformed");
+  const tag = kind === 0x10 ? "linearGradient" : "radialGradient";
+  const geometry =
+    kind === 0x10
+      ? 'x1="-16384" y1="0" x2="16384" y2="0"'
+      : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
+  return {
+    attrs: `${attribute}="url(#${id})"`,
+    edges: [],
+    define(add) {
+      add(
+        `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
+      );
+      for (const stop of stops)
+        add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
+      add(`  </${tag}></defs>\n`);
+    },
+  };
+};
+
+const strokeStyle = (
+  input: ShapeReader,
+  work: Budget,
+  index: number,
+): Paint => {
+  const width = input.short();
+  const flags = input.code === 83 ? input.bits(16) : 0;
+  const caps = ["round", "butt", "square"];
+  const cap = caps[flags >>> 14];
+  const end = caps[flags & 3];
+  const join = ["round", "bevel", "miter"][(flags >>> 12) & 3];
+  if (!cap || !end || !join || flags & 0xf8) throw new ShapeStop("malformed");
+  const scaling = (flags >>> 9) & 3;
+  if (cap !== end || flags & 0x100 || scaling === 1 || scaling === 2)
+    throw new ShapeStop("unsupported");
+  const miter = join === "miter" ? input.short() / 256 : undefined;
+  if (miter !== undefined && miter < 1) throw new ShapeStop("unsupported");
+  const limit = miter === undefined ? "" : ` stroke-miterlimit="${miter}"`;
+  const paint =
+    flags & 0x800
+      ? paintStyle(input, work, "stroke", index)
+      : { attrs: input.color("stroke"), edges: [] };
+  const thickness =
+    width && scaling === 0
+      ? `stroke-width="${width}"`
+      : `stroke-width="${width ? width / 20 : 1}" vector-effect="non-scaling-stroke"`;
+  return {
+    ...paint,
+    attrs: `fill="none" ${paint.attrs} ${thickness} stroke-linejoin="${join}" stroke-linecap="${cap}"${limit}`,
+    noClose: Boolean(flags & 4),
+  };
 };
 
 const styles = (input: ShapeReader, work: Budget, stroke: boolean) => {
   const count = input.count();
   reserve(work, count);
-  return Array.from({ length: count }, (): Paint => {
-    if (!stroke) {
-      if (input.bits(8) !== 0) throw new ShapeStop("unsupported");
-      return { attrs: input.color("fill"), edges: [] };
-    }
-    const width = input.short();
-    if (input.code === 83 && input.bits(16) !== 0)
-      throw new ShapeStop("unsupported");
-    const thickness = width
-      ? `stroke-width="${width}"`
-      : 'stroke-width="1" vector-effect="non-scaling-stroke"';
-    return {
-      attrs: `fill="none" ${input.color("stroke")} ${thickness} stroke-linejoin="round" stroke-linecap="round"`,
-      edges: [],
-    };
-  });
+  return Array.from({ length: count }, (_, index): Paint =>
+    stroke
+      ? strokeStyle(input, work, index)
+      : paintStyle(input, work, "fill", index),
+  );
 };
 
 const select = (styles: Paint[], index: number) => {
@@ -251,7 +301,7 @@ function* contours(edges: Edge[]) {
   }
 }
 
-function* lines(edges: Edge[]) {
+function* lines(edges: Edge[], noClose = false) {
   let start: string | undefined, last: string | undefined;
   for (const edge of edges) {
     if (edge.from !== last) {
@@ -260,7 +310,7 @@ function* lines(edges: Edge[]) {
     }
     yield segment(edge);
     last = edge.to;
-    if (last === start) {
+    if (!noClose && last === start) {
       yield "Z";
       last = undefined;
     }
@@ -277,9 +327,6 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
     if (flags & 0xf8) throw new ShapeStop("malformed");
     nonzero = Boolean(flags & 4);
   }
-  const fills = styles(input, work, false);
-  const strokes = styles(input, work, true);
-  readEdges(input, work, fills, strokes);
   const chunks: string[] = [];
   const add = (ascii: string) => {
     reserve(output, ascii.length, mediaLimit);
@@ -288,21 +335,30 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   add(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w / 20}" height="${h / 20}" viewBox="${x} ${y} ${w} ${h}" fill-rule="${nonzero ? "nonzero" : "evenodd"}">\n`,
   );
+  const fills = styles(input, work, false);
+  const strokes = styles(input, work, true);
+  readEdges(input, work, fills, strokes);
   const draw = (paints: Paint[], path: typeof lines) => {
     for (const paint of paints) {
       if (!paint.edges.length) continue;
       add(`  <path ${paint.attrs} d="`);
-      for (const part of path(paint.edges)) add(part);
+      for (const part of path(paint.edges, paint.noClose)) add(part);
       add('"/>\n');
     }
   };
+  for (const group of [fills, strokes]) {
+    for (const paint of group) if (paint.edges.length) paint.define?.(add);
+  }
   draw(fills, contours);
   draw(strokes, lines);
   add("</svg>\n");
   return Buffer.from(chunks.join(""));
 };
 
-export const exportSwfShape = (tag: SwfShapeRecord, budgets: ShapeBudgets) => {
+export const exportSwfShape = (
+  tag: SwfShapeRecord,
+  budgets: SwfMediaBudgets,
+) => {
   const { work, output } = budgets;
   const { code, tagOffset, payloadOffset, bytes } = tag;
   const source = new BinaryReader(bytes, true, "swf");

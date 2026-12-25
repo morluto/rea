@@ -1408,6 +1408,9 @@ it.skipIf(process.platform === "win32")(
       if (socketRoot === undefined)
         throw new Error("Expected a separate socket root");
       await expectRemoved(launcher.runtimeRoots[0]);
+      expect(first.error.cleanupFailure?.cleanupResources).toEqual([
+        socketRoot.path,
+      ]);
       await expect(access(socketRoot.path)).resolves.toBeUndefined();
       const retry = await client.start();
       if (retry.ok) throw new Error("Restart lost the retained socket root");
@@ -1422,6 +1425,7 @@ it.skipIf(process.platform === "win32")(
         ok: true,
         value: null,
       });
+      expect(first.error.cleanupFailure?.cleanupResources).toEqual([]);
       await expect(access(socketRoot.path)).rejects.toMatchObject({
         code: "ENOENT",
       });

@@ -116,7 +116,11 @@ and maximum 20,000, which bounds retained Evidence) from the zero-based
 shortened list. Totals still cover the whole file unless a
 `tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
 types, 4,194,304 characters of their names and 100,000 capture threads. Entries
-past those limits are left out and coverage is `partial`.
+past those limits are left out and coverage is `partial`. The optional
+`max_exception_payload_bytes` accepts 1 byte through 4 MiB and bounds the
+source bytes examined for runtime exception payloads on the page. If a
+payload exceeds the remaining allowance, its event reports
+`byte-budget-exceeded` and retains the recorded offset and length.
 
 `inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
@@ -1067,6 +1071,14 @@ three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not u
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
+
+When a reader admits a declared total of stored member bytes, a refusal
+reports `boundary: capacity`. This includes each Android DTBO payload and
+the declared output length of an Android sparse image. Work that charges
+decoded copies, such as byte-swapped Nintendo 64 images, or measures
+inflating output, such as tar, reports `boundary: memory`. Both use the
+same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
+distinguish an exact retry size from a lower bound.
 
 The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
 count the declared bytes of readable members before returning entries. ISO 9660

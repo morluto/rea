@@ -488,7 +488,7 @@ export const createAnalysisToolHandler =
             contract.returnsTargetContent,
           );
         const progress = createOperationProgress(
-          mcpProgressReporter(context),
+          mcpProgressReporter(context, options.completionProgress),
           contract.name,
           options.completionProgress,
         );
