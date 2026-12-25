@@ -128,7 +128,13 @@ export const gradientShape = (
 
 export const layeredShape = (
   code: 2 | 22 | 32 | 83,
-  { gradients = false, invalid = false, cut = false, retain = false } = {},
+  {
+    gradients = false,
+    invalid = false,
+    cut = false,
+    retain = false,
+    strokes = false,
+  } = {},
 ) => {
   const alpha = code >= 32 ? [255] : [];
   const color = (r: number, g: number, b: number) => [r, g, b, ...alpha];
@@ -138,7 +144,15 @@ export const layeredShape = (
       : [0, ...rgb];
   const box = (w: number, h: number) =>
     line(false, w) + line(true, h) + line(false, -w) + line(true, -h);
-  const first = "00110011" + box(1000, 600) + (retain ? "0110000" : "01110010");
+  const change = retain
+    ? strokes
+      ? "010000"
+      : "0110000"
+    : strokes
+      ? "01110011"
+      : "01110010";
+  const first = "00110011" + box(1000, 600) + change;
+  const stroke = (rgb: number[]) => [8, 0, ...paint(rgb)];
   const second =
     box(500, 600) +
     "000101" +
@@ -152,8 +166,7 @@ export const layeredShape = (
     2,
     ...paint(color(0, 128, 0)),
     ...paint(color(0, 0, 255)),
-    0,
-    0x20,
+    ...(strokes ? [1, 60, 0, ...stroke(color(160, 64, 80)), 0x21] : [0, 0x20]),
   ]);
   return swfTag(
     code,
@@ -167,8 +180,9 @@ export const layeredShape = (
         1,
         40,
         0,
-        ...(code === 83 ? [0, 0] : []),
-        ...color(16, 24, 32),
+        ...(strokes
+          ? stroke(color(16, 24, 32))
+          : [...(code === 83 ? [0, 0] : []), ...color(16, 24, 32)]),
         0x11,
       ]),
       pack(first),

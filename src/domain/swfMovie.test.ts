@@ -737,6 +737,32 @@ it("remaps the active style index and keeps gradient IDs distinct across layers"
     "url(#fill3)",
   ]);
 });
+it.each([false, true])(
+  "draws both gradient strokes above their own fills with retained styles %s",
+  (retain) => {
+    const result = decode(
+      swfMovie([layeredShape(83, { gradients: true, strokes: true, retain })]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe("svg");
+    const svg = shape.bytes.toString();
+    expect(svg.match(/id="stroke\d+"/g)).toEqual([
+      'id="stroke1"',
+      'id="stroke2"',
+    ]);
+    expect(svg.match(/url\(#(?:fill|stroke)\d+\)/g)).toEqual([
+      "url(#fill1)",
+      "url(#stroke1)",
+      "url(#fill2)",
+      "url(#fill3)",
+      "url(#stroke2)",
+    ]);
+    expect(svg).toContain('stroke="url(#stroke1)" stroke-width="40"');
+    expect(svg).toContain('stroke="url(#stroke2)" stroke-width="60"');
+  },
+);
+
 it.each([
   [2, {}, "unsupported"],
   [22, { invalid: true }, "malformed"],
