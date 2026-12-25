@@ -1,7 +1,7 @@
 import { textBytes } from "../../support/mcp/toolResult.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { randomBytes } from "node:crypto";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createCli } from "../../../src/cli.js";
@@ -14,9 +14,15 @@ import {
   AGENT_RESULT_BUDGET_SETTING,
   EVIDENCE_OUTPUT_PLACEHOLDER,
 } from "../../../src/domain/agentResultBudget.js";
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  parseEvidence,
+  type Evidence,
+} from "../../../src/domain/evidence.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
@@ -31,14 +37,27 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
 
-const connect = async (overrides: Record<string, string> = {}) => {
+const connect = async (
+  overrides: Record<string, string> = {},
+  delivery?: ToolResultDelivery,
+  retained?: Evidence,
+) => {
   const session = createTestBinarySession(() => {
     throw new Error("Entropy inspection must not start a deep provider");
   });
-  const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...environment } = process.env;
+  if (retained !== undefined)
+    expect(session.recordEvidence(retained).ok).toBe(true);
+  const {
+    REA_AGENT_RESULT_BUDGET_BYTES: _seed,
+    REA_MCP_TOOL_FAMILIES: _families,
+    ...environment
+  } = process.env;
   const server = createServer(
     { kind: "session", session },
-    { environment: { ...environment, ...overrides } },
+    {
+      environment: { ...environment, ...overrides },
+      ...(delivery && { delivery }),
+    },
   );
   const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
@@ -155,6 +174,71 @@ const pageEvidenceJson = async (
   return pages.join("");
 };
 
+it.each([
+  ["artifact", undefined],
+  ["artifact,session", "export_evidence_bundle"],
+  ["artifact,application", "inspect_analysis_view"],
+] as const)(
+  "offers recovery for an oversized error within the %s catalog",
+  async (families, operation) => {
+    const client = await connect(
+      { REA_MCP_TOOL_FAMILIES: families },
+      new ToolResultDelivery(4096),
+    );
+    const { tools } = await client.listTools();
+    const names = new Set(tools.map(({ name }) => name));
+    const result = await client.callTool({
+      name: "inspect_artifact",
+      arguments: { path: "unused", ["x".repeat(16_384)]: true },
+    });
+    const { error } = parseMcpToolError(result);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          boundary: "mcp-response",
+          evidence_reference: {
+            kind: "retained-evidence",
+            evidence_id: expect.any(String),
+          },
+        },
+      },
+    });
+    for (const tool of ["inspect_analysis_view", "export_evidence_bundle"]) {
+      expect(names.has(tool)).toBe(operation === tool);
+      expect(error.remediation.action.includes(tool)).toBe(operation === tool);
+    }
+    if (operation === undefined)
+      expect(error.details).not.toHaveProperty(
+        "reported_limits.next_operation",
+      );
+    else
+      expect(error.details).toHaveProperty(
+        "reported_limits.next_operation",
+        operation,
+      );
+    if (operation !== "inspect_analysis_view") {
+      expect(error.details).not.toHaveProperty("reported_limits.continuation");
+      return;
+    }
+    expect(error.details).toMatchObject({
+      reported_limits: {
+        continuation: {
+          name: operation,
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: expect.any(String),
+            },
+            view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
+          },
+        },
+      },
+    });
+  },
+);
+
 it("stops encoding a retained resource when its MCP read is cancelled", async () => {
   const client = await connect();
   const delivered = await client.callTool({
@@ -191,6 +275,64 @@ it("stops encoding a retained resource when its MCP read is cancelled", async ()
     serialize.mockRestore();
   }
   expect(await client.readResource({ uri }, opts)).toEqual(complete);
+});
+
+it("stops sizing a retained resource link when its tool call is cancelled", async () => {
+  const request = {
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  };
+  const reference = await connect();
+  const control = deliveryOf(await reference.callTool(request));
+  const client = await connect(
+    {},
+    new ToolResultDelivery(Math.floor(control.complete_bytes * 1.75) + 1024),
+  );
+  const controller = new AbortController();
+  const scanFinished = createDeferred<boolean>();
+  let scannedEvidenceId: unknown;
+  const jsonParts = jsonSerialization.jsonParts;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  serialize.mockImplementation(function* (value, pretty) {
+    if (
+      value === null ||
+      typeof value !== "object" ||
+      !("operation" in value) ||
+      value.operation !== request.name ||
+      !("evidence_id" in value)
+    ) {
+      yield* jsonParts(value, pretty);
+      return;
+    }
+    scannedEvidenceId = value.evidence_id;
+    setImmediate(() => controller.abort());
+    let exhausted = false;
+    try {
+      yield* jsonParts(value, pretty);
+      exhausted = true;
+    } finally {
+      scanFinished.resolve(exhausted);
+    }
+  });
+  try {
+    const outcome = await client
+      .callTool(request, { signal: controller.signal })
+      .then(
+        () => "fulfilled",
+        () => "rejected",
+      );
+    expect(scannedEvidenceId).toBe(control.evidence_id);
+    expect(await scanFinished.promise).toBe(false);
+    expect(outcome).toBe("rejected");
+  } finally {
+    serialize.mockRestore();
+  }
+  const resource = { uri: control.link.uri };
+  const options = { cacheMode: "bypass" } as const;
+  expect(await client.readResource(resource, options)).toEqual(
+    await reference.readResource(resource, options),
+  );
+  expect(deliveryOf(await client.callTool(request)).link).toEqual(control.link);
 });
 
 it("stops a cancelled first Evidence JSON page before caching the record", async () => {
@@ -505,6 +647,92 @@ it("serves retained Evidence by template only, and refuses an ID this session do
     });
 });
 
+it.each([
+  [undefined, "inspect_analysis_view", true],
+  ["session", "export_evidence_bundle", true],
+  ["artifact", undefined, false],
+] as const)(
+  "offers resource recovery from the %s tool catalog",
+  async (families, operation, listsBundle) => {
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "fixture_observation",
+        parameters: {},
+        result: "a".repeat(16_384),
+      },
+    );
+    const client = await connect(
+      families === undefined ? {} : { REA_MCP_TOOL_FAMILIES: families },
+      new ToolResultDelivery(8_192),
+      evidence,
+    );
+    const { tools } = await client.listTools();
+    if (operation !== undefined)
+      expect(tools.map(({ name }) => name)).toContain(operation);
+    const refusal = await client
+      .readResource({
+        uri: `rea://evidence/${evidence.evidence_id}`,
+      })
+      .then(
+        () => {
+          throw new Error("Expected the read to exceed the response budget");
+        },
+        (cause: unknown) => cause,
+      );
+    expect(refusal).toMatchObject({
+      code: -32600,
+      data: { reason: "response-budget", constraint: "receive-buffer" },
+    });
+    if (operation === "inspect_analysis_view") {
+      expect(refusal).toMatchObject({
+        data: {
+          next: {
+            operation,
+            arguments: {
+              source: {
+                kind: "retained-evidence",
+                evidence_id: evidence.evidence_id,
+              },
+              view: { kind: "evidence-json", offset: 0 },
+              retain_page: false,
+            },
+          },
+        },
+      });
+    } else if (operation === "export_evidence_bundle") {
+      expect(refusal).toMatchObject({
+        message: expect.stringContaining(operation),
+        data: { next: { operation } },
+      });
+      const path = join(
+        await createTestTempDirectory("rea-resource-export-"),
+        "bundle.json",
+      );
+      const saved = await client.callTool({
+        name: operation,
+        arguments: { path },
+      });
+      expect(saved.isError).not.toBe(true);
+      expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+        records: [{ evidence_id: evidence.evidence_id }],
+      });
+    } else {
+      expect(refusal).toMatchObject({
+        message: expect.stringContaining("The Evidence remains retained"),
+      });
+      expect(refusal).not.toHaveProperty("data.next");
+    }
+    const missing = client.readResource({
+      uri: `rea://evidence/ev_${"0".repeat(64)}`,
+    });
+    if (listsBundle)
+      await expect(missing).rejects.toThrow("get_evidence_bundle");
+    else await expect(missing).rejects.not.toThrow("get_evidence_bundle");
+  },
+);
+
 it("refuses a retained Evidence URI whose template variable is not valid percent-encoding", async () => {
   const client = await connect();
   for (const uri of ["rea://evidence/%E0%A4%A", "rea://evidence/ev_%ZZ"]) {
@@ -713,7 +941,7 @@ it("delivers the same over-budget summary through CLI publication, with complete
       signal: new AbortController().signal,
       detail,
       evidenceOutput,
-    });
+    }).then(({ value }) => value);
 
   const unretained = (await publish(undefined)) as {
     readonly summary: unknown;

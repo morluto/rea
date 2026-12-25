@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupFailureFollowedSignal,
   cleanupOwnedProcessGroup,
+  verifyNoTokenOwnedProcesses,
   type ProcessIdentityObservation,
   type ProcessOwnershipHost,
   type ProcessTableEntry,
@@ -12,7 +13,11 @@ import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancella
 import { parseProcessEnvironment } from "./ProcessOwnershipObservation.js";
 import { selectCapturedProcessGroupIds } from "./ProcessOwnershipProcessTree.js";
 import { matchesOwnedProcessCommand } from "./ProcessCommandIdentity.js";
-import { createOwnership, host } from "./ProcessOwnership.fixture.js";
+import {
+  createOwnership,
+  host,
+  processRow,
+} from "./ProcessOwnership.fixture.js";
 
 let ownership = createOwnership();
 beforeEach(() => {
@@ -270,27 +275,9 @@ describe("opaque process neighbors during cleanup", () => {
 describe("related sweep candidates during cleanup", () => {
   it("counts each unreadable live member once", async () => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
-      {
-        pid: 101,
-        parentPid: 100,
-        processGroupId: 100,
-        state: "S",
-        command: "child-a",
-      },
-      {
-        pid: 102,
-        parentPid: 100,
-        processGroupId: 100,
-        state: "S",
-        command: "child-b",
-      },
+      processRow(100, 1, 100, "capture"),
+      processRow(101, 100, 100, "child-a"),
+      processRow(102, 100, 100, "child-b"),
     ];
     const signalGroup = vi.fn();
     const adapter: ProcessOwnershipHost = {
@@ -322,20 +309,8 @@ describe("related sweep candidates during cleanup", () => {
 
   it("upgrades unreadable evidence when later group validation finds a foreign token", async () => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
-      {
-        pid: 200,
-        parentPid: 100,
-        processGroupId: 200,
-        state: "S",
-        command: "detached-child",
-      },
+      processRow(100, 1, 100, "capture"),
+      processRow(200, 100, 200, "detached-child"),
     ];
     const signalGroup = vi.fn();
     let elapsed = 0;
@@ -395,20 +370,8 @@ describe("withheld process evidence during cleanup", () => {
     "retains withheld-process evidence after %s failure",
     async (mode) => {
       const processes = [
-        {
-          pid: 100,
-          parentPid: 1,
-          processGroupId: 100,
-          state: "S",
-          command: "fixture",
-        },
-        {
-          pid: 900,
-          parentPid: 1,
-          processGroupId: 900,
-          state: "S",
-          command: "opaque",
-        },
+        processRow(100, 1, 100, "fixture"),
+        processRow(900, 1, 900, "opaque"),
       ];
       let rootReads = 0;
       const signalGroup = vi.fn(() => {
@@ -466,13 +429,7 @@ describe("withheld process evidence during cleanup", () => {
     "restricted_process_environment_withheld",
   ])("fails closed for a related candidate with %s", async (diagnostic) => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
+      processRow(100, 1, 100, "capture"),
       {
         pid: 101,
         parentPid: 100,
@@ -532,17 +489,76 @@ describe("withheld process evidence during cleanup", () => {
   });
 });
 
+it("retains a missing group until a fresh listing confirms its membership", async () => {
+  const worker = processRow(200, 1, 200, "detached");
+  const unrelated = processRow(300, 1, 300, "unrelated");
+  const identities = identitiesWithRelations([worker, unrelated]);
+  let listed = true;
+  let exited = false;
+  const signalGroup = vi.fn(() => {
+    exited = true;
+  });
+  const adapter: ProcessOwnershipHost = {
+    listProcesses: async () =>
+      listed && !exited ? [worker, unrelated] : [unrelated],
+    processIdentities: async (rows) =>
+      new Map(
+        rows.map(({ pid }) => [
+          pid,
+          exited && pid === worker.pid
+            ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+            : identities.get(pid)!,
+        ]),
+      ),
+    environment: async (pid) => ({
+      REA_PROCESS_RUN_ID: pid === worker.pid ? ownership.runId : "foreign",
+    }),
+    signalGroup,
+  };
+  const owner = {
+    ...ownership,
+    sweepTokenOwnedProcesses: true as const,
+    sampledProcessGroupIds: [worker.processGroupId],
+  };
+  await expect(
+    verifyNoTokenOwnedProcesses(owner.runId, adapter, undefined, owner),
+  ).resolves.toMatchObject({ cleaned: false });
+  expect(owner.evidenceOwner.candidates).toContainEqual(
+    expect.objectContaining({
+      pid: worker.pid,
+      applicability: "token-verified",
+    }),
+  );
+
+  listed = false;
+  await expect(cleanupOwnedProcessGroup(owner, adapter)).resolves.toMatchObject(
+    {
+      cleaned: false,
+      failures: [
+        expect.objectContaining({
+          pid: worker.pid,
+          reason: "process-identity-unavailable",
+          diagnostic:
+            "retained process was omitted from the current process table",
+        }),
+      ],
+    },
+  );
+  expect(signalGroup).not.toHaveBeenCalled();
+
+  listed = true;
+  await expect(cleanupOwnedProcessGroup(owner, adapter)).resolves.toEqual({
+    cleaned: true,
+    signaled: true,
+  });
+  expect(signalGroup.mock.calls).toEqual([[worker.processGroupId, "SIGKILL"]]);
+});
+
 describe("sampled detached process groups during cleanup", () => {
   it.each(["still live", "omitted by ps", "native exit"] as const)(
     "signals only the owned group while a nested generation is %s",
     async (outcome) => {
-      const launcher = {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      };
+      const launcher = processRow(100, 1, 100, "capture");
       const worker = {
         ...launcher,
         pid: 200,
@@ -619,13 +635,7 @@ describe("sampled detached process groups during cleanup", () => {
   );
 
   it("reports a live sampled group after the launcher has exited without signaling it", async () => {
-    const process = {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "sanitized-detached-child",
-    };
+    const process = processRow(200, 1, 200, "sanitized-detached-child");
     const signalGroup = vi.fn();
     const adapter: ProcessOwnershipHost = {
       listProcesses: () => Promise.resolve([process]),

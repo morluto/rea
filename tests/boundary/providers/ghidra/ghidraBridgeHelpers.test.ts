@@ -528,6 +528,7 @@ describe.skipIf(jdk === undefined)(
               external: false,
               type: "Function",
               source: "USER_DEFINED",
+              loader_role: "entry-point",
             },
           },
         ],

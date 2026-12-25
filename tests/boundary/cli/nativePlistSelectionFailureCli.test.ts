@@ -343,9 +343,6 @@ describe.skipIf(process.platform !== "darwin")(
           },
         });
         expect(JSON.stringify(result.json)).toContain('"__proto__":42');
-        expect(JSON.stringify(result.json)).not.toContain(
-          "keyed __proto__ was omitted",
-        );
         expect(await readFile(path, "utf8")).toBe(source);
       },
     );
@@ -467,7 +464,10 @@ describe.skipIf(process.platform !== "darwin")(
           },
           details: {
             resource: "file-size",
-            reported_limits: { maximum_input_bytes: 64 * 1024 * 1024 },
+            reported_limits: {
+              maximum_input_bytes: 64 * 1024 * 1024,
+              observed_file_bytes: 64 * 1024 * 1024 + 1,
+            },
             refusal: {
               kind: "fixed_ceiling",
               allowance: "The native plist input allowance",

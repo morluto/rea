@@ -332,3 +332,25 @@ it("keeps a short DfuSe file with a wrong version outside automatic recognition"
     parseFailure: { kind: "malformed", format: "dfuse" },
   });
 });
+it("locates bytes after a DfuSe target name without changing the name or CRC", async () => {
+  const bytes = dfuseFile({
+    targets: [
+      {
+        alternateSetting: 0,
+        name: "name\0A\0B",
+        elements: [{ address: 0x0800_0000, data: [1, 2, 3] }],
+      },
+    ],
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeImage("name.dfu", bytes),
+  );
+  expect(snapshot.integrity_contradictions).toEqual([]);
+  expect(snapshot.occurrences[1]?.format_metadata).toMatchObject({
+    target_name: "name",
+  });
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "Nonzero data after a DfuSe target name terminator starts at file offset 27.",
+  );
+});

@@ -27,5 +27,7 @@ it("reports a short read inside the measured file as a changed file", async () =
     await expect(read).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "read-coverage",
+      message:
+        "Artifact carrier read at byte offset 0 returned 4 bytes instead of 16.",
     });
 });

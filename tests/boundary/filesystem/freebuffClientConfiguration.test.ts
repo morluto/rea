@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
-import { detectClients } from "../../../src/application/SetupHost.js";
+import { detectClients } from "../../fixtures/setupClientDetection.js";
 import { skillDestinations } from "../../../src/application/SetupSkill.js";
 import {
   clientEvidencePaths,

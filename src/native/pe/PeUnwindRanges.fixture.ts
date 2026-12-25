@@ -7,7 +7,7 @@ export const PE_UNWIND_FIXTURE = {
 } as const;
 
 const FILE_HEADER_BYTES = 0x400;
-const fileOffsetOf = (rva: number): number =>
+export const fileOffsetOf = (rva: number): number =>
   FILE_HEADER_BYTES + (rva - PE_UNWIND_FIXTURE.textRva);
 
 export interface PeUnwindFixtureEntry {

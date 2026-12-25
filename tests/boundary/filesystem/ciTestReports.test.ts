@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
+import { hash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
@@ -18,6 +19,14 @@ import {
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
+
+vi.mock("node:zlib", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:zlib")>();
+  return {
+    ...original,
+    zstdDecompressSync: vi.fn(original.zstdDecompressSync),
+  };
+});
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -414,8 +423,11 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
-it("uses lighter compression for shard and merged reports only on full runs", async () => {
+it("shares the report ZIP level across source, shard and merged uploads", async () => {
   const jobs = await workflow();
+  const source = jobs["test-source"].steps.find(
+    (step) => step.with?.name === "vitest-report-source",
+  );
   const shard = jobs["test-shard"].steps.find((step) =>
     String(step.with?.name).startsWith("vitest-report-built-"),
   );
@@ -423,13 +435,17 @@ it("uses lighter compression for shard and merged reports only on full runs", as
     (step) => step.with?.name === "test-results",
   );
   const level = z.string().parse(results?.with?.["compression-level"]);
+  expect(source?.with?.["compression-level"]).toBe(level);
   expect(shard?.with?.["compression-level"]).toBe(level);
-  for (const [tier, expected] of [
-    ["fast", 6],
-    ["full", 4],
+  for (const [tier, test_mode, expected] of [
+    ["fast", "selected", 6],
+    ["fast", "full", 5],
+    ["full", "full", 4],
   ] as const) {
     expect(
-      conditionValue(level, { needs: { changes: { outputs: { tier } } } }),
+      conditionValue(level, {
+        needs: { changes: { outputs: { tier, test_mode } } },
+      }),
     ).toBe(expected);
   }
 });
@@ -1181,6 +1197,21 @@ const readPackageScripts = async () =>
       ),
     ).scripts;
 
+it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
+  const scripts = await readPackageScripts();
+  for (const command of [
+    "lint:comments",
+    "test:ci:merge",
+    "test:ci:shard:run",
+    "test:fast",
+    "verify:package",
+  ]) {
+    expect(scripts[command]).toBeTruthy();
+    expect(scripts[`pre${command}`]).toBeUndefined();
+    expect(scripts[`post${command}`]).toBeUndefined();
+  }
+});
+
 it("runs the dependency checker directly before build and check commands", async () => {
   const scripts = await readPackageScripts();
   expect(scripts["deps:check"]).toBe(
@@ -1481,6 +1512,12 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       await annotate("passing note <&>", "detail");
     });
     it.skip("skipped", () => {});
+    it.skip("skipped <&>", () => {});
+    it.skip("skipped 界", () => {});
+    it("skips after logging", ({ skip }) => {
+      console.log("before skip");
+      skip();
+    });
     it("failure <&>", () => {
       console.log("界".repeat(70000));
       console.error("captured stderr");
@@ -1526,6 +1563,9 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     "passing stdout",
     "passing stderr",
     "passing note &lt;&amp;&gt;",
+    "skipped &lt;&amp;&gt;",
+    "skipped 界",
+    "before skip",
     "<skipped/>",
     "fixture failure",
     "captured stderr",
@@ -1536,23 +1576,102 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   expect(await xml("merged.xml")).toBe(reference);
 });
 
+it("keeps JUnit times in decimal seconds at Vitest's rounding boundaries", async () => {
+  const { default: Reporter } =
+    await import("../../../scripts/ci/junit-reporter.mjs");
+  const root = await createTestTempDirectory("rea-ci-junit-time-");
+  const durations = [
+    0, 0.000001, 0.00099999, 0.001, 1.2345670000001, 1.234567049, 1.23456705,
+    1.234567051, 999.99999999, 1000, 1234567.89,
+  ];
+  const tasks = durations.map((duration, i) => ({
+    name: String(i),
+    type: "test",
+    mode: "run",
+    annotations: [],
+    benchmarks: [],
+    result: { state: "pass", duration },
+  }));
+  const reporter = new Reporter();
+  reporter.onInit({
+    config: { root, outputFile: { junit: "times.xml" } },
+    logger: { log() {} },
+  });
+  const task = { type: "suite", filepath: join(root, "times.test.js"), tasks };
+  await reporter.onTestRunEnd([{ task }], []);
+  const xml = await readFile(join(root, "times.xml"), "utf8");
+  const times = Array.from(
+    xml.matchAll(/<testcase [^>]* time="([^"]+)"/gu),
+    (match) => match[1],
+  );
+  expect(times).toEqual(
+    durations.map((ms) =>
+      (ms / 1000).toLocaleString("en-US", {
+        useGrouping: false,
+        maximumFractionDigits: 10,
+      }),
+    ),
+  );
+});
+
+async function expectLocationReuse(
+  provider: { mergeReports(reports: string[]): void | Promise<void> },
+  pair: string[],
+  moved: string,
+) {
+  const frames = new Set(pair.map((report) => report.split(":")[1]));
+  const reads = async (reports: string[]) => {
+    const decode = vi.mocked(zstdDecompressSync).mockClear();
+    await provider.mergeReports([...reports, moved]);
+    return decode.mock.calls.filter(
+      ([input]) =>
+        Buffer.isBuffer(input) && frames.has(input.toString("base64")),
+    ).length;
+  };
+  const first = await reads(pair);
+  expect(first).toBeGreaterThan(0);
+  expect(await reads([...pair, ...pair])).toBe(first);
+}
+
 function readGroupedShard(report: string, firstLine: number) {
-  const [, locations, hits] = z
-    .tuple([z.literal("v19"), z.string(), z.string()])
+  const [, locations, indexed] = z
+    .tuple([z.literal("v20"), z.string(), z.string()])
     .parse(report.split(":"));
   const decode = (value: string) =>
     zstdDecompressSync(Buffer.from(value, "base64")).toString();
-  const counters = z
-    .record(z.string(), z.unknown())
-    .parse(JSON.parse(decode(hits)));
-  const packed: unknown = JSON.parse(decode(locations));
+  const rawHits = decode(indexed);
+  const [digest, order, rows] = z
+    .tuple([z.string(), z.array(z.number()), z.array(z.unknown())])
+    .parse(JSON.parse(rawHits));
+  const names = order.map((id) => ["first.ts", "second.ts"][id]!);
+  expect(digest).toBe(hash("sha256", JSON.stringify(names)));
+  const counters = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
+  const hits = zstdCompressSync(JSON.stringify(counters)).toString("base64");
+  const raw = decode(locations);
+  const packed: unknown = JSON.parse(raw);
   expect(packed).toEqual([
     ["first.ts", "second.ts"],
     [[[firstLine, 0, 0, 101]], [[9, 0, 0, 101]]],
     [[], []],
     [[], []],
   ]);
-  return { locations, hits, counters };
+  const reframe = (data: string) =>
+    zstdCompressSync(data, {
+      params: { [constants.ZSTD_c_checksumFlag]: 1 },
+    }).toString("base64");
+  const alternate = reframe(raw);
+  const alternateHits = reframe(rawHits);
+  expect(alternate).not.toBe(locations);
+  expect(alternateHits).not.toBe(indexed);
+  return {
+    locations,
+    hits,
+    counters,
+    reframed: {
+      locations: `v20:${alternate}:${indexed}`,
+      counters: `v20:${locations}:${alternateHits}`,
+    },
+  };
 }
 
 it("shares coverage locations across file orders and refreshes changed locations", async () => {
@@ -1589,7 +1708,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     const reporter = new Reporter({});
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
-    const { locations, hits, counters } = readGroupedShard(
+    const { locations, hits, counters, reframed } = readGroupedShard(
       report,
       map.fileCoverageFor("first.ts").statementMap[0]!.start.line,
     );
@@ -1643,9 +1762,11 @@ it("shares coverage locations across file orders and refreshes changed locations
     const encodedTables = (value: Record<string, unknown>) =>
       zstdCompressSync(JSON.stringify(value)).toString("base64") + ":" + hits;
     const legacyRanges = encodedTables(deltas);
+    const keyedRanges = encodedTables(keyed);
     return {
       report,
       locations,
+      reframed,
       v2: "v2:" + v2.toString("base64"),
       versions: [
         v3,
@@ -1655,9 +1776,9 @@ it("shares coverage locations across file orders and refreshes changed locations
         ...[7, 8, 9, 10, 11, 12, 13, 14].map(
           (version) => `v${version}:${legacyRanges}`,
         ),
-        ...[15, 16, 17, 18].map(
-          (version) => `v${version}:${encodedTables(keyed)}`,
-        ),
+        ...[15, 16, 17, 18].map((version) => `v${version}:${keyedRanges}`),
+        `v19:${locations}:${hits}`,
+        ...Object.values(reframed),
       ],
     };
   };
@@ -1694,9 +1815,13 @@ it("shares coverage locations across file orders and refreshes changed locations
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
+  const pair = [backward.reframed.locations, forward.report];
+  await expectLocationReuse(provider, pair, moved.report);
   expect(results).toEqual([
     ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
+    [{ 9: 33 }, { 1: 5, 2: 7 }],
+    [{ 9: 55 }, { 1: 10, 2: 7 }],
   ]);
 });
 
@@ -1955,16 +2080,21 @@ it("omits only anonymous names matching their function row index", async () => {
       fn("(anonymous_1)"),
       fn("(anonymous_03)"),
       { ...fn("(anonymous_4)"), skip: true },
+      { ...fn("(anonymous_5)"), decl: { ...loc, end: { line: 1, column: 2 } } },
+      ...Array.from({ length: 64 }, (_, i) => fn(`(anonymous_${i + 6})`)),
     ],
     [],
   ];
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   expect(tables[1]?.[1]).toEqual([-6, -6]);
+  expect(tables[1]?.[5]).toEqual([-4, -6]);
+  expect(tables[1]?.at(-1)).toEqual([-6, -6]);
   expect(unpackRanges(structuredClone(tables), "finite")).toBe(false);
   expect(unpackRanges(tables, "anonymous")).toBe(true);
   expect(JSON.stringify(tables)).toBe(expected);
   expect(unpackRanges([[], [[1, 0]], []], "anonymous")).toBe(false);
+  expect(unpackRanges([[], [[1, loc]], []], "anonymous")).toBe(false);
   expect(unpackRanges([[], [], [[1, 1]]], "anonymous")).toBe(false);
 });
 
@@ -2193,7 +2323,7 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   map.addFileCoverage("empty.ts");
   const grouped = new Reporter({});
   grouped.onCoverage(map);
-  expect(grouped.coverage).toMatch(/^v19:/);
+  expect(grouped.coverage).toMatch(/^v20:/);
   const totals: unknown[] = [];
   provider.generateReports = async (merged) => {
     totals.push(merged.fileCoverageFor("mixed.ts").b);
@@ -2263,6 +2393,12 @@ it("matches Istanbul for repeated hits and files that need location merging", as
     });
     map.addFileCoverage({
       ...file,
+      path: "duplicate-after-line-reversal.ts",
+      statementMap: { 0: loc, 1: other, 2: later, 3: loc },
+      s: { 0: 100, 1: hits, 2: hits, 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
       path: "partial.ts",
       s: hits === 4 ? {} : file.s,
     });
@@ -2281,6 +2417,12 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "sparse.ts",
       statementMap: { 3: loc },
       s: { 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "non-index.ts",
+      statementMap: { 0: loc, "01": other },
+      s: { 0: hits, "01": hits + 1 },
     });
     map.addFileCoverage({
       ...file,
@@ -2361,6 +2503,37 @@ it("matches Istanbul for repeated hits and files that need location merging", as
   await provider.mergeReports(reports);
   expect(results).toHaveLength(2);
   expect(results[1]).toEqual(results[0]);
+});
+
+it("rejects missing or misassigned file indexes before merging coverage counters", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const provider = await coverage.getProvider();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["a.ts", "b.ts"];
+  const columns = [[], []];
+  const locations = encode([paths, columns, columns, columns]);
+  const rows = [
+    [[], [], []],
+    [[], [], []],
+  ];
+  const digest = hash("sha256", JSON.stringify(paths));
+  for (const data of [
+    [digest, [0], rows],
+    [digest, [0, 1], rows.slice(1)],
+    [digest, [0, 0], rows],
+    [digest, [1, 0], rows],
+    [digest, [0, 2], rows],
+    [digest, [0, "1"], rows],
+    [hash("sha256", JSON.stringify(["a.ts", "c.ts"])), [0, 1], rows],
+  ])
+    await expect(
+      provider.mergeReports([`v20:${locations}:${encode(data)}`]),
+    ).rejects.toThrow("Mismatched coverage files");
+  await expect(
+    provider.mergeReports([`v20:${locations}:${encode({})}`]),
+  ).rejects.toThrow("Invalid coverage counters");
 });
 
 it("stops at invalid coverage before loading another shard", async () => {
@@ -3021,168 +3194,129 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     });
 });
 
-it("requires executed Python analysis-efficiency cases while allowing optional skips", async () => {
-  const root = await createTestTempDirectory("rea-python-analysis-inventory-");
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await writeFile(
-    join(root, "scripts", "run-python-tests.py"),
-    await readFile(
-      new URL("../../../scripts/run-python-tests.py", import.meta.url),
-    ),
-  );
-  const passing =
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n";
-  for (const family of ["mitmproxy", "native", "pwndbg"]) {
-    await mkdir(join(root, "bridge", family), { recursive: true });
-    await writeFile(join(root, "bridge", family, "test_case.py"), passing);
-  }
-  const directory = join(root, "tests", "support", "analysis-efficiency");
-  await mkdir(directory, { recursive: true });
-  await mkdir(join(directory, "test_archive-old.py"));
-  const testFile = join(directory, "test_example.py");
-  const run = () =>
-    execute("python3", ["scripts/run-python-tests.py"], { cwd: root });
+const PASSING_PYTHON =
+  "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n";
+const pythonCase = (body: string) =>
+  `import unittest\nclass Example(unittest.TestCase):\n${body}\n`;
 
-  await writeFile(join(root, "checkout_support.py"), "VALUE = 42\n");
-  await writeFile(
-    testFile,
-    "import unittest\nfrom checkout_support import VALUE\nclass Example(unittest.TestCase):\n def test_case(self): self.assertEqual(VALUE, 42)\n",
+async function pythonTestCheckout() {
+  const root = await createTestTempDirectory("rea-python-inventory-");
+  const script = "scripts/run-python-tests.py";
+  const put = async (path: string, content: string) => {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  };
+  await put(
+    script,
+    await readFile(new URL(`../../../${script}`, import.meta.url), "utf8"),
   );
-  expect((await run()).stderr).toContain("OK");
+  for (const path of [
+    "bridge/mitmproxy/test_case.py",
+    "bridge/native/test_case.py",
+    "bridge/pwndbg/test_case.py",
+    "tests/support/analysis-efficiency/test_example.py",
+  ])
+    await put(path, PASSING_PYTHON);
+  const run = (...phase: string[]) =>
+    execute("python3", [script, ...phase], { cwd: root });
+  return { root, put, run };
+}
 
-  for (const content of [
-    "# A present file can contain no tests.\n",
-    "import unittest\nclass Example(unittest.TestCase):\n @unittest.skip('unavailable')\n def test_case(self): pass\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x): self.skipTest('unavailable')\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(outer=1):\n   with self.subTest(inner=2): self.skipTest('unavailable')\n",
-  ]) {
-    await writeFile(testFile, content);
-    await expect(run()).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        '"code": "no_executed_analysis_efficiency_tests"',
+it.each([
+  [
+    "--bridge",
+    "bridge/native/test_case.py",
+    '"code": "no_executed_bridge_tests"',
+  ],
+  [
+    "--analysis-efficiency",
+    "tests/support/analysis-efficiency/test_example.py",
+    '"code": "no_executed_analysis_efficiency_tests"',
+  ],
+])(
+  "requires an executed Python case and allows optional skips for %s",
+  async (phase, path, refusal) => {
+    const { put, run } = await pythonTestCheckout();
+    for (const content of [
+      "# A present file can contain no tests.\n",
+      pythonCase(" @unittest.skip('unavailable')\n def test_case(self): pass"),
+      pythonCase(
+        " def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x): self.skipTest('unavailable')",
       ),
+      pythonCase(
+        " def test_case(self):\n  with self.subTest(outer=1):\n   with self.subTest(inner=2): self.skipTest('unavailable')",
+      ),
+    ]) {
+      await put(path, content);
+      await expect(run(phase)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(refusal),
+      });
+    }
+    for (const content of [
+      pythonCase(
+        " def test_case(self): pass\n @unittest.skip('optional')\n def test_skipped(self): pass",
+      ),
+      pythonCase(
+        " def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x):\n    if x == 0: self.skipTest('optional')\n    self.assertEqual(x, 1)",
+      ),
+    ]) {
+      await put(path, content);
+      expect((await run(phase)).stderr).toContain("skipped 'optional'");
+    }
+    await put(
+      path,
+      pythonCase(
+        " def test_case(self):\n  with self.subTest(value=1): self.fail('subtest failed')",
+      ),
+    );
+    await expect(run(phase)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("subtest failed"),
     });
-  }
-  for (const content of [
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n @unittest.skip('optional')\n def test_skipped(self): pass\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x):\n    if x == 0: self.skipTest('optional')\n    self.assertEqual(x, 1)\n",
-  ]) {
-    await writeFile(testFile, content);
-    expect((await run()).stderr).toContain("skipped 'optional'");
-  }
-  await writeFile(
-    testFile,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(value=1): self.fail('subtest failed')\n",
+  },
+);
+
+it("runs every Python bridge and analysis-efficiency test and names the ones it cannot", async () => {
+  const { root, put, run } = await pythonTestCheckout();
+  await put("checkout_support.py", "VALUE = 42\n");
+  await put(
+    "tests/support/analysis-efficiency/test_example.py",
+    "from checkout_support import VALUE\n" +
+      pythonCase(" def test_imported(self): self.assertEqual(VALUE, 42)"),
   );
+  await mkdir(join(root, "tests/support/analysis-efficiency/test_old-dir.py"));
+  await put("bridge/native/capture.py", "raise SystemExit('not a test')\n");
+  await put("bridge/example/test_first.py", PASSING_PYTHON);
+  const { stderr } = await run();
+  for (const name of [
+    "bridge.example.test_first",
+    "bridge.mitmproxy.test_case",
+    "bridge.native.test_case",
+    "bridge.pwndbg.test_case",
+    "test_imported",
+  ])
+    expect(stderr).toContain(name);
+
+  const failing = pythonCase(
+    " def test_case(self): self.fail('new test executed')",
+  );
+  await put("bridge/example/test_second.py", failing);
   await expect(run()).rejects.toMatchObject({
     code: 1,
-    stderr: expect.stringContaining("subtest failed"),
+    stderr: expect.stringContaining("new test executed"),
   });
-
-  await writeFile(testFile, passing);
-  await writeFile(
-    join(directory, "test_example-case.py"),
-    passing.replace("pass", "self.fail('missed test')"),
-  );
+  await put("tests/support/analysis-efficiency/test_example-case.py", failing);
   await expect(run()).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringMatching(
       /undiscoverable_analysis_efficiency_tests.*test_example-case\.py.*unittest discovery.*underscores/u,
     ),
   });
-});
-
-it("requires executed Python cases in every bridge family", async () => {
-  const root = await createTestTempDirectory("rea-python-inventory-");
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await mkdir(join(root, "bridge", "example"), { recursive: true });
-  await mkdir(join(root, "tests", "support", "analysis-efficiency"), {
-    recursive: true,
-  });
-  await writeFile(
-    join(root, "scripts", "run-python-tests.py"),
-    await readFile(
-      new URL("../../../scripts/run-python-tests.py", import.meta.url),
-    ),
-  );
-  const passing =
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n";
-  for (const family of ["mitmproxy", "native", "pwndbg"]) {
-    await mkdir(join(root, "bridge", family), { recursive: true });
-    await writeFile(join(root, "bridge", family, "capture.py"), "VALUE = 1\n");
-    await writeFile(join(root, "bridge", family, "test_case.py"), passing);
-  }
-  await writeFile(join(root, "bridge", "example", "test_first.py"), passing);
-  await writeFile(
-    join(root, "tests", "support", "analysis-efficiency", "test_example.py"),
-    passing,
-  );
-  const command = ["scripts/run-python-tests.py"];
-  const discovered = await execute("python3", command, { cwd: root });
-  expect(discovered.stderr).toContain("bridge.mitmproxy.test_case");
-  expect(discovered.stderr).toContain("bridge.native.test_case");
-  expect(discovered.stderr).toContain("bridge.pwndbg.test_case");
-  expect(discovered.stderr).toContain("OK");
-  const native = join(root, "bridge", "native", "test_case.py");
-  for (const content of [
-    "# A present file can contain no tests.\n",
-    "import unittest\nclass Example(unittest.TestCase):\n @unittest.skip('unavailable')\n def test_case(self): pass\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x): self.skipTest('unavailable')\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(outer=1):\n   with self.subTest(inner=2): self.skipTest('unavailable')\n",
-  ]) {
-    await writeFile(native, content);
-    await expect(
-      execute("python3", command, { cwd: root }),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining('"code": "no_executed_bridge_tests"'),
-    });
-  }
-  await writeFile(
-    native,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n @unittest.skip('optional')\n def test_skipped(self): pass\n",
-  );
-  expect((await execute("python3", command, { cwd: root })).stderr).toContain(
-    "skipped 'optional'",
-  );
-  await writeFile(
-    native,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x):\n    if x == 0: self.skipTest('optional')\n    self.assertEqual(x, 1)\n",
-  );
-  expect((await execute("python3", command, { cwd: root })).stderr).toContain(
-    "skipped 'optional'",
-  );
-  await writeFile(
-    native,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(value=1): self.fail('subtest failed')\n",
-  );
-  await expect(
-    execute("python3", command, { cwd: root }),
-  ).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("subtest failed"),
-  });
-  await writeFile(native, passing);
-  await writeFile(
-    join(root, "bridge", "example", "test_second.py"),
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): self.fail('new test executed')\n",
-  );
-  await expect(
-    execute("python3", command, { cwd: root }),
-  ).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("new test executed"),
-  });
-  await rm(join(root, "bridge", "mitmproxy", "test_case.py"));
-  const missingFamily = await execute("python3", command, { cwd: root }).then(
-    () => undefined,
-    (error: { code?: unknown; stderr?: unknown }) => error,
-  );
-  expect(missingFamily).toMatchObject({ code: 1 });
-  expect(
-    JSON.parse(String(missingFamily?.stderr).trim().split("\n").at(-1)!),
-  ).toEqual({
+  await rm(join(root, "bridge/mitmproxy/test_case.py"));
+  const missing = await run().catch((error: unknown) => error);
+  expect(missing).toMatchObject({ code: 1 });
+  expect(JSON.parse((missing as { stderr: string }).stderr)).toEqual({
     code: "missing_bridge_family",
     families: ["mitmproxy"],
   });

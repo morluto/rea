@@ -9,6 +9,51 @@ const read = (bytes: number[], version = 7, budget = 4096) =>
   inferAvm1(Buffer.from([...bytes, 0]), version, new Budget(budget));
 const pair = (key: string, value: number) => [...word(key), ...num(value)];
 
+it("keeps computed collection reads separate from timeline registers", () => {
+  const save = [...push(...num(7)), 0x87, 1, 0, 0, 0x17];
+  const array = [...push(...num(20), ...num(10), ...num(2)), 0x42];
+  const object = [...push(...pair("register0", 12), ...num(1)), 0x43];
+  const index = [...push(...word("index")), 0x1c];
+  const access = [
+    ...array,
+    ...index,
+    0x4e,
+    0x26,
+    ...object,
+    ...push(...word("register0")),
+    0x4e,
+    0x26,
+  ];
+  const lines =
+    'trace(([10, 20])[index]);\ntrace(({ "register0": 12 })["register0"]);';
+  expect(read([...save, ...access])).toEqual({
+    status: "inferred",
+    source: "var register0 = 7;\n" + lines,
+  });
+  expect(read([...access, ...save])).toEqual({
+    status: "inferred",
+    source: lines + "\nvar register0 = 7;",
+  });
+});
+it("still declines a computed access through an unknown receiver", () => {
+  expect(
+    read([
+      ...push(...num(7)),
+      0x87,
+      1,
+      0,
+      0,
+      0x17,
+      ...push(...word("target")),
+      0x1c,
+      ...push(...word("index")),
+      0x1c,
+      0x4e,
+      0x26,
+    ]),
+  ).toMatchObject({ status: "unsupported" });
+});
+
 it("prints the first popped element first for a stored array", () => {
   expect(
     read([

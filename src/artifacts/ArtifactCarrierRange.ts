@@ -41,7 +41,7 @@ export const readArtifactRange = async (
   )
     return undefined;
   return readExactArtifactSource(
-    "embedded package",
+    "Artifact carrier",
     carrier.source,
     offset,
     length,

@@ -17,6 +17,7 @@ import {
   browserAllowedFilePathsSchema,
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
+  browserTargetIdSchema,
 } from "./browserObservation.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -49,7 +50,7 @@ export const captureWebScreenshotInputSchema = z.strictObject({
   allowed_origins: browserAllowedOriginsSchema,
   allowed_file_paths: browserAllowedFilePathsSchema,
   discovery_timeout_ms: browserDiscoveryTimeoutSchema,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 });
 export type CaptureWebScreenshotInput = z.infer<

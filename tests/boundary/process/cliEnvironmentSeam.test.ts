@@ -1,10 +1,10 @@
+import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { captureProcessScenarioFile } from "../../../src/application/process/ProcessCli.js";
-import { isCliOperationFailure } from "../../../src/cliLogging.js";
 import { createDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { probeProcessCaptureCapability } from "../../../src/process/capture/ProcessCaptureCapability.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -48,11 +48,8 @@ describe("the CLI takes its environment as an input", () => {
       REA_CAPTURE_INJECTED_MARKER: "injected-value",
       REA_CAPTURE_SCENARIO_OVERRIDE: "host-value",
     });
-    if (isCliOperationFailure(result))
-      throw new Error(
-        `Process capture returned an error: ${JSON.stringify(result)}`,
-      );
-    const evidence = parseEvidence(result);
+    if (!result.ok) throw result.error;
+    const evidence = parseEvidence(result.value);
     const capture = parseProcessCapture(evidence.normalized_result);
     expect(capture.frames.map(({ data }) => data).join("")).toContain(
       "injected-value|scenario-value",
@@ -65,7 +62,7 @@ describe("the CLI takes its environment as an input", () => {
     }).runSessionStatus();
     expect(result).toMatchObject({
       ok: false,
-      error: { error: expect.anything() },
+      error: expect.any(AnalysisError),
     });
   });
 });

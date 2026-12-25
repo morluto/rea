@@ -1,6 +1,5 @@
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
 import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers";
@@ -16,7 +15,7 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 vi.mock("../../src/application/JsonAuthenticationHeadroom.js", { spy: true });
 vi.mock(
@@ -243,17 +242,14 @@ const connectedComparison = async () => {
     throw new Error("Comparison must not start a native provider");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "source-cancel", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "source-cancel",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await server.connect(b);
-  await client.connect(a);
   return { client, session, path };
 };

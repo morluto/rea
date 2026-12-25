@@ -47,6 +47,8 @@ export const gitRepository = (cwd = process.cwd()) => {
     return contents;
   };
   return {
+    gitPath: (path) =>
+      git("rev-parse", "--path-format=absolute", "--git-path", path),
     mergeBase: (base, head) => git("merge-base", base, head),
     isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
     changedFiles: (base, head) =>
