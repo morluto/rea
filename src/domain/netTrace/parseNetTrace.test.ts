@@ -710,4 +710,55 @@ describe("NetTrace exception payloads", () => {
     const retry = parse(bytes, 2, 1, payload.length);
     expect(retry.events[0]?.exception_payload?.status).toBe("decoded");
   });
+
+  it("reports non-zero plain event alignment padding instead of complete coverage", () => {
+    const clean = traceStream([
+      runtimeType,
+      eventBlock(
+        [
+          { sequence: 1, payload: Buffer.of(0x41) },
+          { sequence: 2, payload: Buffer.of(0x42, 0x43) },
+        ],
+        false,
+      ),
+    ]);
+    expect(parse(clean).source_coverage.status).toBe("complete-within-scope");
+
+    const dirtyEventPadding = Buffer.from(clean);
+    const payloadAt = dirtyEventPadding.lastIndexOf(0x41);
+    dirtyEventPadding[payloadAt + 1] = 0xfe;
+    const dirty = parse(dirtyEventPadding);
+    expect(dirty.source_coverage.status).toBe("partial");
+    expect(dirty.diagnostics).toEqual([
+      {
+        offset: payloadAt + 1,
+        code: "malformed-block",
+        message: expect.stringContaining(
+          "alignment padding contains non-zero byte",
+        ),
+      },
+    ]);
+  });
+
+  it("reports non-zero block header alignment padding as malformed-stream", () => {
+    const bytes = traceStream([block("MetadataBlock", Buffer.of(1), 2)]);
+    const marker = bytes.indexOf(Buffer.from("MetadataBlock"), 0);
+    const sizeFieldOffset = marker + "MetadataBlock".length + 1;
+    const afterSize = sizeFieldOffset + 4;
+    const padBytes = (4 - (afterSize % 4)) % 4;
+    if (padBytes === 0)
+      throw new Error("Expected non-zero block header padding");
+    bytes[afterSize] = 0x7f;
+    const result = parse(bytes);
+    expect(result.source_coverage.status).toBe("partial");
+    expect(result.diagnostics).toEqual([
+      {
+        offset: afterSize,
+        code: "malformed-stream",
+        message: expect.stringContaining(
+          "alignment padding contains non-zero byte",
+        ),
+      },
+    ]);
+  });
 });
