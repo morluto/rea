@@ -868,7 +868,8 @@ Reconstruction never executes a script.
 ### Extract vector shapes
 
 At matching paths, artifact comparison checks the tag code and character
-ID. It ignores the shape’s offset.
+ID. It ignores the shape’s offset. An unreadable ID stays unknown,
+even when both shapes are missing one.
 
 Each top-level `DefineShape`, `DefineShape2`, `DefineShape3` or
 `DefineShape4` tag has an occurrence in definition order. If REA can
