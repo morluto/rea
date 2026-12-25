@@ -822,6 +822,20 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     ok: true,
     value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
+  expect(inspectFooter(facts.headerOccupied - 1, null)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        field: "header",
+        offset: 0,
+        extent: {
+          availableBytes: facts.headerOccupied - 1,
+          requiredBytes: facts.headerOccupied,
+        },
+      },
+    },
+  });
   const cut = inspectFooter(facts.dataEnd - 1, null);
   expect(cut).toMatchObject({
     ok: false,
@@ -912,12 +926,27 @@ it.each([
   ["boot v4", headerOnlyBoot(4), 1584, 4096],
   ["vendor boot v3", buildVendorBootImage({ version: 3 }), 2112, 4096],
   ["vendor boot v4", buildVendorBootImage({ version: 4 }), 2128, 4096],
+  [
+    "extended vendor boot v4",
+    buildVendorBootImage({ version: 4, headerSize: 5089 }),
+    5089,
+    8192,
+  ],
 ])(
-  "rejects %s ending before its page-aligned header",
-  (_name, image, end, offset) => {
-    expect(failed(image.subarray(0, end))).toMatchObject({
-      kind: "truncated",
-      failure: { field: "components", offset },
+  "requires the complete %s header page even without components",
+  (_name, image, headerSize, occupied) => {
+    for (const availableBytes of [headerSize, occupied - 1])
+      expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+        kind: "truncated",
+        failure: {
+          field: "header",
+          offset: 0,
+          extent: { availableBytes, requiredBytes: occupied },
+        },
+      });
+    expect(parsed(image.subarray(0, occupied))).toMatchObject({
+      dataEnd: occupied,
+      imageEnd: occupied,
     });
   },
 );

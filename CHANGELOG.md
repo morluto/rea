@@ -769,6 +769,8 @@
 
 - Report a PS-X EXE file that ends inside its eight-byte magic after `PS-X` as a truncated header. Thanks @Plastic-time.
 
+- Flag an incomplete Android boot or vendor boot header page even when the image declares no components. Report the available and required header bytes. [#24406](https://github.com/morluto/rea/pull/24406). Thanks @XiaoBinGan.
+
 - Report Android boot and vendor boot images with a seven-byte signature cut at EOF as truncated. [#21548](https://github.com/morluto/rea/pull/21548). Thanks @XiaoBinGan.
 
 - Report a Bun standalone file with its trailer marker and an incomplete suffix as truncated. [#21424](https://github.com/morluto/rea/pull/21424). Thanks @XiaoBinGan.

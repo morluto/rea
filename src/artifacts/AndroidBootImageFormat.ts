@@ -265,20 +265,26 @@ const requireHeaderSize = (
   return value;
 };
 
-const componentTruncation = (
-  message: string,
-  start: number,
+const requireImageExtent = (
   fileSize: number,
+  headerOccupied: number,
   dataEnd: number,
-) =>
-  truncatedInput(ANDROID_BOOT_FORMAT, message, {
-    offset: start,
-    field: "components",
-    extent: {
-      availableBytes: Math.max(0, fileSize - start),
-      requiredBytes: dataEnd - start,
-    },
-  });
+): void => {
+  requireExtent(fileSize, headerOccupied, "header", 0);
+  if (dataEnd > fileSize)
+    throw truncatedInput(
+      ANDROID_BOOT_FORMAT,
+      `image is truncated: components end at byte ${dataEnd} but the file is ${fileSize} bytes`,
+      {
+        offset: headerOccupied,
+        field: "components",
+        extent: {
+          availableBytes: fileSize - headerOccupied,
+          requiredBytes: dataEnd - headerOccupied,
+        },
+      },
+    );
+};
 
 const requireFileCovers = (
   fileSize: number,
@@ -294,13 +300,7 @@ const requireFileCovers = (
         : Math.max(end, endOf(range.offset, range.size)),
     headerOccupied,
   );
-  if (dataEnd > fileSize)
-    throw componentTruncation(
-      `image is truncated: components end at byte ${dataEnd} but the file is ${fileSize} bytes`,
-      headerOccupied,
-      fileSize,
-      dataEnd,
-    );
+  requireImageExtent(fileSize, headerOccupied, dataEnd);
   return dataEnd;
 };
 
@@ -1105,13 +1105,7 @@ interface AvbFooterInput {
 }
 
 const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
-  if (input.fileSize < input.dataEnd)
-    throw componentTruncation(
-      `image is truncated: components end at byte ${input.dataEnd} but the file is ${input.fileSize} bytes`,
-      input.headerOccupied,
-      input.fileSize,
-      input.dataEnd,
-    );
+  requireImageExtent(input.fileSize, input.headerOccupied, input.dataEnd);
   const { tail } = input;
   const offset = avbFooterOffset(input.fileSize, input.dataEnd);
   if (offset !== null && (tail === null || tail.length !== AVB_FOOTER_SIZE))
