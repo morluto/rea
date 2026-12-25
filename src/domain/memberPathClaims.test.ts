@@ -25,6 +25,26 @@ describe("member path claims", () => {
     expect(claimAll(names)).toEqual(names);
   });
 
+  it("keeps the first spelling of each directory", () => {
+    expect(
+      claimAll([
+        "Images/a.png",
+        "images/B.png",
+        "IMAGES/Sub/c.png",
+        "images/sub/Deep/d.png",
+        "\u0130mg/e.png",
+        "i\u0307mg/f.png",
+      ]),
+    ).toEqual([
+      "Images/a.png",
+      "Images/B.png",
+      "Images/Sub/c.png",
+      "Images/Sub/Deep/d.png",
+      "\u0130mg/e.png",
+      "\u0130mg/f.png",
+    ]);
+  });
+
   it("refuses names with too many segments", () => {
     const deepest = "a/".repeat(MEMBER_PATH_SEGMENTS - 1);
     expect(claimAll([`${deepest}b`, `${deepest}b/c`, `x/${deepest}b`])).toEqual(

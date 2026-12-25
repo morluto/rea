@@ -39,6 +39,9 @@ parts, and to names that would add more than 262,144 folders. The directory is
 `unnamed-2` and so on when the archive already uses `unnamed`. The stored name
 stays in the metadata.
 
+When names spell one folder with different letter case, such as `Textures` and
+`textures`, their members share the spelling that appears first.
+
 A BSA can store file names without folder names. Unless the member data holds the
 full path, those members are listed by file name alone.
 
