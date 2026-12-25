@@ -4,7 +4,8 @@ import { expect } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { embeddedImages } from "../fixtures/swfImage.js";
+import { deflateSync } from "node:zlib";
+import { embeddedImages, splitImagePayload } from "../fixtures/swfImage.js";
 import { swfShape } from "../fixtures/swfShape.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { haxeBatches, mtascEcho } from "../fixtures/swfCompiler.js";
@@ -543,6 +544,66 @@ cliTest(
         ],
       },
     });
+  },
+);
+
+cliTest(
+  "keeps a JPEG and its compressed opacity plane independently selectable",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-opacity-");
+    const path = join(root, "sample.swf");
+    const { jpeg } = embeddedImages();
+    const opacity = deflateSync(Buffer.of(0, 50, 100, 150, 200, 250));
+    const data = movie([tag(90, splitImagePayload(90, jpeg, opacity))]);
+    await writeFile(path, data);
+    const response = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
+    const inventory = readInventory(response.json);
+    const photo = inventory.occurrences.find(
+      (entry) => entry.logical_path === "images/1.jpeg",
+    );
+    const alpha = inventory.occurrences.find(
+      (entry) => entry.logical_path === "images/1.alpha.zlib",
+    );
+    if (!photo || !alpha) throw new Error("Expected both parts of the image");
+    expect(photo).toMatchObject({
+      logical_path: "images/1.jpeg",
+      format_metadata: { tag_code: 90, deblock_raw: 128 },
+      source_location: { offset: data.indexOf(jpeg), length: jpeg.length },
+    });
+    expect(alpha).toMatchObject({
+      logical_path: "images/1.alpha.zlib",
+      format_metadata: {
+        kind: "swf-image-alpha",
+        width: 3,
+        height: 2,
+        encoding: "zlib",
+        character_id: 37,
+      },
+      source_location: {
+        offset: data.indexOf(opacity),
+        length: opacity.length,
+      },
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    await call("open_binary", { path });
+    const inspected = await call("inspect_artifact", {});
+    expect(readInventory(inspected.structuredContent)).toEqual(inventory);
+    const output = join(root, "opacity");
+    const result = await call("extract_artifact", {
+      output_root: output,
+      occurrence_ids: [alpha.occurrence_id],
+    });
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    expect(
+      (await readFile(join(output, alpha.logical_path))).equals(opacity),
+    ).toBe(true);
+    await expect(
+      readFile(join(output, photo.logical_path)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

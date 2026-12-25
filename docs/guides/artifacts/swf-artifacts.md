@@ -878,7 +878,9 @@ A conditional return or throw stays inside its guard. Any jump skipped after tha
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 In nested switches, a skipped jump can also land on the enclosing arm's
-own verified jump immediately before the next label.
+own verified jump immediately before the next label. The final inner case
+can end at that jump when an earlier outer `break` proves the destination.
+A label that points directly at the jump has an empty body.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
 through the inner table returns or throws. An inner `break` resumes the
@@ -920,7 +922,22 @@ real start. REA skips that pair. Only an uncompressed movie can report
 a direct `source_location`. An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
-checks the tag code and character ID and ignores the offset.
+checks the tag code, character ID and any JPEG4 deblocking setting and
+ignores the offset. For separate opacity data, it also checks dimensions.
+
+[`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
+and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
+may store opacity separately from the JPEG. Select both `images/1.jpeg`
+and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
+contains the original compressed bytes. Its declared dimensions come from
+the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
+Extraction preserves the stream even if it cannot be inflated.
+
+The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
+256 for the fixed-point value. REA does not apply this filter. A split
+outside the tag or an extra alpha plane on a PNG or GIF leaves the full
+tag payload available as `.bin`. The filter setting remains available on a
+rejected image if both bytes are present.
 
 ### Extract vector shapes
 

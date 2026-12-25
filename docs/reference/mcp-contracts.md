@@ -2633,6 +2633,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
+SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
@@ -2944,8 +2945,11 @@ selection and on-demand discovery are both active. A batch
 emits one list-change notification; repeating it emits none. Loaded tools remain
 available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
-that names the `discover_tools` call with that exact name; a tool excluded from
-the server keeps the SDK's `disabled` refusal.
+that names the `discover_tools` call to load it. If an exact name belongs to
+an excluded family, both the direct call and `discover_tools` explain how to
+include that family. Ask the user before changing the selection. A rejected
+list of names loads nothing. Retry with only in-scope names, or search with
+`query` to find an alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 

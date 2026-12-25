@@ -107,7 +107,8 @@ export type SwfConversionLimits = z.infer<typeof conversionLimits>;
 
 export const swfImageMetadataSchema = z.strictObject({
   kind: z.literal("swf-image"),
-  tag_code: z.literal(21),
+  tag_code: z.literal([21, 35, 90]),
+  deblock_raw: z.int().min(0).max(0xffff).exactOptional(),
   character_id: z.int().min(1).max(0xffff).nullable(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
@@ -117,6 +118,18 @@ export const swfImageMetadataSchema = z.strictObject({
   height: z.int().positive().nullable(),
 });
 export type SwfImageMetadata = z.infer<typeof swfImageMetadataSchema>;
+
+export const swfImageAlphaMetadataSchema = z.strictObject({
+  kind: z.literal("swf-image-alpha"),
+  tag_code: z.literal([35, 90]),
+  character_id: z.int().min(1).max(0xffff),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  width: z.int().positive(),
+  height: z.int().positive(),
+  encoding: z.literal("zlib"),
+});
+export type SwfImageAlphaMetadata = z.infer<typeof swfImageAlphaMetadataSchema>;
 
 export const swfShapeMetadataSchema = z.strictObject({
   kind: z.literal("swf-shape"),
