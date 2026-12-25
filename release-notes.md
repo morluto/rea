@@ -1384,6 +1384,7 @@
 * **process:** skip closed pipes when retrying provider cleanup ([#23717](https://github.com/morluto/rea/issues/23717)) ([52a54f8](https://github.com/morluto/rea/commit/52a54f850022c1df5adecf72a8e89eac449fcc2f))
 * **process:** skip Microsoft Store aliases in Windows PATH lookup ([#23492](https://github.com/morluto/rea/issues/23492)) ([2b9fe9d](https://github.com/morluto/rea/commit/2b9fe9d594b9fd34077688df40f00f61aa6d3184))
 * **process:** snapshot binary stdout before releasing write buffers ([#19462](https://github.com/morluto/rea/issues/19462)) ([5ea8032](https://github.com/morluto/rea/commit/5ea8032fffb977a2e0e72dad9dc4b51a24f606bb))
+* **process:** stop a browser that overwrote its environment on Linux ([#24188](https://github.com/morluto/rea/issues/24188)) ([53f8fc4](https://github.com/morluto/rea/commit/53f8fc46ee7d7e2084f15850f08c41194b5ef4ee))
 * **process:** stop owned commands when abort propagation is blocked ([#19613](https://github.com/morluto/rea/issues/19613)) ([b64792a](https://github.com/morluto/rea/commit/b64792aa456bc04442a64ed53ce5a6ce63cb5b95))
 * **progress:** reject nonfinite totals before publishing or throttling ([#19664](https://github.com/morluto/rea/issues/19664)) ([5759520](https://github.com/morluto/rea/commit/57595203a3511e318b9fd80749c2d3c69edf93d0))
 * **protobuf:** decode Connect unary bodies served as application/proto ([#23893](https://github.com/morluto/rea/issues/23893)) ([3ddc905](https://github.com/morluto/rea/commit/3ddc9054bbb3814686a17363b203f3a603b07d94))
