@@ -7,6 +7,7 @@ import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
+  isObjectPrototypeSetter,
   stringValue,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
@@ -302,16 +303,8 @@ const collectObjectKeys = (
     }
     if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) continue;
     const name = semanticStaticPropertyKey(property.key, property.computed);
-    if (
-      name !== null &&
-      !(
-        t.isObjectProperty(property) &&
-        !property.computed &&
-        !property.shorthand &&
-        name === "__proto__"
-      )
-    )
-      addExport(output, name);
+    if (name === null) unresolved();
+    else if (!isObjectPrototypeSetter(property, name)) addExport(output, name);
   }
 };
 
