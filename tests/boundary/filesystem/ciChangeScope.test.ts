@@ -451,17 +451,14 @@ it("matches every lane input pattern to a tracked file", async () => {
     ...MANUAL_VERIFIERS,
     ...AUTOMATIC_VERIFIERS,
   ]);
-  const literalPrefix = (pattern: string) => pattern.split(/[*?[{(!]/u, 1)[0]!;
   expect(
-    [...patterns].filter(
-      (pattern) =>
-        !tracked.has(pattern) &&
-        !files.some(
-          (file) =>
-            file.startsWith(literalPrefix(pattern)) &&
-            matchesGlob(file, pattern),
-        ),
-    ),
+    [...patterns].filter((pattern) => {
+      if (tracked.has(pattern)) return false;
+      const prefix = pattern.split(/[*?[{(!]/u, 1)[0]!;
+      return !files.some(
+        (file) => file.startsWith(prefix) && matchesGlob(file, pattern),
+      );
+    }),
   ).toEqual([]);
 });
 
