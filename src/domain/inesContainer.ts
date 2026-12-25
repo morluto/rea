@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { BinaryReader } from "./binaryContainer.js";
 import type { ParseFailure } from "./parseFailure.js";
+import type { TruncatedExtent } from "./targetFailure.js";
 import { err, ok, type Result } from "./result.js";
 
 type FailureSite = { readonly offset?: number; readonly field?: string };
+type TruncatedFailureSite = FailureSite & {
+  readonly extent?: TruncatedExtent;
+};
 
 const malformed = (detail: string, at: FailureSite = {}) =>
   err<ParseFailure>({
@@ -12,7 +16,7 @@ const malformed = (detail: string, at: FailureSite = {}) =>
     detail,
     ...at,
   });
-const truncated = (detail: string, at: FailureSite = {}) =>
+const truncated = (detail: string, at: TruncatedFailureSite = {}) =>
   err<ParseFailure>({
     kind: "truncated",
     format: "ines",
@@ -312,6 +316,10 @@ export const parseInesLayout = (
     return truncated("truncated iNES header: expected 16 bytes", {
       offset: 0,
       field: "header",
+      extent: {
+        availableBytes: Math.min(fileSize, prefix.length),
+        requiredBytes: 16,
+      },
     });
   const declared =
     format === "ines" ? classicDeclaration(reader) : nes2Declaration(reader);
@@ -325,7 +333,18 @@ export const parseInesLayout = (
   if (declaredEnd > BigInt(fileSize))
     return truncated(
       `truncated ${label} payload: header declares ${declaredEnd} bytes; file has ${fileSize}`,
-      { field: "payload" },
+      {
+        offset: 0,
+        field: "payload",
+        ...(declaredEnd <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? {
+              extent: {
+                availableBytes: fileSize,
+                requiredBytes: Number(declaredEnd),
+              },
+            }
+          : {}),
+      },
     );
   const regions: InesRegion[] = [];
   let offset = 0;

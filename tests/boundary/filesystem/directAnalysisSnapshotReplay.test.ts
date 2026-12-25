@@ -1218,7 +1218,7 @@ describe("direct analysis composed snapshot replay", () => {
       if (scenario.tool === "trace_feature")
         expect(parseEvidence(first).analysis_profile?.parameters).toMatchObject(
           {
-            workflow_revision: 9,
+            workflow_revision: 10,
             source_limitations: "provider-operation-caveats-v1",
           },
         );
@@ -2322,7 +2322,7 @@ it.each([true, false])(
     );
     expect(fresh.ok).toBe(declared);
     if (!fresh.ok)
-      expect(fresh.error, JSON.stringify(fresh.error)).toMatchObject({
+      expect(projectAnalysisError(fresh.error)).toMatchObject({
         code: "capability_unavailable",
       });
     expect(

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { hash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -1199,7 +1199,13 @@ const readPackageScripts = async () =>
 
 it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
   const scripts = await readPackageScripts();
-  for (const command of ["lint:comments", "test:ci:merge"]) {
+  for (const command of [
+    "lint:comments",
+    "test:ci:merge",
+    "test:ci:shard:run",
+    "test:fast",
+    "verify:package",
+  ]) {
     expect(scripts[command]).toBeTruthy();
     expect(scripts[`pre${command}`]).toBeUndefined();
     expect(scripts[`post${command}`]).toBeUndefined();
@@ -3188,168 +3194,129 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     });
 });
 
-it("requires executed Python analysis-efficiency cases while allowing optional skips", async () => {
-  const root = await createTestTempDirectory("rea-python-analysis-inventory-");
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await writeFile(
-    join(root, "scripts", "run-python-tests.py"),
-    await readFile(
-      new URL("../../../scripts/run-python-tests.py", import.meta.url),
-    ),
-  );
-  const passing =
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n";
-  for (const family of ["mitmproxy", "native", "pwndbg"]) {
-    await mkdir(join(root, "bridge", family), { recursive: true });
-    await writeFile(join(root, "bridge", family, "test_case.py"), passing);
-  }
-  const directory = join(root, "tests", "support", "analysis-efficiency");
-  await mkdir(directory, { recursive: true });
-  await mkdir(join(directory, "test_archive-old.py"));
-  const testFile = join(directory, "test_example.py");
-  const run = () =>
-    execute("python3", ["scripts/run-python-tests.py"], { cwd: root });
+const PASSING_PYTHON =
+  "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n";
+const pythonCase = (body: string) =>
+  `import unittest\nclass Example(unittest.TestCase):\n${body}\n`;
 
-  await writeFile(join(root, "checkout_support.py"), "VALUE = 42\n");
-  await writeFile(
-    testFile,
-    "import unittest\nfrom checkout_support import VALUE\nclass Example(unittest.TestCase):\n def test_case(self): self.assertEqual(VALUE, 42)\n",
+async function pythonTestCheckout() {
+  const root = await createTestTempDirectory("rea-python-inventory-");
+  const script = "scripts/run-python-tests.py";
+  const put = async (path: string, content: string) => {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  };
+  await put(
+    script,
+    await readFile(new URL(`../../../${script}`, import.meta.url), "utf8"),
   );
-  expect((await run()).stderr).toContain("OK");
+  for (const path of [
+    "bridge/mitmproxy/test_case.py",
+    "bridge/native/test_case.py",
+    "bridge/pwndbg/test_case.py",
+    "tests/support/analysis-efficiency/test_example.py",
+  ])
+    await put(path, PASSING_PYTHON);
+  const run = (...phase: string[]) =>
+    execute("python3", [script, ...phase], { cwd: root });
+  return { root, put, run };
+}
 
-  for (const content of [
-    "# A present file can contain no tests.\n",
-    "import unittest\nclass Example(unittest.TestCase):\n @unittest.skip('unavailable')\n def test_case(self): pass\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x): self.skipTest('unavailable')\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(outer=1):\n   with self.subTest(inner=2): self.skipTest('unavailable')\n",
-  ]) {
-    await writeFile(testFile, content);
-    await expect(run()).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        '"code": "no_executed_analysis_efficiency_tests"',
+it.each([
+  [
+    "--bridge",
+    "bridge/native/test_case.py",
+    '"code": "no_executed_bridge_tests"',
+  ],
+  [
+    "--analysis-efficiency",
+    "tests/support/analysis-efficiency/test_example.py",
+    '"code": "no_executed_analysis_efficiency_tests"',
+  ],
+])(
+  "requires an executed Python case and allows optional skips for %s",
+  async (phase, path, refusal) => {
+    const { put, run } = await pythonTestCheckout();
+    for (const content of [
+      "# A present file can contain no tests.\n",
+      pythonCase(" @unittest.skip('unavailable')\n def test_case(self): pass"),
+      pythonCase(
+        " def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x): self.skipTest('unavailable')",
       ),
+      pythonCase(
+        " def test_case(self):\n  with self.subTest(outer=1):\n   with self.subTest(inner=2): self.skipTest('unavailable')",
+      ),
+    ]) {
+      await put(path, content);
+      await expect(run(phase)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(refusal),
+      });
+    }
+    for (const content of [
+      pythonCase(
+        " def test_case(self): pass\n @unittest.skip('optional')\n def test_skipped(self): pass",
+      ),
+      pythonCase(
+        " def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x):\n    if x == 0: self.skipTest('optional')\n    self.assertEqual(x, 1)",
+      ),
+    ]) {
+      await put(path, content);
+      expect((await run(phase)).stderr).toContain("skipped 'optional'");
+    }
+    await put(
+      path,
+      pythonCase(
+        " def test_case(self):\n  with self.subTest(value=1): self.fail('subtest failed')",
+      ),
+    );
+    await expect(run(phase)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("subtest failed"),
     });
-  }
-  for (const content of [
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n @unittest.skip('optional')\n def test_skipped(self): pass\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x):\n    if x == 0: self.skipTest('optional')\n    self.assertEqual(x, 1)\n",
-  ]) {
-    await writeFile(testFile, content);
-    expect((await run()).stderr).toContain("skipped 'optional'");
-  }
-  await writeFile(
-    testFile,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(value=1): self.fail('subtest failed')\n",
+  },
+);
+
+it("runs every Python bridge and analysis-efficiency test and names the ones it cannot", async () => {
+  const { root, put, run } = await pythonTestCheckout();
+  await put("checkout_support.py", "VALUE = 42\n");
+  await put(
+    "tests/support/analysis-efficiency/test_example.py",
+    "from checkout_support import VALUE\n" +
+      pythonCase(" def test_imported(self): self.assertEqual(VALUE, 42)"),
   );
+  await mkdir(join(root, "tests/support/analysis-efficiency/test_old-dir.py"));
+  await put("bridge/native/capture.py", "raise SystemExit('not a test')\n");
+  await put("bridge/example/test_first.py", PASSING_PYTHON);
+  const { stderr } = await run();
+  for (const name of [
+    "bridge.example.test_first",
+    "bridge.mitmproxy.test_case",
+    "bridge.native.test_case",
+    "bridge.pwndbg.test_case",
+    "test_imported",
+  ])
+    expect(stderr).toContain(name);
+
+  const failing = pythonCase(
+    " def test_case(self): self.fail('new test executed')",
+  );
+  await put("bridge/example/test_second.py", failing);
   await expect(run()).rejects.toMatchObject({
     code: 1,
-    stderr: expect.stringContaining("subtest failed"),
+    stderr: expect.stringContaining("new test executed"),
   });
-
-  await writeFile(testFile, passing);
-  await writeFile(
-    join(directory, "test_example-case.py"),
-    passing.replace("pass", "self.fail('missed test')"),
-  );
+  await put("tests/support/analysis-efficiency/test_example-case.py", failing);
   await expect(run()).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringMatching(
       /undiscoverable_analysis_efficiency_tests.*test_example-case\.py.*unittest discovery.*underscores/u,
     ),
   });
-});
-
-it("requires executed Python cases in every bridge family", async () => {
-  const root = await createTestTempDirectory("rea-python-inventory-");
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await mkdir(join(root, "bridge", "example"), { recursive: true });
-  await mkdir(join(root, "tests", "support", "analysis-efficiency"), {
-    recursive: true,
-  });
-  await writeFile(
-    join(root, "scripts", "run-python-tests.py"),
-    await readFile(
-      new URL("../../../scripts/run-python-tests.py", import.meta.url),
-    ),
-  );
-  const passing =
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n";
-  for (const family of ["mitmproxy", "native", "pwndbg"]) {
-    await mkdir(join(root, "bridge", family), { recursive: true });
-    await writeFile(join(root, "bridge", family, "capture.py"), "VALUE = 1\n");
-    await writeFile(join(root, "bridge", family, "test_case.py"), passing);
-  }
-  await writeFile(join(root, "bridge", "example", "test_first.py"), passing);
-  await writeFile(
-    join(root, "tests", "support", "analysis-efficiency", "test_example.py"),
-    passing,
-  );
-  const command = ["scripts/run-python-tests.py"];
-  const discovered = await execute("python3", command, { cwd: root });
-  expect(discovered.stderr).toContain("bridge.mitmproxy.test_case");
-  expect(discovered.stderr).toContain("bridge.native.test_case");
-  expect(discovered.stderr).toContain("bridge.pwndbg.test_case");
-  expect(discovered.stderr).toContain("OK");
-  const native = join(root, "bridge", "native", "test_case.py");
-  for (const content of [
-    "# A present file can contain no tests.\n",
-    "import unittest\nclass Example(unittest.TestCase):\n @unittest.skip('unavailable')\n def test_case(self): pass\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x): self.skipTest('unavailable')\n",
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(outer=1):\n   with self.subTest(inner=2): self.skipTest('unavailable')\n",
-  ]) {
-    await writeFile(native, content);
-    await expect(
-      execute("python3", command, { cwd: root }),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining('"code": "no_executed_bridge_tests"'),
-    });
-  }
-  await writeFile(
-    native,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\n @unittest.skip('optional')\n def test_skipped(self): pass\n",
-  );
-  expect((await execute("python3", command, { cwd: root })).stderr).toContain(
-    "skipped 'optional'",
-  );
-  await writeFile(
-    native,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  for x in range(2):\n   with self.subTest(x=x):\n    if x == 0: self.skipTest('optional')\n    self.assertEqual(x, 1)\n",
-  );
-  expect((await execute("python3", command, { cwd: root })).stderr).toContain(
-    "skipped 'optional'",
-  );
-  await writeFile(
-    native,
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self):\n  with self.subTest(value=1): self.fail('subtest failed')\n",
-  );
-  await expect(
-    execute("python3", command, { cwd: root }),
-  ).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("subtest failed"),
-  });
-  await writeFile(native, passing);
-  await writeFile(
-    join(root, "bridge", "example", "test_second.py"),
-    "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): self.fail('new test executed')\n",
-  );
-  await expect(
-    execute("python3", command, { cwd: root }),
-  ).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("new test executed"),
-  });
-  await rm(join(root, "bridge", "mitmproxy", "test_case.py"));
-  const missingFamily = await execute("python3", command, { cwd: root }).then(
-    () => undefined,
-    (error: { code?: unknown; stderr?: unknown }) => error,
-  );
-  expect(missingFamily).toMatchObject({ code: 1 });
-  expect(
-    JSON.parse(String(missingFamily?.stderr).trim().split("\n").at(-1)!),
-  ).toEqual({
+  await rm(join(root, "bridge/mitmproxy/test_case.py"));
+  const missing = await run().catch((error: unknown) => error);
+  expect(missing).toMatchObject({ code: 1 });
+  expect(JSON.parse((missing as { stderr: string }).stderr)).toEqual({
     code: "missing_bridge_family",
     families: ["mitmproxy"],
   });

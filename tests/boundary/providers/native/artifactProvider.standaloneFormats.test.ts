@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
@@ -25,6 +26,7 @@ import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { evtxLog } from "../../../fixtures/evtxLog.js";
+import { netTrace } from "../../../fixtures/netTrace.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
@@ -120,6 +122,12 @@ it.each([
     create: writeBytes("capture.data", () => evtxLog(1)),
     format: "evtx",
     operation: "inspect_evtx_archive",
+  },
+  {
+    name: "a .NET trace under a misleading extension",
+    create: writeBytes("capture.data", () => netTrace(1)),
+    format: "nettrace",
+    operation: "inspect_nettrace",
   },
   {
     name: "a Windows shortcut",
@@ -268,6 +276,19 @@ it("inventories an Amiga Hunk load file without a follow-up probe", async () => 
   expect(await inspect(path)).toEqual({
     format: "amiga-hunk",
     subject: "amiga-hunk",
+    probes: [],
+  });
+});
+
+it("inventories a Minecraft region file without a follow-up probe", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("r.0.0.mca", () =>
+    anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]),
+  )(directory);
+
+  expect(await inspect(path)).toEqual({
+    format: "anvil-region",
+    subject: "anvil-region",
     probes: [],
   });
 });

@@ -1,4 +1,5 @@
-import { cliOutcomeFromResult, cliFailureOutcome } from "../cliLogging.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
+import { cliFailureOutcome } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
@@ -36,7 +37,7 @@ export const registerNativeCallCommands = (
         admitted.value as Readonly<Record<string, JsonValue>>,
         logger,
         context.signal,
-      ).then(cliOutcomeFromResult);
+      ).then(directAnalysisOutcome);
     },
   );
 };

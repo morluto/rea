@@ -180,6 +180,56 @@ it("reports a checksum mismatch and keeps a matching bounded sum", () => {
   expect(past.limitations.join("\n")).toContain("longer than");
 });
 
+it("bounds the checksum window by the declared ROM range at a shifted start", () => {
+  const image = megaDriveRom({
+    imageBytes: 0x400,
+    romStart: 0x200,
+    romEnd: 0x4ff,
+  });
+  let expected = 0;
+  for (let offset = 0x200; offset < 0x300; offset += 2)
+    expected =
+      (expected + ((image[offset]! << 8) | image[offset + 1]!)) & 0xffff;
+  const rom = decodeBytes(image);
+  expect(rom.metadata.checksum.declared).toBe(expected);
+  expect(rom.metadata.checksum.computed).toBe(expected);
+  expect(rom.metadata.checksum.summed_bytes).toBe(0x100);
+  expect(rom.metadata.checksum.matches).toBe(true);
+  expect(rom.limitations.join("\n")).not.toContain("past the image");
+});
+
+it.each(["plain", "SMD"])(
+  "reports checksum limits in decoded image coordinates for a shifted %s ROM",
+  (layout) => {
+    const decode = (romEnd: number) => {
+      const image = megaDriveRom({
+        imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES,
+        romStart: 0xff00_0200,
+        romEnd,
+      });
+      return decodeBytes(
+        layout === "SMD" ? interleaveMegaDriveSmd(image) : image,
+      );
+    };
+    const empty = decode(0xff00_03ff);
+    expect(empty.metadata.checksum).toMatchObject({
+      summed_bytes: 0,
+      matches: true,
+    });
+    const limits = empty.limitations.join("\n");
+    expect(limits).toContain("image offset 0 is mapped");
+    expect(limits).toContain("image offset 0x1ff, below 0x200");
+    const bounded = decode(0xff00_42ff);
+    expect(bounded.metadata.checksum).toMatchObject({
+      summed_bytes: MEGA_DRIVE_SMD_BLOCK_BYTES - 0x200,
+      matches: true,
+    });
+    expect(bounded.limitations.join("\n")).toContain(
+      "image offset 0x40ff, past the image",
+    );
+  },
+);
+
 it("flags ROM and RAM ranges that disagree with the image", () => {
   const reversed = decodedRom({ romStart: 0x1000, romEnd: 0x10 });
   const text = reversed.limitations.join("\n");
@@ -244,7 +294,7 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(trailing.limitations.join("\n")).not.toContain("past the image");
 
   const shifted = decodedRom({ romStart: 0x200 });
-  expect(shifted.limitations.join("\n")).toContain("file offset 0 is mapped");
+  expect(shifted.limitations.join("\n")).toContain("image offset 0 is mapped");
 });
 
 it("keeps raw bytes for an unprintable field and an unknown device letter", () => {
@@ -424,7 +474,7 @@ it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
   const highEndText = highEnd.limitations.join("\n");
   expect(highEndText).toContain("stay in program.bin");
   expect(highEndText).not.toContain("past the image");
-  expect(highEndText).not.toContain("file offset 0 is mapped");
+  expect(highEndText).not.toContain("image offset 0 is mapped");
 
   const fullAlias = decodedRom({ romStart: 0xff00_0000, romEnd: 0xff00_03ff });
   expect(fullAlias.limitations).toEqual([]);
@@ -433,7 +483,7 @@ it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
 
   expect(
     decodedRom({ romStart: 0xff00_0200 }).limitations.join("\n"),
-  ).toContain("file offset 0 is mapped");
+  ).toContain("image offset 0 is mapped");
 });
 
 it("flags an odd reset PC and a reset PC outside the ROM range", () => {

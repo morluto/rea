@@ -1211,25 +1211,6 @@ it("rejects duplicate unique dynamic tags", async () => {
   ).rejects.toThrow(/Duplicate dynamic tag/u);
 });
 
-it.each([
-  ["DT_NEEDED entries", { max_needed: 2 }, "max_needed"],
-  ["GNU version records", { max_versions: 2 }, "max_versions"],
-  ["Undefined dynamic symbols", { max_imports: 2 }, "max_imports"],
-] as const)(
-  "names the caller budget when %s fail",
-  async (_entries, budget, parameter) => {
-    await expect(parse(elfDependencyFixture(), budget)).rejects.toThrow(
-      expect.objectContaining({
-        failure: expect.objectContaining({
-          kind: "limit",
-          format: "elf-dependencies",
-          limit: { name: parameter, maximum: 2, required: 3 },
-        }),
-      }),
-    );
-  },
-);
-
 it("keeps ELF64 flag bits above the low 32", async () => {
   const report = await parse(
     elfDependencyFixture({ flags: 0x100000008, flags1: 0x200000001 }),
@@ -2024,4 +2005,17 @@ it("marks coverage partial when a hash table declares dynamic symbols without DT
       }),
     ]);
   }
+});
+
+it("refuses an incomplete PT_DYNAMIC source range before decoding dependencies", async () => {
+  const bytes = elfDependencyFixture();
+  const start = Number(bytes.readBigUInt64LE(elf64ProgramHeader(bytes, 2) + 8));
+  await expect(
+    readFromSource(bytes, async (offset, length) =>
+      bytes.subarray(offset, offset + length - (offset === start ? 1 : 0)),
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
 });

@@ -34,6 +34,10 @@ export class SoliditySourceMapService {
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.bytes <= input.max_artifact_bytes &&
+          (input.expected_sha256 === undefined
+            ? report.artifact_binding === "unverified"
+            : report.artifact_binding === "matched" &&
+              report.artifact.sha256 === input.expected_sha256) &&
           report.selection.source_unit === input.source_unit &&
           report.selection.contract === input.contract &&
           report.selection.code === input.code &&

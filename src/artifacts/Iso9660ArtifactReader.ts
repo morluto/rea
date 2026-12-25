@@ -56,6 +56,10 @@ import {
 } from "../resources/index.js";
 import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
+import {
   createExactArtifactRead,
   readArtifactFileBytes,
 } from "./ArtifactFileRange.js";
@@ -98,6 +102,22 @@ const layoutLimitation = (
   layout === "interleaved"
     ? "ISO 9660 interleaved file units are listed but not read; the file's bytes were not established."
     : "ISO 9660 file bytes are assembled from separated extents in directory record order; source_location covers only its first extent.";
+
+const systemAreaLimitations = async (
+  read: ReturnType<typeof createExactArtifactRead>,
+): Promise<readonly string[]> => {
+  const counts = new PaddingByteCounts();
+  await scanArtifactPadding({
+    ranges: [{ offset: 0, length: ISO9660_DESCRIPTOR_OFFSET, counts }],
+    budget: ISO9660_DESCRIPTOR_OFFSET,
+    read,
+  });
+  return counts.firstNonzero === undefined
+    ? []
+    : [
+        `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 system area, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
+      ];
+};
 
 /**
  * Read an ISO 9660 image offline: the volume descriptor set and the
@@ -205,12 +225,17 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       ),
     );
     const tree = await this.#traverse(read, fileSize, volume, signal);
+    const systemArea = await systemAreaLimitations(read);
     return {
       entries: tree.entries,
       formatMetadata: toMetadata(volume, tree),
       coverage: {
-        status: volume.treeCoverage,
-        limitations: [...volume.limitations, ...tree.limitations],
+        status: systemArea.length > 0 ? "unknown" : volume.treeCoverage,
+        limitations: [
+          ...volume.limitations,
+          ...systemArea,
+          ...tree.limitations,
+        ],
       },
     };
   }
@@ -334,7 +359,6 @@ class IsoTree {
     this.#expansion.admit(
       Math.min(this.#fileSize, this.#volumeBytes),
       expandedBytes,
-      "capacity",
     );
   }
 

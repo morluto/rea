@@ -21,7 +21,7 @@ let
         rea.homeModules.default
         {
           home.username = "tester";
-          home.homeDirectory = "/var/empty/tester";
+          home.homeDirectory = "/home/tester";
           home.stateVersion = "26.05";
           programs.rea = settings;
         }
@@ -35,8 +35,22 @@ let
     enable = true;
     package = other;
   };
+  check = pkgs.runCommand "rea-home-manager-check" {
+    nativeBuildInputs = [ pkgs.jq ];
+    passthru.vm = import ./test-home-manager-vm.nix {
+      inherit
+        pkgs
+        rea
+        source
+        configure
+        enabled
+        disabled
+        selected
+        ;
+    };
+  };
 in
-pkgs.runCommand "rea-home-manager-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
+check ''
   test ! -e ${disabled}/home-path/bin/rea
   test ! -e ${disabled}/home-path/bin/rea-agents
   test ${alternate}/home-path/bin/rea -ef ${other}/bin/rea

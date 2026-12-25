@@ -11,6 +11,10 @@ export const SWITCH_SEGMENT_NAMES = ["text", "rodata", "data"] as const;
 export type SwitchSegmentName = (typeof SWITCH_SEGMENT_NAMES)[number];
 
 const NSO_KNOWN_FLAGS = 0x3f;
+const NSO_RESERVED_HEADER_RANGES = [
+  { offset: 0x08, size: 4 },
+  { offset: 0x6c, size: 28 },
+] as const;
 
 const fail = (failure: ParseFailure): Result<never, ParseFailureError> =>
   err(new ParseFailureError(failure));
@@ -46,6 +50,7 @@ interface SwitchModuleHeader<Segment> {
 export interface NsoHeader extends SwitchModuleHeader<NsoSegment> {
   readonly format: "nso";
   readonly unknownFlags: number;
+  readonly nonzeroReservedHeaderRanges: readonly SwitchExtent[];
   readonly moduleName: SwitchExtent;
 }
 
@@ -177,6 +182,12 @@ export const parseNsoHeader = (
     version: reader.u32(0x04),
     flags,
     unknownFlags: (flags & ~NSO_KNOWN_FLAGS) >>> 0,
+    nonzeroReservedHeaderRanges: NSO_RESERVED_HEADER_RANGES.filter(
+      ({ offset, size }) =>
+        reader
+          .range(offset, size, "reserved NSO header range")
+          .some((byte) => byte !== 0),
+    ),
     moduleName: { offset: reader.u32(0x1c), size: reader.u32(0x2c) },
     moduleId: bytes.toString("hex", 0x40, 0x60),
     bssSize: reader.u32(0x3c),
