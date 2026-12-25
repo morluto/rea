@@ -37,10 +37,15 @@ import {
   type InventorySet,
 } from "../artifactInventoryEvidence.js";
 import type { ArtifactInspectionResult } from "../artifactInspection.js";
-import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
+import {
+  matchingViewFields,
+  selectViewRows,
+  selectViewRowsSteps,
+} from "./selectViewRows.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
+  selectByteBoundedViewRowsSteps,
 } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewProjection } from "./analysisViewProjection.js";
@@ -337,7 +342,7 @@ export const projectArtifactInventoryView = (
   return step.value;
 };
 
-export function* prepareRankedArtifactOccurrencesProjector(
+export function* prepareArtifactOccurrencesProjector(
   parent: AnalysisViewParent,
   view: OccurrenceView,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
@@ -539,21 +544,39 @@ function* projectArtifactInventoryViewSteps(
     view.collection,
     pageContext,
   );
-  const deliverRows = <Source, Row>(
+  const deliverRows = function* <Source, Row>(
     rows: readonly Source[],
     project: (row: Source) => Row,
     candidateIndices?: readonly number[],
     matches?: (row: Source) => boolean,
     matchingTotal?: number,
-  ) => {
+  ) {
     const selection = { matches, project, candidateIndices };
-    const page = selectByteBoundedViewRows(rows, view, selection, owner);
+    const interruptible = cooperative && matches !== undefined;
+    const page = interruptible
+      ? yield* selectByteBoundedViewRowsSteps(
+          rows,
+          view,
+          selection,
+          owner,
+          INVENTORY_SELECTION_BATCH_SIZE,
+        )
+      : selectByteBoundedViewRows(rows, view, selection, owner);
+    if (interruptible) yield;
     if (page.ok) return inventoryPage(page.value, matchingTotal);
     const single = { ...view, limit: 1 };
-    return inventoryPage(
-      selectViewRows(rows, single, matches, project, candidateIndices),
-      matchingTotal,
-    );
+    const fallback = interruptible
+      ? yield* selectViewRowsSteps(
+          rows,
+          single,
+          matches,
+          project,
+          candidateIndices,
+          INVENTORY_SELECTION_BATCH_SIZE,
+        )
+      : selectViewRows(rows, single, matches, project, candidateIndices);
+    if (interruptible) yield;
+    return inventoryPage(fallback, matchingTotal);
   };
   if (view.collection === "occurrences") {
     const rows = inventory.occurrences;
@@ -570,7 +593,7 @@ function* projectArtifactInventoryViewSteps(
         : sizeOrder(rows, candidateIndices, view.order_by, total, view);
     if (cooperative) yield;
     const { fields } = view;
-    return deliverRows(
+    return yield* deliverRows(
       rows,
       (row) => selectOccurrenceFields(row, fields),
       indices,
@@ -580,7 +603,7 @@ function* projectArtifactInventoryViewSteps(
   }
   if (view.collection === "nodes") {
     const { fields } = view;
-    return deliverRows(
+    return yield* deliverRows(
       inventory.nodes,
       (row) =>
         fields === undefined
@@ -589,7 +612,7 @@ function* projectArtifactInventoryViewSteps(
       nodeIndices(source, view.artifact_ids),
     );
   }
-  return view.collection === "edges"
+  return yield* view.collection === "edges"
     ? deliverRows(inventory.edges, (row) => row)
     : deliverRows(inventory.integrityContradictions, (row) => row);
 }
