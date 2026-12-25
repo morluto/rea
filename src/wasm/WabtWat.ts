@@ -5,6 +5,7 @@ import {
   parseWabtInterface,
   readFormHeadToken,
   skipWatTrivia,
+  toDefinitionKind,
 } from "./WabtInterface.js";
 import { watString, watStringEnd } from "./WabtString.js";
 import { watCommentEnd } from "./WabtComment.js";
@@ -63,33 +64,18 @@ const moduleNames = (
   return ok(names);
 };
 
-const INTERFACE_FORM_HEADS = new Set([
-  "type",
-  "rec",
-  "import",
-  "export",
-  "func",
-  "table",
-  "memory",
-  "global",
-  "tag",
-]);
-
-export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
-  if (!/^\(module(?:\s|\))/u.test(text))
+const moduleBodyStart = (text: string): number => {
+  const moduleHead = text.startsWith("(") ? readFormHeadToken(text) : undefined;
+  if (moduleHead?.head !== "module" || text[moduleHead.end] === '"')
     throw new WabtAdmissionError("unsupported_module_prefix");
-  const forms: string[] = [];
-  const imports: string[] = [];
-  const exports: string[] = [];
-  const customSectionNames: string[] = [];
-  const debugModuleNames: string[] = [];
-  let debugNameMetadata: "not-present" | "complete" | "uninterpretable" =
-    "not-present";
-  let depth = 0;
+  return moduleHead.end;
+};
+
+function* moduleFields(text: string): Generator<string, void> {
+  let depth = 1;
   let start = 0;
-  let closed = false;
   const boundaries = /[()";]/gu;
-  for (let index = 0; index < text.length; index++) {
+  for (let index = moduleBodyStart(text); index < text.length; index++) {
     if (depth > 0) {
       boundaries.lastIndex = index;
       const boundary = boundaries.exec(text);
@@ -108,58 +94,67 @@ export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
       continue;
     }
     if (char === "(") {
-      if (closed) throw new WabtAdmissionError("unexpected_second_module");
+      if (depth === 0) throw new WabtAdmissionError("unexpected_second_module");
       depth++;
       if (depth === 2) start = index;
     } else if (char === ")") {
-      if (depth === 2) {
-        const form = text.slice(start, index + 1);
-        const headToken = readFormHeadToken(form);
-        const head = headToken?.head;
-        if (head !== undefined && INTERFACE_FORM_HEADS.has(head))
-          forms.push(form);
-        if (head === "import") imports.push(form);
-        else if (head === "export") exports.push(form);
-        else if (headToken?.head === "@custom") {
-          const nameAt = skipWatTrivia(form, headToken.end, form.length - 1);
-          if (form[nameAt] !== '"')
-            throw new WabtAdmissionError("unsupported_custom_name");
-          const nameString = watString(form, nameAt + 1);
-          const name = decodeStrictUtf8(nameString.bytes, "preserve");
-          customSectionNames.push(name);
-          if (name === "name") {
-            const payloadAt = skipWatTrivia(
-              form,
-              nameString.end,
-              form.length - 1,
-            );
-            if (form[payloadAt] !== '"')
-              throw new WabtAdmissionError("unsupported_name_payload");
-            const payload = watString(form, payloadAt + 1);
-            const names = moduleNames(payload.bytes);
-            debugModuleNames.push(
-              ...(names.ok ? names.value : names.error.partial),
-            );
-            if (!names.ok) {
-              debugNameMetadata = "uninterpretable";
-            } else if (debugNameMetadata !== "uninterpretable") {
-              debugNameMetadata = "complete";
-            }
-          }
-        }
-      }
+      if (depth === 2) yield text.slice(start, index + 1);
       if (--depth < 0) throw new WabtAdmissionError("unbalanced_output");
-      if (depth === 0) closed = true;
     } else if (depth === 0 && char !== undefined && !/\s/u.test(char))
       throw new WabtAdmissionError("unexpected_text");
   }
   if (depth !== 0) throw new WabtAdmissionError("incomplete_output");
+}
+
+export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
+  const types: string[] = [];
+  const definitions: string[] = [];
+  let typeSpaceUnknown = false;
+  const imports: string[] = [];
+  const exports: string[] = [];
+  const customSectionNames: string[] = [];
+  const debugModuleNames: string[] = [];
+  let debugNameMetadata: "not-present" | "complete" | "uninterpretable" =
+    "not-present";
+  for (const form of moduleFields(text)) {
+    const headToken = readFormHeadToken(form);
+    if (headToken === undefined) continue;
+    const { head, end } = headToken;
+    if (head === "rec") typeSpaceUnknown = true;
+    else if (head === "type") types.push(form);
+    else if (head === "import") imports.push(form);
+    else if (head === "export") exports.push(form);
+    else if (toDefinitionKind(head) !== "unknown") definitions.push(form);
+    else if (head === "@custom") {
+      const nameAt = skipWatTrivia(form, end, form.length - 1);
+      if (form[nameAt] !== '"')
+        throw new WabtAdmissionError("unsupported_custom_name");
+      const nameString = watString(form, nameAt + 1);
+      const name = decodeStrictUtf8(nameString.bytes, "preserve");
+      customSectionNames.push(name);
+      if (name !== "name") continue;
+      const payloadAt = skipWatTrivia(form, nameString.end, form.length - 1);
+      if (form[payloadAt] !== '"')
+        throw new WabtAdmissionError("unsupported_name_payload");
+      const payload = watString(form, payloadAt + 1);
+      const names = moduleNames(payload.bytes);
+      debugModuleNames.push(...(names.ok ? names.value : names.error.partial));
+      if (!names.ok) {
+        debugNameMetadata = "uninterpretable";
+      } else if (debugNameMetadata !== "uninterpretable") {
+        debugNameMetadata = "complete";
+      }
+    }
+  }
   return {
     imports,
     exports,
     customSectionNames,
     debugModuleNames,
     debugNameMetadata,
-    interface: parseWabtInterface(forms, maximumInterfaceBytes),
+    interface: parseWabtInterface(
+      { types, imports, definitions, exports, typeSpaceUnknown },
+      maximumInterfaceBytes,
+    ),
   };
 };
