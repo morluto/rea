@@ -961,6 +961,9 @@ first and shows the shared code once. That includes a shared final
 `returnvoid`. If every case returns or throws, the listing resumes at
 the end of the branch only when the last case ends there. A jump left
 after a return can confirm that boundary but cannot set it.
+A condition inside a case can also guard a second switch. Its last
+label and exit must fit inside the condition. The outer case can then
+continue with statements that run whether the condition holds or not.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.

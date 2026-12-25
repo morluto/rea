@@ -1700,3 +1700,49 @@ it("keeps the selector and both table boundaries inside the guard", () => {
     });
   }
 });
+
+const guardedCaseTable = (inner: number[]) =>
+  earlierExit([...condition(inner), ...traceCall, ...jump(2)], [0xc3, 1]);
+
+it.each([
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+  [[0x26, 0x48], "return true;"],
+] as const)(
+  "keeps the enclosing case open after a guarded table %#",
+  (last, statement) => {
+    expect(
+      infer(guardedCaseTable(continued([...last], last.length, []))),
+    ).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    if (arg1) {",
+        "      switch (arg1) {",
+        "        default:",
+        "          break;",
+        "        case 0:",
+        "          " + statement,
+        "      }",
+        "    }",
+        '    trace("hello");',
+        "    break;",
+        "  case 0:",
+        "    arg1 = int(int(arg1) - 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("does not let a guarded table leave its conditional or consume the next case", () => {
+  const inner = conditionalTable();
+  for (const code of [
+    guardedCaseTable(conditionalTable(traceCall.length)),
+    guardedCaseTable(conditionalTable(traceCall.length + 6)),
+    guardedCaseTable([...inner, 0xd1]),
+    earlierExit([...condition(inner, inner.length + 4), ...jump(2)], [0xc3, 1]),
+  ])
+    expect(infer(code).status).not.toBe("inferred");
+});
