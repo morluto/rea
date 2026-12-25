@@ -1286,6 +1286,8 @@
 
 - Run the hosted verifier checks when their shared MCP result reader changes. [#740](https://github.com/morluto/rea/issues/740).
 
+- Run the binary layout, EVM interface, and recorded crash CI checks when their shared process trace helper changes. [#2190](https://github.com/morluto/rea/issues/2190).
+
 - Run the real browser runtime check when MCP progress reporting changes.
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.

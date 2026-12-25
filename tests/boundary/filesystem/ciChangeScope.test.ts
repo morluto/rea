@@ -2243,6 +2243,16 @@ it.each([
     },
   ],
   [
+    "scripts/lib/ownership-ps-trace.mjs",
+    {
+      binary_layout: true,
+      evm: true,
+      recorded_crash: true,
+      browser: false,
+      package: false,
+    },
+  ],
+  [
     "src/domain/sourceMapLimits.ts",
     {
       web_source_map: true,
