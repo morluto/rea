@@ -1,9 +1,7 @@
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { BinaryReader } from "../binaryContainer.js";
-import { Budget } from "../budget.js";
 import type { JavaSerializationMetadata } from "../formatMetadata/javaSerializationMetadata.js";
 import {
-  decodeLimit,
   malformedInput,
   truncatedInput,
   unsupportedInput,
@@ -13,7 +11,12 @@ import {
   listJavaClasses,
 } from "./javaSerializationClasses.js";
 import {
+  JavaSerializationAllowances,
+  type JavaSerializationLimits,
+} from "./javaSerializationLimits.js";
+import {
   HEADER_BYTES,
+  JAVA_SERIALIZATION_FORMAT,
   MAGIC,
   PRIMITIVE_BYTES,
   TC,
@@ -21,20 +24,19 @@ import {
 } from "./javaSerializationProtocol.js";
 import { decodeJvmModifiedUtf8 } from "./jvmModifiedUtf8.js";
 
-export const JAVA_SERIALIZATION_FORMAT = "java-serialization";
-export const JAVA_SERIALIZATION_HANDLE_LIMIT = "java_serialization.handles";
-const MAX_HANDLES = 1_048_576;
-
 const BASE_HANDLE = 0x7e_0000;
 const STEPS_PER_CHECKPOINT = 65_536;
 
+interface StringHandle {
+  readonly kind: "string";
+  readonly offset: number;
+  readonly length: number;
+  text?: string;
+}
+
 type Handle =
   | { readonly kind: "class"; readonly descriptor: JavaClassDescriptor }
-  | {
-      readonly kind: "string";
-      readonly offset: number;
-      readonly length: number;
-    }
+  | StringHandle
   | { readonly kind: "value" };
 
 type Step = () => void;
@@ -50,9 +52,11 @@ export interface JavaSerializationSummary {
 export const parseJavaSerialization = (
   bytes: Buffer,
   checkpoint: () => Promise<void>,
-  maxHandles = MAX_HANDLES,
+  limits: Partial<JavaSerializationLimits> = {},
 ): Promise<JavaSerializationSummary> =>
-  new JavaStreamWalker(bytes, maxHandles).walk(checkpoint);
+  new JavaStreamWalker(bytes, new JavaSerializationAllowances(limits)).walk(
+    checkpoint,
+  );
 
 class JavaStreamWalker {
   readonly #reader: BinaryReader;
@@ -72,14 +76,12 @@ class JavaStreamWalker {
     exception_count: 0,
   };
   #handles: Handle[] = [];
-  readonly #handleBudget: Budget;
   #position = HEADER_BYTES;
 
   constructor(
     private readonly bytes: Buffer,
-    maxHandles: number,
+    private readonly allowances: JavaSerializationAllowances,
   ) {
-    this.#handleBudget = new Budget(maxHandles);
     this.#reader = new BinaryReader(bytes, false, JAVA_SERIALIZATION_FORMAT);
   }
 
@@ -222,14 +224,7 @@ class JavaStreamWalker {
   }
 
   #assign(handle: Handle): number {
-    const { maximum } = this.#handleBudget;
-    this.#handleBudget.charge(1, () =>
-      decodeLimit(
-        JAVA_SERIALIZATION_FORMAT,
-        `Java serialization stream assigns more than ${String(maximum)} handles`,
-        { name: JAVA_SERIALIZATION_HANDLE_LIMIT, maximum },
-      ),
-    );
+    this.allowances.chargeHandle();
     this.#handles.push(handle);
     return BASE_HANDLE + this.#handles.length - 1;
   }
@@ -308,7 +303,7 @@ class JavaStreamWalker {
     this.#counts.block_data_bytes += length;
   }
 
-  #string(code: number): Extract<Handle, { kind: "string" }> {
+  #string(code: number): StringHandle {
     let length: number;
     if (code === TC.string) length = this.#u16("string length");
     else {
@@ -322,11 +317,11 @@ class JavaStreamWalker {
         );
       length = Number(declared);
     }
-    const handle = {
+    const handle: StringHandle = {
       kind: "string",
       offset: this.#take(length, "string"),
       length,
-    } as const;
+    };
     this.#assign(handle);
     this.#counts.string_count++;
     return handle;
@@ -343,14 +338,15 @@ class JavaStreamWalker {
           : undefined;
     if (handle?.kind !== "string")
       throw this.#malformed(`${field} is not a string`, offset, field);
-    return this.#decode(handle.offset, handle.length, field);
+    handle.text ??= this.#decode(handle.offset, handle.length, field);
+    return handle.text;
   }
 
   #exception(): void {
-    this.#counts.exception_count++;
-    this.#limitations.push(
-      "The writer recorded an exception, so the object being written at that point is incomplete.",
-    );
+    if (this.#counts.exception_count++ === 0)
+      this.#limitations.push(
+        "The writer recorded an exception, so the object being written at that point is incomplete.",
+      );
     this.#handles = [];
     this.#steps.length = 0;
     this.#steps.push(
@@ -420,6 +416,7 @@ class JavaStreamWalker {
         "class_flags",
       );
     const count = this.#u16("field count");
+    this.allowances.chargeMembers(count);
     for (let index = 0; index < count; index++) {
       const offset = this.#position;
       const code = String.fromCharCode(this.#u8("field type"));
@@ -447,6 +444,7 @@ class JavaStreamWalker {
         offset,
         "proxy_interfaces",
       );
+    this.allowances.chargeMembers(count);
     for (let index = 0; index < count; index++)
       interfaces.push(this.#text("proxy interface name"));
     this.#finishClass(descriptor, take);
@@ -457,7 +455,7 @@ class JavaStreamWalker {
       () =>
         this.#classDescriptor((superClass) => {
           descriptor.finish(superClass);
-          take(descriptor);
+          this.#steps.push(() => take(descriptor));
         }),
       () => this.#annotation(),
     );
@@ -484,15 +482,17 @@ class JavaStreamWalker {
 
   #object(descriptor: JavaClassDescriptor): void {
     this.#assign(VALUE);
-    for (
-      let current = descriptor.dataClass;
-      current !== null;
-      current = current.superClass?.dataClass ?? null
-    ) {
-      const owner = current;
-      this.#steps.push(() => this.#classData(owner));
-      if (owner.externalizable) break;
-    }
+    const { dataClass } = descriptor;
+    if (dataClass === null) return;
+    this.allowances.chargeClassData(dataClass.dataDepth);
+    const chain = dataClass.dataChain();
+    this.#steps.push(() => this.#classSections(chain, 0));
+  }
+
+  #classSections(chain: readonly JavaClassDescriptor[], index: number): void {
+    if (index + 1 < chain.length)
+      this.#steps.push(() => this.#classSections(chain, index + 1));
+    this.#classData(chain[index]!);
   }
 
   #classData(descriptor: JavaClassDescriptor): void {

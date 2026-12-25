@@ -51,5 +51,8 @@ a stream can be reported as malformed.
 
 ## Limits
 
-A stream can be up to 64 MiB and assign up to 1,048,576 handles. This release has
-no runtime override for them.
+A stream can be up to 64 MiB, assign up to 1,048,576 handles and declare up to
+1,048,576 fields and proxy interfaces. Its objects can hold up to 16,777,216
+class data sections. An object has one section for each class in its superclass
+chain that declares fields or custom data. A stream above any of these is
+refused. This release has no runtime override for them.

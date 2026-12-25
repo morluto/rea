@@ -1,3 +1,4 @@
+export const JAVA_SERIALIZATION_FORMAT = "java-serialization";
 export const HEADER_BYTES = 4;
 export const MAGIC = 0xaced;
 export const VERSION = 5;

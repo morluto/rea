@@ -22,6 +22,8 @@ export class JavaClassDescriptor {
   dataClass: JavaClassDescriptor | null = null;
   complete = false;
   instances = 0;
+  dataDepth = 0;
+  #dataChain: readonly JavaClassDescriptor[] | undefined;
 
   constructor(
     readonly handle: number,
@@ -55,7 +57,25 @@ export class JavaClassDescriptor {
       this.fields.length > 0 || this.externalizable || this.writesAnnotation
         ? this
         : (superClass?.dataClass ?? null);
+    if (this.dataClass === this)
+      this.dataDepth = 1 + (this.#dataParent?.dataDepth ?? 0);
     this.complete = true;
+  }
+
+  get #dataParent(): JavaClassDescriptor | null {
+    return this.externalizable ? null : (this.superClass?.dataClass ?? null);
+  }
+
+  dataChain(): readonly JavaClassDescriptor[] {
+    if (this.#dataChain !== undefined) return this.#dataChain;
+    const chain: JavaClassDescriptor[] = [this];
+    for (
+      let current = this.#dataParent;
+      current !== null;
+      current = current.#dataParent
+    )
+      chain.push(current);
+    return (this.#dataChain = chain.reverse());
   }
 }
 

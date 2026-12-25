@@ -168,6 +168,14 @@
     "\"The Java serialization handle allowance\"": {
       "class": "representation",
       "reason": "Bounds assigned handles (1,048,576) so a stream of tiny values cannot retain an unbounded handle table."
+    },
+    "\"The Java serialization member allowance\"": {
+      "class": "representation",
+      "reason": "Bounds declared fields and proxy interfaces (1,048,576) so class descriptors with minimal members cannot retain far more memory than their bytes."
+    },
+    "\"The Java serialization class data allowance\"": {
+      "class": "representation",
+      "reason": "Bounds class data sections (16,777,216) so small objects of a deep superclass chain cannot multiply the walk beyond the stream size."
     }
   },
   "src/artifacts/PositionalArtifactReader.ts": {

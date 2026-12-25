@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recognizeBoundedArtifactFormat } from "../artifactFormatRecognition.js";
 import { parseJavaSerialization } from "./javaSerialization.js";
+import type { JavaSerializationLimits } from "./javaSerializationLimits.js";
 import { hasJavaSerializationHeader } from "./javaSerializationProtocol.js";
 import {
   javaClass,
@@ -13,8 +14,8 @@ import {
   u32,
 } from "./javaSerialization.fixture.js";
 
-const parse = (bytes: Buffer, maxHandles?: number) =>
-  parseJavaSerialization(bytes, () => Promise.resolve(), maxHandles);
+const parse = (bytes: Buffer, limits?: Partial<JavaSerializationLimits>) =>
+  parseJavaSerialization(bytes, () => Promise.resolve(), limits);
 
 describe("Java serialization recognition", () => {
   it.each([
@@ -241,8 +242,8 @@ describe("Java serialization partial and invalid streams", () => {
 
   it("bounds handles and the class listing", async () => {
     const strings = javaStream(javaString("a"), javaString("b"));
-    await expect(parse(strings, 2)).resolves.toBeDefined();
-    await expect(parse(strings, 1)).rejects.toMatchObject({
+    await expect(parse(strings, { handles: 2 })).resolves.toBeDefined();
+    await expect(parse(strings, { handles: 1 })).rejects.toMatchObject({
       failure: { kind: "limit", limit: { maximum: 1 } },
     });
     const { metadata, limitations } = await parse(
@@ -257,5 +258,98 @@ describe("Java serialization partial and invalid streams", () => {
     expect(limitations).toEqual([
       "Only the first 1024 of 1025 class descriptors are listed.",
     ]);
+  });
+});
+
+describe("Java serialization resource bounds", () => {
+  it("decodes a field type string shared by many fields once", async () => {
+    const size = Buffer.alloc(8);
+    size.writeBigUInt64BE(1_048_576n);
+    const { metadata } = await parse(
+      javaStream(
+        0x7c,
+        size,
+        Buffer.alloc(1_048_576, "x"),
+        ...Array.from({ length: 40 }, () =>
+          javaClass({
+            name: "Shared",
+            fields: Array.from(
+              { length: 255 },
+              () => ["L", "f", javaReference(0)] as const,
+            ),
+          }),
+        ),
+      ),
+    );
+    expect(metadata.class_count).toBe(40);
+  });
+
+  it("walks a long superclass chain without recursion", async () => {
+    let superClass: Buffer = Buffer.from([0x70]);
+    const link = javaClass({ name: "C", superClass: Buffer.alloc(0) });
+    superClass = Buffer.concat([
+      ...Array.from({ length: 50_000 }, () => link),
+      superClass,
+    ]);
+    const { metadata } = await parse(javaStream(0x73, superClass));
+    expect(metadata).toMatchObject({ class_count: 50_000, object_count: 1 });
+  });
+
+  it("reads every class section of nested instances in order", async () => {
+    const oldest = javaClass({
+      name: "Oldest",
+      fields: [["L", "next", javaString("LYoungest;")]],
+    });
+    const middle = javaClass({
+      name: "Middle",
+      fields: [["I", "id"]],
+      superClass: oldest,
+    });
+    const youngest = javaClass({
+      name: "Youngest",
+      flags: 3,
+      superClass: middle,
+    });
+    const tail = Buffer.concat([u32(7), Buffer.from([0x77, 1, 9, 0x78])]);
+    const { metadata, limitations } = await parse(
+      javaStream(0x73, youngest, 0x73, javaReference(0), 0x70, tail, tail),
+    );
+    expect(limitations).toEqual([]);
+    expect(metadata).toMatchObject({ object_count: 2, block_data_count: 2 });
+  });
+
+  it("bounds class sections, fields and proxy interfaces", async () => {
+    const pair = javaClass({
+      name: "Sub",
+      fields: [["Z", "on"]],
+      superClass: javaClass({ name: "Base", fields: [["Z", "on"]] }),
+    });
+    const values = Buffer.from([1, 1]);
+    const objects = javaStream(
+      0x73,
+      pair,
+      values,
+      0x73,
+      javaReference(0),
+      values,
+    );
+    await expect(parse(objects, { classData: 4 })).resolves.toBeDefined();
+    await expect(parse(objects, { classData: 3 })).rejects.toMatchObject({
+      failure: { kind: "limit", limit: { maximum: 3 } },
+    });
+    await expect(parse(objects, { members: 1 })).rejects.toMatchObject({
+      failure: { kind: "limit", limit: { maximum: 1 } },
+    });
+    await expect(
+      parse(javaStream(0x73, javaProxyClass("a.B", "c.D")), { members: 1 }),
+    ).rejects.toMatchObject({ failure: { kind: "limit" } });
+  });
+
+  it("states a repeated writer exception once", async () => {
+    const { metadata, limitations } = await parse(
+      javaStream(0x7b, 0x70, 0x7b, 0x70),
+    );
+    expect(metadata.exception_count).toBe(2);
+    expect(limitations).toHaveLength(1);
   });
 });

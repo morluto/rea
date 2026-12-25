@@ -1,10 +1,12 @@
 import { setImmediate } from "node:timers/promises";
 
+import { parseJavaSerialization } from "../domain/java/javaSerialization.js";
 import {
-  JAVA_SERIALIZATION_FORMAT,
+  JAVA_SERIALIZATION_CLASS_DATA_LIMIT,
   JAVA_SERIALIZATION_HANDLE_LIMIT,
-  parseJavaSerialization,
-} from "../domain/java/javaSerialization.js";
+  JAVA_SERIALIZATION_MEMBER_LIMIT,
+} from "../domain/java/javaSerializationLimits.js";
+import { JAVA_SERIALIZATION_FORMAT } from "../domain/java/javaSerializationProtocol.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
@@ -85,6 +87,26 @@ const ALLOWANCES: ReadonlyMap<string, PositionalParserAllowance> = new Map([
     {
       fixedAllowance: {
         name: "The Java serialization handle allowance",
+        unit: "count",
+      },
+      boundary: "capacity",
+    },
+  ],
+  [
+    JAVA_SERIALIZATION_MEMBER_LIMIT,
+    {
+      fixedAllowance: {
+        name: "The Java serialization member allowance",
+        unit: "count",
+      },
+      boundary: "capacity",
+    },
+  ],
+  [
+    JAVA_SERIALIZATION_CLASS_DATA_LIMIT,
+    {
+      fixedAllowance: {
+        name: "The Java serialization class data allowance",
         unit: "count",
       },
       boundary: "capacity",
