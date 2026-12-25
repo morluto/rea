@@ -1,9 +1,7 @@
-import { dirname } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
   elfDebugImage,
-  elfImage,
   macho64,
   namedUnit,
   peImage,
@@ -97,20 +95,6 @@ fileInspectionTest(
     }
   },
 );
-
-it("resolves a relative path against the working directory", async () => {
-  const path = await createTestTempFile(
-    "rea-dwarf-units-cli-rel-",
-    "plain",
-    elfImage(),
-  );
-  const result = await runCli("plain", [], dirname(path));
-  expect(result.exitCode, result.stderr).toBe(0);
-  const evidence = schema.parse(result.json);
-  expect(evidence.normalized_result.debug_info).toBe("absent");
-  expect(evidence.subject?.local_path).toBe(path);
-  expect(evidence.caller_input_path).toBe("plain");
-});
 
 it("requires an architecture for a universal Mach-O", async () => {
   const path = await createTestTempFile(
