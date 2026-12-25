@@ -9,6 +9,7 @@ import {
   type McpToolsListPageBudget,
 } from "../config/mcpToolsListPageBudget.js";
 import type {
+  CallToolResult,
   Implementation,
   Icon,
   McpServerOptions,
@@ -34,7 +35,12 @@ import {
   transformAdvertisedInputJsonSchema,
 } from "../contracts/toolSchemaMetadata.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
-import type { z } from "zod";
+import { toolReturnsTargetContent } from "../contracts/toolEffects.js";
+import {
+  mcpInputRefusal,
+  inputIssueDiagnostic,
+  type InputValidation,
+} from "./mcpInputRefusal.js";
 import {
   projectedErrorEncoding,
   type ToolResultDelivery,
@@ -48,7 +54,10 @@ import type {
   WithAdmittedAnalysis,
 } from "./analysisAdmission.js";
 import { toolInputRegistration } from "./evidenceInputRegistration.js";
-import { currentMcpToolRequest } from "./McpToolRequest.js";
+import {
+  currentMcpToolRequest,
+  type McpToolRequest,
+} from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
 import {
   advertisedToolPresentation,
@@ -67,52 +76,16 @@ import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysis
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
-const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
-  tool: string,
-  {
-    schema,
-    canonical,
-  }: { readonly schema: Schema; readonly canonical: z.ZodType | undefined },
-  pageable: boolean,
-  isViewReaderEnabled: () => boolean,
-  record: () => EvidenceWriter["recordEvidence"] | undefined,
-): Schema => {
-  const standard = schema["~standard"];
-  const zod = standard.vendor === "zod";
-  return {
-    ...schema,
-    "~standard": {
-      ...standard,
-      validate: (value: unknown) => {
-        const context = currentMcpToolRequest();
-        const capture = (
-          result: Awaited<ReturnType<typeof standard.validate>>,
-        ) => {
-          if (zod && context?.tool === tool && result.issues !== undefined)
-            context.validation = {
-              issues: result.issues as readonly z.core.$ZodIssue[],
-              input: value,
-              schema: canonical,
-            };
-          if (zod && result.issues === undefined)
-            context?.captureCallerParameters(tool, value, result.value);
-          if (context?.tool === tool)
-            context.deliverySelection = {
-              detail: isRecord(value) ? value.detail : undefined,
-              pageable,
-              isViewReaderEnabled,
-              record: record(),
-            };
-          return result;
-        };
-        const result = standard.validate(value);
-        return result instanceof Promise
-          ? result.then(capture)
-          : capture(result);
-      },
-    },
-  } as Schema;
-};
+export const advertisedArguments = (
+  jsonSchema: StandardSchemaWithJSON["~standard"]["jsonSchema"],
+): StandardSchemaWithJSON => ({
+  "~standard": {
+    version: 1,
+    vendor: "rea",
+    jsonSchema,
+    validate: (value) => ({ value }),
+  },
+});
 
 const hasAdvertisedInputJsonSchema = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) return false;
@@ -243,13 +216,19 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   enableProgressiveCatalog(): void {
     if (this.progressiveCatalog !== undefined) return;
     const { name, ...config } = DISCOVER_TOOLS;
+    const presented = this.presentInput(name, config);
     const adapter = super.registerTool(
       name,
-      { ...config, ...this.presentInput(name, config) },
-      (input, context) => {
-        context.mcpReq.signal.throwIfAborted();
-        return catalog.discover(input);
+      {
+        ...config,
+        ...presented,
+        inputSchema: advertisedArguments(
+          (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
+        ),
       },
+      this.scopedTool(name, config.inputSchema, (input) =>
+        catalog.discover(input),
+      ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
       this.registrations,
@@ -375,9 +354,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     },
     callback: ToolCallback<InputArgs>,
   ): RegisteredTool {
-    const registration = toolInputRegistration(config.inputSchema);
-    if (registration?.canReferenceEvidence === true)
-      this.registerEvidenceReferenceAlternative(name);
     const advertised = this.advertisesTool(name);
     const presented = advertised ? this.presentInput(name, config) : config;
     const outputSchema =
@@ -386,58 +362,94 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       hasGuaranteedObjectOutputRoot(config.outputSchema)
         ? omitAdvertisedOutputJsonSchema(config.outputSchema)
         : config.outputSchema;
-    const registeredConfig = advertised
-      ? {
-          ...config,
-          ...(presented.description === undefined
-            ? {}
-            : { description: presented.description }),
-          ...(presented.inputSchema === undefined
-            ? {}
-            : {
-                inputSchema: captureInputValidation(
-                  name,
-                  {
-                    schema: presented.inputSchema as StandardSchemaWithJSON,
-                    canonical: registration?.schema,
-                  },
-                  this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
-                  () =>
-                    this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
-                      ?.enabled === true,
-                  () => this.recordEvidence,
-                ),
-              }),
-          ...(outputSchema === undefined ? {} : { outputSchema }),
-        }
-      : outputSchema === undefined
-        ? config
-        : { ...config, outputSchema };
-    const scoped = async (input: never, context: never) => {
+    const registeredConfig = {
+      ...config,
+      ...presented,
+      ...(presented.inputSchema === undefined
+        ? {}
+        : {
+            inputSchema: advertisedArguments(
+              presented.inputSchema["~standard"].jsonSchema,
+            ),
+          }),
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+    };
+    const scoped = this.scopedTool(name, config.inputSchema, callback);
+    const registered = this.bindTool(
+      name,
+      registeredConfig,
+      config.inputSchema === undefined
+        ? (context: ServerContext) => scoped(undefined, context)
+        : scoped,
+    );
+    if (!advertised) registered.disable();
+    return registered;
+  }
+
+  private scopedTool<Args extends StandardSchemaWithJSON | undefined>(
+    name: string,
+    schema: Args,
+    callback: ToolCallback<Args>,
+  ): ToolCallback<StandardSchemaWithJSON> {
+    const registration = toolInputRegistration(schema);
+    if (registration?.canReferenceEvidence === true)
+      this.registerEvidenceReferenceAlternative(name);
+    const pageable = this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION);
+    const isViewReaderEnabled = () =>
+      this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)?.enabled === true;
+    return async (input, original) => {
       const request = currentMcpToolRequest();
       request?.beginHandler();
       try {
-        const normalized = (original: ServerContext): ServerContext =>
+        const context =
           request === undefined
             ? original
             : {
                 ...original,
                 mcpReq: {
                   ...original.mcpReq,
-                  signal: AbortSignal.any([
-                    request.cancellation.signal,
-                    original.mcpReq.signal,
-                  ]),
+                  signal: request.withCancellation(original.mcpReq.signal),
                 },
               };
+        let parsed: unknown;
+        if (schema !== undefined) {
+          const validated = await schema["~standard"].validate(input);
+          context.mcpReq.signal.throwIfAborted();
+          const selection = {
+            detail: isRecord(input) ? input.detail : undefined,
+            pageable,
+            isViewReaderEnabled,
+            record: this.recordEvidence,
+          };
+          if (validated.issues !== undefined) {
+            const validation = {
+              input,
+              issues: validated.issues,
+              schema: registration?.schema,
+            };
+            const refuse = () => this.inputRefusal(name, validation, request);
+            if (request?.tool !== name) return await refuse();
+            request.deliverInputRefusal = () => {
+              request.deliverySelection = selection;
+              return this.analysisSettings === undefined
+                ? refuse()
+                : this.analysisSettings.run(refuse);
+            };
+            return { isError: true, content: [] };
+          }
+          parsed = validated.value;
+          if (request?.tool === name) {
+            if (registration !== undefined)
+              request.captureCallerParameters(name, input, parsed);
+            request.deliverySelection = selection;
+          }
+        }
         const invoke = () =>
-          config.inputSchema === undefined
-            ? (callback as ToolCallback<undefined>)(
-                normalized(input as ServerContext),
-              )
+          schema === undefined
+            ? (callback as ToolCallback<undefined>)(context)
             : (callback as ToolCallback<StandardSchemaWithJSON>)(
-                input,
-                normalized(context as ServerContext),
+                parsed,
+                context,
               );
         let result: Awaited<ReturnType<typeof invoke>>;
         try {
@@ -455,13 +467,34 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         request?.finishHandler();
       }
     };
-    const registered = this.bindTool(
-      name,
-      registeredConfig as never,
-      scoped as never,
+  }
+
+  private async inputRefusal(
+    tool: string,
+    validation: InputValidation,
+    request: McpToolRequest | undefined,
+  ): Promise<CallToolResult> {
+    const error = mcpInputRefusal({
+      tool,
+      validation,
+      budget: this.delivery.resultBudgetBytes,
+      admission: this.toolAdmission,
+    });
+    const result = await this.delivery.toErrorToolResult(
+      error,
+      toolReturnsTargetContent(tool),
     );
-    if (!advertised) registered.disable();
-    return registered;
+    if (request !== undefined) {
+      const encoded = projectedErrorEncoding(result);
+      request.projectedErrorEncoding =
+        encoded?.ok === false
+          ? {
+              ...encoded,
+              inputDiagnostic: inputIssueDiagnostic(validation.issues),
+            }
+          : encoded;
+    }
+    return result;
   }
 
   private presentInput<Schema>(
@@ -583,7 +616,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.recordEvidence,
         () => this.delivery,
         () => this.withAdmittedAnalysis,
-        () => this.toolAdmission,
         this.presentation.output,
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,

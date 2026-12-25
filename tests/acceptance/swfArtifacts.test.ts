@@ -4,6 +4,7 @@ import { expect } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { swfShape } from "../fixtures/swfShape.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
   catalogAbc,
@@ -428,6 +429,92 @@ cliTest(
         ],
       },
     });
+  },
+);
+
+cliTest(
+  "exports generated SVGs separately from unconverted shape data",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-shapes-");
+    const unsupported = swfShape(32, { fill: 0x40 });
+    unsupported.writeUInt16LE(42, 2);
+    const tags = [swfShape(83, { curved: true }), unsupported];
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    for (const signature of ["FWS", "CWS", "ZWS"]) {
+      const path = join(root, signature + ".swf");
+      await writeFile(path, movie(tags, signature));
+      const response = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(response.exitCode, response.stdout + response.stderr).toBe(0);
+      const inventory = readInventory(response.json);
+      const [, svg, raw] = inventory.occurrences;
+      await call("open_binary", { path });
+      if (signature === "FWS") {
+        const limits = { swf: { tag_count: 3 } };
+        const limited = await cli.run({
+          arguments: [
+            "inspect-artifact",
+            path,
+            "--artifact-limits",
+            JSON.stringify(limits),
+            "--json",
+          ],
+        });
+        expect(limited.exitCode, limited.stdout + limited.stderr).toBe(0);
+        const fallback = readInventory(limited.json);
+        const bounded = await call("inspect_artifact", {
+          artifact_limits: limits,
+        });
+        expect(readInventory(bounded.structuredContent)).toEqual(fallback);
+        expect(fallback.occurrences[1]).toMatchObject({
+          logical_path: "shapes/1.bin",
+          format_metadata: {
+            conversion: "limited",
+            conversion_limits: [
+              {
+                parameter: "artifact_limits.swf.tag_count",
+                effective: 3,
+                required_at_least: 4,
+              },
+            ],
+          },
+        });
+      }
+      expect(svg).toMatchObject({
+        logical_path: "shapes/1.svg",
+        source_location: null,
+        format_metadata: {
+          kind: "swf-shape",
+          tag_code: 83,
+          character_id: 41,
+          conversion: "svg",
+        },
+      });
+      expect(raw).toMatchObject({
+        logical_path: "shapes/2.bin",
+        source_location:
+          signature === "FWS" ? { length: unsupported.length - 2 } : null,
+        format_metadata: {
+          kind: "swf-shape",
+          conversion: "unsupported",
+          character_id: 42,
+        },
+      });
+      const result = await call("inspect_artifact", {});
+      expect(readInventory(result.structuredContent)).toEqual(inventory);
+      const output = join(root, signature);
+      const extracted = await call("extract_artifact", { output_root: output });
+      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+      const text = await readFile(join(output, "shapes/1.svg"), "utf8");
+      expect(text).toContain("Q500 -100 1000 0");
+      expect(
+        (await readFile(join(output, "shapes/2.bin"))).equals(
+          unsupported.subarray(2),
+        ),
+      ).toBe(true);
+    }
   },
 );
 
