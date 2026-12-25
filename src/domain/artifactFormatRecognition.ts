@@ -53,6 +53,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasRenpyArchiveHeader } from "./renpyArchive.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -284,6 +285,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) =>
     hasMqlProgramMagic(prefix, fileSize)
       ? { state: "recognized", format: "mql-program" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasRenpyArchiveHeader(prefix, fileSize)
+      ? { state: "recognized", format: "renpy-archive" }
       : undefined,
   ({ prefix, fileSize }) =>
     hasRomfsMagic(prefix, fileSize)

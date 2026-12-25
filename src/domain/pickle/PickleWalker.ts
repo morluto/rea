@@ -4,12 +4,11 @@ import {
   truncatedInput,
   unsupportedInput,
   type ParseFailureError,
-} from "../domain/parseFailure.js";
-import { Budget } from "../domain/budget.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
-import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
-import { byteToHex } from "../kernel/byteToHex.js";
-import { MODEL_FORMAT, ModelReportBudget } from "./ModelFormat.js";
+} from "../parseFailure.js";
+import { Budget } from "../budget.js";
+import { BinaryReader } from "../binaryContainer.js";
+import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
+import { byteToHex } from "../../kernel/byteToHex.js";
 
 export type PickleNode =
   | { readonly kind: "none" | "buffer" }
@@ -71,12 +70,17 @@ export interface PickleStreamSite {
   readonly member: string | null;
 }
 
+export interface PickleReportBudget {
+  charge(bytes: number): void;
+}
+
 export class PickleWork {
   readonly opcodes: Budget;
   readonly memo: Budget;
   constructor(
     readonly budgets: PickleBudgets,
-    readonly reportBudget = new ModelReportBudget(),
+    readonly format: string,
+    readonly reportBudget: PickleReportBudget,
   ) {
     this.opcodes = new Budget(budgets.max_pickle_opcodes);
     this.memo = new Budget(budgets.max_pickle_memo_entries);
@@ -215,7 +219,7 @@ export class PickleWalker {
   readonly #orderedPairs = new WeakMap<PickleNode, OrderedDictState>();
   readonly #pairOwners = new WeakMap<PickleNode, Set<OrderedDictState>>();
   #buffer: Buffer = Buffer.alloc(0);
-  #reader = new BinaryReader(this.#buffer, true, MODEL_FORMAT);
+  #reader: BinaryReader;
   #end = 0;
   #final = false;
   #opcodeStart = 0;
@@ -223,7 +227,9 @@ export class PickleWalker {
   constructor(
     readonly site: PickleStreamSite,
     readonly work: PickleWork,
-  ) {}
+  ) {
+    this.#reader = new BinaryReader(this.#buffer, true, work.format);
+  }
 
   get opcodeCount(): number {
     return this.#opcodeCount;
@@ -235,7 +241,7 @@ export class PickleWalker {
 
   feed(bytes: Buffer, final: boolean): boolean {
     this.#buffer = bytes;
-    this.#reader = new BinaryReader(bytes, true, MODEL_FORMAT);
+    this.#reader = new BinaryReader(bytes, true, this.work.format);
     this.#end = bytes.length;
     this.#final = final;
     while (this.result === undefined) {
@@ -272,7 +278,7 @@ export class PickleWalker {
   #truncated(requiredBytes?: number): ParseFailureError<"truncated"> {
     const name = OPCODES[this.#buffer[this.#opcodeStart] ?? -1];
     return truncatedInput(
-      MODEL_FORMAT,
+      this.work.format,
       this.#opcodeStart >= this.#end
         ? `Pickle stream ends before STOP ${this.#describe()}`
         : `Pickle ${name ?? "opcode"} ${this.#describe()} is truncated`,
@@ -295,7 +301,7 @@ export class PickleWalker {
     offset = this.#opcodeStart,
   ): ParseFailureError<"malformed"> {
     return malformedInput(
-      MODEL_FORMAT,
+      this.work.format,
       `${detail} ${this.#describe(offset)}`,
       this.#where(offset),
     );
@@ -480,7 +486,7 @@ export class PickleWalker {
     if (!this.#memo.has(key)) {
       this.work.memo.charge(1, () =>
         decodeLimit(
-          MODEL_FORMAT,
+          this.work.format,
           `Pickle memo entries exceed max_pickle_memo_entries (${String(this.work.budgets.max_pickle_memo_entries)}) ${this.#describe()}`,
           {
             name: "max_pickle_memo_entries",
@@ -672,7 +678,7 @@ export class PickleWalker {
         const protocol = this.#u8();
         if (protocol > 5)
           throw unsupportedInput(
-            MODEL_FORMAT,
+            this.work.format,
             `Pickle protocol ${String(protocol)} ${this.#describe()} is newer than protocol 5`,
             this.#where(),
           );
@@ -701,7 +707,7 @@ export class PickleWalker {
   #count(code: number): void {
     this.work.opcodes.charge(1, () =>
       decodeLimit(
-        MODEL_FORMAT,
+        this.work.format,
         `Pickle opcodes exceed max_pickle_opcodes (${String(this.work.budgets.max_pickle_opcodes)}) ${this.#describe()}`,
         {
           name: "max_pickle_opcodes",
@@ -744,7 +750,9 @@ export class PickleWalker {
       case 0x47:
         return push({
           kind: "float",
-          value: new BinaryReader(this.#bytes(8), false, MODEL_FORMAT).f64(0),
+          value: new BinaryReader(this.#bytes(8), false, this.work.format).f64(
+            0,
+          ),
         });
       case 0x49: {
         const text = this.#line().toString("latin1");

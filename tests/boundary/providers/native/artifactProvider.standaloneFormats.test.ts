@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { PYTHON_RENPY_ARCHIVES } from "../../../../src/domain/renpyArchive.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
@@ -275,6 +276,20 @@ it("inventories an Amiga Hunk load file without a follow-up probe", async () => 
   expect(await inspect(path)).toEqual({
     format: "amiga-hunk",
     subject: "amiga-hunk",
+    probes: [],
+  });
+});
+
+it("inventories a Ren'Py archive without a follow-up probe", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes(
+    "archive.rpa",
+    () => PYTHON_RENPY_ARCHIVES[0]!.bytes,
+  )(directory);
+
+  expect(await inspect(path)).toEqual({
+    format: "renpy-archive",
+    subject: "renpy-archive",
     probes: [],
   });
 });
