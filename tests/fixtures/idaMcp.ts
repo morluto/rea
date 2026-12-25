@@ -7,10 +7,8 @@ import type { JsonValue } from "../../src/domain/jsonValue.js";
 import type { IdaMcpConnection } from "../../src/ida/IdaMcpConnection.js";
 import { elf } from "../../src/domain/binaryTarget.fixture.js";
 
-/** ELF machine numbers for the architectures a fixture target can declare. */
 const ELF_MACHINE = { x86_64: 62, arm64: 183 } as const;
 
-/** Create a test-owned executable and workspace parent without invoking an engine. */
 export const createIdaTarget = async (
   architecture: keyof typeof ELF_MACHINE = "x86_64",
   availableArchitectures: readonly (keyof typeof ELF_MACHINE)[] = [
@@ -57,11 +55,6 @@ const modernNames = [
   "survey_binary",
 ];
 
-/**
- * Stateful producer fixture at the real connection seam; no module mocking.
- * Attached mode serves the native ida-free-mcp protocol (metadata through
- * `ida://idb/metadata`); headless mode serves the database supervisor.
- */
 export class RecordingIdaMcp implements IdaMcpConnection {
   readonly calls: {
     name: string;
@@ -72,7 +65,6 @@ export class RecordingIdaMcp implements IdaMcpConnection {
   detaches = 0;
   inputSha256: string;
   inputPath: string;
-  /** Opened database path; defaults to the input path's sibling database. */
   idbPath: string | undefined;
   imageBase = "0x1000";
   pseudocode = "int main(void) { return 42; }";
@@ -96,10 +88,8 @@ export class RecordingIdaMcp implements IdaMcpConnection {
     this.inputSha256 = target.sha256;
     this.inputPath = target.path;
   }
-  /** Tool names the fake server advertises; defaults to the profile's full set. */
   tools?: readonly string[];
   readonly resources: string[] = [];
-  /** The recorded input metadata a native attached server reports. */
   metadata(): JsonValue {
     return {
       path: `${this.inputPath}.i64`,

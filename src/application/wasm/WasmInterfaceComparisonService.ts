@@ -51,7 +51,6 @@ import {
 const OPERATION = "compare_wasm_interfaces";
 const PRODUCER = "inspect_wasm_artifact";
 
-/** Authenticate one side and require the inspection producer's record. */
 const admitInspection = (
   input: unknown,
   path: EvidenceInputPath,
@@ -67,7 +66,6 @@ const admitInspection = (
   );
 };
 
-/** Read the inspection payload and bind it to the record's own subject. */
 const readInspection = (
   evidence: Evidence,
   side: "left" | "right",
@@ -93,7 +91,6 @@ const readInspection = (
   );
 };
 
-/** Compare only producer-owned typed facts; no raw WAT or original file is reread. */
 export const compareWasmInterfaces = async (
   rawInput: unknown,
   options?: ExecutionOptions,

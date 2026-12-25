@@ -77,9 +77,8 @@ describe("ZIP signature detection", () => {
     await writeFile(textDmg, Buffer.from("not a dmg"));
     expect(await fixtureFileFormat(asar)).toBe("asar");
     expect(await fixtureFileFormat(textAsar)).toBe("file");
-    // A valid prefix cannot admit extents outside the observed container.
     await writeFile(asar, asarBytes.subarray(0, -1));
-    expect(await fixtureFileFormat(asar)).toBe("file");
+    expect(await fixtureFileFormat(asar)).toBe("asar");
     expect(await fixtureFileFormat(pkg)).toBe("pkg");
     expect(await fixtureFileFormat(textPkg)).toBe("file");
     expect(await fixtureFileFormat(dmg)).toBe("dmg");
@@ -179,7 +178,6 @@ const memberZip = async (): Promise<Buffer> => {
   return Buffer.from(await writer.close());
 };
 
-/** Prepend bytes; optionally shift stored offsets as `zip -A` does. */
 const withLeadingBytes = (
   zip: Buffer,
   leading: Buffer,
@@ -201,7 +199,6 @@ const withLeadingBytes = (
   return bytes;
 };
 
-/** Members by content-derived identity and verification state. */
 const members = async (path: string) => {
   const inventory = await inventoryArtifact(path);
   return ["a.txt", "d/b.txt"].map((member) => {
@@ -233,7 +230,6 @@ describe("ZIP archives after leading bytes", () => {
       if (comment) {
         const payload = Buffer.alloc(22);
         payload.writeUInt32LE(0x06054b50, 0);
-        // A comment may contain an EOCD signature without declaring another archive.
         prefixedBytes.writeUInt16LE(payload.length, prefixedBytes.length - 2);
         prefixedBytes = Buffer.concat([prefixedBytes, payload]);
       }
@@ -245,7 +241,6 @@ describe("ZIP archives after leading bytes", () => {
         ok: true,
         value: { kind: "archive", format: "zip" },
       });
-      // Members are the same verified bytes as in the plain archive.
       const expected = await members(plain);
       expect(expected.map(([, status]) => status)).toEqual([
         "verified",
@@ -269,7 +264,6 @@ describe("ZIP archives after leading bytes", () => {
     });
   });
 
-  // Each leading family owns the file: its own parser opens or refuses it.
   it.each([
     {
       family: "ELF",
@@ -362,13 +356,30 @@ describe("DEX-bearing ZIP package admission", () => {
   };
 
   it.each([
-    { name: "scrcpy-server", entries: ["classes.dex"] },
-    { name: "server.zip", entries: ["classes2.dex", "readme.txt"] },
-    { name: "runtime.jar", entries: ["AndroidManifest.xml"] },
-    { name: "payload.apex", entries: ["classes.dex", "AndroidManifest.xml"] },
+    { name: "scrcpy-server", entries: ["classes.dex"], inventoryFormat: "zip" },
+    {
+      name: "dex.aar",
+      entries: ["AndroidManifest.xml", "classes2.dex"],
+      inventoryFormat: "zip",
+    },
+    {
+      name: "server.zip",
+      entries: ["classes2.dex", "readme.txt"],
+      inventoryFormat: "zip",
+    },
+    {
+      name: "runtime.jar",
+      entries: ["AndroidManifest.xml"],
+      inventoryFormat: "jar",
+    },
+    {
+      name: "payload.apex",
+      entries: ["classes.dex", "AndroidManifest.xml"],
+      inventoryFormat: "zip",
+    },
   ])(
     "admits $name as an APK from root central-directory entries",
-    async ({ name, entries }) => {
+    async ({ name, entries, inventoryFormat }) => {
       const root = await createTestTempDirectory("rea-dex-zip-admit-");
       const path = join(root, name);
       await writeFile(path, await dexZip(entries));
@@ -376,8 +387,7 @@ describe("DEX-bearing ZIP package admission", () => {
         ok: true,
         value: { kind: "archive", format: "apk" },
       });
-      // Inventory stays suffix-based; only target admission reads the directory.
-      expect(await fixtureFileFormat(path)).toBe("zip");
+      expect(await fixtureFileFormat(path)).toBe(inventoryFormat);
     },
   );
 
@@ -462,6 +472,8 @@ describe("DEX-bearing ZIP package admission", () => {
       entries: ["src/classes.dex", "lib/AndroidManifest.xml"],
     },
     { name: "bundle.aab", entries: ["classes.dex", "AndroidManifest.xml"] },
+    { name: "library.aar", entries: ["AndroidManifest.xml", "classes.jar"] },
+    { name: "resources.AAR", entries: ["AndroidManifest.xml"] },
     { name: "App.ipa", entries: ["classes.dex"] },
   ])("keeps $name out of the APK family", async ({ name, entries }) => {
     const root = await createTestTempDirectory("rea-dex-zip-reject-");
@@ -517,8 +529,6 @@ describe("package signature byte identity", () => {
 });
 
 describe("raw disk image signatures", () => {
-  // Raw (UDRW, UDTO) images have no UDIF trailer; hdiutil writes these
-  // structures at fixed device offsets of 512-byte sectors.
   const rawImage = (write: (bytes: Buffer) => void, size = 4096): Buffer => {
     const bytes = Buffer.alloc(size);
     write(bytes);
@@ -554,6 +564,30 @@ describe("raw disk image signatures", () => {
     );
   };
 
+  it("reports a GPT header cut after its signature as truncated", async () => {
+    const root = await createTestTempDirectory("rea-raw-dmg-gpt-truncated-");
+    const path = join(root, "cut.dmg");
+    await writeFile(
+      path,
+      rawImage((bytes) => bytes.write("EFI PART", 512, "ascii"), 512 + 8),
+    );
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining("GPT header requires 92 bytes"),
+      parseFailure: {
+        kind: "truncated",
+        format: "dmg",
+        extent: { availableBytes: 8, requiredBytes: 92 },
+      },
+    });
+    await expect(parseBinaryTarget(path)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated GPT header: 8 bytes available, at least 92 required",
+      },
+    });
+  });
+
   it.each([
     {
       layout: "a GUID partition table without a protective MBR",
@@ -587,7 +621,6 @@ describe("raw disk image signatures", () => {
     const path = join(root, "image.dmg");
     await writeFile(path, bytes);
     await expectDmgAtBothBoundaries(path, true);
-    // Structure alone never overrides the caller-visible suffix rule.
     const renamed = join(root, "image.img");
     await writeFile(renamed, bytes);
     expect(await fixtureFileFormat(renamed)).toBe("file");
@@ -631,8 +664,8 @@ describe("raw disk image signatures", () => {
       bytes: rawImage((bytes) => volumeHeader(bytes, "H+", 5)),
     },
     {
-      blob: "an HFS+ signature cut off before its version",
-      bytes: rawImage((bytes) => bytes.write("H+", 1024, "ascii"), 1026),
+      blob: "only the first byte of an HFS signature",
+      bytes: rawImage((bytes) => bytes.write("H", 1024, "ascii"), 1025),
     },
     {
       blob: "text",

@@ -15,7 +15,6 @@ it("keeps text within the budget unchanged", () => {
 });
 
 it("keeps the start and never splits a character", () => {
-  // "é" is 2 bytes, "€" 3 and "😀" 4 (a surrogate pair).
   expectHead("aé€z", 5, { text: "aé", bytes: 3, truncated: true });
   expectHead("aé€z", 6, { text: "aé€", bytes: 6, truncated: true });
   expectHead("😀x", 3, { text: "", bytes: 0, truncated: true });

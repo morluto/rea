@@ -523,7 +523,6 @@ describe("headless IDA procedure lookup failures", () => {
 
         const projected = projectAnalysisError(caller.error);
         expect(projected).not.toHaveProperty("recovery");
-        // Recovery names contract operations only; each adapter renders its spelling.
         expect(projected.remediation.action).toContain(
           "search_procedures or list_procedures",
         );

@@ -8,7 +8,6 @@ import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
 import { MAX_READ_BYTES_LENGTH } from "../../dist/domain/native/nativeByteRead.js";
 
-/** Exercise complete oversized results and recovery through real CLI/MCP adapters. */
 export async function verifyGhidraLargeResults({
   call,
   reject,
@@ -17,8 +16,6 @@ export async function verifyGhidraLargeResults({
   env,
   commands,
 }) {
-  // Every command runs under the verifier's owner, which stops its tree on
-  // failure or timeout.
   const exec = (command, args, options) =>
     commands.exec(command, args, options);
   const compiler = process.env.REA_CC ?? "cc";
@@ -30,8 +27,6 @@ export async function verifyGhidraLargeResults({
       { cause },
     );
   }
-  // Hex encoding, Evidence projection and the two MCP representations multiply
-  // the source size. Derive the fixture from the pinned SDK's receive budget.
   const length = Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4);
   const workspace = await mkdtemp(join(tmpdir(), "rea-ghidra-large-results-"));
   const path = join(workspace, "large-results");
@@ -68,10 +63,6 @@ export async function verifyGhidraLargeResults({
     assert.equal(expected[0], 0x5a);
     assert.equal(expected.at(-1), 0xa5);
     const before = await call("binary_session");
-    // An error reaches the wire once, as escaped JSON text. Each quote costs
-    // two request bytes but four response bytes once the echoed diagnostic is
-    // escaped again as text, so this request fits the SDK receive limit while
-    // the error response cannot.
     const missingSelector =
       "REA_MISSING_" +
       '"'.repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4) + 64 * 1024);
@@ -91,17 +82,11 @@ export async function verifyGhidraLargeResults({
       entry.address,
     );
 
-    // read_bytes admits at most MAX_READ_BYTES_LENGTH, and detail "complete"
-    // delivers the full read within the minimum MCP response; the annotation
-    // and dossier probes below cover the oversized-delivery path.
     const read = await call("read_bytes", {
       address: payload.address,
       length: MAX_READ_BYTES_LENGTH,
       detail: "complete",
     });
-    // Two annotation strings repeated in text and structured content must
-    // exceed the receive budget even without obsolete Evidence envelopes.
-    // The request contains only the two strings and remains below that budget.
     const comment =
       "REA_BIG_COMMENT:" +
       "x".repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4));
@@ -123,8 +108,6 @@ export async function verifyGhidraLargeResults({
       entry.address,
       "A delivery constraint must preserve the successfully committed edit",
     );
-    // The default summary fits the receive budget; only the complete dossier
-    // exercises the oversized-delivery path with a retained reference.
     const dossierError = await reject("analyze_function", {
       procedure: "rea_frame_probe",
       detail: "complete",

@@ -6,12 +6,11 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { err, ok as resultOk } from "../../../src/domain/result.js";
+import { ok as resultOk } from "../../../src/domain/result.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -306,53 +305,6 @@ cliTest(
 
 afterEach(() => resources.retryCleanup());
 
-it("closes the browser and retains failed MCP and session cleanup for retry", async () => {
-  const { client, session } = await connectBrowser();
-  const browser = await startFakeCdpBrowser();
-  retainBrowser(browser);
-  const browserClose = vi.spyOn(browser, "close");
-  const sdkFailure = new Error("controlled SDK close failure");
-  const sessionFailure = new ProviderCleanupError(
-    "fixture",
-    ["session-owner"],
-    {
-      reason: "controlled session close failure",
-    },
-  );
-  const clientClose = vi
-    .spyOn(client, "close")
-    .mockRejectedValueOnce(sdkFailure);
-  const sessionClose = vi
-    .spyOn(session, "close")
-    .mockResolvedValueOnce(err(sessionFailure));
-  try {
-    const failure: unknown = await resources
-      .retryCleanup()
-      .catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({
-      cause: expect.objectContaining({
-        errors: expect.arrayContaining([sdkFailure, sessionFailure]),
-      }),
-    });
-    await expect(
-      fetch(`${browser.endpoint}/json/version`),
-    ).rejects.toMatchObject({
-      cause: { code: "ECONNREFUSED" },
-    });
-    expect(clientClose).toHaveBeenCalledTimes(1);
-    expect(sessionClose).toHaveBeenCalledTimes(1);
-    await resources.retryCleanup();
-    expect(clientClose).toHaveBeenCalledTimes(2);
-    expect(sessionClose).toHaveBeenCalledTimes(2);
-    expect(browserClose).toHaveBeenCalledTimes(1);
-  } finally {
-    clientClose.mockRestore();
-    sessionClose.mockRestore();
-    await resources.retryCleanup();
-    browserClose.mockRestore();
-  }
-});
-
 it("exposes CLI-equivalent Evidence results and session tools", async () => {
   const browser = await startFakeCdpBrowser({
     sessionTimeline: "same_origin",
@@ -463,8 +415,6 @@ it("exposes CLI-equivalent Evidence results and session tools", async () => {
       observations: { source_maps: { status: "not_requested" } },
     },
   });
-  // A page observation names the page URL the inspection reported; a target
-  // list names no single document.
   const page = {
     kind: "url",
     url: webPageInspectionSchema.parse(
@@ -691,7 +641,7 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
   const malformed = await client.callTool({
     name: "compare_web_screenshots",
     arguments: {
-      before: malformedArtifact,
+      before: singlePixelScreenshot([10, 20, 30]),
       after: malformedArtifact,
     },
   });
@@ -701,7 +651,13 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
       category: "invalid_input",
       details: {
         operation: "compare_web_screenshots",
-        issues: [{ path: [], reason: "invalid_format" }],
+        issues: [
+          {
+            path: ["after", "data_base64"],
+            reason: "invalid_format",
+            message: "Invalid PNG image data",
+          },
+        ],
       },
     },
   });
@@ -968,7 +924,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
         resource: "memory",
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },

@@ -309,8 +309,6 @@ it("does not preempt non-PTX recognition with max_token_bytes but enforces it af
     ),
   ).toThrow("PTX token exceeds the string budget");
 
-  // Long leading-zero version numbers (> 32 bytes) must agree between the
-  // incremental scanner and readPtxTarget, and header tokens remain bounded by max_token_bytes.
   const longZeroVersion = `.version ${"0".repeat(40)}8.${"0".repeat(40)}0\n.target sm_80\n`;
   const scanner = createPtxVersionScanner();
   expect(scanner.feed(Buffer.from(longZeroVersion))).toBe("yes");

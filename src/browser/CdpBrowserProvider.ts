@@ -70,7 +70,6 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   closeCdpTargetSession,
   openCdpEndpoint,
   openCdpTargetSession,
@@ -100,18 +99,8 @@ import {
 import { errorMessage } from "../kernel/errorMessage.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
 import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
-const CLEANUP_DOMAINS = [
-  "Network",
-  "Debugger",
-  "Runtime",
-  "Page",
-  "WebMCP",
-] as const;
-
-/** Passive browser observation through a selected user-owned CDP endpoint. */
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
-  /** Page files whose close failed after a screenshot hashed them. */
   readonly #unclosedFiles = new ArtifactResourceScope();
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
   #activeOperations = 0;
@@ -124,10 +113,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     ConfigurationError
   >;
 
-  /**
-   * `memberMutationAllowance` resolves the accepted operation's allowance at
-   * each bundle analysis; the default applies when the host selects none.
-   */
   constructor(
     admission?: WebBundleAnalysisAdmission,
     memberMutationAllowance: () => Result<
@@ -148,7 +133,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     const drained = this.#waitForActiveOperations();
     const outcomes = await Promise.allSettled([
       drained.then(() => this.#owner.close()),
-      // Closing the analyzer cancels work that may be keeping an operation active.
       this.#bundleAnalyzer.close(),
       drained.then(async () => {
         try {
@@ -183,7 +167,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   }
 
   async #waitForActiveOperations(): Promise<void> {
-    // An active capture may still hand off a file after its first close fails.
     while (this.#activeOperations > 0)
       await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
   }
@@ -232,11 +215,14 @@ export class CdpBrowserProvider implements BrowserObservationPort {
       const endpoint = await openCdpEndpoint(
         input.cdp_endpoint,
         "list_browser_targets",
-        options.signal,
-        selectedCdpDiscoveryTimeoutMs(input.discovery_timeout_ms),
-        this.#owner,
-        undefined,
-        { reuseBrowserSocket: true },
+        {
+          signal: options.signal,
+          discoveryTimeoutMs: selectedCdpDiscoveryTimeoutMs(
+            input.discovery_timeout_ms,
+          ),
+          owner: this.#owner,
+          reuseBrowserSocket: true,
+        },
       );
       if (endpoint.connection !== undefined) {
         if (endpoint.reusableBrowserSocket === true)
@@ -260,7 +246,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             ...(discovery.limitations ?? []),
             input.allowed_origins.length === 0
               ? "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed."
-              : "Only page targets with a validated CDP transport whose current URL matches an explicitly requested exact origin are listed.",
+              : "HTTP(S) page targets are listed only when their current URL matches an explicitly requested exact origin and they have a validated CDP transport.",
             ...(input.allowed_file_paths.length === 0
               ? []
               : [
@@ -318,7 +304,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: AnalyzeWebBundleInput,
     options: ExecutionOptions,
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
-    // An invalid setting is refused before capture, never replaced by the default.
     const memberMutationAllowance = this.#memberMutationAllowance();
     if (!memberMutationAllowance.ok) return memberMutationAllowance;
     const admission = await this.#bundleAnalyzer.reserve();
@@ -374,8 +359,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         memberMutationAllowance.value,
       );
     } catch (cause: unknown) {
-      // Capture and analyzer work can still throw the exact caller reason.
-      if (options.signal?.aborted === true && cause === options.signal.reason) {
+      if (isAborted(options.signal) && cause === options.signal.reason) {
         return err(
           cancelledBy(
             "analyze_web_bundle",
@@ -502,7 +486,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
                 });
               }),
             this.#owner,
-            // A cancelled capture keeps the screenshot it already finished.
             (screenshot) => screenshot,
           ),
         ),
@@ -530,7 +513,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   }
 }
 
-/** Facts and transport handed to one target operation. */
 interface CdpTargetOperationSession<Input> {
   readonly connection: CdpTargetSession["connection"];
   readonly sessionId: CdpTargetSession["sessionId"];
@@ -541,7 +523,6 @@ interface CdpTargetOperationSession<Input> {
   readonly progress?: NonNullable<ExecutionOptions["progress"]>;
 }
 
-/** Authorize one discovered target, run work in its session, and release or close REA's socket. */
 const withTargetSession = async <
   Input extends Pick<
     InspectWebPageInput,
@@ -566,15 +547,13 @@ const withTargetSession = async <
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.command_timeout_ms,
   );
-  const endpoint = await openCdpEndpoint(
-    input.cdp_endpoint,
-    operation,
-    options.signal,
+  const endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+    signal: options.signal,
     discoveryTimeoutMs,
     owner,
     commandTimeoutMs,
-    { reuseBrowserSocket: true },
-  );
+    reuseBrowserSocket: true,
+  });
   let targetSession: CdpTargetSession | undefined;
   let attachAttempted = false;
   let attachRejected = false;
@@ -586,8 +565,6 @@ const withTargetSession = async <
           input,
           operation,
         );
-        // The authorization owner already derived the target origin scope,
-        // including the scope keys of allowed files.
         const scopedInput =
           input.allowed_origins.length > 0 &&
           !(
@@ -596,25 +573,17 @@ const withTargetSession = async <
           )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
-        if (endpoint.connection === undefined) {
-          targetSession = await openCdpTargetSession(
-            endpoint.discovery,
-            target,
-            operation,
-            options.signal,
-            { commandTimeoutMs },
+        attachAttempted = endpoint.connection !== undefined;
+        targetSession = await openCdpTargetSession(
+          endpoint,
+          target,
+          operation,
+          {
+            signal: options.signal,
+            commandTimeoutMs,
             owner,
-          );
-        } else {
-          attachAttempted = true;
-          targetSession = await attachCdpTargetSession(
-            endpoint.connection,
-            target,
-            operation,
-            options.signal,
-            owner,
-          );
-        }
+          },
+        );
         return ok(
           await work({
             connection: targetSession.connection,
@@ -645,7 +614,6 @@ const withTargetSession = async <
           if (targetSession !== undefined)
             await closeCdpTargetSession(
               targetSession,
-              CLEANUP_DOMAINS,
               options.signal,
               owner,
               endpoint.reusableBrowserSocket === true,
@@ -655,8 +623,6 @@ const withTargetSession = async <
             endpoint.connection !== targetSession?.connection
           ) {
             if (endpoint.reusableBrowserSocket === true) {
-              // A correlated rejection confirms this attach created no session.
-              // A lost or unusable reply can leave an attachment on the socket.
               if (attachAttempted && !attachRejected)
                 await owner.evictBrowserSocket(endpoint.connection);
               else await owner.releaseBrowserSocket(endpoint.connection);
@@ -752,7 +718,7 @@ const providerError = (
     ? cause.forOperation(operation)
     : cause instanceof AnalysisError
       ? cause
-      : signal?.aborted === true
+      : isAborted(signal)
         ? cancelledBy(operation, carriedReason(cause))
         : new ProviderAdapterError(
             CDP_BROWSER_PROVIDER_IDENTITY.id,

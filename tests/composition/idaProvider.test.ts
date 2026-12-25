@@ -303,7 +303,6 @@ describe("IDA universal Mach-O target identity", () => {
   const openUniversal = async (registration: Record<string, unknown>) => {
     const root = await createTestTempDirectory("rea-ida-universal-");
     const input = join(root, "universal");
-    // x86_64 and arm64 slices share one whole-file digest.
     await writeFile(input, fat([0x01000007, 0x0100000c]));
     const resolved = await parseBinaryTarget(input);
     if (!resolved.ok) throw resolved.error;
@@ -315,7 +314,6 @@ describe("IDA universal Mach-O target identity", () => {
       resolved.value,
       registration.mode === "headless" ? "headless" : "attached",
     );
-    // The production registry consults IDA's own target admission.
     const session = new BinarySession(
       SessionProviderRouter.selectable(
         new AnalysisProviderRegistry([
@@ -469,8 +467,6 @@ describe("IDA database targets", () => {
       status: "unsupported",
       code: "target_format_unsupported",
     });
-    // The registration protocol decides database support, so only the
-    // registration-aware check can admit an IDA database.
     expect(provider.inspectTargetSupport(target)).toMatchObject({
       status: "unknown",
     });
@@ -493,7 +489,6 @@ describe("IDA database targets", () => {
     );
 
     expect((await session.close()).ok).toBe(true);
-    // The worker repacked only its private copy, which REA then removed.
     expect(producer.leases.size).toBe(0);
     expect((await readFile(path)).equals(bytes)).toBe(true);
     expect(

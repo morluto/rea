@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Projects Go and cargo-auditable binaries through inspect_analysis_view and
-// checks the CycloneDX 1.6 document against the pinned official schema plus
-// @cyclonedx/cyclonedx-library. The schema and the library stay in this run.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -58,7 +55,6 @@ const SCHEMA_FILES = [
 ];
 const LIBRARY_VERSION = "10.3.0";
 const SCHEMA_FETCH_TIMEOUT_MS = 120_000;
-// The pinned bom-1.6 schema is 262597 bytes. Stop before an unbounded body.
 const SCHEMA_MAX_BYTES = 512 * 1024;
 
 const commands = await createVerifierCommands();
@@ -138,8 +134,6 @@ const assertProjection = async (evidence) => {
   return { ...first, bytes };
 };
 
-// The fixture owns the root and removes it only after the readers and
-// commands that use it release; a failed release retains and names it.
 const root = await VerifierFixture.open({ prefix: "rea-cyclonedx-view-" });
 const report = {
   node: process.version,
@@ -494,7 +488,6 @@ await withVerifierCleanup(async () => {
     cli === null ? { status: "absent" } : { status: "present", version: cli };
   report.ajv = { version: "8.20.0", formats: "3.0.1", strict: false };
 }, [
-  // A failed reader or process stop retains its owner and leaves the root in place.
   async () => {
     await closeVerifierResources([
       () => goService.close(),

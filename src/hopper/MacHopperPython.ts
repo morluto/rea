@@ -14,6 +14,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -34,16 +35,6 @@ import {
   type execFileOutput,
 } from "../process/ExecFileOutput.js";
 
-/**
- * Hopper on macOS embeds no Python. It runs REA's bridge bootstrap with the
- * library named by its `PythonPath` user default, or with a framework it finds
- * itself. Without one, Hopper logs "Cannot execute Python script" and REA only
- * observes a startup timeout (#7954).
- *
- * These are the framework roots observed or reported for Hopper 6.6.2. They do
- * not establish Hopper's full search order, so the interpreter it will load
- * stays unknown.
- */
 const frameworkRoots = (developerDirectory: string | undefined) => [
   { root: "/Library/Frameworks/Python.framework", library: "Python" },
   { root: "/usr/local/Frameworks/Python.framework", library: "Python" },
@@ -62,17 +53,9 @@ const frameworkRoots = (developerDirectory: string | undefined) => [
 
 const ARM64 = 0x0100000c;
 const X86_64 = 0x01000007;
-/** Magic, count and the largest fat table that the shared parser admits. */
 const HEADER_BYTES = 8 + 128 * 32;
-/** A slice's header and first load commands; framing reads further windows. */
 const SLICE_PREFIX_BYTES = 4096;
 
-/**
- * What a candidate's Mach-O structure establishes: a complete header and
- * load-command framing for a slice this host loads. A compatible image is not
- * proof that Hopper loads Python from it: Hopper 6.6.2 accepted a Python
- * executable and refused a compatible library that is not Python.
- */
 type MacHopperImage =
   | { readonly state: "compatible" }
   | { readonly state: "incompatible"; readonly reason: string }
@@ -88,15 +71,12 @@ type DirectoryListing =
   | { readonly state: "missing" }
   | { readonly state: "unknown"; readonly reason: string };
 
-/** Read-only host access for {@link inspectMacHopperPython}. */
 export interface MacHopperPythonHost {
   readonly run: (
     command: string,
     arguments_: readonly string[],
   ) => Promise<{ readonly stdout: string }>;
-  /** The filesystem identity of a selected launcher. */
   readonly resolvePath: (path: string) => Promise<ResolvedPath>;
-  /** The slices Hopper loads, from the hardware and Hopper's executable. */
   readonly hostCpus: (
     hopperExecutable: string | undefined,
   ) => Promise<HostCpus>;
@@ -124,16 +104,11 @@ interface UnusablePath {
   readonly reason: string;
 }
 
-/** Only these errors confirm that a probed path does not exist. */
 const isAbsent = (cause: unknown): boolean => {
   const code = cause instanceof Error ? Reflect.get(cause, "code") : undefined;
   return code === "ENOENT" || code === "ENOTDIR";
 };
 
-/**
- * Only {@link MAC_HOPPER_PYTHON_SETTINGS} are inherited. Unrelated caller
- * settings are not, so a malformed one cannot stop the probe.
- */
 const commandEnvironment = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): NodeJS.ProcessEnv => {
@@ -146,11 +121,9 @@ const commandEnvironment = (
   return selected;
 };
 
-/** The slices a Hopper on this host loads, as far as the probe established. */
 export interface HostCpus {
   readonly label: string;
   readonly loadable: readonly number[];
-  /** Slices that may or may not load; {@link undeterminedReason} says why. */
   readonly undetermined: readonly number[];
   readonly undeterminedReason?: string;
 }
@@ -163,11 +136,6 @@ const INTEL: HostCpus = {
   undetermined: [],
 };
 
-/**
- * An arm64 REA establishes Apple silicon. An x64 REA runs on an Intel Mac or
- * under Rosetta, and only the hardware tells them apart: Apple silicon
- * reports `hw.optional.arm64` as 1, also to a translated process.
- */
 const readHardware = async (
   architecture: NodeJS.Architecture,
   run: MacHopperPythonHost["run"],
@@ -182,18 +150,11 @@ const readHardware = async (
   } catch (cause: unknown) {
     const failure = execFileOutputFailure(cause);
     if (failure === undefined) throw cause;
-    // Intel Macs do not define the key.
     if (/unknown oid/u.test(failure.stderr)) return "intel";
   }
   return "unknown";
 };
 
-/**
- * Doctor starts Hopper through LaunchServices (`open -a`), which runs the
- * application's own executable natively unless it has no arm64 slice or the
- * user chose "Open using Rosetta". That choice is not observed, so on Apple
- * silicon an x86_64-only candidate stays undetermined.
- */
 const hostCpusFor = (
   hardware: Hardware,
   architecture: NodeJS.Architecture,
@@ -232,7 +193,6 @@ const hostCpusFor = (
 
 const BOTH_CPUS = [ARM64, X86_64] as const;
 
-/** Positional reads that observe cancellation between chunks. */
 type ImageReader = (
   handle: FileHandle,
   position: number,
@@ -241,10 +201,6 @@ type ImageReader = (
 
 type ThinImageFailure = MachoBoundedCommandTableFailure;
 
-/**
- * A thin image's CPU identity once its header, command table and framing hold.
- * The shared bounded admission caps the command table the framing walks.
- */
 const readThinImage = async (
   read: ImageReader,
   handle: FileHandle,
@@ -274,7 +230,6 @@ type SliceFact =
   | {
       readonly state: "unusable";
       readonly reason: string;
-      /** A work limit stopped the check, so validity is not established. */
       readonly limited: boolean;
     };
 
@@ -287,7 +242,6 @@ const thinFailure = (failure: ThinImageFailure): MacHopperImage =>
     ? { state: "unknown", reason: failure.message }
     : { state: "incompatible", reason: failure.message };
 
-/** Each declared slice of a relevant CPU type, checked as a complete image. */
 const readSlices = async (
   read: ImageReader,
   handle: FileHandle,
@@ -388,7 +342,6 @@ const classifyImage = (
   };
 };
 
-/** Compose the read-only host that doctor uses on macOS. */
 export const createMacHopperPythonHost = (options: {
   readonly run: typeof execFileOutput;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
@@ -402,13 +355,10 @@ export const createMacHopperPythonHost = (options: {
   const { signal } = options;
   const read: ImageReader = (handle, position, length) =>
     readFileHandleRange(handle, position, length, () => {
-      if (signal?.aborted === true) throw cancelledBy("doctor", signal);
+      if (isAborted(signal)) throw cancelledBy("doctor", signal);
     });
   let hardware: Promise<Hardware> | undefined;
 
-  // Files are read concurrently. Admitting each read to the probe scope makes
-  // its close wait for every peer, so a close that fails after another read
-  // rejected is retried and reported by that close.
   const readStructure = (
     path: string,
     relevant: readonly number[],
@@ -426,8 +376,6 @@ export const createMacHopperPythonHost = (options: {
             readSlices(read, handle, initial.size, relevant),
         );
       } catch (cause: unknown) {
-        // Doctor recognizes only its own cancellation, so a file read's
-        // cancellation keeps the caller's reason across this boundary.
         const cancellation = regularFileCancellation(cause);
         if (cancellation !== undefined)
           throw cancelledBy("doctor", carriedReason(cancellation.reason), {
@@ -445,7 +393,6 @@ export const createMacHopperPythonHost = (options: {
       }
     });
 
-  /** Only cancellation and retained cleanup failures stop the probe. */
   const settles = (cause: unknown): boolean =>
     cause instanceof AnalysisCancelledError ||
     cause instanceof RegularFileCleanupFailure;
@@ -505,7 +452,6 @@ export const createMacHopperPythonHost = (options: {
   };
 };
 
-/** Command output, or undefined when the command itself reported a failure. */
 const commandOutput = async (
   host: MacHopperPythonHost,
   command: string,
@@ -520,12 +466,10 @@ const commandOutput = async (
   }
 };
 
-/** `<bundle>.app` that contains a `Contents/MacOS` launcher, if any. */
 const appBundleOf = (launcherPath: string): string | undefined => {
   const index = launcherPath.lastIndexOf("/Contents/MacOS/");
   if (index < 0) return undefined;
   const bundle = launcherPath.slice(0, index);
-  // Hopper discovery accepts renamed bundles case-insensitively (`Hopper*.APP`).
   return bundle.toLowerCase().endsWith(".app") ? bundle : undefined;
 };
 
@@ -533,12 +477,10 @@ type BundleIdentity =
   | {
       readonly state: "known";
       readonly identifier: string;
-      /** The executable LaunchServices starts, when its Info.plist names one. */
       readonly executable: string | undefined;
     }
   | { readonly state: "unknown"; readonly reason: string };
 
-/** Runtime launches the file behind an alias, so identify that file's bundle. */
 const readBundleIdentity = async (
   host: MacHopperPythonHost,
   launcherPath: string,
@@ -597,9 +539,6 @@ const readPythonPath = async (
       bundle.identifier,
       "PythonPath",
     ]);
-    // `defaults read` prints a string value unchanged plus one newline. Only
-    // that newline is framing: trimming more would inspect a path other than
-    // the stored one that Hopper reads.
     const path = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
     if (path === "") return { state: "unset" };
     if (!posix.isAbsolute(path))
@@ -615,7 +554,6 @@ const readPythonPath = async (
   } catch (cause: unknown) {
     const failure = execFileOutputFailure(cause);
     if (failure === undefined) throw cause;
-    // `defaults read` exits 1 and names the missing pair when it is unset.
     if (failure.code === 1 && /does not exist/u.test(failure.stderr))
       return { state: "unset" };
     return {
@@ -644,7 +582,6 @@ const readFrameworkRoot = async (
   const frameworks: string[] = [];
   const rejected: { path: string; reason: string }[] = [];
   const unreadable: { path: string; reason: string }[] = [];
-  // Each root opens one candidate at a time.
   for (const version of [...listing.entries].sort()) {
     if (version === "Current") continue;
     const path = posix.join(versions, version, library);
@@ -670,7 +607,6 @@ const pythonPathDetails = (pythonPath: PythonPath) =>
       }
     : { ...pythonPath };
 
-/** Observe Hopper's Python configuration without launching Hopper. */
 export const inspectMacHopperPython = async (
   host: MacHopperPythonHost,
   launcherPath: string,
@@ -695,7 +631,6 @@ export const inspectMacHopperPython = async (
   });
 };
 
-/** Decide the `hopper-python` doctor check from observed facts. */
 const projectCheck = (
   bundle: BundleIdentity,
   pythonPath: PythonPath,
@@ -723,8 +658,6 @@ const projectCheck = (
     },
   });
 
-  // An unread PythonPath could hide a broken override, so frameworks found
-  // elsewhere cannot settle readiness.
   if (pythonPath.state === "unknown")
     return check({
       ok: false,
@@ -734,14 +667,12 @@ const projectCheck = (
     });
   if (pythonPath.state === "set") {
     const { image } = pythonPath;
-    // Quote a value whose surrounding whitespace would otherwise be invisible.
     const path =
       pythonPath.path.trim() === pythonPath.path
         ? pythonPath.path
         : JSON.stringify(pythonPath.path);
     switch (image.state) {
       case "compatible":
-        // Mach-O structure cannot establish that Hopper loads Python from the file.
         return check({
           ok: true,
           classification: "unknown",

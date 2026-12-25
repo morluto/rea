@@ -70,7 +70,6 @@ const browserScenarioLimitations = (
   ];
 };
 
-/** Project one session into the common capture fields used by success and failure. */
 export const browserScenarioCaptureData = (input: {
   readonly session: BrowserScenarioSessionPort;
   readonly scenario: BrowserScenario;
@@ -115,7 +114,6 @@ export const browserScenarioCaptureData = (input: {
   };
 };
 
-/** Classify whole-capture completeness from step sections and session gaps. */
 export const browserScenarioGlobalCompleteness = (
   session: BrowserScenarioSessionPort,
   steps: readonly BrowserScenarioStep[],
@@ -132,7 +130,6 @@ export const browserScenarioGlobalCompleteness = (
   return classifyBrowserScenarioCompleteness(missing, truncated);
 };
 
-/** Build the completed capture returned when cleanup cannot be confirmed. */
 export const completedCaptureWithIncompleteCleanup = (input: {
   readonly session: BrowserScenarioSessionPort;
   readonly scenario: BrowserScenario;
@@ -157,7 +154,6 @@ export const completedCaptureWithIncompleteCleanup = (input: {
     completeness: browserScenarioGlobalCompleteness(input.session, input.steps),
   });
 
-/** Retain operation diagnostics and capture data after cleanup settles. */
 export const browserScenarioOperationFailure = (
   cause: unknown,
   partialObservation: BrowserScenarioPartialObservation,

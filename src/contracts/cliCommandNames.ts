@@ -1,19 +1,12 @@
-/** The kebab-case spelling of a contract name, which names its CLI command. */
 export type CliCommandName<Name extends string> =
   Name extends `${infer Head}_${infer Tail}`
     ? `${Head}-${CliCommandName<Tail>}`
     : Name;
 
-/**
- * The CLI command of a contract that declares `cli: true`. The contract
- * registry owns these names; `CLI_COMMANDS` holds only the commands no
- * contract names.
- */
 export const cliCommandFor = <Name extends string>(
   name: Name,
 ): CliCommandName<Name> => name.replaceAll("_", "-") as CliCommandName<Name>;
 
-/** Names of the CLI commands that no contract names. */
 export const CLI_COMMANDS = Object.freeze({
   analyze: "analyze",
   inspect: "inspect",
@@ -50,10 +43,6 @@ export const CLI_COMMANDS = Object.freeze({
   validateBrowserScenario: "validate-browser-scenario",
 });
 
-/**
- * Commands that announce their progress at info level when REA_LOG_LEVEL is
- * unset, like `rea mcp --http`. Their logger writes to stderr directly.
- */
 export const DEFAULT_INFO_LOGGING_COMMANDS: ReadonlySet<string> = new Set([
   CLI_COMMANDS.environmentServe,
   CLI_COMMANDS.environmentBuild,

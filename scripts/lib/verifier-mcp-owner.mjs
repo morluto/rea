@@ -1,12 +1,15 @@
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import {
   closeVerifierResources,
   withVerifierCleanup,
 } from "./verifier-cleanup.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 
-/** Share an in-flight SDK close, including one started during failed initialization. */
 export class VerifierStdioTransport extends StdioClientTransport {
   #closing;
 
@@ -20,7 +23,6 @@ export class VerifierStdioTransport extends StdioClientTransport {
   }
 }
 
-/** Own MCP transports from connection through discovery, use, and cleanup retry. */
 export function createVerifierMcpOwner() {
   const owned = new Set();
   const closeConnection = async (connection) => {
@@ -55,35 +57,32 @@ export function createVerifierMcpOwner() {
   };
 }
 
-/** Run a verifier session with its full stderr available on failure. */
 export async function withLoggedVerifierMcpClient(
   { entrypoint, cwd, env, name },
   useClient,
 ) {
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [entrypoint, "mcp"],
+    arguments: [entrypoint, "mcp"],
     cwd,
+    hostEnvironment: getDefaultEnvironment(),
     env,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(new Client({ name, version: "1" }));
-  try {
-    await client.connect(transport, { timeout: 30_000 });
-    await useClient(client);
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  await withVerifierCleanup(async () => {
+    try {
+      await client.connect(transport, { timeout: 30_000 });
+      await useClient(client);
+    } catch (cause) {
+      const stderr = transport.diagnostics()?.stderr;
+      if (stderr) process.stderr.write(stderr);
+      throw cause;
+    }
+  }, [() => client.close(), () => transport.close()]);
 }
 
-/** Close both SDK resources early and let the fixture retry a failed close. */
 export async function withFixtureMcpClient(
   { fixture, command, args, env, name },
   useClient,

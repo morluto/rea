@@ -1,4 +1,3 @@
-/** Add a value in observation order, keeping the set held by existing readers. */
 export const addToMapSet = <Key, Value>(
   map: Map<Key, Set<Value>>,
   key: NoInfer<Key>,

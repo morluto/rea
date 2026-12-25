@@ -16,7 +16,9 @@ import { silentLogger } from "../../../src/logger.js";
 const registry = () => {
   const failure = {
     ok: false as const,
-    error: { code: "invalid_request", message: "Admitted target control" },
+    error: new AnalysisInputError("inspect", {
+      userMessage: "Admitted target control",
+    }),
   };
   const run = () =>
     vi.fn(async (_path: string, ..._rest: unknown[]) => failure);
@@ -50,7 +52,9 @@ const registry = () => {
     {},
     {
       runProviderAnalysis,
-      runSessionStatus: async () => ({ ok: false, error: null }),
+      runSessionStatus: () => {
+        throw new Error("Unexpected status request");
+      },
     },
   );
   const serve = async (argv: readonly string[]): Promise<unknown> => {
@@ -64,7 +68,6 @@ const registry = () => {
   };
 };
 
-// Each command with its other required arguments; the target comes first.
 const commands: readonly (readonly string[])[] = [
   ["inspect-artifact"],
   ["extract-artifact"],
@@ -116,7 +119,6 @@ it.each(commands)(
   "rejects an empty or NUL %s target before resolution and admits explicit .",
   async (command, ...rest) => {
     const { serve, runs } = registry();
-    // docs/getting-started/cli.md: an empty string never selects the working directory.
     expect(await serve([command, "", ...rest])).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [

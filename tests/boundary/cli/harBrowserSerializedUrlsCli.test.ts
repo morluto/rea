@@ -7,7 +7,6 @@ import { historicalHar } from "../../fixtures/historicalHar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** A HAR whose entries copy the fixture entry with each request URL. */
 const harWithRequestUrls = (urls: readonly string[]) => {
   const har = historicalHar();
   const [entry] = har.log.entries;
@@ -32,8 +31,6 @@ const writeHar = async (urls: readonly string[]): Promise<string> => {
   return path;
 };
 
-// Each URL is exactly what a WHATWG URL serializer emits, as browsers record
-// and send it; RFC 3986 alone rejects the unescaped characters.
 const BROWSER_SERIALIZED = [
   "https://fonts.googleapis.com/css?family=Roboto:400,700|Open+Sans",
   "https://api.example.test/graphql?variables={%22id%22:1}",

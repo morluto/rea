@@ -260,7 +260,6 @@ describe("duplicate artifact occurrence selection", () => {
           ["keep.txt", "unrelated bytes"],
         ]),
       );
-      // Both local and central-directory names keep their original byte length.
       for (
         let offset = bytes.indexOf("other.txt");
         offset !== -1;

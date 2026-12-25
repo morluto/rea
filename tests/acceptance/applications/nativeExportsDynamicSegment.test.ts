@@ -5,17 +5,18 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { nativeExportsSchema } from "../../../src/domain/native/nativeExports.js";
 import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { readNativeExports } from "../../support/cli/nativeExports.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
   "keeps unenumerated ELF dynamic exports unsupported through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-dynamic-exports-");
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
     for (const encoding of [
       { bits: 64, little: true },
       { bits: 32, little: false },
@@ -59,8 +60,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   "rejects a non-null reserved ELF symbol through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-null-symbol-");
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
     for (const encoding of [
       { bits: 64, little: true },
       { bits: 32, little: false },
@@ -70,8 +70,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ...encoding,
         symbols: [{ name: "kept_export" }],
       });
-      // The authored fixture's dynamic symbol table starts at file offset 0x100.
-      // Byte 4 is st_info for ELF64 and part of st_value for ELF32, never st_name.
       bytes[0x104] = 1;
       await writeFile(path, bytes);
       let error: unknown;
@@ -121,8 +119,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   "keeps exports when the ELF null symbol's st_name is nonzero through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-null-st-name-");
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
     for (const encoding of [
       { bits: 64, little: true },
       { bits: 32, little: false },
@@ -132,7 +129,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ...encoding,
         symbols: [{ name: "kept_export" }],
       });
-      // The fixture's dynamic symbol table starts at file offset 0x100.
       if (encoding.little) bytes.writeUInt32LE(0x956, 0x100);
       else bytes.writeUInt32BE(0x956, 0x100);
       await writeFile(path, bytes);
@@ -142,7 +138,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         issues: [],
         coverage: { status: "complete", examined_entries: 1, exports: 1 },
       });
-      // The skipped null entry is noted by its index, offset and st_name.
       expect(result.limitations).toContainEqual(
         expect.stringMatching(/symbol 0\b.*0x100\b.*0x956\b/su),
       );

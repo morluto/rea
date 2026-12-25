@@ -34,7 +34,6 @@ export type RomfsFixtureNode =
   | {
       readonly kind: "hardlink";
       readonly name: string | Uint8Array;
-      /** Exact target path in the fixture, or explicit raw header offset. */
       readonly targetPath?: string;
       readonly targetOffset?: number;
       readonly executable?: boolean;
@@ -65,7 +64,6 @@ export interface RomfsFixtureOptions {
 
 export interface BuiltRomfsFixture {
   readonly bytes: Buffer;
-  /** Header byte offset for each non-dot node by slash-separated path. */
   readonly headerOffsets: ReadonlyMap<string, number>;
   readonly firstHeaderOffset: number;
   readonly fullSize: number;
@@ -113,11 +111,6 @@ interface PlannedEntry {
   readonly corruptHeaderChecksum: boolean;
 }
 
-/**
- * Build a synthetic Linux romfs image matching Documentation/filesystems/romfs.rst.
- * Supports valid images, checksum corruption, trailing bytes, truncation,
- * symlinks, hardlinks, and special device/socket/FIFO nodes.
- */
 export const buildRomfsImage = (
   options: RomfsFixtureOptions,
 ): BuiltRomfsFixture => {

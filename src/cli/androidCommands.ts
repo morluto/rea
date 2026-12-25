@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import { createAndroidAnalysisProvider } from "../composition/android.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
@@ -17,7 +17,6 @@ import {
 import { ANDROID_TOOL_CONTRACTS } from "../contracts/android/androidToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 
-/** Expose the same explicit APK requests through one-shot CLI commands. */
 export const registerAndroidCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -27,13 +26,6 @@ export const registerAndroidCommands = (
   const service = new AndroidAnalysisService(provider);
   const contract = <Name extends AndroidOperation>(name: Name) =>
     contractNamed(ANDROID_TOOL_CONTRACTS, name);
-  /**
-   * Run one operation on the APK the caller selected and record that spelling
-   * in Evidence. The contracts admit a relative APK path, which the provider
-   * resolves from the working directory, so the CLI passes it on as spelled.
-   * A command with Evidence delivery publishes complete Evidence or a summary
-   * beside its bundle.
-   */
   const run =
     (operation: AndroidOperation) =>
     (
@@ -50,7 +42,7 @@ export const registerAndroidCommands = (
           "jadx",
           operation,
           signal,
-        ).then(projectCliAnalysisResult);
+        ).then(cliOutcomeFromProjection);
       return deliverCliAnalysisEvidence({
         callerInputPath: input.path,
         run: analyze,

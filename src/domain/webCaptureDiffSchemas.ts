@@ -6,7 +6,6 @@ import { presentCompleteObservation } from "./schemaAnnotations.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { webMcpDiscoverySchema } from "./webMcpDiscovery.js";
 
-/** One normalized passive page snapshot accepted by capture comparison. */
 export const captureSnapshotSchema = z.object({
   inspection: presentCompleteObservation(
     webPageInspectionSchema.describe(
@@ -21,7 +20,6 @@ export const captureSnapshotSchema = z.object({
     ),
 });
 
-/** Input for deterministic comparison of two normalized web captures. */
 export const compareWebCapturesInputSchema = z.strictObject({
   before: captureSnapshotSchema,
   after: captureSnapshotSchema,
@@ -41,7 +39,12 @@ const dimensionSchema = z.union([
       status: z.literal("changed"),
       total_changes: z.int().min(1),
       changes: z.array(changeSchema),
-      reason: z.null(),
+      reason: z
+        .string()
+        .nullable()
+        .describe(
+          "Why comparison coverage was incomplete, or null when it was complete. When non-null, total_changes is a lower bound and further changes may be hidden.",
+        ),
     })
     .superRefine((dimension, context) => {
       if (dimension.changes.length !== dimension.total_changes)
@@ -62,7 +65,6 @@ const dimensionSchema = z.union([
     reason: z.string(),
   }),
 ]);
-/** Completeness-aware changes across stable browser evidence dimensions. */
 export const webCaptureDiffSchema = z
   .object({
     overall_status: z.enum(["changed", "unchanged", "unknown"]),

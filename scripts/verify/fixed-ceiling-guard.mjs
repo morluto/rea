@@ -1,18 +1,6 @@
 import ts from "typescript6";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
-// A refusal names the owner of the limit that stopped it: a registered
-// setting or per-call parameter (`limit`), a fixed ceiling whose format,
-// protocol or representation reason is registered (`fixedAllowance`), or an
-// observed exhaustion (`measuredExhaustion`). These helpers find the two
-// constructions that bypass that ownership: a fixed-ceiling declaration,
-// which must be listed with its reason, and a refusal whose only recovery is
-// authored prose, which names no control a caller can adjust.
-
-/**
- * Helpers that declare a fixed ceiling, with the index of the argument that
- * names (or is) the allowance. A wrapper that forwards its own parameter is
- * listed here so its callers are checked, not only the wrapper.
- */
 const FIXED_CEILING_HELPERS = new Map([
   ["fixedAllowanceOptions", 0],
   ["fixedNativeAllowance", 0],
@@ -20,14 +8,74 @@ const FIXED_CEILING_HELPERS = new Map([
   ["artifactFixedLimitFailure", 0],
 ]);
 
-/** Option keys that bind a refusal to its owner. */
-const OWNER_KEYS = new Set(["limit", "fixedAllowance", "measuredExhaustion"]);
+const FIXED_ALLOWANCE = "fixedAllowance";
+const HELPER_NAMES = [...FIXED_CEILING_HELPERS.keys()];
+
+const OWNER_KEYS = new Set([
+  "limit",
+  FIXED_ALLOWANCE,
+  "hostCapacity",
+  "measuredExhaustion",
+]);
 
 const propertyName = (property) =>
   property.name !== undefined &&
   (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
     ? property.name.text
     : undefined;
+
+const unwrapExpression = (node) => {
+  while (
+    node !== undefined &&
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isTypeAssertionExpression(node))
+  )
+    node = node.expression;
+  return node;
+};
+
+const forwardsListenerRecovery = (resource, options) => {
+  const literal = unwrapExpression(options);
+  if (
+    resource === undefined ||
+    !ts.isStringLiteral(resource) ||
+    resource.text !== "transport" ||
+    literal === undefined ||
+    !ts.isObjectLiteralExpression(literal)
+  )
+    return false;
+  const cause = literal.properties.find(
+    (property) => propertyName(property) === "cause",
+  );
+  const action = namedProperty(literal, "remediationAction")?.initializer;
+  const diagnostics = unwrapExpression(
+    namedProperty(literal, "diagnostics")?.initializer,
+  );
+  if (
+    cause === undefined ||
+    !ts.isShorthandPropertyAssignment(cause) ||
+    action === undefined ||
+    !ts.isPropertyAccessExpression(action) ||
+    action.name.text !== "remediationAction" ||
+    !ts.isIdentifier(action.expression) ||
+    action.expression.text !== cause.name.text ||
+    diagnostics === undefined ||
+    !ts.isObjectLiteralExpression(diagnostics)
+  )
+    return false;
+  const failure = unwrapExpression(
+    namedProperty(diagnostics, "listener_failure")?.initializer,
+  );
+  return (
+    failure !== undefined &&
+    ts.isObjectLiteralExpression(failure) &&
+    namedProperty(failure, "kind") !== undefined &&
+    namedProperty(diagnostics, "listener_phase") !== undefined
+  );
+};
 
 const normalized = (node, source) =>
   node.getText(source).replace(/\s+/gu, " ").trim();
@@ -38,7 +86,6 @@ const namedProperty = (literal, name) =>
       ts.isPropertyAssignment(property) && propertyName(property) === name,
   );
 
-/** The allowance a declaration names: the helper's first argument or the literal's `name`. */
 const allowanceText = (node, source) => {
   if (!ts.isObjectLiteralExpression(node)) return normalized(node, source);
   const name = namedProperty(node, "name");
@@ -47,23 +94,18 @@ const allowanceText = (node, source) => {
     : normalized(name.initializer, source);
 };
 
-/**
- * How many visible option literals author recovery without naming an owner.
- * A conditional chooses between option objects, so each branch counts.
- */
 const authoredOnly = (options) => {
-  if (options === undefined) return 0;
-  if (ts.isParenthesizedExpression(options))
-    return authoredOnly(options.expression);
-  if (ts.isConditionalExpression(options))
-    return authoredOnly(options.whenTrue) + authoredOnly(options.whenFalse);
-  return ts.isObjectLiteralExpression(options) &&
-    !options.properties.some(
+  const option = unwrapExpression(options);
+  if (option === undefined) return 0;
+  if (ts.isConditionalExpression(option))
+    return authoredOnly(option.whenTrue) + authoredOnly(option.whenFalse);
+  return ts.isObjectLiteralExpression(option) &&
+    !option.properties.some(
       (property) =>
         ts.isSpreadAssignment(property) ||
         OWNER_KEYS.has(propertyName(property)),
     ) &&
-    options.properties.some(
+    option.properties.some(
       (property) => propertyName(property) === "remediationAction",
     )
     ? 1
@@ -79,17 +121,23 @@ const authoredOnly = (options) => {
  * @param {string} path
  */
 export const fixedCeilingFacts = (content, path) => {
+  const countAuthored =
+    content.includes("AnalysisResourceConstraintError") ||
+    content.includes("parseLimitConstraint");
+  const declarations = new Map();
+  let authoredOnlyRefusals = 0;
+  if (
+    !countAuthored &&
+    !mayContainStringText(content, FIXED_ALLOWANCE) &&
+    !HELPER_NAMES.some((name) => content.includes(name))
+  )
+    return { declarations, authoredOnlyRefusals };
   const source = ts.createSourceFile(
     path,
     content,
     ts.ScriptTarget.Latest,
     true,
   );
-  const countAuthored =
-    content.includes("AnalysisResourceConstraintError") ||
-    content.includes("parseLimitConstraint");
-  const declarations = new Map();
-  let authoredOnlyRefusals = 0;
   const record = (allowance, node) => {
     const text = allowanceText(allowance, source);
     if (!declarations.has(text))
@@ -112,10 +160,12 @@ export const fixedCeilingFacts = (content, path) => {
       ts.isIdentifier(node.expression) &&
       node.expression.text === "AnalysisResourceConstraintError"
     ) {
-      authoredOnlyRefusals += authoredOnly(node.arguments?.[4]);
+      const options = node.arguments?.[4];
+      if (!forwardsListenerRecovery(node.arguments?.[1], options))
+        authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
-      propertyName(node) === "fixedAllowance" &&
+      propertyName(node) === FIXED_ALLOWANCE &&
       ts.isObjectLiteralExpression(node.initializer)
     ) {
       record(node.initializer, node);

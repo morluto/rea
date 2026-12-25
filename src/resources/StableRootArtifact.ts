@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   ArtifactFileCleanupFailure,
   ArtifactFileFailureGroup,
@@ -27,7 +28,6 @@ import {
 } from "./StreamDigest.js";
 import { fileSnapshotPartialObservationSchema } from "../domain/fileSnapshotObservation.js";
 
-/** Finalize the admitted root while preserving its completed identity and exact owner. */
 export const releaseRootArtifact = async (
   path: string,
   owner: OwnedFileHandle,
@@ -52,7 +52,7 @@ export const releaseRootArtifact = async (
         })
       : undefined;
   const finalOutcome =
-    outcome.kind === "completed" && signal?.aborted
+    outcome.kind === "completed" && isAborted(signal)
       ? {
           kind: "failed" as const,
           cause: new ArtifactReaderFailure(
@@ -67,7 +67,6 @@ export const releaseRootArtifact = async (
   if (finalOutcome.kind === "failed") throw finalOutcome.cause;
 };
 
-/** Admit a root descriptor without losing ownership when validation cleanup fails. */
 export const openRootArtifact = async (
   path: string,
   resourceScope: ArtifactResourceScope,
@@ -127,7 +126,6 @@ export const openRootArtifact = async (
   }
 };
 
-/** Hash one stable regular root file from the same descriptor that was checked. */
 export const hashStableRootArtifact = async (
   path: string,
   resourceScope: ArtifactResourceScope,
@@ -162,7 +160,6 @@ export const hashStableRootArtifact = async (
   return outcome.value;
 };
 
-/** Hash and revalidate the same open descriptor, feeding `observe` the hashed bytes. */
 export const hashStableRootArtifactHandle = async (
   path: string,
   handle: FileHandle,
@@ -171,8 +168,6 @@ export const hashStableRootArtifactHandle = async (
   observe?: StreamDigestObserver,
 ): Promise<StreamDigest> => {
   const digest = await digestReadableToCompletion(
-    // Read at most the admitted extent plus one byte to detect growth without
-    // following an actively appended file indefinitely.
     readArtifactFileChunks(handle, { start: 0, end: initial.size, signal }),
     signal,
     undefined,

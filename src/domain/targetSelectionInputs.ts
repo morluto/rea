@@ -3,7 +3,6 @@ import type { BinaryTarget } from "./binaryTargetTypes.js";
 import type { TargetSelectionInputs } from "./providerAlternativeRecovery.js";
 import type { TargetFormatHint } from "./targetFormats.js";
 
-/** A format the caller had to select; absent when admission detected it. */
 const selectedFormat = (target: BinaryTarget): TargetFormatHint | undefined =>
   target.format === "dos-com" ||
   target.format === "raw-binary" ||
@@ -13,14 +12,6 @@ const selectedFormat = (target: BinaryTarget): TargetFormatHint | undefined =>
       ? "esp-flash-image"
       : undefined;
 
-/**
- * The caller-selected `open_binary` inputs that reopen `target` as it was
- * analyzed, in the field vocabulary the contract admits. A target whose
- * format and placement were all detected needs none: reopening its path alone
- * detects them again. Values come from the target's admitted facts, so a
- * reopened target keeps the identity the refusal was for rather than a fresh
- * interpretation of its header.
- */
 export const targetSelectionInputs = (
   target: BinaryTarget,
 ): TargetSelectionInputs => {
@@ -32,7 +23,6 @@ export const targetSelectionInputs = (
     return {
       ...inputs,
       ...(isLegacyRawLoad(rawLoad) ? {} : rawLoadAddressFields(rawLoad)),
-      // A vector-derived entry must be derived again from the same table.
       ...(rawLoad.entrySource.kind === "caller"
         ? { entry_point: rawLoad.entryPoint }
         : {}),
@@ -43,8 +33,6 @@ export const targetSelectionInputs = (
   inputs.format = format;
   if (target.format === "gamecube-dol") inputs.entry_point = target.entryPoint;
   if (target.format === "esp-flash-image") {
-    // The contract admits flash addresses as `0x`hex text; null means the
-    // dump starts at flash address 0 / the table is scanned for.
     if (target.espFlash.flashOffset !== null)
       inputs.flash_offset = `0x${target.espFlash.flashOffset.toString(16)}`;
     if (target.espFlash.partitionTableOffset !== null)

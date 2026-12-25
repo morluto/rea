@@ -1,6 +1,5 @@
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
-/** Build a one-entry ZIP test fixture with the default writer options. */
 export const createSingleEntryZip = async (
   name: string,
   contents = "member bytes",
@@ -10,7 +9,6 @@ export const createSingleEntryZip = async (
   return Buffer.from(await writer.close());
 };
 
-/** Rewrite a fixture member's name in both headers. */
 export const rewriteZipMemberName = (
   archive: Buffer,
   originalName: string,

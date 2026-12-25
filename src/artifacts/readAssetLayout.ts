@@ -4,7 +4,6 @@ import { artifactParseFailure } from "../resources/index.js";
 import { createBoundedArtifactRead } from "./ArtifactFileRange.js";
 import type { AssetRead } from "./AssetLayout.js";
 
-/** Read the common asset header before the format's layout parser requests more. */
 export const readAssetLayout = async <Layout>(
   { handle, initial }: StableRegularFileDescriptor,
   format: string,

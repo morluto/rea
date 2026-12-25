@@ -24,7 +24,6 @@ it("returns the pre-abort reason and still observes a producer rejection", async
   const waited = await waitForAbortable(rejected, AbortSignal.abort(reason));
 
   expect(waited).toEqual(new AbortedWait(reason));
-  // Give Node a turn to report a rejection if the waiter never observed it.
   await new Promise<void>((resolve) => setImmediate(resolve));
 });
 

@@ -7,12 +7,13 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
-import { resolveGhidraAnalysisProfile } from "../dist/ghidra/GhidraAnalysisProfile.js";
+import { parseConfig } from "../dist/config/parseConfig.js";
 import { GhidraClient } from "../dist/ghidra/GhidraClient.js";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "../dist/ghidra/GhidraLauncher.js";
-import { GHIDRA_PROVIDER_IDENTITY } from "../dist/ghidra/GhidraProviderMetadata.js";
+import { GhidraProvider } from "../dist/ghidra/GhidraProvider.js";
+import { silentLogger } from "../dist/logger.js";
 
 import {
   assertCleanup,
@@ -74,17 +75,33 @@ if (
 if (installation.providerVersion !== SUPPORTED_GHIDRA_VERSION)
   throw new Error("Ghidra provider version commitment drifted");
 
+const profileConfig = parseConfig({
+  GHIDRA_INSTALL_DIR: installation.installDir,
+  JAVA_HOME: installation.javaHome,
+});
+if (!profileConfig.ok) throw profileConfig.error;
+const profileProvider = new GhidraProvider(
+  profileConfig.value,
+  silentLogger,
+  process.env,
+);
+
 const crossFormat = process.argv.includes("--cross-format");
 const aarch64JumpTableOnly = process.argv.includes("--aarch64-jump-table");
 const expectedNativeTarget = nativeFixtureTarget(
   process.platform,
   process.arch,
 );
-// Ghidra children read and write under the root; a plain root admits them on every host.
 const fixtures = await VerifierFixture.open({
   prefix: "rea-ghidra-fixtures-",
   private: false,
 });
+fixtures.releaseAfter(
+  onceConfirmed(async () => {
+    const closed = await profileProvider.closeOwnedResources();
+    if (!closed.ok) throw closed.error;
+  }),
+);
 const fixtureRoot = fixtures.path;
 const sourcePath = fileURLToPath(
   new URL("../tests/conformance/ghidra/inventory.c", import.meta.url),
@@ -123,7 +140,6 @@ const crossTarget = crossFormat
   : aarch64JumpTableOnly
     ? "aarch64-linux-gnu"
     : `${expectedNativeTarget.format}/${expectedNativeTarget.architecture}`;
-// Compilers, linkers and the CLI share one command owner, created before they start.
 const commands = await createVerifierCommands();
 try {
   for (const [command, role] of toolchain) {
@@ -146,9 +162,6 @@ try {
       "Ghidra verification and command cleanup both failed",
     );
   }
-  // The preflight never used the fixture. Release it when the command owner
-  // closed. A failed close stays registered, so release keeps the root, names
-  // it, and leaves the fixture as a cleanup lease.
   try {
     await fixtures.release();
   } catch (releaseCause) {
@@ -185,10 +198,6 @@ await withVerifierFixture(fixtures, async () => {
       "-o",
       strippedPath,
     ]);
-    // The dense jump-table oracle needs the switch lowered to a table: GCC 16 and
-    // later expand dense switches as compare chains at -O0, so the CLI oracle
-    // runs against an optimized build while the debug fixture keeps its -O0
-    // stack-local and DWARF shape.
     const jumpTableFlags = ["-O2", "-g", "-fno-inline"];
     if (expectedNativeTarget.format === "elf")
       jumpTableFlags.push("-fno-pie", "-no-pie");
@@ -230,7 +239,6 @@ await withVerifierFixture(fixtures, async () => {
           ]);
         }
       }
-      // Compile the assembly fixtures through the same operator-selected Clang.
       const switchFixtures = [
         ...[0, 2, 10].map((selectorBias) => ({
           source: "../tests/conformance/ghidra/relative-switch-signed.S",
@@ -432,7 +440,6 @@ await withVerifierFixture(fixtures, async () => {
   let completed;
   try {
     completed = await completeVerifierRun(verifierRun);
-    // Windows has no retained Job Object lease, so lineage observation is unavailable.
     if (process.platform !== "win32")
       assertVerifierCleanupComplete(completed.process_lineage);
   } catch (cause) {
@@ -591,13 +598,14 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     throw new Error(
       `Fixture header classification drifted for ${variant}: ${JSON.stringify(parsedTarget.value)}`,
     );
-  const profile = await resolveGhidraAnalysisProfile(
+  const resolved = await profileProvider.resolveAnalysisProfile(
     parsedTarget.value,
-    GHIDRA_PROVIDER_IDENTITY,
-    installation,
   );
-  if (!profile.ok || profile.value.profile === null)
+  if (!resolved.ok) throw resolved.error;
+  const { profile } = resolved.value;
+  if (profile === null)
     throw new Error("Ghidra analysis profile could not be committed");
+  const companionDsymSha256 = profile.parameters.companion_dsym_sha256;
 
   const client = new GhidraClient({
     launcher: new GhidraHeadlessLauncher({
@@ -613,11 +621,11 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     targetPath: parsedTarget.value.path,
     targetSha256: parsedTarget.value.sha256,
     providerVersion: SUPPORTED_GHIDRA_VERSION,
-    profileDigest: profile.value.profile.digest,
+    profileDigest: profile.digest,
+    companionDsymSha256:
+      typeof companionDsymSha256 === "string" ? companionDsymSha256 : null,
   });
 
-  // The fixture root is removed only after this client confirms it closed;
-  // a failed close is retried by the fixture's release.
   const closeClient = fixtures.releaseAfter(
     onceConfirmed(async () => {
       const closed = await client.close();
@@ -629,18 +637,10 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
   try {
     const started = await client.start();
     if (!started.ok) throw started.error;
-    assertSession(
-      started.value,
-      profile.value.profile.digest,
-      parsedTarget.value.sha256,
-    );
+    assertSession(started.value, profile.digest, parsedTarget.value.sha256);
     const pinged = await client.ping();
     if (!pinged.ok) throw pinged.error;
-    assertSession(
-      pinged.value,
-      profile.value.profile.digest,
-      parsedTarget.value.sha256,
-    );
+    assertSession(pinged.value, profile.digest, parsedTarget.value.sha256);
     runtimeCoordinates = client.diagnostics();
     assertRuntimeCoordinates(runtimeCoordinates);
 
@@ -706,7 +706,7 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     return {
       variant,
       target: parsedTarget.value,
-      profile: profile.value.profile,
+      profile,
       session: pinged.value,
       documents,
       segments,

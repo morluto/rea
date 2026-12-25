@@ -2,6 +2,7 @@ import { Writable } from "node:stream";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { expect, it } from "vitest";
 import { decode } from "@toon-format/toon";
+import { estimateTokenCount } from "tokenx";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { logCliCommand } from "../../../src/cliLogging.js";
@@ -96,6 +97,32 @@ it("keeps valid supplementary characters and an authored replacement character",
   });
 });
 
+it.each(["true", "42", "null", "", " key ", "key: value", "one\ntwo"])(
+  "round-trips a filtered string as a TOON document for %j",
+  async (value) => {
+    const { output, capturedText } = await writeCaptured(
+      "toon",
+      { selected: value },
+      "--filter-output",
+      "selected",
+    );
+    expect(output.error).toBeUndefined();
+    expect(decode(capturedText())).toBe(value);
+  },
+);
+
+it("counts the emitted TOON document for a filtered string", async () => {
+  const selected = "text that needs quoting\n".repeat(24);
+  const value = { selected };
+  const flags = ["--filter-output", "selected"];
+  const rendered = await writeCaptured("toon", value, ...flags);
+  const counted = await writeCaptured("toon", value, ...flags, "--token-count");
+  expect(counted.output.error).toBeUndefined();
+  expect(Number(counted.capturedText())).toBe(
+    estimateTokenCount(rendered.capturedText()),
+  );
+});
+
 it("only refuses malformed code units in selected TOON output", async () => {
   const { output, capturedText } = await writeCaptured(
     "toon",
@@ -110,6 +137,10 @@ it("only refuses malformed code units in selected TOON output", async () => {
 it.each([
   { flags: ["--token-limit", "1000"], selected: { value: "\ud800" } },
   { flags: ["--token-count"], selected: { ["\udc00"]: "value" } },
+  {
+    flags: ["--filter-output", "value", "--token-count"],
+    selected: { value: "\ud800" },
+  },
   { flags: ["--full-output", "--token-limit", "1000"], selected: "\ud800" },
 ])("reports a typed TOON refusal for $flags", async ({ flags, selected }) => {
   const { output } = await writeCaptured("toon", selected, ...flags);

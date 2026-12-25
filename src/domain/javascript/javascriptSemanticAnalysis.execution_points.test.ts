@@ -6,8 +6,6 @@ const returned = (source: string) =>
   onlyCallable(analyzeJavaScriptSemantics(source), "observe").returnSites[0]
     ?.value;
 
-// Each form may run code that receives `state`; the equivalent explicit call
-// already yields an unknown value.
 it.each([
   [
     "a JSX attribute",

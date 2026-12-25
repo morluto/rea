@@ -29,12 +29,6 @@ import {
   type NativeMatchingAllowance,
 } from "./nativeMatchingAllowance.js";
 
-/**
- * Read typed runtime settings at a request boundary. The views below throw the
- * `ConfigurationError` of a malformed launch seed whenever no override covers
- * it, which can first happen after startup (an override is reset); a caller
- * that admits settings per request receives that refusal as a value.
- */
 export const readRuntimeSetting = <T>(
   read: () => T,
 ): Result<T, ConfigurationError> => {
@@ -46,11 +40,6 @@ export const readRuntimeSetting = <T>(
   }
 };
 
-/**
- * Typed views read the enclosing operation snapshot, never the ambient
- * environment. A malformed launch seed is rejected here unless that snapshot
- * supplies an override. Resetting the override reveals the same seed.
- */
 export const runtimeAnalysisConfig = (
   config: AppConfig,
   read?: AnalysisSettingsReader,
@@ -73,7 +62,6 @@ export const runtimeAnalysisConfig = (
     if (value === undefined) admit(id);
     return value;
   };
-  // Only nullable limits can use null in place of a launch seed.
   const numberOverride = (id: AnalysisSettingId) => {
     const value = settingOverride(id);
     if (value === null) admit(id);
@@ -261,11 +249,6 @@ export const runtimeCaptureDecoderHeap = (
     },
   };
 };
-/**
- * Resolve the accepted operation's allowance on each call. An invalid launch
- * value is refused only by the operation it bounds, so MCP stays available
- * and a runtime override can repair it.
- */
 export const runtimeNativeMatchingAllowance =
   (
     environment: Readonly<Record<string, string | undefined>>,

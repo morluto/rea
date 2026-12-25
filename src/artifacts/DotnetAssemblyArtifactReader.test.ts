@@ -11,7 +11,9 @@ import {
 } from "../dotnet/ManagedPe.fixture.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import type { ArtifactEntry } from "../resources/index.js";
+import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import { hasEmbeddedManagedResources } from "./inventory/classify.js";
 
 const inspect = async (
   bytes: Buffer,
@@ -29,7 +31,6 @@ const inspect = async (
   return readArtifactEntriesWithFailure(reader);
 };
 
-/** The fixture's CLI header: size 72, runtime 2.5, metadata at RVA 0x2100. */
 const cliHeader = (bytes: Buffer): number =>
   bytes.indexOf(Buffer.of(72, 0, 0, 0, 2, 0, 5, 0, 0, 0x21, 0, 0));
 
@@ -63,7 +64,6 @@ it("lists an embedded manifest resource as its stored bytes", async () => {
 });
 
 it("names a linked resource without listing bytes it does not hold", async () => {
-  // Implementation coded index: AssemblyRef (tag 1), row 1.
   const result = await inspect(
     buildManagedPeFixture({
       resourceImplementationRaw: (1 << 2) | 1,
@@ -95,7 +95,6 @@ it("names a linked resource without listing bytes it does not hold", async () =>
 it("skips a resource whose length overruns the Resources directory", async () => {
   const bytes = buildManagedPeFixture({ resourceData: Buffer.from("abc") });
   const cli = cliHeader(bytes);
-  // Shrink the directory below the resource it declares.
   bytes.writeUInt32LE(5, cli + 28);
   const result = await inspect(bytes);
   expect(result.entries).toEqual([]);
@@ -149,7 +148,6 @@ it("refuses a file that is not a managed image", async () => {
 });
 
 it("counts a row whose implementation index is invalid once", async () => {
-  // Implementation tag 3 names no table.
   const result = await inspect(
     buildManagedPeFixture({ resourceImplementationRaw: 3 }),
   );
@@ -209,7 +207,6 @@ it("names its own controls for the decode budget and retained names", async () =
     readerLimit: {
       parameter: "artifact_limits.dotnet_assembly.retained_name_bytes",
       effective_value: 20,
-      // "Fixture.resources" and "Second.resources" are 17 and 16 bytes.
       required_value: 33,
       unit: "bytes",
     },
@@ -220,7 +217,6 @@ it("skips a row whose name cannot be read and keeps the others", async () => {
   const bytes = buildManagedPeFixture({
     extraResources: [{ name: "Kept.resources", data: Buffer.from("kept") }],
   });
-  // Make the first row's name invalid UTF-8 in the string heap.
   bytes[bytes.indexOf(Buffer.from("Fixture.resources"))] = 0xff;
   const result = await inspect(bytes);
   expect(result.failure).toBeUndefined();
@@ -250,8 +246,6 @@ it("reads the directories classification located for the same file", async () =>
     offset: bytes.indexOf(Buffer.from("BSJB")),
     size: bytes.readUInt32LE(cli + 12),
   };
-  // An admission without a Resources directory proves the reader does not
-  // locate the directories again.
   const reader = new DotnetAssemblyArtifactReader(path, {
     kind: "dotnet-assembly",
     source,
@@ -267,6 +261,41 @@ it("reads the directories classification located for the same file", async () =>
     });
   } finally {
     await reader.close();
+    await source.handle.close();
+  }
+});
+
+it("reports the same CLI header truncation in inspection and extraction admission", async () => {
+  const bytes = buildManagedPeFixture();
+  const cli = cliHeader(bytes);
+  const path = await createTestTempFile(
+    "rea-dotnet-assembly-",
+    "App.dll",
+    bytes.subarray(0, cli + 40),
+  );
+  const result = await readArtifactEntriesWithFailure(
+    new DotnetAssemblyArtifactReader(path),
+  );
+  const failure = {
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "dotnet-assembly",
+      offset: cli,
+      field: "cli-header",
+      extent: { availableBytes: 40, requiredBytes: 72 },
+    },
+  };
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject(failure);
+
+  const source = await openRegularFile(path, { symlinks: "reject" });
+  try {
+    const probes = new ArtifactEmbeddedFormatProbes(path, source);
+    await expect(hasEmbeddedManagedResources(probes)).rejects.toMatchObject(
+      failure,
+    );
+  } finally {
     await source.handle.close();
   }
 });

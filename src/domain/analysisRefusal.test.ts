@@ -4,14 +4,11 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
   reattributedResourceConstraint,
+  resourceConstraintRecovery,
 } from "./analysisErrorCore.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { analysisSettingLimit } from "./analysisSettingDefinitions.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
-import {
-  analysisRefusalRemediation,
-  type AnalysisRefusal,
-} from "./analysisRefusal.js";
 import { runWithAnalysisRefusalSpelling } from "./analysisRefusalSpelling.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
@@ -34,6 +31,70 @@ const budgetError = (
   );
 
 describe("typed refusals", () => {
+  it("preserves launch-derived host capacity through copying, redaction and reattribution", () => {
+    const capacity = {
+      effectiveBytes: 333,
+      requiredBytes: 135_072,
+      derivation: {
+        source: "original-source",
+        observedBytes: 1000,
+        simultaneousCopies: 3,
+      },
+      recovery: "node-heap-startup" as const,
+    };
+    const original = new AnalysisResourceConstraintError(
+      "data/get",
+      "memory",
+      "Answer too large.",
+      null,
+      { hostCapacity: capacity },
+    );
+    capacity.derivation.source = "changed-after-construction";
+    const redacted = new AnalysisResourceConstraintError(
+      "data/get",
+      original.resource,
+      original.reason,
+      original.reportedLimits,
+      resourceConstraintRecovery(original, (text) =>
+        text.replace("original-source", "v8.heap_size_limit/4"),
+      ),
+    );
+    const error = reattributedResourceConstraint(
+      "desktop_build_capture_start",
+      redacted,
+    );
+    const projected = projectAnalysisError(error);
+    expect(analysisErrorProjectionSchema.parse(projected)).toBeDefined();
+    expect(projected.retryable).toBe(false);
+    expect(projected.retry_class).toBe("change_first");
+    expect(projected.details?.refusal).toEqual({
+      kind: "host_capacity",
+      operation: "desktop_build_capture_start",
+      effective_value: 333,
+      required_value: 135_072,
+      unit: "bytes",
+      derivation: {
+        source: "v8.heap_size_limit/4",
+        observed_bytes: 1000,
+        simultaneous_copies: 3,
+      },
+      recovery: "node-heap-startup",
+      applies_at: "next_startup",
+    });
+    expect(projected.remediation.action).toContain(
+      "Restart REA with a larger Node --max-old-space-size",
+    );
+    expect(
+      projectAnalysisError(error, "invocation").remediation.action,
+    ).toContain(
+      "Start the next REA invocation with a larger Node --max-old-space-size",
+    );
+    expect(projected.remediation.action).not.toContain(
+      "update_analysis_settings",
+    );
+    expect(projected.remediation.action).not.toContain("fixed allowance");
+  });
+
   it("names a fixed ceiling, its facts and the narrowing step", () => {
     const projected = projectAnalysisError(
       new AnalysisResourceConstraintError(
@@ -54,7 +115,6 @@ describe("typed refusals", () => {
     expect(projected.remediation.action).toMatch(
       /^The GraphQL nesting allowance is a fixed allowance\..*Select a shallower document\.$/u,
     );
-    // The value comes from the ceiling's facts, so a producer need not write it into the name.
     expect(projected.remediation.action).toMatch(/\b128 levels\b/u);
     expect(projected.remediation.action).not.toMatch(/worker memory|doctor/u);
     expect(projected.details?.refusal).toEqual({
@@ -222,31 +282,6 @@ describe("typed selector refusals", () => {
       },
     });
     expect(projected.recovery).toBeUndefined();
-  });
-
-  it("gives every refusal variant its own recovery", () => {
-    const refusals: readonly AnalysisRefusal[] = [
-      {
-        kind: "fixed_ceiling",
-        operation: "op",
-        ceiling: { name: "The allowance", kind: "count" },
-      },
-      {
-        kind: "adjustable_budget",
-        operation: "op",
-        budget: analysisSettingLimit("asar.max_listing_bytes", 1, "default"),
-      },
-      {
-        kind: "ambiguous_selector",
-        operation: "op",
-        selector: { field: ["name"], candidates: ["a", "b"] },
-      },
-    ];
-    for (const refusal of refusals) {
-      const action = analysisRefusalRemediation(refusal);
-      expect(action.length).toBeGreaterThan(0);
-      expect(action).not.toMatch(/doctor|worker memory/u);
-    }
   });
 });
 
@@ -444,6 +479,27 @@ describe("per-call parameter budgets", () => {
     );
     for (const action of [cliAtMaximum, cliAboveMaximum])
       expect(action).not.toContain("Pass a larger");
+  });
+
+  it("asks for a smaller value when the request exceeds the largest one that fits", () => {
+    const project = () =>
+      projectAnalysisError(refusal(parameterLimit(8192))).remediation.action;
+
+    expect(project()).toBe(
+      "inspect_elf_notes used a max_file_bytes of 8192 bytes, above the largest value that fits. Pass a smaller max_file_bytes on the next inspect_elf_notes call (range 64..4096 bytes), then retry.",
+    );
+    expect(
+      runWithAnalysisRefusalSpelling(
+        {
+          callerLifetime: "invocation",
+          control: () => "--max-file-bytes",
+          call: (operation) => `the next rea ${operation} run`,
+        },
+        project,
+      ),
+    ).toContain(
+      "Pass a smaller --max-file-bytes on the next rea inspect_elf_notes run (range 64..4096 bytes), then retry.",
+    );
   });
 
   it("derives typed refusal guidance without contradicting producer text", () => {

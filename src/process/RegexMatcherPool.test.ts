@@ -221,7 +221,6 @@ it("reclaims the incompatible idle worker instead of starting a fifth", async ()
     const replacements = fakeWorkers.instances.filter((worker) =>
       worker.patterns.includes("storage"),
     );
-    // Four original workers plus the one replacement. A second spawn is a fifth live worker.
     expect(fakeWorkers.constructed).toBe(5);
     expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(4);
     expect(exited).toEqual([finished]);
@@ -427,7 +426,6 @@ it("does not post to or terminate an idle worker when the signal aborts after ac
 
   const controller = new AbortController();
   const reason = { phase: "after-acquisition" };
-  // Acquisition of an idle worker resolves on the next microtask, before dispatch.
   const pending = search("beta", ["alpha", "beta"], {
     signal: controller.signal,
   });

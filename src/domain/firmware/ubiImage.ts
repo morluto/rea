@@ -1,29 +1,20 @@
 import { crc32Complement as ubiCrc } from "./crc32Complement.js";
 
+import {
+  DEFAULT_UBI_IMAGE_READER_LIMITS,
+  type UbiImageReaderLimits,
+} from "../artifactReaderLimits.js";
 import { readUint32At, readUint64At } from "../binaryContainer.js";
 import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 
-/**
- * Layouts are from Linux `include/uapi/mtd/ubi-media.h`. Every integer is
- * big-endian, and every header CRC is CRC-32 seeded with 0xFFFFFFFF without
- * the final inversion (`~crc32(bytes)` with zlib's CRC).
- *
- * Erase-counter header (64 bytes): magic "UBI#"=0, version=4, ec=8 (u64),
- * vid_hdr_offset=16, data_offset=20, image_seq=24, hdr_crc=60.
- * Volume-identifier header (64 bytes): magic "UBI!"=0, version=4,
- * vol_type=5, copy_flag=6, compat=7, vol_id=8, lnum=12, data_size=20,
- * used_ebs=24, data_pad=28, data_crc=32, sqnum=40 (u64), hdr_crc=60.
- * Volume table record (172 bytes): reserved_pebs=0, alignment=4,
- * data_pad=8, vol_type=12, upd_marker=13, name_len=14, name=16 (128 bytes),
- * flags=144, crc=168.
- */
 const UBI_EC_MAGIC = "UBI#";
 const UBI_VID_MAGIC = "UBI!";
 const UBI_HEADER_BYTES = 64;
@@ -32,32 +23,15 @@ export const UBI_LAYOUT_VOLUME_ID = 0x7fff_efff;
 const UBI_MAX_VOLUMES = 128;
 const UBI_VTBL_RECORD_BYTES = 172;
 const UBI_VOLUME_NAME_MAX = 127;
-/** PEB boundaries are searched on this grid; real eraseblocks are multiples of it. */
 const UBI_PEB_ALIGNMENT = 512;
-/** The largest eraseblock searched for; larger NAND eraseblocks are refused. */
-export const UBI_MAX_PEB_BYTES = 16 * 1024 * 1024;
-export const UBI_MAX_PEBS = 262_144;
-/**
- * Maximum CRC-valid EC header offsets retained in the parse-wide scan cache.
- * Exceeds `UBI_MAX_PEB_BYTES / UBI_PEB_ALIGNMENT` (32,768) so the candidate
- * scan window is always cached, while preventing payload-stuffed `UBI#`
- * headers in large images from exhausting memory. Once reached, further scans
- * stream without retaining offsets.
- */
+export const UBI_MAX_PEB_BYTES =
+  DEFAULT_UBI_IMAGE_READER_LIMITS.eraseblock_bytes;
+export const UBI_MAX_PEBS = DEFAULT_UBI_IMAGE_READER_LIMITS.eraseblock_count;
 export const UBI_MAX_CACHED_EC_HEADERS = 65_536;
-/**
- * Internal memoization bound, sized like the EC header cache. Uncached
- * positions are read again, so this does not limit accepted images.
- */
 export const UBI_MAX_CACHED_GRID_POSITIONS = 65_536;
-/** Names of the parser limits that carry these ceilings into refusals. */
 export const UBI_PEB_SIZE_LIMIT = "UBI eraseblock size";
 export const UBI_PEB_COUNT_LIMIT = "UBI eraseblock count";
 export const UBI_STATIC_PAYLOAD_CRC_LIMIT = "UBI static payload CRC bytes";
-/**
- * Eraseblocks, counted from the second one, searched for an erase-counter
- * header off the eraseblock grid, which would mean the size was mismeasured.
- */
 const UBI_SPACING_CHECK_PEBS = 4;
 const SCAN_CHUNK_BYTES = 64 * 1024;
 
@@ -95,7 +69,6 @@ export const UBI_IMAGE_LIMITATIONS = {
     "The volume table marks an interrupted update for this volume; its reassembled bytes may be incomplete.",
 } as const;
 
-/** Why a volume cannot be reassembled, or null when it can. */
 export type UbiVolumeExtractRefusal =
   | "missing_lebs"
   | "invalid_static_size"
@@ -114,9 +87,9 @@ export const ubiVolumeExtractRefusalLimitation = (
     lost_lebs: UBI_IMAGE_LIMITATIONS.lostLebs,
   })[refusal];
 
-/** How parsing a UBI image failed, in the shared byte-format failure algebra. */
 export type UbiImageParseError =
   | ParseFailureError<"malformed">
+  | ParseFailureError<"truncated">
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
@@ -131,7 +104,6 @@ const hasMagic = (bytes: Uint8Array, at: number, magic: string): boolean =>
 const isErased = (bytes: Uint8Array): boolean =>
   bytes.every((byte) => byte === 0xff);
 
-/** The erase-counter header facts every PEB of one image shares. */
 interface UbiEcHeader {
   readonly version: number;
   readonly eraseCounter: bigint;
@@ -176,14 +148,13 @@ const readEcHeader = (bytes: Uint8Array): EcHeaderRead => {
 const unsupportedVersion = (version: number): string =>
   `UBI header version ${String(version)} is unsupported; this reader supports version ${String(UBI_VERSION)} only`;
 
+const truncatedEcHeaderDetail = (fileSize: number): string =>
+  `UBI erase-counter header is truncated: the file holds ${String(fileSize)} of its ${String(UBI_HEADER_BYTES)} bytes`;
+
 export type UbiImageRecognition =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
-/**
- * Recognize `UBI#` at offset 0; a bad header CRC or version, or a file too
- * short to hold the erase-counter header, is a refusal.
- */
 export const recognizeUbiImage = (
   prefix: Uint8Array,
   fileSize: number,
@@ -192,10 +163,8 @@ export const recognizeUbiImage = (
   if (fileSize < UBI_HEADER_BYTES)
     return {
       state: "refused",
-      reason: `UBI erase-counter header is truncated: the file holds ${String(fileSize)} of its ${String(UBI_HEADER_BYTES)} bytes`,
+      reason: truncatedEcHeaderDetail(fileSize),
     };
-  // A route that read fewer leading bytes than the header leaves the CRC and
-  // version to the reader, which refuses them when it opens the image.
   if (prefix.length < UBI_HEADER_BYTES) return { state: "recognized" };
   const read = readEcHeader(prefix);
   if (read.state === "invalid")
@@ -205,11 +174,24 @@ export const recognizeUbiImage = (
     : { state: "refused", reason: unsupportedVersion(read.header.version) };
 };
 
-/** Validate the first PEB's erase-counter header, which fixes the header layout. */
 const parseUbiFirstEcHeader = (
   bytes: Uint8Array,
   fileSize: number,
 ): Result<UbiEcHeader, UbiImageParseError> => {
+  if (fileSize < UBI_HEADER_BYTES) {
+    if (!hasMagic(bytes, 0, UBI_EC_MAGIC))
+      return err(malformed("erase-counter header magic is absent", 0));
+    return err(
+      truncatedInput(UBI_FORMAT, truncatedEcHeaderDetail(fileSize), {
+        offset: 0,
+        field: "erase-counter",
+        extent: {
+          availableBytes: fileSize,
+          requiredBytes: UBI_HEADER_BYTES,
+        },
+      }),
+    );
+  }
   const read = readEcHeader(bytes);
   if (read.state === "invalid") return err(malformed(read.reason, 0));
   const { header } = read;
@@ -234,14 +216,9 @@ const parseUbiFirstEcHeader = (
   return ok(header);
 };
 
-/** The first file offset at which the next PEB's erase-counter header can start. */
 const ubiPebSearchStart = (first: UbiEcHeader): number =>
   (Math.floor(first.dataOffset / UBI_PEB_ALIGNMENT) + 1) * UBI_PEB_ALIGNMENT;
 
-/**
- * As in Linux UBI attach, image_seq 0 (written by older tools) is unspecified
- * and agrees with any sequence; nonzero sequences must be equal.
- */
 const imageSeqsAgree = (left: number, right: number): boolean =>
   left === 0 || right === 0 || left === right;
 
@@ -266,12 +243,6 @@ function* ubiEcHeaderOffsets(
   }
 }
 
-/**
- * A candidate that leaves a partial final PEB can still be the real size.
- * A matching EC and mapped VID whose declared data fits the candidate LEB
- * establish a block boundary unless a later dividing candidate is accepted and
- * places that header inside a mapped non-layout LEB's data area.
- */
 const ubiHasMappedSecondPeb = (
   vidBytes: Uint8Array,
   first: UbiEcHeader,
@@ -289,17 +260,9 @@ const ubiHasMappedSecondPeb = (
   return minSize > 0 && minSize <= pebSize;
 };
 
-/** Whether `bytes` begin with a CRC-valid UBI erase-counter header. */
 const ubiHasValidEcHeader = (bytes: Uint8Array): boolean =>
   readEcHeader(bytes).state === "valid";
 
-/**
- * Whether `headerOffset` lies inside the usable data area of a mapped
- * non-layout LEB under `(geometry, pebs)`. A valid EC header inside a
- * layout-volume PEB (which holds only the volume table), a free, erased, or
- * corrupt PEB, or header/padding bytes cannot be volume payload and remains an
- * established eraseblock boundary.
- */
 const ubiOffsetInMappedLebData = (
   headerOffset: number,
   geometry: UbiGeometry,
@@ -318,12 +281,6 @@ const ubiOffsetInMappedLebData = (
   return inPeb + UBI_HEADER_BYTES <= dataEnd;
 };
 
-/**
- * File offsets on a passed-over candidate's grid that lie outside both
- * `geometry`'s eraseblock grid and every mapped non-layout LEB's data area.
- * `knownHeader` is true at `candidateOffset`, which the search already
- * validated as an EC header; later multiples need an EC header check.
- */
 function* ubiPassedOverBoundaryProbes(
   candidateOffset: number,
   geometry: UbiGeometry,
@@ -341,10 +298,6 @@ function* ubiPassedOverBoundaryProbes(
   }
 }
 
-/**
- * Smaller eraseblock sizes on the 512-byte grid that divide `pebSize` and
- * still leave a LEB after `dataOffset`, ordered largest first.
- */
 const ubiSmallerDivisors = (pebSize: number, dataOffset: number): number[] => {
   const units = pebSize / UBI_PEB_ALIGNMENT;
   const sizes: number[] = [];
@@ -358,12 +311,6 @@ const ubiSmallerDivisors = (pebSize: number, dataOffset: number): number[] => {
   return sizes.sort((left, right) => right - left);
 };
 
-/**
- * Offsets inside one `pebSize` eraseblock where an eraseblock of a smaller
- * candidate size would begin: multiples of every size on the 512-byte grid
- * that divides `pebSize`, still leaves a LEB after `dataOffset`, and passes
- * `admit`.
- */
 const ubiCandidateGridOffsets = (
   pebSize: number,
   dataOffset: number,
@@ -378,7 +325,6 @@ const ubiCandidateGridOffsets = (
   return offsets;
 };
 
-/** The file range searched by `findSpacingConflict` for a measured size. */
 const ubiSpacingCheckRange = (
   pebSize: number,
   fileSize: number,
@@ -387,11 +333,6 @@ const ubiSpacingCheckRange = (
   end: Math.min(fileSize, (UBI_SPACING_CHECK_PEBS + 1) * pebSize),
 });
 
-/**
- * The refusal when a valid erase-counter header lies off the measured
- * eraseblock grid: eraseblocks were skipped and the size is a multiple of the
- * real one.
- */
 const ubiSpacingConflict = (
   pebSize: number,
   headerOffset: number,
@@ -401,7 +342,6 @@ const ubiSpacingConflict = (
     headerOffset,
   );
 
-/** PEB and LEB sizes, derived from the distance to the second EC header. */
 export interface UbiGeometry {
   readonly pebSize: number;
   readonly lebSize: number;
@@ -409,30 +349,48 @@ export interface UbiGeometry {
   readonly vidHeaderOffset: number;
   readonly dataOffset: number;
   readonly imageSeq: number;
-  /** Bytes to read from each PEB start to classify it. */
   readonly headerReadBytes: number;
   readonly volumeTableSlots: number;
 }
 
-/**
- * Admit a PEB size found at `nextHeaderOffset` (null when the scan found no
- * second header within `scanned` bytes). The size must exceed data_offset,
- * divide the file size evenly, and agree with every header found in
- * `ubiSpacingCheckRange` (`conflictingHeaderOffset` is the first that does not).
- */
+interface UbiBounds {
+  readonly maxPebBytes: number;
+  readonly maxAlignedPebBytes: number;
+  readonly maxPebs: number;
+}
+
+const largestProperDividingPebSize = (fileSize: number): number => {
+  if (fileSize % UBI_PEB_ALIGNMENT !== 0) return 0;
+  const units = fileSize / UBI_PEB_ALIGNMENT;
+  if (units < 2) return 0;
+  for (let factor = 2; factor * factor <= units; factor += 1)
+    if (units % factor === 0) return (units / factor) * UBI_PEB_ALIGNMENT;
+  return UBI_PEB_ALIGNMENT;
+};
+
+const ubiWiderPebSizeLimit = (
+  maxPebBytes: number,
+): ParseFailureError<"limit"> =>
+  decodeLimit(
+    UBI_FORMAT,
+    `UBI image has VID evidence for an eraseblock larger than the ${String(maxPebBytes)}-byte eraseblock limit`,
+    { name: UBI_PEB_SIZE_LIMIT, maximum: maxPebBytes },
+  );
+
 const ubiGeometry = (
   first: UbiEcHeader,
   nextHeaderOffset: number | null,
   fileSize: number,
   conflictingHeaderOffset: number | null,
+  bounds: UbiBounds,
 ): Result<UbiGeometry, UbiImageParseError> => {
   if (nextHeaderOffset === null)
     return err(
-      fileSize > UBI_MAX_PEB_BYTES
+      fileSize > bounds.maxPebBytes
         ? decodeLimit(
             UBI_FORMAT,
-            `UBI image has no second erase-counter header within the fixed ${String(UBI_MAX_PEB_BYTES)}-byte eraseblock ceiling`,
-            { name: UBI_PEB_SIZE_LIMIT, maximum: UBI_MAX_PEB_BYTES },
+            `UBI image has no second erase-counter header within the ${String(bounds.maxPebBytes)}-byte eraseblock limit`,
+            { name: UBI_PEB_SIZE_LIMIT, maximum: bounds.maxPebBytes },
           )
         : malformed(
             "UBI image has no second erase-counter header, so its eraseblock size cannot be determined",
@@ -448,14 +406,14 @@ const ubiGeometry = (
       ),
     );
   const pebCount = fileSize / pebSize;
-  if (pebCount > UBI_MAX_PEBS)
+  if (pebCount > bounds.maxPebs)
     return err(
       decodeLimit(
         UBI_FORMAT,
-        `UBI image eraseblock count ${String(pebCount)} exceeds the fixed ${String(UBI_MAX_PEBS)}-eraseblock ceiling`,
+        `UBI image eraseblock count ${String(pebCount)} exceeds the ${String(bounds.maxPebs)}-eraseblock limit`,
         {
           name: UBI_PEB_COUNT_LIMIT,
-          maximum: UBI_MAX_PEBS,
+          maximum: bounds.maxPebs,
           required: pebCount,
         },
       ),
@@ -476,21 +434,9 @@ const ubiGeometry = (
   });
 };
 
-/**
- * All smaller eraseblock sizes on the 512-byte grid that divide the measured
- * size and still leave a LEB. Volume-table `data_pad === leb_size % alignment`
- * is not monotonic across divisors, so every eligible divisor must be checked.
- */
 const ubiSmallerPebSizes = (geometry: UbiGeometry): number[] =>
   ubiSmallerDivisors(geometry.pebSize, geometry.dataOffset);
 
-/**
- * Whether the first `headerReadBytes` at a would-be smaller-grid eraseblock
- * start keep the smaller geometry plausible: either both EC and VID headers
- * are erased, or a recognizable damaged UBI header (`UBI#` magic or a
- * CRC-valid VID header) sits there and would classify as a corrupt PEB under
- * the smaller geometry rather than proving written LEB payload.
- */
 const ubiSmallerGridPositionPlausible = (
   bytes: Uint8Array,
   geometry: UbiGeometry,
@@ -508,14 +454,6 @@ const ubiSmallerGridPositionPlausible = (
   );
 };
 
-/**
- * Whether the image still reads as eraseblocks of `smallerPebSize`: a volume
- * table copy (`tableCopies`, read at the layout volume's LEB 0 and LEB 1)
- * stays valid under `smallerPebSize`, and no declared static volume LEB has a
- * CRC-verified payload spanning past `smallerPebSize`. An unverified or orphan
- * VID that does not fit `smallerPebSize` would classify as a corrupt PEB under
- * `smallerPebSize`, so it does not rule the smaller size out.
- */
 const ubiSmallerPebSizePlausible = async (
   ctx: UbiParseContext,
   geometry: UbiGeometry,
@@ -571,11 +509,6 @@ const ubiSmallerPebSizePlausible = async (
   return ok(true);
 };
 
-/**
- * The refusal when every header position of `smallerPebSize` off the measured
- * grid is erased or holds a recognizable damaged UBI header: the image is
- * equally a run of `smallerPebSize` eraseblocks, and the bytes cannot say which.
- */
 const ubiAmbiguousPebSize = (
   geometry: UbiGeometry,
   smallerPebSize: number,
@@ -597,13 +530,11 @@ export interface UbiVidHeader {
   readonly sqnum: bigint;
 }
 
-/** Erase-counter header facts of one PEB. */
 export interface UbiPebEcFacts {
   readonly eraseCounter: bigint;
   readonly imageSeq: number;
 }
 
-/** One physical eraseblock as its headers describe it. */
 export type UbiPeb =
   | { readonly state: "erased" }
   | {
@@ -614,14 +545,8 @@ export type UbiPeb =
   | {
       readonly state: "corrupt";
       readonly reason: string;
-      /** The erase-counter facts, when only the VID header is corrupt. */
       readonly ec: UbiPebEcFacts | null;
-      /**
-       * The smallest eraseblock size a CRC-valid VID header's data_pad and
-       * data_size fit, when they do not fit this geometry's LEB.
-       */
       readonly vidMinPebSize?: number;
-      /** A static VID whose declared payload crosses this PEB's boundary. */
       readonly spanningStaticVid?: UbiVidHeader;
     }
   | {
@@ -660,11 +585,6 @@ const readVidHeader = (vidBytes: Uint8Array): VidHeaderRead => {
 const isVolumeType = (volType: number): boolean =>
   volType === VOLUME_TYPE_DYNAMIC || volType === VOLUME_TYPE_STATIC;
 
-/**
- * The smallest eraseblock size that fits the VID header, or 0 when the
- * header is invalid. As `classifyUbiPeb` requires, the LEB must hold data_pad
- * plus data_size and more than data_pad.
- */
 const ubiVidMinPebSize = (vidBytes: Uint8Array, ec: UbiEcHeader): number => {
   const read = readVidHeader(vidBytes.subarray(0, UBI_HEADER_BYTES));
   if (read.state === "invalid" || !isVolumeType(read.vid.volType)) return 0;
@@ -672,11 +592,6 @@ const ubiVidMinPebSize = (vidBytes: Uint8Array, ec: UbiEcHeader): number => {
   return ec.dataOffset + dataPad + Math.max(dataSize, 1);
 };
 
-/**
- * Classify one PEB from its first `headerReadBytes`. A valid header with a
- * different layout is an inconsistent image, not a skipped eraseblock; image
- * sequences are compared across all PEBs by `checkUbiPebs`.
- */
 export const classifyUbiPeb = (
   bytes: Uint8Array,
   index: number,
@@ -753,7 +668,6 @@ export const classifyUbiPeb = (
   return ok({ state: "mapped", eraseCounter, imageSeq, vid });
 };
 
-/** The valid erase-counter facts of a PEB, including one with a corrupt VID. */
 const pebEcFacts = (peb: UbiPeb): UbiPebEcFacts | null =>
   peb.state === "corrupt" ? peb.ec : peb.state === "erased" ? null : peb;
 
@@ -796,7 +710,6 @@ const checkUbiPebs = (
   return ok({ ...geometry, imageSeq });
 };
 
-/** One volume table record that reserves eraseblocks. */
 export interface UbiVolumeRecord {
   readonly id: number;
   readonly reservedPebs: number;
@@ -804,9 +717,7 @@ export interface UbiVolumeRecord {
   readonly dataPad: number;
   readonly type: "dynamic" | "static";
   readonly updateMarker: boolean;
-  /** The name as UTF-8; invalid sequences become U+FFFD. */
   readonly name: string;
-  /** The stored name bytes, when UTF-8 decoding was lossy; otherwise null. */
   readonly nameBytesHex: string | null;
   readonly flags: number;
 }
@@ -825,11 +736,22 @@ const decodeVolumeName = (
   };
 };
 
+const storedVolumeName = (
+  record: Uint8Array,
+  nameLength: number,
+): Uint8Array | null =>
+  nameLength === 0 ||
+  nameLength > UBI_VOLUME_NAME_MAX ||
+  record.subarray(16, 17 + nameLength).indexOf(0) !== nameLength
+    ? null
+    : record.subarray(16, 16 + nameLength);
+
 const parseVolumeTableCopy = (
   bytes: Uint8Array,
   geometry: UbiGeometry,
 ): VolumeTableCopy => {
   const records: UbiVolumeRecord[] = [];
+  const namedIds = new Map<string, number>();
   const empty = new Uint8Array(VTBL_CRC_BYTES);
   const emptyCrc = ubiCrc(empty);
   for (let id = 0; id < geometry.volumeTableSlots; id += 1) {
@@ -858,20 +780,30 @@ const parseVolumeTableCopy = (
     const dataPad = readUint32At(record, 8, false);
     const volType = record[12] ?? 0;
     const updateMarker = record[13] ?? 0;
-    const nameLength = ((record[14] ?? 0) << 8) | (record[15] ?? 0);
+    const name = storedVolumeName(
+      record,
+      ((record[14] ?? 0) << 8) | (record[15] ?? 0),
+    );
     if (
       (volType !== VOLUME_TYPE_DYNAMIC && volType !== VOLUME_TYPE_STATIC) ||
       updateMarker > 1 ||
       alignment === 0 ||
       alignment > geometry.lebSize ||
       dataPad !== geometry.lebSize % alignment ||
-      nameLength === 0 ||
-      nameLength > UBI_VOLUME_NAME_MAX
+      name === null
     )
       return {
         valid: false,
         reason: `record ${String(id)} declares fields outside the UBI layout`,
       };
+    const nameKey = Buffer.from(name).toString("hex");
+    const sameNameId = namedIds.get(nameKey);
+    if (sameNameId !== undefined)
+      return {
+        valid: false,
+        reason: `records ${String(sameNameId)} and ${String(id)} have the same name`,
+      };
+    namedIds.set(nameKey, id);
     records.push({
       id,
       reservedPebs,
@@ -879,14 +811,13 @@ const parseVolumeTableCopy = (
       dataPad,
       type: volType === VOLUME_TYPE_STATIC ? "static" : "dynamic",
       updateMarker: updateMarker === 1,
-      ...decodeVolumeName(record.subarray(16, 16 + nameLength)),
+      ...decodeVolumeName(name),
       flags: record[144] ?? 0,
     });
   }
   return { valid: true, records };
 };
 
-/** Bytes of one volume table copy: its slots, from the start of the LEB data. */
 const ubiVolumeTableBytes = (geometry: UbiGeometry): number =>
   geometry.volumeTableSlots * UBI_VTBL_RECORD_BYTES;
 
@@ -894,16 +825,11 @@ export interface UbiVolumeTable {
   readonly records: readonly UbiVolumeRecord[];
   readonly copiesFound: number;
   readonly copiesValid: number;
-  /** Null unless both copies were found and valid. */
   readonly copiesAgree: boolean | null;
   readonly sourceLnum: 0 | 1;
   readonly limitations: readonly string[];
 }
 
-/**
- * Choose the volume table from the layout volume's LEB 0 and LEB 1 copies
- * (null when absent). The first valid copy wins; disagreement is named.
- */
 const parseUbiVolumeTable = (
   copies: readonly [Uint8Array | null, Uint8Array | null],
   geometry: UbiGeometry,
@@ -952,7 +878,6 @@ const parseUbiVolumeTable = (
   });
 };
 
-/** One logical eraseblock's stored data as a file range. */
 export interface UbiLebRange {
   readonly lnum: number;
   readonly peb: number;
@@ -964,13 +889,11 @@ export interface UbiVolume extends UbiVolumeRecord {
   readonly path: string;
   readonly autoresize: boolean;
   readonly usableLebSize: number;
-  /** used_ebs from a static volume's VID headers; null for dynamic volumes. */
   readonly usedEbs: number | null;
   readonly mappedLebCount: number;
   readonly staleLebCopyCount: number;
   readonly missingLebCount: number;
   readonly firstMissingLeb: number | null;
-  /** Reassembled size, or null when the volume is refused. */
   readonly dataBytes: number | null;
   readonly ranges: readonly UbiLebRange[];
   readonly extractRefusal: UbiVolumeExtractRefusal | null;
@@ -985,7 +908,6 @@ export interface UbiImage {
   readonly corruptPebCount: number;
   readonly layoutPebCount: number;
   readonly staleLebCopyCount: number;
-  /** LEBs whose newer copy failed its data CRC, so the older copy won. */
   readonly interruptedCopyCount: number;
   readonly ignoredLebCount: number;
   readonly minEraseCounter: number | null;
@@ -998,18 +920,9 @@ export interface UbiImage {
 interface WinningLeb {
   readonly peb: number;
   readonly vid: UbiVidHeader;
-  /**
-   * The LEB had competing copies and the winner is a wear-leveling copy whose
-   * data CRC failed, so no copy of it passed verification.
-   */
   readonly unverified: boolean;
 }
 
-/**
- * Mapped PEBs whose copy_flag marks a wear-leveling copy of a LEB that has
- * another copy. Their data CRC decides which copy wins, so the caller reads
- * `vid.dataSize` bytes at their data offset and checks the payload CRC.
- */
 const ubiCopiesToVerify = (pebs: readonly UbiPeb[]): number[] => {
   const copies = new Map<string, number>();
   const key = (vid: UbiVidHeader): string =>
@@ -1029,13 +942,6 @@ const ubiCopiesToVerify = (pebs: readonly UbiPeb[]): number[] => {
   return indices;
 };
 
-/**
- * Per volume and LEB number, the winning copy, and stale copies. As in Linux
- * UBI, the higher sqnum wins unless its copy_flag is set and its PEB is not in
- * `verifiedCopies`: an interrupted copy loses to the older one. Equal sqnums
- * are refused earlier by `checkUbiPebs`. When the surviving copy is itself a
- * failed wear-leveling copy, the LEB is marked unverified.
- */
 const winningLebs = (
   pebs: readonly UbiPeb[],
   verifiedCopies: ReadonlySet<number>,
@@ -1076,13 +982,6 @@ const winningLebs = (
   return { lebs, stale, interrupted };
 };
 
-/**
- * Whether a layout-volume VID header permits reading `tableBytes` of
- * volume-table records from its LEB. Linux UBI defines the internal layout
- * volume as dynamic with alignment 1 (`data_pad === 0`); a wear-leveling
- * copy (`copy_flag !== 0`) also declares how many bytes were copied in
- * `data_size`, which must cover the full table.
- */
 const isValidLayoutVid = (
   vid: UbiVidHeader,
   geometry: UbiGeometry,
@@ -1093,13 +992,6 @@ const isValidLayoutVid = (
   geometry.lebSize - vid.dataPad >= tableBytes &&
   (vid.copyFlag === 0 || vid.dataSize >= tableBytes);
 
-/**
- * The layout volume's usable LEB 0 and LEB 1 PEBs, as `winningLebs` selects
- * them. A layout LEB whose surviving winner is an unverified wear-leveling
- * copy (its data CRC failed with no verified copy to fall back to) or whose
- * VID header does not permit the volume table bytes returns null so it is
- * excluded before choosing the volume table.
- */
 const ubiLayoutVolumePebs = (
   pebs: readonly UbiPeb[],
   verifiedCopies: ReadonlySet<number>,
@@ -1144,9 +1036,6 @@ const assembleVolume = (
     .filter(([lnum]) => lnum < record.reservedPebs)
     .sort(([left], [right]) => left - right);
   let ignored = lebs.size - inRange.length;
-  // When corrupt PEBs are present, a volume with no surviving mappings cannot
-  // prove emptiness, and a dynamic volume with fewer mapped LEBs than
-  // reserved_pebs cannot prove where it ends.
   const lost =
     corruptPebsPresent &&
     (record.type === "dynamic"
@@ -1199,9 +1088,6 @@ const assembleVolume = (
   const ranges: UbiLebRange[] = [];
   let missingLebCount = 0;
   let firstMissingLeb: number | null = null;
-  // Count gaps from the sorted mapped LEBs regardless of earlier refusal;
-  // bound the span by reservedPebs so an over-large on-disk used_ebs cannot
-  // inflate it, and only collect ranges when extraction is still allowed.
   const gapSpan = Math.min(contentLebs, record.reservedPebs);
   let expected = 0;
   for (const [lnum, leb] of inRange) {
@@ -1280,10 +1166,6 @@ const counterRange = (
   return { min: safe(min), max: safe(max) };
 };
 
-/**
- * Map each volume table record to its winning LEBs and file ranges.
- * `verifiedCopies` holds the PEBs from `ubiCopiesToVerify` whose data matched.
- */
 const assembleUbiImage = (
   geometry: UbiGeometry,
   pebs: readonly UbiPeb[],
@@ -1345,25 +1227,21 @@ const assembleUbiImage = (
   };
 };
 
-/**
- * Outcome of checking one dividing PEB size candidate against its PEBs,
- * volume table, and smaller-grid constraints.
- */
+interface UbiFallbackCandidate {
+  readonly image: UbiImage;
+  readonly minNeededPebBytes: number;
+}
+
 type UbiPebCandidateVerdict =
   | { readonly state: "accept"; readonly image: UbiImage }
   | {
       readonly state: "retry";
       readonly error: UbiImageParseError;
-      /**
-       * The image this candidate yields when no later candidate is accepted,
-       * set when only a CRC-valid VID header too large for it is in doubt.
-       */
-      readonly fallback?: UbiImage;
+      readonly fallback?: UbiFallbackCandidate;
     }
   | { readonly state: "reject"; readonly error: UbiImageParseError }
   | { readonly state: "limit"; readonly error: ParseFailureError<"limit"> };
 
-/** Inputs collected while provisionally evaluating one dividing PEB size. */
 interface UbiPebCandidateCheck {
   readonly geometry: UbiGeometry;
   readonly pebs: readonly UbiPeb[];
@@ -1371,32 +1249,9 @@ interface UbiPebCandidateCheck {
   readonly verifiedCopies: ReadonlySet<number>;
   readonly pebError: UbiImageParseError | null;
   readonly smallerGridError: UbiImageParseError | null;
-  /**
-   * Offset of a valid EC header on a passed-over candidate's grid that
-   * `geometry` places outside every mapped non-layout LEB's data area, or null
-   * when every passed-over header lies inside mapped non-layout LEB data.
-   */
   readonly passedOverHeaderOffset?: number | null;
 }
 
-/**
- * Decide whether a dividing PEB size candidate is accepted, definitively
- * rejected, or provisional and retryable at the next candidate.
- *
- * A smaller-grid conflict or erased-grid ambiguity always rejects because a
- * smaller geometry still fits. Otherwise a candidate with no valid volume
- * table stays provisional so the caller can try the next candidate while
- * keeping the first failure in case no later candidate succeeds. A candidate
- * whose table validates still cannot be accepted when a valid EC header on a
- * passed-over candidate grid lies outside every mapped non-layout LEB's data
- * area; it stays retryable so the caller keeps the first failure unless a
- * later geometry explains every passed-over header. With a valid table, a
- * PEB error allows a retry when its header lies in the minimum span of an
- * undersized LEB's continuation, or a static LEB's payload crosses the
- * candidate boundary and verifies against its data CRC. The later geometry
- * still has to account for passed-over headers. An undersized LEB in an
- * otherwise valid candidate allows a retry with the image kept as a fallback.
- */
 const judgeUbiPebCandidate = async (
   ctx: UbiParseContext,
   {
@@ -1414,34 +1269,54 @@ const judgeUbiPebCandidate = async (
   const table = parseUbiVolumeTable(tableCopies, geometry);
   if (!table.ok) return { state: "retry", error: pebError ?? table.error };
   const errorOffset = pebError?.failure.offset;
-  const undersized = pebs.findIndex((peb, index) => {
+  let undersized = -1;
+  let minUndersizedPebBytes: number | null = null;
+  for (const [index, peb] of pebs.entries()) {
     if (
       peb.state !== "corrupt" ||
       peb.vidMinPebSize === undefined ||
       peb.vidMinPebSize <= geometry.pebSize
     )
-      return false;
-    if (pebError === null) return true;
-    if (errorOffset === undefined) return false;
-    const distance = errorOffset - index * geometry.pebSize;
-    return distance >= geometry.pebSize && distance < peb.vidMinPebSize;
-  });
+      continue;
+    if (pebError !== null) {
+      if (errorOffset === undefined) continue;
+      const distance = errorOffset - index * geometry.pebSize;
+      if (distance < geometry.pebSize || distance >= peb.vidMinPebSize)
+        continue;
+    }
+    if (undersized === -1) undersized = index;
+    if (
+      minUndersizedPebBytes === null ||
+      peb.vidMinPebSize < minUndersizedPebBytes
+    )
+      minUndersizedPebBytes = peb.vidMinPebSize;
+  }
   if (pebError !== null) {
-    if (undersized !== -1) return { state: "retry", error: pebError };
+    if (minUndersizedPebBytes !== null) {
+      recordRetryVidNeed(ctx, minUndersizedPebBytes);
+      return { state: "retry", error: pebError };
+    }
+    let blockedByPebLimit = false;
     for (const [index, peb] of pebs.entries()) {
       if (peb.state !== "corrupt" || peb.spanningStaticVid === undefined)
         continue;
       const vid = peb.spanningStaticVid;
       const offset = index * geometry.pebSize + geometry.dataOffset;
-      if (
-        geometry.dataOffset + vid.dataSize + vid.dataPad > UBI_MAX_PEB_BYTES ||
-        offset + vid.dataSize > ctx.fileSize
-      )
+      if (offset + vid.dataSize > ctx.fileSize) continue;
+      const needed = geometry.dataOffset + vid.dataSize + vid.dataPad;
+      if (needed > ctx.maxPebBytes) {
+        if (canUnsearchedGridSatisfy(ctx, needed)) blockedByPebLimit = true;
         continue;
+      }
       const matches = await verifyUbiPayload(ctx, offset, vid);
       if (!matches.ok) return { state: "limit", error: matches.error };
-      if (matches.value) return { state: "retry", error: pebError };
+      if (matches.value) {
+        recordRetryVidNeed(ctx, needed);
+        return { state: "retry", error: pebError };
+      }
     }
+    if (blockedByPebLimit)
+      return { state: "limit", error: ubiWiderPebSizeLimit(ctx.maxPebBytes) };
     return { state: "reject", error: pebError };
   }
   if (passedOverHeaderOffset !== null)
@@ -1456,7 +1331,7 @@ const judgeUbiPebCandidate = async (
     table.value,
     verifiedCopies,
   );
-  if (undersized !== -1) {
+  if (undersized !== -1 && minUndersizedPebBytes !== null) {
     const peb = pebs[undersized];
     const needed = peb?.state === "corrupt" ? (peb.vidMinPebSize ?? 0) : 0;
     return {
@@ -1465,13 +1340,12 @@ const judgeUbiPebCandidate = async (
         `UBI eraseblock ${String(undersized)} has a valid VID header that needs a ${String(needed)}-byte eraseblock, larger than ${String(geometry.pebSize)} bytes`,
         undersized * geometry.pebSize,
       ),
-      fallback: image,
+      fallback: { image, minNeededPebBytes: minUndersizedPebBytes },
     };
   }
   return { state: "accept", image };
 };
 
-/** Positional byte reader for a UBI image; every requested range lies within `fileSize`. */
 export type UbiImageRead = (
   offset: number,
   length: number,
@@ -1494,24 +1368,12 @@ export interface UbiSmallerGridCacheStats {
 }
 
 export interface ParseUbiImageOptions {
-  /**
-   * Called before scan chunks and header-probe batches. When `yieldControl` is
-   * true, async callers can yield to the event loop before checking liveness.
-   */
+  readonly limits?: UbiImageReaderLimits;
   readonly checkpoint?: (yieldControl: boolean) => Promise<void> | void;
-  /**
-   * Optional observer invoked after each erased-body verification pass with
-   * coalesced range-cache and cursor-walk counts.
-   */
   readonly onErasedBodyVerification?: (
     stats: UbiErasedBodyVerificationStats,
   ) => void;
-  /**
-   * Optional observer invoked when parsing finishes with EC header scan cache
-   * retention statistics.
-   */
   readonly onEcHeaderCacheStats?: (stats: UbiEcHeaderCacheStats) => void;
-  /** Observe retained smaller-grid results after parsing finishes. */
   readonly onSmallerGridCacheStats?: (stats: UbiSmallerGridCacheStats) => void;
 }
 
@@ -1520,35 +1382,33 @@ interface UbiErasedRange {
   readonly end: number;
 }
 
-interface UbiParseContext {
+const recordRetryVidNeed = (ctx: UbiParseContext, needed: number): void => {
+  if (ctx.minRetryVidPebBytes === null || needed < ctx.minRetryVidPebBytes)
+    ctx.minRetryVidPebBytes = needed;
+};
+
+const canUnsearchedGridSatisfy = (
+  ctx: UbiParseContext,
+  needed: number | null,
+): boolean =>
+  needed !== null &&
+  ctx.maxDividingPebBytes > ctx.maxAlignedPebBytes &&
+  needed <= ctx.maxDividingPebBytes;
+
+interface UbiParseContext extends UbiBounds {
   readonly fileSize: number;
   readonly candidateScanEnd: number;
+  readonly maxDividingPebBytes: number;
+  minRetryVidPebBytes: number | null;
   staticPayloadCrcBytes: number;
   readonly payloadCrcs: Map<string, number | null>;
   erasedRanges: UbiErasedRange[];
   nonErasedOffsets: number[];
-  /**
-   * Next 512-byte-aligned offset not yet cached for CRC-valid EC headers, or
-   * `fileSize` once the whole image has been cached. Stops advancing once
-   * `validEcHeaderOffsets` reaches `UBI_MAX_CACHED_EC_HEADERS`.
-   */
   ecHeaderScanEnd: number;
   ecHeaderCacheCapped: boolean;
-  /**
-   * Sorted 512-byte-aligned offsets in `[ubiPebSearchStart(first), ecHeaderScanEnd)`
-   * holding a CRC-valid EC header, whatever its layout.
-   */
   readonly validEcHeaderOffsets: number[];
   readonly validEcHeaderOffsetSet: Set<number>;
-  /**
-   * Parsed EC headers for offsets within `candidateScanEnd`, removed as the
-   * candidate loop advances past each offset.
-   */
   readonly pendingCandidateHeaders: Map<number, UbiEcHeader>;
-  /**
-   * Cached `ubiSmallerGridPositionPlausible` results by file offset; depends
-   * only on `first.vidHeaderOffset`, so it is invariant across trials.
-   */
   readonly smallerGridPositions: Map<number, boolean>;
   readonly first: UbiEcHeader;
   readonly read: UbiImageRead;
@@ -1571,8 +1431,6 @@ const verifyUbiPayload = async (
   offset: number,
   vid: UbiVidHeader,
 ): Promise<Result<boolean, ParseFailureError<"limit">>> => {
-  // Cache the computed CRC for both static and dynamic payloads across
-  // candidate block sizes, since the expected value belongs to the VID.
   const key = `${String(offset)}/${String(vid.dataSize)}`;
   const cached = ctx.payloadCrcs.get(key);
   if (cached !== undefined) return ok(cached === vid.dataCrc);
@@ -1634,8 +1492,6 @@ const scanNextEcHeaderChunk = async (
     () => true,
   )) {
     if (ctx.validEcHeaderOffsets.length >= UBI_MAX_CACHED_EC_HEADERS) {
-      // Stop caching at `offset` so `ecHeaderScanEnd` stays the exact
-      // high-water mark of the cached prefix; callers stream from here.
       ctx.ecHeaderCacheCapped = true;
       ctx.ecHeaderScanEnd = offset;
       return previousCount;
@@ -1689,12 +1545,6 @@ const streamEcHeader = async (
   return null;
 };
 
-/**
- * The first 512-byte-aligned offset in `[start, end)` holding a CRC-valid EC
- * header that satisfies `admit`, reusing and incrementally extending the
- * parse-wide EC header scan cache up to `UBI_MAX_CACHED_EC_HEADERS` and
- * streaming uncached tail ranges once the cache cap is reached.
- */
 const findCachedEcHeader = async (
   ctx: UbiParseContext,
   start: number,
@@ -1786,8 +1636,6 @@ const findSmallerGridError = async (
   pebs: readonly UbiPeb[],
   tableCopies: readonly [Uint8Array | null, Uint8Array | null],
 ): Promise<Result<UbiImageParseError | null, ParseFailureError<"limit">>> => {
-  // A smaller size the volume table or a CRC-verified static LEB rules out
-  // cannot begin an eraseblock, so a header on only its grid is payload.
   const plausibleSizes: number[] = [];
   for (const smaller of ubiSmallerPebSizes(measured)) {
     const holds = await ubiSmallerPebSizePlausible(
@@ -1805,8 +1653,6 @@ const findSmallerGridError = async (
   for (const size of plausibleSizes)
     for (let offset = size; offset < measured.pebSize; offset += size)
       plausibleOffsets.add(offset);
-  // A valid header where an eraseblock of a smaller size would begin shows
-  // the measured size skipped eraseblocks, wherever it lies in the image.
   const header = await findCachedEcHeader(
     ctx,
     ubiPebSearchStart(ctx.first),
@@ -1814,9 +1660,6 @@ const findSmallerGridError = async (
     (offset) => plausibleOffsets.has(offset % measured.pebSize),
   );
   if (header !== null) return ok(ubiSpacingConflict(measured.pebSize, header));
-  // Erased eraseblocks or damaged UBI headers between measured PEBs fit a
-  // smaller size equally well; a non-header written byte at any off-grid
-  // header position rules that smaller size out.
   for (const smaller of plausibleSizes) {
     let fits = true;
     let probes = 0;
@@ -1929,8 +1772,6 @@ const verifyErasedPebBodies = async (
     const pebStart = index * geometry.pebSize;
     const bodyStart = pebStart + geometry.headerReadBytes;
     const pebEnd = pebStart + geometry.pebSize;
-    // `classifyUbiPeb` already verified [pebStart, bodyStart) is all 0xFF, so
-    // recording it lets adjacent erased blocks coalesce into a single range.
     appendErasedRange(newErasedRanges, pebStart, bodyStart);
     rangeWalkSteps += 1;
     while (
@@ -2069,7 +1910,7 @@ const evaluateUbiPebCandidate = async (
   candidate: number,
   passedOver: readonly number[],
 ): Promise<UbiPebCandidateVerdict> => {
-  const measured = ubiGeometry(ctx.first, candidate, ctx.fileSize, null);
+  const measured = ubiGeometry(ctx.first, candidate, ctx.fileSize, null, ctx);
   if (!measured.ok) return { state: "retry", error: measured.error };
   const pebs: UbiPeb[] = [];
   let pebError: UbiImageParseError | null = null;
@@ -2140,6 +1981,7 @@ const resolvePendingFailure = async (
     failure.candidate,
     ctx.fileSize,
     conflict,
+    ctx,
   );
   if (!measured.ok) return measured.error;
   return malformed("UBI image eraseblock size could not be determined");
@@ -2160,22 +2002,11 @@ const resolveUnacceptedUbiImage = async (
           anyNext,
           ubiCandidateGridOffsets(anyNext, ctx.first.dataOffset),
         );
-  const measured = ubiGeometry(ctx.first, anyNext, ctx.fileSize, conflict);
+  const measured = ubiGeometry(ctx.first, anyNext, ctx.fileSize, conflict, ctx);
   if (!measured.ok) return measured;
   return err(malformed("UBI image eraseblock size could not be determined"));
 };
 
-/**
- * Parse a UBI image by scanning candidate eraseblock sizes through `read`.
- *
- * Dividing candidates stay provisional until their PEB count, volume table,
- * LEB, and passed-over boundary constraints agree. Non-dividing mapped second
- * PEBs also stay provisional as passed-over boundaries: a later dividing
- * candidate may accept only if it places every passed-over header inside
- * mapped non-layout LEB data; otherwise the first failure stands. A candidate
- * too small only for a CRC-valid VID header is kept as the fallback when no
- * later candidate is accepted.
- */
 export const parseUbiImage = async (
   fileSize: number,
   read: UbiImageRead,
@@ -2186,13 +2017,22 @@ export const parseUbiImage = async (
     fileSize,
   );
   if (!first.ok) return first;
-  const candidateScanEnd = Math.min(
-    fileSize,
-    UBI_MAX_PEB_BYTES + UBI_HEADER_BYTES,
-  );
+  const maxPebBytes = options?.limits?.eraseblock_bytes ?? UBI_MAX_PEB_BYTES;
+  const maxPebs = options?.limits?.eraseblock_count ?? UBI_MAX_PEBS;
+  const maxAlignedPebBytes =
+    Math.floor(maxPebBytes / UBI_PEB_ALIGNMENT) * UBI_PEB_ALIGNMENT;
+  const candidateScanEnd =
+    maxAlignedPebBytes === 0
+      ? 0
+      : Math.min(fileSize, maxAlignedPebBytes + UBI_HEADER_BYTES);
   const ctx: UbiParseContext = {
     fileSize,
+    maxPebBytes,
+    maxAlignedPebBytes,
+    maxPebs,
     candidateScanEnd,
+    maxDividingPebBytes: largestProperDividingPebSize(fileSize),
+    minRetryVidPebBytes: null,
     staticPayloadCrcBytes: 0,
     payloadCrcs: new Map(),
     erasedRanges: [],
@@ -2210,63 +2050,127 @@ export const parseUbiImage = async (
     onEcHeaderCacheStats: options?.onEcHeaderCacheStats,
     onSmallerGridCacheStats: options?.onSmallerGridCacheStats,
   };
-  let fallback: UbiImage | null = null;
+  const retained: { fallback: UbiFallbackCandidate | null } = {
+    fallback: null,
+  };
   let anyNext: number | null = null;
   let firstFailure: PendingCandidateFailure | null = null;
   const passedOver: number[] = [];
   let candidateIndex = 0;
+  let reachedCandidateEnd = false;
+  const evaluateCandidateAt = async (
+    candidate: number,
+    header: UbiEcHeader | undefined,
+  ): Promise<Result<UbiImage, UbiImageParseError> | undefined> => {
+    anyNext ??= candidate;
+    if (fileSize % candidate === 0) {
+      const verdict = await evaluateUbiPebCandidate(ctx, candidate, passedOver);
+      if (verdict.state === "limit") return err(verdict.error);
+      if (verdict.state === "accept") return ok(verdict.image);
+      if (verdict.state === "reject")
+        return retained.fallback !== null
+          ? ok(retained.fallback.image)
+          : err(
+              firstFailure === null
+                ? verdict.error
+                : await resolvePendingFailure(ctx, firstFailure),
+            );
+      retained.fallback ??= verdict.fallback ?? null;
+      firstFailure ??= { kind: "error", error: verdict.error };
+      passedOver.push(candidate);
+      return undefined;
+    }
+    const candidateVid = candidate + first.value.vidHeaderOffset;
+    if (
+      header !== undefined &&
+      candidateVid + UBI_HEADER_BYTES <= fileSize &&
+      ubiHasMappedSecondPeb(
+        await read(candidateVid, UBI_HEADER_BYTES),
+        first.value,
+        header,
+        candidate,
+      )
+    ) {
+      firstFailure ??= { kind: "non-dividing", candidate };
+      passedOver.push(candidate);
+    }
+    return undefined;
+  };
   try {
+    let scanChunks = 0;
     for (;;) {
       if (candidateIndex >= ctx.validEcHeaderOffsets.length) {
-        if (ctx.ecHeaderScanEnd >= ctx.candidateScanEnd) break;
-        await scanNextEcHeaderChunk(ctx, ctx.candidateScanEnd, false);
+        if (
+          ctx.ecHeaderScanEnd >= ctx.candidateScanEnd ||
+          ctx.validEcHeaderOffsets.length >= UBI_MAX_CACHED_EC_HEADERS
+        )
+          break;
+        await scanNextEcHeaderChunk(
+          ctx,
+          ctx.candidateScanEnd,
+          scanChunks % 16 === 0,
+        );
+        scanChunks += 1;
         continue;
       }
       const candidate = ctx.validEcHeaderOffsets[candidateIndex]!;
       candidateIndex += 1;
-      if (candidate + UBI_HEADER_BYTES > ctx.candidateScanEnd) break;
+      if (candidate + UBI_HEADER_BYTES > ctx.candidateScanEnd) {
+        reachedCandidateEnd = true;
+        break;
+      }
       const header = ctx.pendingCandidateHeaders.get(candidate);
       ctx.pendingCandidateHeaders.delete(candidate);
-      anyNext ??= candidate;
-      if (fileSize % candidate === 0) {
-        const verdict = await evaluateUbiPebCandidate(
-          ctx,
-          candidate,
-          passedOver,
+      const outcome = await evaluateCandidateAt(candidate, header);
+      if (outcome !== undefined) return outcome;
+    }
+    if (!reachedCandidateEnd && ctx.ecHeaderScanEnd < ctx.candidateScanEnd) {
+      ctx.ecHeaderCacheCapped = true;
+      let streamChunks = 0;
+      let scan =
+        Math.ceil(ctx.ecHeaderScanEnd / UBI_PEB_ALIGNMENT) * UBI_PEB_ALIGNMENT;
+      while (scan < ctx.candidateScanEnd) {
+        const readEnd = Math.min(
+          fileSize,
+          Math.min(
+            scan + SCAN_CHUNK_BYTES,
+            Math.max(ctx.candidateScanEnd, scan + UBI_HEADER_BYTES),
+          ),
         );
-        if (verdict.state === "limit") return err(verdict.error);
-        if (verdict.state === "accept") return ok(verdict.image);
-        if (verdict.state === "reject")
-          return fallback !== null
-            ? ok(fallback)
-            : err(
-                firstFailure === null
-                  ? verdict.error
-                  : await resolvePendingFailure(ctx, firstFailure),
-              );
-        fallback ??= verdict.fallback ?? null;
-        firstFailure ??= { kind: "error", error: verdict.error };
-        passedOver.push(candidate);
-        continue;
-      }
-      const candidateVid = candidate + first.value.vidHeaderOffset;
-      if (
-        header !== undefined &&
-        candidateVid + UBI_HEADER_BYTES <= fileSize &&
-        ubiHasMappedSecondPeb(
-          await read(candidateVid, UBI_HEADER_BYTES),
-          first.value,
-          header,
-          candidate,
-        )
-      ) {
-        firstFailure ??= { kind: "non-dividing", candidate };
-        passedOver.push(candidate);
+        const length = readEnd - scan;
+        if (length < UBI_HEADER_BYTES) break;
+        await ctx.checkpoint?.(streamChunks % 16 === 0);
+        streamChunks += 1;
+        const chunk = await read(scan, length);
+        for (const { offset, header } of ubiEcHeaderOffsets(
+          chunk,
+          scan,
+          scan,
+          () => true,
+        )) {
+          if (offset + UBI_HEADER_BYTES > ctx.candidateScanEnd) {
+            reachedCandidateEnd = true;
+            break;
+          }
+          const outcome = await evaluateCandidateAt(offset, header);
+          if (outcome !== undefined) return outcome;
+        }
+        if (reachedCandidateEnd) break;
+        const lastChecked =
+          scan +
+          Math.floor((length - UBI_HEADER_BYTES) / UBI_PEB_ALIGNMENT) *
+            UBI_PEB_ALIGNMENT;
+        scan = Math.min(fileSize, lastChecked + UBI_PEB_ALIGNMENT);
       }
     }
-    return fallback !== null
-      ? ok(fallback)
-      : await resolveUnacceptedUbiImage(ctx, firstFailure, anyNext);
+    const finalFallback = retained.fallback;
+    if (finalFallback !== null)
+      return canUnsearchedGridSatisfy(ctx, finalFallback.minNeededPebBytes)
+        ? err(ubiWiderPebSizeLimit(maxPebBytes))
+        : ok(finalFallback.image);
+    if (canUnsearchedGridSatisfy(ctx, ctx.minRetryVidPebBytes))
+      return err(ubiWiderPebSizeLimit(maxPebBytes));
+    return await resolveUnacceptedUbiImage(ctx, firstFailure, anyNext);
   } finally {
     ctx.onSmallerGridCacheStats?.({
       cachedPositionCount: ctx.smallerGridPositions.size,

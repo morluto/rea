@@ -16,19 +16,21 @@ class CommandChild extends EventEmitter {
   readonly stderr = new PassThrough();
   readonly kill = vi.fn(() => false);
   exitCode: number | null = null;
-  readonly signalCode = null;
+  signalCode: NodeJS.Signals | null = null;
 
   constructor(readonly stdin: Writable | null) {
     super();
   }
 
-  complete(): void {
-    if (this.exitCode !== null) return;
-    this.exitCode = 0;
+  complete(signal: NodeJS.Signals | null = null, afterExit?: () => void): void {
+    if (this.exitCode !== null || this.signalCode !== null) return;
+    this.exitCode = signal === null ? 0 : null;
+    this.signalCode = signal;
     this.stdout.end();
     this.stderr.end();
-    this.emit("exit", 0, null);
-    this.emit("close", 0, null);
+    this.emit("exit", this.exitCode, signal);
+    afterExit?.();
+    this.emit("close", this.exitCode, signal);
   }
 }
 
@@ -52,6 +54,50 @@ const spawn = {
   arguments: [],
   runId: "authored-command-input",
 };
+
+it.each([false, true])(
+  "reports the terminating signal alongside command diagnostics (cancel before close: %s)",
+  async (cancelBeforeClose) => {
+    const fixture = ownedInput(null);
+    const controller = new AbortController();
+    const cancellation = { request: "cancel after exit" };
+    const failure: unknown = await runOwnedCommand(
+      spawn,
+      { timeoutMs: null, diagnosticBytes: 1024, acceptNonZeroExit: true },
+      {
+        signal: controller.signal,
+        launcher: async () => {
+          setImmediate(() => {
+            fixture.child.stderr.write("compiler diagnostic");
+            fixture.child.complete("SIGABRT", () => {
+              if (cancelBeforeClose) controller.abort(cancellation);
+            });
+          });
+          return {
+            process: fixture.child,
+            ownership: fixture.ownership,
+            cleanup: fixture.cleanup,
+          };
+        },
+      },
+    ).catch((cause: unknown) => cause);
+
+    if (!(failure instanceof OwnedCommandFailure)) throw failure;
+    expect(failure).toMatchObject({
+      reason: "process",
+      snapshot: {
+        exitCode: null,
+        signal: "SIGABRT",
+        stderr: { text: "compiler diagnostic" },
+      },
+    });
+    expect(failure.message).toBe("Command terminated by SIGABRT.");
+    expect(failure.cancellation?.reason).toBe(
+      cancelBeforeClose ? cancellation : undefined,
+    );
+    expect(fixture.cleanup).toHaveBeenCalledOnce();
+  },
+);
 
 it("captures synchronous EOF output after supervision and interprets it before cleanup", async () => {
   const stages: string[] = [];
@@ -270,6 +316,35 @@ it("keeps an asynchronous input error primary before same-turn cancellation", as
   expect(fixture.cleanup).toHaveBeenCalledOnce();
 });
 
+it("retains a failed stdin write even when the worker exits successfully", async () => {
+  const failure = new Error("worker input refused");
+  const input = new Writable({
+    write(_chunk, _encoding, callback) {
+      fixture.child.complete();
+      callback(failure);
+    },
+  });
+  const fixture = ownedInput(input);
+  await expect(
+    runOwnedCommand(
+      spawn,
+      { timeoutMs: 2_000, diagnosticBytes: 1024, stdin: Buffer.from("{}\n") },
+      {
+        launcher: async () => ({
+          process: fixture.child,
+          ownership: fixture.ownership,
+          cleanup: fixture.cleanup,
+        }),
+      },
+    ),
+  ).rejects.toMatchObject({
+    reason: "process",
+    collectionFailure: true,
+    processError: failure,
+  });
+  expect(fixture.cleanup).toHaveBeenCalledOnce();
+});
+
 it("collects an asynchronous Writable final callback error before process cleanup", async () => {
   const inputError = new Error("asynchronous final callback failure");
   const input = new Writable({
@@ -474,7 +549,6 @@ it.each([
 ] as const)(
   "reports %s during %s final cleanup and retains only unresolved owners",
   async (interruption, cleanupOutcome) => {
-    // Virtualize the deadline clock. Keep the acknowledgement and test timers real.
     vi.useFakeTimers({ toFake: ["performance"] });
     const timeoutMs = 10_000;
     const controller = new AbortController();

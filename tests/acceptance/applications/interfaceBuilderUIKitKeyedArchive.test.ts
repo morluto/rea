@@ -12,7 +12,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** Write an app bundle whose only Interface Builder document is `Main.nib`. */
 const writeUIKitApp = async (prefix: string, nib: string | Buffer) => {
   const root = await createTestTempDirectory(prefix);
   const app = join(root, "UIKitFixture.app");
@@ -90,7 +89,6 @@ cliTest(
 );
 
 const keyedNibIdentityFixture = (format: "xml" | "binary"): Buffer => {
-  // Source-derived keyed-nib records, not output from an Apple compiler.
   const uid = (value: number) =>
     format === "binary" ? { UID: value } : { CF$UID: value };
   const source = {
@@ -254,10 +252,6 @@ cliTest.for(["xml", "binary"] as const)(
 cliTest(
   "classifies UIKit keyed-archive objects by their declared superclasses through CLI",
   async ({ cli }) => {
-    // Class name and its archived `$classes` chain, with the expected kind.
-    // Neutral names classify only through their declared bases; controls also
-    // declare their view base. The constraint declares no framework base, so
-    // its name still classifies it.
     const cases = [
       ["UINavigationController", ["UIViewController"], "view_controller"],
       ["UITabBarController", ["UIViewController"], "view_controller"],

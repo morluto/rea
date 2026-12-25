@@ -8,18 +8,12 @@ import { BINARY_ARCHITECTURES } from "../rawBinary.js";
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/** Smallest caller-selected file read budget (bytes). */
 export const MIN_FIRMWARE_ARCH_FILE_BYTES = 16;
-/** Default caller-selected file read budget: 64 MiB. */
 export const DEFAULT_FIRMWARE_ARCH_FILE_BYTES = 64 * 1024 * 1024;
-/** Maximum caller-selected file read budget: 256 MiB. */
 export const MAX_FIRMWARE_ARCH_FILE_BYTES = 256 * 1024 * 1024;
 
-/** Smallest caller-selected scan window (bytes). */
 export const MIN_FIRMWARE_ARCH_SCAN_BYTES = 64;
-/** Default caller-selected scan window: 4 MiB. */
 export const DEFAULT_FIRMWARE_ARCH_SCAN_BYTES = 4 * 1024 * 1024;
-/** Maximum caller-selected scan window: 64 MiB. */
 export const MAX_FIRMWARE_ARCH_SCAN_BYTES = 64 * 1024 * 1024;
 
 export const FIRMWARE_ARCH_CANDIDATE_BUDGETS = {
@@ -476,7 +470,6 @@ const SIXTY_FOUR_BIT_FAMILIES: ReadonlySet<FirmwareCpuFamily> = new Set([
   "sparc64",
 ]);
 
-/** Derive architectural decoder bit width without conflating ILP32 ELF classes (such as x32 or MIPS n32) with 32-bit ISAs. */
 export const elfCpuDecoderWordSize = (
   cpuFamily: FirmwareCpuFamily,
   elfClass: 32 | 64,
@@ -528,7 +521,6 @@ const computeRizinHint = (
   return null;
 };
 
-/** Describe how a proposed CPU candidate maps to current `open_binary` raw-binary admission. */
 export const buildRawBinarySuggestion = (options: {
   readonly cpuFamily: FirmwareCpuFamily;
   readonly byteOrder: FirmwareByteOrder;

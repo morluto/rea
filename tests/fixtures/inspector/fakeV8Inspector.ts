@@ -3,11 +3,6 @@ import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
 
-/**
- * Spell a script pathname the way Node's `/json/list` reports a target URL:
- * `file://` plus the raw pathname, with quotes and backslashes replaced by
- * underscores. It is not a WHATWG file URL, so spaces and `%` stay literal.
- */
 export const nodeDiscoveryTargetUrl = (path: string): string =>
   `file://${path.replace(/["\\]/gu, "_")}`;
 
@@ -54,7 +49,6 @@ export interface FakeV8Inspector {
   close(): Promise<void>;
 }
 
-/** Real loopback HTTP/WebSocket fake matching Node Inspector discovery. */
 export const startFakeV8Inspector = async (
   options: FakeV8InspectorOptions,
 ): Promise<FakeV8Inspector> => {
@@ -86,8 +80,6 @@ export const startFakeV8Inspector = async (
   const sockets = new Set<WebSocket>();
   let port = 0;
   const http = createServer((request, response) => {
-    // The in-process client may block on schema validation past the idle socket
-    // deadline. Keep discovery independent of pooled-socket expiry races.
     response.setHeader("connection", "close");
     response.setHeader("content-type", "application/json");
     if (request.url === "/json/version") {

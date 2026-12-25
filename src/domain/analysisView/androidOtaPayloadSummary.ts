@@ -6,12 +6,6 @@ import {
 } from "../formatMetadata/androidAndSystemMetadata.js";
 import { uint32 } from "../formatMetadata/primitives.js";
 
-/**
- * An Android OTA payload's root facts in the summary view, under their own
- * kind: header and manifest scalars with counts in place of the partition,
- * dynamic partition group and APEX arrays. Each partition stays an
- * occurrence, and the complete Evidence keeps every array.
- */
 export const androidOtaPayloadSummaryMetadataSchema =
   androidOtaPayloadMetadataSchema
     .omit({ partitions: true, dynamic_partition_groups: true, apex_info: true })
@@ -23,7 +17,6 @@ export const androidOtaPayloadSummaryMetadataSchema =
       apex_info_count: uint32,
     });
 
-/** Compact root facts for an Android OTA payload's summary view. */
 export const summarizeAndroidOtaPayload = (
   metadata: AndroidOtaPayloadMetadata,
 ): z.infer<typeof androidOtaPayloadSummaryMetadataSchema> => {

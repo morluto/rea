@@ -6,6 +6,7 @@ import {
   buildRomfsImage,
   type RomfsFixtureNode,
 } from "../domain/firmware/romfs.fixture.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -43,7 +44,6 @@ const readBoundary = async (
   }
 };
 
-/** Traverse to the end, keeping what was published before any failure. */
 const traverseBoundary = async (
   path: string,
   expandedBytes?: number,
@@ -216,8 +216,6 @@ describe("RomfsArtifactReader boundaries", () => {
     const cyclic = Buffer.from(built.bytes);
     cyclic.writeUInt32BE(((loopOffset & 0xfffffff0) | 0x02) >>> 0, loopOffset);
     const cyclicPath = await writeBoundaryImage(cyclic);
-    // The entry before the cycle stays listed; the cycle ends the walk with
-    // unknown coverage rather than discarding the inventory.
     const cyclicRead = await traverseBoundary(cyclicPath);
     expect(cyclicRead.failure).toBeUndefined();
     expect(cyclicRead.paths).toEqual(["loop.txt"]);
@@ -231,6 +229,53 @@ describe("RomfsArtifactReader boundaries", () => {
     );
     await expect(readBoundary(shortSuperblockPath)).rejects.toMatchObject({
       reason: "truncated",
+    });
+  });
+
+  it("claims a superblock cut after its magic and reports it as truncated", async () => {
+    const shortSuperblock = Buffer.from("-rom1fs-\x00\x00");
+    const recognition = (prefix: Buffer) =>
+      recognizeArtifactFormat({
+        prefix,
+        fileSize: prefix.length,
+        espFlashLayout: false,
+      });
+    expect(recognition(shortSuperblock)).toMatchObject({
+      state: "recognized",
+      format: "romfs",
+    });
+    expect(recognition(Buffer.from("-rom1fs-"))).toMatchObject({
+      state: "recognized",
+      format: "romfs",
+    });
+    expect(recognition(Buffer.from("-rom2fs"))).toBeUndefined();
+    const path = await writeBoundaryImage(shortSuperblock);
+    await expect(readBoundary(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "romfs",
+        field: "superblock",
+        extent: { availableBytes: 10, requiredBytes: 16 },
+      },
+    });
+  });
+
+  it("reports the measured volume-name bounds when the name runs to the end of the file", async () => {
+    const bytes = Buffer.alloc(24);
+    bytes.write("-rom1fs-", 0, "latin1");
+    bytes.writeUInt32BE(24, 8);
+    bytes.fill(0x61, 16);
+    const path = await writeBoundaryImage(bytes);
+    await expect(readBoundary(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "romfs",
+        offset: 16,
+        field: "volume_name",
+        extent: { availableBytes: 8, requiredBytes: 9 },
+      },
     });
   });
 });
@@ -256,9 +301,23 @@ describe("RomfsArtifactReader partial inventories", () => {
       readerLimit: { parameter: "artifact_limits.expanded_bytes" },
     });
 
-    const counted = await traverseBoundary(path, undefined, {
-      maxVisitedEntries: 2,
+    const limits = { maxVisitedEntries: 2 };
+    const partial = await traverseBoundary(path, 100, limits);
+    expect(partial.paths).toEqual(["a.bin"]);
+    expect(partial.failure).toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 100,
+        lower_bound: 128,
+      },
     });
+    expect(partial.failure).not.toHaveProperty("readerLimit.required_value");
+    expect(partial.coverage?.limitations.join("\n")).toContain(
+      "romfs directory walk stopped early",
+    );
+
+    const counted = await traverseBoundary(path, 128, limits);
     expect(counted.paths).toEqual(["a.bin", "b.bin"]);
     expect(counted.coverage?.status).toBe("unknown");
     expect(counted.coverage?.limitations.join("\n")).toContain(
@@ -290,18 +349,14 @@ describe("RomfsArtifactReader partial inventories", () => {
     cyclic.writeUInt32BE(dirHeader, dirHeader + 4);
     const cyclicPath = await writeBoundaryImage(cyclic);
 
-    // Listed paths charge 4 + 2 + 2 + 2 bytes; the first resolved hardlink
-    // target would charge 2 more, past the 10-byte budget.
     const read = await traverseBoundary(cyclicPath, undefined, {
       maxPathBytes: 10,
     });
     expect(read.paths).toEqual(["aa", "b", "c", "d"]);
     expect(read.coverage?.status).toBe("unknown");
-    // The cyclic pointer stays a limitation instead of being relabelled.
     const joined = read.coverage?.limitations.join("\n") ?? "";
     expect(joined).toMatch(/walk stopped early: .*cycle/u);
     expect(joined).toMatch(/hardlink target resolution stopped early/u);
-    // The spent path budget is the reported limit, with its recovery facts.
     expect(read.failure).toMatchObject({
       reason: "limit",
       message: "romfs expanded paths exceed the 10-byte path budget",

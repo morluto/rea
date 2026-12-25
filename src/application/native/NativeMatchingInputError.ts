@@ -3,7 +3,6 @@ import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { projectInputIssues } from "../../domain/inputIssueProjection.js";
 
-/** Attribute malformed caller values after admission; authenticated facts keep integrity semantics. */
 export const nativeMatchingInputError = (
   input: unknown,
   path: readonly (string | number)[],

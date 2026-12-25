@@ -26,7 +26,6 @@ const OPERATION = "inspect_kernel_module";
 
 type Range = { readonly offset: number; readonly bytes: number };
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class KernelModuleService extends BinaryDiagnosticService<KernelModulePort> {
   inspect(
     rawInput: unknown,

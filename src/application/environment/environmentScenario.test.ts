@@ -37,7 +37,6 @@ describe("environment manifests from capture_browser_scenario parents", () => {
       type: "object",
       properties: { title: "string" },
     });
-    // The redacted URL never becomes a template, so no tool is named from its marker.
     expect(
       manifest.tools.some((entry) => entry.name.includes("redacted")),
     ).toBe(false);

@@ -43,7 +43,6 @@ it("distinguishes the adjustable transfer file ceiling from the fixed record and
   );
   expect(projected.remediation.action).toMatch(/max_heap_mb does not raise/iu);
   expect(projected.remediation.action).toMatch(/repeated unchanged/iu);
-  // Retained results and the parent heap determine this ceiling; it is not fixed.
   expect(projected.retry_class).toBe("change_first");
   expect(projected.details).not.toHaveProperty("refusal");
   const forwarded = javaScriptForwardedTransferRecovery(caught.reportedLimits);

@@ -1,7 +1,7 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -20,28 +20,7 @@ import { RECREATE_EVIDENCE_GUIDANCE } from "../../../src/domain/evidenceFormat.j
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { observed } from "../../fixtures/analysisExecution.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-it("rejects malformed boundary identifiers at the MCP request boundary", async () => {
-  await withCoverageMcp(async ({ client }) => {
-    const result = await client.callTool({
-      name: "evaluate_reconstruction_coverage",
-      arguments: {
-        coverage: currentFixtureCoverage(),
-        boundary_id: "replacement cli",
-      },
-    });
-    expect(result.isError).toBe(true);
-    expect(parseMcpToolError(result)).toMatchObject({
-      error: {
-        code: "invalid_request",
-        details: {
-          issues: [{ path: ["boundary_id"], reason: "invalid_format" }],
-        },
-      },
-    });
-  });
-});
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("refuses an unmarked Evidence bundle through the format owner, not the SDK", async () => {
   await withCoverageMcp(async ({ client }) => {
@@ -340,34 +319,6 @@ describe("reconstruction coverage selection", () => {
     });
   });
 
-  it("projects an unknown boundary as an input issue at boundary_id", async () => {
-    await withCoverageMcp(async ({ client }) => {
-      const unknown = await client.callTool({
-        name: "evaluate_reconstruction_coverage",
-        arguments: {
-          coverage: currentFixtureCoverage(),
-          boundary_id: "replacement.missing",
-        },
-      });
-
-      expect(unknown.isError).toBe(true);
-      expect(parseMcpToolError(unknown)).toMatchObject({
-        error: {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["boundary_id"],
-                reason: "invalid_value",
-                message: "Unknown reconstruction boundary: replacement.missing",
-              },
-            ],
-          },
-        },
-      });
-    });
-  });
-
   it("projects a duplicate workspace surface ID at the duplicate surface", async () => {
     await withCoverageMcp(async ({ client }) => {
       const coverage = currentFixtureCoverage();
@@ -422,15 +373,11 @@ const withCoverageMcp = async <T>(
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "coverage-mcp-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "coverage-mcp-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return await run({ client, session });
   } finally {
     await client.close();

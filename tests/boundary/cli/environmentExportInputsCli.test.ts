@@ -85,13 +85,10 @@ cliTest(
     const originalBytes = (await stat(files.manifestPath)).size;
     const marker = join(root, "read-marker");
     const directory = join(root, "bundle");
-    // Whitespace preserves a valid manifest while making the actual file large.
     await appendFile(files.manifestPath, Buffer.alloc(8 * 1024 * 1024, " "));
     let available: number | undefined;
     for (const phase of ["whole-read", "snapshot"] as const) {
       if (available !== undefined) {
-        // Fit the native parse in two thirds of the previous child's real
-        // headroom, while the additional snapshot reservation cannot fit.
         const overhead = nativeJsonParseRequiredBytes(0);
         const perByte = nativeJsonParseRequiredBytes(1) - overhead;
         await truncate(

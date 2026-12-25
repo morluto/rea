@@ -1,11 +1,5 @@
 import { createHash } from "node:crypto";
 
-// A reviewable summary of what the packaged server advertises, recorded as one
-// file per tool. A change that touches many tools' schemas at once, such as a
-// pattern added to a shared path schema (#10830), still shows up in review as
-// one aggregated line per pattern, while a PR that adds a tool adds only its
-// own file and does not conflict with other tool PRs (#11189).
-
 const SHOWN_NAMES = 8;
 const KINDS = ["input", "output"];
 
@@ -16,10 +10,6 @@ const sorted = (record) =>
     ),
   );
 
-/**
- * Summarize listings from every profile, per tool: a digest of each schema
- * per input or output profile, and the patterns each schema kind advertises.
- */
 export const summarizeAdvertisedCatalogs = (
   catalogs,
   advertisedSchemaPatterns,
@@ -65,10 +55,8 @@ export const summarizeAdvertisedCatalogs = (
   );
 };
 
-/** The committed file name for one tool's summary. */
 export const toolSummaryFile = (name) => `${name}.json`;
 
-/** One tool's summary as committed: sorted, two-space JSON with a newline. */
 export const serializeToolSummary = (summary) =>
   `${JSON.stringify(summary, null, 2)}\n`;
 
@@ -77,7 +65,6 @@ const names = (values) =>
     ? `${values.slice(0, SHOWN_NAMES).join(", ")} and ${String(values.length - SHOWN_NAMES)} more`
     : values.join(", ");
 
-/** Each `<tool> <kind>` site that advertises each pattern, across tools. */
 const patternSites = (tools) => {
   const sites = new Map();
   for (const [name, { patterns }] of Object.entries(tools))
@@ -89,7 +76,6 @@ const patternSites = (tools) => {
   return sites;
 };
 
-/** Review lines for every difference between two per-tool summaries. */
 export const describeSummaryChanges = (recorded, current) => {
   const lines = [];
   const before = patternSites(recorded);

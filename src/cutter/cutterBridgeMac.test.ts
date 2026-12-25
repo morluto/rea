@@ -28,8 +28,6 @@ it("matches one update of the joined client and response preimages", () => {
   );
 });
 
-// A maximum-sized preimage is about 512 MiB. Routine adapter runs keep the
-// split-update check above. Set REA_BRIDGE_MAC_LIMIT_TEST=1 to hash the ceiling.
 it.skipIf(process.env.REA_BRIDGE_MAC_LIMIT_TEST !== "1")(
   "hashes a preimage that does not fit in one Node string",
   () => {

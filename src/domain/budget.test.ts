@@ -62,10 +62,8 @@ describe("Budget", () => {
       return oldest;
     };
     expect(budget.chargeEvicting(6, evict)).toBe(true);
-    // 9 used: evicting 4 frees 5, still short of 6; evicting 3 makes room.
     expect(entries).toEqual([2]);
     expect(budget.used).toBe(8);
-    // Larger than the maximum: nothing is evicted.
     expect(budget.chargeEvicting(11, evict)).toBe(false);
     expect(entries).toEqual([2]);
     expect(budget.used).toBe(8);

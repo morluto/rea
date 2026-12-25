@@ -223,7 +223,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
     expect(
       analysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
     ).toEqual([]);
-    // Uncorroborated rpc stays deferred and is dropped when the bundle has no Supabase SDK.
     const resolved = resolveBundleClientSdkFindings([
       {
         id: "app.js",
@@ -452,6 +451,73 @@ describe("supabase-js client SDK static endpoint detection", () => {
     }
   });
 
+  it("keeps table and rpc endpoints when the chain uses newer postgrest-js filters and modifiers", () => {
+    const client = `
+      import { createClient } from "@supabase/supabase-js";
+      const db = createClient("https://demo.supabase.co", "sb_publishable_x");
+    `;
+    const columnFilters = [
+      `eq("a", 1)`,
+      `likeAllOf("a", ["x%"])`,
+      `likeAnyOf("a", ["x%"])`,
+      `ilikeAllOf("a", ["x%"])`,
+      `ilikeAnyOf("a", ["x%"])`,
+      `regexMatch("a", "^x")`,
+      `regexIMatch("a", "^x")`,
+      `isDistinct("a", null)`,
+      `notIn("a", [1, 2])`,
+    ];
+    const modifiers = [
+      `maxAffected(1)`,
+      `stripNulls()`,
+      `setHeader("x-trace", "1")`,
+      `retry(false)`,
+    ];
+    for (const call of [...columnFilters, ...modifiers]) {
+      const columns = columnFilters.includes(call) ? ["a"] : [];
+      const found = sdkEndpoints(`${client}
+        await db.from("items").select("*").${call};
+        await db.from("items").delete().eq("id", 1).${call};
+        await db.rpc("archive", { p: 1 }).${call};
+      `).map(({ value, method, mechanism, argument_keys }) => ({
+        value,
+        method,
+        mechanism,
+        argument_keys: argument_keys ?? [],
+      }));
+      expect(found, call).toHaveLength(3);
+      expect(found, call).toEqual(
+        expect.arrayContaining([
+          {
+            value: "https://demo.supabase.co/rest/v1/items",
+            method: "GET",
+            mechanism: "sdk:supabase-js:from.select",
+            argument_keys: columns,
+          },
+          {
+            value: "https://demo.supabase.co/rest/v1/items",
+            method: "DELETE",
+            mechanism: "sdk:supabase-js:from.delete",
+            argument_keys: [...columns, "id"],
+          },
+          {
+            value: "https://demo.supabase.co/rest/v1/rpc/archive",
+            method: "POST",
+            mechanism: "sdk:supabase-js:rpc",
+            argument_keys: ["p"],
+          },
+        ]),
+      );
+    }
+
+    expect(
+      sdkEndpoints(`${client}
+        await db.from("items").select("*").notASupabaseMethod("a");
+        await db.rpc("archive", { p: 1 }).notASupabaseMethod("a");
+      `),
+    ).toEqual([]);
+  });
+
   it("rejects foreign query/client packages and uncorroborated table builders, while keeping local @/ path aliases and rejecting unimported bundle rpc", () => {
     const foreignSource = `
       import knex from "knex";
@@ -469,7 +535,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       foreignAnalysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
     ).toEqual([]);
 
-    // Local alias imports such as @/integrations/supabase/client are not treated as foreign packages.
     const aliasSource = `
       import { supabase } from "@/integrations/supabase/client";
       supabase.from("items").select("*").eq("id", itemId);
@@ -501,7 +566,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       ]),
     );
 
-    // Uncorroborated builder.from("rows").select("*") and unimported local.rpc("ping") stay unpromoted even in a bundle with Supabase.
     const sbChunk = analyzeJavaScriptStaticSource(`
       import { createClient } from "@supabase/supabase-js";
       export const sb = createClient("https://proj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
@@ -531,7 +595,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
   });
 
   it("supports namespace factory chains, re-exported clients, marker-only runtimes, bounded alias chains, and overrides leaked literal origins", () => {
-    // Namespace factory call chains: sdk.createClient(...).from(...).select(...) and .rpc(...)
     const namespaceFound = sdkEndpoints(`
       import * as sdk from "@supabase/supabase-js";
       sdk.createClient("https://nsproj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b").from("notes").select("*");
@@ -552,7 +615,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       ]),
     );
 
-    // Deep alias chains stay bounded without overflowing the call stack.
     const chainLines = ['const a0 = "https://deepproj.supabase.co";'];
     for (let i = 1; i <= 250; i += 1)
       chainLines.push(`const a${i} = a${i - 1};`);
@@ -563,7 +625,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
     );
     expect(() => sdkEndpoints(chainLines.join("\n"))).not.toThrow();
 
-    // Cross-chunk re-exports, marker-only runtime RPCs, and consumer literal origin override.
     const clientChunk = analyzeJavaScriptStaticSource(`
       import { createClient } from "@supabase/supabase-js";
       export const db = createClient("https://reexport.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
@@ -662,7 +723,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       }),
     });
 
-    // Local exports shadow `export * from "./client.js"`, and marker-only units do not borrow unrelated bundle origins.
     const shadowedBarrel = analyzeJavaScriptStaticSource(`
       export * from "./client.js";
       export const db = { from: () => ({ select: () => [] }) };
@@ -1463,4 +1523,20 @@ it("keeps legacy imported client paths unresolved when only their origin is know
   expect(
     result?.promotedCalls.map((call) => call.resolvedValue).sort(),
   ).toEqual(["/rest/v1/items", "/rest/v1/rpc/ping"]);
+});
+
+it("keeps the endpoint and distinct payload keys for a generated bulk insert", () => {
+  const rows = "{id:1},".repeat(135_000);
+  const found = sdkEndpoints(`
+    import {createClient} from "@supabase/supabase-js";
+    const client = createClient("https://proj123.supabase.co", "public");
+    await client.from("items").insert([${rows}{title:"last"}]);
+  `);
+  expect(found).toContainEqual(
+    expect.objectContaining({
+      method: "POST",
+      target_name: "items",
+      argument_keys: ["id", "title"],
+    }),
+  );
 });

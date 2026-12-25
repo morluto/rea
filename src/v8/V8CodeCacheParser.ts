@@ -6,10 +6,14 @@ import {
   V8_CODE_CACHE_MODULE_BIT,
   V8_CODE_CACHE_HEADER_BYTES,
   V8_CODE_CACHE_LEGACY_HEADER_BYTES,
+  V8_CODE_CACHE_MAX_HEADER_BYTES,
   V8_CODE_CACHE_MIN_HEADER_BYTES,
   V8_CODE_CACHE_NARROW_HEADER_BYTES,
+  V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES,
   V8_CODE_CACHE_MAGIC_HIGH,
+  V8_CODE_CACHE_SOURCE_HASH_HEADER_BYTES,
   V8_CODE_CACHE_SOURCE_LENGTH_MASK,
+  V8_CODE_CACHE_TRUSTED_HEADER_BYTES,
   type V8CodeCache,
 } from "../domain/v8/v8CodeCache.js";
 import type { V8CodeCacheInputBudget } from "../domain/v8/v8CodeCacheBudget.js";
@@ -19,9 +23,11 @@ import { readAdmittedRange } from "../resources/index.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
+import { isPrintableAsciiOrTab } from "../domain/printableAscii.js";
 
 const unsupported = (message: string): never => {
   throw unsupportedInput(V8_CODE_CACHE_FORMAT, message);
@@ -29,57 +35,165 @@ const unsupported = (message: string): never => {
 const malformed = (message: string): never => {
   throw malformedInput(V8_CODE_CACHE_FORMAT, message);
 };
+const truncatedHeader = (availableBytes: number): never => {
+  throw truncatedInput(
+    V8_CODE_CACHE_FORMAT,
+    `Selected file is shorter than the ${String(V8_CODE_CACHE_MIN_HEADER_BYTES)}-byte V8 code cache header.`,
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes,
+        requiredBytes: V8_CODE_CACHE_MIN_HEADER_BYTES,
+      },
+    },
+  );
+};
 
-/**
- * Header word roles. Reproduced from observation against the producing V8, not from an
- * assumed ABI: the container is version-dependent and only the magic high half and the
- * payload-length relation are relied on as admission conditions.
- */
-const HEADER_ROLES: ReadonlyArray<{
-  role: string;
-  status: "confirmed" | "inferred" | "unconfirmed";
-}> = [
-  { role: "magic", status: "confirmed" },
-  { role: "version_hash", status: "inferred" },
-  { role: "source_length", status: "confirmed" },
-  { role: "flag_hash", status: "inferred" },
-  { role: "build_constant", status: "inferred" },
-  { role: "payload_length", status: "confirmed" },
-  { role: "reserved", status: "unconfirmed" },
-  { role: "reserved", status: "unconfirmed" },
+interface HeaderRole {
+  readonly role: string;
+  readonly status: V8CodeCache["header"]["fields"][number]["status"];
+}
+
+const MAGIC: HeaderRole = { role: "magic", status: "confirmed" };
+const VERSION_HASH: HeaderRole = { role: "version_hash", status: "inferred" };
+const FLAG_HASH: HeaderRole = { role: "flag_hash", status: "inferred" };
+const BUILD_CONSTANT: HeaderRole = {
+  role: "build_constant",
+  status: "inferred",
+};
+const PAYLOAD_LENGTH: HeaderRole = {
+  role: "payload_length",
+  status: "confirmed",
+};
+const TRUSTED_PAYLOAD_LENGTH: HeaderRole = {
+  role: "trusted_payload_length",
+  status: "inferred",
+};
+const RESERVED: HeaderRole = { role: "reserved", status: "unconfirmed" };
+const SOURCE_LENGTH: HeaderRole = {
+  role: "source_length",
+  status: "confirmed",
+};
+const SOURCE_HASH: HeaderRole = { role: "source_hash", status: "confirmed" };
+
+const SOURCE_FIELD_WORDS = 8;
+const SOURCE_HASH_FIELD = Array.from(
+  { length: SOURCE_FIELD_WORDS },
+  () => SOURCE_HASH,
+);
+const WIDE_SOURCE_LENGTH_FIELD = [
+  SOURCE_LENGTH,
+  ...Array.from({ length: SOURCE_FIELD_WORDS - 1 }, () => RESERVED),
 ];
 
-/**
- * Word roles of the six-word header that `code-serializer.h` defines in V8 8.8 through
- * 11.7, which has no read-only snapshot checksum word. No producer of those releases was
- * measured, so only the two facts admission checks on the container itself are confirmed.
- */
-const LEGACY_HEADER_ROLES: typeof HEADER_ROLES = [
-  { role: "magic", status: "confirmed" },
-  { role: "version_hash", status: "inferred" },
-  { role: "source_length", status: "inferred" },
-  { role: "flag_hash", status: "inferred" },
-  { role: "payload_length", status: "confirmed" },
-  { role: "reserved", status: "unconfirmed" },
+interface HeaderLayout {
+  readonly name: string;
+  readonly headerSizes: readonly number[];
+  readonly roles: readonly HeaderRole[];
+}
+
+const LEGACY_LAYOUT: HeaderLayout = {
+  name: "six-word",
+  headerSizes: [V8_CODE_CACHE_LEGACY_HEADER_BYTES],
+  roles: [
+    MAGIC,
+    VERSION_HASH,
+    { ...SOURCE_LENGTH, status: "inferred" },
+    FLAG_HASH,
+    PAYLOAD_LENGTH,
+    RESERVED,
+  ],
+};
+
+const HEADER_LAYOUTS: readonly HeaderLayout[] = [
+  {
+    name: "seven-word",
+    headerSizes: [
+      V8_CODE_CACHE_NARROW_HEADER_BYTES,
+      V8_CODE_CACHE_HEADER_BYTES,
+    ],
+    roles: [
+      MAGIC,
+      VERSION_HASH,
+      SOURCE_LENGTH,
+      FLAG_HASH,
+      BUILD_CONSTANT,
+      PAYLOAD_LENGTH,
+      RESERVED,
+      RESERVED,
+    ],
+  },
+  LEGACY_LAYOUT,
+  {
+    name: "wide-source",
+    headerSizes: [V8_CODE_CACHE_SOURCE_HASH_HEADER_BYTES],
+    roles: [
+      MAGIC,
+      VERSION_HASH,
+      ...SOURCE_HASH_FIELD,
+      FLAG_HASH,
+      BUILD_CONSTANT,
+      PAYLOAD_LENGTH,
+      RESERVED,
+    ],
+  },
+  {
+    name: "trusted-length",
+    headerSizes: [
+      V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES,
+      V8_CODE_CACHE_TRUSTED_HEADER_BYTES,
+    ],
+    roles: [
+      MAGIC,
+      VERSION_HASH,
+      ...SOURCE_HASH_FIELD,
+      FLAG_HASH,
+      BUILD_CONSTANT,
+      PAYLOAD_LENGTH,
+      TRUSTED_PAYLOAD_LENGTH,
+      RESERVED,
+      RESERVED,
+    ],
+  },
+  {
+    name: "leading-length",
+    headerSizes: [
+      V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES,
+      V8_CODE_CACHE_TRUSTED_HEADER_BYTES,
+    ],
+    roles: [
+      MAGIC,
+      PAYLOAD_LENGTH,
+      TRUSTED_PAYLOAD_LENGTH,
+      VERSION_HASH,
+      ...SOURCE_HASH_FIELD,
+      FLAG_HASH,
+      BUILD_CONSTANT,
+      RESERVED,
+      RESERVED,
+    ],
+  },
 ];
+
+const wordOffsetOf = (layout: HeaderLayout, role: HeaderRole): number =>
+  layout.roles.indexOf(role) * Uint32Array.BYTES_PER_ELEMENT;
 
 const LEGACY_LIMITATION =
   "This container has the six-word header of V8 8.8 through 11.7. That layout is taken from the V8 sources of those releases, not measured against one of their producers, so its source-length role is inferred too.";
+
+const SOURCE_HASH_LIMITATION =
+  "This container's 32-byte source field holds a digest, so neither the source length nor the producer family is recorded. V8 hashes compile flags and a string header along with the source text, so the digest is not the SHA-256 of the source file.";
 
 const LIMITATIONS = [
   "The payload is serialized V8 heap data, not source. No logic is recovered and no bytecode is decompiled.",
   "Recovering logic requires a version-pinned V8 decompiler (View8-style) that this tool neither installs nor runs.",
   "Embedded strings are byte-pattern observations inside the payload, not parsed heap objects: a reported sequence is not proof V8 retained it as a string, and a missing literal is not proof it is absent.",
-  "Header field roles beyond magic, source length, and payload length are inferred from one producer and are version-dependent; treat them as observations, not a fixed ABI.",
+  "Header field roles beyond magic, the source field, and payload length are inferred from one producer and are version-dependent; treat them as observations, not a fixed ABI.",
   "An unflagged producer word is reported as unknown: whether V8 marks a vm.compileFunction cache at all is a build detail, so the container cannot separate a vm.Script from an unmarked function cache on its own.",
 ];
 
-/** Bit 30 (V8 13.4+) or bit 31 (earlier V8, including Node 22) marks a module cache. */
 const MODULE_BITS = V8_CODE_CACHE_MODULE_BIT | V8_CODE_CACHE_LEGACY_MODULE_BIT;
-
-/** Printable ASCII and horizontal tab, the run alphabet of one observation. */
-const isPrintable = (byte: number): boolean =>
-  (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
 
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 
@@ -87,22 +201,137 @@ interface ParsedV8Header {
   readonly header: V8CodeCache["header"];
   readonly payloadOffset: number;
   readonly payloadLength: number;
-  readonly sixWords: boolean;
+  readonly limitations: readonly string[];
 }
+
+const candidateLayouts = (headerReader: BinaryReader, totalBytes: number) =>
+  HEADER_LAYOUTS.flatMap((layout) => {
+    const lengthOffset = wordOffsetOf(layout, PAYLOAD_LENGTH);
+    if (lengthOffset + Uint32Array.BYTES_PER_ELEMENT > totalBytes) return [];
+    const payloadLength = headerReader.u32(lengthOffset);
+    return [
+      {
+        layout,
+        lengthOffset,
+        payloadLength,
+        payloadOffset: totalBytes - payloadLength,
+      },
+    ];
+  });
+
+type LayoutCandidate = ReturnType<typeof candidateLayouts>[number];
+
+const trustedSectionFits = (
+  headerReader: BinaryReader,
+  layout: HeaderLayout,
+  payloadLength: number,
+): boolean =>
+  !layout.roles.includes(TRUSTED_PAYLOAD_LENGTH) ||
+  headerReader.u32(wordOffsetOf(layout, TRUSTED_PAYLOAD_LENGTH)) <=
+    payloadLength;
+
+const describeCandidate = ({
+  layout,
+  lengthOffset,
+  payloadLength,
+  payloadOffset,
+}: LayoutCandidate): string =>
+  `a ${String(payloadLength)}-byte payload at 0x${lengthOffset.toString(16)}, leaving ${String(payloadOffset)} header bytes where the ${layout.name} layout has ${layout.headerSizes.join(" or ")}`;
+
+const selectLayout = (
+  headerReader: BinaryReader,
+  totalBytes: number,
+): LayoutCandidate => {
+  const candidates = candidateLayouts(headerReader, totalBytes);
+  const fitting = candidates.filter(({ layout, payloadOffset }) =>
+    layout.headerSizes.includes(payloadOffset),
+  );
+  const [selected, ...others] = fitting.filter(({ layout, payloadLength }) =>
+    trustedSectionFits(headerReader, layout, payloadLength),
+  );
+  if (selected === undefined && fitting.length > 0)
+    return malformed(
+      `Header declares a trusted section longer than its payload: ${fitting.map(describeCandidate).join(", or ")}.`,
+    );
+  if (selected === undefined)
+    return malformed(
+      `Header declares ${candidates.map(describeCandidate).join(", and ")}; the container is truncated, corrupt, or written with a header this reader does not admit.`,
+    );
+  if (others.length > 0)
+    malformed(
+      `More than one admitted layout fits this container, so its header is ambiguous: ${[selected, ...others].map(describeCandidate).join(", or ")}.`,
+    );
+  return selected;
+};
+
+const refuseTruncatedHeader = (
+  headerReader: BinaryReader,
+  totalBytes: number,
+  { lengthOffset, payloadLength, payloadOffset }: LayoutCandidate,
+): void => {
+  const longerExtents = HEADER_LAYOUTS.filter(
+    (layout) =>
+      wordOffsetOf(layout, PAYLOAD_LENGTH) === lengthOffset &&
+      trustedSectionFits(headerReader, layout, payloadLength),
+  )
+    .flatMap(({ headerSizes }) => headerSizes)
+    .filter((bytes) => bytes > payloadOffset && bytes <= totalBytes);
+  for (const extent of longerExtents) {
+    const lastWordOffset = extent - Uint32Array.BYTES_PER_ELEMENT;
+    if (headerReader.u32(lastWordOffset) === 0)
+      malformed(
+        `A ${String(payloadOffset)}-byte header extent with a zero word at 0x${lastWordOffset.toString(16)} is ambiguous: the file may have that word in its payload or be a truncated ${String(extent)}-byte layout.`,
+      );
+  }
+};
+
+const headerFields = (
+  headerReader: BinaryReader,
+  { layout, payloadOffset }: LayoutCandidate,
+): V8CodeCache["header"]["fields"] => {
+  const words = layout.roles
+    .slice(0, payloadOffset / Uint32Array.BYTES_PER_ELEMENT)
+    .map((entry, index) => {
+      const offset = index * Uint32Array.BYTES_PER_ELEMENT;
+      return { offset, value: headerReader.u32(offset), ...entry };
+    });
+  const hashStart = layout.roles.indexOf(SOURCE_HASH);
+  if (hashStart < 0) return words;
+  const upperWords = words.slice(hashStart + 1, hashStart + SOURCE_FIELD_WORDS);
+  if (upperWords.some(({ value }) => value !== 0)) return words;
+  return words.map((word, index) => ({
+    ...word,
+    ...WIDE_SOURCE_LENGTH_FIELD[index - hashStart],
+  }));
+};
+
+const describeSource = (
+  fields: V8CodeCache["header"]["fields"],
+): Pick<V8CodeCache["header"], "source_length" | "producer"> => {
+  const sourceWord = fields.find(({ role }) => role === "source_length")?.value;
+  if (sourceWord === undefined)
+    return { source_length: null, producer: "unknown" };
+  return {
+    source_length: sourceWord & V8_CODE_CACHE_SOURCE_LENGTH_MASK,
+    producer:
+      (sourceWord & MODULE_BITS) !== 0
+        ? "module"
+        : (sourceWord & V8_CODE_CACHE_COMPILE_FUNCTION_BIT) !== 0
+          ? "compile_function"
+          : "unknown",
+  };
+};
 
 const parseV8CodeCacheHeader = (
   headerBytes: Buffer,
   totalBytes: number,
 ): ParsedV8Header => {
-  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES)
-    malformed(
-      `Selected file is shorter than the ${String(V8_CODE_CACHE_MIN_HEADER_BYTES)}-byte V8 code cache header.`,
-    );
+  if (totalBytes < Uint32Array.BYTES_PER_ELEMENT) truncatedHeader(totalBytes);
 
   const headerReader = new BinaryReader(
     headerBytes.subarray(
       0,
-      Math.min(headerBytes.length, V8_CODE_CACHE_HEADER_BYTES),
+      Math.min(headerBytes.length, V8_CODE_CACHE_MAX_HEADER_BYTES),
     ),
     true,
     V8_CODE_CACHE_FORMAT,
@@ -114,68 +343,13 @@ const parseV8CodeCacheHeader = (
       `Container magic 0x${magic.toString(16).padStart(8, "0")} does not carry the V8 code cache high half 0x${V8_CODE_CACHE_MAGIC_HIGH.toString(16)}; this file is not a V8 code cache.`,
     );
 
-  // Each pinned layout declares the payload length in its own word, and that
-  // length must reach the end of the file from one of the layout's header
-  // extents. Seven words pad to 28 or 32 bytes; six words are 24 bytes on
-  // both pointer widths.
-  const declaredPayload = headerReader.u32(0x14);
-  const alignedOffset = totalBytes - declaredPayload;
-  const sevenWords =
-    alignedOffset === V8_CODE_CACHE_NARROW_HEADER_BYTES ||
-    alignedOffset === V8_CODE_CACHE_HEADER_BYTES;
-  const legacyPayload = headerReader.u32(0x10);
-  const legacyOffset = totalBytes - legacyPayload;
-  const sixWords = legacyOffset === V8_CODE_CACHE_LEGACY_HEADER_BYTES;
-  // The word at 0x10 is a build constant in one layout and the payload length
-  // in the other, so a container fits both only by coincidence, and nothing
-  // in the header says which reading its producer meant.
-  if (sevenWords && sixWords)
-    malformed(
-      `Both admitted layouts fit this container, so its header is ambiguous: ${String(declaredPayload)} payload bytes after ${String(alignedOffset)} header bytes, or ${String(legacyPayload)} after ${String(legacyOffset)}.`,
-    );
-  if (!sevenWords && !sixWords)
-    malformed(
-      `Header declares a ${String(declaredPayload)}-byte payload at 0x14, leaving ${String(alignedOffset)} header bytes where the seven-word layout has ${String(V8_CODE_CACHE_NARROW_HEADER_BYTES)} or ${String(V8_CODE_CACHE_HEADER_BYTES)}, and a ${String(legacyPayload)}-byte payload at 0x10, leaving ${String(legacyOffset)} where the six-word layout has ${String(V8_CODE_CACHE_LEGACY_HEADER_BYTES)}; the container is truncated, corrupt, or written with a header this reader does not admit.`,
-    );
-  const payloadOffset = sixWords ? legacyOffset : alignedOffset;
-  // Node v24.22.1's SerializedCodeData writer in code-serializer.cc zeroes
-  // the alignment bytes after its words. A missing final wide payload word
-  // and a narrow payload beginning with a zero word are indistinguishable here.
-  if (
-    payloadOffset === V8_CODE_CACHE_NARROW_HEADER_BYTES &&
-    totalBytes >= V8_CODE_CACHE_HEADER_BYTES &&
-    headerReader.u32(V8_CODE_CACHE_NARROW_HEADER_BYTES) === 0
-  )
-    malformed(
-      "A 28-byte header extent followed by a zero word is ambiguous: the file may have a zero-leading narrow payload or a truncated 32-byte layout.",
-    );
+  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES) truncatedHeader(totalBytes);
 
-  // The word table covers exactly the header extent this container carries.
-  const roles = sixWords ? LEGACY_HEADER_ROLES : HEADER_ROLES;
-  const fields = roles.slice(0, payloadOffset / 4).map((entry, index) => {
-    const offset = index * 4;
-    return { offset, value: headerReader.u32(offset), ...entry };
-  });
-
-  const sourceWord = fields[2]!.value;
-  const sourceLength = sourceWord & V8_CODE_CACHE_SOURCE_LENGTH_MASK;
-  // Bit 30 marks a `vm.SourceTextModule` cache and bit 29 a `vm.compileFunction` one.
-  // Measured on Node 24.22.1, a 19-unit module source reads `0x40000013` while a script of
-  // the same length reads `0x00000013`, so the function bit alone reports a module cache as
-  // a script. Both bits sit outside the source-length mask.
-  //
-  // The unflagged case is `unknown`, not `script`: whether V8 marks a function cache is a
-  // build detail. A `vm.compileFunction` cache reads `0x20000004` on Node 24.22.1 and
-  // `0x00000004` on Node 22.23.4 for a 4-unit source, so an unflagged word is either
-  // `vm.Script` or an unmarked function cache, and the container carries nothing that
-  // separates them. `fields` keeps the observed word so a caller can resolve it against a
-  // build fingerprint it trusts.
-  const producer =
-    (sourceWord & MODULE_BITS) !== 0
-      ? ("module" as const)
-      : (sourceWord & V8_CODE_CACHE_COMPILE_FUNCTION_BIT) !== 0
-        ? ("compile_function" as const)
-        : ("unknown" as const);
+  const selected = selectLayout(headerReader, totalBytes);
+  refuseTruncatedHeader(headerReader, totalBytes, selected);
+  const { layout, payloadLength, payloadOffset } = selected;
+  const fields = headerFields(headerReader, selected);
+  const source = describeSource(fields);
 
   return {
     header: {
@@ -183,12 +357,15 @@ const parseV8CodeCacheHeader = (
       magic_build_stable: magicHigh,
       fields,
       header_bytes: payloadOffset,
-      source_length: sourceLength,
-      producer,
+      ...source,
     },
     payloadOffset,
-    payloadLength: totalBytes - payloadOffset,
-    sixWords,
+    payloadLength,
+    limitations: [
+      ...LIMITATIONS,
+      ...(layout === LEGACY_LAYOUT ? [LEGACY_LIMITATION] : []),
+      ...(source.source_length === null ? [SOURCE_HASH_LIMITATION] : []),
+    ],
   };
 };
 
@@ -217,8 +394,6 @@ class V8CodeCachePayloadScanner {
     const runBytes = this.#cursor - this.#runStart;
     if (runBytes >= this.#minStringBytes) {
       if (this.#observations.length >= this.#maxStrings)
-        // The message states the fact. Recovery advice belongs to the provider, which
-        // can see whether either budget still has headroom before recommending a retry.
         throw decodeLimit(
           V8_CODE_CACHE_FORMAT,
           `Payload contains more than ${String(this.#maxStrings)} printable runs of at least ${String(this.#minStringBytes)} bytes, so the max_strings observation budget was exhausted before the scan finished.`,
@@ -243,7 +418,7 @@ class V8CodeCachePayloadScanner {
     const length = chunk.length;
     for (let index = 0; index < length; index += 1) {
       const byte = chunk[index]!;
-      if (isPrintable(byte)) {
+      if (isPrintableAsciiOrTab(byte)) {
         if (this.#runStart < 0) this.#runStart = this.#cursor;
         if (this.#retainedLength < MAX_INSPECT_V8_CODE_CACHE_STRING_BYTES) {
           this.#runBuffer[this.#retainedLength] = byte;
@@ -289,12 +464,9 @@ const buildV8CodeCacheReport = (
     scanned_bytes: scanned.scannedBytes,
     strings: scanned.observations.length,
   },
-  limitations: parsed.sixWords
-    ? [...LIMITATIONS, LEGACY_LIMITATION]
-    : LIMITATIONS,
+  limitations: [...parsed.limitations],
 });
 
-/** Stream one V8 code cache container over a bounded file handle in fixed chunks. */
 export const parseV8CodeCacheFromHandle = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -302,7 +474,7 @@ export const parseV8CodeCacheFromHandle = async (
 ): Promise<V8CodeCache> => {
   if (source.size !== artifact.bytes)
     malformed("Selected artifact length disagrees with the retained bytes.");
-  const headerNeeded = Math.min(source.size, V8_CODE_CACHE_HEADER_BYTES);
+  const headerNeeded = Math.min(source.size, V8_CODE_CACHE_MAX_HEADER_BYTES);
   const headerBytes =
     source.prefix.length >= headerNeeded
       ? source.prefix

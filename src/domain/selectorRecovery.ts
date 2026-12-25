@@ -3,7 +3,6 @@ import {
   type AnalysisRefusalSpelling,
 } from "./analysisRefusalSpelling.js";
 
-/** Literal context stays separate from operation IDs and parameter names. */
 export type SelectorRecoveryPart =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "parameter"; readonly name: string }
@@ -17,7 +16,6 @@ export type SelectorRecoveryPart =
 
 export type SelectorRecovery = readonly SelectorRecoveryPart[];
 
-/** Errors retain their own immutable copy of producer-authored recovery. */
 export const freezeSelectorRecovery = (
   recovery: SelectorRecovery,
 ): SelectorRecovery =>
@@ -32,7 +30,6 @@ export const freezeSelectorRecovery = (
     ),
   );
 
-/** Canonical operation facts remain available separately from rendered prose. */
 export const selectorRecoveryOperations = (
   recovery: SelectorRecovery,
 ): readonly string[] => [
@@ -41,7 +38,6 @@ export const selectorRecoveryOperations = (
   ),
 ];
 
-/** Rebind a named request parameter inside delegated recovery hints. */
 export const remapSelectorRecoveryParameter = (
   recovery: SelectorRecovery,
   fromName: string,
@@ -55,7 +51,6 @@ export const remapSelectorRecoveryParameter = (
     ),
   );
 
-/** Exclude marked data text without rewriting canonical operation or parameter identity. */
 export const redactSelectorRecovery = (
   recovery: SelectorRecovery,
   text: (value: string) => string,
@@ -70,7 +65,6 @@ export const redactSelectorRecovery = (
     ),
   );
 
-/** Omit an entire operation phrase when the adapter has no callable mapping. */
 export const renderSelectorRecovery = (
   recovery: SelectorRecovery,
   spelling: AnalysisRefusalSpelling = currentAnalysisRefusalSpelling(),

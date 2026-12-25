@@ -13,7 +13,6 @@ import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
 
 import { apiSurfaceViewSchema } from "./apiSurfaceSchema.js";
 
-/** Create the budget and query-name policy shared by admission and projection. */
 export const createApiSurfaceAccumulator = (
   view: AdmittedView,
 ): WebNetworkApiSurfaceAccumulator => {
@@ -29,7 +28,6 @@ export const createApiSurfaceAccumulator = (
   );
 };
 
-/** Group retained HAR request lines; format matches do not establish handler identity. */
 export const projectWebNetworkApiSurfaceView = (
   parent: AnalysisViewParent,
   view: AdmittedView,

@@ -23,7 +23,6 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import { expect, it, vi } from "vitest";
 
-/** A schema refusal with exactly one issue matching these facts. */
 const zodIssue = (issue: Readonly<Record<string, unknown>>) =>
   expect.objectContaining({ issues: [expect.objectContaining(issue)] });
 
@@ -65,7 +64,6 @@ interface VerifierResults {
   ) => void;
 }
 
-// The verifier helper imports the compiled contracts, so this runs after build.
 const verifierResults = (): Promise<VerifierResults> =>
   import(
     new URL("../../../scripts/lib/mcp-verifier-results.mjs", import.meta.url)
@@ -158,7 +156,6 @@ it("rejects duplicate retained record IDs instead of selecting the first matchin
     ...bundle,
     records: [...bundle.records, ...bundle.records],
   };
-  // The named wire contract admits this shape; authentication must reject it.
   expect(
     requireMcpLifecycleResult(bundleReply(duplicate), "get_evidence_bundle"),
   ).toEqual(duplicate);
@@ -704,7 +701,6 @@ it("preserves raw extraction manifest extensions for separate Evidence authentic
     ...textReply(value),
     structuredContent: value,
   });
-  // Shape projection discards the extension; it cannot authenticate its source ID.
   expect(toolContract("extract_artifact").outputSchema.parse(tampered)).toEqual(
     evidence,
   );

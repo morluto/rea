@@ -256,7 +256,6 @@ it.each([
         "Hopper Disassembler.app/Contents/MacOS/hopper",
       ),
     );
-    // A cask argument makes Homebrew fetch and cache its API data.
     expect(calls).toEqual([["--caskroom"]]);
   },
 );
@@ -332,7 +331,6 @@ it("groups the Windows npm shims `where` lists under one installation", async ()
     },
   });
   const launchers = (await host.installationLaunchers?.()) ?? [];
-  // Every listed launcher stays visible; identity groups them by directory.
   expect(launchers.map(({ path }) => path)).toEqual(listed);
   expect(new Set(launchers.map(({ installation }) => installation)).size).toBe(
     2,

@@ -48,14 +48,12 @@ it("refuses at the artifact.member_count session value and admits the same bundl
       },
     },
   });
-  // Both routes: the per-call field for this call, the setting for the session.
   expect(error.remediation.action).toContain(
     "artifact_limits.dotnet_bundle.entry_count",
   );
   expect(error.remediation.action).toContain("update_analysis_settings");
   expect(error.remediation.action).toContain("artifact.member_count");
 
-  // An explicit artifact_limits field wins over the session value.
   const selected = await call("inspect_artifact", {
     artifact_limits: { dotnet_bundle: { entry_count: 2 } },
   });

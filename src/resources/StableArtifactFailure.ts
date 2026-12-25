@@ -36,15 +36,6 @@ import {
   type CancelledOptions,
 } from "../domain/analysisErrorCore.js";
 
-/**
- * A reader's integrity failure, keeping the check it named. Only a check whose
- * failure means the target changed during the read is a selected-artifact
- * change, which an unchanged retry can clear. Any other check, such as a
- * session target that no longer matches its admitted identity, fails the same
- * way on every unchanged retry and keeps the reader's own recovery. `options`
- * replaces the default cause (the failure itself), for example with a cleanup
- * wrapper around it.
- */
 export const readerIntegrityFailure = (
   operation: string,
   path: string,
@@ -74,7 +65,6 @@ export const readerIntegrityFailure = (
         },
       );
 
-/** Carry the artifact reader's observed abort reason into the analysis error. */
 export const artifactFileCancellationError = (
   operation: string,
   failure: ArtifactReaderFailure,
@@ -86,7 +76,6 @@ export const artifactFileCancellationError = (
     options,
   );
 
-/** Preserve ownership classification for stable-file identity and cancellation. */
 export const projectOwnedArtifactIdentityFailure = (
   facts: ArtifactFilePrimaryFacts,
   operation: string,
@@ -105,10 +94,8 @@ export const projectOwnedArtifactIdentityFailure = (
   return undefined;
 };
 
-/** The request field that selected a file: a name, or a path into the request. */
 export type RequestField = string | readonly (string | number)[];
 
-/** Keep a selected parser refusal's established path and structured input projection. */
 export const projectOwnedArtifactInputFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,
   operation: string,
@@ -120,18 +107,10 @@ export const projectOwnedArtifactInputFailure = (
     !(cause instanceof ArtifactReaderFailure)
   )
     return undefined;
-  // A format owner's malformed, truncated or unsupported bytes keep its facts
-  // and are a target refusal; the request that selected the file is not at
-  // fault. The reader records those facts only for its own target reason, so
-  // a cancelled read whose opaque abort reason happens to be a parser failure
-  // stays a cancellation.
   if (cause.parseFailure !== undefined)
     return new AnalysisTargetFailureError(operation, path, cause.parseFailure, {
       cause,
     });
-  // Only a path-kind refusal (a symlink, directory or other non-regular file)
-  // is the caller's selection. Byte faults without parsed facts are left to
-  // the reader's own artifact-operation classification.
   if (cause.reason === "path")
     return stableArtifactInputFailure(cause, operation, field);
   return undefined;
@@ -140,7 +119,6 @@ export const projectOwnedArtifactInputFailure = (
 const requestFieldPath = (field: RequestField): (string | number)[] =>
   typeof field === "string" ? [field] : [...field];
 
-/** Project filesystem errors that identify a refused or unreadable selected file. */
 export const projectSelectedArtifactFileFailure = (
   cause: unknown,
   operation: string,
@@ -158,8 +136,6 @@ export const projectSelectedArtifactFileFailure = (
       cause,
     });
   if (isSelectedRegularFileError(cause)) {
-    // The path is well formed; the host refused it as a regular file.
-    // A rejected symlink names itself; other refusals name the errno.
     const message =
       cause instanceof RejectedRegularFileSymlink
         ? cause.message
@@ -170,7 +146,6 @@ export const projectSelectedArtifactFileFailure = (
         ...options,
         cause,
         userMessage: message,
-        // A selected symlink whose regular-file target was verified names it.
         remediationAction:
           cause instanceof RejectedRegularFileSymlink &&
           cause.resolvedPath !== undefined
@@ -190,11 +165,6 @@ export const projectSelectedArtifactFileFailure = (
   return undefined;
 };
 
-/**
- * The selected file's measured size as a refused file-size budget's
- * `required_value`, so the shared refusal owner can say whether raising the
- * budget can admit the file.
- */
 export const selectedFileRequirement = (
   cause: ArtifactReaderFailure,
 ): { readonly required_value?: number } =>
@@ -203,15 +173,9 @@ export const selectedFileRequirement = (
     ? { required_value: Number(cause.observedBytes) }
     : {};
 
-/** Name an observed regular-file retry that admission will validate again. */
 export const regularFileSymlinkRecovery = (resolvedPath: string): string =>
   `Retry with the resolved regular file path ${resolvedPath}. The selected symlink is not admitted; the retry will validate the target again.`;
 
-/**
- * Input-refusal options for a rejected artifact path. A selected symlink whose
- * regular-file target was verified conforms to the input contract, so the
- * refusal names that target; any other rejected path is left to the schema.
- */
 export const stableArtifactInputOptions = (
   cause: unknown,
   options: AnalysisErrorOptions = {},
@@ -228,7 +192,6 @@ export const stableArtifactInputOptions = (
       }
     : { ...options, cause };
 
-/** Report a rejected artifact path with its source-provided recovery. */
 export const stableArtifactInputFailure = (
   cause: ArtifactReaderFailure,
   operation: string,
@@ -261,7 +224,6 @@ const artifactCleanupFailure = (
   );
 };
 
-/** Build the provider cleanup error and bind it to the reader's exact leases. */
 export const artifactFileCleanupError = (
   cause: unknown,
   providerId: string,
@@ -273,7 +235,6 @@ export const artifactFileCleanupError = (
   return error;
 };
 
-/** Close the provider's artifact scope and preserve its cleanup leases on failure. */
 export const closeArtifactScope = async (
   resources: ArtifactResourceScope,
   provider: { readonly id: string },
@@ -286,7 +247,6 @@ export const closeArtifactScope = async (
   }
 };
 
-/** Keep the primary failure and bind any descriptor cleanup to its returned error. */
 export const withArtifactCleanupFailure = (
   cause: ArtifactReaderFailure,
   primary: AnalysisError,
@@ -300,7 +260,6 @@ export const withArtifactCleanupFailure = (
   return error;
 };
 
-/** Preserve completed physical identity and exact cleanup ownership around a provider's primary failure. */
 export const projectStableArtifactFailure = (
   cause: unknown,
   primary: AnalysisError,

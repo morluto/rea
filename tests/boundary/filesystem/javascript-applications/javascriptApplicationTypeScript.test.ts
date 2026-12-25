@@ -245,7 +245,6 @@ it.each([
         ...preloadLoads.map(({ target_node_id }) => target_node_id),
         ...utilities.map(({ node_id }) => node_id),
       ]);
-      // Several provenance edges can identify the same entrypoint asset.
       const assetMappings = new Map(
         analysis.graph.edges
           .filter(

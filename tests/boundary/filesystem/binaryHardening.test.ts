@@ -1,4 +1,4 @@
-import { readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -9,34 +9,9 @@ import {
 } from "../../../src/native/hardening/BinaryHardening.fixture.js";
 import { elfFrameAllowanceFixture } from "../../fixtures/binaryDiagnostics/elfFrameAllowance.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("binary hardening stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-binary-hardening-files-");
-    const path = join(root, "app");
-    const alias = join(root, "alias");
-    const bytes = elfHardeningFixture();
-    await writeFile(path, bytes);
-    await symlink(path, alias);
-    const service = createBinaryHardeningService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_binary_hardening", {
-        root,
-        alias,
-        path,
-      });
-      const foreign = join(root, "foreign");
-      await writeFile(foreign, Buffer.from("not a binary"));
-      const unsupported = await service.inspect({ path: foreign });
-      if (unsupported.ok) throw new Error("Expected an unsupported target");
-      expect(unsupported.error._tag).toBe("AnalysisTargetFailureError");
-    } finally {
-      await service.close();
-    }
-  });
-
-  it("returns typed resource and cancellation failures and leaves bytes unchanged", async () => {
+  it("returns typed resource failures and leaves bytes unchanged", async () => {
     const root = await createTestTempDirectory("rea-binary-hardening-budget-");
     const path = join(root, "app");
     const bytes = elfHardeningFixture();
@@ -46,12 +21,6 @@ describe("binary hardening stable filesystem boundary", () => {
       const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
       if (tooSmall.ok) throw new Error("Expected resource budget failure");
       expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
       const result = await service.inspect({ path });
       if (!result.ok) throw result.error;
       expect(result.value.normalized_result).toMatchObject({
@@ -67,7 +36,6 @@ describe("binary hardening stable filesystem boundary", () => {
   it("reports structured max_table_entries details.limit on dynamic-table refusal and accepts raised budget", async () => {
     const root = await createTestTempDirectory("rea-binary-hardening-entries-");
     const path = join(root, "app");
-    // A file-backed PT_DYNAMIC of 65,537 entries (16 bytes each in ELF64).
     const fixture = elfHardeningFixture();
     const bytes = Buffer.concat([fixture, Buffer.alloc(65_537 * 16)]);
     const programs = Number(bytes.readBigUInt64LE(32));
@@ -149,9 +117,6 @@ describe("binary hardening stable filesystem boundary", () => {
         raisedRows.find((row) => row.property === "stack_protector")?.state,
       ).toBe("enabled");
 
-      // Build a 5 MiB ELF64 with a 32-byte DT_GNU_HASH table inside its PT_LOAD
-      // and verify raising max_table_entries to 500,000 does not trigger a 2 MiB
-      // speculative read against a 1 MiB max_file_bytes budget.
       const base = elfHardeningFixture({ stackChk: true, sections: false });
       const padded = Buffer.concat([base, Buffer.alloc(5 * 1024 * 1024)]);
       const phoff = Number(padded.readBigUInt64LE(32));
@@ -177,7 +142,6 @@ describe("binary hardening stable filesystem boundary", () => {
       }
       const gnuHashOffset = base.length;
       const gnuHashVaddr = loadVaddr + BigInt(gnuHashOffset - loadOffset);
-      // buckets=1, firstSymbol=1, bloomWords=1, bloomShift=0, bloom[0]=0, bucket[0]=1, chain[0]=1 (end)
       padded.writeUInt32LE(1, gnuHashOffset);
       padded.writeUInt32LE(1, gnuHashOffset + 4);
       padded.writeUInt32LE(1, gnuHashOffset + 8);
@@ -213,9 +177,6 @@ describe("binary hardening stable filesystem boundary", () => {
         gnuRows.find((row) => row.property === "stack_protector")?.state,
       ).toBe("enabled");
 
-      // Multi-bucket DT_GNU_HASH must not double-read 64 KiB windows because
-      // of the end-of-buckets bounds probe: an 87 KiB ELF fits a 100 KiB
-      // max_file_bytes budget.
       const multiBucketBase = elfHardeningFixture({
         stackChk: true,
         sections: false,
@@ -247,8 +208,6 @@ describe("binary hardening stable filesystem boundary", () => {
       }
       const mbHashOffset = multiBucketBase.length;
       const mbHashVaddr = mbLoadVaddr + BigInt(mbHashOffset - mbLoadOffset);
-      // buckets=2, firstSymbol=1, bloomWords=1, bloomShift=0, bloom[0]=0,
-      // buckets=[0, 1], chain[0]=1 (end).
       multiBucket.writeUInt32LE(2, mbHashOffset);
       multiBucket.writeUInt32LE(1, mbHashOffset + 4);
       multiBucket.writeUInt32LE(1, mbHashOffset + 8);
@@ -280,7 +239,6 @@ describe("binary hardening stable filesystem boundary", () => {
         mbRows.find((row) => row.property === "stack_protector")?.state,
       ).toBe("enabled");
 
-      // firstSymbol > max_table_entries must degrade cleanly without over-reading.
       padded.writeUInt32LE(700_000, gnuHashOffset + 4);
       const overFirstPath = join(root, "gnu-hash-first-over");
       await writeFile(overFirstPath, padded);

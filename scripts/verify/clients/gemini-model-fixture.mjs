@@ -6,7 +6,6 @@ import {
   readModelFixtureBody,
 } from "./model-fixture-server.mjs";
 
-/** Exercise the native Gemini API adapter against a local model, without cloud claims. */
 export const createGeminiModelFixture = async ({ directory, onRequest }) => {
   const requests = [];
   const probes = [];

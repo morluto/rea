@@ -32,7 +32,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 const dynamicSegmentOffset = (image: Buffer): number =>
   Number(image.readBigUInt64LE(64 + 56 + 8));
 
-/** Two exact ABI sources shared by full/retained and selected-summary workflows. */
 const aotViewFixture = async () => {
   const path = await createFlutterApk("views.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },

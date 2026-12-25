@@ -3,7 +3,7 @@ import { parseConfig } from "../../../src/config/parseConfig.js";
 import { access, chmod, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   phaseArrival,
@@ -35,7 +35,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { recordUnknownInputSchema } from "../../../src/domain/residualUnknown.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "fixture", name: "Fixture", version: "1" } as const;
 const profile = createAnalysisProfile(identity, { fixture: true });
@@ -109,7 +109,6 @@ describe("MCP external command snapshot retirement", () => {
           .finally(() => {
             closeSettled = true;
           });
-        // Close queues its transition before sending its first progress event.
         await snapshotClose.reached(closeRequest, "snapshot close progress");
         expect(closeSettled).toBe(false);
         await expect(access(snapshotPath)).rejects.toMatchObject({
@@ -129,8 +128,6 @@ describe("MCP external command snapshot retirement", () => {
       );
       const closed = await closeRequest;
       expect(closed.isError).toBe(true);
-      // Retirement removes the engine binding and its invalidation marker.
-      // Saving remains unavailable until an explicit fresh open.
       expect(parseMcpToolError(closed)).toMatchObject({
         error: { code: "target_unavailable" },
       });
@@ -152,8 +149,6 @@ describe("MCP external command snapshot retirement", () => {
         expect.objectContaining({ evidence_id: evidence.evidence_id }),
       );
 
-      // The provider process has completed; explicitly open fresh analysis
-      // before saving an immutable snapshot of the new binding.
       await openWorkflowTarget(mcp, targetPath);
       const saved = await mcp.callTool({
         name: "close_binary",
@@ -920,15 +915,11 @@ const connectWorkflowMcp = async (
       ...(providerEnvironment === undefined ? {} : { providerEnvironment }),
     },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: clientName, version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server);
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
   return { mcp };
 };
 

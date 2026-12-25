@@ -37,7 +37,6 @@ import {
 } from "./nativeObservationSchemas.js";
 import { projectNativeGraphRows } from "./nativeGraphView.js";
 
-/** What an address page leaves in the complete parent, when recorded. */
 const XREFS_ADDRESS_PAGE_LIMITATION =
   "This page contains source addresses only, not reference kinds or provenance. Retrieve or export the complete parent Evidence for any additional provider details it recorded.";
 
@@ -265,7 +264,6 @@ const contextRows = (
   }
 };
 
-/** Select recorded native facts without repeating provider profiles or complete caveat inventories. */
 export const projectNativeObservationView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

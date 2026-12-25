@@ -109,7 +109,6 @@ const UNKNOWNS = [
   "Linear disassembly does not establish runtime MMU/MPU translation, peripheral clock gating, or accesses through computed pointers.",
 ];
 
-/** Project summary or paged accesses, peripheral groups and anomalies from retained firmware MMIO Evidence. */
 export const projectFirmwareMmioView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

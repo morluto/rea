@@ -65,18 +65,11 @@ const observationsSchema = z.strictObject({
   endpoints: webBundleAnalysisSchema.shape.observations.shape.endpoints,
   webmcp_declarations:
     webBundleAnalysisSchema.shape.observations.shape.webmcp_declarations,
-  /** Browser requests whose URL argument could not be resolved statically. */
   unresolved_endpoints: z.array(webBundleCallSiteSchema),
-  /** Per-script client SDK summaries for cross-script origin and export resolution. */
   sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
-  /** Uncorroborated SDK calls awaiting bundle-level corroboration across scripts. */
   deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
 });
 
-/**
- * Syntax-level facts for a parsed script whose named phase was refused.
- * Findings that read that phase's facts were not examined.
- */
 const refusedScriptFactsSchema = z.strictObject({
   refused_phase: javaScriptRefusedPhaseSchema,
   parse_status: z.enum(["parsed", "recovered"]),
@@ -89,7 +82,6 @@ const semanticLimitSchema = z.strictObject({
 });
 export type WebBundleSemanticLimit = z.infer<typeof semanticLimitSchema>;
 
-/** Serializable result for one captured script, suitable for worker transport. */
 export const webBundleScriptAnalysisSchema = z
   .discriminatedUnion("status", [
     z.strictObject({
@@ -114,10 +106,8 @@ export const webBundleScriptAnalysisSchema = z
         "not_started",
       ]),
       detail: z.string().optional(),
-      /** The setting or request parameter that bounded this script. */
       limit: analysisResultLimitSchema.exactOptional(),
       remediation: z.string().exactOptional(),
-      /** Facts gathered before a work allowance refused a later phase. */
       partial: refusedScriptFactsSchema.exactOptional(),
     }),
   ])
@@ -243,11 +233,6 @@ export type UnavailableWebScriptAnalysis = Extract<
   { readonly status: "unavailable" }
 >;
 
-/**
- * The control a script result can record: a registered setting, or a request
- * parameter named by its contract field. An environment control is not a
- * result-side reference, so its error keeps only the detail.
- */
 const recordedLimit = (
   limit: AnalysisError["limit"],
 ): UnavailableWebScriptAnalysis["limit"] =>
@@ -259,11 +244,6 @@ const recordedLimit = (
         ? limit
         : undefined;
 
-/**
- * The detail and structured recovery an unavailable script states for the
- * error that stopped its analysis, such as a resource refusal or a per-script
- * deadline.
- */
 export const unavailableWebScriptRecovery = (
   error: AnalysisError,
 ): Pick<UnavailableWebScriptAnalysis, "detail" | "limit" | "remediation"> => {

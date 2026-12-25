@@ -239,8 +239,6 @@ const server = createServer((socket) => {
           ]),
         );
       } else if (request.method === "unattributed_invalid_request") {
-        // The real bridge answers on reserved id 0 when it cannot read a
-        // request's id, for example a frame that is not JSON.
         send({
           id: 0,
           error: {
