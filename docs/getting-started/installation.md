@@ -98,6 +98,9 @@ shown by `nix profile list`.
 
 When you run setup from a Nix profile or the NixOS system path, REA
 registers that executable directly if it can verify the packaged launcher.
+If you start setup through a symlink to the profile's `bin` directory,
+REA saves the command in the selected profile. Removing the directory
+link later leaves the saved command usable.
 Running setup from the same package in the Nix store keeps the verified
 profile command. A different package can still trigger a refresh.
 The client follows the active generation's CLI and Node.js together after
