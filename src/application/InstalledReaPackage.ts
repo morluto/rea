@@ -157,10 +157,9 @@ const linkTarget = (path: string): string | undefined => {
   try {
     const name = basename(path);
     if (!name || name === "." || name === "..") return undefined;
-    // Read the leaf and resolve its relative target against the same directory.
-    const parent = realpathSync(dirname(path));
-    const target = readlinkSync(join(parent, name));
-    return isAbsolute(target) ? target : join(parent, target);
+    const physicalParent = realpathSync(dirname(path));
+    const target = readlinkSync(join(physicalParent, name));
+    return isAbsolute(target) ? target : join(physicalParent, target);
   } catch {
     return undefined;
   }
