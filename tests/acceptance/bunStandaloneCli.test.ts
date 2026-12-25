@@ -124,7 +124,19 @@ cliTest(
       },
     });
     section.writeBigUInt64LE(BigInt(payload.length + 1));
-    expect(await inspect()).toMatchObject({
+    const truncatedMacho = machoBunSection(section);
+    await writeFile(source, truncatedMacho);
+    const cliTruncated = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        source,
+        "--artifact-limits",
+        limits,
+        "--json",
+      ],
+    });
+    expect(cliTruncated.exitCode, cliTruncated.stderr).toBe(1);
+    expect(cliTruncated.json).toMatchObject({
       code: "unsupported_target",
       retryable: false,
       retry_class: "never",
@@ -132,6 +144,10 @@ cliTest(
         path: source,
         failure_kind: "truncated",
         format: "bun-standalone",
+        offset: truncatedMacho.length - section.length,
+        field: "mach-o-section",
+        available_bytes: payload.length + 8,
+        required_bytes: payload.length + 9,
       },
     });
   },

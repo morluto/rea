@@ -28,7 +28,6 @@ import {
   advertiseToolInput,
   type AdvertisedToolPresentation,
 } from "../contracts/advertisedTool.js";
-import type { createCatalogIdentity } from "../contracts/catalog/catalogIdentity.js";
 import {
   hasGuaranteedObjectOutputRoot,
   omitAdvertisedOutputJsonSchema,
@@ -47,7 +46,11 @@ import {
 } from "./ToolResultDelivery.js";
 import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
-import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
+import {
+  DISCOVER_TOOLS,
+  progressiveCatalogIdentity,
+  type CatalogIdentity,
+} from "../contracts/catalog/catalogDiscovery.js";
 import { ProgressiveToolCatalog } from "./ProgressiveToolCatalog.js";
 import type {
   ToolAdmission,
@@ -133,7 +136,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   analysisSettings: AnalysisSettings | undefined;
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
   toolAdmission: ToolAdmission | undefined;
-  private identity: ReturnType<typeof createCatalogIdentity> | undefined;
+  private identity: CatalogIdentity | undefined;
+  private progressiveIdentity: CatalogIdentity | undefined;
 
   registerCloseHook(
     close: () => Promise<void>,
@@ -207,10 +211,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     throw new AggregateError(failures, message);
   }
 
-  get catalogIdentity(): ReturnType<typeof createCatalogIdentity> {
+  get catalogIdentity(): CatalogIdentity {
     if (this.identity === undefined)
       throw new Error("MCP catalog identity has not been configured");
-    return this.progressiveCatalog?.identity ?? this.identity;
+    if (this.progressiveCatalog === undefined) return this.identity;
+    return (this.progressiveIdentity ??= progressiveCatalogIdentity(
+      this.identity,
+    ));
   }
 
   enableProgressiveCatalog(): void {
@@ -233,7 +240,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
       this.registrations,
       adapter,
-      this.catalogIdentity,
       (change) => {
         this.catalogChangeDepth++;
         try {
@@ -273,7 +279,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   attachRuntime(
     recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
     delivery: ToolResultDelivery,
-    identity: ReturnType<typeof createCatalogIdentity>,
+    identity: CatalogIdentity,
   ): void {
     if (
       this.identity !== undefined &&
@@ -283,6 +289,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     this.recordEvidence = recordEvidence;
     this.delivery = delivery;
     this.identity = identity;
+    this.progressiveIdentity = undefined;
   }
 
   protected promptCompletion: PromptCompletionSource | undefined;
@@ -317,7 +324,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     outputSchemaProfile:
       | McpOutputSchemaProfile
       | "recorded" = resolveMcpOutputSchemaProfile(undefined),
-    identity?: ReturnType<typeof createCatalogIdentity>,
+    identity?: CatalogIdentity,
     private readonly toolScope?: {
       readonly families: ReadonlySet<string> | undefined;
       readonly familyForTool: (name: string) => ToolFamilyId | undefined;

@@ -428,12 +428,8 @@ const parseNodes = async (
     } catch (cause: unknown) {
       throw malformedArtifact(
         "unityfs",
-        "UnityFS node path is not valid UTF-8",
-        {
-          cause,
-          offset: cursor,
-          field: "node-path",
-        },
+        `UnityFS node path at decoded table offset ${String(cursor)} is not valid UTF-8`,
+        { cause, field: "node-path" },
       );
     }
     cursor = nameEnd + 1;

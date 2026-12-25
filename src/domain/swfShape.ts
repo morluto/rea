@@ -155,6 +155,7 @@ interface Edge {
 interface Paint {
   readonly attrs: string;
   readonly define?: (add: Append) => void;
+  readonly noClose?: boolean;
   readonly edges: Edge[];
 }
 
@@ -169,12 +170,15 @@ const reserve = (budget: Budget, size = 1, name = tagLimit) => {
 
 type Append = (chunk: string) => void;
 
-const gradient = (
+const paintStyle = (
   input: ShapeReader,
   work: Budget,
-  id: string,
-  kind: number,
+  attribute: "fill" | "stroke",
+  index: number,
 ): Paint => {
+  const kind = input.bits(8);
+  if (kind === 0) return { attrs: input.color(attribute), edges: [] };
+  const id = attribute + String(index + 1);
   if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
     throw new ShapeStop("unsupported");
   const matrix = input.matrix();
@@ -208,7 +212,7 @@ const gradient = (
       ? 'x1="-16384" y1="0" x2="16384" y2="0"'
       : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
   return {
-    attrs: `fill="url(#${id})"`,
+    attrs: `${attribute}="url(#${id})"`,
     edges: [],
     define(add) {
       add(
@@ -221,27 +225,47 @@ const gradient = (
   };
 };
 
+const strokeStyle = (
+  input: ShapeReader,
+  work: Budget,
+  index: number,
+): Paint => {
+  const width = input.short();
+  const flags = input.code === 83 ? input.bits(16) : 0;
+  const caps = ["round", "butt", "square"];
+  const cap = caps[flags >>> 14];
+  const end = caps[flags & 3];
+  const join = ["round", "bevel", "miter"][(flags >>> 12) & 3];
+  if (!cap || !end || !join || flags & 0xf8) throw new ShapeStop("malformed");
+  const scaling = (flags >>> 9) & 3;
+  if (cap !== end || flags & 0x100 || scaling === 1 || scaling === 2)
+    throw new ShapeStop("unsupported");
+  const miter = join === "miter" ? input.short() / 256 : undefined;
+  if (miter !== undefined && miter < 1) throw new ShapeStop("unsupported");
+  const limit = miter === undefined ? "" : ` stroke-miterlimit="${miter}"`;
+  const paint =
+    flags & 0x800
+      ? paintStyle(input, work, "stroke", index)
+      : { attrs: input.color("stroke"), edges: [] };
+  const thickness =
+    width && scaling === 0
+      ? `stroke-width="${width}"`
+      : `stroke-width="${width ? width / 20 : 1}" vector-effect="non-scaling-stroke"`;
+  return {
+    ...paint,
+    attrs: `fill="none" ${paint.attrs} ${thickness} stroke-linejoin="${join}" stroke-linecap="${cap}"${limit}`,
+    noClose: Boolean(flags & 4),
+  };
+};
+
 const styles = (input: ShapeReader, work: Budget, stroke: boolean) => {
   const count = input.count();
   reserve(work, count);
-  return Array.from({ length: count }, (_, index): Paint => {
-    if (!stroke) {
-      const kind = input.bits(8);
-      return kind === 0
-        ? { attrs: input.color("fill"), edges: [] }
-        : gradient(input, work, `fill${String(index + 1)}`, kind);
-    }
-    const width = input.short();
-    if (input.code === 83 && input.bits(16) !== 0)
-      throw new ShapeStop("unsupported");
-    const thickness = width
-      ? `stroke-width="${width}"`
-      : 'stroke-width="1" vector-effect="non-scaling-stroke"';
-    return {
-      attrs: `fill="none" ${input.color("stroke")} ${thickness} stroke-linejoin="round" stroke-linecap="round"`,
-      edges: [],
-    };
-  });
+  return Array.from({ length: count }, (_, index): Paint =>
+    stroke
+      ? strokeStyle(input, work, index)
+      : paintStyle(input, work, "fill", index),
+  );
 };
 
 const select = (styles: Paint[], index: number) => {
@@ -326,7 +350,7 @@ function* contours(edges: Edge[]) {
   }
 }
 
-function* lines(edges: Edge[]) {
+function* lines(edges: Edge[], noClose = false) {
   let start: string | undefined, last: string | undefined;
   for (const edge of edges) {
     if (edge.from !== last) {
@@ -335,7 +359,7 @@ function* lines(edges: Edge[]) {
     }
     yield segment(edge);
     last = edge.to;
-    if (last === start) {
+    if (!noClose && last === start) {
       yield "Z";
       last = undefined;
     }
@@ -366,12 +390,14 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   const draw = (paints: Paint[], path: typeof lines) => {
     for (const paint of paints) {
       if (!paint.edges.length) continue;
-      paint.define?.(add);
       add(`  <path ${paint.attrs} d="`);
-      for (const part of path(paint.edges)) add(part);
+      for (const part of path(paint.edges, paint.noClose)) add(part);
       add('"/>\n');
     }
   };
+  for (const group of [fills, strokes]) {
+    for (const paint of group) if (paint.edges.length) paint.define?.(add);
+  }
   draw(fills, contours);
   draw(strokes, lines);
   add("</svg>\n");
