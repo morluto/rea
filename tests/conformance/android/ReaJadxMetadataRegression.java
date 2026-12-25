@@ -423,7 +423,7 @@ public class ReaJadxMetadataRegression {
     options.jobs = 1;
     options.outputDexFile = output.resolve("jna-bindings.dex").toString();
     List<String> inputs = new ArrayList<>();
-    for (String name : List.of("DirectLibrary", "Names", "MappedLibrary", "Loader", "Instance"))
+    for (String name : List.of("DirectLibrary", "Names", "MappedLibrary", "SubMappedLibrary", "Loader", "Instance"))
       inputs.add(sources.resolve(name + ".smali").toString());
     require(Smali.assemble(options, inputs), "JNA fixture assembly failed");
     Path apk = output.resolve("jna-bindings.apk");
@@ -437,11 +437,13 @@ public class ReaJadxMetadataRegression {
         "JNA inventory was incomplete: " + result);
     require(new HashSet<>(nativeIdentities(result)).equals(Set.of(
         "fixture.DirectLibrary.direct_call(J)I", "fixture.Instance.instance_call()V",
-        "fixture.MappedLibrary.mapped_call(I)I")), "JNA declarations changed: " + result);
+        "fixture.MappedLibrary.mapped_call(I)I", "fixture.SubMappedLibrary.sub_call()V")),
+        "JNA declarations changed: " + result);
     for (JsonElement value : result.getAsJsonArray("methods")) {
       JsonObject method = value.getAsJsonObject();
+      String cls = method.get("class_name").getAsString();
       require(method.has("declared_as")
-          == method.get("class_name").getAsString().equals("fixture.MappedLibrary"),
+          == (cls.equals("fixture.MappedLibrary") || cls.equals("fixture.SubMappedLibrary")),
           "JNA interface methods were not separated from native methods");
     }
     Map<String, String> found = new TreeMap<>();
@@ -459,7 +461,8 @@ public class ReaJadxMetadataRegression {
         "interface[\"fixture.MappedLibrary\"][\"first\",\"second\",\"third\"][][]false",
         "fixture.Loader.withOptions",
         "interface[][][\"A parameter of the method\"][\"A parameter of the method\"]true",
-        "fixture.Instance.bind", "direct[\"fixture.Instance\"][\"opened\"][][]false"));
+        "fixture.Instance.bind", "direct[\"fixture.Instance\"][\"opened\"][][]false",
+        "fixture.Instance.bindWithOptions", "direct[\"fixture.Instance\"][\"opened_opts\"][][]true"));
     require(found.equals(expected), "JNA registrations changed: " + found);
     System.out.println("JNA_REGISTRATION_REGRESSION_PASS branches=true helper=true parameters=true native_library=true");
   }

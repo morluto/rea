@@ -103,6 +103,11 @@ const isScanAllowance = (
   cause instanceof BinaryResourceFailure ||
   (cause instanceof ElfPointerRelocationFailure && cause.kind === "limit");
 
+const markPartial = (
+  status: AndroidJniLibraryFacts["coverage"]["exports_status"],
+): AndroidJniLibraryFacts["coverage"]["exports_status"] =>
+  status === "complete" ? "partial" : status;
+
 export const inspectAndroidJniLibrary = async (
   bytes: Buffer,
   options: {
@@ -194,7 +199,7 @@ export const inspectAndroidJniLibrary = async (
       )
         continue;
       if (row.type !== "function") {
-        exportsStatus = "partial";
+        exportsStatus = markPartial(exportsStatus);
         unknowns.add(
           "Non-function or IFUNC exports with a JNI or JNA name are not direct implementation addresses",
         );
@@ -207,7 +212,7 @@ export const inspectAndroidJniLibrary = async (
       )
         continue;
       if (row.version === "unknown") {
-        exportsStatus = "partial";
+        exportsStatus = markPartial(exportsStatus);
         unknowns.add(
           "Export version applicability is unknown; unresolved versions are not emitted as available bindings",
         );
@@ -223,7 +228,7 @@ export const inspectAndroidJniLibrary = async (
           cause instanceof BinaryMappingFailure &&
           cause.reason === "unmapped"
         ) {
-          exportsStatus = "partial";
+          exportsStatus = markPartial(exportsStatus);
           unknowns.add(
             "Some JNI or JNA function exports are outside executable file-backed PT_LOAD ranges",
           );
@@ -340,7 +345,7 @@ export const inspectAndroidJniLibrary = async (
               "JNI string decoding exceeds the 64 MiB work allowance",
             );
           if (overlay.hasWrites(address, raw.length + 1)) {
-            tablesStatus = "partial";
+            tablesStatus = markPartial(tablesStatus);
             unknowns.add(
               "Some candidate strings overlap relocation writes; their text is not established by stored bytes",
             );
@@ -352,7 +357,7 @@ export const inspectAndroidJniLibrary = async (
           stringWork += scanned ? allowance + 1 : 1;
         } else if (isBinaryStringReadLimit(cause)) {
           stringWork += allowance + 1;
-          tablesStatus = "partial";
+          tablesStatus = markPartial(tablesStatus);
           unknowns.add(
             `Some JNI candidate strings exceeded the ${String(cause.failure.limit.maximum)}-byte NUL-termination read allowance; omitted entries remain unknown`,
           );
@@ -390,7 +395,7 @@ export const inspectAndroidJniLibrary = async (
             !section.file_backed ||
             section.type === 8
           ) {
-            tablesStatus = "partial";
+            tablesStatus = markPartial(tablesStatus);
             unknowns.add(
               "Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown",
             );
@@ -409,7 +414,7 @@ export const inspectAndroidJniLibrary = async (
               cause instanceof BinaryMappingFailure &&
               cause.reason === "unmapped"
             ) {
-              tablesStatus = "partial";
+              tablesStatus = markPartial(tablesStatus);
               unknowns.add(
                 "Some allocated writable section bytes are not file-backed in PT_LOAD; table coverage there is unknown",
               );
@@ -508,13 +513,12 @@ export const inspectAndroidJniLibrary = async (
       }
     } catch (cause) {
       if (!isScanAllowance(cause)) throw cause;
-      tablesStatus = "partial";
+      tablesStatus = markPartial(tablesStatus);
       unknowns.add(
         `${cause.message}; exports and the tables found before this limit are kept`,
       );
     }
-    if (overlay.unresolved.size !== 0 && tablesStatus === "complete")
-      tablesStatus = "partial";
+    if (overlay.unresolved.size !== 0) tablesStatus = markPartial(tablesStatus);
     const onLoad = rawExports.exports.some((row) => row.name === "JNI_OnLoad");
     if (onLoad && tables.length === 0)
       unknowns.add(

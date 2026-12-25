@@ -332,6 +332,7 @@ class ReaJadxBridge {
   private static final class JnaTrace {
     final TreeSet<String> values = new TreeSet<>();
     final TreeSet<String> unknowns = new TreeSet<>();
+    boolean customOptions;
   }
 
   private static final class JnaScan {
@@ -409,6 +410,7 @@ class ReaJadxBridge {
         } else if (type.equals("Ljava/util/Map;")) options = true;
         slot++;
       }
+      options |= names.customOptions;
       if (!named) names.unknowns.add("The call names no library, so JNA searches the running process");
       if (!selected) classes.values.add(caller.getDefiningClass());
       Map<String, Object> row = new LinkedHashMap<>();
@@ -484,6 +486,8 @@ class ReaJadxBridge {
       if (target.getDefiningClass().equals(JNA + "NativeLibrary;") && target.getName().equals("getInstance")
           && !target.getParameterTypes().isEmpty()
           && target.getParameterTypes().get(0).toString().equals("Ljava/lang/String;")) {
+        for (CharSequence parameter : target.getParameterTypes())
+          if (parameter.toString().equals("Ljava/util/Map;")) result.customOptions = true;
         trace(code, index, argument(code.instructions().get(index), 0), result, depth);
         return;
       }
@@ -680,6 +684,7 @@ class ReaJadxBridge {
       inventory.manifestSplits = manifestSplitRequirements(archive, manifests);
       inventory.retainedBytes += 64L + 6L * inventory.manifestSplits.toString().length();
       long totalBytes = 0;
+      Set<String> knownJnaInterfaces = new HashSet<>(JNA_INTERFACES);
       for (DexZipEntry item : dexEntries) {
         checkNativeInterrupted();
         ZipEntry entry = item.entry();
@@ -698,6 +703,12 @@ class ReaJadxBridge {
         try {
           DexBackedDexFile dex = new NativeDex(readNativeDex(archive, entry));
           var classes = dex.getClassSection();
+          Map<String, List<String>> interfaceSupers = new HashMap<>();
+          for (int classIndex = 0; classIndex < classes.size(); classIndex++) {
+            DexBackedClassDef cls = classes.get(classIndex);
+            if ((cls.getAccessFlags() & 0x200) != 0 && !cls.getInterfaces().isEmpty())
+              interfaceSupers.put(cls.getType(), cls.getInterfaces());
+          }
           JnaScan jna = new JnaScan(dex, inventory, path);
           for (int classIndex = 0; classIndex < classes.size(); classIndex++) {
             checkNativeInterrupted();
@@ -707,7 +718,8 @@ class ReaJadxBridge {
               throw new IllegalArgumentException("Class definition has no reference type");
             String className = null;
             boolean jnaInterface = (cls.getAccessFlags() & 0x200) != 0
-                && !type.startsWith(JNA) && cls.getInterfaces().stream().anyMatch(JNA_INTERFACES::contains);
+                && !type.startsWith(JNA)
+                && isJnaInterface(type, interfaceSupers, knownJnaInterfaces);
             for (int pass = 0; pass < 2; pass++) {
               Iterable<? extends DexBackedMethod> group =
                   pass == 0 ? cls.getDirectMethods(false) : cls.getVirtualMethods(false);
@@ -757,6 +769,29 @@ class ReaJadxBridge {
       throw new IllegalArgumentException("APK ZIP native declaration inventory could not finish its reader", failure);
     }
     return inventory.result();
+  }
+
+  private static boolean isJnaInterface(
+      String type,
+      Map<String, List<String>> supers,
+      Set<String> known) {
+    if (known.contains(type)) return true;
+    List<String> parents = supers.get(type);
+    if (parents == null || parents.isEmpty()) return false;
+    Set<String> visited = new HashSet<>();
+    ArrayDeque<String> pending = new ArrayDeque<>(parents);
+    visited.add(type);
+    while (!pending.isEmpty()) {
+      String current = pending.remove();
+      if (known.contains(current)) {
+        known.add(type);
+        return true;
+      }
+      if (!visited.add(current)) continue;
+      List<String> next = supers.get(current);
+      if (next != null) pending.addAll(next);
+    }
+    return false;
   }
 
   private ManifestSnapshot manifest(JadxSession current) {
