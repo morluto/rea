@@ -20,3 +20,19 @@ it.each([
     { kind: "network", value, mechanism: `graphql:${type}` },
   ]);
 });
+
+it.each([
+  "query Search($term) { search { id } }",
+  "query Search @cached(ttl) { search { id } }",
+  "query Search @cached() { search { id } }",
+])("uses GraphQL grammar to reject a malformed header: %s", (document) => {
+  expect(graphqlEndpoints(document)).toEqual([]);
+});
+
+it("keeps an operation with a valid header and a partial selection", () => {
+  expect(
+    graphqlEndpoints(
+      'query Search($input: Filter = { q: "(" }) @cached(ttl: 10) { search',
+    ),
+  ).toEqual([{ kind: "network", value: "Search", mechanism: "graphql:query" }]);
+});

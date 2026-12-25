@@ -1,4 +1,6 @@
 import * as t from "@babel/types";
+import { GraphQLError, Lexer, Source, TokenKind, parse } from "graphql";
+import { isHostLimitFailure } from "../parseFailure.js";
 import { addToMapSet } from "../addToMapSet.js";
 import {
   unwrapJavaScriptExpression,
@@ -85,46 +87,6 @@ const skipGraphqlIgnored = (text: string, start: number): number => {
   return index;
 };
 
-const HEX = String.raw`[\dA-Fa-f]`;
-const SCALAR_HEX = `(?:[\\dA-Ca-cEFef]${HEX}{3}|[Dd][0-7]${HEX}{2})`;
-const SURROGATE_PAIR = String.raw`[Dd][89ABab]${HEX}{2}\\u[Dd][C-Fc-f]${HEX}{2}`;
-const CODE_POINT = `(?=${HEX}{1,8}\\})0*(?:${HEX}{1,3}|${SCALAR_HEX}|(?:[1-9A-Fa-f]|10)${HEX}{4})`;
-const GRAPHQL_ESCAPE = new RegExp(
-  String.raw`\\(?:["\\/bfnrt]|u(?:${SCALAR_HEX}|${SURROGATE_PAIR}|\{${CODE_POINT}\}))`,
-  "uy",
-);
-const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
-
-const graphqlStringEnd = (text: string, start: number): number | undefined => {
-  if (text.startsWith('"""', start)) {
-    let close = text.indexOf('"""', start + 3);
-    while (close !== -1 && text.charAt(close - 1) === "\\")
-      close = text.indexOf('"""', close + 3);
-    return close === -1 ? undefined : close + 3;
-  }
-  let index = start + 1;
-  while (index < text.length) {
-    const character = text.charAt(index);
-    if (character === '"') return index + 1;
-    if (character === "\n" || character === "\r") return undefined;
-    if (character === "\\") {
-      GRAPHQL_ESCAPE.lastIndex = index;
-      if (!GRAPHQL_ESCAPE.test(text)) return undefined;
-      index = GRAPHQL_ESCAPE.lastIndex;
-    } else index += 1;
-  }
-  return undefined;
-};
-
-const skipGraphqlDescription = (text: string, start: number): number => {
-  const index = skipGraphqlIgnored(text, start);
-  if (text.charAt(index) !== '"') return index;
-  const end = graphqlStringEnd(text, index);
-  return end === undefined || UNPAIRED_SURROGATE.test(text.slice(index, end))
-    ? index
-    : skipGraphqlIgnored(text, end);
-};
-
 const graphqlNameAt = (
   text: string,
   index: number,
@@ -135,90 +97,76 @@ const graphqlNameAt = (
     : { value: name, end: index + name.length };
 };
 
-const graphqlSelectionAt = (text: string, start: number): boolean => {
-  let index = skipGraphqlIgnored(text, start);
+const startsGraphqlSelection = (lexer: Lexer): boolean => {
   for (;;) {
-    if (graphqlNameAt(text, index) !== undefined) return true;
-    if (!text.startsWith("...", index)) return false;
-    index = skipGraphqlIgnored(text, index + 3);
-    const fragment = graphqlNameAt(text, index);
-    if (fragment !== undefined)
-      return (
-        fragment.value !== "on" ||
-        graphqlNameAt(text, skipGraphqlIgnored(text, fragment.end)) !==
-          undefined
-      );
-    if (text.charAt(index) === "@")
-      return (
-        graphqlNameAt(text, skipGraphqlIgnored(text, index + 1)) !== undefined
-      );
-    if (text.charAt(index) !== "{") return false;
-    index = skipGraphqlIgnored(text, index + 1);
+    const first = lexer.advance();
+    if (first.kind === TokenKind.NAME) return true;
+    if (first.kind !== TokenKind.SPREAD) return false;
+    const fragment = lexer.advance();
+    if (fragment.kind === TokenKind.NAME && fragment.value !== "on")
+      return true;
+    if (fragment.kind === TokenKind.NAME || fragment.kind === TokenKind.AT)
+      return lexer.advance().kind === TokenKind.NAME;
+    if (fragment.kind !== TokenKind.BRACE_L) return false;
   }
 };
 
-const graphqlParenthesisEnd = (
-  text: string,
-  start: number,
-): number | undefined => {
-  let depth = 1;
-  let index = start + 1;
-  while (index < text.length) {
-    index = skipGraphqlIgnored(text, index);
-    if (text.charAt(index) === '"') {
-      const end = graphqlStringEnd(text, index);
-      if (end === undefined) return undefined;
-      index = end;
-    } else {
-      if (text.charAt(index) === "(") depth += 1;
-      else if (text.charAt(index) === ")" && (depth -= 1) === 0)
-        return index + 1;
-      index += 1;
-    }
+const graphqlSelectionStart = (lexer: Lexer): number | undefined => {
+  let token = lexer.advance();
+  if (
+    token.kind !== TokenKind.PAREN_L &&
+    token.kind !== TokenKind.AT &&
+    token.kind !== TokenKind.BRACE_L
+  )
+    return undefined;
+  let parentheses = 0;
+  while (token.kind !== TokenKind.EOF) {
+    if (token.kind === TokenKind.BRACE_L && parentheses === 0)
+      return token.start;
+    if (token.kind === TokenKind.PAREN_L) parentheses += 1;
+    if (token.kind === TokenKind.PAREN_R) parentheses -= 1;
+    token = lexer.advance();
   }
   return undefined;
-};
-
-const graphqlDirectivesEnd = (
-  text: string,
-  start: number,
-): number | undefined => {
-  let index = start;
-  while (text.charAt(index) === "@") {
-    const directive = graphqlNameAt(text, skipGraphqlIgnored(text, index + 1));
-    if (directive === undefined) return undefined;
-    index = skipGraphqlIgnored(text, directive.end);
-    if (text.charAt(index) === "(") {
-      const end = graphqlParenthesisEnd(text, index);
-      if (end === undefined) return undefined;
-      index = skipGraphqlIgnored(text, end);
-    }
-  }
-  return index;
 };
 
 const graphqlOperationFromText = (
   text: string,
 ): JavaScriptRpcEndpoint | undefined => {
-  const type = graphqlNameAt(text, skipGraphqlDescription(text, 0));
-  if (type === undefined || !GRAPHQL_OPERATION_TYPES.has(type.value))
-    return undefined;
-  const name = graphqlNameAt(text, skipGraphqlIgnored(text, type.end));
-  if (name === undefined) return undefined;
-  let index = skipGraphqlIgnored(text, name.end);
-  if (text.charAt(index) === "(") {
-    if (text.charAt(skipGraphqlDescription(text, index + 1)) !== "$")
+  if (!/\b(?:query|mutation|subscription)\b/u.test(text)) return undefined;
+  try {
+    const lexer = new Lexer(new Source(text));
+    let type = lexer.advance();
+    if (type.kind === TokenKind.STRING || type.kind === TokenKind.BLOCK_STRING)
+      type = lexer.advance();
+    if (
+      type.kind !== TokenKind.NAME ||
+      type.value === undefined ||
+      !GRAPHQL_OPERATION_TYPES.has(type.value)
+    )
       return undefined;
-    const end = graphqlParenthesisEnd(text, index);
-    if (end === undefined) return undefined;
-    index = skipGraphqlIgnored(text, end);
+    if (lexer.advance().kind !== TokenKind.NAME) return undefined;
+
+    const selection = graphqlSelectionStart(lexer);
+    if (selection === undefined || !startsGraphqlSelection(lexer))
+      return undefined;
+
+    // Validate the real header even when an interpolated selection tail is unavailable.
+    const [definition] = parse(`${text.slice(0, selection)}{ _ }`, {
+      noLocation: true,
+    }).definitions;
+    return definition?.kind === "OperationDefinition" &&
+      definition.name !== undefined
+      ? {
+          value: definition.name.value,
+          mechanism: `graphql:${definition.operation}`,
+        }
+      : undefined;
+  } catch (cause) {
+    if (cause instanceof GraphQLError || isHostLimitFailure(cause))
+      return undefined;
+    throw cause;
   }
-  const directivesEnd = graphqlDirectivesEnd(text, index);
-  if (directivesEnd === undefined) return undefined;
-  index = directivesEnd;
-  if (text.charAt(index) !== "{" || !graphqlSelectionAt(text, index + 1))
-    return undefined;
-  return { value: name.value, mechanism: `graphql:${type.value}` };
 };
 
 const graphqlOperationFromDocumentNode = (
