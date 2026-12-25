@@ -99,6 +99,30 @@ it("reuses one real owned analyzer while retaining distinct source identities an
   }
 });
 
+it("reports the resource limit when a GraphQL operation header exhausts the parser stack", async () => {
+  const worker = new JavaScriptAnalysisWorker({
+    heapMb: 128,
+    timeoutMs: 30_000,
+  });
+  const nestedDefault = `${"[".repeat(16_000)}0${"]".repeat(16_000)}`;
+  const operation = `query Search($input: Filter = ${nestedDefault}) { search }`;
+  try {
+    const result = await worker.analyze(
+      source("graphql.js", `const document = ${JSON.stringify(operation)};`),
+      { nodes: 100, unknowns: 100 },
+    );
+    if (result.ok)
+      throw new Error("expected a GraphQL parser resource failure");
+    expect(result.error.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      resource: "memory",
+      reason: expect.stringContaining("Maximum call stack size exceeded"),
+    });
+  } finally {
+    await worker.close();
+  }
+});
+
 it("applies a changed member-mutation allowance to the next analysis on the same scope", async () => {
   const scope = new ArtifactResourceScope();
   const file = source(

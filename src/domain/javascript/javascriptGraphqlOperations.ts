@@ -1,6 +1,5 @@
 import * as t from "@babel/types";
 import { GraphQLError, Lexer, Source, TokenKind, parse } from "graphql";
-import { isHostLimitFailure } from "../parseFailure.js";
 import { addToMapSet } from "../addToMapSet.js";
 import {
   unwrapJavaScriptExpression,
@@ -162,8 +161,7 @@ const graphqlOperationFromText = (
         }
       : undefined;
   } catch (cause) {
-    if (cause instanceof GraphQLError || isHostLimitFailure(cause))
-      return undefined;
+    if (cause instanceof GraphQLError) return undefined;
     throw cause;
   }
 };
