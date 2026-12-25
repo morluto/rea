@@ -2308,6 +2308,28 @@ it.each([
   expect(await classifyPaths([path])).toMatchObject(expected);
 });
 
+it("selects hosted checks for shared verifier run changes", async () => {
+  expect(await classifyPaths(["scripts/lib/verifier-run.mjs"])).toMatchObject({
+    package: true,
+    readiness: true,
+    ghidra_bridge: true,
+    agentenv: true,
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    evm: true,
+    go_binary: true,
+    packet_capture: true,
+    recorded_crash: true,
+    signal_recording: true,
+    web_network: true,
+    web_runtime: true,
+    web_source_map: true,
+    javascript_recovery: false,
+    sqlite: false,
+  });
+});
+
 it("scopes package script edits while retaining broad dependency checks", async () => {
   const { directory } = await fixture();
   const before = {
@@ -2907,16 +2929,45 @@ const stepRuns = z.object({
   ),
 });
 
-it("selects the JVM source workflow when its MCP results helper changes", async () => {
+it("selects the JVM source workflow when its shared verifier helpers change", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
   expect(
-    pull_request.paths.some((path) =>
-      matchesGlob("scripts/lib/mcp-verifier-results.mjs", path),
+    [
+      "scripts/lib/mcp-verifier-results.mjs",
+      "scripts/lib/verifier-run.mjs",
+    ].every((helper) =>
+      pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
   ).toBe(true);
+});
+
+it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
+  const workflow = stepRuns.parse(
+    await workflowFile("real-client-registration.yml"),
+  );
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  for (const [path, expected] of [
+    ["src/cli.ts", true],
+    ["src/cliOneShot.ts", true],
+    ["src/main.ts", true],
+    ["src/main/DrainingStdioTransport.ts", true],
+    ["src/server/createServer.ts", true],
+    ["src/main/DrainingStdioTransport.test.ts", false],
+    ["src/server/createServer.test.ts", false],
+    ["docs/getting-started/cli.md", false],
+  ] as const) {
+    const matched = pull_request.paths.findLast((pattern) =>
+      matchesGlob(path, pattern.startsWith("!") ? pattern.slice(1) : pattern),
+    );
+    expect(matched !== undefined && !matched.startsWith("!"), path).toBe(
+      expected,
+    );
+  }
 });
 
 it("runs the browser request journey in the real browser lane", async () => {

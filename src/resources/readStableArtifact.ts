@@ -9,7 +9,10 @@ import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { ByteSource } from "../domain/byteSource.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import {
+  assertArtifactReadLength,
+  ArtifactReaderFailure,
+} from "./ArtifactReader.js";
 import { budgetArtifactReads } from "./artifactReadBudget.js";
 import type { ArtifactReadBudget } from "../domain/artifactReadBudget.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
@@ -207,12 +210,7 @@ export const readAdmittedRange = async (
   length: number,
 ): Promise<Buffer> => {
   const bytes = await source.readRange(offset, length);
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      `${format} read at offset ${String(offset)} ended before its ${String(length)} admitted bytes.`,
-      { integrityCheck: "read-coverage" },
-    );
+  assertArtifactReadLength(format, offset, length, bytes.length);
   return bytes;
 };
 
