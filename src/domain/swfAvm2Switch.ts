@@ -143,11 +143,11 @@ export class Avm2Switch {
     const source = this.source;
     if (next !== undefined && input.offset > next)
       throw new ScriptStop("malformed", next);
-    if (this.parent) throw new ScriptStop("unsupported", source.offset);
     const last = input.reader.bytes.length - 1;
     const exit =
       target === last && input.reader.u8(last) === 0x47 ? "returnvoid" : target;
     if (
+      (this.parent && (target === this.#end || exit === "returnvoid")) ||
       (this.#end !== undefined && target > this.#end) ||
       (exit !== "returnvoid" &&
         (target <= this.#arms.at(-1)![0] || target >= last)) ||
@@ -180,7 +180,7 @@ export class Avm2Switch {
         )
       )
         throw new ScriptStop("unsupported", this.#deadExit.jump);
-      if (this.parent) {
+      if (this.parent && this.#exit === undefined) {
         if (this.#end !== undefined && input.offset > this.#end)
           throw new ScriptStop("malformed", this.#end);
         this.#finish();
