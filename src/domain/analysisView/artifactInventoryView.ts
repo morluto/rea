@@ -43,7 +43,6 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { AnalysisViewProjection } from "./analysisViewProjection.js";
 import {
   assertOwnedView,
   type AdmittedView,
@@ -340,7 +339,10 @@ export const projectArtifactInventoryView = (
 export function* prepareRankedArtifactOccurrencesProjector(
   parent: AnalysisViewParent,
   view: OccurrenceView,
-): Generator<void, AnalysisViewProjection["project"] | undefined> {
+): Generator<
+  void,
+  (() => ReturnType<typeof projectArtifactInventoryView>) | undefined
+> {
   if (
     parent.operation !== "inventory_artifact" &&
     parent.operation !== "inspect_artifact"
