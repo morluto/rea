@@ -912,6 +912,48 @@ it("checks the decoded buffer length before allocating the WAV", () => {
   const parsed = decode(movie, movie.length, 53);
   if (!parsed.ok) throw new Error(parsed.error.message);
   expect(parsed.value.sounds[0]?.bytes.toString("hex")).toBe("0000001e");
+  expect(parsed.value.sounds[0]?.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: 53,
+      required_at_least: 54,
+    },
+  ]);
+});
+
+it("identifies both limits before falling back to the unconverted sound", () => {
+  const movie = swfMovie([pcm(0x30, 3, [0, 128, 255])]);
+  const parsed = decode(movie, movie.length, 47, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: movie.length,
+  });
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.sounds[0]).toMatchObject({
+    bytes: Buffer.from([0, 128, 255]),
+    metadata: {
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.swf.movie_bytes",
+          effective: movie.length,
+          required_at_least: 48,
+        },
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: 47,
+          required_at_least: 48,
+        },
+      ],
+    },
+  });
+  const exact = decode(movie, movie.length, 48, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: 48,
+  });
+  if (!exact.ok) throw new Error(exact.error.message);
+  expect(exact.value.sounds[0]?.bytes.length).toBe(48);
+  expect(exact.value.sounds[0]?.metadata).not.toHaveProperty(
+    "conversion_limits",
+  );
 });
 
 it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
@@ -925,6 +967,7 @@ it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
   if (!parsed.ok) throw new Error(parsed.error.message);
   for (const { metadata, bytes } of parsed.value.sounds) {
     expect(metadata).not.toHaveProperty("wave_rate_hz");
+    expect(metadata).not.toHaveProperty("conversion_limits");
     expect([...bytes]).toEqual([9, 1]);
   }
 });
@@ -939,6 +982,16 @@ it.each(["FWS", "CWS"] as const)(
     if (!parsed.ok) throw new Error(parsed.error.message);
     expect(parsed.value.sounds.map((s) => s.bytes.length)).toEqual([46, 1]);
     expect(parsed.value.sounds[1]?.metadata).not.toHaveProperty("wave_rate_hz");
+    expect(parsed.value.sounds[0]?.metadata).not.toHaveProperty(
+      "conversion_limits",
+    );
+    expect(parsed.value.sounds[1]?.metadata.conversion_limits).toEqual([
+      {
+        parameter: "artifact_limits.expanded_bytes",
+        effective: headerCharge + 46,
+        required_at_least: headerCharge + 92,
+      },
+    ]);
   },
 );
 

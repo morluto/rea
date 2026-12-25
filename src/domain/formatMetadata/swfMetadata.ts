@@ -89,6 +89,22 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   amf: amfPacket.exactOptional(),
 });
 
+const conversionLimits = z
+  .array(
+    z.strictObject({
+      parameter: z.enum([
+        "artifact_limits.swf.tag_count",
+        "artifact_limits.swf.movie_bytes",
+        "artifact_limits.expanded_bytes",
+      ]),
+      effective: z.int().nonnegative(),
+      required_at_least: z.int().positive(),
+    }),
+  )
+  .min(1)
+  .max(2);
+export type SwfConversionLimits = z.infer<typeof conversionLimits>;
+
 export const swfImageMetadataSchema = z.strictObject({
   kind: z.literal("swf-image"),
   tag_code: z.literal(21),
@@ -109,26 +125,13 @@ export const swfShapeMetadataSchema = z.strictObject({
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),
-  conversion_limits: z
-    .array(
-      z.strictObject({
-        parameter: z.enum([
-          "artifact_limits.swf.tag_count",
-          "artifact_limits.swf.movie_bytes",
-          "artifact_limits.expanded_bytes",
-        ]),
-        effective: z.int().nonnegative(),
-        required_at_least: z.int().positive(),
-      }),
-    )
-    .min(1)
-    .max(2)
-    .exactOptional(),
+  conversion_limits: conversionLimits.exactOptional(),
 });
 export type SwfShapeMetadata = z.infer<typeof swfShapeMetadataSchema>;
 
 export const swfSoundMetadataSchema = z.strictObject({
   kind: z.literal("swf-sound"),
+  conversion_limits: conversionLimits.exactOptional(),
   character_id: z.int().min(1).max(0xffff),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
