@@ -246,6 +246,7 @@ export type ProjectedErrorEncoding =
       readonly budgetBytes: number;
       readonly targetContent: boolean;
       readonly encoding: Extract<ToolResultEncoding, { readonly ok: false }>;
+      readonly inputDiagnostic?: string;
       readonly structuredContent: Readonly<Record<string, JsonValue>>;
     };
 

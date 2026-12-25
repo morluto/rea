@@ -11,6 +11,7 @@ import { expect, it, vi } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
@@ -255,8 +256,13 @@ it("suppresses a recovered error reply cancelled before its transport write", as
   const deliver = ToolResultDelivery.prototype.toErrorToolResult;
   const encoding = vi
     .spyOn(ToolResultDelivery.prototype, "toErrorToolResult")
-    .mockImplementationOnce(async function (this: ToolResultDelivery, ...args) {
-      await recovery.hold();
+    .mockImplementation(async function (this: ToolResultDelivery, ...args) {
+      const [error] = args;
+      if (
+        error instanceof AnalysisResourceConstraintError &&
+        error.resource === "transport"
+      )
+        await recovery.hold();
       return deliver.apply(this, args);
     });
   const offered = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
@@ -266,7 +272,10 @@ it("suppresses a recovered error reply cancelled before its transport write", as
     .callTool(invalidRequest, { signal: controller.signal })
     .catch((cause: unknown) => cause);
   try {
-    await recovery.reached(pending, "normalizing the validation error");
+    await recovery.reached(
+      pending,
+      "encoding the response limit after the SDK offers the validation error",
+    );
     const index = offered.mock.calls.findIndex(
       ([message]) =>
         isJSONRPCResultResponse(message) &&

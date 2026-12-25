@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestId } from "@modelcontextprotocol/server";
-import type { z } from "zod";
 
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -32,11 +31,6 @@ export class McpToolRequest {
       readonly select: ReturnType<typeof callerAnalysisParameters>;
     }
   >();
-  validation?: {
-    readonly issues: readonly z.core.$ZodIssue[];
-    readonly schema?: z.ZodType | undefined;
-    readonly input: unknown;
-  };
   deliverySelection?: {
     readonly detail: unknown;
     readonly pageable: boolean;
@@ -87,6 +81,12 @@ export class McpToolRequest {
     return (
       selection?.tool === tool ? selection.select(parameters) : parameters
     ) as Readonly<Record<string, JsonValue>>;
+  }
+
+  withCancellation(signal: AbortSignal | undefined): AbortSignal {
+    return signal === undefined
+      ? this.cancellation.signal
+      : AbortSignal.any([signal, this.cancellation.signal]);
   }
 
   get handlerStarted(): boolean {
@@ -165,9 +165,7 @@ export class McpToolRequest {
     try {
       held = session.withAdmittedAnalysis(
         operationName,
-        signal === undefined
-          ? this.cancellation.signal
-          : AbortSignal.any([signal, this.cancellation.signal]),
+        this.withCancellation(signal),
         async (analysis) => {
           resolveBinding(ok(analysis));
           try {
