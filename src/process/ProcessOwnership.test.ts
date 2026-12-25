@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupFailureFollowedSignal,
   cleanupOwnedProcessGroup,
+  verifyNoTokenOwnedProcesses,
   type ProcessIdentityObservation,
   type ProcessOwnershipHost,
   type ProcessTableEntry,
@@ -486,6 +487,71 @@ describe("withheld process evidence during cleanup", () => {
     });
     expect(signalGroup).not.toHaveBeenCalled();
   });
+});
+
+it("retains a missing group until a fresh listing confirms its membership", async () => {
+  const worker = processRow(200, 1, 200, "detached");
+  const unrelated = processRow(300, 1, 300, "unrelated");
+  const identities = identitiesWithRelations([worker, unrelated]);
+  let listed = true;
+  let exited = false;
+  const signalGroup = vi.fn(() => {
+    exited = true;
+  });
+  const adapter: ProcessOwnershipHost = {
+    listProcesses: async () =>
+      listed && !exited ? [worker, unrelated] : [unrelated],
+    processIdentities: async (rows) =>
+      new Map(
+        rows.map(({ pid }) => [
+          pid,
+          exited && pid === worker.pid
+            ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+            : identities.get(pid)!,
+        ]),
+      ),
+    environment: async (pid) => ({
+      REA_PROCESS_RUN_ID: pid === worker.pid ? ownership.runId : "foreign",
+    }),
+    signalGroup,
+  };
+  const owner = {
+    ...ownership,
+    sweepTokenOwnedProcesses: true as const,
+    sampledProcessGroupIds: [worker.processGroupId],
+  };
+  await expect(
+    verifyNoTokenOwnedProcesses(owner.runId, adapter, undefined, owner),
+  ).resolves.toMatchObject({ cleaned: false });
+  expect(owner.evidenceOwner.candidates).toContainEqual(
+    expect.objectContaining({
+      pid: worker.pid,
+      applicability: "token-verified",
+    }),
+  );
+
+  listed = false;
+  await expect(cleanupOwnedProcessGroup(owner, adapter)).resolves.toMatchObject(
+    {
+      cleaned: false,
+      failures: [
+        expect.objectContaining({
+          pid: worker.pid,
+          reason: "process-identity-unavailable",
+          diagnostic:
+            "retained process was omitted from the current process table",
+        }),
+      ],
+    },
+  );
+  expect(signalGroup).not.toHaveBeenCalled();
+
+  listed = true;
+  await expect(cleanupOwnedProcessGroup(owner, adapter)).resolves.toEqual({
+    cleaned: true,
+    signaled: true,
+  });
+  expect(signalGroup.mock.calls).toEqual([[worker.processGroupId, "SIGKILL"]]);
 });
 
 describe("sampled detached process groups during cleanup", () => {

@@ -1,3 +1,7 @@
+import {
+  artifactIntegrityClaimSchema,
+  type ArtifactIntegrityClaim,
+} from "../domain/artifactIntegrity.js";
 import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
@@ -82,6 +86,7 @@ import {
   heapRangeRefusal,
   parseXarTocXml,
   xarRecordCarriesData,
+  type XarChecksumRecord,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -114,6 +119,14 @@ const xarEntryMetadata = (
   gid: null,
   symlink_target: file.link,
 });
+
+const xarIntegrityClaim = (
+  checksum: XarChecksumRecord | null,
+): ArtifactIntegrityClaim | null =>
+  artifactIntegrityClaimSchema.safeParse({
+    algorithm: checksum?.algorithm,
+    digest: checksum?.value,
+  }).data ?? null;
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -741,7 +754,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       encrypted: false,
       byteOffset: heapStart + data.offset,
       byteLength: data.length,
-      declaredIntegrity: null,
+      declaredIntegrity: xarIntegrityClaim(data.extractedChecksum),
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,

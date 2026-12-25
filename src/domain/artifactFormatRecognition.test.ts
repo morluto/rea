@@ -22,6 +22,7 @@ import {
 } from "../../tests/fixtures/dotnetResources.js";
 import {
   recognizeArtifactFormat,
+  recognizeBoundedArtifactFormat,
   recognizesArtifactPrefix,
   type RecognizedArtifactFormat,
 } from "./artifactFormatRecognition.js";
@@ -714,13 +715,38 @@ it.each(["ex4", "ex5"] as const)(
   },
 );
 
-it("keeps a Godot pack whose content holds ustar at 257 without a valid tar header", () => {
-  const pack = buildGodotPck(2, [
-    { path: "a".repeat(153) + "ustar", data: Buffer.alloc(1024) },
-  ]);
-  expect(pack.subarray(257, 263).toString("latin1")).toBe("ustar\0");
-  expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
-});
+it.each([1, 211, 212, 1024])(
+  "keeps a Godot pack containing ustar at byte 257 with %i data bytes",
+  (length) => {
+    const pack = buildGodotPck(2, [
+      { path: "a".repeat(153) + "ustar", data: Buffer.alloc(length) },
+    ]);
+    expect(pack.subarray(257, 263).toString("latin1")).toBe("ustar\0");
+    expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: pack,
+        fileSize: pack.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("godot-pck");
+  },
+);
+
+it.each([
+  { field: "mode", offset: 100 },
+  { field: "checksum", offset: 148 },
+])(
+  "falls back to a short tar marker with an invalid $field only when no other format matches",
+  ({ offset }) => {
+    const header = tarHeader({ name: "example" }, 0).subarray(0, 300);
+    header[offset] = 0x39;
+    expect(recognize(header)).toMatchObject(recognizedFormat("tar"));
+    const archive = arArchive([{ name: "data.bin", data: Buffer.alloc(256) }]);
+    header.copy(archive, 100, 100);
+    expect(recognize(archive)).toMatchObject(recognizedFormat("ar"));
+  },
+);
 
 it.each([
   "PK\u0003\u0004notes",
@@ -735,6 +761,10 @@ it.each([
   "recognizes a tar whose first member name %j spells another format's magic",
   (name) => {
     const block = tarHeader({ name, zeroMetadata: true }, 0);
+    expect(recognize(block.subarray(0, 511))).toMatchObject(
+      recognizedFormat("tar"),
+    );
+
     expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
       recognizedFormat("tar"),
     );

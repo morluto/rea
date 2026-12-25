@@ -698,3 +698,29 @@ it.each([1, 2, 3, 4, 5])(
     ).not.toBe("wxapkg");
   },
 );
+
+it.each([true, false])(
+  "reports a short wxapkg at the smallest possible layout (count included: %s)",
+  async (includes) => {
+    const bytes = buildWxapkg([{ path: "app.js", data: "message" }], {
+      indexLengthIncludesFileCount: includes,
+    });
+    const tableEnd = includes ? 36 : 32;
+    for (const [length, field, requiredBytes] of [
+      [19, "member_table", tableEnd],
+      [tableEnd + 2, "data_region", tableEnd + 7],
+    ] as const) {
+      await withReader(bytes.subarray(0, length), async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            field,
+            offset: 0,
+            extent: { availableBytes: length, requiredBytes },
+          },
+        });
+      });
+    }
+  },
+);

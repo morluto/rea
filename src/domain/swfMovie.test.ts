@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { embeddedImages } from "../../tests/fixtures/swfImage.js";
+import { deflateSync } from "node:zlib";
+import {
+  embeddedImages,
+  splitImagePayload,
+} from "../../tests/fixtures/swfImage.js";
 import { swfShape, gradientShape } from "../../tests/fixtures/swfShape.js";
 
 import {
@@ -175,6 +179,155 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   },
 ];
 
+const mp3StreamHead = swfTag(18, Buffer.of(0x0e, 0x2f, 0x80, 4, 0xfe, 0xff));
+const streamBlock = swfTag(19, Buffer.of(0x40, 2, 3, 0, 0xff, 0xfb));
+const spriteStream = (...tags: Buffer[]) =>
+  swfTag(39, Buffer.concat([Buffer.of(11, 0, 2, 0), ...tags, swfTag(END)]));
+
+it("keeps the parent stream across sprite definitions and starts a new stream at the next header", () => {
+  const result = decode(
+    swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      spriteStream(
+        swfTag(45, Buffer.of(0x0f, 0x6a, 2, 0)),
+        swfTag(SHOW_FRAME),
+        swfTag(19, Buffer.of(9, 8, 7)),
+      ),
+      swfTag(19, Buffer.of(0, 0, 0xff, 0xff)),
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(0x0f, 0x30, 1, 0)),
+      swfTag(19, Buffer.of(128)),
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const streams = result.value.soundStreams;
+  expect(streams.map((s) => s.blocks.length)).toEqual([2, 1, 1]);
+  const first = streams[0]!.blocks[0]!;
+  expect(first.metadata).toMatchObject({
+    kind: "swf-sound-block",
+    normalized_header_offset: 16,
+    normalized_tag_offset: 24,
+    normalized_payload_offset: 30,
+    header_code: 18,
+    sprite_id: null,
+    frame: 1,
+    sound_format: 2,
+    channels: 2,
+    rate_code: 3,
+    sample_bits: 16,
+    samples_per_block: 1152,
+    latency_seek: -2,
+    sample_count: 576,
+    seek_samples: 3,
+  });
+  expect([...first.bytes]).toEqual([255, 251]);
+  expect(streams[0]!.blocks[1]).toMatchObject({
+    metadata: { sprite_id: null, frame: 2, sample_count: 0, seek_samples: -1 },
+  });
+  expect(streams[0]!.blocks[1]!.bytes.length).toBe(0);
+  const nested = streams[1]!.blocks[0]!;
+  expect(nested.metadata).toMatchObject({
+    header_code: 45,
+    sprite_id: 11,
+    frame: 2,
+    sound_format: 6,
+    channels: 1,
+    rate_code: 2,
+    sample_count: null,
+    seek_samples: null,
+    latency_seek: null,
+  });
+  expect([...nested.bytes]).toEqual([9, 8, 7]);
+  expect(streams[2]!.blocks[0]!.metadata).toMatchObject({
+    frame: 3,
+    sprite_id: null,
+    sound_format: 3,
+  });
+  const declared = formatMetadataDeclaration(first.metadata);
+  expect(declared).toEqual(
+    formatMetadataDeclaration({
+      ...first.metadata,
+      normalized_header_offset: 60,
+      normalized_tag_offset: 68,
+      normalized_payload_offset: 74,
+    }),
+  );
+  expect(declared).not.toEqual(
+    formatMetadataDeclaration({ ...first.metadata, latency_seek: 3 }),
+  );
+});
+
+it.each([
+  ["missing stream sample count", [swfTag(45, Buffer.of(0x0a, 0x3a, 8))]],
+  ["missing MP3 header latency", [swfTag(18, Buffer.of(0x0f, 0x2f, 1, 0, 0))]],
+  ["duplicate block in one frame", [mp3StreamHead, streamBlock, streamBlock]],
+  ["orphan block", [streamBlock]],
+  [
+    "sprite borrowing the parent header",
+    [mp3StreamHead, spriteStream(streamBlock)],
+  ],
+  [
+    "parent borrowing a sprite header",
+    [spriteStream(mp3StreamHead), streamBlock],
+  ],
+] as const)("preserves later entries after %s", (_, tags) => {
+  const result = decode(swfMovie([...tags, swfTag(12, Buffer.of(7, 0))]));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations.length).toBeGreaterThan(0);
+  expect(result.value.scripts[0]?.metadata.tag_code).toBe(12);
+});
+
+it.each([0, 1, 2, 3])("retains an MP3 block with %i prefix bytes", (length) => {
+  const raw = Buffer.of(42, 0, 1).subarray(0, length);
+  const result = decode(
+    swfMovie([mp3StreamHead, swfTag(19, raw), swfTag(SHOW_FRAME), streamBlock]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const blocks = result.value.soundStreams[0]!.blocks;
+  expect(blocks).toHaveLength(2);
+  const first = blocks[0]!;
+  expect(first.bytes.equals(raw)).toBe(true);
+  expect(first.metadata).toMatchObject({
+    frame: 1,
+    normalized_payload_offset: 26,
+    sample_count: length < 2 ? null : 42,
+    seek_samples: null,
+  });
+  expect(formatMetadataDeclaration(first.metadata)?.unreadable).toEqual(
+    length < 2 ? ["sample_count", "seek_samples"] : ["seek_samples"],
+  );
+  expect(blocks[1]?.metadata).toMatchObject({
+    frame: 2,
+    sample_count: 576,
+    seek_samples: 3,
+  });
+  expect(result.value.streamLimitations).toHaveLength(1);
+});
+
+it("does not borrow a stale header or repeat the same limitation for every block", () => {
+  const result = decode(
+    swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(0)),
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      streamBlock,
+      mp3StreamHead,
+      streamBlock,
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations).toHaveLength(3);
+  expect(
+    result.value.soundStreams.map((s) => s.blocks.map((b) => b.metadata.frame)),
+  ).toEqual([[1], [3]]);
+});
+
 const TAG_REFUSALS: readonly RefusalCase[] = [
   {
     name: "a DefineSound without a complete sample count",
@@ -341,6 +494,154 @@ it.each(["FWS", "CWS"])(
     }
   },
 );
+
+it.each([35, 90] as const)(
+  "separates JPEG and opacity data in tag %i",
+  (code) => {
+    const { jpeg } = embeddedImages();
+    const alpha = deflateSync(Buffer.of(1, 2, 3, 4, 5, 6));
+    const payload = splitImagePayload(code, jpeg, alpha);
+    const tag = swfTag(code, payload);
+    const result = decode(swfMovie([tag]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    const end = TAGS_OFFSET + tag.length;
+    expect(image.bytes.equals(jpeg)).toBe(true);
+    expect(image.metadata).toMatchObject({
+      tag_code: code,
+      width: 3,
+      height: 2,
+      character_id: 37,
+      normalized_payload_offset: end - alpha.length - jpeg.length,
+    });
+    if (code === 90)
+      expect(formatMetadataDeclaration(image.metadata)).not.toEqual(
+        formatMetadataDeclaration({ ...image.metadata, deblock_raw: 0 }),
+      );
+    expect(image.metadata.deblock_raw).toBe(code === 90 ? 128 : undefined);
+    expect(image.alpha?.metadata).toMatchObject({
+      kind: "swf-image-alpha",
+      character_id: 37,
+      tag_code: code,
+      normalized_payload_offset: end - alpha.length,
+      width: 3,
+      height: 2,
+    });
+    expect(image.alpha?.bytes.equals(alpha)).toBe(true);
+  },
+);
+
+it.each([35, 90] as const)(
+  "accepts an embedded PNG or GIF without a second plane in tag %i",
+  (code) => {
+    const { png, gif } = embeddedImages();
+    for (const bytes of [png, gif]) {
+      const result = decode(
+        swfMovie([swfTag(code, splitImagePayload(code, bytes))]),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.images[0]?.bytes.equals(bytes)).toBe(true);
+      expect(result.value.images[0]?.alpha).toBeUndefined();
+    }
+  },
+);
+
+it.each([35, 90] as const)(
+  "keeps the payload when the image or alpha boundary is invalid in tag %i",
+  (code) => {
+    const { jpeg, png } = embeddedImages();
+    const data = splitImagePayload(code, jpeg);
+    const huge = Buffer.from(data);
+    huge.writeUInt32LE(0xffffffff, 2);
+    const zero = Buffer.from(data);
+    zero.writeUInt32LE(0, 2);
+    const cases = [
+      huge,
+      zero,
+      data.subarray(0, code === 35 ? 5 : 7),
+      data.subarray(0, -1),
+      splitImagePayload(code, png, Buffer.of(42)),
+    ];
+    const result = decode(swfMovie(cases.map((bytes) => swfTag(code, bytes))));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.images).toHaveLength(cases.length);
+    for (const [i, v] of result.value.images.entries()) {
+      expect(v.alpha).toBeUndefined();
+      expect(v.metadata.conversion).toBe("malformed");
+      expect(v.bytes.equals(cases[i]!)).toBe(true);
+    }
+  },
+);
+
+it("matches the JPEG4 color and opacity ranges written by Ruffle's swf 0.5.0", () => {
+  const { jpeg } = embeddedImages();
+  const mask = Buffer.from("789c5370685870e03f0008650340", "hex");
+  const movie = Buffer.concat([
+    Buffer.from(
+      "4657530dd0000000380780140000010100bf16b50000004d009f000000c000",
+      "hex",
+    ),
+    jpeg,
+    mask,
+    Buffer.of(64, 0, 0, 0),
+  ]);
+  expect(movie.length).toBe(208);
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const image = result.value.images[0]!;
+  expect(image.metadata).toMatchObject({
+    tag_code: 90,
+    character_id: 77,
+    deblock_raw: 192,
+    normalized_tag_offset: 17,
+    normalized_payload_offset: 31,
+  });
+  expect(image.bytes.length).toBe(159);
+  expect(image.bytes.equals(movie.subarray(31, 190))).toBe(true);
+  expect(image.alpha?.metadata.normalized_payload_offset).toBe(190);
+  expect(image.alpha?.bytes.equals(movie.subarray(190, 204))).toBe(true);
+});
+it.each([
+  [[5, 0, 2, 0, 0, 0, 192, 0, 1], 192, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64, 0, 1], 64, "unsupported"],
+  [[5, 0, 0, 0, 0, 0, 0, 0], 0, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64], undefined, "malformed"],
+] as const)(
+  "retains the available JPEG4 settings on a rejected image %#",
+  (payload, deblock, conversion) => {
+    const bytes = Buffer.from(payload);
+    const result = decode(swfMovie([swfTag(90, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    expect(image.metadata.conversion).toBe(conversion);
+    expect(image.metadata.deblock_raw).toBe(deblock);
+    expect(formatMetadataDeclaration(image.metadata)?.unreadable).toEqual(
+      deblock === undefined ? ["deblock_raw"] : [],
+    );
+    expect(image.bytes.equals(bytes)).toBe(true);
+    expect(image.alpha).toBeUndefined();
+  },
+);
+
+it("keeps the alpha offset independent of a legacy JPEG prefix", () => {
+  const { jpeg } = embeddedImages();
+  const alpha = Buffer.of(255, 254);
+  const payload = splitImagePayload(
+    35,
+    Buffer.concat([Buffer.of(255, 217, 255, 216), jpeg]),
+    alpha,
+  );
+  const movie = swfMovie([swfTag(35, payload)]);
+  movie[3] = 7;
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const entry = result.value.images[0]!;
+  expect(entry.bytes.equals(jpeg)).toBe(true);
+  expect(entry.alpha?.bytes.equals(alpha)).toBe(true);
+  expect(entry.alpha?.metadata.normalized_payload_offset).toBe(
+    movie.length - 4,
+  );
+});
 
 it("keeps a standalone JPEG after the legacy end and start markers", () => {
   const { jpeg } = embeddedImages();
@@ -912,6 +1213,48 @@ it("checks the decoded buffer length before allocating the WAV", () => {
   const parsed = decode(movie, movie.length, 53);
   if (!parsed.ok) throw new Error(parsed.error.message);
   expect(parsed.value.sounds[0]?.bytes.toString("hex")).toBe("0000001e");
+  expect(parsed.value.sounds[0]?.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: 53,
+      required_at_least: 54,
+    },
+  ]);
+});
+
+it("identifies both limits before falling back to the unconverted sound", () => {
+  const movie = swfMovie([pcm(0x30, 3, [0, 128, 255])]);
+  const parsed = decode(movie, movie.length, 47, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: movie.length,
+  });
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.sounds[0]).toMatchObject({
+    bytes: Buffer.from([0, 128, 255]),
+    metadata: {
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.swf.movie_bytes",
+          effective: movie.length,
+          required_at_least: 48,
+        },
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: 47,
+          required_at_least: 48,
+        },
+      ],
+    },
+  });
+  const exact = decode(movie, movie.length, 48, {
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes: 48,
+  });
+  if (!exact.ok) throw new Error(exact.error.message);
+  expect(exact.value.sounds[0]?.bytes.length).toBe(48);
+  expect(exact.value.sounds[0]?.metadata).not.toHaveProperty(
+    "conversion_limits",
+  );
 });
 
 it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
@@ -925,6 +1268,7 @@ it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
   if (!parsed.ok) throw new Error(parsed.error.message);
   for (const { metadata, bytes } of parsed.value.sounds) {
     expect(metadata).not.toHaveProperty("wave_rate_hz");
+    expect(metadata).not.toHaveProperty("conversion_limits");
     expect([...bytes]).toEqual([9, 1]);
   }
 });
@@ -939,6 +1283,16 @@ it.each(["FWS", "CWS"] as const)(
     if (!parsed.ok) throw new Error(parsed.error.message);
     expect(parsed.value.sounds.map((s) => s.bytes.length)).toEqual([46, 1]);
     expect(parsed.value.sounds[1]?.metadata).not.toHaveProperty("wave_rate_hz");
+    expect(parsed.value.sounds[0]?.metadata).not.toHaveProperty(
+      "conversion_limits",
+    );
+    expect(parsed.value.sounds[1]?.metadata.conversion_limits).toEqual([
+      {
+        parameter: "artifact_limits.expanded_bytes",
+        effective: headerCharge + 46,
+        required_at_least: headerCharge + 92,
+      },
+    ]);
   },
 );
 

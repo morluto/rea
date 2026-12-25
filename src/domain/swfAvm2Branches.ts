@@ -429,8 +429,7 @@ export class Avm2Branches {
       if (op === 0x10 && !parent) {
         if (this.#guardJoin)
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
-        if (this.#switch.breakTo(input, target))
-          this.#switch = this.#switch.parent;
+        this.#switch = this.#switch.breakTo(input, target);
         return;
       }
       this.#switch.checkBranch(input, target);

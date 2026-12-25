@@ -15,6 +15,22 @@ export interface McpToolLookup {
   readonly disabledReason: (name: string) => DisabledToolReason | undefined;
 }
 
+export const excludedFamilyRecovery = (
+  family: ToolFamilyId,
+  others: readonly ToolFamilyId[] = [],
+): string => {
+  const families = [family, ...others];
+  const scope =
+    others.length === 0
+      ? `the ${family} family`
+      : `the ${families.join(" and ")} families`;
+  const alternative =
+    others.length === 0
+      ? `, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${toolPackForFamily(family)}`
+      : "";
+  return `This connection excludes ${scope}. Ask the user before changing the tool selection. Add ${families.join(",")} to their existing --tool-families list${alternative}. Save needed Evidence and restart the client.`;
+};
+
 export const mcpToolLookupRefusal = (
   requested: string,
   error: { readonly code: number; readonly message: string },
@@ -28,6 +44,5 @@ export const mcpToolLookupRefusal = (
   if (reason === undefined) return undefined;
   if (reason.kind === "unloaded")
     return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
-  const { family } = reason;
-  return `Tool ${requested} disabled. This connection excludes the ${family} family. Ask the user before changing the tool selection. Add ${family} to their existing --tool-families list, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${toolPackForFamily(family)}. Save needed Evidence and restart the client.`;
+  return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason.family)}`;
 };

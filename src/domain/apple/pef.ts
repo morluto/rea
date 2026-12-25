@@ -448,10 +448,11 @@ const parseLoaderSection = (
   containerSectionCount: number,
   loaderBytes: Buffer,
   notes: Notes,
+  loaderFileOffset: number,
 ): PefLoaderFacts | null => {
   if (loaderBytes.length < PEF_LOADER_HEADER_BYTES) {
     notes.add(
-      "PEF loader section is truncated before the 56-byte loader header.",
+      `PEF loader section ${sectionIndex} at file offset ${loaderFileOffset} is truncated before the 56-byte loader header: ${loaderBytes.length} byte(s) are available and ${PEF_LOADER_HEADER_BYTES} byte(s) are required.`,
     );
     return null;
   }
@@ -1130,6 +1131,7 @@ export const inspectApplePef = async (
         sectionCount,
         loaderBytes,
         notes,
+        firstLoader.container_offset,
       );
     }
   }

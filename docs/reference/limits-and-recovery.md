@@ -127,7 +127,11 @@ and maximum 20,000, which bounds retained Evidence) from the zero-based
 shortened list. Totals still cover the whole file unless a
 `tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
 types, 4,194,304 characters of their names and 100,000 capture threads. Entries
-past those limits are left out and coverage is `partial`.
+past those limits are left out and coverage is `partial`. The optional
+`max_exception_payload_bytes` accepts 1 byte through 4 MiB and bounds the
+source bytes examined for runtime exception payloads on the page. If a
+payload exceeds the remaining allowance, its event reports
+`byte-budget-exceeded` and retains the recorded offset and length.
 
 `inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
