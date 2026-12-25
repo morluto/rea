@@ -707,6 +707,13 @@ after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
+Apache Royale can place strict comparisons after the case bodies.
+REA follows a table that tests one register against distinct signed
+byte values in case order and ends with a jump to the default label.
+Each case must reach the next label or break to the same exit. The
+last case must skip the comparisons. For example, cases 10 and 80
+can share an exit without a dense table between them.
+
 For sparse case values, Haxe can emit a chain of comparisons instead
 of a switch table. A matching arm can leave the loop or continue to
 its test. If a second jump follows that exit, it must reach the same
@@ -1094,6 +1101,12 @@ and last frames, block count and total sample count.
 For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
+
+For Flash ADPCM, REA starts each block with its own channel predictors
+and decodes the blocks into one 16-bit WAV. The header gives an average
+sample count. Padding at the end of a block can make several counts fit.
+If a block is incomplete or its length does not identify a single count,
+REA keeps all original blocks and omits the combined WAV.
 
 For 8-bit or little-endian 16-bit PCM, `audio/streams/1.wav` combines the
 blocks in order when each contains whole sample frames. REA counts the
