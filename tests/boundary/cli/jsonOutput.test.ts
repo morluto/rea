@@ -28,15 +28,46 @@ import {
 } from "../../../src/cliLogging.js";
 import { z } from "zod";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
-import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
+import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { MANAGED_TOOL_CONTRACTS } from "../../../src/contracts/managed/managedToolContracts.js";
+import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { deadlineParameterLimit } from "../../../src/domain/analysisResourceLimits.js";
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { silentLogger } from "../../../src/logger.js";
 
-const unusedManagedEvidence = (): never => {
-  throw new Error("No managed comparison runs in this test");
-};
+const registerDeliveryFailure = (
+  cli: ReturnType<typeof createCommandCli>,
+  operation: "inspect_managed_artifact" | "inspect_managed_members",
+  error: JsonValue,
+) =>
+  registerContractCommand(
+    cli,
+    silentLogger,
+    contractNamed(MANAGED_TOOL_CONTRACTS, operation),
+    {
+      description: "Inspect a managed fixture",
+      sessionTarget: { description: "Fixture path" },
+      omit: { path: "Selected as the first argument" },
+      evidenceDelivery: true,
+    },
+    async (
+      _input,
+      { delivery, sessionTarget, signal, operation: selected },
+    ) => {
+      if (!delivery || sessionTarget === undefined)
+        throw new Error("Missing fixture delivery");
+      expect(selected).toBe(operation);
+      expect(sessionTarget).toBe(
+        operation === "inspect_managed_members" ? "fixture.dll" : "missing.dll",
+      );
+      return publishCliAnalysisEvidence(
+        { ok: false, error },
+        { operation, signal, callerInputPath: sessionTarget, ...delivery },
+      );
+    },
+  );
 
 const capturedResultOutput = (argv: readonly string[], missing: string) => {
   const { output, text: readText } = captureResultOutput(argv);
@@ -325,10 +356,7 @@ describe("CLI result output surface", () => {
         "Missing structured output surface",
       );
       const cli = createCommandCli(output);
-      registerManagedCommands(cli, silentLogger, {
-        runProviderAnalysis: async () => ({ ok: false, error: failure }),
-        runManagedProviderEvidence: unusedManagedEvidence,
-      });
+      registerDeliveryFailure(cli, "inspect_managed_artifact", failure);
       let fallback = "";
       const previousExitCode = process.exitCode;
       try {
@@ -476,19 +504,13 @@ describe("full-output token windows", () => {
       "Missing TOON output surface",
     );
     const cli = createCommandCli(output);
-    registerManagedCommands(cli, silentLogger, {
-      runProviderAnalysis: async () => ({
-        ok: false,
-        error: {
-          code: "target_unavailable",
-          category: "unavailable",
-          message: "The selected artifact is missing.",
-          retryable: false,
-          remediation: { action: "Check that the path exists." },
-          details: { source: "artifact-open" },
-        },
-      }),
-      runManagedProviderEvidence: unusedManagedEvidence,
+    registerDeliveryFailure(cli, "inspect_managed_artifact", {
+      code: "target_unavailable",
+      category: "unavailable",
+      message: "The selected artifact is missing.",
+      retryable: false,
+      remediation: { action: "Check that the path exists." },
+      details: { source: "artifact-open" },
     });
     const previousExitCode = process.exitCode;
     try {
@@ -511,7 +533,7 @@ describe("logger classification handoff", () => {
     message: "Source data describes a missing target.",
     retryable: false,
     remediation: { action: "Use the value as source data." },
-  };
+  } as const;
   it.each([{ healthy: false }, sourceError, { error: sourceError }])(
     "delivers successful command data without reserving failure fields: %j",
     async (value) => {
@@ -628,7 +650,7 @@ describe("full-output token counts", () => {
       retryable: false,
       remediation: { action: "Check that the path exists." },
       details: { source: "artifact-open" },
-    };
+    } as const;
     const argv = [
       "inspect-managed-artifact",
       "missing.dll",
@@ -788,14 +810,7 @@ describe("CLI result output surface", () => {
     );
     if (output === undefined) throw new Error("Missing JSON output surface");
     const cli = createCommandCli(output);
-    registerManagedCommands(cli, silentLogger, {
-      runProviderAnalysis: async (...[path, operation]) => {
-        expect(path).toBe("fixture.dll");
-        expect(operation).toBe("inspect_managed_members");
-        return { ok: false, error: value };
-      },
-      runManagedProviderEvidence: unusedManagedEvidence,
-    });
+    registerDeliveryFailure(cli, "inspect_managed_members", value);
     let outputExitCode = 0;
     let fallbackBytes = 0;
     await cli.serve(argv, {
@@ -816,10 +831,7 @@ describe("CLI result output surface", () => {
     const { output: tokenOutput, readText: readTokenText } =
       capturedResultOutput(tokenArgv, "Missing token-count output surface");
     const tokenCli = createCommandCli(tokenOutput);
-    registerManagedCommands(tokenCli, silentLogger, {
-      runProviderAnalysis: async () => ({ ok: false, error: value }),
-      runManagedProviderEvidence: unusedManagedEvidence,
-    });
+    registerDeliveryFailure(tokenCli, "inspect_managed_members", value);
     await tokenCli.serve(tokenArgv, {
       stdout: (text) => {
         if (!tokenOutput.handled) fallbackBytes += text.length;

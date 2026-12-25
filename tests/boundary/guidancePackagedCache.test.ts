@@ -9,6 +9,9 @@ import {
 } from "../../src/application/GuidanceAccess.js";
 import { MANAGED_SKILL_FILES } from "../../src/application/SetupSkill.js";
 import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
+import * as regularFiles from "../../src/filesystem/RegularFile.js";
+import * as boundedReads from "../../src/process/BoundedFileBytes.js";
+import { phaseGate } from "../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const packaged = vi.hoisted(() => ({
@@ -40,8 +43,7 @@ vi.mock("../../src/application/SetupSkill.js", async (importOriginal) => {
   return {
     ...actual,
     readSkillFile: async (
-      path: string,
-      ...options: [ArtifactResourceScope?, number?]
+      ...[path, ...options]: Parameters<typeof actual.readSkillFile>
     ) => {
       const content = await actual.readSkillFile(
         packaged.counterpart(path) ?? path,
@@ -144,6 +146,59 @@ it("does not reuse text when the packaged file changed before the post-read stat
       },
     });
   } finally {
+    await resources.close();
+  }
+});
+
+it("settles the active packaged guide before cancellation and reads the whole bundle on retry", async () => {
+  await preparePackagedGuides();
+  const resources = new ArtifactResourceScope();
+  const controller = new AbortController();
+  const gate = phaseGate();
+  const read = boundedReads.readBoundedFileBytes;
+  const opened = vi.spyOn(regularFiles, "openRegularFile");
+  const reads = vi
+    .spyOn(boundedReads, "readBoundedFileBytes")
+    .mockImplementationOnce(async (...args) => {
+      await gate.hold();
+      return read(...args);
+    });
+  const pending = searchGuidance(
+    { query: "Nebulacache" },
+    resources,
+    controller.signal,
+  );
+  try {
+    await gate.reached(pending, "packaged guidance file read");
+    const handle = reads.mock.calls[0]?.[0];
+    expect(handle?.fd).toBeGreaterThanOrEqual(0);
+    controller.abort(new Error("cancel the cold read"));
+    gate.release();
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        cause: controller.signal.reason,
+      },
+    });
+    expect(handle?.fd).toBe(-1);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened.mock.calls[0]?.[1].signal).toBe(controller.signal);
+    expect(reads.mock.calls[0]?.[2]?.signal).toBe(controller.signal);
+    expect(resources.hasPending).toBe(false);
+    opened.mockClear();
+    await locator(resources);
+    expect(opened.mock.calls.map(([path]) => path)).toEqual(
+      MANAGED_SKILL_FILES.map((path) => packaged.roots.get(path)),
+    );
+    opened.mockClear();
+    await locator(resources);
+    expect(opened).not.toHaveBeenCalled();
+  } finally {
+    gate.release();
+    await Promise.allSettled([pending]);
+    reads.mockRestore();
+    opened.mockRestore();
     await resources.close();
   }
 });

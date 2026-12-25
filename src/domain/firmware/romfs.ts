@@ -1,13 +1,10 @@
-import { hasControlCharacter } from "../controlCharacter.js";
-import { win32 } from "node:path";
-
 import type {
   ArtifactLinkTarget,
   ArtifactTraversalOmissionKind,
 } from "../artifactGraph.js";
-import { logicalPathNfc } from "../artifactIdentity.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { Budget } from "../budget.js";
+import { imagePathSegment } from "../imagePathSegment.js";
 import type {
   RomfsEntryMetadata,
   RomfsMetadata,
@@ -328,33 +325,6 @@ interface PendingDirectory {
 const formatHex32 = (value: number): string =>
   `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
 
-const isUnsafeSegment = (name: string): boolean =>
-  name.length === 0 ||
-  name === "." ||
-  name === ".." ||
-  name.includes("/") ||
-  name.includes("\\") ||
-  hasControlCharacter(name);
-
-const romfsPathSegment = (
-  name: string,
-  index: number,
-  used: Set<string>,
-  rootDirectory: boolean,
-): { readonly segment: string; readonly renamed: boolean } => {
-  const renamed =
-    isUnsafeSegment(name) || (rootDirectory && win32.isAbsolute(`${name}/`));
-  const base = renamed ? `entry-${String(index)}` : logicalPathNfc(name);
-  let unique = used.has(base) ? `${base}-${String(index)}` : base;
-  let extra = 2;
-  while (used.has(unique)) {
-    unique = `${base}-${String(index)}-${String(extra)}`;
-    extra += 1;
-  }
-  used.add(unique);
-  return { segment: unique, renamed };
-};
-
 const alignError = (
   offset: number,
   field: "next_filehdr" | "spec_info",
@@ -509,7 +479,14 @@ export async function inventoryRomfsImage(
         truncatedInput(
           ROMFS_FORMAT,
           "romfs superblock volume name is not NUL-terminated before end of file",
-          { offset: ROMFS_SUPERBLOCK_MIN_BYTES, field: "volume_name" },
+          {
+            offset: ROMFS_SUPERBLOCK_MIN_BYTES,
+            field: "volume_name",
+            extent: {
+              availableBytes: volumeReadLen,
+              requiredBytes: volumeReadLen + 1,
+            },
+          },
         ),
       );
     return err(
@@ -957,7 +934,7 @@ export async function inventoryRomfsImage(
         }
 
         const entryIndex = entries.length + omissions.length;
-        const { segment, renamed } = romfsPathSegment(
+        const { segment, renamed } = imagePathSegment(
           sourceName,
           entryIndex,
           usedNames,

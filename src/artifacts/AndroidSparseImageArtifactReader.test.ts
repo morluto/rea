@@ -169,3 +169,80 @@ it("classifies a sparse image nested in a factory zip", async () => {
     artifact_kind: "container",
   });
 });
+
+it.each([30, 75])(
+  "reports nonzero reserved chunk bytes at %i without changing expansion",
+  async (offset) => {
+    const bytes = mixedAndroidSparseImage();
+    bytes[offset] = 0x41;
+    bytes[75] = 0x42;
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("reserved.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.limitations.filter((message) => message.includes("reserved1")),
+    ).toEqual([
+      `Nonzero reserved1 data in Android sparse chunk headers starts at file offset ${String(offset)} and was not decoded.`,
+    ]);
+    expect(nodeAt(snapshot, "image.raw")).toMatchObject({
+      size: 16,
+      sha256: MIXED_ANDROID_SPARSE_SHA256,
+    });
+  },
+);
+
+it.each([
+  [32, 12],
+  [28, 16],
+  [32, 16],
+])(
+  "reports unknown coverage with %i-byte file and %i-byte chunk headers",
+  async (fileHeaderSize, chunkHeaderSize) => {
+    const data = Buffer.from([1, 2, 3, 4]);
+    const bytes = buildAndroidSparseImage({
+      blockSize: 4,
+      fileHeaderSize,
+      chunkHeaderSize,
+      chunks: [{ type: "raw", data }],
+    });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("extended.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.limitations.includes(
+        ANDROID_SPARSE_IMAGE_LIMITATIONS.fileHeaderExtra,
+      ),
+    ).toBe(fileHeaderSize > 28);
+    expect(
+      snapshot.limitations.includes(
+        ANDROID_SPARSE_IMAGE_LIMITATIONS.chunkHeaderExtra,
+      ),
+    ).toBe(chunkHeaderSize > 12);
+    expect(nodeAt(snapshot, "image.raw")).toMatchObject({
+      size: data.length,
+      sha256: createHash("sha256").update(data).digest("hex"),
+    });
+  },
+);
+
+it("preserves the declared chunk width without inventing undecoded bytes for an empty image", async () => {
+  const bytes = buildAndroidSparseImage({ chunkHeaderSize: 16 });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("empty.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.limitations).not.toContain(
+    ANDROID_SPARSE_IMAGE_LIMITATIONS.chunkHeaderExtra,
+  );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      chunk_header_size: 16,
+      total_chunks: 0,
+      undecoded_chunk_header_bytes: 0,
+    },
+  });
+});

@@ -143,6 +143,144 @@ it("decodes the volume table and per-volume facts of a two-volume image", async 
   ]);
 });
 
+it("reports bytes after a static payload that are not zero then erased padding", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
+  ];
+  const build = (tail: Buffer): Buffer => {
+    const bytes = ubiImage([
+      ...ubiLayoutPebs(records),
+      {
+        kind: "leb",
+        volId: 0,
+        lnum: 0,
+        data: Buffer.concat([Buffer.from("static payload"), tail]),
+        sqnum: 2n,
+        volType: "static",
+        usedEbs: 1,
+        dataSize: 14,
+      },
+    ]);
+    return bytes;
+  };
+  const clean = await image(build(Buffer.from([0, 0, 0])));
+  expect(clean.trailingDataPebCount).toBe(0);
+  expect(clean.limitations).toEqual([]);
+  for (const [tail, offset] of [
+    [Buffer.from("HIDDEN"), 4238],
+    [Buffer.from([0xff, 0]), 4239],
+  ] as const) {
+    const parsed = await image(build(tail));
+    expect(parsed.trailingDataPebCount).toBe(1);
+    expect(parsed.limitations).toEqual([
+      expect.stringContaining(`first at offset ${String(offset)}`),
+    ]);
+    expect(parsed.volumes[0]?.extractRefusal).toBeNull();
+  }
+});
+
+it("preserves the erased transition across reads and restarts it for each static volume", async () => {
+  const geometry = { pebSize: 128 * 1024 };
+  const records = [0, 1].map((id) => ({
+    id,
+    name: `kernel-${String(id)}`,
+    type: "static" as const,
+    reservedPebs: 1,
+  }));
+  const payload = Buffer.from("kept");
+  const bytes = ubiImage(
+    [
+      ...ubiLayoutPebs(records, geometry),
+      ...records.map(({ id }) => ({
+        kind: "leb" as const,
+        volId: id,
+        lnum: 0,
+        data: payload,
+        sqnum: BigInt(id + 2),
+        volType: "static" as const,
+        usedEbs: 1,
+      })),
+    ],
+    geometry,
+  );
+  const firstTail = 2 * geometry.pebSize + 128 + payload.length;
+  const secondTail = firstTail + geometry.pebSize;
+  bytes.fill(0, firstTail, firstTail + 64 * 1024 - 1);
+  bytes.fill(0, secondTail, secondTail + 64 * 1024 + 1);
+  expect((await image(bytes)).coverage).toBe("complete");
+  const unexpected = firstTail + 64 * 1024;
+  bytes[unexpected] = 0;
+  bytes[secondTail + 64 * 1024 + 2] = 0x41;
+  const parsed = await image(bytes);
+  expect(parsed.coverage).toBe("unknown");
+  expect(parsed.trailingDataPebCount).toBe(2);
+  expect(parsed.limitations).toEqual([
+    expect.stringContaining(`first at offset ${String(unexpected)}`),
+  ]);
+});
+
+it("reports a short read of a static payload tail as truncated", async () => {
+  const payload = Buffer.from("static payload");
+  const bytes = ubiImage([
+    ...ubiLayoutPebs([
+      { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
+    ]),
+    {
+      kind: "leb",
+      volId: 0,
+      lnum: 0,
+      data: payload,
+      sqnum: 2n,
+      volType: "static",
+      usedEbs: 1,
+      dataSize: payload.length,
+    },
+  ]);
+  const tailStart = 2 * 2048 + 128 + payload.length;
+  const result = await parseUbiImage(bytes.length, (offset, length) =>
+    bytes.subarray(offset, offset + (offset === tailStart ? 1 : length)),
+  );
+  if (result.ok) throw new Error("Expected the short tail read to fail");
+  expect(result.error.failure).toMatchObject({
+    kind: "truncated",
+    offset: tailStart,
+    field: "eraseblock-trailing-data",
+    extent: { availableBytes: 1, requiredBytes: bytes.length - tailStart },
+  });
+});
+
+it("reports bytes in data_pad padding of an aligned volume", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    {
+      id: 0,
+      name: "rootfs",
+      type: "dynamic",
+      reservedPebs: 1,
+      alignment: 1024,
+      dataPad: 896,
+    },
+  ];
+  const bytes = ubiImage([
+    ...ubiLayoutPebs(records),
+    {
+      kind: "leb",
+      volId: 0,
+      lnum: 0,
+      data: Buffer.from("ROOTFS"),
+      sqnum: 2n,
+      dataPad: 896,
+    },
+  ]);
+  expect((await image(bytes)).trailingDataPebCount).toBe(0);
+  const hidden = Buffer.from(bytes);
+  hidden[hidden.length - 1] = 0x41;
+  const parsed = await image(hidden);
+  expect(parsed.trailingDataPebCount).toBe(1);
+  expect(parsed.limitations).toEqual([
+    expect.stringContaining(`first at offset ${String(hidden.length - 1)}`),
+  ]);
+});
+
 it("keeps the highest sqnum copy of a LEB and truncates a static volume at data_size", async () => {
   const bytes = twoVolumeUbiImage();
   expect((await reassemble(bytes, "kernel")).equals(UBI_FIXTURE_KERNEL)).toBe(
@@ -2508,7 +2646,34 @@ it("keeps total read bytes bounded when many dividing EC headers appear in a mos
   expect(bytesRead).toBeLessThanOrEqual(2 * probe.length);
 });
 
-it("verifies tens of thousands of erased blocks in linear time", async () => {
+it.each(["free", "erased"] as const)(
+  "reports a short body read while verifying eraseblocks marked %s",
+  async (kind) => {
+    const geometry = { pebSize: 512, vidHeaderOffset: 64, dataOffset: 128 };
+    const bytes = ubiImage(
+      [...ubiLayoutPebs([], geometry), { kind }],
+      geometry,
+    );
+    const start = 2 * geometry.pebSize + geometry.dataOffset;
+    const length = bytes.length - start;
+    const read = (offset: number, requested: number) =>
+      bytes.subarray(offset, offset + requested - (offset === start ? 1 : 0));
+    expect(await parseUbiImage(bytes.length, read)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "ubi-image",
+          field: "eraseblock-body",
+          offset: start,
+          extent: { availableBytes: length - 1, requiredBytes: length },
+        },
+      },
+    });
+  },
+);
+
+it("verifies tens of thousands of free and erased blocks in linear time", async () => {
   const geometry = { pebSize: 512, dataOffset: 128 };
   const [layout0, layout1] = ubiLayoutPebs(
     [{ id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 }],
@@ -2565,12 +2730,13 @@ it("verifies tens of thousands of erased blocks in linear time", async () => {
       geometry: { pebSize: geometry.pebSize, pebCount },
       mappedPebCount: 2,
       freePebCount: alternatingPairs,
+      coverage: "complete",
       erasedPebCount: consecutiveErased + alternatingPairs,
       corruptPebCount: 0,
     },
   });
   expect(bodyBytesRead).toBe(
-    (consecutiveErased + alternatingPairs) *
+    (consecutiveErased + 2 * alternatingPairs) *
       (geometry.pebSize - geometry.dataOffset),
   );
   expect(verificationPasses).toHaveLength(1);

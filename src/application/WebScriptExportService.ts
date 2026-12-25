@@ -233,7 +233,10 @@ const prepareCapture = async (
   resources: ArtifactResourceScope,
   signal: AbortSignal | undefined,
 ): Promise<Result<PreparedCapture, AnalysisError>> => {
-  const read = await resources.run(() => readCapture(path, resources, signal));
+  const read = await resources.run(
+    () => readCapture(path, resources, signal),
+    signal,
+  );
   if (!read.ok) return read;
   const cleanup = read.value.cleanup;
   const loaded = parseCapture(

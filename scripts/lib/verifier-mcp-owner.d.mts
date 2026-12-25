@@ -17,3 +17,13 @@ export function createVerifierMcpOwner(): {
   closeConnection(connection: VerifierConnection): Promise<void>;
   close(): Promise<void>;
 };
+
+export function withLoggedVerifierMcpClient(
+  options: {
+    readonly entrypoint: string;
+    readonly cwd: string;
+    readonly env: Readonly<NodeJS.ProcessEnv>;
+    readonly name: string;
+  },
+  useClient: (client: Client) => void | Promise<void>,
+): Promise<void>;

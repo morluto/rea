@@ -22,7 +22,10 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
@@ -360,13 +363,10 @@ describe.each([RIZIN, GDB, CUTTER])(
       const delivery = partial.mock.results[0];
       if (delivery?.type !== "return")
         throw new Error("Missing server cancellation result");
-      expect(parseMcpToolError(delivery.value)).toMatchObject({
-        error: {
-          code: "cancelled",
-          details: {
-            partial_observation: { evidence_id: completed.evidence_id },
-          },
-        },
+      expect(
+        parseCancelledMcpDelivery(await delivery.value).details,
+      ).toMatchObject({
+        partial_observation: { evidence_id: completed.evidence_id },
       });
       expect(session.evidenceById(completed.evidence_id)).toEqual(completed);
       expect(session.activeTarget()).toBeUndefined();

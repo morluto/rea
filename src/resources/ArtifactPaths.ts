@@ -61,8 +61,9 @@ export const withoutCurrentDirectoryPrefix = (name: string): string =>
 export const currentDirectoryPrefixLimitation = (
   format: "ZIP" | "tar",
   members: number,
+  prefix: "./" | ".\\" = "./",
 ): string =>
-  `${String(members)} ${format} member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
+  `${String(members)} ${format} member name(s) have a leading current-directory prefix (${prefix}) omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
 
 export const absoluteArtifactPathBasename = (
   input: string,

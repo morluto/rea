@@ -61,9 +61,15 @@ export const readPyInstallerBytes = async (
           `${input.label} ended before the measured file size`,
           { integrityCheck: "read-coverage" },
         );
-      return err(
-        pyInstallerFailure("truncated", `${input.label} is truncated`),
-      );
+      return err({
+        reason: "truncated",
+        message: `${input.label} is truncated`,
+        site: {
+          field: input.label,
+          availableBytes: offset,
+          requiredBytes: input.length,
+        },
+      });
     }
     offset += count;
   }

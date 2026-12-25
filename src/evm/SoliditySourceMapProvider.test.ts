@@ -13,7 +13,7 @@ const SOURCE = "// é\ncontract A {}\n";
 const sha256 = (content: string) =>
   createHash("sha256").update(content).digest("hex");
 
-const compilerOutput = (deployedBytecode: object) =>
+const compilerOutput = (deployedBytecode: object, bytecode?: object) =>
   JSON.stringify({
     sources: { "A.sol": { id: 0 } },
     contracts: {
@@ -26,7 +26,7 @@ const compilerOutput = (deployedBytecode: object) =>
               },
             },
           }),
-          evm: { deployedBytecode },
+          evm: { bytecode, deployedBytecode },
         },
       },
     },
@@ -69,6 +69,55 @@ const failure = async (
 };
 
 describe("map_solidity_source", () => {
+  it("qualifies source attribution separately from instruction alignment", async () => {
+    const creation = { object: "60fe00", sourceMap: "0:5:0:-:0;" };
+    const original = compilerOutput(MAPPED, creation);
+    const swapped = compilerOutput(
+      { ...MAPPED, sourceMap: creation.sourceMap },
+      creation,
+    );
+    const input = await files(swapped);
+    const candidate = await map(input);
+    expect(candidate.ok && candidate.value).toMatchObject({
+      artifact_binding: "unverified",
+      association: "aligned",
+      mappings: [
+        {
+          source: {
+            span_status: "association_unverified",
+            snippet: { text: "// é" },
+          },
+        },
+      ],
+    });
+
+    const expected_sha256 = sha256(original);
+    expect(await failure({ ...input, expected_sha256 })).toMatchObject({
+      _tag: "AnalysisInputError",
+      conformsToInputContract: true,
+      issues: [
+        {
+          path: ["expected_sha256"],
+          expected: expected_sha256,
+          observed: sha256(swapped),
+        },
+      ],
+    });
+    const trusted = await map({ ...(await files(original)), expected_sha256 });
+    expect(trusted.ok && trusted.value).toMatchObject({
+      artifact_binding: "matched",
+      association: "aligned",
+      mappings: [
+        {
+          source: {
+            span_status: "verified",
+            snippet: { text: "contract A {}" },
+          },
+        },
+      ],
+    });
+  });
+
   it("shows source text only for the file the compiler hashed", async () => {
     const verified = await map(await files());
     expect(verified.ok && verified.value).toMatchObject({

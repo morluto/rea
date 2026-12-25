@@ -1443,7 +1443,7 @@ it.each([1, 2])(
   },
 );
 
-it.each([6, 7, 8, 9])("keeps reader revision %i as history", (revision) => {
+it.each([6, 7, 8, 9, 10])("keeps reader revision %i as history", (revision) => {
   const cache = new AnalysisSnapshotCache();
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const operation = "inspect_native_dispatch_metadata" as const;
@@ -1461,8 +1461,8 @@ it.each([6, 7, 8, 9])("keeps reader revision %i as history", (revision) => {
     },
   );
   const currentProfile = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE;
-  expect(currentProfile.provider.version).toBe("apple-metadata-reader-10");
-  expect(currentProfile.parameters.revision).toBe(10);
+  expect(currentProfile.provider.version).toBe("apple-metadata-reader-11");
+  expect(currentProfile.parameters.revision).toBe(11);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
@@ -1532,7 +1532,7 @@ it.each([1, 2, 3])("keeps workflow revision %i as history", (revision) => {
     APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
     operation,
   );
-  expect(currentProfile.parameters.workflow_revision).toBe(4);
+  expect(currentProfile.parameters.workflow_revision).toBe(5);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
@@ -1588,6 +1588,68 @@ it.each([1, 2, 3])("keeps workflow revision %i as history", (revision) => {
       provider: REA_WORKFLOW_PROVIDER,
       evidenceProfile: currentProfile,
     }),
+  ).toBeUndefined();
+});
+
+it("keeps revision 4 dispatch Evidence as history under the same deep provider", () => {
+  const cache = new AnalysisSnapshotCache();
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const operation = "inspect_native_dispatch_metadata" as const;
+  const parameters = { binary: target.path };
+  const bindingProfile = createAnalysisProfile(
+    { id: "ghidra", name: "Ghidra", version: "fixture" },
+    { loader: "mach-o-arm64" },
+  );
+  const current = workflowAnalysisProfile(bindingProfile, operation);
+  const old = createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
+    ...current.parameters,
+    workflow_revision: 4,
+  });
+  const result = {
+    adopted_protocols: ["AdoptedQ"],
+    target_sha256: target.sha256,
+    limitations: [],
+  };
+  const evidence = createEvidence(target, REA_WORKFLOW_PROVIDER, {
+    operation,
+    parameters,
+    result,
+    confidence: "derived",
+    analysisProfile: old,
+  });
+  cache.recordWorkflow({
+    target,
+    profile: bindingProfile,
+    operation,
+    parameters,
+    execution: {
+      ...snapshotExecution(
+        createAnalysisExecution(result, REA_WORKFLOW_PROVIDER, {
+          subject: target,
+        }),
+      ),
+      analysisProfile: old,
+    },
+  });
+  const exported = cache.export(
+    target,
+    bindingProfile,
+    createEvidenceBundle([evidence]),
+  );
+  if (!exported.ok) throw exported.error;
+  const snapshot = parseAnalysisSnapshot(exported.value);
+  const query = {
+    target,
+    bindingProfile,
+    operation,
+    parameters,
+    provider: REA_WORKFLOW_PROVIDER,
+  };
+  expect(
+    snapshotEvidenceForQuery(snapshot, { ...query, evidenceProfile: old }),
+  ).toEqual(evidence);
+  expect(
+    snapshotEvidenceForQuery(snapshot, { ...query, evidenceProfile: current }),
   ).toBeUndefined();
 });
 
@@ -1849,7 +1911,7 @@ it("revises trace workflow profiles so earlier results are not replayed", () => 
   expect(
     workflowAnalysisProfile(profile, "trace_feature").parameters
       .workflow_revision,
-  ).toBe(9);
+  ).toBe(11);
 
   expect(workflowAnalysisProfile(profile, "trace_feature")).not.toEqual(
     workflowAnalysisProfile(profile),

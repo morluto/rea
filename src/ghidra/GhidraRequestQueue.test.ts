@@ -306,6 +306,70 @@ it("awaits active cancellation cleanup when execution rejects", async () => {
   expect(result.error.cleanupFailure).toBe(cleanupFailure);
 });
 
+it("holds reopened work behind the cancelled request until cleanup settles", async () => {
+  const execution = phaseGate<void, ExecutionResult>();
+  const cleanup = phaseGate<void, CleanupResult>();
+  const called: string[] = [];
+
+  const queue = new GhidraRequestQueue(
+    (method, _parameters, options) => {
+      called.push(method);
+      options.onAdmitted?.(called.length);
+      return method === "active" ? execution.hold() : Promise.resolve(ok(null));
+    },
+    failure,
+    () => cleanup.hold(),
+  );
+  const controller = new AbortController();
+  const active = queue.run("active", {}, { signal: controller.signal });
+  const stale = queue.run("old", {}, {});
+  controller.abort();
+  execution.release(ok(null));
+  await cleanup.reached(active, "cancellation cleanup");
+  await expect(stale).resolves.toMatchObject({
+    ok: false,
+    error: { kind: "process" },
+  });
+  queue.reopen();
+  const admissions: ReturnType<GhidraRequestQueue["activity"]>[] = [];
+  const onAdmitted = () => {
+    admissions.push(queue.activity());
+  };
+  const first = queue.run("first", {}, { onAdmitted });
+  const second = queue.run("second", {}, { onAdmitted });
+  expect(called).toEqual(["active"]);
+  expect(queue.activity()).toMatchObject({
+    operation: "active",
+    callerState: "cancelled",
+    queuedRequests: 2,
+  });
+  cleanup.release(ok(null));
+  await expect(active).resolves.toMatchObject({
+    ok: false,
+    error: { kind: "cancelled" },
+  });
+  await expect(Promise.all([first, second])).resolves.toEqual([
+    ok(null),
+    ok(null),
+  ]);
+  expect(called).toEqual(["active", "first", "second"]);
+  expect(admissions).toMatchObject([
+    {
+      requestId: 2,
+      operation: "first",
+      callerState: "waiting",
+      queuedRequests: 1,
+    },
+    {
+      requestId: 3,
+      operation: "second",
+      callerState: "waiting",
+      queuedRequests: 0,
+    },
+  ]);
+  expect(queue.activity()).toBeNull();
+});
+
 it("normalizes a synchronous executor rejection and drains the next request", async () => {
   const cause = new Error("synchronous execution rejected");
   const queue = new GhidraRequestQueue(

@@ -24,6 +24,11 @@ it.each([
     declaredMd5: "a".repeat(32),
     calculatedMd5: "b".repeat(32),
   },
+  {
+    algorithm: "sha1" as const,
+    declaredSha1: "a".repeat(40),
+    calculatedSha1: "b".repeat(40),
+  },
 ])("retains partial observations on integrity errors", (digests) => {
   const error = new ArtifactOperationError(
     "trace_web_module_imports",

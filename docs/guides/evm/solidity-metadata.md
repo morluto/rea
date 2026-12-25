@@ -61,11 +61,16 @@ object as a separate file first.
 so choose the one your PCs come from. PCs refer to the bytecode in the file. A
 deployed contract can differ from it, and no on-chain code is compared.
 
+Pass `--expected-sha256` (MCP `expected_sha256`) from a trusted build record
+to pin the exact Standard JSON output. `artifact_binding: matched` confirms
+that the file has that digest and a mismatch stops the call before decoding.
+`association: aligned` describes the instruction and entry counts.
+
 ### Status of each PC
 
 | `status`                | Meaning                                                   |
 | ----------------------- | --------------------------------------------------------- |
-| `mapped`                | The compiler attributed the instruction to a source       |
+| `mapped`                | The selected map associates the instruction with a source |
 | `compiler_internal`     | The compiler recorded no source for the instruction       |
 | `truncated_instruction` | The bytecode ends inside this PUSH, so no source is shown |
 | `not_instruction_start` | The PC is inside PUSH data; see `instruction.start_pc`    |
@@ -94,11 +99,14 @@ hash in the compiler metadata:
 - `unverified`: no comparison was possible; `reason` says why.
 
 Generated sources need no file because the compiler output contains their text.
-`source.span_status` explains a missing snippet.
+`source.span_status: verified` requires valid source bytes and a matching
+compiler-output digest. Without a pin, eligible lines and snippets are
+candidates marked `association_unverified`. Other values explain a missing
+snippet.
 
-These are compiler attributions, not runtime observations. Optimized and viaIR
-maps can be coarse, and viaIR output can report a modifier depth of 0 even where
-a modifier applies.
+The selected source map supplies these positions. Optimized and viaIR maps can
+be coarse, and viaIR output can report a modifier depth of 0 even where a
+modifier applies.
 
 `max_artifact_bytes` (default 64 MiB), `max_source_bytes` (default 4 MiB per
 file) and `max_snippet_bytes` (default 240) apply to the next call.

@@ -598,20 +598,31 @@ export const semanticObjectPropertyReferences = (
   );
 };
 
+const unknownKeySetterReferences = new WeakMap<
+  t.ObjectExpression,
+  readonly JavaScriptSemanticObjectReference[]
+>();
+
 export const semanticObjectAccessorReferences = (
   node: t.ObjectExpression,
   key: PropertyPath[number],
   state: JavaScriptSemanticAnalysisState,
   accessor: "get" | "set",
   lookup: "prototype" | "own" = "prototype",
-): readonly JavaScriptSemanticObjectReference[] =>
-  new ObjectReferenceWalk(
+): readonly JavaScriptSemanticObjectReference[] => {
+  const reuse = accessor === "set" && key === null && lookup === "prototype";
+  const cached = reuse ? unknownKeySetterReferences.get(node) : undefined;
+  if (cached !== undefined) return cached;
+  const references = new ObjectReferenceWalk(
     node,
     [key],
     new SemanticGetterQuery(state),
     accessor,
     lookup,
   ).run();
+  if (reuse) unknownKeySetterReferences.set(node, references);
+  return references;
+};
 
 class ObjectReferenceWalk {
   readonly #references: JavaScriptSemanticObjectReference[] = [];

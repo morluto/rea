@@ -1,4 +1,4 @@
-import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -27,10 +27,12 @@ const state = vi.hoisted(() => ({
   readbackCleanupFailure: undefined as unknown,
 }));
 
-afterEach(() => {
+afterEach(async () => {
+  state.rejectPublicationClose = false;
+  for (const handle of state.publicationHandles)
+    if (handle.fd >= 0) await handle.close();
   state.readbackFailed = false;
   state.failReadback = true;
-  state.rejectPublicationClose = false;
   state.publicationCloseFailure = undefined;
   state.publicationHandles = [];
   state.beforePublicationOpen = undefined;
@@ -165,10 +167,53 @@ import {
   supportedClientRegistrationProfile,
 } from "../fixtures/clientRegistrationProfile.js";
 
+const fs =
+  await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+
+const configDirectory = async () => {
+  const root = await createTestTempDirectory("rea-config-rollback-");
+  return { root, path: join(root, "client.json") };
+};
+const registeredConfig = (rest: object = {}) =>
+  `${JSON.stringify({ mcpServers: { rea: ownedPackageRegistration }, ...rest })}\n`;
+const setup = (path: string) =>
+  configureClientConfiguration(cursorJsonClient(path), {}, ownedPackageCommand);
+const setupHost = (root: string) => {
+  const host = systemSetupHost(
+    { platform: "linux", homeDirectory: root } as DoctorHost,
+    { HOME: root },
+  );
+  onTestFinished(async () => void (await host.close?.()));
+  return host;
+};
+const uninstallHost = (root: string) => {
+  const host = systemUninstallHost(root);
+  onTestFinished(async () => void (await host.close?.()));
+  return host;
+};
+const stagingDirectories = async (parent: string) =>
+  (await fs.readdir(parent)).filter((name) => name.startsWith(".rea-config-"));
 const ownReadHandle = async (path: string) => {
-  const owner = new OwnedFileHandle(await open(path, "r"));
+  const owner = new OwnedFileHandle(await fs.open(path, "r"));
   onTestFinished(() => owner.close());
   return owner;
+};
+const deniedCloseHandle = async (path: string) => {
+  const owner = new OwnedFileHandle(await fs.open(path, "r"));
+  const close = owner.handle.close.bind(owner.handle);
+  let denied = true;
+  owner.handle.close = async () => {
+    if (denied) throw new Error("injected read close failure");
+    await close();
+  };
+  const allowClose = () => {
+    denied = false;
+  };
+  onTestFinished(async () => {
+    allowClose();
+    await owner.close();
+  });
+  return Object.assign(owner, { allowClose });
 };
 
 it.each([
@@ -177,20 +222,15 @@ it.each([
 ])(
   "reports the verified snapshot after failed rollback with $state",
   async ({ previousBackup }) => {
-    const root = await createTestTempDirectory("rea-config-rollback-");
-    const path = join(root, "client.json");
+    const { path } = await configDirectory();
     const firstBackup = `${path}.rea.backup`;
     const original = '{"keep":"current"}\n';
-    await writeFile(path, original);
+    await fs.writeFile(path, original);
     if (previousBackup !== undefined)
-      await writeFile(firstBackup, previousBackup);
+      await fs.writeFile(firstBackup, previousBackup);
     state.rejectRestore = true;
 
-    const result = await configureClientConfiguration(
-      cursorJsonClient(path),
-      {},
-      ownedPackageCommand,
-    );
+    const result = await setup(path);
 
     const backupPath =
       previousBackup === undefined
@@ -206,10 +246,10 @@ it.each([
         detail: "injected restore write failure",
       },
     });
-    expect(await readFile(backupPath, "utf8")).toBe(original);
+    expect(await fs.readFile(backupPath, "utf8")).toBe(original);
     if (previousBackup !== undefined)
-      expect(await readFile(firstBackup, "utf8")).toBe(previousBackup);
-    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+      expect(await fs.readFile(firstBackup, "utf8")).toBe(previousBackup);
+    expect(JSON.parse(await fs.readFile(path, "utf8"))).toMatchObject({
       keep: "current",
       mcpServers: { rea: ownedPackageRegistration },
     });
@@ -217,39 +257,28 @@ it.each([
 );
 
 it("does not write config when a recovery copy disappears before verification", async () => {
-  const root = await createTestTempDirectory("rea-config-vanished-recovery-");
-  const path = join(root, "client.json");
+  const { path } = await configDirectory();
   const firstOriginal = '{"keep":"first"}\n';
   const currentOriginal = '{"keep":"current"}\n';
-  await writeFile(path, currentOriginal);
-  await writeFile(`${path}.rea.backup`, firstOriginal);
+  await fs.writeFile(path, currentOriginal);
+  await fs.writeFile(`${path}.rea.backup`, firstOriginal);
   state.removeCopiedRecovery = true;
   let published = false;
   state.afterPublication = async () => {
     published = true;
   };
 
-  const result = await configureClientConfiguration(
-    cursorJsonClient(path),
-    {},
-    ownedPackageCommand,
-  );
+  const result = await setup(path);
   expect(published).toBe(false);
   expect(result).toEqual({ status: "failed", reason: "backup" });
-  expect(await readFile(path, "utf8")).toBe(currentOriginal);
-  expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(firstOriginal);
+  expect(await fs.readFile(path, "utf8")).toBe(currentOriginal);
+  expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(firstOriginal);
 });
 
 it("does not roll back or remove config when its initial read cleanup fails", async () => {
-  state.readbackFailed = false;
-  state.rejectRestore = false;
-  state.readbackCleanupFailure = undefined;
-  const root = await createTestTempDirectory("rea-config-initial-cleanup-");
-  const path = join(root, "client.json");
+  const { path } = await configDirectory();
   const original = '{"keep":true}\n';
-  await import("node:fs/promises").then(({ writeFile }) =>
-    writeFile(path, original),
-  );
+  await fs.writeFile(path, original);
   const failure = new RegularFileCleanupFailure({
     path,
     owner: await ownReadHandle(path),
@@ -258,29 +287,14 @@ it("does not roll back or remove config when its initial read cleanup fails", as
   });
   state.initialCleanupFailure = failure;
 
-  await expect(
-    configureClientConfiguration(
-      cursorJsonClient(path),
-      {},
-      ownedPackageCommand,
-    ),
-  ).rejects.toBe(failure);
-  expect(await readFile(path, "utf8")).toBe(original);
+  await expect(setup(path)).rejects.toBe(failure);
+  expect(await fs.readFile(path, "utf8")).toBe(original);
 });
 
 it("retains first-run configuration for manual recovery without deleting by pathname", async () => {
-  state.readbackFailed = false;
-  state.rejectRestore = false;
-  state.initialCleanupFailure = undefined;
-  state.readbackCleanupFailure = undefined;
-  const root = await createTestTempDirectory("rea-config-first-run-rollback-");
-  const path = join(root, "client.json");
+  const { path } = await configDirectory();
 
-  const result = await configureClientConfiguration(
-    cursorJsonClient(path),
-    {},
-    ownedPackageCommand,
-  );
+  const result = await setup(path);
 
   expect(result).toMatchObject({
     status: "failed",
@@ -293,21 +307,15 @@ it("retains first-run configuration for manual recovery without deleting by path
     },
   });
   expect(result).not.toHaveProperty("backupPath");
-  expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+  expect(JSON.parse(await fs.readFile(path, "utf8"))).toMatchObject({
     mcpServers: { rea: ownedPackageRegistration },
   });
 });
 
 it("retains readback cleanup ownership when rollback also fails", async () => {
-  state.readbackFailed = false;
-  state.rejectRestore = false;
-  state.initialCleanupFailure = undefined;
-  const root = await createTestTempDirectory("rea-config-readback-cleanup-");
-  const path = join(root, "client.json");
+  const { root, path } = await configDirectory();
   const original = '{"keep":true}\n';
-  await import("node:fs/promises").then(({ writeFile }) =>
-    writeFile(path, original),
-  );
+  await fs.writeFile(path, original);
   const owner = await ownReadHandle(path);
   const cleanupFailure = new RegularFileCleanupFailure({
     path,
@@ -318,10 +326,7 @@ it("retains readback cleanup ownership when rollback also fails", async () => {
   state.readbackCleanupFailure = cleanupFailure;
   state.rejectRestore = true;
 
-  const host = systemSetupHost(
-    { platform: "linux", homeDirectory: root } as DoctorHost,
-    { HOME: root },
-  );
+  const host = setupHost(root);
   let caught: unknown;
   try {
     await host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand);
@@ -343,21 +348,16 @@ it("retains readback cleanup ownership when rollback also fails", async () => {
     cleanupCause: expect.any(AggregateError),
   });
   expect(cleanupOwnerError.owner).toBe(owner);
-  expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+  expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
 });
 
 it.each(["existing", "first-run"] as const)(
   "retains a replacement symlink and its target when %s readback fails",
   async (kind) => {
-    const root = await createTestTempDirectory("rea-config-replaced-rollback-");
-    const path = join(root, "client.json");
+    const { root, path } = await configDirectory();
     const replacement = join(root, "replacement.json");
     const original = '{"keep":"original"}\n';
     const foreign = '{"keep":"replacement"}\n';
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
     await fs.writeFile(replacement, foreign);
     if (kind === "existing") await fs.writeFile(path, original);
     state.afterPublication = async (publishedPath) => {
@@ -365,11 +365,7 @@ it.each(["existing", "first-run"] as const)(
       await fs.symlink(replacement, publishedPath);
     };
 
-    const result = await configureClientConfiguration(
-      cursorJsonClient(path),
-      {},
-      ownedPackageCommand,
-    );
+    const result = await setup(path);
 
     expect(await fs.readFile(replacement, "utf8")).toBe(foreign);
     expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
@@ -380,25 +376,16 @@ it.each(["existing", "first-run"] as const)(
 );
 
 it("retains a replacement regular file when readback fails", async () => {
-  const root = await createTestTempDirectory("rea-config-replaced-file-");
-  const path = join(root, "client.json");
+  const { root, path } = await configDirectory();
   const replacement = join(root, "replacement.json");
   const original = '{"keep":"original"}\n';
   const foreign = '{"keep":"replacement"}\n';
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   await fs.writeFile(path, original);
   await fs.writeFile(replacement, foreign);
   state.afterPublication = (publishedPath) =>
     fs.rename(replacement, publishedPath);
 
-  const result = await configureClientConfiguration(
-    cursorJsonClient(path),
-    {},
-    ownedPackageCommand,
-  );
+  const result = await setup(path);
 
   expect(await fs.readFile(path, "utf8")).toBe(foreign);
   expect(result).toMatchObject({ status: "failed", reason: "conflict" });
@@ -406,20 +393,9 @@ it("retains a replacement regular file when readback fails", async () => {
 });
 
 it("retains and retries both readback and publication descriptors after mixed close failures", async () => {
-  const root = await createTestTempDirectory("rea-config-two-close-owners-");
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
+  const { root, path } = await configDirectory();
   await fs.writeFile(path, '{"keep":true}\n');
-  const readOwner = await ownReadHandle(path);
-  const closeRead = readOwner.handle.close.bind(readOwner.handle);
-  let rejectReadClose = true;
-  readOwner.handle.close = async () => {
-    if (rejectReadClose) throw new Error("injected readback close failure");
-    await closeRead();
-  };
+  const readOwner = await deniedCloseHandle(path);
   state.readbackCleanupFailure = new RegularFileCleanupFailure({
     path,
     owner: readOwner,
@@ -427,40 +403,23 @@ it("retains and retries both readback and publication descriptors after mixed cl
     cleanupCause: new Error("injected readback close failure"),
   });
   state.rejectPublicationClose = true;
-  const host = systemSetupHost(
-    { platform: "linux", homeDirectory: root } as DoctorHost,
-    { HOME: root },
-  );
-  try {
-    await expect(
-      host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
-    ).rejects.toBeInstanceOf(ConfigurationError);
-    expect(state.publicationHandles).toHaveLength(1);
-    expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
-    expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
-    rejectReadClose = false;
-    state.rejectPublicationClose = false;
-    expect(await host.close?.()).toBeUndefined();
-    expect(readOwner.handle.fd).toBe(-1);
-    expect(state.publicationHandles[0]!.fd).toBe(-1);
-  } finally {
-    rejectReadClose = false;
-    state.rejectPublicationClose = false;
-    await host.close?.();
-    await readOwner.close();
-    for (const handle of state.publicationHandles)
-      if (handle.fd >= 0) await handle.close();
-  }
+  const host = setupHost(root);
+  await expect(
+    host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
+  ).rejects.toBeInstanceOf(ConfigurationError);
+  expect(state.publicationHandles).toHaveLength(1);
+  expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
+  expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
+  readOwner.allowClose();
+  state.rejectPublicationClose = false;
+  expect(await host.close?.()).toBeUndefined();
+  expect(readOwner.handle.fd).toBe(-1);
+  expect(state.publicationHandles[0]!.fd).toBe(-1);
 });
 
 it("rejects a replaced publication even when the replacement passes registration readback", async () => {
-  const root = await createTestTempDirectory("rea-config-valid-replacement-");
-  const path = join(root, "client.json");
+  const { root, path } = await configDirectory();
   const replacement = join(root, "replacement.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   const original = '{"keep":true}\n';
   await fs.writeFile(path, original);
   let foreign = "";
@@ -470,50 +429,32 @@ it("rejects a replaced publication even when the replacement passes registration
     await fs.writeFile(replacement, foreign);
     await fs.rename(replacement, publishedPath);
   };
-  expect(
-    await configureClientConfiguration(
-      cursorJsonClient(path),
-      {},
-      ownedPackageCommand,
-    ),
-  ).toMatchObject({ status: "failed", reason: "conflict" });
+  expect(await setup(path)).toMatchObject({
+    status: "failed",
+    reason: "conflict",
+  });
   expect(await fs.readFile(path, "utf8")).toBe(foreign);
   expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
 });
 
 it("retains concurrent edits to the published inode rather than overwriting them", async () => {
-  const root = await createTestTempDirectory("rea-config-inode-edit-");
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
+  const { path } = await configDirectory();
   const original = '{"keep":true}\n';
   const edited = '{"keep":"concurrent edit"}\n';
   await fs.writeFile(path, original);
   state.afterPublication = (publishedPath) =>
     fs.writeFile(publishedPath, edited);
-  expect(
-    await configureClientConfiguration(
-      cursorJsonClient(path),
-      {},
-      ownedPackageCommand,
-    ),
-  ).toMatchObject({ status: "failed", reason: "conflict" });
+  expect(await setup(path)).toMatchObject({
+    status: "failed",
+    reason: "conflict",
+  });
   expect(await fs.readFile(path, "utf8")).toBe(edited);
   expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
 });
 
 it("does not adopt a descriptor named by an opaque publication close rejection", async () => {
-  const root = await createTestTempDirectory(
-    "rea-config-close-cause-ownership-",
-  );
-  const path = join(root, "client.json");
+  const { root, path } = await configDirectory();
   const unrelated = join(root, "unrelated.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   await fs.writeFile(path, '{"keep":true}\n');
   await fs.writeFile(unrelated, "unrelated");
   const foreignOwner = await ownReadHandle(unrelated);
@@ -525,40 +466,22 @@ it("does not adopt a descriptor named by an opaque publication close rejection",
     outcome: { kind: "completed", value: "unrelated" },
     cleanupCause: new Error("opaque close rejection"),
   });
-  const host = systemSetupHost(
-    { platform: "linux", homeDirectory: root } as DoctorHost,
-    { HOME: root },
-  );
-  try {
-    await expect(
-      host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
-    ).rejects.toBeInstanceOf(ConfigurationError);
-    state.rejectPublicationClose = false;
-    expect(await host.close?.()).toBeUndefined();
-    expect(state.publicationHandles[0]!.fd).toBe(-1);
-    expect(foreignOwner.handle.fd).toBeGreaterThanOrEqual(0);
-  } finally {
-    state.rejectPublicationClose = false;
-    await host.close?.();
-    await foreignOwner.close();
-    for (const handle of state.publicationHandles)
-      if (handle.fd >= 0) await handle.close();
-  }
+  const host = setupHost(root);
+  await expect(
+    host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
+  ).rejects.toBeInstanceOf(ConfigurationError);
+  state.rejectPublicationClose = false;
+  expect(await host.close?.()).toBeUndefined();
+  expect(state.publicationHandles[0]!.fd).toBe(-1);
+  expect(foreignOwner.handle.fd).toBeGreaterThanOrEqual(0);
 });
 
 it.each(["symlink", "regular", "valid-readback"] as const)(
   "uninstall retains a %s replacement instead of restoring through its name",
   async (kind) => {
-    const root = await createTestTempDirectory(
-      "rea-uninstall-replaced-rollback-",
-    );
-    const path = join(root, "client.json");
+    const { root, path } = await configDirectory();
     const replacement = join(root, "replacement.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":"original"}\n`;
+    const original = registeredConfig({ keep: "original" });
     const foreign = '{"keep":"replacement"}\n';
     await fs.writeFile(path, original);
     await fs.writeFile(replacement, foreign);
@@ -570,31 +493,22 @@ it.each(["symlink", "regular", "valid-readback"] as const)(
         await fs.symlink(replacement, publishedPath);
       } else await fs.rename(replacement, publishedPath);
     };
-    const host = systemUninstallHost(root);
-    try {
-      const result = await host.removeClient(cursorJsonClient(path));
-      expect(await fs.readFile(path, "utf8")).toBe(foreign);
-      if (kind === "symlink") {
-        expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
-        expect(await fs.readFile(replacement, "utf8")).toBe(foreign);
-      }
-      expect(result.status).toBe("failed");
-      expect(result.detail).not.toContain("The original was restored");
-      expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-    } finally {
-      await host.close?.();
+    const host = uninstallHost(root);
+    const result = await host.removeClient(cursorJsonClient(path));
+    expect(await fs.readFile(path, "utf8")).toBe(foreign);
+    if (kind === "symlink") {
+      expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
+      expect(await fs.readFile(replacement, "utf8")).toBe(foreign);
     }
+    expect(result.status).toBe("failed");
+    expect(result.detail).not.toContain("The original was restored");
+    expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
   },
 );
 
 it("uninstall retains concurrent edits to the published inode and reports failure", async () => {
-  const root = await createTestTempDirectory("rea-uninstall-inode-edit-");
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":"original"}\n`;
+  const { root, path } = await configDirectory();
+  const original = registeredConfig({ keep: "original" });
   const edited = '{"keep":"concurrent edit"}\n';
   await fs.writeFile(path, original);
   state.failReadback = false;
@@ -604,36 +518,18 @@ it("uninstall retains concurrent edits to the published inode and reports failur
     await fs.writeFile(publishedPath, edited);
     expect((await fs.stat(publishedPath)).ino).toBe(before.ino);
   };
-  const host = systemUninstallHost(root);
-  try {
-    const result = await host.removeClient(cursorJsonClient(path));
-    expect(result.status).toBe("failed");
-    expect(result.detail).not.toContain("The original was restored");
-    expect(await fs.readFile(path, "utf8")).toBe(edited);
-    expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-  } finally {
-    await host.close?.();
-  }
+  const host = uninstallHost(root);
+  const result = await host.removeClient(cursorJsonClient(path));
+  expect(result.status).toBe("failed");
+  expect(result.detail).not.toContain("The original was restored");
+  expect(await fs.readFile(path, "utf8")).toBe(edited);
+  expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
 });
 
 it("uninstall retains both readback and publication owners until cleanup retry", async () => {
-  const root = await createTestTempDirectory("rea-uninstall-two-close-owners-");
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  await fs.writeFile(
-    path,
-    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`,
-  );
-  const readOwner = await ownReadHandle(path);
-  const closeRead = readOwner.handle.close.bind(readOwner.handle);
-  let rejectReadClose = true;
-  readOwner.handle.close = async () => {
-    if (rejectReadClose) throw new Error("injected readback close failure");
-    await closeRead();
-  };
+  const { root, path } = await configDirectory();
+  await fs.writeFile(path, registeredConfig());
+  const readOwner = await deniedCloseHandle(path);
   state.readbackCleanupFailure = new RegularFileCleanupFailure({
     path,
     owner: readOwner,
@@ -641,91 +537,53 @@ it("uninstall retains both readback and publication owners until cleanup retry",
     cleanupCause: new Error("readback close failed"),
   });
   state.rejectPublicationClose = true;
-  const host = systemUninstallHost(root);
-  try {
-    const result = await host.removeClient(cursorJsonClient(path));
-    expect(result.status).toBe("failed");
-    expect(state.publicationHandles).toHaveLength(1);
-    expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
-    expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
-    rejectReadClose = false;
-    state.rejectPublicationClose = false;
-    expect(await host.close?.()).toBeUndefined();
-    expect(readOwner.handle.fd).toBe(-1);
-    expect(state.publicationHandles[0]!.fd).toBe(-1);
-  } finally {
-    rejectReadClose = false;
-    state.rejectPublicationClose = false;
-    await host.close?.();
-    await readOwner.close();
-    for (const handle of state.publicationHandles)
-      if (handle.fd >= 0) await handle.close();
-  }
+  const host = uninstallHost(root);
+  const result = await host.removeClient(cursorJsonClient(path));
+  expect(result.status).toBe("failed");
+  expect(state.publicationHandles).toHaveLength(1);
+  expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
+  expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
+  readOwner.allowClose();
+  state.rejectPublicationClose = false;
+  expect(await host.close?.()).toBeUndefined();
+  expect(readOwner.handle.fd).toBe(-1);
+  expect(state.publicationHandles[0]!.fd).toBe(-1);
 });
 
 it("uninstall retains the exact owner of a failed initial config read", async () => {
-  const root = await createTestTempDirectory(
-    "rea-uninstall-initial-read-owner-",
-  );
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`;
+  const { root, path } = await configDirectory();
+  const original = registeredConfig();
   await fs.writeFile(path, original);
-  const owner = await ownReadHandle(path);
-  const close = owner.handle.close.bind(owner.handle);
-  let rejectClose = true;
-  owner.handle.close = async () => {
-    if (rejectClose) throw new Error("initial close denied");
-    await close();
-  };
+  const owner = await deniedCloseHandle(path);
   state.initialCleanupFailure = new RegularFileCleanupFailure({
     path,
     owner,
     outcome: { kind: "completed", value: original },
     cleanupCause: new Error("initial close denied"),
   });
-  const host = systemUninstallHost(root);
-  try {
-    expect(await host.inspectClient(cursorJsonClient(path))).toMatchObject({
-      status: "failed",
-    });
-    expect(state.publicationHandles).toHaveLength(0);
-    expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
-    rejectClose = false;
-    expect(await host.close?.()).toBeUndefined();
-    expect(owner.handle.fd).toBe(-1);
-    expect(await fs.readFile(path, "utf8")).toBe(original);
-    await expect(fs.readFile(`${path}.rea.backup`)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  } finally {
-    rejectClose = false;
-    await host.close?.();
-    await owner.close();
-  }
+  const host = uninstallHost(root);
+  expect(await host.inspectClient(cursorJsonClient(path))).toMatchObject({
+    status: "failed",
+  });
+  expect(state.publicationHandles).toHaveLength(0);
+  expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
+  owner.allowClose();
+  expect(await host.close?.()).toBeUndefined();
+  expect(owner.handle.fd).toBe(-1);
+  expect(await fs.readFile(path, "utf8")).toBe(original);
+  await expect(fs.readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("uninstall close joins a publication already admitted by its host", async () => {
-  const root = await createTestTempDirectory(
-    "rea-uninstall-close-publication-",
-  );
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  await fs.writeFile(
-    path,
-    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`,
-  );
+  const { root, path } = await configDirectory();
+  await fs.writeFile(path, registeredConfig());
   const publication = phaseGate();
   state.afterPublication = async () => {
     await publication.hold();
   };
-  const host = systemUninstallHost(root);
+  const host = uninstallHost(root);
   const removal = host.removeClient(cursorJsonClient(path));
   let closed = false;
   let closing: ReturnType<NonNullable<typeof host.close>> | undefined;
@@ -752,16 +610,11 @@ it("uninstall close joins a publication already admitted by its host", async () 
 });
 
 it("preserves physical read origin through failed readback cleanup and rollback", async () => {
-  const root = await createTestTempDirectory("rea-config-physical-rollback-");
-  const path = join(root, "client.json");
+  const { root, path } = await configDirectory();
   const other = join(root, "foreign.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   await fs.writeFile(path, '{"keep":true}\n');
   await fs.writeFile(other, "foreign bytes");
-  const owned = await ownReadHandle(path);
+  const owned = await deniedCloseHandle(path);
   const foreign = await ownReadHandle(other);
   const opaque = new RegularFileCleanupFailure({
     path: other,
@@ -770,12 +623,6 @@ it("preserves physical read origin through failed readback cleanup and rollback"
     cleanupCause: new Error("foreign cleanup-shaped physical rejection"),
   });
   const physical = new RegularFileReadFailure(opaque);
-  const close = owned.handle.close.bind(owned.handle);
-  let denyClose = true;
-  owned.handle.close = async () => {
-    if (denyClose) throw new Error("readback close denied");
-    await close();
-  };
   state.readbackCleanupFailure = new RegularFileCleanupFailure({
     path,
     owner: owned,
@@ -785,38 +632,29 @@ it("preserves physical read origin through failed readback cleanup and rollback"
   });
   state.rejectRestore = true;
   const resources = new ArtifactResourceScope();
-  try {
-    const failure: unknown = await configureClientConfiguration(
-      cursorJsonClient(path),
-      {},
-      ownedPackageCommand,
-    ).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(ClientConfigurationCleanupRollbackFailure);
-    if (!(failure instanceof ClientConfigurationCleanupRollbackFailure))
-      throw new Error("Expected failed readback cleanup and rollback");
-    expect(failure.operationFailure).toBe(physical);
-    expect(failure.outcome).toEqual({ kind: "failed", cause: opaque });
-    expect(failure.configurationFailure).toMatchObject({
-      status: "failed",
-      reason: "rollback",
-      failure: { kind: "restore", detail: "injected restore write failure" },
-    });
-    const retried = await retryClientConfigurationCleanup(failure, resources);
-    expect(retried.primary).toBe(opaque);
-    expect(retried.failures).toHaveLength(1);
-    expect(retried.cleanup?.resources).toEqual([path]);
-    expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
-    expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
-    denyClose = false;
-    await resources.close();
-    expect(owned.handle.fd).toBe(-1);
-    expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
-    expect(await fs.readFile(other, "utf8")).toBe("foreign bytes");
-  } finally {
-    denyClose = false;
-    await resources.close();
-    await owned.close();
-  }
+  onTestFinished(async () => void (await resources.close()));
+  const failure: unknown = await setup(path).catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(ClientConfigurationCleanupRollbackFailure);
+  if (!(failure instanceof ClientConfigurationCleanupRollbackFailure))
+    throw new Error("Expected failed readback cleanup and rollback");
+  expect(failure.operationFailure).toBe(physical);
+  expect(failure.outcome).toEqual({ kind: "failed", cause: opaque });
+  expect(failure.configurationFailure).toMatchObject({
+    status: "failed",
+    reason: "rollback",
+    failure: { kind: "restore", detail: "injected restore write failure" },
+  });
+  const retried = await retryClientConfigurationCleanup(failure, resources);
+  expect(retried.primary).toBe(opaque);
+  expect(retried.failures).toHaveLength(1);
+  expect(retried.cleanup?.resources).toEqual([path]);
+  expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
+  expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
+  owned.allowClose();
+  await resources.close();
+  expect(owned.handle.fd).toBe(-1);
+  expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
+  expect(await fs.readFile(other, "utf8")).toBe("foreign bytes");
 });
 
 it("cleanup retry never adopts an opaque cancellation reason as another owner", async () => {
@@ -825,10 +663,6 @@ it("cleanup retry never adopts an opaque cancellation reason as another owner", 
   );
   const path = join(root, "owned.json");
   const other = join(root, "other.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   await fs.writeFile(path, "owned");
   await fs.writeFile(other, "other");
   const owned = await ownReadHandle(path);
@@ -866,31 +700,17 @@ it("cleanup retry never adopts an opaque cancellation reason as another owner", 
 });
 
 it("uninstall progresses when a peer leaves a denied-close descriptor pending", async () => {
-  const root = await createTestTempDirectory("rea-uninstall-peer-cleanup-");
-  const path = join(root, "client.json");
+  const { root, path } = await configDirectory();
   const other = join(root, "other.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  await fs.writeFile(
-    path,
-    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`,
-  );
+  await fs.writeFile(path, registeredConfig());
   await fs.writeFile(other, "{}");
-  const owner = await ownReadHandle(other);
-  const close = owner.handle.close.bind(owner.handle);
-  let rejectClose = true;
-  owner.handle.close = async () => {
-    if (rejectClose) throw new Error("peer close denied");
-    await close();
-  };
+  const owner = await deniedCloseHandle(other);
   const publication = phaseGate();
   state.failReadback = false;
   state.afterPublication = async () => {
     await publication.hold();
   };
-  const host = systemUninstallHost(root);
+  const host = uninstallHost(root);
   const removal = host.removeClient(cursorJsonClient(path));
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -925,14 +745,14 @@ it("uninstall progresses when a peer leaves a denied-close descriptor pending", 
     ]);
     expect(result.status).toBe("failed");
     expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
-    rejectClose = false;
+    owner.allowClose();
     expect(await host.close?.()).toBeUndefined();
     expect(owner.handle.fd).toBe(-1);
     expect(state.publicationHandles[0]!.fd).toBe(-1);
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
     state.initialCleanupFailure = undefined;
-    rejectClose = false;
+    owner.allowClose();
     publication.release();
     await owner.close();
     for (const handle of state.publicationHandles)
@@ -943,16 +763,9 @@ it("uninstall progresses when a peer leaves a denied-close descriptor pending", 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "exclusive staging refuses a preexisting entry without changing its permissions",
   async () => {
-    const root = await createTestTempDirectory(
-      "rea-uninstall-staging-exclusive-",
-    );
-    const path = join(root, "client.json");
+    const { root, path } = await configDirectory();
     const foreign = join(root, "foreign.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`;
+    const original = registeredConfig();
     await fs.writeFile(path, original);
     await fs.chmod(path, 0o400);
     await fs.writeFile(foreign, "foreign");
@@ -963,7 +776,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       inserted = stagedPath;
       await fs.link(foreign, stagedPath);
     };
-    const host = systemUninstallHost(root);
+    const host = uninstallHost(root);
     try {
       expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
         "failed",
@@ -984,88 +797,55 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "uninstall retains the private stage after mode preparation and descriptor cleanup fail",
   async () => {
-    const root = await createTestTempDirectory(
-      "rea-uninstall-staging-mode-retry-",
-    );
-    const path = join(root, "client.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`;
+    const { root, path } = await configDirectory();
+    const original = registeredConfig();
     await fs.writeFile(path, original);
     await fs.chmod(path, 0o400);
     state.rejectPublicationMode = true;
     state.rejectPublicationClose = true;
-    const host = systemUninstallHost(root);
-    try {
-      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
-        "failed",
-      );
-      expect(state.publicationHandles).toHaveLength(1);
-      expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
-      expect(await host.close?.()).toBeInstanceOf(AnalysisError);
-      state.rejectPublicationMode = false;
-      state.rejectPublicationClose = false;
-      expect(await host.close?.()).toBeUndefined();
-      expect(state.publicationHandles[0]!.fd).toBe(-1);
-      expect(await fs.readFile(path, "utf8")).toBe(original);
-      expect((await fs.lstat(path)).mode & 0o777).toBe(0o400);
-    } finally {
-      state.rejectPublicationMode = false;
-      state.rejectPublicationClose = false;
-      await host.close?.();
-      for (const handle of state.publicationHandles)
-        if (handle.fd >= 0) await handle.close();
-    }
+    const host = uninstallHost(root);
+    expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+      "failed",
+    );
+    expect(state.publicationHandles).toHaveLength(1);
+    expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
+    expect(await host.close?.()).toBeInstanceOf(AnalysisError);
+    state.rejectPublicationMode = false;
+    state.rejectPublicationClose = false;
+    expect(await host.close?.()).toBeUndefined();
+    expect(state.publicationHandles[0]!.fd).toBe(-1);
+    expect(await fs.readFile(path, "utf8")).toBe(original);
+    expect((await fs.lstat(path)).mode & 0o777).toBe(0o400);
   },
 );
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "uninstall restores a read-only configuration through its retained writable descriptor",
   async () => {
-    const root = await createTestTempDirectory(
-      "rea-uninstall-readonly-restore-",
-    );
-    const path = join(root, "client.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
+    const { root, path } = await configDirectory();
+    const original = registeredConfig({ keep: true });
     await fs.writeFile(path, original);
     await fs.chmod(path, 0o400);
-    const host = systemUninstallHost(root);
-    try {
-      const result = await host.removeClient(cursorJsonClient(path));
-      expect(result.status).toBe("failed");
-      expect(result.detail).toContain("The original was restored");
-      expect(await fs.readFile(path, "utf8")).toBe(original);
-      expect((await fs.lstat(path)).mode & 0o777).toBe(0o400);
-      expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-      expect(state.publicationHandles[0]!.fd).toBe(-1);
-    } finally {
-      await host.close?.();
-    }
+    const host = uninstallHost(root);
+    const result = await host.removeClient(cursorJsonClient(path));
+    expect(result.status).toBe("failed");
+    expect(result.detail).toContain("The original was restored");
+    expect(await fs.readFile(path, "utf8")).toBe(original);
+    expect((await fs.lstat(path)).mode & 0o777).toBe(0o400);
+    expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    expect(state.publicationHandles[0]!.fd).toBe(-1);
   },
 );
 
 it.each(["setup", "uninstall"] as const)(
   "%s refuses a configuration symlink inserted after backup without overwriting its target",
   async (operation) => {
-    const root = await createTestTempDirectory(
-      "rea-config-prepublication-symlink-",
-    );
-    const path = join(root, "client.json");
+    const { root, path } = await configDirectory();
     const foreign = join(root, "foreign.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
     const original =
       operation === "setup"
         ? '{"keep":"original"}\n'
-        : `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":"original"}\n`;
+        : registeredConfig({ keep: "original" });
     const unrelated = '{"keep":"foreign"}\n';
     await fs.writeFile(path, original);
     await fs.writeFile(foreign, unrelated);
@@ -1076,24 +856,12 @@ it.each(["setup", "uninstall"] as const)(
       await fs.symlink(foreign, source);
     };
     if (operation === "setup") {
-      expect(
-        (
-          await configureClientConfiguration(
-            cursorJsonClient(path),
-            {},
-            ownedPackageCommand,
-          )
-        ).status,
-      ).toBe("failed");
+      expect((await setup(path)).status).toBe("failed");
     } else {
-      const host = systemUninstallHost(root);
-      try {
-        expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
-          "failed",
-        );
-      } finally {
-        await host.close?.();
-      }
+      const host = uninstallHost(root);
+      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+        "failed",
+      );
     }
     expect(await fs.readFile(foreign, "utf8")).toBe(unrelated);
     expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
@@ -1111,12 +879,8 @@ const runConfigurationChange = async (
       "new-rea",
       "mcp",
     ]);
-  const host = systemUninstallHost(root);
-  try {
-    return await host.removeClient(cursorJsonClient(path));
-  } finally {
-    await host.close?.();
-  }
+  const host = uninstallHost(root);
+  return await host.removeClient(cursorJsonClient(path));
 };
 
 it.each([
@@ -1127,13 +891,8 @@ it.each([
 ] as const)(
   "%s preserves a configuration %s after backup",
   async (operation, change) => {
-    const root = await createTestTempDirectory("rea-config-backup-change-");
-    const path = join(root, "client.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
+    const { root, path } = await configDirectory();
+    const original = registeredConfig({ keep: true });
     const edited = '{"changed":"by client"}\n';
     await fs.writeFile(path, original);
     state.failReadback = false;
@@ -1148,24 +907,15 @@ it.each([
     if (change === "edit") expect(await fs.readFile(path, "utf8")).toBe(edited);
     else await expect(fs.lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-    expect(
-      (await fs.readdir(root)).filter((name) =>
-        name.startsWith(".rea-config-"),
-      ),
-    ).toEqual([]);
+    expect(await stagingDirectories(root)).toEqual([]);
   },
 );
 
 it.each(["setup", "uninstall"] as const)(
   "%s refuses an input changed during staging",
   async (operation) => {
-    const root = await createTestTempDirectory("rea-config-staging-change-");
-    const path = join(root, "client.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
+    const { root, path } = await configDirectory();
+    const original = registeredConfig({ keep: true });
     const edited = '{"changed":"during staging"}\n';
     await fs.writeFile(path, original);
     state.failReadback = false;
@@ -1178,21 +928,12 @@ it.each(["setup", "uninstall"] as const)(
     );
     expect(await fs.readFile(path, "utf8")).toBe(edited);
     expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-    expect(
-      (await fs.readdir(root)).filter((name) =>
-        name.startsWith(".rea-config-"),
-      ),
-    ).toEqual([]);
+    expect(await stagingDirectories(root)).toEqual([]);
   },
 );
 
 it("first-run setup preserves a destination created during staging", async () => {
-  const root = await createTestTempDirectory("rea-config-first-conflict-");
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
+  const { root, path } = await configDirectory();
   const edited = '{"created":"by client"}\n';
   state.failReadback = false;
   state.beforePublicationOpen = async () => {
@@ -1208,86 +949,48 @@ it("first-run setup preserves a destination created during staging", async () =>
 it.each(["setup", "uninstall"] as const)(
   "%s retains staging directory cleanup for host retry",
   async (operation) => {
-    const root = await createTestTempDirectory(
-      "rea-config-staging-directory-retry-",
-    );
-    const path = join(root, "client.json");
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    await fs.writeFile(
-      path,
-      `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`,
-    );
+    const { root, path } = await configDirectory();
+    await fs.writeFile(path, registeredConfig({ keep: true }));
     state.failReadback = false;
     state.rejectStageRemoval = true;
-    const host =
-      operation === "setup"
-        ? systemSetupHost(
-            { platform: "linux", homeDirectory: root } as DoctorHost,
-            { HOME: root },
-          )
-        : systemUninstallHost(root);
-    try {
-      const client = cursorJsonClient(path);
-      if (operation === "setup") {
-        await expect(
-          (host as ReturnType<typeof systemSetupHost>).configureClient(
-            client,
-            {},
-            ["new-rea", "mcp"],
-          ),
-        ).rejects.toMatchObject({
-          _tag: "ConfigurationError",
-          cleanup: { reason: "injected staging directory removal failure" },
-        });
-      } else {
-        expect(
-          (
-            await (host as ReturnType<typeof systemUninstallHost>).removeClient(
-              client,
-            )
-          ).status,
-        ).toBe("failed");
-      }
-      const cleanupFailure = await host.close?.();
-      expect(cleanupFailure).toBeInstanceOf(AnalysisError);
-      const retainedRoots = (await fs.readdir(root))
-        .filter((name) => name.startsWith(".rea-config-"))
-        .map((name) => join(root, name));
-      expect((cleanupFailure as AnalysisError).cleanupResources).toEqual(
-        retainedRoots,
-      );
+    const host = operation === "setup" ? setupHost(root) : uninstallHost(root);
+    const client = cursorJsonClient(path);
+    if (operation === "setup") {
+      await expect(
+        (host as ReturnType<typeof setupHost>).configureClient(client, {}, [
+          "new-rea",
+          "mcp",
+        ]),
+      ).rejects.toMatchObject({
+        _tag: "ConfigurationError",
+        cleanup: { reason: "injected staging directory removal failure" },
+      });
+    } else {
       expect(
-        (await fs.readdir(root)).filter((name) =>
-          name.startsWith(".rea-config-"),
-        ),
-      ).toHaveLength(1);
-      state.rejectStageRemoval = false;
-      expect(await host.close?.()).toBeUndefined();
-      if (cleanupFailure instanceof AnalysisError)
-        expect(cleanupFailure.cleanupIncomplete).toBe(false);
-      expect(
-        (await fs.readdir(root)).filter((name) =>
-          name.startsWith(".rea-config-"),
-        ),
-      ).toEqual([]);
-      expect(state.publicationHandles[0]!.fd).toBe(-1);
-    } finally {
-      state.rejectStageRemoval = false;
-      await host.close?.();
+        (await (host as ReturnType<typeof uninstallHost>).removeClient(client))
+          .status,
+      ).toBe("failed");
     }
+    const cleanupFailure = await host.close?.();
+    expect(cleanupFailure).toBeInstanceOf(AnalysisError);
+    const retainedRoots = (await stagingDirectories(root)).map((name) =>
+      join(root, name),
+    );
+    expect((cleanupFailure as AnalysisError).cleanupResources).toEqual(
+      retainedRoots,
+    );
+    expect(await stagingDirectories(root)).toHaveLength(1);
+    state.rejectStageRemoval = false;
+    expect(await host.close?.()).toBeUndefined();
+    if (cleanupFailure instanceof AnalysisError)
+      expect(cleanupFailure.cleanupIncomplete).toBe(false);
+    expect(await stagingDirectories(root)).toEqual([]);
+    expect(state.publicationHandles[0]!.fd).toBe(-1);
   },
 );
 
 it("first-run setup exclusively refuses a destination created after its final check", async () => {
-  const root = await createTestTempDirectory("rea-config-exclusive-link-");
-  const path = join(root, "client.json");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
+  const { root, path } = await configDirectory();
   const edited = '{"created":"after final check"}\n';
   state.beforeFirstPublication = async () => {
     await fs.writeFile(path, edited);
@@ -1300,10 +1003,6 @@ it("first-run setup exclusively refuses a destination created after its final ch
 
 it("publication keeps its selected canonical parent when a directory symlink is retargeted", async () => {
   const root = await createTestTempDirectory("rea-config-parent-selection-");
-  const fs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   const selected = join(root, "selected");
   const foreign = join(root, "foreign");
   const alias = join(root, "alias");
@@ -1331,11 +1030,7 @@ it("publication keeps its selected canonical parent when a directory symlink is 
   expect(await fs.readFile(join(foreign, "client.json"), "utf8")).toBe(
     unrelated,
   );
-  expect(
-    (await fs.readdir(selected)).filter((name) =>
-      name.startsWith(".rea-config-"),
-    ),
-  ).toEqual([]);
+  expect(await stagingDirectories(selected)).toEqual([]);
 });
 
 it.each(["setup", "uninstall"] as const)(
@@ -1344,17 +1039,13 @@ it.each(["setup", "uninstall"] as const)(
     const root = await createTestTempDirectory(
       "rea-config-adapter-parent-selection-",
     );
-    const fs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
     const selected = join(root, "selected");
     const foreign = join(root, "foreign");
     const alias = join(root, "alias");
     await fs.mkdir(selected);
     await fs.mkdir(foreign);
     await fs.symlink(selected, alias, "dir");
-    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
+    const original = registeredConfig({ keep: true });
     const unrelated = '{"foreign":true}\n';
     await fs.writeFile(join(selected, "client.json"), original);
     await fs.writeFile(join(foreign, "client.json"), unrelated);

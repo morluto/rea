@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "./nonzeroByteCounts.js";
 import { nulTerminatedBytes } from "./nulTerminatedBytes.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
@@ -391,6 +392,7 @@ export const parseAmigaHunk = (
     throw truncatedInput(FORMAT, "Amiga Hunk header is shorter than 4 bytes.", {
       offset: 0,
       field: "magic",
+      extent: { availableBytes: bytes.length, requiredBytes: 4 },
     });
   const parser = new AmigaHunkParser(bytes, resolveLimits(limits));
   parser.parse();
@@ -462,8 +464,7 @@ class AmigaHunkParser {
   private readonly hunks: HunkDraft[] = [];
   private readonly units: UnitDraft[] = [];
   private readonly limitations: AmigaHunkLimitation[] = [];
-  private namePaddingBytes = 0;
-  private firstNamePadding: number | undefined;
+  private readonly namePaddingCounts = new NonzeroByteCounts();
   private readonly entries: AmigaHunkEntry[] = [];
   private symbolBytes = 0;
   private aborted = false;
@@ -1210,21 +1211,21 @@ class AmigaHunkParser {
     this.offset += byteLength;
     this.symbolBytes += byteLength;
     const name = latin1Name(slice);
-    for (let index = name.length; index < slice.length; index++) {
-      if (slice[index] === 0) continue;
-      this.namePaddingBytes += 1;
-      this.firstNamePadding ??= this.offset - byteLength + index;
-    }
+    this.namePaddingCounts.observe(
+      slice.subarray(name.length),
+      this.offset - byteLength + name.length,
+    );
     return name;
   }
 
   private namePadding(): readonly AmigaHunkLimitation[] {
-    if (this.firstNamePadding === undefined) return [];
+    const { nonzeroBytes, firstNonzero } = this.namePaddingCounts;
+    if (firstNonzero === undefined) return [];
     return [
       {
         kind: "padding",
-        offset: this.firstNamePadding,
-        detail: `${String(this.namePaddingBytes)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(this.firstNamePadding)}, are not part of any reported name.`,
+        offset: firstNonzero,
+        detail: `${String(nonzeroBytes)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(firstNonzero)}, are not part of any reported name.`,
       },
     ];
   }
