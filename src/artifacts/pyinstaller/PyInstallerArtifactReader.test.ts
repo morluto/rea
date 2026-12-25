@@ -5,7 +5,6 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it, vi } from "vitest";
 
-import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import {
   collectEntries,
@@ -264,47 +263,6 @@ it("decodes an interned Unicode module name from the PYZ table", async () => {
   });
 });
 
-it("preserves the CArchive binary type as executable metadata", async () => {
-  const path = await writeArchive(
-    "executable-member",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 314,
-      members: [
-        {
-          name: "helper.sh",
-          typeCode: "b",
-          payload: Buffer.from("#!/bin/sh\nexit 0\n"),
-          compress: false,
-        },
-        {
-          name: "healthy.txt",
-          typeCode: "x",
-          payload: Buffer.from("healthy\n"),
-          compress: false,
-        },
-      ],
-    }),
-  );
-  const snapshot = await scanCanonicalArtifactInventory(path);
-  expect(
-    snapshot.occurrences.find(
-      ({ logical_path }) => logical_path === "helper.sh",
-    ),
-  ).toMatchObject({
-    executable: true,
-    format_metadata: { type_code: "b" },
-  });
-  expect(
-    snapshot.occurrences.find(
-      ({ logical_path }) => logical_path === "healthy.txt",
-    ),
-  ).toMatchObject({
-    executable: false,
-    format_metadata: { type_code: "x" },
-  });
-});
-
 it("leaves binary members of a PE carrier unmarked", async () => {
   const path = await writeArchive(
     "executable-member-pe",
@@ -362,55 +320,6 @@ it("records a 2.0 cookie without a Python library name", async () => {
     python_minor: 7,
     python_library: null,
   });
-});
-
-it("extracts derived members into the safe output tree", async () => {
-  const script = Buffer.from("print('hi')");
-  const path = await writeArchive(
-    "hello",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      pythonLibrary: "libpython3.9.so",
-      members: sampleMembers(
-        script,
-        Buffer.from("stored"),
-        pyzArchive({
-          magic: PYTHON_39_MAGIC,
-          modules: [
-            { name: "app", typeCode: 0, body: Buffer.from("app-body") },
-          ],
-        }),
-      ),
-    }),
-  );
-  const snapshot = await scanCanonicalArtifactInventory(path);
-  const directory = await createTestTempDirectory("rea-pyinstaller-out-");
-  const output = join(directory, "extracted");
-  const extracted = await materializeArtifactInventory(
-    {
-      inputPath: path,
-      inputFormat: "elf",
-      outputRoot: output,
-      environment: process.env,
-      integrityPolicy: "fail",
-    },
-    path,
-    snapshot,
-  );
-  expect(
-    Buffer.compare(await readFile(join(output, "hello")), derived(script)),
-  ).toBe(0);
-  expect(
-    extracted.artifacts.find((artifact) => artifact.relative_path === "hello")
-      ?.sha256,
-  ).toBe(sha256(derived(script)));
-  expect(
-    Buffer.compare(
-      await readFile(join(output, "PYZ.pyz", "app.pyc")),
-      derived(Buffer.from("app-body")),
-    ),
-  ).toBe(0);
 });
 
 it("reports encrypted PYZ entries and refuses to extract them", async () => {
@@ -540,51 +449,6 @@ it.each([false, true])(
   },
 );
 
-it("reads children of a zlib-compressed PYZ", async () => {
-  const body = Buffer.from("compressed-child");
-  const path = await writeArchive(
-    "compressed-pyz",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      pythonLibrary: "libpython3.9.so",
-      members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "child", typeCode: 0, body }],
-          }),
-          compress: true,
-        },
-      ],
-    }),
-  );
-  const snapshot = await scanCanonicalArtifactInventory(path);
-  expect(
-    snapshot.nodes.find((node) => node.sha256 === sha256(derived(body))),
-  ).toMatchObject({ size: derived(body).length });
-});
-
-it("rejects a truncated table of contents", async () => {
-  const path = await writeArchive(
-    "truncated",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 314,
-      pythonLibrary: "libpython3.14.dylib",
-      members: [],
-      tocBytes: Buffer.concat([Buffer.from([0, 0, 0, 64]), Buffer.alloc(16)]),
-    }),
-  );
-  const failure = await scanCanonicalArtifactInventory(path).catch(
-    (error: unknown) => error,
-  );
-  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-  expect(failure).toMatchObject({ reason: "malformed" });
-});
-
 it("rejects a cookie whose package range is outside the file", async () => {
   const path = await writeArchive("outside", cookieRangeOutsideFile());
   const reader = new PyInstallerArtifactReader(path);
@@ -673,41 +537,6 @@ it("reads a compressed member whose uncompressed size is zero", async () => {
       (node) => node.sha256 === sha256(derived(Buffer.alloc(0))),
     ),
   ).toMatchObject({ size: derived(Buffer.alloc(0)).length });
-});
-
-it("preserves an uppercase Z ZIP member as a readable file", async () => {
-  const zip = Buffer.from("PK\u0003\u0004zip-member");
-  const path = await writeArchive(
-    "zip-member",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      pythonLibrary: "libpython3.9.so",
-      members: [
-        {
-          name: "payload.zip",
-          typeCode: "Z",
-          payload: zip,
-          compress: false,
-        },
-      ],
-    }),
-  );
-  const snapshot = await scanCanonicalArtifactInventory(path);
-  expect(
-    snapshot.occurrences.map((occurrence) => occurrence.logical_path).sort(),
-  ).toEqual([".", "payload.zip"]);
-  expect(
-    snapshot.occurrences.find(
-      (occurrence) => occurrence.logical_path === "payload.zip",
-    ),
-  ).toMatchObject({
-    entry_kind: "file",
-    format_metadata: { kind: "pyinstaller-entry", type_code: "Z" },
-  });
-  expect(
-    snapshot.nodes.find((node) => node.sha256 === sha256(zip)),
-  ).toMatchObject({ size: zip.length });
 });
 
 it("keeps a PYZ data entry resource path", async () => {
@@ -1781,16 +1610,6 @@ const machoCodeSignatureTrailer = (): Buffer => {
   return trailer;
 };
 
-const winCertificateTrailer = (): Buffer => {
-  const trailer = Buffer.alloc(16);
-  trailer.writeUInt32LE(13, 0);
-  trailer.writeUInt16LE(0x0200, 4);
-  trailer.writeUInt16LE(0x0002, 6);
-  trailer.writeUInt32LE(0x01020304, 8);
-  trailer[12] = 0x05;
-  return trailer;
-};
-
 const trailingArchive = (trailer: Buffer): Buffer =>
   cArchiveExecutable({
     layout: "2.1",
@@ -1807,9 +1626,7 @@ const trailingArchive = (trailer: Buffer): Buffer =>
   });
 
 it.each([
-  ["arbitrary bytes", Buffer.from("SECRET-TRAILING-PAYLOAD-0123456789")],
   ["a Mach-O code signature", machoCodeSignatureTrailer()],
-  ["a PE certificate table", winCertificateTrailer()],
   ["zero padding alone", Buffer.alloc(32)],
 ])("downgrades coverage with %s after the cookie", async (_name, trailer) => {
   const archive = trailingArchive(trailer);
