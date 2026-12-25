@@ -714,17 +714,22 @@ publication uses:
   `--evidence_output <new-bundle-path>` to save the next result and the linked
   records available to that run. The new observation may differ.
 
-The record's bytes, its Evidence ID and its `--filter-output` paths are
-unchanged: the note is a sibling of the record, never a field inside it, and
-nothing is written for a caller who selected no bundle. A requested bundle, a
-retained summary (`retained: "cache-file"`), and a filtered result that drops
-the note already either carry the sources or say where they are. The note's own
-bytes count against the agent result budget, so a record that fits only without
-them takes the over-budget delivery instead, whose bundle or cache file holds
-the sources. Stored Evidence stays strict: a reader separates this one field
-before authenticating. Use the same `--json` document as an inline Evidence
-input or save it as an `evidence-file` source. A record that already embeds every source it cites, as
-`inspect-artifact` does, carries no note.
+The note sits next to the record. Its bytes count against the agent result
+budget, while the record's bytes, Evidence ID and field paths stay the same.
+If the note pushes an unfiltered result over budget, the CLI uses the
+over-budget delivery described above.
+
+**Filtering turns off automatic retention.** With
+`--filter-output evidence_links` alone, the output contains IDs and drops the
+note. Those IDs do not guarantee that the linked records were saved. Use
+`--filter-output evidence_links,source_closure` to include the note when
+present. To save the result and the available linked records, use
+`--evidence_output <new-bundle-path>` even when filtering the printed output.
+
+To use the result again, pass the complete, unfiltered `--json` document as
+inline Evidence or save it as an `evidence-file` source. The reader separates
+the note before authenticating the record. A record that already embeds every
+source it cites, such as an `inspect-artifact` result, needs no note.
 
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
