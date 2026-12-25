@@ -16,9 +16,9 @@ export interface StartupFailureObservation {
   readonly cleared: boolean;
 }
 
-export interface StartupCloseHandoff {
-  readonly settle: () => Promise<void>;
-  readonly release: () => void;
+interface GracefulClose {
+  readonly escalate: () => void;
+  readonly releaseStartup: () => boolean;
 }
 
 export interface BridgeStartupCallbacks<Started, Failure, CloseOutcome> {
@@ -37,7 +37,6 @@ export interface BridgeStartupCallbacks<Started, Failure, CloseOutcome> {
     observation: StartupFailureObservation,
   ) => void;
   readonly onStartupRejection?: (cause: unknown) => void;
-  readonly activeClose: () => Promise<CloseOutcome> | undefined;
   readonly afterClose: (
     outcome: CloseOutcome,
   ) => AfterCloseStartAction<Started, Failure>;
@@ -47,6 +46,12 @@ export interface BridgeStartupCallbacks<Started, Failure, CloseOutcome> {
 export class BridgeStartupCoordinator<Started, Failure, CloseOutcome> {
   readonly #callbacks: BridgeStartupCallbacks<Started, Failure, CloseOutcome>;
   #startupAttempt: SharedStartupAttempt<Result<Started, Failure>> | undefined;
+  #closing:
+    | {
+        readonly promise: Promise<CloseOutcome>;
+        readonly graceful: GracefulClose | undefined;
+      }
+    | undefined;
 
   constructor(
     callbacks: BridgeStartupCallbacks<Started, Failure, CloseOutcome>,
@@ -70,7 +75,7 @@ export class BridgeStartupCoordinator<Started, Failure, CloseOutcome> {
   start(signal?: AbortSignal): Promise<Result<Started, Failure>> {
     if (isAborted(signal))
       return Promise.resolve(err(this.#callbacks.cancelWait(signal)));
-    const closing = this.#callbacks.activeClose();
+    const closing = this.activeClose;
     if (closing !== undefined) return this.#waitForClose(closing, signal);
     const current = this.#startupAttempt;
     if (current !== undefined)
@@ -87,22 +92,41 @@ export class BridgeStartupCoordinator<Started, Failure, CloseOutcome> {
     return this.#waitForStartup(attempt, signal);
   }
 
-  abortForClose(): StartupCloseHandoff {
+  get activeClose(): Promise<CloseOutcome> | undefined {
+    return this.#closing?.promise;
+  }
+
+  close(
+    run: () => Promise<CloseOutcome>,
+    mode?: GracefulClose | "force",
+  ): Promise<CloseOutcome> {
+    const previous = this.#closing;
+    if (previous !== undefined && (mode !== "force" || !previous.graceful))
+      return previous.promise;
+
     const starting = this.#startupAttempt;
-    starting?.close();
-    return {
-      settle: () =>
-        starting === undefined
-          ? Promise.resolve()
-          : starting.promise.then(
-              () => undefined,
-              () => undefined,
-            ),
-      release: () => {
-        if (starting !== undefined && this.#startupAttempt === starting)
+    const graceful = mode === "force" ? undefined : mode;
+    const finish = async (): Promise<CloseOutcome> => {
+      try {
+        await starting?.promise.catch(() => undefined);
+        return await run();
+      } finally {
+        if (this.#closing?.promise === promise) this.#closing = undefined;
+        if (
+          this.#startupAttempt === starting &&
+          (graceful?.releaseStartup() ?? true)
+        )
           this.#startupAttempt = undefined;
-      },
+      }
     };
+    const promise =
+      previous === undefined
+        ? Promise.resolve().then(finish)
+        : previous.promise.then(finish, finish);
+    this.#closing = { promise, graceful };
+    starting?.close();
+    previous?.graceful?.escalate();
+    return promise;
   }
 
   #waitForClose(

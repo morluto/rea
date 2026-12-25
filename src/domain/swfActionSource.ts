@@ -76,6 +76,7 @@ interface ActionBindings {
   readonly registers: Map<number, string>;
   readonly limit: number | undefined;
   readonly references: Set<string>;
+  readonly generatedNames: Set<string>;
   readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly caseInsensitive: boolean;
@@ -94,7 +95,11 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
     scope;
     scope = scope.parent
   ) {
-    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) scope.references.add(key);
+    if (/^register(?:0|[1-9]\d{0,2})$/u.test(key)) {
+      if (scope.generatedNames.has(key))
+        throw new ScriptStop("unsupported", offset);
+      scope.references.add(key);
+    }
     if (scope.unavailable.has(name) || scope.unavailable.has(key))
       throw new ScriptStop("unsupported", offset);
     if (scope.parameters.has(key) || name === "this" || name === "arguments")
@@ -134,7 +139,7 @@ const member = (
     while (script.parent) script = script.parent;
     for (const register of globalRegisters) {
       if (!dynamic && name !== register) continue;
-      if (script.unavailable.has(register))
+      if (script.generatedNames.has(register))
         throw new ScriptStop("unsupported", offset);
       script.references.add(register);
     }
@@ -341,7 +346,7 @@ interface VariableWrite {
 const numericStep = (source: ScriptExpressions, op: number) => {
   const value = source.pop();
   const operator = op === 0x50 ? "++" : "--";
-  const text = `(+(${value.text}) ${operator[0]} 1)`;
+  const text = `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
   source.charge(text);
   source.stack.push(
     value.operand === "reference"
@@ -377,6 +382,7 @@ const readAction = (
         : bindingName(
             variable(identifier(key, offset), bindings, offset),
             offset,
+            bindings.caseInsensitive,
           );
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
@@ -400,6 +406,7 @@ const readAction = (
     const name = bindingName(
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
+      bindings.caseInsensitive,
     );
     if (value === undefined) {
       source.emit(`var ${name};`);
@@ -440,8 +447,15 @@ const preloads = [
 
 const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
 
-const bindingName = (name: string, offset: number) => {
-  if (preloadNames.has(name) || printedNames.has(name))
+const bindingName = (
+  name: string,
+  offset: number,
+  caseInsensitive: boolean,
+) => {
+  if (
+    preloadNames.has(caseInsensitive ? name.toLowerCase() : name) ||
+    printedNames.has(name)
+  )
     throw new ScriptStop("unsupported", offset);
   return name;
 };
@@ -466,7 +480,7 @@ const functionHeader = (
   const functionName =
     binding === ""
       ? null
-      : bindingName(scriptIdentifier(binding, offset), offset);
+      : bindingName(scriptIdentifier(binding, offset), offset, caseInsensitive);
   const count = reader.u16(at);
   at += 2;
   const registers = new Map<number, string>();
@@ -499,6 +513,7 @@ const functionHeader = (
     const param = bindingName(
       scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
       offset,
+      caseInsensitive,
     );
     if (unavailable.has(bindingKey(param, caseInsensitive)))
       throw new ScriptStop("unsupported", offset);
@@ -519,6 +534,7 @@ const functionHeader = (
       parameters,
       limit: code === 0x8e ? limit : undefined,
       references: new Set<string>(),
+      generatedNames: new Set<string>(),
     },
     functionName,
     signature: `function(${params.join(", ")})`,
@@ -550,17 +566,21 @@ const storeRegister = (
     )
       throw new ScriptStop("unsupported", offset);
     bindings.registers.set(index, name);
-    bindings.unavailable.add(name);
+    bindings.generatedNames.add(name);
   } else if (preloadNames.has(name))
     throw new ScriptStop("unsupported", offset);
+  const update =
+    existing && value.update?.name === name ? value.update.operator : undefined;
   if (next === 0x4f && !bindings.parent && source.stack.length === 2) {
     const key = source.pop();
     const field = member(source.pop(), key, bindings, offset);
     if (!existing) source.emit("var " + name + ";");
-    source.emit(`${field} = (${name} = ${value.text});`);
+    const assignment = update ? update + name : name + " = " + value.text;
+    source.emit(`${field} = (${assignment});`);
     return true;
   }
-  source.emit((existing ? "" : "var ") + name + " = " + value.text + ";");
+  if (update) source.emit(name + update + ";");
+  else source.emit((existing ? "" : "var ") + name + " = " + value.text + ";");
   if (next !== 0x17) pushOperand(source, name, "reference");
   return next === 0x17;
 };
@@ -575,6 +595,7 @@ const catchBinding = (
       name: bindingName(
         variable(scriptIdentifier(binding, offset), bindings, offset),
         offset,
+        bindings.caseInsensitive,
       ),
       bindings,
     };
@@ -601,6 +622,25 @@ const catchBinding = (
 const braced = (body: string) =>
   body ? `{\n  ${body.replaceAll("\n", "\n  ")}\n}` : "{}";
 
+const registerUpdate = (reader: BinaryReader, start: number, end: number) => {
+  const length = end - start;
+  if (length !== 11 && length !== 16) return false;
+  const step = reader.range(start, length, "register update");
+  const op = step[length - 6];
+  return (
+    step[0] === 0x96 &&
+    reader.u16(start + 1) === length - 9 &&
+    step[3] === 4 &&
+    (length === 11
+      ? op === 0x50 || op === 0x51
+      : step[5] === 7 && (op === 0x47 || op === 0x0b)) &&
+    step[length - 5] === 0x87 &&
+    reader.u16(end - 4) === 1 &&
+    step[length - 2] === step[4] &&
+    step[length - 1] === 0x17
+  );
+};
+
 interface Block {
   source: string;
   jump?: number;
@@ -621,10 +661,11 @@ export const inferAvm1 = (
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
+      loop?: { step: number; exit: number },
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
-        !scope.parent && (kind === "branch" || kind === "alternate")
+        loop || (!scope.parent && (kind === "branch" || kind === "alternate"))
           ? { ...scope, registers: new Map(scope.registers) }
           : scope;
       const source = new ScriptExpressions(budget);
@@ -652,6 +693,7 @@ export const inferAvm1 = (
       const statementStarts: number[] = [];
       let straightLineStart = start;
       let write: VariableWrite | undefined;
+      let step: { start: number; update: string } | undefined;
       while (cursor < end) {
         const offset = cursor;
         source.offset = offset;
@@ -661,6 +703,16 @@ export const inferAvm1 = (
           statementStarts[testMark] = offset;
         }
         const code = reader.u8(cursor++);
+        if (
+          step &&
+          code !== 0x96 &&
+          code !== 0x9d &&
+          code !== 0x1c &&
+          code !== 0x4e &&
+          code !== 0x12 &&
+          !operators.has(code)
+        )
+          throw new ScriptStop("unsupported", offset);
         if (code === 0) {
           if (cursor !== end || kind === "branch" || kind === "alternate")
             throw new ScriptStop("malformed", offset);
@@ -729,7 +781,7 @@ export const inferAvm1 = (
               body,
               source,
               bindings,
-              !bindings.parent || kind === "function",
+              !bindings.parent || kind === "function" || loop !== undefined,
               next,
             )
           ) {
@@ -814,6 +866,27 @@ export const inferAvm1 = (
           if (size !== 2) throw new ScriptStop("malformed", offset);
           const target = cursor + reader.i16(cursor - 2);
           if (code === 0x99) {
+            if (
+              version >= 6 &&
+              bindings.parent &&
+              !source.stack.length &&
+              target <= end &&
+              registerUpdate(reader, cursor, target)
+            ) {
+              const update = translate(
+                cursor,
+                target,
+                depth + 1,
+                pool,
+                "alternate",
+                bindings,
+              );
+              step = { start: cursor, update: update.source.slice(0, -1) };
+              cursor = target;
+              straightLineStart = target;
+              write = undefined;
+              continue;
+            }
             if (kind !== "branch" || cursor !== end)
               throw new ScriptStop("unsupported", offset);
             const block: Block = { source: source.finish(), jump: target };
@@ -832,6 +905,7 @@ export const inferAvm1 = (
               offset,
             );
           if (target <= cursor) {
+            if (step) throw new ScriptStop("unsupported", offset);
             const first =
               target < straightLineStart
                 ? -1
@@ -861,10 +935,28 @@ export const inferAvm1 = (
             pool,
             "branch",
             bindings,
+            step ? { step: step.start, exit: target } : undefined,
           );
           cursor = target;
-          if (skipped.jump === undefined || skipped.jump === testStart) {
-            const test = condition.negated ?? `!(${condition.text})`;
+          const test = condition.negated ?? `!(${condition.text})`;
+          if (step) {
+            if (skipped.jump !== step.start)
+              throw new ScriptStop("unsupported", offset);
+            source.emit(
+              `for (; ${test}; ${step.update}) ${braced(skipped.source)}`,
+            );
+            step = undefined;
+          } else if (
+            loop &&
+            (skipped.jump === loop.step || skipped.jump === loop.exit)
+          ) {
+            const transfer =
+              skipped.jump === loop.step ? "continue;" : "break;";
+            const lines = skipped.source
+              ? skipped.source + "\n" + transfer
+              : transfer;
+            source.emit(`if (${test}) ${braced(lines)}`);
+          } else if (skipped.jump === undefined || skipped.jump === testStart) {
             if (
               skipped.jump === testStart &&
               testMark < source.statements.length
@@ -920,6 +1012,7 @@ export const inferAvm1 = (
         pool = readOperands(code, body, version, source, pool, bindings);
         if (code === 0x88) straightLineStart = cursor;
       }
+      if (step) throw new ScriptStop("unsupported", step.start);
       if (kind === "script") throw new ScriptStop("malformed", end);
       return { source: source.finish() };
     };
@@ -929,6 +1022,7 @@ export const inferAvm1 = (
       parameters: new Set(),
       unavailable: new Set(),
       references: new Set(),
+      generatedNames: new Set(),
       caseInsensitive: version < 7,
       actionEnd: bytes.length,
       parent: undefined,

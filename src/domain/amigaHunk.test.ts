@@ -954,6 +954,19 @@ it("reports a missing end only when the walk examines the hunk boundary", () => 
   ]);
 });
 
+it("reports the measured bounds of a header shorter than its magic", () => {
+  for (const length of [1, 2, 3]) {
+    const error = limitOf(() => parseAmigaHunk(Buffer.alloc(length)));
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      format: "amiga-hunk",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: length, requiredBytes: 4 },
+    });
+  }
+});
+
 it("returns no hunks when the header is truncated or first follows last", () => {
   const truncated = parseAmigaHunk(Buffer.from([0x00, 0x00, 0x03, 0xf3]));
   expect(truncated.hunks).toEqual([]);

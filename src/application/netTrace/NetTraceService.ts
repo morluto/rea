@@ -112,6 +112,7 @@ export const inspectNetTraceEvidence = async (
   const steps = parseNetTraceSteps(bytes, artifact, {
     offset: input.offset,
     maxEvents: input.max_events,
+    exceptionPayloadBytes: input.max_exception_payload_bytes,
   });
   let step = steps.next();
   while (!step.done) {

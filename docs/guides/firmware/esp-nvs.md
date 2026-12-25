@@ -38,6 +38,12 @@ configuration state:
   `inconsistent_item_count` counts it. A payload that fails its CRC32 is still
   reported, with `crc_valid: false` and `completeness: "crc_mismatch"`, and does
   not move the walk by itself.
+- Report data where the page state or slot bitmap says there should be none.
+  An `empty` page must read `0xff` throughout, and ESP-IDF treats any other
+  content as corruption. A slot marked `empty` can hold an entry whose write
+  lost power before its state was updated. Either case adds an anomaly with the
+  first offset and makes coverage `partial`. An `erased` slot normally keeps
+  its old bytes and is not reported.
 
 Check `completeness` before using `superseded` to choose a value. For example,
 if a newer copy of the string `host` fails its data CRC, both rows can show
@@ -142,7 +148,8 @@ summary. Read retained entries, pages, namespaces or anomalies through
 ## Sources
 
 The layout follows ESP-IDF's own implementation in `components/nvs_flash`:
-`nvs_constants.h` (page states, entry states and offsets), `nvs_types.cpp`
+`nvs_constants.h` (page states, entry states and offsets), `nvs_page.cpp`
+(erased pages and interrupted writes), `nvs_types.cpp`
 (`Item::checkHeaderConsistency`), `nvs_handle.hpp` (item types, including
 `FLOAT` 0x24 and `DOUBLE` 0x28), and the
 [NVS encryption documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/storage/nvs_encryption.html).

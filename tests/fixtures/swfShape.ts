@@ -125,3 +125,70 @@ export const gradientShape = (
       : { fill, paint },
   );
 };
+
+export const layeredShape = (
+  code: 2 | 22 | 32 | 83,
+  {
+    gradients = false,
+    invalid = false,
+    cut = false,
+    retain = false,
+    strokes = false,
+  } = {},
+) => {
+  const alpha = code >= 32 ? [255] : [];
+  const color = (r: number, g: number, b: number) => [r, g, b, ...alpha];
+  const paint = (rgb: number[]) =>
+    gradients
+      ? [16, 0, 2, 0, ...rgb, 255, ...color(255, 255, 255)]
+      : [0, ...rgb];
+  const box = (w: number, h: number) =>
+    line(false, w) + line(true, h) + line(false, -w) + line(true, -h);
+  const change = retain
+    ? strokes
+      ? "010000"
+      : "0110000"
+    : strokes
+      ? "01110011"
+      : "01110010";
+  const first = "00110011" + box(1000, 600) + change;
+  const stroke = (rgb: number[]) => [8, 0, ...paint(rgb)];
+  const second =
+    box(500, 600) +
+    "000101" +
+    bits(11, 5) +
+    bits(500, 11) +
+    bits(0, 11) +
+    bits(invalid ? 3 : 2, 2) +
+    box(500, 600) +
+    "000000";
+  const replacement = Buffer.from([
+    2,
+    ...paint(color(0, 128, 0)),
+    ...paint(color(0, 0, 255)),
+    ...(strokes ? [1, 60, 0, ...stroke(color(160, 64, 80)), 0x21] : [0, 0x20]),
+  ]);
+  return swfTag(
+    code,
+    Buffer.concat([
+      Buffer.of(41, 0),
+      rect(0, 20),
+      ...(code === 83 ? [rect(0, 0), Buffer.of(0)] : []),
+      Buffer.from([
+        1,
+        ...paint(color(255, 0, 0)),
+        1,
+        40,
+        0,
+        ...(strokes
+          ? stroke(color(16, 24, 32))
+          : [...(code === 83 ? [0, 0] : []), ...color(16, 24, 32)]),
+        0x11,
+      ]),
+      pack(first),
+      cut
+        ? replacement.subarray(0, 3)
+        : Buffer.concat([replacement, pack(second)]),
+    ]),
+  );
+};

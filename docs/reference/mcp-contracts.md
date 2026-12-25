@@ -107,8 +107,10 @@ A client that supports resources can read the complete JSON in one
 `resources/read` call. Use the `complete-evidence` link or
 `rea://evidence/<evidence_id>`. The content matches the joined
 `evidence-json` pages. When the connection budget prevents a complete read,
-use the `inspect_analysis_view` call in `error.data.next`. To save Evidence
-locally, use `export_evidence_bundle`.
+`error.data.next` identifies the available recovery. Use the supplied
+`inspect_analysis_view` arguments to page the record, or supply a destination
+path when it names `export_evidence_bundle`. If the catalog exposes neither
+tool, the error omits `next` and the record remains retained in the session.
 
 For a file-backed bundle, import it once if the tool is available and the
 whole bundle belongs in the investigation. Then page the record by retained
@@ -478,6 +480,16 @@ Malformed provider replies return `unreadable_output` for
 `resolve_containing_procedure` before successful-result projection;
 cancellation and incomplete cleanup remain errors.
 
+In a Mach-O target, code does not refer to the text of an Objective-C `@"literal"`
+directly. It refers to a CFString record in `__cfstring`, and that record points
+to the text. When a reference to a matched string comes from data outside every
+procedure, `trace_feature` reads the bytes around it. If they form a CFString
+record, the trace also lists the references to that record. These rows keep the
+string as `target_address` and add
+`via: {kind: "cfstring", record_address}`; direct references have no `via`.
+`xrefs` still lists only references to the address it is given. If the provider
+cannot read bytes, a residual unknown says that such uses are not listed.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -503,6 +515,12 @@ continuation, the response names `export_evidence_bundle` when the session
 tool family is available. Pass a destination path to export the full session.
 Complete bundle exports stream canonical JSON into an atomically published file.
 
+If a tool fails and the error itself exceeds the response budget, REA
+uses the same recovery choices for the retained error. Check
+`details.reported_limits.next_operation` for an available tool.
+If the catalog omits both paging and bundle export, the error stays in the
+session and the response includes its Evidence reference without a next call.
+
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
 This marks completion of the MCP exchange; Evidence coverage, partial facts
@@ -522,6 +540,20 @@ were 8.2 MB for `list_names` and 3.6 MB for `trace_feature` with `error`. Summar
 count, provider identity, analysis-profile digest, original query, parent Evidence
 ID, limitations and explicit unknown discovery coverage. Delivery detail is excluded from provider arguments
 and original Evidence identity.
+
+If a complete `trace_feature` response exceeds the transport limit and the
+session offers retained views, follow `details.reported_limits.continuation`.
+The first page shows matches and counts for matches, references and unknowns.
+If the first match would exceed the page allowance, the continuation requests
+a summary with those counts. If the query itself is too large for the summary,
+the continuation pages the exact Evidence JSON instead. If a match page or
+summary cannot be saved because investigation storage is full, follow
+`details.reported_limits.fallback_continuation` to page the exact JSON without
+storing another record. Use the same source with
+`kind: "native-feature-trace"` and `collection: "matches"`, `"references"`
+or `"unknowns"` for individual rows. Each collection has its own offsets.
+Use `kind: "evidence-json"` to read the exact record in parts, including a
+match too large to deliver in one response.
 
 Read selected rows with `inspect_analysis_view`:
 
@@ -1064,9 +1096,10 @@ record paging, and resource limits.
 
 Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
 recorded events and their providers, and reports events the recorder dropped.
-It does not decode payloads or contact a running process. See
+Set `max_exception_payload_bytes` to decode runtime exception payloads on the
+selected page. The reader never contacts a running process. See
 [saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
-loss and coverage.
+payloads, loss and coverage.
 
 ## Retained application Evidence inputs
 
@@ -2616,7 +2649,10 @@ UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elem
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
+SWF audio blocks (`swf-sound-block`),
+SWF audio streams (`swf-sound-stream`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
+SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
@@ -2922,12 +2958,21 @@ the selected input profile.
 
 Loaded definitions retain their original names, complete configured schemas,
 annotations, handlers and client approval rules. Loading does not execute an
-analysis, open a target, or initialize the deferred analysis runtime. A batch
+analysis, open a target, or initialize the deferred analysis runtime. Stdio
+servers using the recorded catalog also defer analysis when a tool-family
+selection and on-demand discovery are both active. A batch
 emits one list-change notification; repeating it emits none. Loaded tools remain
 available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
-that names the `discover_tools` call with that exact name; a tool excluded from
-the server keeps the SDK's `disabled` refusal.
+that names the `discover_tools` call to load it. If an exact name belongs to
+an excluded family, both the direct call and `discover_tools` explain how to
+include that family. Ask the user before changing the selection. For a single
+excluded family, the suggested pack covers it and the current selection.
+For example, requesting a session tool with only `javascript-runtime` selected
+suggests `web`. If no single specialist pack fits, add the missing family
+directly or choose `all` for the full catalog. A rejected list of names loads
+nothing. Retry with only in-scope names, or search with `query` to find an
+alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 
