@@ -8,15 +8,23 @@ import type {
 
 export type ParseFailureKind = FormatTargetFailureKind | "limit";
 
-export interface LimitRef {
+export type LimitRef = {
   readonly name: string;
   readonly maximum: number;
-  readonly required?: number | bigint;
-}
+} & (
+  | { readonly required?: number | bigint; readonly lowerBound?: never }
+  | { readonly required?: never; readonly lowerBound: number }
+);
 
-export const reportedParseLimit = ({ name, maximum, required }: LimitRef) => ({
+export const reportedParseLimit = ({
+  name,
+  maximum,
+  required,
+  lowerBound,
+}: LimitRef) => ({
   boundary: name,
   maximum,
+  ...(lowerBound === undefined ? {} : { lower_bound: lowerBound }),
   ...(required === undefined
     ? {}
     : { required: typeof required === "bigint" ? String(required) : required }),

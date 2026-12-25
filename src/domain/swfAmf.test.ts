@@ -134,3 +134,116 @@ it("measures escaped previews without serializing rejected strings", () => {
   expect(expanded).toBeDefined();
   expect(enough.used).toBe(Buffer.byteLength(JSON.stringify(expanded)));
 });
+
+const envelope = (payload: string) => {
+  const bytes = packet("11" + payload);
+  bytes[1] = 3;
+  return bytes;
+};
+
+it.each([
+  ["00", 0],
+  ["7f", 127],
+  ["8100", 128],
+  ["bfffffff", 268435455],
+  ["ffffffff", -1],
+  ["c0808000", -268435456],
+])("decodes the signed U29 integer %s", (hex, expected) => {
+  expect(
+    read(envelope("04" + String(hex)))?.messages[0]?.values[0],
+  ).toMatchObject({
+    encoding: 3,
+    kind: "integer",
+    value: expected,
+  });
+});
+
+it("shares traits, strings and object references across AVM+ escapes in a body", () => {
+  const data = packet(
+    "0a00000003" + "110a130354037806076f6e65" + "110a010604" + "110a00",
+  );
+  expect(read(data)).toMatchObject({
+    version: 0,
+    messages: [
+      {
+        values: [
+          { kind: "array", value: 3 },
+          { parent: 0, key: 0, encoding: 3, kind: "typed-object", value: "T" },
+          { parent: 1, key: "x", encoding: 3, kind: "string", value: "one" },
+          { parent: 0, key: 1, kind: "typed-object", value: "T" },
+          { parent: 3, key: "x", kind: "string", value: "one" },
+          { parent: 0, key: 2, kind: "reference", value: 1 },
+        ],
+      },
+    ],
+  });
+});
+
+it("preserves associative entries, dense items, and dynamic self references", () => {
+  const bytes = envelope("0905036103010a0b0103730a02010c0500ff");
+  expect(read(bytes)).toMatchObject({
+    version: 3,
+    messages: [
+      {
+        values: [
+          { parent: null, key: null, kind: "array", value: 2 },
+          { parent: 0, key: "a", kind: "boolean", value: true },
+          { parent: 0, key: 0, kind: "object", value: null },
+          { parent: 2, key: "s", kind: "reference", value: 2 },
+          { parent: 0, key: 1, kind: "byte-array", value: "00ff" },
+        ],
+      },
+    ],
+  });
+});
+
+it("resets AMF3 references between messages", () => {
+  const bytes = Buffer.from(
+    "00030000000200000000ffffffff1106037800000000ffffffff110600",
+    "hex",
+  );
+  expect(read(bytes)).toBeUndefined();
+});
+
+it("preserves dates, XML, booleans, undefined, null and doubles", () => {
+  const bytes = envelope(
+    "091101000102053ff80000000000000801000000000000000007093c612f3e0b093c622f3e0601",
+  );
+  expect(
+    read(bytes)
+      ?.messages[0]?.values.slice(1)
+      .map((item) => [item.kind, item.value]),
+  ).toEqual([
+    ["undefined", null],
+    ["null", null],
+    ["boolean", false],
+    ["number", 1.5],
+    ["date", 0],
+    ["xml-document", "<a/>"],
+    ["xml", "<b/>"],
+    ["string", ""],
+  ]);
+});
+
+it.each([
+  "0600",
+  "0900",
+  "0a01",
+  "0a0701",
+  "0a13",
+  "0402ff",
+  "0c07ff",
+  "0b03ff",
+  "09ffffffff01",
+  "090301".repeat(33) + "00",
+])("does not guess an incomplete or unsupported AMF3 preview %#", (hex) => {
+  expect(read(envelope(hex))).toBeUndefined();
+});
+
+it("bounds expansion through repeated string references", () => {
+  const data = envelope("0909010641" + "61".repeat(32) + "060006000600");
+  expect(read(data)).toBeDefined();
+  const budget = new Budget(110);
+  expect(read(data, budget)).toBeUndefined();
+  expect(budget.used).toBe(0);
+});
