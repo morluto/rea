@@ -35,6 +35,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { jsonByteLength } from "../../domain/jsonSerialization.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -62,7 +63,6 @@ import {
 } from "./environmentStateCallLines.js";
 import type { EnvironmentStateStore } from "./environmentStateStore.js";
 
-/** Where a served answer came from: the live state, or a recording and why. */
 export type StateProvenance =
   | {
       readonly source: "recording";
@@ -92,18 +92,14 @@ export type StateProvenance =
     }
   | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
-      /** A write applied to the state, or the recorded answer for an entity it does not hold. */
       readonly view: "create" | "update" | "delete" | "missing";
-      /** Every entity a bulk call wrote, in body order; `id` is the first. */
       readonly ids?: readonly string[];
     });
 
-/** A replay answer that also says whether the state or a recording produced it. */
 export interface StateAnswer extends ReplayResult {
   readonly state: StateProvenance;
 }
 
-/** The manifest and capture a state answer cites, and the live state it reads. */
 export interface StateServing {
   readonly source: EnvironmentSource;
   readonly store: EnvironmentStateStore;
@@ -117,7 +113,6 @@ export const refused = (
     { path: ["tool"], reason: "invalid_value", expected: tool.name },
   ]);
 
-/** One entity as an item or list view shows it, or a refusal when it lacks a field the view's every recording carried; a partial body is never answered. */
 const shownEntity = (
   tool: EnvironmentManifestTool,
   view: StateItemView | StateListView,
@@ -135,7 +130,6 @@ const shownEntity = (
       );
 };
 
-/** The recorded answer, labelled with why the state did not produce it. */
 const fromRecording = (
   source: EnvironmentSource,
   tool: EnvironmentManifestTool,
@@ -149,7 +143,6 @@ const fromRecording = (
     : replayed;
 };
 
-/** Why a call replays the view's replayed reads, or undefined when the state answers it. */
 const replayedCall = (
   source: EnvironmentSource,
   view: StateItemView | StateListView,
@@ -161,12 +154,10 @@ const replayedCall = (
     (ordinal) => source.exchanges.get(ordinal)?.query,
   );
 
-/** A recorded body the state renders into, usable exactly when extraction could use it. */
 export const recordedJson = (
   exchange: RecordedExchange,
 ): JsonValue | undefined => stateBodyJson(exchange.contentType, exchange);
 
-/** The rendered body on the base record's status, content type and provenance; never cut. */
 export const stateAnswer = (
   serving: StateServing,
   base: ReplaySelection,
@@ -181,11 +172,12 @@ export const stateAnswer = (
         "capacity",
         "The answer rendered from the state exceeds the reply body limit",
         { max_body_bytes: REPLAY_BODY_LIMIT_BYTES, body_bytes: bytes },
-        {
-          retryable: false,
-          remediationAction:
+        fixedAllowanceOptions("The state answer body allowance", "bytes", {
+          limit: REPLAY_BODY_LIMIT_BYTES,
+          unit: "bytes",
+          narrowing:
             "Load a smaller state with data/add; the state is not cut to fit.",
-        },
+        }),
       ),
     );
   return ok({
@@ -197,15 +189,12 @@ export const stateAnswer = (
   });
 };
 
-/** An item call's collection segments and identity value, kept as supplied rather than joined and re-split. */
 export interface ItemCall {
   readonly segments: readonly SuppliedSegment[];
   readonly id: string;
-  /** Set for an id a body names, which is taken as written rather than percent-decoded. */
   readonly literal?: boolean;
 }
 
-/** What an item call names, or undefined when a path argument is missing; an item action's id comes before its action segment. */
 export const itemCall = (
   tool: EnvironmentManifestTool,
   args: ReplayArguments,
@@ -219,7 +208,6 @@ export const itemCall = (
     : undefined;
 };
 
-/** Whether the state started with the item a call names, which a served delete may since have removed. */
 const startedWithItem = (
   store: EnvironmentStateStore,
   type: string,
@@ -235,7 +223,6 @@ const startedWithItem = (
     );
 };
 
-/** The first entity `find` gives for a collection an item call names, preferring verbatim spellings as replay does; the id is tried percent-decoded, then as written, unless it is literal. */
 const callNamed = (
   collections: readonly string[],
   call: ItemCall,
@@ -259,7 +246,6 @@ const callNamed = (
   return undefined;
 };
 
-/** The entity an item call names. */
 export const namedEntity = (
   store: EnvironmentStateStore,
   type: string,
@@ -269,7 +255,6 @@ export const namedEntity = (
     store.entity(type, collection, id),
   );
 
-/** The member a type's item view learned its reads set `true` on an entity the application soft-deleted, if any. */
 export const softDeleteFlag = (
   serving: StateServing,
   type: string,
@@ -284,7 +269,6 @@ export const softDeleteFlag = (
   return undefined;
 };
 
-/** Fields as a delete's answer shows them: with the type's deleted flag as its recorded answer `shown` gave it, if it did. */
 export const deleteAnswerFields = (
   serving: StateServing,
   type: string,
@@ -297,7 +281,6 @@ export const deleteAnswerFields = (
   return value === undefined ? fields : { ...fields, [flag!]: value };
 };
 
-/** An entity a served delete removed, as an application that soft-deletes answers for it by id: with its deleted flag set. */
 const deletedEntity = (
   serving: StateServing,
   type: string,
@@ -316,7 +299,6 @@ const deletedEntity = (
     : updatedEntity(entity, { ...entity.fields, [flag]: true });
 };
 
-/** The answer for an entity the state does not hold: the tool's latest recorded 400, 404 or 410, else a tool error. */
 export const missingAnswer = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
@@ -325,8 +307,6 @@ export const missingAnswer = (
 ): Result<StateAnswer, AnalysisError> => {
   const { id, segments } = call;
   const collection = `/${segments.map(({ text }) => text).join("/")}`;
-  // A read also answers with a 2xx JSON null, the absence the write gate accepts; a write never does, as a 2xx would
-  // report success for an entity that is not there.
   const nullAbsence = tool.method === "GET";
   const latestAbsence = (ordinals: readonly number[]) =>
     ordinals
@@ -340,7 +320,6 @@ export const missingAnswer = (
               recordedJson(exchange) === null)),
       )
       .at(-1);
-  // The tool's own recorded absence first, else that of an item view of the type.
   const itemTools = new Set(
     [...serving.store.state.views.values()].flatMap((view) =>
       view.shape === "item" && view.type === type ? [view.tool] : [],
@@ -366,7 +345,6 @@ export const missingAnswer = (
   });
 };
 
-/** An item call renders the named entity into the recorded envelope; it never invents an entity; one the state does not hold answers the tool's recorded absence. */
 const answerItem = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
@@ -379,7 +357,6 @@ const answerItem = (
   if (call === undefined)
     return err(refused(tool, `Tool ${tool.name} needs every path argument.`));
   const held = namedEntity(store, view.type, call);
-  // A projection or another representation of an entity the state holds replays as the capture's reads did.
   const replayed = replayedCall(source, view, callQuery(tool, args));
   const entity =
     held ??
@@ -387,8 +364,6 @@ const answerItem = (
       ? deletedEntity(serving, view.type, call)
       : undefined);
   if (entity === undefined) {
-    // An item only a replayed line showed, which the state never held, answers with its own recording; a created
-    // item may since have been deleted, so a type a served create added to keeps the missing answer.
     if (
       replayed !== undefined &&
       !store.createdInto(view.type) &&
@@ -435,7 +410,6 @@ const answerItem = (
 
 type StateDocumentView = Extract<StateView, { shape: "document" }>;
 
-/** A list call can name checked lines without distinguishing their query order. */
 interface ListCall {
   readonly tool: EnvironmentManifestTool;
   readonly args: ReplayArguments;
@@ -443,11 +417,6 @@ interface ListCall {
   readonly named: boolean;
 }
 
-/**
- * The entities a list call shows on its line: every entity of the collection on a whole line, the query's matches on
- * a line the query answers or for a call it computes, else the line's recorded members still held; undefined when the
- * query cannot apply the call's values.
- */
 const listSelection = (
   store: EnvironmentStateStore,
   { tool, args, named }: ListCall,
@@ -465,7 +434,6 @@ const listSelection = (
   | undefined => {
   const collection = collectionPathOf(line.base, false);
   const values = callQuery(tool, args);
-  // A named query line, or a call with query arguments answered on a line it did not name, evaluates the query.
   const queried =
     view.query !== undefined &&
     (named
@@ -495,7 +463,6 @@ const listSelection = (
   return { members, membership: "recorded", total: members.length };
 };
 
-/** A list call renders the entities its line selects from the state into that line's recorded envelope. */
 const answerList = (
   serving: StateServing,
   call: ListCall,
@@ -510,7 +477,6 @@ const answerList = (
     envelope === undefined ? undefined : listItems(envelope, view.pointer);
   if (envelope === undefined || recorded === undefined)
     return fromRecording(source, tool, args, "body-unusable", observedQuery);
-  // A requested page the collection has outgrown is answered as recorded, never with more items than it asked for.
   const size = named
     ? pageBound(base.query ?? undefined, recorded.length)
     : undefined;
@@ -555,7 +521,6 @@ const answerList = (
   });
 };
 
-/** A document call answers the state's value for the document on its checked line's status and provenance. */
 const answerDocument = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
@@ -571,7 +536,6 @@ const answerDocument = (
   });
 };
 
-/** A list or document call that names a checked line answers from the state; one that names none answers from its recording. */
 const answerCheckedLine = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
@@ -579,12 +543,6 @@ const answerCheckedLine = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
-  const replayed =
-    view.shape === "list"
-      ? replayedCall(serving.source, view, callQuery(tool, args))
-      : undefined;
-  if (replayed !== undefined)
-    return fromRecording(serving.source, tool, args, replayed, observedQuery);
   const named = checkedLine(
     serving.source,
     tool,
@@ -592,6 +550,32 @@ const answerCheckedLine = (
     args,
     observedQuery,
   );
+  const recorded =
+    view.shape === "list" && named === undefined
+      ? checkedLine(
+          serving.source,
+          tool,
+          tool.record_ordinals,
+          args,
+          observedQuery,
+        )
+      : undefined;
+  if (
+    recorded !== undefined &&
+    recorded.exchange.status !== null &&
+    !isSuccessfulHttpStatus(recorded.exchange.status)
+  ) {
+    return ok({
+      ...replayAnswer(serving.source, recorded.exchange, recorded.exact),
+      state: { source: "recording", reason: "variant" },
+    });
+  }
+  const replayed =
+    view.shape === "list"
+      ? replayedCall(serving.source, view, callQuery(tool, args))
+      : undefined;
+  if (replayed !== undefined)
+    return fromRecording(serving.source, tool, args, replayed, observedQuery);
   const base =
     named?.exchange ??
     (view.shape === "list"
@@ -616,7 +600,6 @@ const answerCheckedLine = (
     : answerDocument(serving, tool, selection);
 };
 
-/** Answer one read tool call from the live state where its view is state-backed, else from its recordings. */
 export const answerFromState = (
   serving: StateServing,
   tool: EnvironmentManifestTool,

@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "@babel/parser";
@@ -10,7 +17,6 @@ import { windowsNativeArtifactFixture } from "../../fixtures/windowsNativeArtifa
 
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
 
-/** Copy the selected entry's relative ESM graph; package dependencies stay absent. */
 const copyModuleGraph = async (root: string, entry: string): Promise<void> => {
   const pending = [join(repository, entry)];
   const copied = new Set<string>();
@@ -63,14 +69,14 @@ const delayImportFixture = () => {
   const delaySlots = descriptors + 192;
   const bytes = Buffer.alloc(delaySlots + 32);
   identity.copy(bytes);
-  bytes.writeUInt16LE(2, 70); // NumberOfSections
-  bytes.writeUInt16LE(240, 84); // SizeOfOptionalHeader
+  bytes.writeUInt16LE(2, 70);
+  bytes.writeUInt16LE(240, 84);
   bytes.writeUInt32LE(16, optional + 108);
   bytes.writeUInt32LE(0x1000, directory);
   bytes.writeUInt32LE(64, directory + 4);
-  bytes.writeUInt32LE(192, section + 8); // VirtualSize
+  bytes.writeUInt32LE(192, section + 8);
   bytes.writeUInt32LE(0x1000, section + 12);
-  bytes.writeUInt32LE(192, section + 16); // SizeOfRawData
+  bytes.writeUInt32LE(192, section + 16);
   bytes.writeUInt32LE(descriptors, section + 20);
   bytes.writeUInt32LE(0xc000_0040, section + 36);
   bytes.writeUInt32LE(1, descriptors);
@@ -169,12 +175,10 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         ...manifest,
         artifactBytes: bytes.length,
       });
-      // A module handle can be backed by zero-filled writable image data.
       bytes.writeUInt32LE(200, section + 8);
       bytes.writeUInt32LE(0x10c0, descriptors + 8);
       await writeArtifact();
       expect((await run()).exitCode).toBe(0);
-      // A partially file-backed slot keeps its virtual tail zero-filled.
       bytes.writeUInt32LE(0x10bc, descriptors + 8);
       await writeArtifact();
       expect((await run()).exitCode).toBe(0);
@@ -227,7 +231,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       bytes.writeUInt32LE(0, descriptors + 32);
       bytes.writeUInt32LE(64, directory + 4);
 
-      // A writable IAT cannot rescue a read-only module-handle slot.
       bytes.writeUInt32LE(0x4000_0040, section + 36);
       await writeArtifact();
       expect((await run()).stderr).toContain(
@@ -235,7 +238,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       );
       bytes.writeUInt32LE(0xc000_0040, section + 36);
 
-      // Read-only names are valid when both loader write locations stay writable.
       const readOnlyNames = Buffer.alloc(bytes.length + 8);
       bytes.copy(readOnlyNames);
       readOnlyNames.writeUInt16LE(3, 70);
@@ -266,7 +268,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       );
       bytes.writeUInt32LE(0xc000_0040, section + 36);
 
-      // Padding belongs to the checked section even after both tables end.
       const padding = bytes.length - 1;
       bytes[padding] = 1;
       await writeArtifact();
@@ -289,7 +290,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect((await run()).stderr).toContain("outside writable PE data");
       bytes.writeUInt32LE(0xc000_0040, delaySection + 36);
 
-      // Keep the package identity valid so the verifier reaches the table checks.
       const originalName = bytes[descriptors + 106]!;
       bytes[descriptors + 106] = 0;
       await writeArtifact();
@@ -328,19 +328,75 @@ for (const mode of ["preinstall source", "packed source-free"]) {
   );
 }
 
+const prepareNativeBuild = async () => {
+  const root = await createTestTempDirectory("rea-native-build-");
+  const entry = "scripts/build-windows-native.mjs";
+  await copyModuleGraph(root, entry);
+  await copyModuleGraph(root, "src/domain/windowsNativeArtifact.ts");
+  await writeFile(
+    join(root, "package.json"),
+    '{"type":"module","version":"1.0.0"}',
+  );
+
+  const cache = join(root, ".cache", "rea-windows-native");
+  const bin = join(root, "bin");
+  await mkdir(cache, { recursive: true });
+  await mkdir(bin);
+  const env = {
+    ...process.env,
+    HOME: root,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+  };
+  return { root, entry: join(root, entry), cache, bin, env };
+};
+
+processTest.skipIf(process.platform !== "linux")(
+  "links both Windows addons with checkout-independent output paths",
+  async ({ processes }) => {
+    const { root, entry, bin, env } = await prepareNativeBuild();
+    const headers = join(root, ".cache/node-gyp/22.19.0/include/node");
+    await mkdir(headers, { recursive: true });
+    await writeFile(join(headers, "node_api.h"), "");
+    const sources = "native/windows/src";
+    await cp(join(repository, sources), join(root, sources), {
+      recursive: true,
+    });
+    await writeFile(join(root, "compiled.node"), delayImportFixture().bytes);
+    await writeFile(
+      join(bin, "x86_64-w64-mingw32-dlltool"),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 },
+    );
+    await writeFile(
+      join(bin, "x86_64-w64-mingw32-g++"),
+      `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+while [ "$#" -gt 1 ] && [ "$1" != "-o" ]; do shift; done
+echo "$2" > link-output
+exec cp compiled.node "$2"
+`,
+      { mode: 0o755 },
+    );
+    for (const [args, directory] of [
+      [[], "native/windows/build"],
+      [["--inspection-fixture"], ".cache/windows-native-inspection-fixture"],
+    ] as const) {
+      const result = await processes.run(process.execPath, [entry, ...args], {
+        cwd: bin,
+        env,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect((await readFile(join(root, "link-output"), "utf8")).trim()).toBe(
+        join(directory, "rea-windows-x64.node"),
+      );
+    }
+  },
+);
+
 processTest.skipIf(process.platform !== "linux")(
   "repairs an invalid Node header cache with a verified download",
   async ({ processes }) => {
-    const root = await createTestTempDirectory("rea-native-build-cache-");
-    const entry = "scripts/build-windows-native.mjs";
-    await copyModuleGraph(root, entry);
-    await copyModuleGraph(root, "src/domain/windowsNativeArtifact.ts");
-    await writeFile(join(root, "package.json"), '{"type":"module"}');
-
-    const cache = join(root, ".cache", "rea-windows-native");
-    const bin = join(root, "bin");
-    await mkdir(cache, { recursive: true });
-    await mkdir(bin);
+    const { root, entry, cache, bin, env } = await prepareNativeBuild();
     const name = "node-v22.19.0-headers.tar.gz";
     const archive = join(cache, name);
     const validBytes = "verified header archive fixture";
@@ -353,7 +409,6 @@ processTest.skipIf(process.platform !== "linux")(
         mode: 0o755,
       },
     );
-    // Stop at extraction so this test needs neither a real tarball nor MinGW.
     await writeFile(
       join(bin, "tar"),
       '#!/bin/sh\nprintf "extraction received: " >&2\ncat "$2" >&2\nexit 1\n',
@@ -370,19 +425,10 @@ processTest.skipIf(process.platform !== "linux")(
       };\n`,
     );
     const run = (download: string) =>
-      processes.run(
-        process.execPath,
-        ["--import", preload, join(root, entry)],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            HOME: root,
-            PATH: `${bin}:${process.env.PATH ?? ""}`,
-            HEADER_DOWNLOAD: download,
-          },
-        },
-      );
+      processes.run(process.execPath, ["--import", preload, entry], {
+        cwd: root,
+        env: { ...env, HEADER_DOWNLOAD: download },
+      });
 
     const invalid = await run("bad upstream content");
     expect(invalid.exitCode).not.toBe(0);

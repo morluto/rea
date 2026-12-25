@@ -419,11 +419,13 @@ it("keeps unknown cleanup labels unknown instead of substituting the lookup key"
     cleanupResources: undefined,
   };
   kunaResources.owner.retain(unknownOwner, "display-only lookup key");
-  const primary = new ProviderAdapterError("kuna", "kuna:profile", {
-    userMessage: "Cleanup is still pending.",
-    cleanup: { reason: "stop remains unconfirmed", resources: [] },
+  const primary = kunaResources.readinessError("open_binary", {
+    code: "version_unresolved",
+    reason: "Cleanup is still pending.",
+    diagnostics: {},
   });
-  kunaResources.bindRetainedFailure(primary);
+  expect(primary.cleanupIncomplete).toBe(true);
+  expect(kunaResources.hasUnconfirmedProbeStop).toBe(false);
   expect(kunaResources.hasPending).toBe(true);
   expect(kunaResources.cleanupResources).toBeUndefined();
   await scope.close().catch(() => undefined);

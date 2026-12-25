@@ -36,6 +36,7 @@ import type { SourceToBundleComparisonResult } from "../../domain/javascript/sou
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
+  applicationGraphSummaryProducers,
   readApplicationGraph,
   parseNativeApplicationEvidence,
   type ApplicationGraphEvidenceSource,
@@ -47,7 +48,6 @@ import {
   createSourceToBundleComparisonEvidence,
 } from "./JavaScriptApplicationWorkflowEvidence.js";
 
-/** Completed workflow facts and authenticated sources retained for adapter delivery. */
 export interface ApplicationWorkflowExecution<
   Projection,
 > extends EvidenceWorkflowExecution {
@@ -64,7 +64,6 @@ const comparisonSource = ({
   graph,
 });
 
-/** Authenticate the resolved graph pair at the owning domain boundary. */
 const parseApplicationGraphPair = (
   operation: string,
   input: { readonly left: unknown; readonly right: unknown },
@@ -85,7 +84,6 @@ const parseApplicationGraphPair = (
   });
 };
 
-/** Authenticate Evidence and derive one bounded cross-layer feature trace. */
 export const traceApplicationFeatureEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -100,7 +98,7 @@ export const traceApplicationFeatureEvidence = (
     rawInput,
     traceApplicationFeatureRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
@@ -154,7 +152,6 @@ export const traceApplicationFeatureEvidence = (
   });
 };
 
-/** Authenticate both graphs and derive a tiered cross-version change graph. */
 export const compareApplicationVersionsEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -169,7 +166,7 @@ export const compareApplicationVersionsEvidence = (
     rawInput,
     compareApplicationVersionsRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
@@ -226,13 +223,11 @@ export const compareApplicationVersionsEvidence = (
   });
 };
 
-/** Select the application record and historical graph through their shared owners. */
 export const executeSourceToBundleComparison = async (
   rawInput: unknown,
   lookup: EvidenceLookup | undefined,
   resources: ArtifactResourceScope,
   options: Pick<ExecutionOptions, "signal"> & {
-    /** The reference file path as the caller spelled it. */
     readonly requestedReferencePath?: string;
   } = {},
 ): Promise<
@@ -246,7 +241,7 @@ export const executeSourceToBundleComparison = async (
     rawInput,
     compareSourceToBundleRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const { resolveSourceToBundleReference } =
@@ -265,7 +260,6 @@ export const executeSourceToBundleComparison = async (
     : reference;
 };
 
-/** Compare an owner-parsed historical graph with an unadmitted application source. */
 const compareSourceToBundleEvidence = (
   input: ResolvedSourceToBundleReference & { readonly application: unknown },
 ): Result<
@@ -311,7 +305,7 @@ export const compareJavaScriptExportShapesEvidence = (
     rawInput,
     compareJavaScriptExportShapesRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;

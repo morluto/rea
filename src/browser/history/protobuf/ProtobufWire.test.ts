@@ -100,8 +100,6 @@ it("restores SDK encoding after a descriptor string fails UTF-8 decoding", async
       ],
     }),
   );
-  // A string option has no registry-name constraints that could hide a lossy
-  // SDK decode. Corrupt its first byte without changing any wire extents.
   bytes[Buffer.from(bytes).indexOf("unique-invalid-text")] = 0xff;
   expect(
     await ProtobufSchema.read(bytes, "M", new ProtobufBudget(), same),
@@ -567,7 +565,6 @@ it("yields and preserves the cancellation reason inside one large packed interpr
     budget,
     same,
   );
-  // Field 2, length 100000, followed by 100000 independently expected uint32 ones.
   const bytes = Buffer.concat([
     Buffer.from([18, 160, 141, 6]),
     Buffer.alloc(100000, 1),
@@ -589,7 +586,6 @@ it("yields and preserves the cancellation reason inside one large packed interpr
 });
 
 it("rejects malformed descriptor wire even when the SDK would skip the unknown field", async () => {
-  // File t.proto defines empty M, then unknown field 99 carries an overflowing uint64.
   const bytes = Buffer.from(
     "0a1a0a07742e70726f746f22030a014d980680808080808080808002",
     "hex",

@@ -36,7 +36,6 @@ describe("Cutter CLI commands", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    // The CLI projects the shared discovery owner's limitation unchanged.
     const limitations = cutterDiscoveryLimitations("no_live_bridge_found");
     expect(limitations).not.toEqual([]);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -94,8 +93,6 @@ describe("Cutter CLI commands", () => {
         ownsProcessLifetime: true,
       });
       try {
-        // Probes that time out close their sockets, so only a full concurrent
-        // wave holds eight open at once.
         await expect.poll(() => sockets.size).toBe(8);
         launched.process.kill("SIGINT");
         expect(await supervisor.waitForExit(5_000)).toBe(true);
@@ -130,7 +127,6 @@ describe("Cutter CLI commands", () => {
         operation: "cutter_command",
         issues: [
           {
-            // Projected from its contract, so the issue names the CLI key.
             path: ["sessionId"],
             message:
               "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",

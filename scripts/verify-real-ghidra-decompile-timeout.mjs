@@ -27,11 +27,9 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 
-// Volatile straight-line work produces a natural native response above 1 MiB
-// and a decompile above one second, without the old branch-heavy fixture.
-// Admit the generated source before allocating its line array.
 const LIMIT_SECONDS = 1;
 const RECOVERY_SECONDS = 20;
+const UNUSED_PAYLOAD_MIB = 65;
 const FIXTURE_SOURCE_BYTES = 1024 * 1024;
 const FIXTURE_PREFIX = [
   "volatile unsigned rea_state[128];",
@@ -127,8 +125,6 @@ const outerDeadline = setTimeout(
 outerDeadline.unref();
 let cleaned = true;
 let report;
-// The workspace stays while an owned Ghidra process or server may still use
-// it: this cleanup confirms only once their cleanup was verified.
 workspaceFixture.releaseAfter(() => {
   clearTimeout(outerDeadline);
   if (!cleaned)
@@ -307,6 +303,16 @@ await withVerifierFixture(workspaceFixture, async () => {
     });
 
     update([["ghidra.decompile_timeout_seconds", LIMIT_SECONDS]]);
+    started = performance.now();
+    const reused = value(
+      await execute("procedure_pseudo_code", { procedure: slowEntry }),
+    );
+    assert.equal(reused.result, payloadRecovered.result);
+    record("deadline_reuses_completed_result", {
+      seconds: (performance.now() - started) / 1000,
+    });
+
+    update([["ghidra.decompile_max_payload_mib", UNUSED_PAYLOAD_MIB]]);
     const limitText = `exceeded the ${LIMIT_SECONDS}-second configured decompilation limit`;
     started = performance.now();
     const degraded = value(

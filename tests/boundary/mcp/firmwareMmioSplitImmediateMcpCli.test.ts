@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,7 +16,6 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-");
     const fwPath = join(dir, "riscv.bin");
     const img = Buffer.alloc(64, 0);
-    // LUI a5 (x15), 0x40013 (0x400137b7); LW a4 (x14), 0(a5) (0x0007a703); SW a4, 4(a5) (0x00e7a223)
     img.writeUInt32LE(0x400137b7, 0);
     img.writeUInt32LE(0x0007a703, 4);
     img.writeUInt32LE(0x00e7a223, 8);
@@ -94,10 +94,8 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
       },
     });
 
-    let cliStdout = "";
-    let cliExitCode = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliStdout, exitCode: cliExitCode } =
+      await serveInProcessCli(createCli({}), [
         "inspect-firmware-mmio",
         fwPath,
         "--architecture",
@@ -108,17 +106,7 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
         svdXml,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliExitCode = code;
-        },
-        stdout: (chunk) => {
-          cliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliExitCode).toBe(0);
     const cliParsed = JSON.parse(cliStdout) as {
       limitations: string[];
@@ -129,7 +117,6 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
       mcpStructured.normalized_result,
     );
 
-    // MCP summary + inspect_analysis_view pagination
     const mcpSummaryRes = await client.callTool({
       name: "inspect_firmware_mmio",
       arguments: {
@@ -223,6 +210,60 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     expect(
       savedBundle.records.some((r) => r.operation === "inspect_firmware_mmio"),
     ).toBe(true);
+  });
+
+  it("attributes accesses to each instance of a CMSIS-SVD peripheral array through CLI and MCP", async () => {
+    const dir = await createTestTempDirectory("rea-fw-mmio-array-");
+    const fwPath = join(dir, "riscv-array.bin");
+    const img = Buffer.alloc(16, 0);
+    img.writeUInt32LE(0x400147b7, 0);
+    img.writeUInt32LE(0x0047a703, 4);
+    await writeFile(fwPath, img);
+    const svdXml =
+      "<device><peripherals><peripheral><dim>2</dim><dimIncrement>0x1000</dimIncrement><name>USART[%s]</name><baseAddress>0x40013000</baseAddress><registers><register><name>SR</name><addressOffset>0x0</addressOffset><size>32</size></register><register><name>DR</name><addressOffset>0x4</addressOffset><size>32</size></register></registers></peripheral></peripherals></device>";
+
+    const client = await connectFirmwareInspectionClient("fw-mmio-array-test");
+    const mcpRes = await client.callTool({
+      name: "inspect_firmware_mmio",
+      arguments: {
+        path: fwPath,
+        architecture: "riscv32",
+        base_address: "0x08000000",
+        svd_xml: svdXml,
+      },
+    });
+    expect(mcpRes.isError).not.toBe(true);
+    const mcpResult = (
+      mcpRes.structuredContent as { normalized_result: unknown }
+    ).normalized_result as {
+      accesses: { address: string; peripheral_name: string | null }[];
+    };
+    expect(mcpResult.accesses).toMatchObject([
+      {
+        address: "0x40014004",
+        peripheral_name: "USART[1]",
+        peripheral_base: "0x40014000",
+        register_offset: "0x4",
+        register_name: "DR",
+      },
+    ]);
+
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      "inspect-firmware-mmio",
+      fwPath,
+      "--architecture",
+      "riscv32",
+      "--base-address",
+      "0x08000000",
+      "--svd-xml",
+      svdXml,
+      "--format",
+      "json",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(
+      (JSON.parse(stdout) as { normalized_result: unknown }).normalized_result,
+    ).toEqual(mcpResult);
   });
 
   it("delivers a retained summary when the complete result exceeds the selected agent result budget", async () => {

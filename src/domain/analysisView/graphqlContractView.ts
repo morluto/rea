@@ -86,7 +86,6 @@ const selectRows = (
   view: View,
   context: { readonly parent_evidence_id: string },
 ) => {
-  // Scan retained facts once and allocate projections only for the selected page.
   const select = <Row extends object, Key extends keyof Row & string>(
     rows: readonly Row[],
     filters: readonly [keyof Row, readonly string[] | undefined][],
@@ -179,7 +178,6 @@ const selectRows = (
   }
 };
 
-/** Source coverage and unknown bindings remain independent of page exhaustion. */
 export const projectGraphqlContractView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

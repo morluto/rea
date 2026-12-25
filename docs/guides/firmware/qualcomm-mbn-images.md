@@ -35,10 +35,11 @@ offset 8, and `image_source_name` is `null` when not independently established
 (REA does not map `image_src` to a boot-device enum). In version 6, QTI and OEM
 metadata follow the header and precede the code. In versions 5 and 6, the QTI
 signature and certificate chain follow the code and precede the OEM signature
-and certificate chain. The image size counts all payload regions and excludes
-the header. Version 6 firmware signed by Qualcomm leaves the metadata out of
-the image size, and REA accepts either form. Fields absent from a version are
-reported as null.
+and certificate chain. The image size excludes the header. REA accepts two
+version 6 conventions. The declared size may count all payload regions
+or leave out the metadata. In either case the metadata still precedes
+the code and contributes to the occupied file range. Fields absent from
+a version are reported as null.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:
@@ -59,6 +60,55 @@ clamped. Its range is reported as a limitation, for example
 `signature range 240+256 exceeds the 400-byte file`, and inventory coverage
 is `unknown`.
 
+### Diagnose a short legacy capture
+
+The `.mbn` extension matters for a partial header. For example, take a
+version 3 image with a 40-byte header, 16 bytes of code, a 32-byte
+signature and no certificate chain. Compare the following cuts with
+`rea inspect-artifact ./sbl1.mbn --json`.
+
+| Bytes available | Result                                                                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 39              | `unsupported_target` with `details.failure_kind: "truncated"` and `required_bytes: 40`. The same bytes named `sbl1.bin` give `target_unavailable`. |
+| 40–55           | The header is complete but the code is short. Even with `.mbn`, inspection returns `target_unavailable`.                                           |
+| 56              | The code fits. Inventory reports `unknown` coverage and omits `signature.bin`.                                                                     |
+| 88              | All regions fit. This image also gives `complete` coverage as `sbl1.bin`.                                                                          |
+
+If a longer capture changes the error from `truncated` to
+`target_unavailable`, check how much code the header declares before
+ruling out MBN.
+
+### Locate version 6 code and signatures
+
+Read `header.ranges.code.offset` before carving a legacy v6 payload.
+The 48-byte fixed header ends where metadata begins. For example, two
+images containing identical 16-byte code regions can have different
+file offsets even with the same header version.
+
+| `metadata0_size` | `metadata1_size` | Start of `code.bin` | Start of `signature.bin` |
+| ---------------- | ---------------- | ------------------- | ------------------------ |
+| 0                | 0                | 48                  | 64                       |
+| 4                | 8                | 60                  | 76                       |
+
+Both examples omit the QTI signature and certificate chain. If those
+regions are present, they shift the OEM signature further. Use
+`header.ranges.signature.offset` to locate it. A stored
+`signature_pointer` of `0xffffffff` can coexist with a readable
+`signature.bin` at offset 76.
+
+### Account for bytes after a legacy image
+
+If every region fits but inventory coverage is `unknown`, compare the file
+length with `header.header_bytes + header.image_size`. This sum gives the
+first offset past the declared legacy image.
+
+For example, a version 3 header of 40 bytes followed by 16 bytes of code,
+32 bytes of signature and 16 bytes of certificate chain ends at offset 104.
+Appending 16 zero bytes makes the file 120 bytes long. Extraction
+still succeeds and writes the same four files totaling 104 bytes. Keep
+the original file to examine the remaining 16 bytes. REA leaves them
+outside the extracted regions even when they look like padding.
+
 ## ELF images
 
 A modem or TrustZone ELF image that carries a Qualcomm hash segment is
@@ -77,6 +127,18 @@ readable. The full table is available as `hash-table.bin`. ELF regions must fit
 within both the program header’s `p_filesz` range and the file. A region that
 crosses either bound remains in declared metadata with a range limitation and
 is omitted from extraction.
+
+REA checks file ranges for active segments, including Qualcomm header
+and hash segments marked `PT_NULL`. Other `PT_NULL` rows are inactive.
+The section header table occupies its declared number of records at the
+declared stride, including any padding after each fixed record. A program
+header whose `p_offset` and `p_filesz` run past the file end, slack
+inside the hash segment after the declared MBN image, and bytes after
+the examined segment and header-table ranges are limitations with
+`unknown` coverage, matching the legacy layout's trailing-byte rule.
+Section contents are not walked, so bytes they declare past those
+ranges also keep coverage `unknown`. Keep the original file to examine
+bytes REA leaves outside the extracted regions.
 
 A program header count of 65535 (ELF extended numbering), an entry size
 that is not the ELF class size, or a table past the file end leaves the
@@ -97,6 +159,7 @@ a hash segment through inventory and extraction, a truncated hash-segment
 signature, a hash segment that is not an MBN header, program header count
 65535, a wrong entry size, a table past the file end, several hash segments,
 version 6 hash headers cut short, a version 5 segment with a reduced `p_filesz`,
-a version 6 image size without the metadata, including a hash segment with
-the header words of linux-firmware `qcom/sm8250/a650_zap.mbn`, and a hash
-count that does not match. Tests use synthetic images.
+a version 6 image size that excludes metadata, the header words from
+linux-firmware `qcom/sm8250/a650_zap.mbn`, a hash count that does not match, ELF trailing bytes, hash-segment slack,
+inactive rows, segment ranges past the file end, padded section headers,
+and tables at and past the file end. Tests use synthetic images.

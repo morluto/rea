@@ -402,10 +402,6 @@ describe("package exports URL path rejections", () => {
 });
 
 describe("package exports decoded file identity", () => {
-  // Node decodes an encoded dot inside an exports target and loads the decoded
-  // file; a literal decoy named with the escape is never borrowed. Verified on
-  // Node 22, 24, and 26: only the decoy on disk leaves the request
-  // ERR_MODULE_NOT_FOUND / MODULE_NOT_FOUND, not an invalid target.
   it.each(["import", "require"] as const)(
     "leaves %s exports target ./actual%2Efile.cjs missing instead of borrowing a literal decoy",
     (moduleKind) => {

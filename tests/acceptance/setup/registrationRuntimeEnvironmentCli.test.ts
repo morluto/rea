@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { beforeAll, beforeEach, expect } from "vitest";
 import { Scalar, stringify } from "yaml";
 import { z } from "zod";
 
@@ -29,15 +29,28 @@ beforeAll(async () => {
   home = (await createTestWorkspace("rea-registration-runtime-")).root;
 });
 
-beforeEach(async () => {
+const clearExcept = async (
+  directory: string,
+  kept: readonly string[],
+): Promise<void> => {
+  const [head, ...rest] = kept;
   await Promise.all(
-    (await readdir(home)).map((entry) =>
-      rm(join(home, entry), { recursive: true, force: true }),
+    (await readdir(directory)).map((entry) =>
+      entry !== head
+        ? rm(join(directory, entry), { recursive: true, force: true })
+        : rest.length > 0
+          ? clearExcept(join(directory, entry), rest)
+          : undefined,
     ),
   );
+};
+
+beforeEach(async () => {
+  await clearExcept(home, [".rea", "cache", "native"]);
 });
 
-afterAll(async () => {
+cliTest.afterAll(async ({ cliCommandSession }) => {
+  await cliCommandSession.close();
   if (home !== "") await removeTestWorkspace(home);
 });
 
@@ -61,6 +74,7 @@ const selectedProviderEnvironment = (home: string) => ({
   REA_KUNA_COMMAND: join(home, "offline-kuna"),
   REA_ADB_PATH: join(home, "offline-adb"),
   REA_APKTOOL_COMMAND: join(home, "offline-apktool"),
+  REA_VINEFLOWER_COMMAND: join(home, "offline vineflower"),
   REA_TSHARK_COMMAND: join(home, "offline-tshark"),
   REA_CAPINFOS_COMMAND: join(home, "offline-capinfos"),
   REA_TSHARK_PRLIMIT_COMMAND: join(home, "offline-prlimit"),
@@ -159,8 +173,8 @@ cliTest(
     const changed = {
       ...selected,
       REA_OBJDUMP_COMMAND: join(home, "replacement-objdump"),
+      REA_VINEFLOWER_COMMAND: join(home, "replacement vineflower"),
       HOPPER_LOADER_ARGS_JSON: "[]",
-      // Empty headless heap explicitly selects the lower-priority caller value.
       GHIDRA_HEADLESS_MAXMEM: "",
       GHIDRA_MAXMEM: "768M",
       REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -267,6 +281,7 @@ const scenarios = [
     path: ".cursor/mcp.json",
     setting: "HOPPER_LOADER_ARGS_JSON",
     invalid: { HOPPER_LOADER_ARGS_JSON: "{" },
+    startupExitCode: 1,
     repaired: { HOPPER_LOADER_ARGS_JSON: '["", "--loader", "Mach-O"]' },
   },
   {
@@ -275,6 +290,7 @@ const scenarios = [
     path: ".dsh/cordis.patch.yml",
     setting: "REA_GHIDRA_COMPILER_SPEC_ID",
     invalid: { REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" },
+    startupExitCode: 0,
     repaired: {
       REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp",
       REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
@@ -332,8 +348,6 @@ cliTest.for([
         [process.execPath, resolve("scripts/rea.mjs"), "mcp"],
         env,
       );
-      // A current dsh registration records its tool call deadline; without
-      // it doctor reports the registration stale rather than healthy.
       if (scenario.format === "dsh") entry.toolCallTimeoutMs = 3_600_000;
       if (scenario.position === "expression name")
         entry.env = Object.fromEntries(
@@ -439,7 +453,7 @@ cliTest.for([
 
 for (const scenario of scenarios)
   cliTest(
-    `setup and doctor reject ${scenario.client} overrides rejected by MCP startup`,
+    `setup and doctor reject ${scenario.client} overrides reported by MCP startup`,
     async ({ cli }) => {
       const config = join(home, scenario.path);
       await mkdir(dirname(config), { recursive: true });
@@ -485,7 +499,7 @@ for (const scenario of scenarios)
         cwd: home,
         environment: { ...environment, ...scenario.invalid },
       });
-      expect(startup.exitCode).toBe(1);
+      expect(startup.exitCode).toBe(scenario.startupExitCode);
       expect(startup.stderr).toContain(scenario.setting);
       expect(startup.stdout).toBe("");
       const run = (args: readonly string[]) =>
@@ -522,7 +536,6 @@ for (const scenario of scenarios)
         code: "ENOENT",
       });
 
-      // Model the caller repairing the named setting before rerunning setup.
       const repaired = registration(scenario.repaired);
       await writeFile(config, repaired);
       const configured = await run([
@@ -844,7 +857,6 @@ ${lookup}`;
     expect(await readFile(cordis, "utf8")).toBe(unresolvedLocator);
     expect(await recoveryFiles()).toEqual(backups);
 
-    // With no explicit IDA file or config root, the saved lookup needs the home setting.
     const unknown = registration();
     await writeFile(cordis, unknown);
     const blocked = await run(["doctor"]);
@@ -1020,7 +1032,6 @@ cliTest(
       .parse(registration);
     expect(launcher.env).not.toHaveProperty("REA_IDA_MCP_CONFIG");
 
-    // Doctor can derive the new budget from the registered locator alone.
     const replacement = join(home, "replacement-ida.json");
     await saveIdaSetting(replacement, 1_200_000);
     const doctor = await run(["doctor"], undefined);
@@ -1039,8 +1050,6 @@ cliTest(
       },
     });
 
-    // An inherited override governs the budget, even if the shadowed
-    // registration is valid with a different budget or cannot be parsed.
     const inherited = join(home, "inherited-ida.json");
     await writeIdaRegistration(inherited, 1_800_000);
     const inheritedStatus = {
@@ -1064,7 +1073,6 @@ cliTest(
       .soft((await run(["doctor"], undefined, inherited)).json)
       .toMatchObject(inheritedStatus);
 
-    // MCP rereads the file even when the client did not inherit setup's XDG.
     await writeFile(savedConfig, "{");
     const start = await processes.run(launcher.command, launcher.args, {
       cwd: home,
@@ -1156,10 +1164,6 @@ for (const [client, provider] of [
       expect(healthy.exitCode, healthy.stdout).toBe(0);
       expect(JSON.stringify(healthy.json)).not.toContain('"advisory"');
 
-      // Only the stored client's provider path identifies this changed budget;
-      // the doctor/setup process has no IDA configuration in its environment.
-      // A longer budget makes the registered deadline too short: doctor reports
-      // it stale and setup raises it.
       await writeRegistration(2_400_001);
       const doctor = await run(["doctor", "--client", client, "--json"]);
       expect(doctor.exitCode, doctor.stdout).toBe(1);

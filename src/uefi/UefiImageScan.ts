@@ -41,19 +41,39 @@ import {
   type VolumeBuilder,
 } from "./UefiScanContext.js";
 
-/** Table names mirror the contract enum; unlisted codes report "unknown". */
+const FVH_SIGNATURE = Buffer.from("_FVH", "ascii");
+
+const truncatedFvhSignature = (region: ScanRegion, mappedThrough: number) => {
+  for (
+    let length = Math.min(3, region.end - region.start);
+    length > 0;
+    length -= 1
+  ) {
+    const at = region.end - length;
+    const headerStart = absoluteOffset(
+      region,
+      at - FV_HEADER_LAYOUT.signatureOffset,
+    );
+    if (headerStart < mappedThrough) continue;
+    if (
+      !region.buffer
+        .subarray(at, region.end)
+        .equals(FVH_SIGNATURE.subarray(0, length))
+    )
+      continue;
+    return {
+      classification: "truncated" as const,
+      detail: `Firmware volume _FVH signature at ${hexOffset(absoluteOffset(region, at))} is truncated after ${String(length)} of 4 bytes.`,
+    };
+  }
+  return undefined;
+};
+
 const ffsTypeNameFor = (code: number): UefiFfsFileRecord["type_name"] => {
   const name = FFS_TYPE_NAME_BY_CODE[code] as string | undefined;
   return (name ?? "unknown") as UefiFfsFileRecord["type_name"];
 };
 
-/**
- * Scan one full firmware image: volume discovery, FFS and section mapping,
- * explicit recursion into nested volumes and externally decoded LZMA
- * payloads, conservative PSP probing, and classification of leftover bytes.
- * The decode lane is injected so the scan stays testable without a child
- * process; the provider supplies the bounded worker.
- */
 export const scanUefiImage = async (
   image: Buffer,
   limits: UefiScanLimits,
@@ -106,7 +126,6 @@ const scanVolumesInRegion = async (
     {
       reserve: ctx.reserve,
       skipNested: true,
-      // The payload of an FV-image leaf begins with its sole volume header.
       ...(fvImageSection
         ? {
             signatureEnd: region.start + FV_HEADER_LAYOUT.signatureOffset + 4,
@@ -240,7 +259,15 @@ const scanVolumesInRegion = async (
           : `FV-image section ${parentLogicalPath} extends beyond its firmware volume.`,
     });
   } else if (mode !== "embedded-probe" || localRecords.length > 0) {
-    ctx.noteUnparsedRange(region, mappedThrough, regionEnd, parentLogicalPath);
+    ctx.noteUnparsedRange(
+      region,
+      mappedThrough,
+      regionEnd,
+      parentLogicalPath,
+      mode === "embedded-probe"
+        ? undefined
+        : truncatedFvhSignature(region, mappedThrough),
+    );
   }
   return {
     volumes: localRecords,
@@ -572,7 +599,6 @@ const walkSectionChain = async (
       continue;
     }
     if (content.kind !== "decode") {
-      // Stored GUID wrappers describe already-readable child sections.
       if (compression.kind === "none") ctx.payloads.set(logicalPath, payload);
       else if (
         content.kind === "stored-sections" &&
@@ -660,7 +686,6 @@ const walkSectionChain = async (
         origin: 0,
         sourceStream: logicalPath,
       };
-      // Select the outer framing before scanning for embedded volume magic.
       const leadingSection = startsWithSectionFrame(decodedRegion);
       const rootVolume = leadingSection
         ? parseFirmwareVolumeHeader(

@@ -6,21 +6,18 @@ import {
   isProcessEvidenceProvider,
 } from "./process/processEvidenceProvider.js";
 
-/** Historical provider identity of browser observations and offline comparisons. */
 export const CDP_BROWSER_PROVIDER_IDENTITY = Object.freeze({
   id: "rea-cdp-browser",
   name: "REA Chrome DevTools Protocol observation provider",
   version: "2",
 } as const);
 
-/** Canonical provider identity for deterministic artifact comparisons. */
 export const ARTIFACT_COMPARISON_PROVIDER = {
   id: "rea-artifact-comparison",
   name: "REA artifact comparison",
   version: "1",
 } as const;
 
-/** Canonical provider identity for deterministic function comparisons. */
 export const FUNCTION_COMPARISON_PROVIDER = {
   id: "rea-function-comparison",
   name: "REA function comparison",
@@ -54,13 +51,11 @@ const COMPARISON_EVIDENCE_IDENTITIES = {
 export type ComparisonEvidenceOperation =
   keyof typeof COMPARISON_EVIDENCE_IDENTITIES;
 
-/** Whether an operation is one of the comparison workflows this domain owns. */
 export const isComparisonEvidenceOperation = (
   operation: string,
 ): operation is ComparisonEvidenceOperation =>
   Object.hasOwn(COMPARISON_EVIDENCE_IDENTITIES, operation);
 
-/** Check shared Evidence identity without imposing a consumer's link policy. */
 export const hasComparisonEvidenceIdentity = (evidence: Evidence): boolean => {
   if (!isComparisonEvidenceOperation(evidence.operation)) return false;
   const expected = COMPARISON_EVIDENCE_IDENTITIES[evidence.operation];

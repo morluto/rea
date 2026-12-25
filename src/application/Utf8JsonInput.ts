@@ -4,18 +4,12 @@ import { constants } from "node:buffer";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { safeParseJson, type SafeJsonParseResult } from "../domain/safeJson.js";
 
-/** Recovery that preserves complete, authenticated Evidence workflow inputs. */
 export const JSON_INPUT_RESOURCE_REMEDIATION =
   "Provide a smaller valid JSON value. For Evidence workflows, re-analyze a smaller selection of the original target and use its complete Evidence; splitting JSON text or trimming Evidence fields does not produce valid workflow input.";
 
-/**
- * Strict JSON input keeps rejecting a leading byte-order mark, but names it:
- * the parser's own message quotes the invisible U+FEFF as the bad token.
- */
 export const JSON_BYTE_ORDER_MARK_MESSAGE =
   "JSON input begins with a UTF-8 byte-order mark (EF BB BF), which strict JSON input does not accept. Save the file as UTF-8 without a byte-order mark.";
 
-/** Decode JSON bytes without confusing a runtime string limit with malformed input. */
 export const parseUtf8Json = (
   bytes: Uint8Array,
   operation: string,
@@ -50,9 +44,6 @@ export const parseUtf8Json = (
     if (bytes.byteLength <= constants.MAX_STRING_LENGTH) {
       text = decoder.decode(bytes);
     } else {
-      // Node 22's UTF-8 fast path bounds encoded bytes before decoding. Decode
-      // large inputs in chunks so valid multibyte text is bounded by its actual
-      // UTF-16 length. Streaming also preserves characters spanning chunks.
       const parts: string[] = [];
       let decodedUnits = 0;
       const append = (part: string): void => {
@@ -94,8 +85,6 @@ export const parseUtf8Json = (
       userMessage: JSON_BYTE_ORDER_MARK_MESSAGE,
     };
   const parsed = safeParseJson(text);
-  // Native syntax errors can quote source snippets containing transport
-  // credentials. Keep the original exception internal, never in public text.
   return parsed.ok
     ? parsed
     : {

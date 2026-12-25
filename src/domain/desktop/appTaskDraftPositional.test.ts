@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
 import { pairMembers } from "./memberPairing.js";
-import { resolvePointer } from "./viewPointer.js";
+import { isXmlElement, resolvePointer } from "./viewPointer.js";
 
 const FILE = "Documents/doc.xml";
 
@@ -13,7 +13,6 @@ const expectedXmlEquality = (
   value: string,
 ) => ({ kind, file: FILE, pointer, value });
 
-/** The members of the array at a pointer into an XML text's view. */
 const membersAt = (text: string, pointer: string): JsonValue[] => {
   const members = resolvePointer(xml(text), pointer, "xml");
   if (!Array.isArray(members)) throw new Error(`no array at ${pointer}`);
@@ -21,7 +20,6 @@ const membersAt = (text: string, pointer: string): JsonValue[] => {
 };
 
 describe("draftTaskFiles for a change only position reaches", () => {
-  /** A sheet as an ODS spreadsheet keeps it: rows no attribute names, each cell's text in a paragraph, labelled apart or alike, and a save counter. */
   const sheet = (
     february: string,
     total: string,
@@ -70,7 +68,6 @@ describe("draftTaskFiles for a change only position reaches", () => {
   });
 
   it("suggests no noise when position alone reaches the edit and no ancestor's text can take a check", () => {
-    // The table's text is past the limit a text check compares.
     const long = "x".repeat(2100);
     const wide = (cell: string, cursor: string) =>
       `<spreadsheet><view><cursor>${cursor}</cursor></view><table><row><cell>${long}</cell></row><row><cell>${cell}</cell></row></table></spreadsheet>`;
@@ -86,7 +83,6 @@ describe("draftTaskFiles for a change only position reaches", () => {
 });
 
 describe("identifiers an app numbers by position", () => {
-  /** A project plan as Planner saves it: tasks numbered 1..N in document order on every save. */
   const task = (id: number, name: string, work: string) =>
     `<task id="${String(id)}" name="${name}" work="${work}" type="normal" scheduling="fixed-work"/>`;
   const plan = (...tasks: [string, string][]) =>
@@ -126,7 +122,6 @@ describe("identifiers an app numbers by position", () => {
     const file = xmlDraft(plan(...SEED), plan(...INSERTED));
 
     const tasks = "/root/children/[name=tasks]/children/[name=task]";
-    // The new task holds its neighbour's defaults, so only its presence says what the user did.
     expect(file.suggested).toEqual([
       expectedXmlEquality(
         "value_equals",
@@ -216,11 +211,6 @@ describe("identifiers an app numbers by position", () => {
 });
 
 describe("an element renamed", () => {
-  /**
-   * A painting's layer stack as MyPaint saves it: each layer by name, its
-   * pixels in `src`, numbered along the stack as MyPaint 2 writes it or named
-   * by the layer, the one selected flagged; the top layer first, or second.
-   */
   const stack = (
     top: string,
     {
@@ -299,7 +289,6 @@ describe("an element renamed", () => {
     expect(file.values).toMatchObject([
       { kind: "changed", before: "Untitled", after: "Sun" },
     ]);
-    // The move renumbers every src, which a check by src would have failed.
     expect(
       [
         stack("Untitled"),
@@ -313,7 +302,6 @@ describe("an element renamed", () => {
       [false, true],
       [true, true],
     ]);
-    // No layer added or removed is a guard at the unchanged count.
     expect(file.guards.at(-1)).toEqual({
       kind: "member_count",
       file: FILE,
@@ -376,7 +364,6 @@ describe("members named by a child's text or a generated id", () => {
 });
 
 describe("a container in a list named for its tag", () => {
-  /** A workbook as Gnumeric saves one: sheets in `Sheets`, each named by its `Name` child. */
   const book = (march: string, more = "") =>
     `<Workbook><Sheets><Sheet><Name>Budget</Name><Cells><Cell Row="2" Col="2">402.15</Cell><Cell Row="2" Col="3">${march}</Cell></Cells></Sheet>${more}</Sheets></Workbook>`;
 
@@ -437,7 +424,6 @@ describe("records an app gave generated ids", () => {
 });
 
 describe("shapes an ODF app numbers on every save", () => {
-  /** A Draw page's boxes, each named by the user, and numbered `id1`… by LibreOffice from `first` as it saves. */
   const page = (second: string, first = 1) =>
     `<draw:page xmlns:draw="d" xmlns:text="t" draw:name="page1">${[
       "Order Received",
@@ -464,11 +450,9 @@ describe("shapes an ODF app numbers on every save", () => {
       shape(3),
       "/root/children",
     ]);
-    // Another save numbers the shapes from 5.
     const renumbered = xml(page("Pick and Scan", 5));
     expect(passing(FILE, renumbered, file.suggested)).toEqual([true]);
     expect(passing(FILE, renumbered, file.guards)).toEqual([true, true, true]);
-    // The value lists no other pointer by an id the save numbered.
     expect(file.values[0]).toMatchObject({
       pointer: `${shape(2)}/children/[name=text:p]/children/0`,
     });
@@ -477,7 +461,6 @@ describe("shapes an ODF app numbers on every save", () => {
 });
 
 describe("entries an app numbers by where it saves them", () => {
-  /** A Parley collection: entries numbered 0.. by save position, each two translations by language, and a lesson listing them by id. */
   const entry = (id: number, english: string, spanish: string) =>
     `<entry id="${String(id)}"><translation id="0"><text>${english}</text></translation><translation id="1"><text>${spanish}</text></translation></entry>`;
   const collection = (pairs: readonly (readonly [string, string])[]) =>
@@ -536,4 +519,70 @@ describe("elements keyed only by an id a save numbered with six digits", () => {
       "/root/children/[name=p][@xml:id=id123456]",
     ]);
   });
+});
+
+describe("elements renamed across a long list", () => {
+  const rows = (count: number, renamed: boolean) =>
+    `<data>${Array.from(
+      { length: count },
+      (_, index) =>
+        `<row id="r${String(renamed ? index + 1000 : index)}" x="${String(index)}" y="100">text ${String(index)}</row>`,
+    ).join("")}</data>`;
+
+  it("numbers a renamed tag's attributes once per member rather than once per renamed member", () => {
+    const members = 30;
+    const before = membersAt(rows(members, false), "/root/children");
+    const after = membersAt(rows(members, true), "/root/children");
+    const trailingDigits = /(?<n>\d+)\D*$/u;
+    let inspected = 0;
+    const { exec } = RegExp.prototype;
+    const counted = function (this: RegExp, text: string) {
+      if (
+        this.source === trailingDigits.source &&
+        this.flags === trailingDigits.flags
+      )
+        inspected += 1;
+      return exec.call(this, text);
+    };
+    const spy = vi
+      .spyOn(RegExp.prototype, "exec")
+      .mockImplementation(counted as typeof exec);
+    let pairing: ReturnType<typeof pairMembers>;
+    try {
+      pairing = pairMembers(after, before, undefined, "xml");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(pairing.newer.keys[0]).toBe("[name=row][@id=r1000]");
+    expect(pairing.older.keys[0]).toBe("[name=row][@id=r0]");
+    expect(pairing.newer.partners).toEqual(
+      Array.from({ length: members }, (_, index) => index),
+    );
+    expect(inspected).toBe(members * 2);
+  });
+
+  it.each([
+    ["1", "10", "[@id=r1001]", "[@x=10]"],
+    ["10", "1", "[@x=10]", "[@id=r1001]"],
+  ])(
+    "rechecks numbered order after a coordinate changes from %s to %s",
+    (initial, next, initialKey, nextKey) => {
+      const before = membersAt(
+        rows(3, false).replace('x="1"', `x="${initial}"`),
+        "/root/children",
+      );
+      const after = membersAt(
+        rows(3, true).replace('x="1"', `x="${initial}"`),
+        "/root/children",
+      );
+      const key = () =>
+        pairMembers(after, before, undefined, "xml").newer.keys[1];
+      expect(key()).toBe(`[name=row]${initialKey}`);
+      for (const row of [before[1], after[1]]) {
+        if (!isXmlElement(row)) throw new Error("Expected an XML row");
+        row.attributes.x = next;
+      }
+      expect(key()).toBe(`[name=row]${nextKey}`);
+    },
+  );
 });

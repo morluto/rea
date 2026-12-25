@@ -26,9 +26,6 @@ import { packagedSourcesDigest } from "../filesystem/ProducerIdentity.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 
-// A profile digest is the digest of its committed parameters; these tests pin
-// the parameters (runtime selections and the producer identity) rather than a
-// literal hash that every bridge or REA release would have to re-record.
 const expectCommittedProfile = (
   profile: ReturnType<typeof createAnalysisProfile> | null | undefined,
 ): void => {
@@ -41,8 +38,6 @@ const expectCommittedProfile = (
   );
 };
 
-// Raw loads whose base is their caller-selected entry: they commit the
-// parameters they committed before separate bases and variants existed.
 const LEGACY_RAW_LOADS = [
   ["x86", "0x1000"],
   ["x86_64", "0x401000"],
@@ -52,7 +47,6 @@ const LEGACY_RAW_LOADS = [
   ["8051", "0x0"],
 ] as const;
 
-/** Keys only a load with a separate base or a variant commits. */
 const RAW_LOAD_KEYS = ["raw_load", "entry_context", "processor_labels"];
 
 const raw = (
@@ -227,7 +221,6 @@ describe("M-profile raw-binary analysis profile", () => {
           ],
         },
       });
-      // raw_load holds the base and entry; flat copies would only repeat it.
       expect(committed.parameters).not.toHaveProperty("entry_point");
       expect(committed.parameters).not.toHaveProperty("base_address");
     },
@@ -258,7 +251,6 @@ describe("M-profile raw-binary analysis profile", () => {
           fileBytes: 0x200,
         }),
       );
-    // Session identity covers the entry and its basis; coordinates do not.
     for (const other of [await named("0x80001c4"), await named("0x8000100")]) {
       expect(other.digest).not.toBe(derived.digest);
       expect(other.parameters.function_coordinate_context).toEqual(
@@ -284,7 +276,6 @@ describe("M-profile raw-binary analysis profile", () => {
       ),
     );
     const v8m = await profile(reset("armv8-m.main"));
-    // Same base and decoder: separate sessions, comparable coordinates.
     const sameCoordinates = await Promise.all([
       profile(reset("armv7e-m")),
       profile(reset("armv7-m", { vectorTableAddress: "0x08000100" })),

@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import { setImmediate as immediate } from "node:timers/promises";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { err, ok, type Result } from "../result.js";
@@ -38,9 +39,8 @@ const MAXIMUM_RETAINED_BYTES = 16 * 1024 * 1024;
 const MAXIMUM_SCAN_BYTES = 64 * 1024 * 1024;
 const MAXIMUM_TABLE_ENTRIES = 65_536;
 const OPERATION = "inspect_android_jni_bindings";
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
-/** Strict Modified UTF-8: no four-byte UTF-8, overlong forms or replacements. */
 const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
   const chunks: string[] = [];
   let units: number[] = [];
@@ -78,6 +78,7 @@ const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
 
 const methodName = (name: string): boolean =>
   name !== "" && !/[.;[/<>\0]/u.test(name);
+const FAST_JNI_PREFIX = "!";
 const methodDescriptor = (descriptor: string): boolean => {
   if (
     !dexDescriptorSchema.safeParse(descriptor).success ||
@@ -96,7 +97,6 @@ const methodDescriptor = (descriptor: string): boolean => {
   return true;
 };
 
-/** Parse borrowed immutable ELF bytes; no filesystem, process or target execution. */
 export const inspectAndroidJniLibrary = async (
   bytes: Buffer,
   options: {
@@ -342,7 +342,6 @@ export const inspectAndroidJniLibrary = async (
             `Some JNI candidate strings exceeded the ${String(cause.failure.limit.maximum)}-byte NUL-termination read allowance; omitted entries remain unknown`,
           );
         } else if (cause instanceof BinaryFormatFailure) {
-          // Unterminated source bytes also consume their actual scan allowance.
           stringWork += allowance + 1;
         } else throw cause;
       }
@@ -402,7 +401,6 @@ export const inspectAndroidJniLibrary = async (
         examinedSections++;
         let table: AndroidJniLibraryFacts["tables"][number] | undefined;
         let previousEntry: bigint | undefined;
-        // C pointers have word alignment in virtual memory, including unnamed sections.
         const padding =
           (BigInt(word) - (section.address % BigInt(word))) % BigInt(word);
         for (
@@ -432,9 +430,13 @@ export const inspectAndroidJniLibrary = async (
             continue;
           const decodedName = stringAt(name.value);
           if (decodedName === undefined || !methodName(decodedName)) continue;
-          const descriptor = stringAt(signature.value);
-          if (descriptor === undefined || !methodDescriptor(descriptor))
-            continue;
+          const decodedSignature = stringAt(signature.value);
+          if (decodedSignature === undefined) continue;
+          const fastJni = decodedSignature.startsWith(FAST_JNI_PREFIX);
+          const descriptor = fastJni
+            ? decodedSignature.slice(FAST_JNI_PREFIX.length)
+            : decodedSignature;
+          if (!methodDescriptor(descriptor)) continue;
           if (++entries > MAXIMUM_TABLE_ENTRIES)
             throw new BinaryResourceFailure(
               "structure",
@@ -473,6 +475,7 @@ export const inspectAndroidJniLibrary = async (
             entry_index: table.entries.length,
             name: decodedName,
             descriptor,
+            ...(fastJni ? { signature_prefix: FAST_JNI_PREFIX } : {}),
             function_address: hex(fn.value),
             code_address: hex(code),
             function_file_offset: codeOffset,

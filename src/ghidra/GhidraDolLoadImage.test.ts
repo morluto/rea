@@ -19,7 +19,6 @@ import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 type DolTarget = Extract<BinaryTarget, { format: "gamecube-dol" }>;
 type DolImage = Extract<NativeLoadImage, { format: "gamecube-dol" }>;
 
-/** Unwrap a successful DOL attestation; the union also admits other formats. */
 const attestedDol = (result: Result<NativeLoadImage, string>): DolImage => {
   if (!result.ok) throw new Error(result.error);
   if (result.value.status === "unsupported")
@@ -31,7 +30,6 @@ const attestedDol = (result: Result<NativeLoadImage, string>): DolImage => {
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
 
-/** The digest snapshot the Ghidra client streams for these exact bytes. */
 const snapshotOf = (bytes: Buffer, target: DolTarget) => ({
   sha256: sha(bytes),
   bytes: bytes.length,
@@ -40,8 +38,6 @@ const snapshotOf = (bytes: Buffer, target: DolTarget) => ({
   ),
 });
 
-// Data at 0x80010000 (16 bytes) with BSS 0x8000fff8..0x80010018: the BSS
-// overlaps the data, so only the two 8-byte edges are uninitialized gaps.
 const DATA_ADDRESS = 0x8001_0000;
 const BSS_ADDRESS = 0x8000_fff8;
 const BSS_SIZE = 0x20;
@@ -69,7 +65,6 @@ const dolTarget = async (bytes: Buffer): Promise<DolTarget> => {
   return parsed.value;
 };
 
-/** Observations Ghidra would report for a correct import of `bytes`. */
 const observationsFor = (
   bytes: Buffer,
   dol: DolHeader,
@@ -128,7 +123,6 @@ const observationsFor = (
   entry_context: [],
 });
 
-/** Permissions Ghidra reports for the import: text r-x, data and BSS rw-. */
 const TEXT_PERM = { readable: true, writable: false, executable: true };
 const DATA_PERM = { readable: true, writable: true, executable: false };
 
@@ -224,7 +218,6 @@ describe("GameCube DOL load-image attestation", () => {
     const bytes = overlappingDol();
     const target = await dolTarget(bytes);
     const observations = observationsFor(bytes, target.dol);
-    // Ghidra reporting one uninitialized block over the whole BSS, data included.
     observations.mappings = observations.mappings.filter(
       (mapping) => mapping.block !== "bss",
     );
@@ -295,7 +288,6 @@ describe("GameCube DOL load-image attestation", () => {
       ),
     ).toMatchObject({ ok: true, value: { status: "verified" } });
 
-    // Same override, but Ghidra imported with the stock language instead.
     expect(
       attestGhidraDolLoadImage(
         snapshotOf(bytes, target),
@@ -309,7 +301,6 @@ describe("GameCube DOL load-image attestation", () => {
 
 const TEXT_ADDRESS = 0x8000_3100;
 
-/** Attest a correct import after one mutation of the observed mappings. */
 const attestMutated = async (
   mutate: (mappings: NativeLoadImageObservation["mappings"]) => void,
 ) => {

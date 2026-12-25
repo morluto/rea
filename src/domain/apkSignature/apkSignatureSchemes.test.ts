@@ -8,24 +8,21 @@ import {
   decodeSigners,
 } from "./apkSignatureSchemes.js";
 
-// Fixed input boundaries exercise the decoder without importing its internal limits.
 const MAX_SIGNERS = 32;
 const MAX_LINEAGE_NODES = 32;
 
 const ATTR_ID = 0xbeeff00d;
 
-/** length-prefixed chunk: uint32 LE length, then the bytes. */
 const lp = (bytes: readonly number[]): number[] => [
   ...u32(bytes.length),
   ...bytes,
 ];
-/** length-prefixed sequence of length-prefixed elements. */
 const seq = (elements: readonly (readonly number[])[]): number[] =>
   lp(elements.flatMap((e) => lp(e)));
 
-const CERT_DER = [0x30, 0x03, 0x01, 0x02, 0x03]; // opaque placeholder; schemes don't parse it
+const CERT_DER = [0x30, 0x03, 0x01, 0x02, 0x03];
 const DIGEST = [0xde, 0xad, 0xbe, 0xef];
-const digestElement = [...u32(0x0103), ...lp(DIGEST)]; // RSA-PKCS1 SHA-256
+const digestElement = [...u32(0x0103), ...lp(DIGEST)];
 const attrElement = [...u32(ATTR_ID), 0x01];
 
 const schemeValue = (
@@ -158,8 +155,8 @@ describe("APK scheme signer decoder", () => {
     const signedData = [
       ...seq([digestElement]),
       ...seq([CERT_DER]),
-      ...u32(21), // min_sdk
-      ...u32(34), // max_sdk
+      ...u32(21),
+      ...u32(34),
       ...seq([attrElement]),
     ];
     const result = decodeSigners(
@@ -218,6 +215,24 @@ it("distinguishes an extra framed signer from an incomplete frame at capacity", 
       failure: { limit: { name: "signers", maximum: MAX_SIGNERS } },
     },
   });
+  expect(
+    decodeSigners(Uint8Array.from(lp([...prefix, ...signer])), "v2", {
+      maxSigners: MAX_SIGNERS + 1,
+    }).ok,
+  ).toBe(true);
+  const manyDigests = schemeValue([
+    ...seq(Array.from({ length: 2 }, () => digestElement)),
+    ...seq([CERT_DER]),
+    ...seq([]),
+  ]);
+  expect(decodeSigners(manyDigests, "v2", { maxElements: 1 })).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: { limit: { name: "digests", maximum: 1 } },
+    },
+  });
+  expect(decodeSigners(manyDigests, "v2", { maxElements: 2 }).ok).toBe(true);
   for (const incomplete of [[1], [...u32(3), 1]]) {
     expect(
       decodeSigners(Uint8Array.from(lp([...prefix, ...incomplete])), "v2"),
@@ -278,6 +293,13 @@ describe("APK proof-of-rotation lineage", () => {
           limit: { name: "lineage-nodes", maximum: MAX_LINEAGE_NODES },
         },
       });
+    expect(
+      decodeRotationLineage(
+        Uint8Array.from([...prefix, ...node]),
+        "v3.1",
+        MAX_LINEAGE_NODES + 1,
+      ).ok,
+    ).toBe(true);
     for (const incomplete of [[1], [...u32(3), 1]]) {
       expect(
         decodeRotationLineage(

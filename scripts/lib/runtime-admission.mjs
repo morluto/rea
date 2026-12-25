@@ -1,16 +1,3 @@
-/**
- * Reject a Node.js release the compiled runtime cannot link against.
- *
- * The dispatcher imports compiled modules before it can report anything, and
- * those modules import Node APIs that some releases do not export. Checking the
- * published range here keeps that failure a readable refusal instead of a
- * module-linking stack trace.
- *
- * `range` is the package's own `engines.node`, so the dispatcher and the
- * installer cannot drift apart. This module deliberately has no imports: the
- * dispatcher must admit the runtime before any dependency, including `semver`,
- * can be resolved.
- */
 export const unsupportedRuntimeMessage = (range, version) => {
   if (typeof range !== "string" || range.length === 0) return undefined;
   if (satisfiesNodeRange(range, version)) return undefined;
@@ -20,7 +7,6 @@ export const unsupportedRuntimeMessage = (range, version) => {
   );
 };
 
-/** Human-readable release families for an `engines.node` range. */
 const supportedReleaseProse = (range) =>
   `Node.js ${range
     .split("||")
@@ -36,10 +22,8 @@ const supportedReleaseProse = (range) =>
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 const FLOOR = /^(>=|\^)\s*(\d+)\.(\d+)\.(\d+)$/;
 
-/** Every clause of the published range is `^major.minor.patch` or `>=`. */
 export const satisfiesNodeRange = (range, version) => {
   const found = VERSION.exec(version);
-  // A prerelease or a non-release spelling is never an admitted release.
   if (found === null) return false;
   const [, major, minor, patch] = found;
   return range.split("||").some((clause) => {

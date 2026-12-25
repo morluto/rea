@@ -1,0 +1,340 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+
+import { expect } from "vitest";
+
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+
+type PackageSpecifierCase = {
+  readonly specifier: string;
+  readonly target: string | null;
+  readonly status: "resolved" | "external" | "rejected" | "not-found";
+  readonly value: string | number | null;
+  readonly error: string | null;
+};
+
+const directoryFormSpecifiers = [
+  "legacy/feature.js/.",
+  "legacy/feature.js/child/..",
+  "legacy/feature.js/",
+  "legacy/feature.js/.?cache=1#entry",
+  "legacy/with%20space.js/.",
+  "legacy/missing/.",
+  "legacy/feature.js/.\t",
+  "legacy/feature.js/.\n?cache=1#entry",
+  "legacy/feature.js/ch\til\rd/..",
+  "legacy/feature.js/. ",
+];
+const encodedDotSpecifiers = ["\t", "\n", "\r"].flatMap((control) => [
+  `legacy/child/%2${control}e%2${control}e/feature.js`,
+  `legacy/child/.%2${control}E/feature.js`,
+]);
+
+const rejectedDirectoryImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "rejected" as const,
+  value: null,
+  error: "ERR_UNSUPPORTED_DIR_IMPORT",
+});
+
+const resolvedPackageImport = (
+  specifier: string,
+  target: string,
+  value: string | number,
+) => ({ specifier, target, status: "resolved" as const, value, error: null });
+
+const unexportedPackageImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "external" as const,
+  value: null,
+  error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+});
+
+const requests = [
+  resolvedPackageImport("rea-self-fixture", "root.cjs", 11),
+  resolvedPackageImport("rea-self-fixture/feature", "feature.cjs", 22),
+  resolvedPackageImport(
+    "rea-self-fixture/feature?cache=1",
+    "punctuated.cjs",
+    33,
+  ),
+  unexportedPackageImport("rea-self-fixture/feature?cache=2"),
+  unexportedPackageImport("rea-self-fixture/feature#entry"),
+  unexportedPackageImport("fixture/feature?cache=1"),
+  unexportedPackageImport("fixture/feature#entry"),
+  resolvedPackageImport(
+    "fixture/literal?cache=1",
+    "node_modules/fixture/literal.cjs",
+    "literal",
+  ),
+  rejectedDirectoryImport("legacy/?cache=1"),
+  rejectedDirectoryImport("legacy/#entry"),
+  rejectedDirectoryImport("legacy/nested/?cache=1"),
+  rejectedDirectoryImport("legacy/nested/#entry"),
+  resolvedPackageImport(
+    "legacy/feature.js",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/feature.js?cache=1",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/feature.js#entry",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/with%20space.js?cache=1",
+    "node_modules/legacy/with space.js",
+    "legacy spaced feature",
+  ),
+  ...directoryFormSpecifiers.map((specifier) =>
+    rejectedDirectoryImport(specifier),
+  ),
+  ...encodedDotSpecifiers.map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/legacy/feature.js",
+      "legacy feature",
+    ),
+  ),
+  rejectedDirectoryImport("legacy/feature.js/%2e"),
+  {
+    specifier: "legacy/feature.js/.%09",
+    target: null,
+    status: "not-found",
+    value: null,
+    error: "ERR_MODULE_NOT_FOUND",
+  },
+  {
+    specifier: "legacy/feature.js/%2f",
+    target: null,
+    status: "rejected",
+    value: null,
+    error: "ERR_INVALID_MODULE_SPECIFIER",
+  },
+  ...[
+    "legacy/feature.js?cache=/..",
+    "legacy/feature.js#entry/.",
+    "legacy/fea\tture.js",
+    "legacy/feature.js?cache=%2\te",
+    "legacy/feature.js#entry=%2\nf",
+    "legacy/child/../feature.js",
+  ].map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/legacy/feature.js",
+      "legacy feature",
+    ),
+  ),
+  ...[
+    "fixture/feature.js/.",
+    "fixture/feature.js/.\t",
+    "fixture/child/%2\te%2\te/feature",
+    "legacy/../fixture/literal.cjs",
+  ].map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/fixture/literal.cjs",
+      "literal",
+    ),
+  ),
+  resolvedPackageImport(
+    "legacy/literal%252e.js",
+    "node_modules/legacy/literal%2e.js",
+    "legacy literal percent",
+  ),
+  {
+    specifier: "legacy/feature",
+    target: null,
+    status: "not-found",
+    value: null,
+    error: "ERR_MODULE_NOT_FOUND",
+  },
+] satisfies readonly PackageSpecifierCase[];
+
+const createPackageSpecifierFixture = async (): Promise<{
+  readonly root: string;
+  readonly source: string;
+}> => {
+  const root = await createTestTempDirectory("rea-package-specifier-suffix-");
+  const source = requests
+    .map(
+      ({ specifier }, index) =>
+        `import value${index} from ${JSON.stringify(specifier)};`,
+    )
+    .join("\n");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({
+      name: "rea-self-fixture",
+      exports: {
+        ".": { import: "./root.cjs", require: "./require.cjs" },
+        "./feature": { import: "./feature.cjs", require: "./require.cjs" },
+        "./feature?cache=1": {
+          import: "./punctuated.cjs",
+          require: "./require.cjs",
+        },
+      },
+    }),
+    "main.mjs": source,
+    "root.cjs": "module.exports = 11;",
+    "feature.cjs": "module.exports = 22;",
+    "punctuated.cjs": "module.exports = 33;",
+    "require.cjs": "module.exports = -1;",
+    "node_modules/fixture/package.json": JSON.stringify({
+      exports: {
+        "./feature": "./feature.cjs",
+        "./literal?cache=1": "./literal.cjs",
+        "./feature.js/.": "./literal.cjs",
+        "./feature.js/.\t": "./literal.cjs",
+        "./child/%2\te%2\te/feature": "./literal.cjs",
+      },
+    }),
+    "node_modules/fixture/feature.cjs": 'module.exports = "feature";',
+    "node_modules/fixture/literal.cjs": 'module.exports = "literal";',
+    "node_modules/legacy/package.json": JSON.stringify({
+      name: "legacy",
+      main: "./main.cjs",
+    }),
+    "node_modules/legacy/main.cjs": 'module.exports = "legacy root";',
+    "node_modules/legacy/feature.js": 'module.exports = "legacy feature";',
+    "node_modules/legacy/with space.js":
+      'module.exports = "legacy spaced feature";',
+    "node_modules/legacy/literal%2e.js":
+      'module.exports = "legacy literal percent";',
+    "node_modules/legacy/nested/package.json": JSON.stringify({
+      main: "./main.cjs",
+    }),
+    "node_modules/legacy/nested/main.cjs": 'module.exports = "legacy nested";',
+  });
+  return { root, source };
+};
+
+cliTest("resolves package self references and suffix keys", async ({ cli }) => {
+  const { root, source } = await createPackageSpecifierFixture();
+  const native = await promisify(execFile)(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const requests = ${JSON.stringify(requests.map(({ specifier }) => specifier))};
+          const results = await Promise.all(requests.map(async (specifier) => {
+            try {
+              const result = await import(specifier);
+              return { value: result.default, error: null };
+            } catch (error) {
+              return { value: null, error: error.code };
+            }
+          }));
+          console.log(JSON.stringify(results));`,
+    ],
+    { cwd: root, timeout: 5_000 },
+  );
+  expect(JSON.parse(native.stdout)).toEqual(
+    requests.map(({ value, error }) => ({ value, error })),
+  );
+
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  for (const { specifier, target, status } of requests)
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        relation: "imports",
+        properties: expect.objectContaining({
+          module_link_kind: "import",
+          specifier,
+          resolved_path: target,
+          resolution_status: status,
+        }),
+        evidence: expect.objectContaining({
+          ...(directoryFormSpecifiers.includes(specifier)
+            ? {
+                limitations: expect.arrayContaining([
+                  `ESM package subpath ${JSON.stringify(specifier)} has URL directory form; directory imports are unsupported and no exact-file, package main or index lookup was attempted.`,
+                ]),
+              }
+            : {}),
+          ...(specifier === "legacy/feature"
+            ? {
+                limitations: expect.arrayContaining([
+                  "The selected package ESM subpath target node_modules/legacy/feature does not exist in the inventoried artifact container; ESM subpath targets are exact files, so no extension or directory index was tried.",
+                ]),
+              }
+            : {}),
+          artifact: expect.objectContaining({
+            sha256: createHash("sha256").update(source).digest("hex"),
+          }),
+          location: expect.objectContaining({
+            value: expect.objectContaining({ source: "main.mjs" }),
+          }),
+        }),
+      }),
+    );
+});
+
+cliTest(
+  "confines legacy package traversal before URL normalization",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-package-root-traversal-");
+    const cases = [
+      { specifier: "legacy/../../outside.js", status: "resolved" },
+      {
+        specifier: "legacy/../../outside.js?cache=/../../rea-artifact/#/..",
+        status: "resolved",
+      },
+      { specifier: "legacy//../../../outside.js", status: "resolved" },
+      {
+        specifier: "legacy/../../../rea-artifact/outside.js",
+        status: "rejected",
+      },
+      {
+        specifier: "legacy/../../../../rea-artifact/outside.js",
+        status: "rejected",
+      },
+      {
+        specifier: "legacy/../.\t./.\n./rea-artifact/outside.js?cache=1#entry",
+        status: "rejected",
+      },
+    ] as const;
+    const source = cases
+      .map(({ specifier }) => `import ${JSON.stringify(specifier)};`)
+      .join("\n");
+    await writeFixtureFiles(root, {
+      "main.mjs": source,
+      "outside.js": "export default 1;",
+      "node_modules/legacy/package.json": "{}",
+    });
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    for (const { specifier, status } of cases)
+      expect(graph.edges).toContainEqual(
+        expect.objectContaining({
+          relation: "imports",
+          properties: expect.objectContaining({
+            specifier,
+            resolution_status: status,
+            resolved_path: status === "resolved" ? "outside.js" : null,
+          }),
+          evidence: expect.objectContaining({
+            ...(status === "rejected"
+              ? {
+                  limitations: expect.arrayContaining([
+                    expect.stringMatching(/escapes.*artifact root/iu),
+                  ]),
+                }
+              : {}),
+            artifact: expect.objectContaining({
+              sha256: createHash("sha256").update(source).digest("hex"),
+            }),
+          }),
+        }),
+      );
+  },
+);

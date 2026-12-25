@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import { isHostLimitFailure } from "../../domain/parseFailure.js";
 import type { BigIntStats } from "node:fs";
 import {
@@ -60,16 +61,11 @@ const inputFailure = (
     { path: [parameter], reason: "invalid_format", message },
   ]);
 
-/**
- * An acquisition the call could not hold: above the caller's
- * `max_file_bytes`, or (measured) beyond what the host could allocate.
- */
 const acquisitionConstraint = (
   kind: "budget" | "host",
   message: string,
   maxFileBytes: number,
   cause?: Error,
-  /** The acquisition's measured size, for a budget refusal. */
   requiredBytes?: number,
 ): AnalysisError =>
   new AnalysisResourceConstraintError(
@@ -104,8 +100,6 @@ const readFailure = (
   maxFileBytes: number,
 ): AnalysisError => {
   const { cause } = artifactFilePrimaryFacts(failure);
-  // The host could not hold an admitted acquisition in memory; this is
-  // measured capacity, not file I/O or the caller's byte budget.
   if (cause instanceof Error && isHostLimitFailure(cause))
     return acquisitionConstraint(
       "host",
@@ -164,7 +158,6 @@ const readAcquisition = async (
 ): Promise<Result<NtfsAcquisition, AnalysisError>> => {
   try {
     if (cached !== undefined) {
-      // A retained acquisition is admitted again under this call's budget.
       if (cached.snapshot.bytes.length > maxFileBytes)
         return err(
           acquisitionConstraint(
@@ -301,7 +294,6 @@ const inspectAdmittedJournal = async (
   cache: NtfsJournalCache,
   signal?: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  // Evidence records the caller's input; execution uses the resolved budget.
   const maxFileBytes =
     input.max_file_bytes ?? NTFS_JOURNAL_FILE_BYTES.default_value;
   const retained = cache.select(input.mft_path, input.journal_path);
@@ -328,7 +320,7 @@ const inspectAdmittedJournal = async (
         path: input.mft_path,
         sha256: mft.value.snapshot.sha256,
         bytes: mft.value.snapshot.bytes.length,
-      }),
+      } satisfies FileSnapshotPartialObservation),
     );
 
   const mftMetadata = selectMftMetadata(

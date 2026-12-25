@@ -13,17 +13,13 @@ import {
 } from "./browserScenarioCaptureLimits.js";
 
 import {
-  browserEndpointSchema,
+  browserObservationEndpointSchema,
   browserOriginSchema,
   browserResponseStatusSchema,
 } from "./browserObservation.js";
 
 export const scenarioIdentifierSchema = z.string().regex(IDENTIFIER_PATTERN);
 
-/**
- * Step identity the provider owns for the initial-state step. Callers cannot
- * claim it, because two capture steps with one identity cannot be aligned.
- */
 export const BROWSER_SCENARIO_START_STEP_ID = "scenario_start";
 
 const browserScenarioBaseUrlSchema = z
@@ -74,7 +70,6 @@ const queryEntrySchema = z.strictObject({
   value: browserScenarioValueSchema,
 });
 
-/** HTTP methods a request step may send. */
 export const BROWSER_SCENARIO_REQUEST_METHODS = [
   "GET",
   "HEAD",
@@ -84,7 +79,6 @@ export const BROWSER_SCENARIO_REQUEST_METHODS = [
   "DELETE",
 ] as const;
 
-/** Header names a page's fetch cannot set (and User-Agent, which Chrome drops), so a request step refuses them rather than having them dropped. */
 const FORBIDDEN_REQUEST_HEADERS = new Set([
   "accept-charset",
   "accept-encoding",
@@ -110,14 +104,8 @@ const FORBIDDEN_REQUEST_HEADERS = new Set([
   "via",
 ]);
 
-/** Characters an HTTP field value may carry: visible ASCII, space, tab and obs-text. */
 export const HEADER_FIELD_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/u;
 
-/**
- * Why a page's fetch cannot set this header name, or undefined when it can.
- * The reason names the rule that applies, so one refusal is enough to correct
- * the request step.
- */
 const unsettableRequestHeaderReason = (name: string): string | undefined => {
   const lower = name.toLowerCase();
   if (FORBIDDEN_REQUEST_HEADERS.has(lower))
@@ -130,7 +118,6 @@ const unsettableRequestHeaderReason = (name: string): string | undefined => {
     : `A page's fetch cannot set ${name}: names starting with Proxy- or Sec- are reserved for the browser. Remove it from the request step.`;
 };
 
-/** A header value a request step reads from the page as it runs; it is redacted like a declared secret. */
 const browserScenarioPageValueSchemas = [
   z.strictObject({
     source: z.literal("cookie"),
@@ -152,33 +139,24 @@ const browserScenarioPageValueSchemas = [
   }),
 ] as const;
 
-/** A path on the start origin: one leading slash, never `//` or `/\`. Written without look-around or reserved class syntax, so every JSON Schema regex dialect reads it. */
 const START_ORIGIN_PATH = /^\x2F(?:[^\x2F\x5C]|$)/u;
 
-/** `{saved:name}` as written, which sends a saved value in a request path or a JSON body string. */
 export const SAVED_PLACEHOLDER = /\{saved:([A-Za-z][A-Za-z0-9._-]*)\}/gu;
 
-/**
- * `{saved:name}` in a goto destination's URL, which the scenario schema parsed, so it may spell the braces and the colon
- * percent-encoded. Other text keeps an encoded spelling as written.
- */
 export const SAVED_URL_PLACEHOLDER =
   /(?:\{|%7[Bb])saved(?::|%3[Aa])([A-Za-z][A-Za-z0-9._-]*)(?:\}|%7[Dd])/gu;
 
-/** The saved value names a text's placeholders send, as `placeholder` spells them. */
 export const savedPlaceholderNames = (
   text: string,
   placeholder: RegExp = SAVED_PLACEHOLDER,
 ): readonly string[] =>
   [...text.matchAll(placeholder)].map(([, name]) => name!);
 
-/** A value an earlier step saved from a JSON response. */
 const savedValueSchema = z.strictObject({
   source: z.literal("saved"),
   name: scenarioIdentifierSchema,
 });
 
-/** A literal, declared secret or saved value a request step sends. */
 export const browserScenarioRequestValueSchema = z.discriminatedUnion(
   "source",
   [...browserScenarioValueSchema.options, savedValueSchema],
@@ -187,10 +165,6 @@ export type BrowserScenarioRequestValue = z.infer<
   typeof browserScenarioRequestValueSchema
 >;
 
-/**
- * A part of Basic credentials: a literal, declared secret or saved value, or a value read from the page, as a frontend
- * builds such a header from a login token. The page values carry no descriptions here, since each part repeats them.
- */
 const basicCredentialPartSchema = z.discriminatedUnion("source", [
   ...browserScenarioRequestValueSchema.options,
   z.strictObject({ source: z.literal("cookie"), name: z.string().min(1) }),
@@ -207,11 +181,9 @@ export type BrowserScenarioCredentialPart = z.infer<
   typeof basicCredentialPartSchema
 >;
 
-/** Basic auth uses the first colon as the username/password separator. */
 export const validBasicCredentialUsername = (username: string): boolean =>
   !username.includes(":");
 
-/** A username and password sent as the base64 of `username:password`, as HTTP Basic auth spells them; redacted like a declared secret. */
 const basicCredentialsSchema = z.strictObject({
   source: z.literal("basic_credentials"),
   parts: z
@@ -220,7 +192,6 @@ const basicCredentialsSchema = z.strictObject({
     .describe("Username, then password."),
 });
 
-/** A string or number a step keeps from a JSON response, by name, for later steps. */
 const saveEntrySchema = z.strictObject({
   name: scenarioIdentifierSchema,
   json_pointer: z.string().regex(/^(?:\/.*)?$/u),
@@ -228,7 +199,6 @@ const saveEntrySchema = z.strictObject({
 });
 export type BrowserScenarioSaveEntry = z.infer<typeof saveEntrySchema>;
 
-/** Values a UI step keeps from a newly observed matching response; matching does not prove causality. */
 const saveResponseSchema = z
   .strictObject({
     method: z.enum(BROWSER_SCENARIO_REQUEST_METHODS),
@@ -246,7 +216,6 @@ export type BrowserScenarioSaveResponse = z.infer<typeof saveResponseSchema>;
 const requestHeaderSchema = z.strictObject({
   name: z
     .string()
-    // Hex escapes retain HTTP token characters in Unicode-set client regexes.
     .regex(/^[!#$%&'*+.^_`\x7C~0-9A-Za-z\x2D]+$/u)
     .superRefine((name, context) => {
       const reason = unsettableRequestHeaderReason(name);
@@ -269,7 +238,6 @@ const requestHeaderSchema = z.strictObject({
 });
 export type BrowserScenarioRequestHeader = z.infer<typeof requestHeaderSchema>;
 
-/** URL with ordinary inline details and optional structured secret query references. */
 export const browserScenarioUrlSchema = z.strictObject({
   url: browserScenarioBaseUrlSchema,
   query: z.array(queryEntrySchema).default([]),
@@ -291,7 +259,7 @@ export const browserScenarioBrowserSchema = z.discriminatedUnion("mode", [
   }),
   z.strictObject({
     mode: z.literal("connect"),
-    cdp_endpoint: browserEndpointSchema,
+    cdp_endpoint: browserObservationEndpointSchema,
     target_id: z.string().min(1),
   }),
 ]);
@@ -519,11 +487,6 @@ export const browserScenarioSecretSchema = z.strictObject({
   environment_variable: z
     .string()
     .min(1)
-    // A `.refine` states a refusal a caller reads only after sending a request,
-    // and both characters break the child process's environment before any
-    // action runs, so the check is the pattern itself: an anchored complement
-    // class is one portable `pattern` keyword, which the compact presentation
-    // keeps at the leaf instead of reducing it to a plain string.
     .regex(
       /^[^=\x00]+$/u,
       "Environment variable names cannot contain '=' or NUL",

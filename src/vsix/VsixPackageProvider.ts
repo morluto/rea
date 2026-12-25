@@ -6,7 +6,7 @@ import {
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
   completedStableArtifactObservation,
-  closeArtifactResources,
+  closeArtifactScope,
   projectOwnedArtifactInputFailure,
   translateArtifactFailure,
   type StableArtifactSnapshot,
@@ -26,7 +26,6 @@ import {
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   VSIX_PACKAGE_BUDGETS,
   VSIX_PACKAGE_FORMAT,
@@ -39,58 +38,31 @@ import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/** The VSIX parse ceilings, with recovery for each caller-selected budget. */
 const vsixParseLimit = (
   cause: Parameters<typeof parseLimitConstraint>[2],
   input: InspectVsixPackageInput,
 ) => {
-  if (cause.failure.limit.name === "xml_nodes")
-    return parseLimitConstraint(OPERATION, "memory", cause, {
-      path: input.path,
-      ...fixedAllowanceOptions(
-        `The ${String(cause.failure.limit.maximum)}-node allowance for an extension.vsixmanifest document tree`,
-        "parser",
-        { limit: cause.failure.limit.maximum, unit: "nodes" },
-      ),
-    });
-  if (cause.failure.limit.name === "json_values")
-    return parseLimitConstraint(OPERATION, "memory", cause, {
-      path: input.path,
-      ...fixedAllowanceOptions(
-        `The ${String(cause.failure.limit.maximum)}-value allowance for a parsed extension/package.json`,
-        "parser",
-        { limit: cause.failure.limit.maximum, unit: "values" },
-      ),
-    });
-  const parameter = (
-    Object.keys(VSIX_PACKAGE_BUDGETS) as VsixPackageBudget[]
-  ).find((name) => name === cause.failure.limit.name);
+  const { name, maximum, required } = cause.failure.limit;
+  const parameter: VsixPackageBudget | undefined =
+    name === "xml_nodes" || name === "json_values"
+      ? `max_${name}`
+      : (Object.keys(VSIX_PACKAGE_BUDGETS) as VsixPackageBudget[]).find(
+          (key) => key === name,
+        );
   return parseLimitConstraint(
     OPERATION,
-    cause.failure.limit.name === "max_entries" ? "capacity" : "memory",
+    name === "max_entries" ? "capacity" : "memory",
     cause,
     {
       path: input.path,
       retryable: false,
       ...(parameter === undefined
-        ? {}
-        : {
-            limit: vsixPackageBudgetLimit(
-              parameter,
-              cause.failure.limit.maximum,
-              cause.failure.limit.required,
-            ),
-          }),
+        ? { limit: undefined }
+        : { limit: vsixPackageBudgetLimit(parameter, maximum, required) }),
     },
   );
 };
 
-/**
- * The VSIX dialect for the shared provider failure classifier: only the
- * package's own parse ceilings, format refusals and fixed reader allowances.
- * Cancellation, identity, path and selected-file failures are the shared
- * owner's.
- */
 const vsixFailureDialect = (
   input: InspectVsixPackageInput,
 ): ProviderFailureDialect => ({
@@ -135,7 +107,6 @@ const vsixFailureDialect = (
         cause.fixedAllowance,
         { ...details, cause },
       );
-    // The shared file classifier handles path refusals.
     if (cause.reason === "path") return undefined;
     return projectOwnedArtifactInputFailure(facts, OPERATION, input.path);
   },
@@ -168,10 +139,6 @@ const vsixFailureDialect = (
   },
 });
 
-/**
- * Classify through the shared owner. A parser failure after a completed read
- * carries no read identity of its own, so the held snapshot supplies it.
- */
 const vsixFailure = (
   cause: unknown,
   input: InspectVsixPackageInput,
@@ -188,14 +155,13 @@ const vsixFailure = (
   return failure;
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class VsixPackageProvider {
   readonly identity = VSIX_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       VSIX_PACKAGE_PROVIDER_IDENTITY,
       OPERATION,
     );

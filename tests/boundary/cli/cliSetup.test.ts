@@ -218,10 +218,6 @@ cliTest(
   },
 );
 
-/**
- * Approval asks about one change, or names the count when the host can also
- * install Hopper. Either question is the consent prompt.
- */
 const setupApprovalQuestion = /Apply this change\?|Apply these \d+ changes\?/u;
 
 const runSetupInTty = async (
@@ -229,9 +225,11 @@ const runSetupInTty = async (
   arguments_: readonly string[],
   approval?: boolean,
   environment: NodeJS.ProcessEnv = {},
-  { terminalStdin = true }: { readonly terminalStdin?: boolean } = {},
+  {
+    terminalStdin = true,
+    packInput,
+  }: { readonly terminalStdin?: boolean; readonly packInput?: string } = {},
 ): Promise<{ readonly exitCode: number; readonly output: string }> => {
-  // Without a terminal stdin, only stdout and stderr stay on the terminal.
   const command = terminalStdin
     ? { file: process.execPath, args: ["scripts/rea.mjs", "setup"] }
     : {
@@ -244,7 +242,6 @@ const runSetupInTty = async (
       };
   const terminal = spawn(command.file, [...command.args, ...arguments_], {
     cwd: process.cwd(),
-    // Client locations such as CODEX_HOME must follow the temporary home.
     env: {
       ...process.env,
       ...isolatedSetupEnvironment(home),
@@ -258,8 +255,17 @@ const runSetupInTty = async (
   });
   let output = "";
   let answered = false;
+  let picked = false;
   terminal.onData((data) => {
     output += data;
+    if (
+      packInput !== undefined &&
+      !picked &&
+      output.includes("Which tools should your agent see?")
+    ) {
+      picked = true;
+      terminal.write(packInput);
+    }
     if (
       approval !== undefined &&
       !answered &&
@@ -293,7 +299,6 @@ const manualConnectorFixture = async (): Promise<{
   await writeFile(hopper, "#!/bin/sh\necho 'Hopper Disassembler v6.0.0'\n", {
     mode: 0o755,
   });
-  // Linux's executable probe runs ldd before accepting this inert launcher.
   await writeFile(join(bin, "ldd"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const runner of ["npx", "npm", "bun"])
     await writeFile(join(bin, runner), "#!/bin/sh\nexit 99\n", {
@@ -496,6 +501,53 @@ describe("TTY setup dry run", () => {
     },
   );
 
+  it.each([
+    { client: "cline", args: [] },
+    { client: "cursor", args: ["--tool-pack", "choose"] },
+  ])(
+    "offers smaller tool sets for $client before asking to write",
+    async ({ client, args }) => {
+      const home = await createTestTempDirectory("rea-cli-setup-pack-");
+      const config = join(home, "cline.json");
+      const { output } = await runSetupInTty(
+        home,
+        ["--client", client, "--skill=false", ...args],
+        false,
+        { CLINE_MCP_SETTINGS_PATH: config },
+        { packInput: "\u001b[B\r" },
+      );
+      expect(output).toContain("Which tools should your agent see?");
+      expect(output).toContain("Tool selection — Android apps");
+      expect(output).toMatch(setupApprovalQuestion);
+      await expect(
+        access(client === "cline" ? config : join(home, ".cursor/mcp.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it("cancels the tool picker without applying the setup plan", async () => {
+    const home = await createTestTempDirectory("rea-cli-setup-pack-cancel-");
+    const { output } = await runSetupInTty(
+      home,
+      [
+        "--client",
+        "cursor",
+        "--tool-pack",
+        "choose",
+        "--accessible",
+        "--skill=false",
+      ],
+      undefined,
+      {},
+      { packInput: "\u0003" },
+    );
+    expect(output).toContain("Which tools should your agent see?");
+    expect(output).not.toMatch(setupApprovalQuestion);
+    await expect(access(join(home, ".cursor/mcp.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("opens the setup rail once when a scoped run starts at approval", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-scoped-");
     const { output } = await runSetupInTty(
@@ -504,10 +556,14 @@ describe("TTY setup dry run", () => {
       false,
     );
 
+    expect(output).not.toContain("Which tools should your agent see?");
     const prompt = output.search(setupApprovalQuestion);
     expect(prompt, output).toBeGreaterThanOrEqual(0);
     const beforePrompt = output.slice(0, prompt);
     expect(beforePrompt.split("REA setup").length - 1, output).toBe(1);
+    expect(beforePrompt).toContain(
+      "REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
+    );
   });
 
   it("prints the applied result for a non-interactive TTY setup", async () => {
@@ -990,7 +1046,12 @@ describe("interactive setup completion", () => {
     host: {
       readonly providers: readonly string[];
       readonly platform: NodeJS.Platform;
-    } = { providers: ["hopper", "ghidra"], platform: "linux" },
+      readonly offerHopper: boolean;
+    } = {
+      providers: ["hopper", "ghidra"],
+      platform: "linux",
+      offerHopper: false,
+    },
   ) =>
     execute(
       process.execPath,
@@ -1012,7 +1073,7 @@ describe("interactive setup completion", () => {
               identity: { skill: { state: "aligned" }, registrations },
             },
           })};`,
-          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
+          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify({ platform: host.platform, offerHopper: host.offerHopper })}) });`,
         ].join("\n"),
       ],
       {
@@ -1056,6 +1117,7 @@ describe("interactive setup completion", () => {
       {
         providers: ["jadx"],
         platform: "win32",
+        offerHopper: false,
       },
     );
     expect(windows.stderr).toContain(
@@ -1070,6 +1132,7 @@ describe("interactive setup completion", () => {
       {
         providers: [],
         platform: "darwin",
+        offerHopper: true,
       },
     );
     expect(mac.stderr).toContain(
@@ -1083,6 +1146,7 @@ describe("interactive setup completion", () => {
       {
         providers: ["ghidra"],
         platform: "win32",
+        offerHopper: false,
       },
     );
     expect(ready.stderr).not.toContain("rea.tools/get-started");
@@ -1241,8 +1305,6 @@ const runJourney = async (
   return new Promise<JourneyResult>((resolvePromise, reject) => {
     let output = "";
     let nextStep = 0;
-    // Each step waits for its prompt after the previous one, so a prompt
-    // that renders again is matched at its new appearance.
     let searchFrom = 0;
     let settled = false;
     const terminal = spawn(

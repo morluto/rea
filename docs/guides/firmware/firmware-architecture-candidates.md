@@ -23,7 +23,7 @@ rea inspect-firmware-architecture-candidates /artifacts/flash.bin --max-scan-byt
 
 ## Detectors and confidence classes
 
-Every call runs five static byte detectors over the examined prefix
+Every call runs six static byte detectors over the examined prefix
 (`min(file_size, max_scan_bytes)`) and records each detector's coverage in
 `detectors`:
 
@@ -34,6 +34,7 @@ Every call runs five static byte detectors over the examined prefix
 | `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                        |
 | `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers, reserved slots zero or a Thumb handler in the Reset region) |
 | `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                           |
+| `elf-dynamic-table`            | `derived`  | Finds an ELF dynamic table left in a headerless image and the load base under which its symbol and string tables decode; it does not name a CPU                            |
 
 - **ESP-IDF images**: the header names the chip and entry point. Segments
   load at their own addresses, so the candidate proposes no single base;
@@ -66,6 +67,60 @@ Every call runs five static byte detectors over the examined prefix
   preserve `word_size: "unknown"` unless container headers establish 32-bit or
   64-bit width.
 
+## Leftover ELF dynamic tables
+
+`objcopy -O binary` from a PIE link keeps `.dynamic`, `.dynsym`, `.dynstr` and
+`.rela.dyn` because they are in loadable segments. The `elf-dynamic-table`
+detector looks for such a table at 4-byte file alignment in ELF32 and ELF64,
+little- and big-endian, and reports it in `elf_dynamic_tables`. A table must be
+terminated by `DT_NULL` within 512 entries, name `DT_SYMTAB`, `DT_STRTAB` and
+`DT_STRSZ`, and declare the `DT_SYMENT` of its class.
+
+For each table, `load_base_candidates` lists the addresses of file offset 0
+under which symbol 0 is all zero, the string table starts and ends with NUL,
+and every symbol names a printable string in it. The symbol count comes from
+`DT_HASH` when its table is in the file. Otherwise symbols are read until the
+first entry that does not decode, at most up to a following string table (the
+gap may also hold sections such as `.gnu.version`). At most 65,536 entries are
+read; when `DT_HASH` declares more, the rest count as `omitted` and the
+`symbol-names-resolve` detail says where reading stopped. A name longer than
+1,024 characters is cut and marked `name_cut`. `checks` records more support
+for each base:
+
+- `pointers-in-file`: every address-valued `DT_*` entry falls inside the file.
+- `dynamic-address-referenced`: an aligned word holds the table's own address,
+  as a GOT `_DYNAMIC` slot does.
+- `dynamic-symbol`: a `_DYNAMIC` dynamic symbol equals the table's address.
+- `relocations-not-before-start`: no relocation target is below the base.
+
+Each candidate lists the dynamic symbols with `address`, `size`, `type`,
+`binding` and `location`: `in-file` with its `file_offset`, `past-end` (such
+as `.bss`), `before-start`, `undefined`, `absolute`, or `tls` for a defined
+thread-local symbol, whose value is an offset in thread-local storage rather
+than an address. It also lists the `rela`, `rel` and `jmprel` relocations with
+their raw machine-specific `type`. `unread_tables` names each relocation table
+that was not read, or read only in part, with the reason: no size entry, no
+usable `DT_PLTREL`, an unexpected entry size, outside the file, or trailing
+bytes that are not a whole record. A table that declares Android packed
+relocations is still found, and `unread_tables` says they are not decoded. A
+64-bit table with the MIPS `DT_MIPS_LOCAL_GOTNO` and `DT_MIPS_GOTSYM` entries
+lists its relocation tables as unread, because MIPS n64 records pack three
+types in `r_info` and the generic ELF64 split would report wrong fields. Up to 8 tables, 4 bases per table, and
+1,024 symbols and relocations per base are retained, and the rest are counted.
+Load bases are searched only for the 8 retained tables, and at most 64 symbol
+table placements per table are attempted, including failed decodes. When further
+plausible placements remain unexamined, omitted_load_base_candidates is null;
+it does not claim those placements are valid candidates.
+
+The base is the address of file offset 0, which for `objcopy -O binary` is the
+lowest section address. It need not be page-aligned: a file offset is an
+address minus the base. The table does not name a CPU, so `status` and
+`candidates` still come from the other detectors. `open_binary` accepts a
+separate `base_address` only for Cortex-M `raw-binary` images; for other
+architectures, use the base to convert symbol and relocation addresses to file
+offsets. A file that keeps its ELF header is read better by the ELF tools,
+because its segments need not map file offset 0 at one base.
+
 ## Explicit unknowns and `open_binary` handoff
 
 When no detector qualifies, `status` is `"unknown"` (never `"none"`),
@@ -75,19 +130,38 @@ detector examined.
 Each candidate includes `raw_binary_support`:
 
 - `admitted_today`: whether [`open_binary` `format=raw-binary`](../../providers/raw-binary.md)
-  currently admits that candidate without unresolved profile, instruction-mode,
-  or load-base inputs (`x86`, `x86_64`, little-endian A32 `arm` from ARM-state
-  opcode censuses, Cortex-M vector-table `arm` with a derived `base_address` and
-  caller-selected M-profile `architecture_variant`, little-endian `arm64`,
-  `6502`, and big-endian `m68k`; `EM_ARM` / `arm` `uImage` container headers
-  keep `isa_mode: "unknown"` because they do not distinguish ARM-state from
-  Thumb-state code, and Thumb opcode matches without a vector table leave the
-  ARM profile and load addresses unresolved);
+  has a raw-binary admission path for that candidate without unresolved
+  instruction-mode or load-base inputs. Caller-selected inputs remain reported
+  by `open_binary_arguments` (`x86`, `x86_64`, little-endian A32 `arm` from
+  ARM-state opcode censuses, Cortex-M vector-table `arm` with a derived
+  `base_address` and `architecture_variant_required: true`, little-endian
+  `arm64`, `6502`, and big-endian `m68k`; `EM_ARM` / `arm` `uImage` container
+  headers keep `isa_mode: "unknown"` because they do not distinguish ARM-state
+  from Thumb-state code, and Thumb opcode matches without a vector table leave
+  the ARM profile and load addresses unresolved);
 - `open_binary_arguments`: suggested arguments when admitted, without applying
   them automatically;
 - `rizin_decoder_hint`: `asm_arch` and `asm_bits` for one-shot
   `execute_rizin_command` inspection when `raw-binary` does not admit the target
   and the candidate's decoder bit width is known.
+
+## Check the scan range before relying on ELF consensus
+
+Read `coverage.examined_bytes` and `coverage.total_bytes` alongside
+`elf_census.consensus`. A unanimous result can describe only a prefix.
+For example, consider a 128-byte input containing two little-endian
+ELF64 headers, one for x86-64 at offset 0 and one for AArch64 at offset 64.
+
+```sh
+rea inspect-firmware-architecture-candidates mixed.bin --max-scan-bytes 64 --json
+rea inspect-firmware-architecture-candidates mixed.bin --max-scan-bytes 128 --json
+```
+
+The first scan reports `candidates_found` and `unanimous` with partial
+coverage. The second finds one header for each architecture. Consensus
+becomes `mixed` and the overall status becomes `unknown` because no other
+detector supplies a candidate. Increasing `--max-file-bytes` alone leaves
+the scan range unchanged.
 
 ## Budgets and recovery
 

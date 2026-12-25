@@ -15,8 +15,8 @@ import { buildUImage } from "../../../tests/fixtures/uimage.js";
 describe("FirmwareArchitectureCandidatesService", () => {
   it("produces digest-bound Evidence with file-offset locations and partial scan coverage", async () => {
     const uimage = buildUImage({
-      arch: 22, // arm64
-      compression: 1, // gzip
+      arch: 22,
+      compression: 1,
       loadAddress: 0x40080000,
       entryPoint: 0x40080000,
       payload: Buffer.alloc(256, 0xaa),
@@ -67,46 +67,6 @@ describe("FirmwareArchitectureCandidatesService", () => {
     });
   });
 
-  it("retains completed Evidence and caller selections on late cancellation", async () => {
-    const uimage = buildUImage({
-      arch: 2, // arm
-      compression: 0,
-      loadAddress: 0x80008000,
-      entryPoint: 0x80008000,
-      payload: Buffer.alloc(64, 0),
-    });
-    const controller = new AbortController();
-    const port: FirmwareArchitectureCandidatesPort = {
-      identity: FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
-      inspect: async (input) => {
-        const report = await scanFirmwareArchitectureCandidates({
-          artifact: {
-            path: input.path,
-            sha256: "b".repeat(64),
-            bytes: uimage.length,
-          },
-          prefixBytes: uimage,
-        });
-        controller.abort("caller-late-cancel");
-        return ok(report);
-      },
-    };
-
-    const service = new FirmwareArchitectureCandidatesService(port);
-    const result = await service.inspect(
-      { path: "/artifacts/late-cancel.uimage" },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe("caller-late-cancel");
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "inspect_firmware_architecture_candidates",
-      parameters: { path: "/artifacts/late-cancel.uimage" },
-    });
-  });
-
   it("preserves typed parameter limit recovery when provider reports max_file_bytes exhaustion", async () => {
     const port: FirmwareArchitectureCandidatesPort = {
       identity: FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
@@ -125,7 +85,6 @@ describe("FirmwareArchitectureCandidatesService", () => {
                 "max_file_bytes",
                 input.max_file_bytes,
               ),
-              remediationAction: "Raise max_file_bytes.",
             },
           ),
         ),

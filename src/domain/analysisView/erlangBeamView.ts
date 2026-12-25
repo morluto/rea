@@ -17,7 +17,11 @@ import {
   artifactReportContext,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
 import {
   PLACEHOLDER_COVERAGE,
   selectViewPageWithSingleRowFallback,
@@ -46,7 +50,6 @@ const collectionRequest = <Collection extends Table, Fields extends z.ZodType>(
     fields: z.array(fields).optional(),
   });
 
-/** Names select exact retained names; function names retain every arity and row. */
 export const erlangBeamViewRequestSchema = z.discriminatedUnion("collection", [
   collectionRequest("atoms", atom.keyof()),
   collectionRequest("exports", exported.keyof()),
@@ -74,7 +77,6 @@ export const erlangBeamViewPageSchema = z.discriminatedUnion("collection", [
   collectionPage("chunks", chunk.partial().extend(index)),
 ]);
 const count = z.int().nonnegative();
-/** Null counts preserve unavailable tables separately from decoded empty tables. */
 export const erlangBeamSummarySchema = erlangBeamSchema
   .omit({
     chunks: true,
@@ -103,7 +105,6 @@ type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
 type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
-/** Project retained BEAM facts without reopening files or reinterpreting chunks. */
 export const projectErlangBeamView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -154,28 +155,20 @@ export const projectErlangBeamView = (
   const rows: readonly Row[] | null = parsed.value[view.collection];
   if (rows === null)
     return ok({ ...envelope, coverage: unavailableViewCoverage() });
-  // Select already parsed rows; original atom/lambda indexes are never repurposed.
-  const names = filterSet(view.names);
   const indices = filterSet(view.indices);
-  const modules = filterSet(
-    view.collection === "imports" ? view.modules : undefined,
-  );
   const fields = filterSet<string>(view.fields);
   const project = (row: Row, source_index: number): { source_index: number } =>
     Object.assign(pickSourceOrderedFields(row, fields), { source_index });
-  const matches =
-    names === undefined && modules === undefined
-      ? undefined
-      : (row: Row) => {
-          const name = "name" in row ? row.name : row.function;
-          return (
-            (names === undefined || (name !== null && names.has(name))) &&
-            (modules === undefined ||
-              ("module" in row &&
-                row.module !== null &&
-                modules.has(row.module)))
-          );
-        };
+  const nameKey =
+    view.collection === "atoms" || view.collection === "chunks"
+      ? "name"
+      : "function";
+  const matches = matchingViewFields<
+    Partial<Record<typeof nameKey | "module", string | null>>
+  >([
+    [nameKey, view.names],
+    ["module", view.collection === "imports" ? view.modules : undefined],
+  ]);
   const { items, coverage } = selectViewPageWithSingleRowFallback(
     rows,
     view,

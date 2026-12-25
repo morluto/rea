@@ -20,11 +20,6 @@ const CANDIDATE_CHUNK_SHIFT = 10;
 const CANDIDATE_CHUNK_SIZE = 1 << CANDIDATE_CHUNK_SHIFT;
 const CANDIDATE_CHUNK_MASK = CANDIDATE_CHUNK_SIZE - 1;
 
-/**
- * Chunked TypedArray candidate table storing `(insnOffset, poolOffset, insnSize)`
- * in 9 bytes/entry without allocating JS objects or disassembly strings before
- * `max_references` admission succeeds.
- */
 export class CompactCandidateBuffer {
   readonly #insnOffsets: Uint32Array[] = [];
   readonly #poolOffsets: Uint32Array[] = [];
@@ -76,7 +71,6 @@ export interface RawIsaScanResult {
 
 export const SCAN_COOPERATIVE_BYTE_STEP = 65_536;
 
-/** Exact byte-granular bitset for literal-pool slots and instruction spans. */
 export class PoolByteBitset {
   readonly #words: Uint32Array;
   readonly #byteLength: number;
@@ -735,7 +729,6 @@ function* discoverXtensaPoolBytesSteps(
     scanEnd,
   );
 
-  // Protect primary-walk L32R spans that are not self-invalidated by another primary load.
   const primaryAllTargets = new PoolByteBitset(fileBytes.length);
   for (let i = 0; i < accepted.length; i += 1) {
     primaryAllTargets.markWord(accepted.poolOffsetAt(i));
@@ -904,7 +897,6 @@ export function* collectXtensaCandidatesSteps(
   return { candidates, outOfImageTargets, suppressedForwardOverlaps };
 }
 
-/** Materialize formatted disassembly and register facts for an admitted `(insnOffset, insnSize, poolOffset)` entry. */
 export const decodeAdmittedPoolLoad = (options: {
   readonly isa: FirmwareLiteralPoolArchitecture;
   readonly fileBytes: Uint8Array;

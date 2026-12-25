@@ -14,7 +14,6 @@ const isExecutable = async (path: string): Promise<boolean> => {
   }
 };
 
-/** Candidate spellings in launch order, anchored without reserializing PATH. */
 export function* programCandidates(
   program: string,
   environment: Readonly<Record<string, string | undefined>>,
@@ -38,11 +37,6 @@ export function* programCandidates(
     };
 }
 
-/**
- * Inspect availability in the original launch context. This does not establish
- * that execution will succeed: an executable can have a missing interpreter.
- * Callers that launch must retain execution-time PATH fallback themselves.
- */
 export const resolveProgram = async (
   program: string,
   environment: Readonly<Record<string, string | undefined>>,

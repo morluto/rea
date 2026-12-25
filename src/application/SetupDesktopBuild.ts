@@ -13,26 +13,19 @@ import type {
   DesktopBuildSetupHost,
 } from "../ports/DesktopBuildHost.js";
 
-/** A desktop build setup as runSetup drives it; inert when it was not selected. */
 export interface DesktopBuildSetup {
   readonly selected: boolean;
   readonly blocker?: string;
   readonly actions: readonly SetupAction[];
-  /**
-   * Settings added to each selected client's registration only; after apply, a
-   * setting whose pack or install failed is left as the client records it.
-   */
   readonly clientEnvironments: Readonly<
     Record<string, SetupProviderEnvironment>
   >;
   readonly remediation?: string;
-  /** Run the approved install and pack; the remediation for whatever failed. */
   apply(
     appliedActions: string[],
     onProgress?: (event: SetupProgressEvent) => void,
     signal?: AbortSignal,
   ): Promise<string | undefined>;
-  /** Where to look when the build host is not ready after setup. */
   readinessRemediation(healthy: boolean): string | undefined;
 }
 
@@ -45,7 +38,6 @@ const inert = (blocker?: string): DesktopBuildSetup => ({
   readinessRemediation: () => undefined,
 });
 
-/** Plan packing, the optional agentenv install and the settings each registration lacks. */
 export const planDesktopBuild = async (
   host: DesktopBuildSetupHost | undefined,
   options: Pick<SetupOptions, "desktopBuild" | "installAgentenv">,
@@ -60,7 +52,6 @@ export const planDesktopBuild = async (
   const uv = install ? facts.uv : undefined;
   const actions: SetupAction[] = [];
   if (uv !== undefined) actions.push(installAction(uv.agentEnv));
-  // An archive the caller selected is recorded instead of packing REA's own.
   if (
     !facts.archivePacked &&
     !facts.selected.includes("REA_BUILD_COMPUTER_REA_ARCHIVE")
@@ -133,7 +124,6 @@ const applyActions = async (
     readonly appliedActions: string[];
     readonly onProgress?: ((event: SetupProgressEvent) => void) | undefined;
     readonly signal?: AbortSignal | undefined;
-    /** Leave the setting this failed action produces as each client records it. */
     readonly failed: (kind: SetupAction["kind"]) => void;
   },
 ): Promise<string | undefined> => {

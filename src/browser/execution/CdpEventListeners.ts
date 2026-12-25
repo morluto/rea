@@ -8,7 +8,6 @@ import type { CdpCommandResult } from "../protocol/CdpCommands.js";
 import { queryListenerSelector } from "./CdpListenerSelector.js";
 import { onCdpTargetEvent } from "../CdpTargetEvents.js";
 
-/** Inspect native DOM listener descriptors without evaluating JavaScript or invoking handlers. */
 export const captureWebEventListeners = async (
   input: InspectWebEventListenersInput,
   sources: CdpRuntimeSources,
@@ -93,6 +92,5 @@ export const captureWebEventListeners = async (
   }
 };
 
-/** Use an owned remote object namespace so cleanup does not release caller objects. */
 export const eventListenerObjectGroup = (): string =>
   `rea-listeners-${randomUUID()}`;

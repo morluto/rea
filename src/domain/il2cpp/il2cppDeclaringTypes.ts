@@ -1,8 +1,6 @@
-/** Find a cycle in positional declaring-type links, yielding during long walks. */
 export function* firstDeclaringTypeCycle(
   types: readonly { readonly declaring_type: number }[],
 ): Generator<void, number | null> {
-  // 0 unvisited, 1 on the current chain, 2 already examined.
   const state = new Uint8Array(types.length);
   let work = 0;
   for (let first = 0; first < types.length; first += 1) {

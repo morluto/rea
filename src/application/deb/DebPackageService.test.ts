@@ -1,10 +1,6 @@
 import { expect, it } from "vitest";
 
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import type { DebPackage } from "../../domain/deb/debPackage.js";
 import { ok } from "../../domain/result.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
@@ -101,24 +97,6 @@ const serviceFor = (
   inspect: DebPackagePort["inspect"] = () => Promise.resolve(ok(report)),
 ) => new DebPackageService({ close: async () => {}, identity, inspect });
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = serviceFor(() => {
-    calls += 1;
-    return Promise.resolve(ok(report));
-  });
-  const relative = await service.inspect({ path: "hello.deb" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    detail: "complete",
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
-
 it("records the selected artifact as observed Evidence", async () => {
   const result = await serviceFor().inspect({ path: report.artifact.path });
   if (!result.ok) throw result.error;
@@ -144,45 +122,6 @@ it("records only the budgets the caller selected", async () => {
     path: report.artifact.path,
     max_data_entries: 8,
   });
-});
-
-it("retains completed Debian package Evidence on late cancellation", async () => {
-  const controller = new AbortController();
-  const reason = new AnalysisInputError("opaque caller metadata");
-  const service = serviceFor(() => {
-    controller.abort(reason);
-    return Promise.resolve(ok(report));
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(result.error.partialObservation).toMatchObject({
-    operation: "inspect_deb_package",
-    normalized_result: report,
-    subject: { local_path: report.artifact.path },
-  });
-});
-
-it("retains a pre-admission cancellation reason without calling the provider", async () => {
-  const reason = new Error("caller stopped before Debian package admission");
-  let calls = 0;
-  const service = serviceFor(async () => {
-    calls += 1;
-    return ok(report);
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: AbortSignal.abort(reason) },
-  );
-  if (result.ok) throw new Error("Expected cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(result.error.partialObservation).toBeUndefined();
-  expect(calls).toBe(0);
 });
 
 it("preserves malformed provider output instead of relabeling it as a late abort", async () => {

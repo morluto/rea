@@ -29,7 +29,6 @@ const sha = (text: string): string =>
 const artifactId = (sha256: string): string =>
   `art_${digestCanonicalValue({ sha256 }, "Artifact inventory")}`;
 
-/** Build one complete, content-addressed inventory page for pure projection tests. */
 const inventoryEvidence = (
   rootFormat: RootFormat,
   subjectName: string,
@@ -469,7 +468,6 @@ describe("Apple bundle layouts and containers", () => {
     expect(
       result.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBeNull();
-    // Files beside the only real version are not versions.
     const withFiles = project("zip", "Fixture.zip", [
       macho("Fixture.app/Contents/MacOS/Fixture"),
       { path: `${framework}/Versions/A/Resources/Info.plist` },
@@ -479,7 +477,6 @@ describe("Apple bundle layouts and containers", () => {
     expect(
       withFiles.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBe(`${framework}/Versions/A/Resources/Info.plist`);
-    // Only A has a plist, but Versions/Current may select B.
     const onlyA = project("zip", "Fixture.zip", [
       macho("Fixture.app/Contents/MacOS/Fixture"),
       { path: `${framework}/Versions/A/Resources/Info.plist` },
@@ -518,7 +515,6 @@ describe("Apple bundle layouts and containers", () => {
       macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
     ]);
     expect(result.platforms).toEqual(["ios"]);
-    // IPA projection still lists archive components outside Payload/.
     expect(result.components.native_libraries.map(({ path }) => path)).toEqual([
       "SwiftSupport/iphoneos/libswiftCore.dylib",
     ]);
@@ -923,7 +919,6 @@ describe("Apple path conventions", () => {
   });
 
   it.each([
-    // U+10000 sorts before U+FFFD by UTF-16 code unit, after it by code point.
     ["an astral and a BMP name", "\uFFFD", "\u{10000}"],
     ["two BMP names", "\uE000", "\uFFFD"],
   ])(

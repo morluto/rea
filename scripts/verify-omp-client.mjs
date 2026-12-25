@@ -1,3 +1,5 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -13,7 +15,7 @@ import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
@@ -80,13 +82,9 @@ await withVerifierCleanup(async () => {
         mkdir(join(lab, name, "omp"), { recursive: true }),
       ),
     ]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
-    // OMP's global config root uses native homedir independently of the agent override.
-    // A documented relative PI_CONFIG_DIR redirects it without changing HOME.
+    await initializeClientVerifierRepository(commands, workspace);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
       USERPROFILE: account,
@@ -98,9 +96,7 @@ await withVerifierCleanup(async () => {
       XDG_CACHE_HOME: join(lab, "cache"),
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const analysisDevice = "xd://mcp__rea_analyze_javascript_application";
     const call = (index, name, args) =>
       toolCallMessage(`call_omp_${index}`, name, args);
