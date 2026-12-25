@@ -1244,6 +1244,8 @@
 
 - Run the hosted verifier checks when their shared MCP result reader changes. [#740](https://github.com/morluto/rea/issues/740).
 
+- Run reconstruction readiness when its CLI launcher, Evidence reader, MCP transport, or cleanup helper changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Run the real browser runtime check when MCP progress reporting changes.
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
