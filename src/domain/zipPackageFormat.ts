@@ -230,10 +230,10 @@ const firstLocalOffset = async (
   const layout = ZIP_CENTRAL_HEADER;
   const offset = reader.u32(layout.localHeaderOffset);
   const diskStart = reader.u16(layout.diskStartOffset);
-  const diskSentinel = ZIP_CLASSIC_DIRECTORY_LIMITS.count;
-  if (diskStart !== 0 && diskStart !== diskSentinel) return undefined;
-  if (offset !== ZIP_CLASSIC_DIRECTORY_LIMITS.offset && diskStart === 0)
-    return BigInt(offset);
+  const wideOffset = offset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
+  const wideDisk = diskStart === layout.diskStartSentinel;
+  if (diskStart !== 0 && !wideDisk) return undefined;
+  if (!wideOffset && !wideDisk) return BigInt(offset);
   const length = extent.comment - extent.extra;
   const extra = Buffer.from(await read(directory + extent.extra, length));
   if (extra.length !== length) return undefined;
@@ -246,16 +246,13 @@ const firstLocalOffset = async (
     start +
     (reader.u32(layout.uncompressedSizeOffset) === sentinel ? 8 : 0) +
     (reader.u32(layout.compressedSizeOffset) === sentinel ? 8 : 0);
-  const localOffset =
-    offset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset
-      ? at + 8 <= end
-        ? fields.word(at, 64)
-        : undefined
-      : BigInt(offset);
-  if (localOffset === undefined) return undefined;
-  if (offset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset) at += 8;
-  if (diskStart === diskSentinel && (at + 4 > end || fields.u32(at) !== 0))
-    return undefined;
+  let localOffset = BigInt(offset);
+  if (wideOffset) {
+    if (at + 8 > end) return undefined;
+    localOffset = fields.word(at, 64);
+    at += 8;
+  }
+  if (wideDisk && (at + 4 > end || fields.u32(at) !== 0)) return undefined;
   return localOffset;
 };
 
