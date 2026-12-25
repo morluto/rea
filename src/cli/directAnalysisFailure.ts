@@ -15,7 +15,7 @@ import type {
 import {
   CliOutcome,
   cliAnalysisFailure,
-  cliFailureOutcome,
+  cliFailureFromDocument,
   cliNestedAnalysisFailure,
 } from "../cliLogging.js";
 import { withEvidenceCallerInputPath } from "../domain/evidence.js";
@@ -157,7 +157,7 @@ export const directFailureOutcome = (
         directFailureProjection(result, result.error),
         "Analysis failed",
       )
-    : cliFailureOutcome(result.error);
+    : cliFailureFromDocument(result.error);
 
 export const directAnalysisOutcome = (
   result: DirectAnalysisResult<unknown>,

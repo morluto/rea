@@ -43,6 +43,10 @@ export const baml = {
   complexStart: (attributeId: number) => fixed(7, i16(attributeId)),
   complexEnd: () => fixed(8),
   text: (value: string) => variable(16, text(value)),
+  routedEvent: (attributeId: number, handler: string) =>
+    variable(18, i16(attributeId), text(handler)),
+  clrEvent: (attributeId: number, handler: string) =>
+    variable(19, i16(attributeId), text(handler)),
   xmlns: (prefix: string, namespace: string, assemblyIds: number[]) =>
     variable(
       20,
@@ -91,6 +95,9 @@ export const baml = {
   constructorParametersStart: () => fixed(42),
   constructorParametersEnd: () => fixed(43),
   connectionId: (id: number) => fixed(45, int32LE(id)),
+  staticResourceStart: (typeId: number) => fixed(48, i16(typeId), u8(0)),
+  staticResourceEnd: () => fixed(49),
+  staticResourceId: (index: number) => fixed(50, i16(index)),
   optimizedStaticResource: (flags: number, valueId: number) =>
     fixed(55, u8(flags), i16(valueId)),
   propertyWithStaticResourceId: (attributeId: number, index: number) =>

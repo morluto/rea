@@ -29,7 +29,7 @@ const address = z
   .describe("Recorded hexadecimal segment:offset coordinate");
 const nonnegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const line = nonnegative.positive();
-const collection = z.enum(["publics", "lines"]);
+const collection = z.enum(["publics", "lines", "segments"]);
 const maximumPageRows = 128;
 
 export const inspectDelphiMapInputSchema = z
@@ -37,7 +37,7 @@ export const inspectDelphiMapInputSchema = z
     path: absoluteLocalPathStringSchema,
     collection: collection
       .default("publics")
-      .describe("Select public symbols or source line mappings"),
+      .describe("Select public symbols, source lines, or detailed segments"),
     address: address.optional().describe("Match an exact MAP segment:offset"),
     symbol: z
       .string()
@@ -92,6 +92,25 @@ const sourceRow = z.strictObject({
   source_line: z.string().regex(/^[0-9]+$/u),
   map_line: line,
 });
+const segmentRow = z.strictObject({
+  kind: z.literal("segment"),
+  address,
+  length_hex: z.string().regex(/^[0-9a-f]+$/iu),
+  segment_class: z.string(),
+  segment_name: z.string(),
+  segment_group: z.string(),
+  module: z.string(),
+  attributes: z
+    .discriminatedUnion("name", [
+      z.strictObject({
+        name: z.literal("ACBP"),
+        value: z.string().regex(/^[0-9a-f]+$/iu),
+      }),
+      z.strictObject({ name: z.literal("ALIGN"), value: z.string().min(1) }),
+    ])
+    .nullable(),
+  map_line: line,
+});
 const table = z.strictObject({
   first_header_line: line.nullable(),
   malformed_rows: nonnegative,
@@ -108,9 +127,14 @@ export const delphiMapSchema = z.strictObject({
   compiler: z.null(),
   executable_association: z.literal("unverified"),
   collection,
-  tables: z.strictObject({ by_name: table, by_value: table, lines: table }),
+  tables: z.strictObject({
+    by_name: table,
+    by_value: table,
+    lines: table,
+    segments: table.optional(),
+  }),
   rows: z
-    .array(z.discriminatedUnion("kind", [publicRow, sourceRow]))
+    .array(z.discriminatedUnion("kind", [publicRow, sourceRow, segmentRow]))
     .max(maximumPageRows),
   source_tables: z.array(sourceTable).max(maximumPageRows),
   page: z.strictObject({

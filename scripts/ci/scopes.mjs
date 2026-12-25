@@ -62,7 +62,6 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
 const VERIFIER_MCP_OWNER = "scripts/lib/verifier-mcp-owner.mjs";
-const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const OWNERSHIP_PS_TRACE = "scripts/lib/ownership-ps-trace.mjs";
 const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
@@ -104,6 +103,7 @@ const CLI_LAUNCHER_INPUTS = [
 ];
 
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
+const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 
 const PATH_SCOPES = {
@@ -712,6 +712,9 @@ const PATH_SCOPES = {
     "src/ports/evm/**",
     "src/contracts/evm/**",
     "src/composition/evm.ts",
+    "src/composition/solidityAbiPayload.ts",
+    "src/composition/solidityMetadata.ts",
+    "src/composition/soliditySourceMap.ts",
     "src/cli/evmCommands.ts",
     "src/server/createServer.ts",
     "src/server/offlineInspectionToolBindings.ts",
@@ -731,9 +734,11 @@ const PATH_SCOPES = {
     OWNERSHIP_PS_TRACE,
     "scripts/verify-solidity-metadata.mjs",
     "scripts/verify-solidity-source-map.mjs",
+    "scripts/verify-solidity-abi.mjs",
     "scripts/fixtures/evm-interface.sol",
     "scripts/fixtures/solidity-source-map.sol",
     "scripts/fixtures/evm-fixture-toolchain/**",
+    "scripts/fixtures/solidity-abi.sol",
     "third_party/evmole/**",
   ],
   apk_signature: [

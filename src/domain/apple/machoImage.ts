@@ -149,8 +149,9 @@ const readMachoImageCore = (
       );
       if (!parsedSegment.ok)
         throw new BinaryFormatFailure(
-          parsedSegment.error.kind,
-          parsedSegment.error.message,
+          "malformed",
+          `Mach-O segment cmdsize ${String(size)} is smaller than its ${String(parsedSegment.error.extent.requiredBytes)}-byte header`,
+          { format: "macho", field: "cmdsize", offset: offset + 4 },
         );
       const {
         headerSize: segmentHeader,

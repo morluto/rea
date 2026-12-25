@@ -1,8 +1,12 @@
 import { mcpRegistrationOptionsSchema } from "../contracts/mcpRegistration.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 
-import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
 import {
+  classifyMcpAddDiscovery,
+  type CliGlobalArguments,
+} from "../cliBuiltinArguments.js";
+import {
+  CLI_DOCUMENT_OUTPUT_FORMATS,
   CLI_SINGLE_REPORT_FORMATS,
   readCliOutputArguments,
   structuredOutputRequested,
@@ -15,6 +19,13 @@ import type { CliInstance } from "./types.js";
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
 export const MCP_ADD_GLOBAL_OPTIONS = { formats: CLI_SINGLE_REPORT_FORMATS };
+
+export const mcpAddOutputFormats = (flags: ReadonlySet<string>) => {
+  const discovery = classifyMcpAddDiscovery(flags);
+  return discovery === "bypass" || discovery === "version"
+    ? CLI_DOCUMENT_OUTPUT_FORMATS
+    : MCP_ADD_GLOBAL_OPTIONS.formats;
+};
 
 export const MCP_SUBCOMMANDS = new Map([
   [
