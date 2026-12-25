@@ -325,11 +325,24 @@ const summaryRow = (
   native_dossier: nativeSummary(evidence, native),
 });
 
+const EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL = 256;
+
 export const summarizeEvidenceBundle = (
+  source: EvidenceRecordSource,
+  filters?: EvidenceRecordFilters,
+  options?: EvidenceRecordPage,
+): EvidenceBundleSummary => {
+  const step = summarizeEvidenceBundleSteps(source, filters, options).next();
+  if (!step.done) throw new Error("Synchronous Evidence summary yielded");
+  return step.value;
+};
+
+export function* summarizeEvidenceBundleSteps(
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   options: EvidenceRecordPage = {},
-): EvidenceBundleSummary => {
+  cooperative = false,
+): Generator<void, EvidenceBundleSummary> {
   const paged = options.offset !== undefined || options.limit !== undefined;
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
@@ -368,12 +381,41 @@ export const summarizeEvidenceBundle = (
     for (const evidence of bundle.records.slice(offset, offset + limit))
       records.push(summaryRow(evidence));
   } else {
+    let remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+    const checkpoint = () => cooperative && --remaining === 0;
+    let membership =
+      cooperative && "evidenceForAnalysis" in source
+        ? source.captureEvidenceMembership()
+        : undefined;
+    let hasEvidence = bundle.hasEvidence;
+    function* pause(): Generator<void> {
+      remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+      yield;
+      if (membership === undefined) return;
+      const retained = membership();
+      if ("has" in retained) {
+        hasEvidence = (id) => retained.has(id);
+        return;
+      }
+      const retainedIds = new Set<string>();
+      for (const id of retained) {
+        retainedIds.add(id);
+        if (checkpoint()) {
+          remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+          yield;
+        }
+      }
+      hasEvidence = (id) => retainedIds.has(id);
+      membership = undefined;
+    }
     for (const evidence of bundle.records) {
+      if (checkpoint()) yield* pause();
       const native = matchEvidence(evidence, filters);
       if (native === false) continue;
       for (const link of distinctSummaryLinks(evidence.evidence_links)) {
+        if (checkpoint()) yield* pause();
         directLinks += 1;
-        if (!bundle.hasEvidence(link)) missingDirectLinks += 1;
+        if (!hasEvidence(link)) missingDirectLinks += 1;
       }
       const selected =
         !paged || (matchingRecords >= offset && records.length < limit);
@@ -403,7 +445,7 @@ export const summarizeEvidenceBundle = (
         }
       : {}),
   };
-};
+}
 
 export const EVIDENCE_RECORD_SELECTION_LIMIT = 8;
 
@@ -431,8 +473,6 @@ export const evidenceRecordSelectionSchema = z.strictObject({
 export type EvidenceRecordSelection = z.infer<
   typeof evidenceRecordSelectionSchema
 >;
-
-const EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL = 256;
 
 export const selectEvidenceRecords = (
   source: EvidenceRecordSource,

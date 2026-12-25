@@ -12,6 +12,7 @@ import {
   selectEvidenceRecords,
   type EvidenceRecordLookup,
   summarizeEvidenceBundle,
+  summarizeEvidenceBundleSteps,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
@@ -112,7 +113,12 @@ export const inspectEvidenceBundle = async (
         : source,
     );
   if (options.detail === "summary")
-    return ok(summarizeEvidenceBundle(source, options.filters, options));
+    return signal === undefined
+      ? ok(summarizeEvidenceBundle(source, options.filters, options))
+      : inspectWithCancellation(
+          summarizeEvidenceBundleSteps(source, options.filters, options, true),
+          signal,
+        );
   if (options.detail === "records")
     return signal === undefined
       ? ok(selectEvidenceRecords(source, options.filters, options))
