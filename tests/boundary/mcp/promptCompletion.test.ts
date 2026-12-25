@@ -363,7 +363,7 @@ describe("guided prompt completion from retained records", () => {
 
     const parses = vi.spyOn(
       artifactInventoryEvidence,
-      "parseArtifactInventoryEvidence",
+      "parseArtifactInventoryEvidenceSteps",
     );
     onTestFinished(() => {
       parses.mockRestore();
@@ -379,7 +379,7 @@ describe("guided prompt completion from retained records", () => {
       const exact = await completion.complete("occurrence", id.toUpperCase());
       expect(exact).toEqual([id]);
     }
-    expect(parses).toHaveBeenCalledTimes(2);
+    expect(parses).toHaveBeenCalledOnce();
     expect((await session.resetInvestigation()).ok).toBe(true);
     expect(await completion.complete("occurrence", "")).toEqual([]);
 

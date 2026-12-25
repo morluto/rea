@@ -4,7 +4,10 @@ import { z } from "zod";
 
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { Evidence } from "../domain/evidence.js";
-import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
+import {
+  cachedImmutableJsonIndex,
+  isImmutableJsonSnapshot,
+} from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import {
@@ -15,7 +18,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
 import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
-import { parseArtifactInventoryEvidence } from "../domain/artifactInventoryEvidence.js";
+import { parseArtifactInventoryEvidenceSteps } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 
 const documentListSchema = z.array(z.string().min(1));
@@ -204,7 +207,6 @@ const inventoryCandidates = async (
   const signal = currentMcpRequestSignal();
   if (session === undefined || isAborted(signal)) return [];
   const matches = new Set<string>();
-  const readIds = inventoryIds[kind];
   let scanned = 0;
   for (const evidence of session.recordsForAnalysis()) {
     if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
@@ -216,7 +218,10 @@ const inventoryCandidates = async (
       evidence.operation !== "inspect_artifact"
     )
       continue;
-    for (const id of readIds(evidence)) {
+    const ids = await readInventoryIds(evidence, signal);
+    if (isAborted(signal)) return [];
+    if (ids === false) continue;
+    for (const id of kind === "manifest" ? [ids.manifest] : ids.occurrences) {
       if (
         signal !== undefined &&
         ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0
@@ -230,24 +235,59 @@ const inventoryCandidates = async (
   return [...matches].sort();
 };
 
-const inventoryIdReader = (kind: "manifest" | "occurrence") => {
-  const read = (evidence: Evidence): readonly string[] => {
-    try {
-      const { inventory } = parseArtifactInventoryEvidence(evidence);
-      return kind === "manifest"
-        ? [inventory.manifest.manifest_id]
-        : inventory.occurrences.map(({ occurrence_id: id }) => id);
-    } catch (cause: unknown) {
-      if (cause instanceof EvidenceIntegrityError) return [];
-      throw cause;
-    }
-  };
-  return retainedCompletion(read);
-};
+interface InventoryCompletionIds {
+  readonly manifest: string;
+  readonly occurrences: readonly string[];
+}
 
-const inventoryIds = {
-  manifest: inventoryIdReader("manifest"),
-  occurrence: inventoryIdReader("occurrence"),
+const completedInventoryIds = new WeakMap<
+  Evidence,
+  InventoryCompletionIds | false
+>();
+
+const readInventoryIds = async (
+  evidence: Evidence,
+  signal: AbortSignal | undefined,
+): Promise<InventoryCompletionIds | false> => {
+  if (isAborted(signal)) return false;
+  const cached = completedInventoryIds.get(evidence);
+  if (cached !== undefined) return cached;
+  const immutable = isImmutableJsonSnapshot(evidence);
+  const steps = parseArtifactInventoryEvidenceSteps(evidence);
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      if (immutable && signal !== undefined) {
+        await yieldToEventLoop();
+        if (isAborted(signal)) return false;
+      }
+      step = steps.next();
+    }
+    if (isAborted(signal)) return false;
+    const inventory = step.value.inventory;
+    const occurrences: string[] = [];
+    for (const { occurrence_id } of inventory.occurrences) {
+      occurrences.push(occurrence_id);
+      if (
+        immutable &&
+        signal !== undefined &&
+        occurrences.length % COMPLETION_SCAN_BATCH_SIZE === 0
+      ) {
+        await yieldToEventLoop();
+        if (isAborted(signal)) return false;
+      }
+    }
+    const ids = { manifest: inventory.manifest.manifest_id, occurrences };
+    if (immutable) completedInventoryIds.set(evidence, ids);
+    return ids;
+  } catch (cause: unknown) {
+    if (!(cause instanceof EvidenceIntegrityError)) throw cause;
+    if (immutable && !isAborted(signal))
+      completedInventoryIds.set(evidence, false);
+    return false;
+  } finally {
+    steps.return(undefined as never);
+  }
 };
 
 const asciiPrefixMatches = (candidate: string, prefix: string): boolean => {
