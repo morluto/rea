@@ -1,8 +1,8 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import {
-  reserve,
   mediaLimit,
+  reserve,
   stoppedBy,
   type SwfMediaBudgets,
 } from "./swfMedia.js";
@@ -10,24 +10,37 @@ import type { SwfShapeMetadata } from "./formatMetadata/swfMetadata.js";
 import { appendToMapList } from "./appendToMapList.js";
 
 export interface SwfShapeRecord {
-  readonly code: 2 | 22 | 32 | 83;
+  readonly code: SwfShapeMetadata["tag_code"];
   readonly tagOffset: number;
   readonly payloadOffset: number;
   readonly bytes: Buffer;
 }
 
-class ShapeStop extends Error {
+export class ShapeStop extends Error {
   constructor(readonly reason: "unsupported" | "malformed") {
     super(reason);
   }
 }
 
-class ShapeReader {
-  #bit = 16;
+export class ShapeReader {
+  #bit: number;
   constructor(
     readonly source: BinaryReader,
     readonly code: SwfShapeRecord["code"],
-  ) {}
+    start = 2,
+  ) {
+    this.#bit = start * 8;
+  }
+
+  get offset() {
+    return this.#bit / 8;
+  }
+
+  long() {
+    const value = this.source.u32(this.offset);
+    this.#bit += 32;
+    return value;
+  }
 
   align() {
     this.#bit = Math.ceil(this.#bit / 8) * 8;
@@ -99,10 +112,9 @@ class ShapeReader {
     return first === 255 && this.code !== 2 ? this.short() : first;
   }
 
-  finish() {
+  finish(end = this.source.bytes.length) {
     this.align();
-    if (this.#bit !== this.source.bytes.length * 8)
-      throw new ShapeStop("malformed");
+    if (this.offset !== end) throw new ShapeStop("malformed");
   }
 }
 
@@ -183,6 +195,15 @@ const strokeStyle = (
 ): Paint => {
   const width = input.short();
   const flags = input.code === 83 ? input.bits(16) : 0;
+  const stroke = readStroke(input, flags);
+  const paint =
+    flags & 0x800
+      ? paintStyle(input, work, "stroke", index)
+      : { attrs: input.color("stroke"), edges: [] };
+  return stroke(width, paint);
+};
+
+export const readStroke = (input: ShapeReader, flags: number) => {
   const caps = ["round", "butt", "square"];
   const cap = caps[flags >>> 14];
   const end = caps[flags & 3];
@@ -194,18 +215,16 @@ const strokeStyle = (
   const miter = join === "miter" ? input.short() / 256 : undefined;
   if (miter !== undefined && miter < 1) throw new ShapeStop("unsupported");
   const limit = miter === undefined ? "" : ` stroke-miterlimit="${miter}"`;
-  const paint =
-    flags & 0x800
-      ? paintStyle(input, work, "stroke", index)
-      : { attrs: input.color("stroke"), edges: [] };
-  const thickness =
-    width && scaling === 0
-      ? `stroke-width="${width}"`
-      : `stroke-width="${width ? width / 20 : 1}" vector-effect="non-scaling-stroke"`;
-  return {
-    ...paint,
-    attrs: `fill="none" ${paint.attrs} ${thickness} stroke-linejoin="${join}" stroke-linecap="${cap}"${limit}`,
-    noClose: Boolean(flags & 4),
+  return (width: number, paint: Paint): Paint => {
+    const thickness =
+      width && scaling === 0
+        ? `stroke-width="${width}"`
+        : `stroke-width="${width ? width / 20 : 1}" vector-effect="non-scaling-stroke"`;
+    return {
+      ...paint,
+      attrs: `fill="none" ${paint.attrs} ${thickness} stroke-linejoin="${join}" stroke-linecap="${cap}"${limit}`,
+      noClose: Boolean(flags & 4),
+    };
   };
 };
 
@@ -231,7 +250,7 @@ const select = (styles: Paint[], index: number) => {
   return paint;
 };
 
-class ShapePath {
+export class ShapePath {
   #x = 0;
   #y = 0;
   #left: Paint | undefined;
@@ -364,12 +383,12 @@ function* lines(edges: Edge[], noClose = false) {
   }
 }
 
-interface ShapeLayer {
+export interface ShapeLayer {
   fills: Paint[];
   strokes: Paint[];
 }
 
-const renderSvg = (
+export const renderSvg = (
   bounds: ReturnType<ShapeReader["rect"]>,
   nonzero: boolean,
   output: Budget,
@@ -417,10 +436,20 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   return renderSvg(bounds, nonzero, output, layers(input, work));
 };
 
+export interface SwfShape {
+  readonly bytes: Buffer;
+  readonly metadata: SwfShapeMetadata;
+}
+
 export const exportSwfShape = (
   tag: SwfShapeRecord,
   budgets: SwfMediaBudgets,
-) => {
+  convert: (
+    input: ShapeReader,
+    work: Budget,
+    output: Budget,
+  ) => Buffer | readonly [Buffer, Buffer] = svg,
+): SwfShape[] => {
   const { work, output } = budgets;
   const { code, tagOffset, payloadOffset, bytes } = tag;
   const source = new BinaryReader(bytes, true, "swf");
@@ -428,8 +457,9 @@ export const exportSwfShape = (
   const result = (
     conversion: SwfShapeMetadata["conversion"],
     value: Buffer = bytes,
+    endpoint?: "start" | "end",
     limits?: SwfShapeMetadata["conversion_limits"],
-  ) => ({
+  ): SwfShape => ({
     bytes: value,
     metadata: {
       kind: "swf-shape",
@@ -439,18 +469,20 @@ export const exportSwfShape = (
       normalized_payload_offset: payloadOffset,
       conversion,
       ...(limits ? { conversion_limits: limits } : {}),
-    } satisfies SwfShapeMetadata,
+      ...(endpoint ? { morph_endpoint: endpoint } : {}),
+    },
   });
-  if (!id) return result("malformed");
+  if (!id) return [result("malformed")];
   const mark = output.used;
   try {
-    return result("svg", svg(new ShapeReader(source, code), work, output));
+    const images = convert(new ShapeReader(source, code), work, output);
+    return Buffer.isBuffer(images)
+      ? [result("svg", images)]
+      : [result("svg", images[0], "start"), result("svg", images[1], "end")];
   } catch (error) {
     output.restore(mark);
-    if (error instanceof ShapeStop) return result(error.reason);
-    if (error instanceof BinaryFormatFailure) return result("malformed");
-    return result("limited", bytes, stoppedBy(error, budgets));
+    if (error instanceof ShapeStop) return [result(error.reason)];
+    if (error instanceof BinaryFormatFailure) return [result("malformed")];
+    return [result("limited", bytes, undefined, stoppedBy(error, budgets))];
   }
 };
-
-export type SwfShape = ReturnType<typeof exportSwfShape>;

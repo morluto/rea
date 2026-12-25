@@ -28,6 +28,7 @@ import {
   type SwfShapeRecord,
 } from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
+import { morphSvg } from "./swfMorphShape.js";
 import { SwfSoundStream, type SwfStreamAudio } from "./swfSoundStream.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
@@ -71,6 +72,7 @@ export interface SwfMovie {
   readonly sounds: readonly SwfSound[];
   readonly images: readonly SwfImage[];
   readonly shapes: readonly SwfShape[];
+  readonly morphs: readonly (readonly SwfShape[])[];
   readonly soundStreams: readonly SwfStreamAudio[];
   readonly streamLimitations: readonly string[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
@@ -198,6 +200,7 @@ class SwfTags {
   readonly sounds = new Map<number, SwfSound>();
   readonly images: (SwfImage | SwfLosslessRecord)[] = [];
   readonly shapes: SwfShapeRecord[] = [];
+  readonly morphs: SwfShapeRecord[] = [];
   readonly soundStreams: SwfSoundStream[] = [];
   readonly streamLimitations = new Set<string>();
   readonly counts = new Uint32Array(1024);
@@ -303,7 +306,9 @@ class SwfTags {
       case 22:
       case 32:
       case 83:
-        this.shapes.push({
+      case 46:
+      case 84:
+        (code === 46 || code === 84 ? this.morphs : this.shapes).push({
           code,
           tagOffset: HEADER_BYTES + tagOffset,
           payloadOffset: HEADER_BYTES + payloadOffset,
@@ -733,7 +738,12 @@ const readMovie = (
         ? exportSwfLossless(image, mediaBudgets)
         : exportSwfOpacity(image, mediaBudgets),
     ),
-    shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
+    shapes: tags.value.shapes.flatMap((tag) =>
+      exportSwfShape(tag, mediaBudgets),
+    ),
+    morphs: tags.value.morphs.map((tag) =>
+      exportSwfShape(tag, mediaBudgets, morphSvg),
+    ),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

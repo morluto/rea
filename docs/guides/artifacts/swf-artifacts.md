@@ -1066,6 +1066,18 @@ listed fields in `artifact_limits` and rerun inspection. The full shape
 may need more room. The byte counts include earlier media, and the
 expansion count also includes the decoded body of a compressed movie.
 
+For `DefineMorphShape` (46) and `DefineMorphShape2` (84), extract the
+two endpoints separately. For example, `morphs/1.start.svg` and
+`morphs/1.end.svg` show the first morph at ratios 0 and 65535. Both
+carry the same character ID. Check `morph_endpoint` to tell them apart.
+REA applies the shared style changes to each endpoint's geometry and
+uses its own bounds, line widths and colors. It exports solid fills and
+strokes. It does not interpolate intermediate frames.
+
+If either endpoint cannot be converted, `morphs/1.bin` holds the complete
+tag payload. Morph numbering is independent of the static shapes above.
+Both endpoints count toward the same work and output limits as static shapes.
+
 ### Extract event sounds
 
 A `DefineSound` tag (14) has one occurrence named by its character ID.

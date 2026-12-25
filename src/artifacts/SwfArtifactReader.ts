@@ -95,6 +95,17 @@ const movieRegions = (movie: SwfMovie) => {
         svg,
       );
     }),
+    ...movie.morphs.flatMap((pair, index) =>
+      pair.map((entry) => {
+        const endpoint = entry.metadata.morph_endpoint;
+        const suffix = endpoint ? "." + endpoint + ".svg" : ".bin";
+        return region(
+          "morphs/" + String(index + 1) + suffix,
+          entry,
+          endpoint !== undefined,
+        );
+      }),
+    ),
   ];
 };
 
