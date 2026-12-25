@@ -30,6 +30,7 @@ import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverla
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
 import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
+import type { WindowsMinidumpService } from "../application/binaryDiagnostics/WindowsMinidumpService.js";
 import type { WindowsShortcutService } from "../application/binaryDiagnostics/WindowsShortcutService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
@@ -196,6 +197,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeImportsService>,
+  windowsMinidump: ((service) => ({
+    inspect_windows_minidump: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<WindowsMinidumpService>,
   windowsShortcut: ((service) => ({
     inspect_windows_shortcut: {
       admission: "sdk",
