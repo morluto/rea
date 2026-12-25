@@ -1,4 +1,7 @@
-import { readJvmDebugArtifact } from "../../artifacts/JvmDebugArtifactReader.js";
+import {
+  jvmDebugArtifactObservation,
+  readJvmDebugArtifact,
+} from "../../artifacts/JvmDebugArtifactReader.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   cancelledBy,
@@ -93,11 +96,7 @@ export class JvmDebugMetadataService {
     );
     if (!source.ok) return source;
     const { bytes, digest, selectedEntry } = source.value;
-    const observation = {
-      kind: "jvm-debug-artifact",
-      artifact: { path, ...digest },
-      selected_entry: selectedEntry,
-    };
+    const observation = jvmDebugArtifactObservation(path, source.value);
     if (signal?.aborted)
       return err(
         cancelledBy(operation, signal, { partialObservation: observation }),

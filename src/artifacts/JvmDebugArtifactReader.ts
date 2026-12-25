@@ -14,7 +14,6 @@ import {
   abortIfNeeded,
   assertArtifactFileSelectedSource,
   assertArtifactSelectedSource,
-  completedStableArtifactObservation,
   digestReadableToCompletion,
   hashStableRootArtifactHandle,
   openRootArtifact,
@@ -32,6 +31,18 @@ interface SelectedJvmArtifact {
     readonly bytes: number;
   } | null;
 }
+
+export const jvmDebugArtifactObservation = (
+  path: string,
+  {
+    digest,
+    selectedEntry,
+  }: Pick<SelectedJvmArtifact, "digest" | "selectedEntry">,
+) => ({
+  kind: "jvm-debug-artifact" as const,
+  artifact: { path, ...digest },
+  selected_entry: selectedEntry,
+});
 
 interface DirectoryEntry extends JarDirectoryMember {
   readonly entry: ArtifactEntry;
@@ -122,14 +133,13 @@ const readJar = async (
   const path = await resolveArtifactSourcePath(selectedPath);
   const root = await openRootArtifact(path, resources, signal);
   const reader = new ZipArtifactReader(path, "jar", undefined, root);
-  let digest: StreamDigest | undefined;
   let outcome:
     | { readonly kind: "completed"; readonly value: SelectedJvmArtifact }
     | { readonly kind: "failed"; readonly cause: unknown };
   try {
     await assertArtifactSelectedSource(path, selectedPath);
     const member = await readClassFromJar(reader, selection, signal);
-    const hashed = await hashStableRootArtifactHandle(
+    const digest = await hashStableRootArtifactHandle(
       path,
       root.handle,
       root.initial,
@@ -137,7 +147,6 @@ const readJar = async (
     );
     await assertArtifactSelectedSource(path, selectedPath);
     await assertArtifactFileSelectedSource(path, root, "JAR");
-    digest = hashed;
     outcome = { kind: "completed", value: { ...member, digest } };
   } catch (cause: unknown) {
     outcome = { kind: "failed", cause };
@@ -153,9 +162,9 @@ const readJar = async (
     handle: root.owner,
   });
   const observation =
-    digest === undefined
-      ? undefined
-      : completedStableArtifactObservation(undefined, selectedPath, digest);
+    outcome.kind === "completed"
+      ? jvmDebugArtifactObservation(selectedPath, outcome.value)
+      : undefined;
   if (outcome.kind === "completed" && signal?.aborted)
     outcome = {
       kind: "failed",

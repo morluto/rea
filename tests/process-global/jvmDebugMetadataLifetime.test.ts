@@ -21,9 +21,12 @@ const fixture = async () => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await writer.add(
     "META-INF/MANIFEST.MF",
-    new TextReader("Manifest-Version: 1.0\r\n\r\n"),
+    new TextReader("Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n"),
   );
   await writer.add("Example.class", new Uint8ArrayReader(jvmDebugClass()));
+  const storedPath = "META-INF/versions/11/Example.class";
+  const classBytes = jvmDebugClass({ majorVersion: 55 });
+  await writer.add(storedPath, new Uint8ArrayReader(classBytes));
   const bytes = Buffer.from(await writer.close());
   const path = await createTestTempFile(
     "rea-jvm-debug-lifetime-",
@@ -39,10 +42,14 @@ const fixture = async () => {
     service,
     input: { path, jar_class: { internal_name: "Example", java_release: 17 } },
     identity: {
-      kind: "file-snapshot-hash",
-      path,
-      sha256: sha256Hex(bytes),
-      bytes: bytes.length,
+      kind: "jvm-debug-artifact",
+      artifact: { path, sha256: sha256Hex(bytes), bytes: bytes.length },
+      selected_entry: {
+        stored_path: storedPath,
+        release: 11,
+        sha256: sha256Hex(classBytes),
+        bytes: classBytes.length,
+      },
     },
   };
 };
@@ -102,7 +109,11 @@ it("retains both failed JAR owners and retries them before the next read", async
     expect.stringContaining("JAR descriptor"),
   ]);
   const next = await service.inspect(input);
-  expect(next.ok).toBe(true);
+  if (!next.ok) throw next.error;
+  expect(next.value.normalized_result).toMatchObject({
+    artifact: identity.artifact,
+    selected_entry: identity.selected_entry,
+  });
   expect(archiveClose).toHaveBeenCalledTimes(3);
   expect(fileClose).toHaveBeenCalledTimes(3);
 });
@@ -118,6 +129,7 @@ it("keeps missing-member diagnostics when releasing the JAR reader also fails", 
   });
   if (result.ok) throw new Error("A missing JAR class published success");
   expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.partialObservation).toBeUndefined();
   expect(primaryAnalysisError(result.error)).toMatchObject({
     detail: expect.stringContaining("Missing.class"),
   });
