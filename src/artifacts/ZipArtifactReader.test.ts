@@ -86,6 +86,44 @@ const enumerate = async (reader: ZipArtifactReader): Promise<number> => {
   return files;
 };
 
+it("lists entries for selected reads without charging unrelated expanded bytes", async () => {
+  const directory = await createTestTempDirectory("rea-zip-selection-budget-");
+  const path = join(directory, "classes.jar");
+  const zip = new ZipWriter(new Uint8ArrayWriter());
+  await zip.add("chosen.txt", new TextReader("chosen"));
+  await zip.add("unrelated.txt", new TextReader("x".repeat(256)));
+  await writeFile(path, await zip.close());
+  const inventory = new ZipArtifactReader(
+    path,
+    "jar",
+    undefined,
+    undefined,
+    64,
+  );
+  const selection = new ZipArtifactReader(
+    path,
+    "jar",
+    undefined,
+    undefined,
+    64,
+  );
+  onTestFinished(async () => {
+    await inventory.close();
+    await selection.close();
+  });
+  await expect(enumerate(inventory)).rejects.toMatchObject({ reason: "limit" });
+  const entries: ArtifactEntry[] = [];
+  for await (const entry of selection.entriesForMemberSelection())
+    entries.push(entry);
+  expect(entries.map(({ path }) => path)).toEqual([
+    "chosen.txt",
+    "unrelated.txt",
+  ]);
+  await expect(buffer(await selection.open(entries[0]!))).resolves.toEqual(
+    Buffer.from("chosen"),
+  );
+});
+
 const holdZipProducerSettlement = (failure?: Error) => {
   const reached = createDeferred<void>();
   const release = createDeferred<void>();

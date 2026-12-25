@@ -363,7 +363,26 @@ export class ZipArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    const traversal = this.#enumerate(signal, options);
+    return this.#entriesInScope(true, signal, options);
+  }
+
+  entriesForMemberSelection(
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    return this.#entriesInScope(false, signal, options);
+  }
+
+  #entriesInScope(
+    chargeDirectoryExpansion: boolean,
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    const traversal = this.#enumerate(
+      chargeDirectoryExpansion,
+      signal,
+      options,
+    );
     const steps = this.#traversalSteps;
     const step = <T>(running: Promise<T>): Promise<T> => {
       steps.add(running);
@@ -382,6 +401,7 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async *#enumerate(
+    chargeDirectoryExpansion: boolean,
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncGenerator<ArtifactEntry, void> {
@@ -415,6 +435,7 @@ export class ZipArtifactReader implements ArtifactReader {
         if (metadata === undefined) continue;
         if (metadata.sourcePath !== undefined) prefixedMembers += 1;
         if (
+          chargeDirectoryExpansion &&
           metadata.kind === "file" &&
           !metadata.encrypted &&
           metadata.declaredSize !== null &&

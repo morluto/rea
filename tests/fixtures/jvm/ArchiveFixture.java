@@ -60,6 +60,46 @@ public class ArchiveFixture {
             add(jar, "WEB-INF/lib/library.jar", library);
         }
         pack(root.resolve("server.ear"), "app.war", war);
+        buildDebugClasses(Files.createDirectory(root.resolve("debug")));
+    }
+
+    private static void buildDebugClasses(Path root) throws Exception {
+        Path source = Files.writeString(root.resolve("DebugOracle.java"), """
+            import java.util.List;
+
+            final class DebugOracle {
+                static int compute(int value) {
+                    int result;
+                    if (value > 0) {
+                        int plus = value + 1;
+                        result = plus + 5;
+                    } else {
+                        int minus = value - 1;
+                        result = minus * 5;
+                    }
+                    return result;
+                }
+
+                static double compute(int factor, long base) {
+                    double scale = 3.5;
+                    List<String> words = List.of("fixture");
+                    return scale * (base + factor + words.size());
+                }
+            }
+            """);
+        var javap = java.util.spi.ToolProvider.findFirst("javap").orElseThrow();
+        for (String kind : new String[]{"full", "stripped"}) {
+            Path classes = Files.createDirectory(root.resolve(kind));
+            int status = ToolProvider.getSystemJavaCompiler().run(
+                null, null, null, "-proc:none",
+                kind.equals("full") ? "-g" : "-g:none",
+                "-d", classes.toString(), source.toString());
+            if (status != 0) throw new IllegalStateException("javac failed for " + kind);
+            try (var output = new java.io.PrintWriter(Files.newBufferedWriter(classes.resolve("javap.txt")))) {
+                if (javap.run(output, output, "-v", "-p", classes.resolve("DebugOracle.class").toString()) != 0)
+                    throw new IllegalStateException("javap failed for " + kind);
+            }
+        }
     }
 
     private static void record(Path root, JarFile jar, String label, String name) throws Exception {

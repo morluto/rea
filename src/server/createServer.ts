@@ -255,6 +255,7 @@ export const createServer = (
     managedFeatureInventory,
     debPackage,
     mavenGradleMetadata,
+    jvmDebugMetadata,
     dwarfUnits,
     nativeToolchain,
     elfDependencies,
@@ -502,6 +503,7 @@ export const createServer = (
         packetCapture,
         signalRecording,
         mavenGradleMetadata,
+        jvmDebugMetadata,
       });
     },
     managed: () => {

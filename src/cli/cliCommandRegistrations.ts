@@ -149,6 +149,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./mavenGradleMetadataCommands.js"),
     "registerMavenGradleMetadataCommands",
   ),
+  jvmDebugMetadata: cliRegistrar(
+    () => import("./jvmDebugMetadataCommands.js"),
+    "registerJvmDebugMetadataCommands",
+  ),
   sqlite: cliRegistrarWithEnvironment(
     () => import("./sqliteCommands.js"),
     "registerSqliteCommands",
@@ -374,6 +378,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "erlang",
     "v8CodeCache",
     "mavenGradleMetadata",
+    "jvmDebugMetadata",
     "sqlite",
     "artifact",
     "artifactComparison",
