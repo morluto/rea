@@ -124,9 +124,7 @@ export const resolveInvestigationEvidenceClosureForRequest = async (
     if (signal.aborted) return cancelled();
     step = steps.next();
   }
-  return step.value.ok && signal.aborted
-    ? cancelled()
-    : orderedClosure(step.value);
+  return orderedClosure(step.value);
 };
 
 export const collectInvestigationEvidenceClosure = (
