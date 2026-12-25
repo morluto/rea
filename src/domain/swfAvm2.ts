@@ -324,14 +324,19 @@ export const inferAvm2 = (
         return fail("unsupported");
     };
     const writeProperty = (op: number) => {
-      const statement = access(op === 0x68 ? "initproperty" : "setproperty");
+      const id = input.uint();
+      locals.finishInitializer(op, input.offset, branches.singleGuardEnd);
+      const statement = access(
+        op === 0x68 ? "initproperty" : "setproperty",
+        id,
+      );
       locals.emitPropertyWrite(statement + ";", input, readSavedUse);
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
       branches.beforeInstruction();
-      locals.beginInstruction();
       const op = input.byte();
+      locals.beginInstruction(op);
       if (conditional?.consume(op, branches, locals)) continue;
       if (
         declaration &&
@@ -418,8 +423,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x2a:
-            if (source.stack.length >= limits.maxStack)
-              return fail("malformed");
+            if (locals.stackDepth >= limits.maxStack) return fail("malformed");
             if (body[input.offset] === 0x66) {
               locals.duplicateReceiver();
               break;
@@ -661,6 +665,7 @@ export const inferAvm2 = (
             locals.assign(
               op === 0x63 ? input.uint() : op - 0xd4,
               branches.active,
+              branches.singleGuardEnd,
             );
             break;
           case 0x92:
@@ -685,7 +690,7 @@ export const inferAvm2 = (
           default:
             return fail("unsupported");
         }
-      if (source.stack.length > limits.maxStack) return fail("malformed");
+      if (locals.stackDepth > limits.maxStack) return fail("malformed");
     }
     if (limits.onFallthrough) {
       source.offset = input.offset;
