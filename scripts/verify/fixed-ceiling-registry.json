@@ -548,6 +548,13 @@
       "reason": "Native reader structural, text and inventory allowances are resource policies without a per-call control."
     }
   },
+  "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Provisioning profile structural, text and inventory allowances are resource policies without a per-call control."
+    }
+  },
   "src/native/dwarf/DwarfUnitsProvider.ts": {
     "\"The retained DWARF section bound\"": {
       "class": "derived",

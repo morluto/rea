@@ -396,6 +396,17 @@ artifact identity, slice facts and unjoined reasons; a joined static address
 does not resolve function names or dSYM symbols. See
 [Apple IPS crash reports](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
 
+## Apple provisioning profiles
+
+Use `inspect_provisioning_profile` when the question is what an app is allowed
+to do, which devices or certificates its profile covers, when it expires, or why
+its entitlements do not match. Select the app bundle or IPA rather than the
+profile inside it, so the result also compares the signed entitlements. The CLI
+equivalent is `inspect-provisioning-profile PATH`. Do not report
+`not-in-allowlist` as proof that an app fails to launch, or the distribution
+kind as proof of how the app was delivered. See
+[Apple provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
+
 ## Linux kernel modules
 
 Use `inspect_kernel_module` for an explicit local ELF32/ELF64 relocatable

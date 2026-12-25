@@ -296,6 +296,8 @@ explicit path or endpoint and do not need it.
     [initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md).
   - Apple crash reports. `inspect_apple_ips`.
     [Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
+  - Apple provisioning profiles and signed entitlements. `inspect_provisioning_profile`.
+    [provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
   - Linux kernel modules and build configuration. `inspect_kernel_module`, `inspect_kernel_build_config`.
     [kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md), [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md).
   - Debian packages. `inspect_deb_package`.

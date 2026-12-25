@@ -75,6 +75,10 @@ import {
   evidenceEffects,
   toolEffects,
 } from "../toolEffects.js";
+import {
+  inspectProvisioningProfileInputSchema,
+  provisioningProfileReportSchema,
+} from "../../domain/apple/provisioningProfile.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import {
   inspectPeResourcesInputSchema,
@@ -423,6 +427,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
         input: {
           path: "/artifacts/app.ips",
           join_path: "/artifacts/App.app/Contents/MacOS/App",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_provisioning_profile",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_provisioning_profile", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an Apple provisioning profile (.mobileprovision, .provisionprofile) on any OS: signer, expiry, devices, developer certificates, entitlement allowlist, likely distribution, and whether its property list matches DER-Encoded-Profile. Select an app bundle directory or IPA to also compare the entitlements in the executable's signature with the allowlist; a bundle without a profile returns profile null. For an IPA with extensions, bundle_path selects another bundle. Certificates and signatures are reported, not verified. No target execution or Xcode required.",
+    inputSchema: inspectProvisioningProfileInputSchema,
+    outputSchema: evidenceResultOf(provisioningProfileReportSchema),
+    examples: [
+      {
+        title: "Compare an app's entitlements with its profile",
+        input: { path: "/artifacts/App.app" },
+      },
+      {
+        title: "Decode an extension's profile in an IPA",
+        input: {
+          path: "/artifacts/App.ipa",
+          bundle_path: "Payload/App.app/PlugIns/Widget.appex",
         },
       },
     ],
