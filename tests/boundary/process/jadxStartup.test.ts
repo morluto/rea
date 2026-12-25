@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { StableFileHashFailure } from "../../../src/filesystem/StableFileHash.js";
@@ -5,7 +7,13 @@ import { z } from "zod";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { JadxSession } from "../../../src/android/JadxSession.js";
-import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { JadxProvider } from "../../../src/android/JadxProvider.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
+import {
+  createJadxInputs,
+  createJadxProtocolFixture,
+} from "../../fixtures/android/jadx.js";
 import { access, open } from "node:fs/promises";
 import {
   Client,
@@ -23,8 +31,61 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 const it = test.skipIf(process.platform === "win32");
 
-it("identifies a stalled JADX initialization separately from an operation timeout", async () => {
-  const f = await setup();
+const jdk = process.env.JAVA_HOME_21_X64 ?? process.env.JAVA_HOME_21_ARM64;
+if (process.env.REA_CI_WINDOWS_CURATED === "1" && !jdk)
+  throw new Error("The Windows capability runner needs JDK 21");
+
+test.skipIf(!jdk)(
+  "reads the private engine snapshot on the JVM class path before the bridge answers",
+  async () => {
+    const { environment, apk } = await createJadxInputs(jdk);
+    const source = fileURLToPath(
+      new URL("../../fixtures/android/JadxEngineProbe.java", import.meta.url),
+    );
+    let workspace: string | undefined;
+    const provider = new JadxProvider(environment, async (options) => {
+      workspace = options.cwd;
+      if (!workspace) throw new Error("Missing private JADX workspace");
+      expect(options.arguments.slice(-3)).toEqual([
+        "--class-path",
+        join(workspace, "engine.jar"),
+        join(workspace, "ReaJadxBridge.java"),
+      ]);
+      return spawnOwnedProviderProcess({
+        ...options,
+        arguments: [...options.arguments.slice(0, -1), source],
+      });
+    });
+    try {
+      const result = await new AndroidAnalysisService(provider).execute(
+        "inspect_android_package",
+        { path: apk },
+      );
+      if (result.ok) throw new Error("The fixture exits before the handshake");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        capturedOutput: {
+          exit_code: 0,
+          stderr: expect.stringContaining(
+            "Read the staged engine and received initialization",
+          ),
+          truncated: false,
+        },
+        partialObservation: { calls: [] },
+      });
+      if (!workspace) throw new Error("The JVM did not start");
+      await expect(access(workspace)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      await provider.close();
+    }
+  },
+);
+
+test("identifies a stalled JADX initialization separately from an operation timeout", async (context) => {
+  if (process.platform === "win32" && !jdk) context.skip();
+  const f = await setup(process.platform === "win32" ? jdk : undefined);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const pending = f.service.execute("inspect_android_package", {
