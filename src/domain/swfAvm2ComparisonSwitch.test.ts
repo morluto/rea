@@ -204,7 +204,16 @@ it("validates debug records before and after the comparisons", () => {
     0x48,
   ];
   expect(infer(code)).toEqual({ status: "inferred", source: expected });
-  expect(infer(code.with(41, 2)).status).toBe("malformed");
+  const leadingDebug = code.with(4, 24);
+  expect(infer(leadingDebug)).toEqual({ status: "inferred", source: expected });
+  expect(infer(leadingDebug.with(31, 0xf1))).toEqual({
+    status: "inferred",
+    source: expected,
+  });
+  expect(
+    infer(leadingDebug.with(31, 0xf1).with(32, pools.strings.length)).status,
+  ).toBe("malformed");
+  expect(infer(code.with(41, pools.strings.length)).status).toBe("malformed");
   expect(infer(code.with(31, 0x26)).status).toBe("unsupported");
   expect(infer(code.with(53, 0x26)).status).toBe("unsupported");
 });

@@ -19,6 +19,12 @@ const destination = (input: AbcCursor) => {
   return input.offset + delta;
 };
 
+const selectorRegister = (input: AbcCursor) => {
+  const op = input.byte();
+  if (op === 0x62) return input.uint();
+  return op >= 0xd0 && op <= 0xd3 ? op - 0xd0 : undefined;
+};
+
 export class ComparisonSwitch {
   readonly #mark: number;
   readonly #lines: string[];
@@ -45,7 +51,6 @@ export class ComparisonSwitch {
       maxStack: number;
     },
   ) {
-    if (input.reader.bytes[table] !== 0x24) return;
     const { locals, strings, maxStack } = context;
     const cursor = new AbcCursor(input.reader);
     cursor.offset = table;
@@ -61,9 +66,8 @@ export class ComparisonSwitch {
         const value = (cursor.byte() << 24) >> 24;
         if (seen.has(value)) return;
         seen.add(value);
-        const load = cursor.byte();
-        if (load !== 0x62 && (load < 0xd0 || load > 0xd3)) return;
-        const id = load === 0x62 ? cursor.uint() : load - 0xd0;
+        const id = selectorRegister(cursor);
+        if (id === undefined) return;
         register ??= id;
         if (id !== register || cursor.byte() !== 0x19) return;
         label = `case ${value}:`;
