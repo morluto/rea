@@ -668,8 +668,10 @@ must fit inside the same arm. Inside the loop, forward branches can form
 nested conditions, alternatives and conditional expressions.
 A guarded jump to the test appears as `continue`. A jump out of the
 body appears as `break` only when all such jumps reach the instruction
-immediately after the branch back to the body. Other branches in the
-body must finish by the start of the test. The test itself can contain
+immediately after the branch back to the body. A conditional jump
+straight to that exit keeps the condition on the `break`. A guarded
+jump can have debug records before the next statement. Other branches
+in the body must finish by the start of the test. The test itself can contain
 choices, including a short-circuit call such as
 `while (ready ? check() : false)`. These paths must each supply one
 value and rejoin before the branch back to the body. A nested loop
