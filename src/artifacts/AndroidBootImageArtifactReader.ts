@@ -10,6 +10,7 @@ import {
   PaddingByteCounts,
   scanArtifactPadding,
 } from "./ArtifactPaddingScan.js";
+import { androidBootDigestLimitations } from "./AndroidBootImageDigest.js";
 import { unaccountedRanges } from "../domain/unaccountedBytes.js";
 import { artifactParseFailure } from "../resources/index.js";
 import {
@@ -101,6 +102,12 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       plans,
       signal,
     );
+    const digestLimitations = await androidBootDigestLimitations(
+      header,
+      createExactArtifactRead(this.format, handle, initial.size, () =>
+        this.assertOpen(signal),
+      ),
+    );
     const entries = new Map<string, BootEntry>();
     for (const plan of plans) {
       const entry = entryFor(plan, compressions.get(plan.path) ?? null);
@@ -115,7 +122,8 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       tableResult.table?.unexposedLayoutBytes === true ||
       footerResult.avb.undecodedTrailingBytes > 0 ||
       footerResult.avb.reservedNonZero ||
-      gapLimitations.length > 0;
+      gapLimitations.length > 0 ||
+      digestLimitations.length > 0;
     return {
       entries: [...entries.values()],
       formatMetadata: toMetadata(header, footerResult.avb, plans.length),
@@ -127,6 +135,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
           ...tableResult.limitations,
           ...footerResult.avb.limitations,
           ...gapLimitations,
+          ...digestLimitations,
         ],
       },
     };
