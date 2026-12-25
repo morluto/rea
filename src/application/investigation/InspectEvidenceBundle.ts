@@ -8,9 +8,11 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
   inspectEvidenceLinkSteps,
+  selectEvidenceRecordSteps,
   selectEvidenceRecords,
   type EvidenceRecordLookup,
   summarizeEvidenceBundle,
+  summarizeEvidenceBundleSteps,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
@@ -27,6 +29,22 @@ const DELIVERY_FIELDS = [
   ["linked_evidence_id", ["links"]],
   ["link_status", ["links"]],
 ] as const;
+
+const inspectWithCancellation = async <Inspection>(
+  steps: Generator<void, Inspection>,
+  signal: AbortSignal,
+): Promise<Result<Inspection, AnalysisCancelledError>> => {
+  try {
+    while (!signal.aborted) {
+      const step = steps.next();
+      if (step.done) return ok(step.value);
+      await dispatchQueuedInterrupts();
+    }
+    return err(cancelledBy("get_evidence_bundle", signal));
+  } finally {
+    steps.return(undefined as never);
+  }
+};
 
 export const inspectEvidenceBundle = async (
   source:
@@ -95,9 +113,19 @@ export const inspectEvidenceBundle = async (
         : source,
     );
   if (options.detail === "summary")
-    return ok(summarizeEvidenceBundle(source, options.filters, options));
+    return signal === undefined
+      ? ok(summarizeEvidenceBundle(source, options.filters, options))
+      : inspectWithCancellation(
+          summarizeEvidenceBundleSteps(source, options.filters, options, true),
+          signal,
+        );
   if (options.detail === "records")
-    return ok(selectEvidenceRecords(source, options.filters, options));
+    return signal === undefined
+      ? ok(selectEvidenceRecords(source, options.filters, options))
+      : inspectWithCancellation(
+          selectEvidenceRecordSteps(source, options.filters, options, true),
+          signal,
+        );
   const linkOptions = {
     traversal: options.traversal,
     linkedEvidenceId: options.linked_evidence_id,
@@ -105,22 +133,10 @@ export const inspectEvidenceBundle = async (
     offset: options.offset,
     limit: options.limit,
   };
-  if (signal === undefined || options.traversal !== "retained-closure")
+  if (signal === undefined)
     return ok(inspectEvidenceLinks(source, options.filters, linkOptions));
-  const steps = inspectEvidenceLinkSteps(
-    source,
-    options.filters,
-    linkOptions,
-    true,
+  return inspectWithCancellation(
+    inspectEvidenceLinkSteps(source, options.filters, linkOptions, true),
+    signal,
   );
-  try {
-    while (!signal.aborted) {
-      const step = steps.next();
-      if (step.done) return ok(step.value);
-      await dispatchQueuedInterrupts();
-    }
-    return err(cancelledBy("get_evidence_bundle", signal));
-  } finally {
-    steps.return(undefined as never);
-  }
 };

@@ -1150,6 +1150,14 @@ partial and names that count, the unexamined remainder, and recovery through
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
 and `inspect_android_jni_bindings`.
 
+Flutter APK, Playwright trace and PyTorch checkpoint inspection derive a
+fixed ZIP expansion allowance from the archive size. When declared member
+sizes exceed it, `details.reported_limits.max_expanded_bytes` gives the
+allowance. A complete count gives `required_expanded_bytes`. If the reader
+stopped before the last entry, `expanded_bytes_lower_bound` gives the
+minimum seen so far. Raising the member count does not change this allowance.
+A ZIP decoder window refusal names its own ceiling and recovery.
+
 For `artifact_limits.expanded_bytes`, Godot PCK reports the total of all
 validated plaintext member declarations, including repeated ranges. ZIP
 can stop before reading every directory entry. If it stops early,

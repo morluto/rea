@@ -2,7 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
-  ArtifactReaderFailure,
+  assertArtifactReadLength,
   assertArtifactReadActive,
   malformedArtifact,
   truncatedArtifact,
@@ -35,15 +35,6 @@ export const assertArtifactFileRange = (
 
 type ArtifactReadActivity = AbortSignal | (() => void);
 
-const assertExactLength = (bytes: Buffer, length: number): void => {
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "Artifact source ended before its admitted extent",
-      { integrityCheck: "read-coverage" },
-    );
-};
-
 export const readArtifactFileBytes = async (
   format: string,
   handle: Pick<FileHandle, "read">,
@@ -70,7 +61,7 @@ export const readArtifactFileBytes = async (
     destination,
   );
   assertActive();
-  assertExactLength(bytes, length);
+  assertArtifactReadLength(format, position, length, bytes.length);
   return destination ?? bytes;
 };
 
@@ -145,6 +136,6 @@ export const readExactArtifactSource = async (
   assertArtifactFileRange(format, offset, length, Math.min(end, source.size));
   const bytes = await readByteSourceSlice(source, offset, length);
   assertArtifactReadActive(signal);
-  assertExactLength(bytes, length);
+  assertArtifactReadLength(format, offset, length, bytes.length);
   return bytes;
 };
