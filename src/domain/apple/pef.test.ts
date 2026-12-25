@@ -610,7 +610,7 @@ describe("apple PEF domain parser", () => {
       expect(result.limitations).toEqual(
         expect.arrayContaining([
           part === "header"
-            ? "PEF relocation header table is truncated."
+            ? "PEF relocation header table at file offset 184 is truncated: 20 byte(s) are available and 24 byte(s) are required."
             : "PEF relocation instruction range extends beyond the loader section.",
         ]),
       );
@@ -802,7 +802,7 @@ describe("apple PEF domain parser", () => {
     if (truncated.kind !== "apple-pef") return;
     expect(truncated.facts.loader?.exported_symbols).toEqual([]);
     expect(truncated.limitations).toContain(
-      "PEF loader export table is truncated.",
+      "PEF loader export table at file offset 136 is truncated: 0 byte(s) are available and 4 byte(s) are required.",
     );
 
     const complete = await inspectLoader(exportlessLoader(60));
@@ -1158,5 +1158,62 @@ describe("apple PEF domain parser", () => {
     await expect(
       inspectApplePef(fromBuffer(Buffer.from("Joy!peffpwpc"))),
     ).rejects.toMatchObject({ kind: "truncated" });
+  });
+
+  it("reports file offsets and byte bounds on truncated imported library, imported symbol, and export symbol tables", async () => {
+    const loader = pefLoaderSection({
+      importedLibraries: [
+        { name: "LibA", importedSymbolCount: 1, firstImportedSymbol: 0 },
+      ],
+      importedSymbols: [{ name: "SymA", symbolClass: 2 }],
+      exportedSymbols: [{ name: "ExpA", symbolClass: 2 }],
+    });
+    const loaderOffset =
+      applePefContainer({
+        sections: [{ sectionKind: 4, shareKind: 4, data: loader }],
+      }).length - loader.length;
+
+    const shortLibs = Buffer.from(loader.subarray(0, 64));
+    const libRes = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          sections: [{ sectionKind: 4, shareKind: 4, data: shortLibs }],
+        }),
+      ),
+    );
+    expect(libRes.kind).toBe("apple-pef");
+    if (libRes.kind === "apple-pef")
+      expect(libRes.limitations).toContain(
+        `PEF loader imported library table at file offset ${loaderOffset + 56} is truncated: 8 byte(s) are available and 24 byte(s) are required.`,
+      );
+
+    const shortImpSyms = Buffer.from(loader.subarray(0, 82));
+    const symRes = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          sections: [{ sectionKind: 4, shareKind: 4, data: shortImpSyms }],
+        }),
+      ),
+    );
+    expect(symRes.kind).toBe("apple-pef");
+    if (symRes.kind === "apple-pef")
+      expect(symRes.limitations).toContain(
+        `PEF loader imported symbol table at file offset ${loaderOffset + 80} is truncated: 2 byte(s) are available and 4 byte(s) are required.`,
+      );
+
+    const shortExpSyms = Buffer.from(loader.subarray(0, loader.length - 4));
+    const expSymOffset = shortExpSyms.length - 6;
+    const expRes = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          sections: [{ sectionKind: 4, shareKind: 4, data: shortExpSyms }],
+        }),
+      ),
+    );
+    expect(expRes.kind).toBe("apple-pef");
+    if (expRes.kind === "apple-pef")
+      expect(expRes.limitations).toContain(
+        `PEF loader export symbol table at file offset ${loaderOffset + expSymOffset} is truncated: 6 byte(s) are available and 10 byte(s) are required.`,
+      );
   });
 });
