@@ -1,0 +1,409 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  buildExt4Image,
+  type Ext4Fixture,
+  type Ext4FixtureNode,
+  type Ext4FixtureOptions,
+} from "../../tests/fixtures/ext4Image.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { DEFAULT_EXT4_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import type {
+  ArtifactEntry,
+  ArtifactReaderTraversal,
+} from "../resources/index.js";
+import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
+
+const listing = async (
+  bytes: Buffer,
+  limits: Partial<typeof DEFAULT_EXT4_READER_LIMITS> = {},
+  expandedBytes?: number,
+) => {
+  const path = join(await createTestTempDirectory("rea-ext4-"), "vendor.img");
+  await writeFile(path, bytes);
+  const reader = new Ext4ArtifactReader(
+    path,
+    undefined,
+    { ...DEFAULT_EXT4_READER_LIMITS, ...limits },
+    expandedBytes,
+  );
+  try {
+    const entries: ArtifactEntry[] = [];
+    const omissions: unknown[] = [];
+    let coverage: ArtifactReaderTraversal | undefined;
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (observed) => (coverage = observed),
+      onOmission: (omission) => omissions.push(omission),
+    }))
+      entries.push(entry);
+    const contents = new Map<string, Buffer | string>();
+    for (const entry of entries)
+      if (entry.kind === "file")
+        contents.set(
+          entry.path,
+          await reader
+            .open(entry)
+            .then(buffer, (cause: Error) => cause.message),
+        );
+    return {
+      contents,
+      coverage,
+      entries: new Map(entries.map((entry) => [entry.path, entry])),
+      metadata: reader.formatMetadata(),
+      omissions,
+    };
+  } finally {
+    await reader.close();
+  }
+};
+
+const expectContent = (
+  actual: Buffer | string | undefined,
+  expected: Buffer,
+): void => {
+  if (!Buffer.isBuffer(actual)) throw new Error(actual ?? "file is missing");
+  expect(actual.length).toBe(expected.length);
+  expect(actual.equals(expected)).toBe(true);
+};
+
+const text = Buffer.from("ro.vendor=1\n");
+const large = Buffer.alloc(20 * 1024, "0123456789abcdef");
+const tree: readonly Ext4FixtureNode[] = [
+  { path: "build.prop", data: text },
+  { path: "bin", directory: true },
+  { path: "bin/tool", data: large, mode: 0o4755 },
+  { path: "bin/copy", hardLinkTo: "bin/tool" },
+  { path: "bin/short", target: "tool" },
+  { path: "bin/long", target: "d/".repeat(40) },
+  { path: "bin/queue", fifo: true },
+  { path: "empty" },
+];
+
+const layouts: readonly (Ext4FixtureOptions & { readonly name: string })[] = [
+  { name: "extents" },
+  { name: "nested extents", mapping: "nested-extents" },
+  { name: "ext2 block maps", mapping: "blocks" },
+  { name: "4 KiB blocks", blockSize: 4096, blocks: 64 },
+  { name: "64-byte group descriptors", descriptorBytes: 64 },
+];
+
+it.each(layouts)("lists and reads files stored with $name", async (options) => {
+  const { bytes, inodes } = buildExt4Image(tree, options);
+  const image = await listing(bytes);
+  expect(image.coverage).toEqual({ status: "complete", limitations: [] });
+  expect([...image.entries.keys()]).toEqual([
+    "build.prop",
+    "bin",
+    "empty",
+    "bin/tool",
+    "bin/copy",
+    "bin/short",
+    "bin/long",
+  ]);
+  expect([...image.contents.keys()]).toEqual([
+    "build.prop",
+    "empty",
+    "bin/tool",
+    "bin/copy",
+  ]);
+  expectContent(image.contents.get("build.prop"), text);
+  expectContent(image.contents.get("empty"), Buffer.alloc(0));
+  expectContent(image.contents.get("bin/tool"), large);
+  expectContent(image.contents.get("bin/copy"), large);
+  expect(image.entries.get("bin/tool")).toMatchObject({
+    executable: true,
+    declaredSize: large.length,
+    formatMetadata: {
+      inode: inodes.get("bin/tool"),
+      mode: 0o4755,
+      uid: 1000,
+      gid: 2000,
+      mtime: 1_230_768_000,
+      layout: "contiguous",
+    },
+  });
+  expect(image.entries.get("bin/short")?.linkTarget?.text).toBe("tool");
+  expect(image.entries.get("bin/long")?.linkTarget?.text).toBe("d/".repeat(40));
+  expect(image.omissions).toEqual([{ path: "bin/queue", kind: "fifo" }]);
+  expect(image.metadata).toMatchObject({
+    uuid: "00112233-4455-6677-8899-aabbccddeeff",
+    volume_name: "vendor",
+    last_mounted: "/vendor",
+    block_size: options.blockSize ?? 1024,
+    directory_count: 1,
+    file_count: 4,
+    symlink_count: 2,
+    special_node_count: 1,
+  });
+});
+
+const block = (value: number) => Buffer.alloc(1024, value);
+
+it.each([
+  {
+    name: "a hole before the data",
+    data: { size: 3000, runs: [{ start: 2, data: block(1) }] },
+    expected: Buffer.concat([Buffer.alloc(2048), block(1)]).subarray(0, 3000),
+    layout: "sparse",
+  },
+  {
+    name: "blocks reserved but never written",
+    data: {
+      size: 3072,
+      runs: [
+        { start: 0, data: block(1) },
+        { start: 1, unwritten: 2 },
+      ],
+    },
+    expected: Buffer.concat([block(1), Buffer.alloc(2048)]),
+    layout: "sparse",
+  },
+  {
+    name: "only a hole",
+    data: { size: 5000, runs: [] },
+    expected: Buffer.alloc(5000),
+    layout: "sparse",
+  },
+])("reads a file with $name", async ({ data, expected, layout }) => {
+  const { bytes } = buildExt4Image([{ path: "file", data }]);
+  const image = await listing(bytes);
+  expectContent(image.contents.get("file"), expected);
+  expect(image.entries.get("file")).toMatchObject({
+    formatMetadata: { layout },
+    limitations: [expect.stringContaining("separated extents or holes")],
+  });
+});
+
+it("joins separated runs in file order", async () => {
+  const data = {
+    size: 14 * 1024,
+    runs: [
+      { start: 0, data: block(1) },
+      { start: 13, data: block(2) },
+    ],
+  };
+  const fragments = {
+    size: 2048,
+    runs: [
+      { start: 0, data: block(3) },
+      { start: 1, data: block(4) },
+    ],
+  };
+  const { bytes, inodeOffset, inodes } = buildExt4Image(
+    [
+      { path: "indirect", data },
+      { path: "pair", data: fragments },
+    ],
+    { mapping: "blocks" },
+  );
+  const map = inodeOffset(inodes.get("pair")!) + 0x28;
+  const [first, second] = [
+    bytes.readUInt32LE(map),
+    bytes.readUInt32LE(map + 4),
+  ];
+  bytes.writeUInt32LE(second, map);
+  bytes.writeUInt32LE(first, map + 4);
+  const image = await listing(bytes);
+  expectContent(
+    image.contents.get("indirect"),
+    Buffer.concat([block(1), Buffer.alloc(12 * 1024), block(2)]),
+  );
+  expectContent(
+    image.contents.get("pair"),
+    Buffer.concat([block(4), block(3)]),
+  );
+  expect(image.entries.get("pair")).toMatchObject({
+    byteOffset: second * 1024,
+    byteLength: 1024,
+    formatMetadata: { layout: "fragmented" },
+  });
+});
+
+it("keeps the stored bytes of a name that is not text", async () => {
+  const { bytes } = buildExt4Image([
+    { path: "bad", name: Buffer.from([0x61, 0xff]), data: text },
+  ]);
+  const { entries, contents } = await listing(bytes);
+  const [path, entry] = [...entries][0]!;
+  expect(path).toMatch(/^entry-\d+$/u);
+  expect(entry.formatMetadata).toMatchObject({ name_hex: "61ff" });
+  expectContent(contents.get(path), text);
+});
+
+describe("damaged and incomplete images", () => {
+  const damaged = async (
+    damage: (image: Ext4Fixture) => Buffer | void,
+    options: Ext4FixtureOptions = {},
+  ) => {
+    const image = buildExt4Image(tree, options);
+    return listing(damage(image) ?? image.bytes);
+  };
+
+  it.each([
+    {
+      name: "an image cut inside a file",
+      damage: ({ bytes, inodes, inodeOffset }: Ext4Fixture) => {
+        const tool = inodeOffset(inodes.get("bin/tool")!) + 0x28;
+        const moved = Buffer.concat([bytes, large.subarray(0, 1024)]);
+        moved.writeUInt32LE(bytes.length / 1024, tool + 20);
+        moved.writeUInt32LE(bytes.length / 1024 + 100, 1024 + 4);
+        return moved;
+      },
+      limitations: [/only 525312 are present/u, /2 ext4 file\(s\) are listed/u],
+      unreadable: ["bin/tool", "bin/copy"],
+    },
+    {
+      name: "a file mapped outside the filesystem",
+      damage: ({ bytes, inodes, inodeOffset }: Ext4Fixture) => {
+        bytes.writeUInt32LE(
+          9999,
+          inodeOffset(inodes.get("build.prop")!) + 0x28 + 20,
+        );
+      },
+      limitations: [/build\.prop: .*blocks 9999 to 9999, outside/u],
+      unreadable: ["build.prop"],
+    },
+    {
+      name: "content kept inside the inode",
+      damage: ({ bytes, inodes, inodeOffset }: Ext4Fixture) => {
+        bytes.writeUInt32LE(
+          0x10000000,
+          inodeOffset(inodes.get("build.prop")!) + 0x20,
+        );
+      },
+      limitations: [/build\.prop: .*inline_data/u],
+      unreadable: ["build.prop"],
+    },
+    {
+      name: "a directory record that runs past its block",
+      damage: ({ bytes, directoryOffset }: Ext4Fixture) => {
+        bytes.writeUInt16LE(2048, directoryOffset.get("bin")! + 24 + 4);
+      },
+      limitations: [/1 ext4 directory listing\(s\) are incomplete.*bin: /u],
+      unreadable: [],
+    },
+    {
+      name: "a record that names no inode",
+      damage: ({ bytes, directoryOffset }: Ext4Fixture) => {
+        bytes.writeUInt32LE(9999, directoryOffset.get("")! + 24);
+      },
+      limitations: [/1 ext4 directory record\(s\) could not be followed/u],
+      unreadable: [],
+    },
+    {
+      name: "a directory linked into itself",
+      damage: ({ bytes, directoryOffset }: Ext4Fixture) => {
+        bytes.writeUInt32LE(2, directoryOffset.get("bin")! + 24);
+      },
+      limitations: [/directory inode 2 is already listed/u],
+      unreadable: [],
+    },
+    {
+      name: "an unapplied journal",
+      options: { incompatible: 0x04 },
+      damage: () => undefined,
+      limitations: [/journal holds changes that were not applied/u],
+      unreadable: [],
+    },
+    {
+      name: "recorded filesystem errors",
+      options: { state: 2 },
+      damage: () => undefined,
+      limitations: [/records that the filesystem had errors/u],
+      unreadable: [],
+    },
+    {
+      name: "bytes after the filesystem",
+      damage: ({ bytes }: Ext4Fixture) =>
+        Buffer.concat([bytes, Buffer.alloc(4096)]),
+      limitations: [/4096 byte\(s\) after the ext4 filesystem/u],
+      unreadable: [],
+    },
+  ])("reports $name and keeps the rest", async (scenario) => {
+    const image = await damaged(scenario.damage, scenario.options);
+    expect(image.coverage).toEqual({
+      status: "unknown",
+      limitations: scenario.limitations.map((pattern) =>
+        expect.stringMatching(pattern),
+      ),
+    });
+    const refused = [...image.contents].filter(
+      ([, content]) => typeof content === "string",
+    );
+    expect(refused.map(([path]) => path)).toEqual(scenario.unreadable);
+    expectContent(image.contents.get("empty"), Buffer.alloc(0));
+  });
+
+  it("lists encrypted files without reading them", async () => {
+    const { bytes } = buildExt4Image([
+      { path: "secret", data: text, flags: 0x800 },
+      { path: "link", target: "secret", flags: 0x800 },
+    ]);
+    const image = await listing(bytes);
+    expect(image.entries.get("secret")?.encrypted).toBe(true);
+    expect(image.contents.get("secret")).toMatch(
+      /Encrypted ext4 image member/u,
+    );
+    expect(image.entries.get("link")?.linkTarget).toBeUndefined();
+    expect(image.coverage?.status).toBe("unknown");
+  });
+
+  it.each([
+    { name: "compression", bit: 0x01, reason: "compression" },
+    { name: "a journal device", bit: 0x08, reason: "journal_dev" },
+    { name: "an unknown feature", bit: 0x40000000, reason: "bit-30" },
+  ])("refuses $name", async ({ bit, reason }) => {
+    const { bytes } = buildExt4Image(tree, { incompatible: bit });
+    await expect(listing(bytes)).rejects.toMatchObject({
+      reason: "unsupported",
+      message: expect.stringContaining(reason),
+    });
+  });
+
+  it("reports a file that ends inside the superblock", async () => {
+    const { bytes } = buildExt4Image(tree);
+    await expect(listing(bytes.subarray(0, 1500))).rejects.toMatchObject({
+      reason: "truncated",
+    });
+  });
+});
+
+it.each([
+  { limits: { entry_count: 3 }, parameter: "artifact_limits.ext4.entry_count" },
+  {
+    limits: { directory_bytes: 1024 },
+    parameter: "artifact_limits.ext4.directory_bytes",
+  },
+  { limits: { path_bytes: 20 }, parameter: "artifact_limits.ext4.path_bytes" },
+  {
+    limits: { mapping_bytes: 1024 },
+    parameter: "artifact_limits.ext4.mapping_bytes",
+  },
+  { limits: {}, expanded: 1000, parameter: "artifact_limits.expanded_bytes" },
+])("stops at $parameter", async ({ limits, expanded, parameter }) => {
+  const { bytes } = buildExt4Image(tree, { mapping: "nested-extents" });
+  await expect(listing(bytes, limits, expanded)).rejects.toMatchObject({
+    reason: "limit",
+    message: expect.stringContaining(parameter),
+  });
+});
+
+it("recognizes the superblock and not its two magic bytes alone", () => {
+  const { bytes } = buildExt4Image(tree);
+  const recognized = (prefix: Buffer) =>
+    recognizeArtifactFormat({
+      prefix,
+      fileSize: prefix.length,
+      espFlashLayout: false,
+      kubernetesAuditEvent: false,
+    })?.format;
+  expect(recognized(bytes.subarray(0, 32 * 1024))).toBe("ext4");
+  const magic = Buffer.alloc(32 * 1024);
+  bytes.copy(magic, 1024 + 0x38, 1024 + 0x38, 1024 + 0x3a);
+  expect(recognized(magic)).toBeUndefined();
+});

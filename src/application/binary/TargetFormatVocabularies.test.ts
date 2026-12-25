@@ -141,6 +141,7 @@ const TARGETS: TargetFixtures = {
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
   romfs: { ...archive, format: "romfs" },
+  ext4: { ...archive, format: "ext4" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
   "amiga-hunk": { ...archive, format: "amiga-hunk" },
