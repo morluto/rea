@@ -305,3 +305,96 @@ cliTest(
     ).toEqual(withoutCitations(pathComparison));
   },
 );
+
+cliTest(
+  "exports artifact comparison changes as JSON Lines with source metadata",
+  async ({ cli }) => {
+    const { left, right } = await builds("rea-compare-jsonl-");
+    const compare = (a: string, b: string) => [
+      "compare-artifacts",
+      JSON.stringify({
+        left: { kind: "path", path: a },
+        right: { kind: "path", path: b },
+      }),
+    ];
+    const args = compare(left, right);
+    const json = await cli.run({ arguments: [...args, "--json"] });
+    expect(json.exitCode, json.stderr).toBe(0);
+    const evidence = parseEvidence(json.json);
+    const comparison = artifactComparisonResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(classifications(comparison)).toEqual(EXPECTED_CHANGES);
+
+    const lines = async (arguments_: string[]) => {
+      const result = await cli.run({ arguments: arguments_ });
+      expect(result.exitCode, result.stdout).toBe(0);
+      return result.stdout
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    };
+    const records = await lines([...args, "--format", "jsonl"]);
+    expect(records.slice(0, -1)).toEqual(comparison.changes);
+    expect(records.at(-1)).toMatchObject({
+      $rea: "jsonl/v1",
+      type: "metadata",
+      records: {
+        path: ["normalized_result", "changes"],
+        emitted: comparison.changes.length,
+        source: comparison.changes.length,
+      },
+      context: {
+        evidence_id: evidence.evidence_id,
+        evidence_links: evidence.evidence_links,
+        normalized_result: { status: "changed", summary: comparison.summary },
+      },
+    });
+    expect(records.at(-1)?.context.normalized_result).not.toHaveProperty(
+      "changes",
+    );
+
+    const filter = "normalized_result.changes[0,1]";
+    const filtered = await lines([
+      ...args,
+      "--format",
+      "jsonl",
+      "--full-output",
+      "--filter-output",
+      filter,
+    ]);
+    expect(filtered.slice(0, -1)).toEqual(comparison.changes.slice(0, 1));
+    expect(filtered[1]).toMatchObject({
+      type: "metadata",
+      records: {
+        path: ["data", "normalized_result", "changes"],
+        emitted: 1,
+        source: comparison.changes.length,
+        filter,
+      },
+      context: {
+        ok: true,
+        data: { evidence_id: evidence.evidence_id },
+      },
+    });
+    expect(filtered[1]?.context.data.normalized_result).not.toHaveProperty(
+      "changes",
+    );
+
+    const unchanged = await lines([
+      ...compare(left, left),
+      "--format",
+      "jsonl",
+    ]);
+    expect(unchanged).toHaveLength(1);
+    expect(unchanged[0]).toMatchObject({
+      type: "metadata",
+      records: {
+        path: ["normalized_result", "changes"],
+        emitted: 0,
+        source: 0,
+      },
+      context: { normalized_result: { status: "unchanged" } },
+    });
+  },
+);
