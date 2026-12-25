@@ -327,6 +327,7 @@ const readList = (
   if (count * (keys ? 2 : 1) > source.stack.length)
     throw new ScriptStop("malformed", offset);
   const args: string[] = [];
+  let readsRegister = false;
   for (let i = 0; i < count; i++) {
     const arg = source.pop();
     if (arg.operand === "call" && calls) {
@@ -345,6 +346,8 @@ const readList = (
       )
     )
       throw new ScriptStop("unsupported", offset);
+    if (arg.operand === "reference" && arg.text !== "this")
+      readsRegister = true;
     if (keys && objectVersion !== undefined) {
       const key = source.pop();
       if (key.literal === undefined)
@@ -357,7 +360,7 @@ const readList = (
     } else args.push(arg.text);
   }
   if (keys) args.reverse();
-  return args.join(", ");
+  return { text: args.join(", "), readsRegister };
 };
 
 const isPrimitiveLiteral = (value: ScriptValue) =>
@@ -372,8 +375,16 @@ const readArray = (
   bindings: ActionBindings | undefined,
 ) => {
   const calls: string[] = [];
-  const values = readList(source, bindings && { calls });
-  const text = "[" + values + "]";
+  const values = readList(
+    source,
+    bindings && { calls, saved: bindings.generatedNames },
+  );
+  const text = "[" + values.text + "]";
+  if (values.readsRegister) {
+    if (calls.length) throw new ScriptStop("unsupported", source.offset);
+    source.push(text);
+    return;
+  }
   if (!bindings || calls.length === 0) {
     pushOperand(source, text, "constant");
     return;
@@ -423,7 +434,7 @@ const readCall = (
     code === 0x3d && !bindings.parent
       ? new Set(bindings.registers.values())
       : undefined;
-  const args = readList(source, saved && { saved });
+  const args = readList(source, saved && { saved }).text;
   const prefix = code === 0x40 || code === 0x53 ? "new " : "";
   pushOperand(source, `${prefix}${callee}(${args})`, "call");
 };
@@ -925,7 +936,7 @@ export const inferAvm1 = (
           continue;
         }
         if (version >= 5 && code === 0x43) {
-          const list = readList(source, { objectVersion: version });
+          const list = readList(source, { objectVersion: version }).text;
           pushOperand(source, list ? "{ " + list + " }" : "{}", "constant");
           continue;
         }
