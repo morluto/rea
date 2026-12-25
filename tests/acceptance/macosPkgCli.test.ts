@@ -217,3 +217,72 @@ cliTest(
     expect((await readFile(source)).equals(bytes)).toBe(true);
   },
 );
+
+cliTest(
+  "reports only a lower bound when a compressed package member outgrows its declared size and the byte allowance",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pkg-inflate-");
+    const source = join(root, "understated.pkg");
+    const bytes = Buffer.alloc(256 * 1024, 65);
+    await writeFile(
+      source,
+      buildXar({
+        files: [
+          {
+            path: "contents.bin",
+            bytes,
+            encoding: "application/x-gzip",
+            extractedSize: 1,
+          },
+        ],
+      }),
+    );
+    const inspect = (expanded_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-artifact",
+          source,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify({ expanded_bytes }),
+        ],
+      });
+    const result = await inspect(1024);
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        boundary: "memory",
+        reader_limit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 1024,
+          lower_bound: expect.any(Number),
+          can_increase: true,
+        },
+      },
+    });
+    expect(result.json).not.toHaveProperty(
+      "details.reader_limit.required_value",
+    );
+    const {
+      details: {
+        reader_limit: { lower_bound },
+      },
+    } = result.json as {
+      details: { reader_limit: { lower_bound: number } };
+    };
+    expect(lower_bound).toBeGreaterThan(1024);
+    expect(lower_bound).toBeLessThan(bytes.length);
+    const mismatch = await inspect(lower_bound);
+    expect(mismatch.exitCode).toBe(1);
+    expect(mismatch.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        field: "extracted-size",
+        format: "macos-pkg",
+        failure_kind: "malformed",
+      },
+      message: expect.stringContaining(`at least ${String(lower_bound)} bytes`),
+    });
+  },
+);

@@ -144,19 +144,37 @@ function validRow(row, format) {
   );
 }
 
-const anonymousName = (index) => `(anonymous_${index})`;
+const formatAnonymousName = (index) => `(anonymous_${index})`;
+const commonAnonymousNames = Array.from({ length: 64 }, (_, index) =>
+  formatAnonymousName(index),
+);
+const anonymousName = (index) =>
+  index < commonAnonymousNames.length
+    ? commonAnonymousNames[index]
+    : formatAnonymousName(index);
 
-function functionRow(entry, convert, format, index) {
-  const packed = Array.isArray(entry);
-  const row =
-    packed && format === "anonymous" && entry.length === 2
-      ? [anonymousName(index), entry[0], entry[1]]
-      : entry;
-  if (packed && !validRow(row, format)) return;
-  const decl = convert(packed ? row[1] : row?.decl);
-  const loc = convert(packed ? row[2] : row?.loc);
+function unpackFunctionRow(row, convert, format, index) {
+  const anonymous = format === "anonymous" && row.length === 2;
+  if (anonymous) {
+    if (!packedLocation(row[1])) return;
+  } else if (!validRow(row, format)) return;
+  const offset = anonymous ? 0 : 1;
+  const decl = convert(row[offset]);
+  const loc = convert(row[offset + 1]);
   if (!decl || !loc) return;
-  if (packed) return { name: row[0], decl, loc, line: loc.start.line };
+  return {
+    name: anonymous ? anonymousName(index) : row[0],
+    decl,
+    loc,
+    line: loc.start.line,
+  };
+}
+
+function functionRow(row, convert, format, index) {
+  if (Array.isArray(row)) return unpackFunctionRow(row, convert, format, index);
+  const decl = convert(row?.decl);
+  const loc = convert(row?.loc);
+  if (!decl || !loc) return;
   if (
     format === "pack" &&
     typeof row.name === "string" &&
@@ -191,11 +209,18 @@ function packBranchPair(loc, row, code, convert) {
   return [loc, left, right, code];
 }
 
+function copyRange(start, end) {
+  return {
+    start: { line: start.line, column: start.column },
+    end: { line: end.line, column: end.column },
+  };
+}
+
 function unpackIfBranch(row, convert) {
   if (row === omittedRange) return;
   const loc = convert(row);
   if (!loc) return;
-  const first = { start: { ...loc.start }, end: { ...loc.end } };
+  const first = copyRange(loc.start, loc.end);
   return {
     loc,
     type: "if",
@@ -260,10 +285,7 @@ function unpackBinaryBranch(row, convert) {
   const end = entries.at(-1).end;
   if (!validRange(start?.line, start?.column, end?.line, end?.column)) return;
   return {
-    loc: {
-      start: { line: start.line, column: start.column },
-      end: { line: end.line, column: end.column },
-    },
+    loc: copyRange(start, end),
     type: "binary-expr",
     locations: entries,
     line: start.line,

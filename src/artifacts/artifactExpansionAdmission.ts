@@ -1,5 +1,23 @@
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { artifactReaderLimitFailure } from "../resources/index.js";
+import type { Budget } from "../domain/budget.js";
+import {
+  artifactReaderLimitFailure,
+  type ArtifactReaderFailure,
+} from "../resources/index.js";
+
+export const chargeStreamedExpansion = (
+  budget: Budget,
+  bytes: number,
+): ArtifactReaderFailure | undefined => {
+  if (budget.tryCharge(bytes)) return undefined;
+  return artifactReaderLimitFailure(
+    "artifact_limits.expanded_bytes",
+    budget.maximum,
+    "bytes",
+    { lowerBound: BigInt(budget.used) + BigInt(bytes) },
+    "memory",
+  );
+};
 
 export class StoredArtifactExpansion {
   #bytes = 0n;

@@ -5,8 +5,13 @@ import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   ApkSignatureExecution,
+  ApkSignatureInspectInput,
   ApkSignaturePort,
 } from "../ports/apkSignature/ApkSignaturePort.js";
+import {
+  resolveApkSignatureBudgets,
+  type ApkSignatureBudgetValues,
+} from "../domain/apkSignature/apkSignatureQuery.js";
 import {
   closeArtifactScope,
   withStableArtifactHandle,
@@ -47,7 +52,6 @@ import {
 import {
   centralDirectoryV1SignatureEntries,
   detectV1Signature,
-  MAX_V1_SIGNERS,
   type ApkDuplicateName,
   type ApkDuplicateNameSample,
   type ApkDuplicateNames,
@@ -63,10 +67,7 @@ import {
   mapCentralDirectoryError,
   v1SignerCapacityError,
 } from "./apkSignatureFailures.js";
-import {
-  APK_SIGNATURE_LIMITS,
-  APK_SIGNATURE_PROVIDER_IDENTITY,
-} from "./ApkSignatureRelease.js";
+import { APK_SIGNATURE_PROVIDER_IDENTITY } from "./ApkSignatureRelease.js";
 import {
   certificateBytes,
   certificateFacts,
@@ -167,12 +168,17 @@ interface DecodedScheme {
 const lineageOf = (
   signer: ApkSigner,
   version: Exclude<ApkSchemeVersion, "v2">,
+  maxLineageNodes: number,
 ): Result<DecodedSigner["rotation"], ApkSchemeError> => {
   const attribute = signer.attributes.find(
     (a) => a.id === PROOF_OF_ROTATION_ATTR_ID,
   );
   if (attribute === undefined) return ok({ present: false });
-  const nodes = decodeRotationLineage(attribute.value, version);
+  const nodes = decodeRotationLineage(
+    attribute.value,
+    version,
+    maxLineageNodes,
+  );
   if (nodes.ok) return ok({ present: true, nodes: nodes.value });
   return nodes.error.kind === "malformed-signer"
     ? ok({ present: true, decodeError: nodes.error.detail })
@@ -345,9 +351,10 @@ export class ApkSignatureProvider implements ApkSignaturePort {
   }
 
   async inspect(
-    input: { readonly path: string },
+    input: ApkSignatureInspectInput,
     options?: ExecutionOptions,
   ): Promise<Result<ApkSignatureExecution, AnalysisError>> {
+    const budgets = resolveApkSignatureBudgets(input);
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
@@ -357,7 +364,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
         try {
           return await withStableArtifactHandle(
             input.path,
-            APK_SIGNATURE_LIMITS.inputBytes,
+            budgets.max_file_bytes,
             {
               retainBytes: (size) => Math.min(size, 4),
               signal: options?.signal,
@@ -368,11 +375,15 @@ export class ApkSignatureProvider implements ApkSignaturePort {
             },
             async (handle) => {
               assertArtifactReadActive(options?.signal);
-              const analyzed = await this.#analyze(handle, {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              });
+              const analyzed = await this.#analyze(
+                handle,
+                {
+                  path: input.path,
+                  sha256: handle.sha256,
+                  bytes: handle.size,
+                },
+                budgets,
+              );
               assertArtifactReadActive(options?.signal);
               return analyzed;
             },
@@ -382,19 +393,31 @@ export class ApkSignatureProvider implements ApkSignaturePort {
         }
       });
     } catch (cause: unknown) {
-      return err(apkSignatureFailure(cause, input.path, identity));
+      return err(
+        apkSignatureFailure(
+          cause,
+          input.path,
+          identity,
+          budgets.max_file_bytes,
+        ),
+      );
     }
   }
 
   async #analyze(
     handle: StableArtifactHandle,
     artifact: { path: string; sha256: string; bytes: number },
+    budgets: ApkSignatureBudgetValues,
   ): Promise<Result<ApkSignatureExecution, AnalysisError>> {
     const tailRead = await parseZipTailFromReader(handle);
     if (!tailRead.ok)
       return err(mapApkBlockError(tailRead.error, artifact.path));
     const { tail, eocdBytes } = tailRead.value;
-    const block = await locateApkSigningBlockFromReader(handle, tail);
+    const block = await locateApkSigningBlockFromReader(
+      handle,
+      tail,
+      budgets.max_signing_block_pairs,
+    );
     if (!block.ok) return err(mapApkBlockError(block.error, artifact.path));
 
     const centralDirectory =
@@ -410,6 +433,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       tail,
       block.value,
       artifact.path,
+      budgets,
     );
     if (!v1Read.ok) return v1Read;
     const { v1, decoded: v1Decoded, duplicates } = v1Read.value;
@@ -419,6 +443,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       APK_BLOCK_ID.signatureV2,
       "v2",
       artifact.path,
+      budgets,
     );
     if (!v2.ok) return v2;
     const v3 = decodeScheme(
@@ -426,6 +451,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       APK_BLOCK_ID.signatureV3,
       "v3",
       artifact.path,
+      budgets,
     );
     if (!v3.ok) return v3;
     const v31 = decodeScheme(
@@ -433,6 +459,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       APK_BLOCK_ID.signatureV31,
       "v3.1",
       artifact.path,
+      budgets,
     );
     if (!v31.ok) return v31;
 
@@ -442,8 +469,10 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       v1Decoded,
       sourceStampPair(block.value)?.value,
     );
-    if (projected > APK_SIGNATURE_LIMITS.outputBytes)
-      return err(apkOutputBudgetError(projected));
+    if (projected > budgets.max_output_bytes)
+      return err(
+        apkOutputBudgetError(projected, budgets.max_output_bytes, false),
+      );
 
     const matcher = await buildDigestMatcher(
       handle,
@@ -529,8 +558,10 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     const serialized = Buffer.byteLength(
       JSON.stringify({ result, limitations }),
     );
-    if (serialized > APK_SIGNATURE_LIMITS.outputBytes)
-      return err(apkOutputBudgetError(serialized));
+    if (serialized > budgets.max_output_bytes)
+      return err(
+        apkOutputBudgetError(serialized, budgets.max_output_bytes, true),
+      );
 
     const format =
       (zipPackageFormatForPath(artifact.path) ?? "zip") === "apk"
@@ -552,6 +583,7 @@ const readV1 = async (
   tail: ZipTail,
   block: ApkSigningBlock | null,
   path: string,
+  budgets: ApkSignatureBudgetValues,
 ): Promise<
   Result<
     {
@@ -569,11 +601,14 @@ const readV1 = async (
     tail.totalEntries,
     tail.classicEntryCount,
     tail.centralDirectoryOffset,
+    budgets.max_v1_signature_entries,
   );
   if (!entries.ok) return err(mapCentralDirectoryError(entries.error, path));
   const v1 = detectV1Signature(entries.value.entries);
-  if (v1.signers.length > MAX_V1_SIGNERS)
-    return err(v1SignerCapacityError(MAX_V1_SIGNERS));
+  if (v1.signers.length > budgets.max_v1_signers)
+    return err(
+      v1SignerCapacityError(budgets.max_v1_signers, v1.signers.length),
+    );
   const entriesEnd = block?.blockStart ?? tail.centralDirectoryOffset;
   const decoded: DecodedV1Signer[] = [];
   for (const signer of v1.signers)
@@ -614,18 +649,22 @@ const decodeScheme = (
   id: number,
   version: ApkSchemeVersion,
   path: string,
+  budgets: ApkSignatureBudgetValues,
 ): Result<DecodedScheme, AnalysisError> => {
   const pair = block?.pairs.find((p) => p.id === id);
   if (pair === undefined)
     return ok({ present: false, signers: [], uninterpretedBytes: 0 });
-  const signers = decodeSigners(pair.value, version);
+  const signers = decodeSigners(pair.value, version, {
+    maxSigners: budgets.max_signers,
+    maxElements: budgets.max_scheme_elements,
+  });
   if (!signers.ok) return err(mapApkSchemeError(signers.error, version, path));
   const decoded: DecodedSigner[] = [];
   for (const signer of signers.value.signers) {
     const rotation =
       version === "v2"
         ? ok({ present: false } as const)
-        : lineageOf(signer, version);
+        : lineageOf(signer, version, budgets.max_lineage_nodes);
     if (!rotation.ok)
       return err(mapApkSchemeError(rotation.error, version, path));
     decoded.push({ signer, rotation: rotation.value });

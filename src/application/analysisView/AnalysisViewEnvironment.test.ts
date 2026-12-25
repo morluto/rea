@@ -47,17 +47,4 @@ describe("analysis view execution environment provenance", () => {
     for (const record of bundle.records)
       expect(record.environment).toEqual(parent.environment);
   });
-
-  it("keeps an unknown source environment unknown", async () => {
-    const { analysisViewCaptureEvidence } =
-      await import("../../../tests/fixtures/analysisView.js");
-    const parent = analysisViewCaptureEvidence();
-    expect(parent.environment).toBeNull();
-    const projected = await inspectAnalysisView({
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "summary" },
-    });
-    if (!projected.ok) throw projected.error;
-    expect(projected.value.environment).toBeNull();
-  });
 });

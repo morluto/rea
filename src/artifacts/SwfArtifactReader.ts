@@ -10,6 +10,7 @@ import {
 import { err, ok } from "../domain/result.js";
 import { createSwfDecoder, type SwfMovie } from "../domain/swfMovie.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import {
   DecodedRegionArtifactReader,
   type RegionDecoding,
@@ -73,7 +74,13 @@ const swfRegions = (
         bytes,
       }),
     ),
-    coverage: { status: "complete", limitations: [] },
+    coverage: readerCoverageFromLimitations(
+      movie.trailing.bytes === 0
+        ? []
+        : [
+            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+          ],
+    ),
   }),
 });
 

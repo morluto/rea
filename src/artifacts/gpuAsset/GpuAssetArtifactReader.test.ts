@@ -1046,3 +1046,33 @@ describe("GPU asset root inventory", () => {
     });
   });
 });
+
+describe("KTX mip padding", () => {
+  it.each([
+    ["little-endian", true, [0x41], 1, 1],
+    ["big-endian", false, [0x41, 0x42], 2, 0],
+  ] as const)(
+    "reports nonzero %s mip padding as unknown coverage",
+    async (_order, littleEndian, hidden, count, skipped) => {
+      const clean = ktxPalettedFixture(0x8b95, littleEndian);
+      const paddingStart = 68 + 256 * 3 + 5;
+      expect(clean.length - paddingStart).toBe(3);
+      const before = await read("ktx", clean);
+      expect(before.coverage).toMatchObject([{ status: "complete" }]);
+
+      const first = paddingStart + skipped;
+      const dirty = Buffer.from(clean);
+      dirty.set(hidden, first);
+      const after = await read("ktx", dirty);
+      expect(entryRegions(after.entries)).toEqual(entryRegions(before.entries));
+      expect(after.coverage).toMatchObject([
+        {
+          status: "unknown",
+          limitations: expect.arrayContaining([
+            `${String(count)} nonzero byte(s) in KTX mip padding, the first at offset ${String(first)}, were not exposed as entries.`,
+          ]),
+        },
+      ]);
+    },
+  );
+});
