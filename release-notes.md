@@ -429,6 +429,7 @@
 * **artifacts:** account for UASTC KTX2 mip padding from the DFD ([#20379](https://github.com/morluto/rea/issues/20379)) ([e0388d4](https://github.com/morluto/rea/commit/e0388d49dbd37b2aa40e0370e0717d194d12241f))
 * **artifacts:** account for XAR header and TOC extents in pkg coverage ([#19865](https://github.com/morluto/rea/issues/19865)) ([b24bdca](https://github.com/morluto/rea/commit/b24bdca2c6f3a35c3caf5269157de36067fcb324))
 * **artifacts:** account in-pack bytes the Godot PCK directory does not claim ([#19733](https://github.com/morluto/rea/issues/19733)) ([4df6d6a](https://github.com/morluto/rea/commit/4df6d6a2ab0ec83a090d8db72b88f6560bf82f47))
+* **artifacts:** cancel clustering provenance collection ([#24704](https://github.com/morluto/rea/issues/24704)) ([47dd0a7](https://github.com/morluto/rea/commit/47dd0a7e6481c505e8bfb67a364922b5578a0afd))
 * **artifacts:** cancel readers waiting for shared file admission ([#24572](https://github.com/morluto/rea/issues/24572)) ([6b9d212](https://github.com/morluto/rea/commit/6b9d212134751860b968bcc4af3434daafb9c0c2))
 * **artifacts:** cancel requests waiting on shared file cleanup ([#24584](https://github.com/morluto/rea/issues/24584)) ([347bd50](https://github.com/morluto/rea/commit/347bd5097e1d84117339868a2f2c48f132566673))
 * **artifacts:** decode Local DateTime boundary values ([#18721](https://github.com/morluto/rea/issues/18721)) ([77992de](https://github.com/morluto/rea/commit/77992de185d84860bfb3c194769a7c15fcf06f2c))
@@ -1879,6 +1880,7 @@
 * **swf:** reject a DefineButton2 record list cut before its terminator ([#24373](https://github.com/morluto/rea/issues/24373)) ([e7455d8](https://github.com/morluto/rea/commit/e7455d8b6a428159440293992e76ce4cbf574533))
 * **swf:** reject DefineButton2 actions behind an invalid record list ([#24490](https://github.com/morluto/rea/issues/24490)) ([9014bf7](https://github.com/morluto/rea/commit/9014bf7c67d50247ab83eb2bf5ccc116e71a34c1))
 * **swf:** reject reserved DefineButton2 header bits ([#24681](https://github.com/morluto/rea/issues/24681)) ([0618e12](https://github.com/morluto/rea/commit/0618e12923d4639c87aa2a65d4b8cc5562227cb5))
+* **swf:** reject reserved SoundStreamHead header bits ([#24695](https://github.com/morluto/rea/issues/24695)) ([69a8a8c](https://github.com/morluto/rea/commit/69a8a8c56f3437d178484e442e68e5b0d66d0f1f))
 * **swf:** report a CWS body cut before its zlib stream ends as truncated ([#20870](https://github.com/morluto/rea/issues/20870)) ([d9e5698](https://github.com/morluto/rea/commit/d9e56987acc3b12d18bffd0a638a9f9feefb1b2f))
 * **swf:** report a signature cut before its last byte as truncated ([#21580](https://github.com/morluto/rea/issues/21580)) ([ce0ba6d](https://github.com/morluto/rea/commit/ce0ba6d40201903430f40cadc261505c8815fda3))
 * **swf:** report the handler offset for hidden AVM2 catch types ([#23743](https://github.com/morluto/rea/issues/23743)) ([cef971c](https://github.com/morluto/rea/commit/cef971c2c5feb09173a7b441c196e84d43bb192d))
@@ -3952,6 +3954,7 @@
 * **website:** remove styles for retired markup ([#18663](https://github.com/morluto/rea/issues/18663)) ([beb1c3b](https://github.com/morluto/rea/commit/beb1c3bc8634bcd582b42fcd2d190975bbde286a))
 * **xar:** share file name refusal projection ([#18535](https://github.com/morluto/rea/issues/18535)) ([3127c40](https://github.com/morluto/rea/commit/3127c40b6143f39b8da31ccb1ed724f297b0ff31))
 * **xml:** share direct text and CDATA collection ([#18882](https://github.com/morluto/rea/issues/18882)) ([b25da8f](https://github.com/morluto/rea/commit/b25da8f213e340d474ad849cd7516ce8223faa8b))
+* **zip:** name reader limits, file ownership and member policies ([#24696](https://github.com/morluto/rea/issues/24696)) ([9476399](https://github.com/morluto/rea/commit/9476399724ab8e4e1947fb0e349afc8b8708b2f1))
 * **zip:** reuse package path normalization ([#18887](https://github.com/morluto/rea/issues/18887)) ([5febd16](https://github.com/morluto/rea/commit/5febd1608aaabe3874479004cd8df80f3bc2131f))
 
 
@@ -5372,6 +5375,7 @@
 * **setup:** share stale launcher refresh checks ([#18534](https://github.com/morluto/rea/issues/18534)) ([784b521](https://github.com/morluto/rea/commit/784b521d36dd61253a1cb98ea7c8c3afc4c677a2))
 * **setup:** share the configuration failure projection fixture ([#18524](https://github.com/morluto/rea/issues/18524)) ([bd37852](https://github.com/morluto/rea/commit/bd37852b2a3b012e66fed987b046c1b2d01872a4))
 * **setup:** share the Cursor JSON registration fixture ([#18596](https://github.com/morluto/rea/issues/18596)) ([a2ffda6](https://github.com/morluto/rea/commit/a2ffda6c83566873a88997286d92f14e915801a6))
+* **setup:** share the DeepSeek Harness file setup ([#24702](https://github.com/morluto/rea/issues/24702)) ([084a2ac](https://github.com/morluto/rea/commit/084a2ac0c556f1b64b941ae160b80f021738c69a))
 * **setup:** share the delegated cleanup fixture ([#18532](https://github.com/morluto/rea/issues/18532)) ([1bb6b6b](https://github.com/morluto/rea/commit/1bb6b6bdd5fe9de050dc31a4d82114eb30aad808))
 * **setup:** share the installed package bin fixture ([#18516](https://github.com/morluto/rea/issues/18516)) ([f2cf1c6](https://github.com/morluto/rea/commit/f2cf1c694d488e98690de24152ffca4aed1413ab))
 * **setup:** share the mise package installation fixture ([#18514](https://github.com/morluto/rea/issues/18514)) ([84a535d](https://github.com/morluto/rea/commit/84a535d6aba1256365be7875cdc054df9a3487e0))
