@@ -12,6 +12,10 @@ import type {
 import { fileURLToPath } from "node:url";
 import { readDesktopBuildFacts } from "./desktop/DesktopBuildDoctorFacts.js";
 import {
+  ASC_DOCTOR_SETTINGS,
+  inspectAscProvider,
+} from "./android/AscDoctor.js";
+import {
   JADX_DOCTOR_SETTINGS,
   inspectJadxProvider,
 } from "./android/JadxDoctor.js";
@@ -236,6 +240,7 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ghidra: GHIDRA_DOCTOR_SETTINGS,
   ida: IDA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
+  asc: ASC_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
 };
 
@@ -294,6 +299,7 @@ const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
   ghidra: "GHIDRA_INSTALL_DIR",
   ida: "REA_IDA_MCP_CONFIG",
   jadx: "REA_JADX_MCP_JAR",
+  asc: "REA_ASC_PYTHON",
   kuna: "REA_KUNA_COMMAND",
 };
 
@@ -626,6 +632,12 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
+      const ascUnresolved = unresolvedProvider(
+        "asc",
+        unresolved,
+        inspectionEnvironment,
+        platform,
+      );
       const kunaUnresolved = unresolvedProvider(
         "kuna",
         unresolved,
@@ -665,6 +677,16 @@ export const createSystemDoctorHost = (
           ? Promise.resolve(jadxUnresolved)
           : withProbeResourceScope(resourceScope, "jadx-doctor", (probeScope) =>
               inspectJadxProvider(
+                inspectionEnvironment,
+                probeScope,
+                host,
+                inspectionSignal,
+              ),
+            ),
+        ascUnresolved !== undefined
+          ? Promise.resolve(ascUnresolved)
+          : withProbeResourceScope(resourceScope, "asc-doctor", (probeScope) =>
+              inspectAscProvider(
                 inspectionEnvironment,
                 probeScope,
                 host,

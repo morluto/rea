@@ -1428,3 +1428,60 @@ it("refuses inner class raw names that do not align with display names", async (
     ),
   ).rejects.toMatchObject({ _tag: "AnalysisOutputError" });
 });
+
+it("excludes the explicit backend routing field from the JNI selection", async () => {
+  const tools: JadxToolPort = {
+    listClasses: () => Promise.reject(new Error("unexpected class query")),
+    json: () => Promise.reject(new Error("unexpected JADX JSON call")),
+    text: () => Promise.reject(new Error("unexpected JADX text call")),
+  };
+  const result = await analyzeJadxRequest(
+    tools,
+    {
+      operation: "inspect_android_jni_bindings",
+      input: { path: "/fixture.apk", backend: "jadx" },
+    },
+    {
+      loaded: undefined,
+      engine,
+      jni: {
+        apkSha256: "b".repeat(64),
+        inventory: () =>
+          Promise.resolve({
+            scope: "apk-root-dex-declarations",
+            methods: [],
+            coverage: {
+              status: "complete",
+              dex_entries: 0,
+              examined_dex_entries: 0,
+              examined_classes: 0,
+              examined_methods: 0,
+            },
+            unknowns: [],
+            manifest_splits: {
+              status: "observed",
+              required_split_types: [],
+              split_required: false,
+            },
+          }),
+        libraries: () =>
+          Promise.resolve({
+            libraries: [],
+            inventory: {
+              status: "complete",
+              examined_entries: 0,
+              selected_libraries: 0,
+              unknowns: [],
+            },
+          }),
+      },
+    },
+  );
+  const report =
+    androidResultSchemas.inspect_android_jni_bindings.parse(result);
+  expect(report.selection).toEqual({});
+  expect(report.apk).toEqual({
+    path: "/fixture.apk",
+    sha256: "b".repeat(64),
+  });
+});

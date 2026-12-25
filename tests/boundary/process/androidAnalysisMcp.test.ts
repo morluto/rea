@@ -1,4 +1,7 @@
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import {
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -7,6 +10,7 @@ import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mj
 import { z } from "zod";
 import { access } from "node:fs/promises";
 import { ANDROID_TOOL_CONTRACTS } from "../../../src/contracts/android/androidToolContracts.js";
+import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
 import { JADX_RELEASE } from "../../../src/android/JadxRelease.js";
 import { packagedJadxBridgeIdentity } from "../../support/packagedJadxBridge.js";
 import { androidPartialObservationSchema } from "../../../src/domain/android/androidPartialObservation.js";
@@ -177,6 +181,55 @@ it("publishes and executes all APK contracts with inline Evidence and no active 
   expect(launches).toHaveLength(1);
   await close();
   await expectProviderLaunchCleanup(launches);
+});
+
+test("keeps explicit JADX backend out of the JNI selection through public MCP", async () => {
+  const { provider, apk, launches } = await createJadxProtocolFixture();
+  const session = createTestBinarySession(() => {
+    throw new Error("APK analysis must not acquire a deep binary provider");
+  });
+  const { client, close } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "android-jni-backend-regression", version: "1" },
+    serverOptions: { androidAnalysis: provider },
+  });
+  try {
+    const definition = (await client.listTools()).tools.find(
+      (tool) => tool.name === "inspect_android_jni_bindings",
+    );
+    if (definition === undefined)
+      throw new Error("Missing JNI tool definition");
+    const validateOutput = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+    }).compile(canonicalOutputSchema(definition.name));
+    const call = async (extra: Record<string, unknown>) => {
+      const response = await client.callTool(
+        {
+          name: "inspect_android_jni_bindings",
+          arguments: { path: apk, detail: "complete", ...extra },
+        },
+        { toolDefinition: withCanonicalOutputSchema(definition) },
+      );
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      expect(validateOutput(response.structuredContent)).toBe(true);
+      const evidence = parseEvidence(response.structuredContent);
+      const report = androidResultSchemas.inspect_android_jni_bindings.parse(
+        evidence.normalized_result,
+      );
+      return { evidence, report };
+    };
+    const omitted = await call({});
+    const explicit = await call({ backend: "jadx" });
+    expect(explicit.evidence.provider.id).toBe("jadx");
+    expect(explicit.report.selection).toEqual({});
+    expect(explicit.evidence.normalized_result).toEqual(
+      omitted.evidence.normalized_result,
+    );
+  } finally {
+    await close();
+    await expectProviderLaunchCleanup(launches);
+  }
 });
 
 test.each([

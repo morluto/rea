@@ -28,6 +28,7 @@ export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
     ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
       (name) => `package/bridge/ghidra/${name}`,
     ),
+    "package/bridge/android/rea_asc.py",
   ]) {
     if (!packedFiles.includes(path)) throw new Error(`package omitted ${path}`);
   }
@@ -64,5 +65,6 @@ export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
     tarball,
     packedHopperBridge,
     packedHexRaysBridge,
+    "package/bridge/android/rea_asc.py",
   ]);
 }

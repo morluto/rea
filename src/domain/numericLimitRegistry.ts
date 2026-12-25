@@ -15,6 +15,38 @@ export interface NumericLimitRegistryEntry {
 
 export const NUMERIC_LIMIT_REGISTRY = [
   {
+    name: "REA_ASC_MAX_APK_BYTES",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "construction",
+    reason:
+      "Bounds each APK admitted to the optional DroidASC provider. The value comes from the provider environment and is not a runtime analysis setting, so changing it requires a new REA process.",
+  },
+  {
+    name: "REA_ASC_MAX_DEX_BYTES",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "construction",
+    reason:
+      "Bounds total expanded root DEX bytes admitted to the optional DroidASC worker. It is a restart-only launch control, not a runtime analysis setting.",
+  },
+  {
+    name: "REA_ASC_MAX_OUTPUT_BYTES",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "construction",
+    reason:
+      "Bounds the optional DroidASC worker JSON output and owned-command retained output. It comes from the launch environment, so changing it requires a new REA process.",
+  },
+  {
+    name: "REA_ASC_OPERATION_TIMEOUT_MS",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "construction",
+    reason:
+      "Bounds each optional DroidASC worker invocation and queued request deadline. The provider reads its launch environment rather than a runtime analysis setting.",
+  },
+  {
     name: "REA_DEBUGGER_MAX_PENDING_COMMANDS",
     update_mode: "restart",
     policy: "restart-only",

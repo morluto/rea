@@ -1,6 +1,9 @@
 import type { z } from "zod";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
-import { androidResultSchemas } from "../domain/android/androidAnalysis.js";
+import {
+  androidJniSelectionFromInput,
+  androidResultSchemas,
+} from "../domain/android/androidAnalysis.js";
 import {
   type AndroidMappingQuery,
   type AndroidMappingSource,
@@ -477,10 +480,10 @@ export const analyzeJadxRequest = async (
       );
     const inventory = await context.jni.inventory();
     const libraries = await context.jni.libraries();
-    const { path, ...selection } = request.input;
+    const { path } = request.input;
     const projected = projectAndroidJniBindings({
       apk: { path, sha256: context.jni.apkSha256 },
-      selection,
+      selection: androidJniSelectionFromInput(request.input),
       inventory,
       libraries: libraries.libraries,
       libraryInventory: libraries.inventory,

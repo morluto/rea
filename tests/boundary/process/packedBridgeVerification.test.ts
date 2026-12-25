@@ -42,6 +42,7 @@ const packedFiles = [
   ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
     (name) => `package/bridge/ghidra/${name}`,
   ),
+  "package/bridge/android/rea_asc.py",
 ];
 const validSource =
   '# Unicode source: 雨\nraise RuntimeError("Packed source must never execute")\n';
@@ -98,6 +99,7 @@ it("parses packed Python without executing it or extracting archive members", as
     input.tarball,
     hopper,
     hexRays,
+    "package/bridge/android/rea_asc.py",
   ]);
   expect(await readdir(input.workspace)).toEqual(["caller-owned.txt"]);
   expect(await readFile(sentinel, "utf8")).toBe("preserved\n");
@@ -232,7 +234,7 @@ it("parses only the last occurrence of each packed Python source", async () => {
   );
 });
 
-it.each([hopper, hexRays])(
+it.each([hopper, hexRays, "package/bridge/android/rea_asc.py"])(
   "reports invalid packed Python syntax in %s",
   async (member) => {
     const input = await fixture("def broken(:\n", false, member);

@@ -4,6 +4,7 @@ import { OwnedMcpClient } from "../process/OwnedMcpClient.js";
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
 import type { AndroidAnalysisExecution } from "../ports/android/AndroidAnalysisPort.js";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
+import { androidJniSelectionFromInput } from "../domain/android/androidAnalysis.js";
 import {
   type AndroidMappingSource,
   androidMappingLimitations,
@@ -137,23 +138,8 @@ export class JadxSession {
     this.#observedCalls = [];
     this.#jniObservation = undefined;
     if (request.operation === "inspect_android_jni_bindings") {
-      const selected = request.input;
       this.#jniObservation = {
-        selection: {
-          ...(selected.class_name === undefined
-            ? {}
-            : { class_name: selected.class_name }),
-          ...(selected.method_names === undefined
-            ? {}
-            : { method_names: selected.method_names }),
-          ...(selected.descriptors === undefined
-            ? {}
-            : { descriptors: selected.descriptors }),
-          ...(selected.abis === undefined ? {} : { abis: selected.abis }),
-          ...(selected.library_paths === undefined
-            ? {}
-            : { library_paths: selected.library_paths }),
-        },
+        selection: androidJniSelectionFromInput(request.input),
         native_inventory: null,
         libraries: null,
       };

@@ -191,6 +191,8 @@ export const ENTRY_FILES = Object.freeze(
       resources: ["index.ts"],
       adb: ["AdbProvider.ts", "AdbProviderIdentity.ts"],
       android: [
+        "AscDoctor.ts",
+        "AscProvider.ts",
         "JadxDoctor.ts",
         "JadxMcpTransport.ts",
         "JadxProvider.ts",

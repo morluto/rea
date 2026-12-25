@@ -14,6 +14,7 @@ import { dexDescriptorSchema } from "./dexTypes.js";
 import {
   androidJniSelectionSchema,
   androidJniReportSchema,
+  type AndroidJniSelection,
 } from "./androidJniBindings.js";
 import { androidJniViewRequestSchema } from "./androidJniQuery.js";
 import { androidReferencesViewSchema } from "./androidReferencesQuery.js";
@@ -23,6 +24,12 @@ const target = {
   path: localPathStringSchema.describe(
     "Local APK path; the target is never executed",
   ),
+  backend: z
+    .enum(["jadx", "asc"])
+    .optional()
+    .describe(
+      "Explicit Android backend; omitted keeps JADX. ASC currently supports class discovery only and does not fall back to JADX.",
+    ),
 };
 const classTarget = {
   ...target,
@@ -93,6 +100,22 @@ export const androidInputSchemas = {
       ),
   }),
 } as const;
+
+export const androidJniSelectionFromInput = (
+  input: z.infer<typeof androidInputSchemas.inspect_android_jni_bindings>,
+): AndroidJniSelection => ({
+  ...(input.class_name === undefined ? {} : { class_name: input.class_name }),
+  ...(input.method_names === undefined
+    ? {}
+    : { method_names: input.method_names }),
+  ...(input.descriptors === undefined
+    ? {}
+    : { descriptors: input.descriptors }),
+  ...(input.abis === undefined ? {} : { abis: input.abis }),
+  ...(input.library_paths === undefined
+    ? {}
+    : { library_paths: input.library_paths }),
+});
 
 export const androidPackageInspectionInputSchema =
   androidInputSchemas.inspect_android_package
@@ -246,6 +269,23 @@ const engine = z.strictObject({
   heap_limit_mib: z.int().positive().nullable(),
 });
 const common = { engine };
+const classSearchResult = z.strictObject({
+  ...common,
+  query: z.string(),
+  total_classes: z.int().nonnegative(),
+  matches: z.array(z.string()),
+  next_offset: z
+    .int()
+    .nonnegative()
+    .nullable()
+    .describe(
+      "Offset of the next page of matches; null when no match follows this page",
+    ),
+  duplicate_names: z.array(
+    z.strictObject({ name: z.string(), occurrences: z.int().min(2) }),
+  ),
+  coverage: knownCoverageStatusSchema,
+});
 
 const methodInspectionIdentity = {
   ...common,
@@ -271,26 +311,16 @@ export const androidResultSchemas = {
     resource_count: z.int().nonnegative(),
     signature_verification: z.literal("not_performed"),
   }),
-  search_android_classes: z.strictObject({
-    ...common,
-    query: z.string(),
-    total_classes: z.int().nonnegative(),
-    matches: z.array(z.string()),
-    next_offset: z
-      .int()
-      .nonnegative()
-      .nullable()
-      .describe(
-        "Offset of the next page of matches; null when no match follows this page",
-      ),
-    duplicate_names: z.array(
-      z.strictObject({
-        name: z.string(),
-        occurrences: z.int().min(2),
-      }),
-    ),
-    coverage: knownCoverageStatusSchema,
-  }),
+  search_android_classes: z.union([
+    classSearchResult,
+    classSearchResult.extend({
+      inventory_kind: z
+        .literal("dex_definitions")
+        .describe(
+          "ASC inventories raw DEX definitions including inner/synthetic classes, not JADX top-level aliases. Omitted preserves the existing JADX inventory.",
+        ),
+    }),
+  ]),
   inspect_android_class: z.strictObject({
     ...common,
     class_name: z.string(),
