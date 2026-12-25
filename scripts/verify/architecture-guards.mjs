@@ -98,7 +98,7 @@ check(
     ({ content }) =>
       content.includes("true") && /complete|exhaustive/iu.test(content),
   ),
-  /\b(?:complete|exhaustive|\w+Complete|\w+Exhaustive|\w+_complete|\w+_exhaustive)\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
+  /\b(?:complete|exhaustive|\w+(?:Complete|Exhaustive|_complete|_exhaustive))\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
 );
 
 check(
