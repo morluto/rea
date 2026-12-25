@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
   parameterBudgetLimitFor,
@@ -40,6 +41,11 @@ export const mapSoliditySourceInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute path to a caller-selected solc Standard JSON output file",
   ),
+  expected_sha256: digestSchema
+    .optional()
+    .describe(
+      "SHA-256 of the exact full compiler output from a trusted build record",
+    ),
   source_unit: z
     .string()
     .min(1)
@@ -73,7 +79,7 @@ export const mapSoliditySourceInputSchema = z.strictObject({
     )
     .optional()
     .describe(
-      "Local source files to compare with the compiler metadata. Lines and snippets need a verified file.",
+      "Local source files to compare with compiler metadata. Attribution is unverified unless the compiler output matches expected_sha256.",
     ),
   max_artifact_bytes: parameterBudgetSchema(
     BUDGETS.max_artifact_bytes,

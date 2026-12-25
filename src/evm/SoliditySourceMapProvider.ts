@@ -55,10 +55,10 @@ const NARROW_OUTPUT_SELECTION =
   "Recompile with outputSelection limited to the selected contract's metadata, evm.bytecode and evm.deployedBytecode.";
 
 const LIMITATIONS = [
-  "Positions are what the compiler attributed to each instruction. They are not runtime observations or decompiled pseudocode, and optimized or viaIR maps can be coarse.",
+  "The selected source map supplies these positions. Optimized or viaIR maps can be coarse.",
   "A modifier depth of 0 does not prove that no modifier applies: viaIR output can report 0 throughout.",
   "PCs refer to the bytecode object in this artifact. A deployed contract can differ, and no on-chain code was compared.",
-  "Entry and instruction counts catch only some mismatched maps. An artifact edited to be inconsistent is not detected.",
+  "Aligned instruction and map entry counts describe layout. Source-map attribution depends on the provenance of the compiler output.",
 ] as const;
 
 interface SelectedFile {
@@ -144,6 +144,31 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
     try {
       return await this.#resources.run(async () => {
         const artifact = await read(artifactFile);
+        const { expected_sha256 } = input;
+        if (
+          expected_sha256 !== undefined &&
+          expected_sha256 !== artifact.identity.sha256
+        )
+          throw new AnalysisInputError(
+            OPERATION,
+            {
+              conformsToInputContract: true,
+              userMessage:
+                "The compiler output does not match the expected SHA-256.",
+              remediationAction:
+                "Select the original compiler output from the trusted build record and retry with the same expected_sha256.",
+            },
+            [
+              {
+                path: ["expected_sha256"],
+                reason: "invalid_value",
+                expected: expected_sha256,
+                observed: artifact.identity.sha256,
+                message:
+                  "The selected compiler output has a different SHA-256.",
+              },
+            ],
+          );
         const compilerOutput = parsedCompilerOutput(
           input.path,
           await parseJson(artifact.bytes),
@@ -166,6 +191,8 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
           sourceUnit: input.source_unit,
           contract: input.contract,
           code: input.code,
+          artifactBinding:
+            expected_sha256 === undefined ? "unverified" : "matched",
           pcs: input.pcs,
           suppliedSources: new Map(
             supplied.map(({ name, bytes }) => [name, bytes]),
@@ -193,7 +220,14 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
             path: supplied[index]!.path,
             ...supplied[index]!.identity,
           })),
-          limitations: [...LIMITATIONS],
+          limitations: [
+            ...LIMITATIONS,
+            ...(expected_sha256 === undefined
+              ? [
+                  "Supply expected_sha256 from a trusted build record to verify the compiler output used for these candidate snippets.",
+                ]
+              : []),
+          ],
         });
       });
     } catch (cause) {

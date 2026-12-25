@@ -68,6 +68,22 @@ let
     cmp user.json .claude.json
     test -s "$HOME/.claude/skills/reverse-engineer-anything/SKILL.md"
   '';
+  localRelease =
+    selected:
+    pkgs.writeText "rea-profile-flake.nix" ''
+      {
+        outputs = { self }: {
+          packages.${pkgs.stdenv.hostPlatform.system}.default = derivation {
+            name = "rea";
+            system = "${pkgs.stdenv.hostPlatform.system}";
+            builder = builtins.storePath "${pkgs.bash}" + "/bin/bash";
+            args = [ "-ec" "exec $core/bin/ln -s $selected $out" ];
+            core = builtins.storePath "${pkgs.coreutils}";
+            selected = builtins.storePath "${selected}";
+          };
+        };
+      }
+    '';
   generations = pkgs.writeShellScript "rea-generations" ''
     set -euo pipefail
     trap 'echo "REA profile generation check failed at line $LINENO" >&2' ERR
@@ -75,7 +91,10 @@ let
     profile() {
       nix --offline --extra-experimental-features "nix-command flakes" profile "$@"
     }
-    profile add ${package}
+    mkdir rea
+    cat ${localRelease package} > rea/flake.nix
+    profile add --impure "path:$HOME/rea"
+    profile list --json | jq -e '.elements | keys == ["rea"]'
     cli="$HOME/.nix-profile/bin/rea"
     test "$cli" -ef ${package}/bin/rea
     mkdir -p .local/bin
@@ -104,7 +123,9 @@ let
       jq -e '.status == "ready" and .appliedActions == []' again.json
       sha256sum -c configs
     }
-    profile add --priority 1 ${nextRea}
+    cat ${localRelease nextRea} > rea/flake.nix
+    profile upgrade --impure rea
+    profile list --json | jq -e '.elements | keys == ["rea"]'
     verify ${nextRea}
     profile rollback
     verify ${package}

@@ -381,8 +381,9 @@ const invalidInput = (
   operation: string,
   input: unknown,
   issues: readonly z.core.$ZodIssue[],
+  schema?: z.ZodType,
 ): Result<never, AnalysisInputError> =>
-  err(analysisInputErrorFromIssues(operation, issues, input));
+  err(analysisInputErrorFromIssues(operation, issues, input, { schema }));
 
 export const searchGuidance = async (
   input: unknown,
@@ -400,7 +401,12 @@ const searchGuidanceInScope = async (
 > => {
   const parsed = searchGuidanceInputSchema.safeParse(input);
   if (!parsed.success)
-    return invalidInput("search_guidance", input, parsed.error.issues);
+    return invalidInput(
+      "search_guidance",
+      input,
+      parsed.error.issues,
+      searchGuidanceInputSchema,
+    );
   const invalidCursor = (message: string) =>
     invalidInput("search_guidance", input, [
       { code: "custom", path: ["cursor"], message },
@@ -656,7 +662,12 @@ const readGuidanceSectionInScope = async (
 > => {
   const parsed = readGuidanceSectionInputSchema.safeParse(input);
   if (!parsed.success)
-    return invalidInput("read_guidance_section", input, parsed.error.issues);
+    return invalidInput(
+      "read_guidance_section",
+      input,
+      parsed.error.issues,
+      readGuidanceSectionInputSchema,
+    );
   const identity = decodeLocator(parsed.data.locator);
   if (identity === undefined)
     return invalidInput("read_guidance_section", input, [

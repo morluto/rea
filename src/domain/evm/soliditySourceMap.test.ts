@@ -43,6 +43,7 @@ const request = (
   sourceUnit: UNIT,
   contract: "Probe",
   code: "deployed",
+  artifactBinding: "matched",
   pcs,
   ipfsCid: () => "recorded",
   suppliedSources: new Map(

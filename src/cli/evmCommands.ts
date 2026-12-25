@@ -78,6 +78,10 @@ export const registerEvmCommands = (
         source_unit: { description: "Source unit name under contracts" },
         contract: { description: "Contract name in that source unit" },
         code: { description: "Bytecode to map: creation or deployed" },
+        expected_sha256: {
+          description:
+            "SHA-256 of the exact compiler output from a trusted build record",
+        },
         pcs: { description: "Byte PC to map; repeat for more" },
         sources: {
           description:

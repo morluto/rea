@@ -31,9 +31,17 @@ const amfValue = z.strictObject({
   parent: z.int().nonnegative().nullable(),
   key: z.union([z.string(), z.int().nonnegative()]).nullable(),
   encoding: z.literal(3).exactOptional(),
+  fixed: z.boolean().exactOptional(),
+  type_name: z.string().exactOptional(),
+  weak_keys: z.boolean().exactOptional(),
   kind: z.enum([
     "integer",
     "byte-array",
+    "vector-int",
+    "vector-uint",
+    "vector-double",
+    "vector-object",
+    "dictionary",
     "xml-document",
     "number",
     "boolean",
@@ -91,6 +99,7 @@ export const swfSoundMetadataSchema = z.strictObject({
   sample_bits: z.literal([8, 16]),
   channels: z.literal([1, 2]),
   sample_count: z.int().min(0).max(0xffff_ffff),
+  wave_rate_hz: z.literal([5512, 11025, 22050, 44100]).exactOptional(),
   seek_samples: z.int().min(-32768).max(32767).nullable(),
 });
 export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;

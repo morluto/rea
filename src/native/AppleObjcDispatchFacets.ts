@@ -36,11 +36,24 @@ export interface ObjcDispatchReaders {
   location(address: bigint): ResolvedMetadataLocation;
   evidence(address: bigint, description: string): BinaryMetadataEvidence;
   offset(address: bigint, size?: number): number;
+  isZeroFill(address: bigint, size: number): boolean;
 }
 
 const decoded = { status: "decoded" as const, reason: null };
 const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
 const RO_META = 1;
+
+const readIvarOffset = (
+  read: ObjcDispatchReaders,
+  storage: bigint,
+): number | null => {
+  try {
+    return read.u32(storage);
+  } catch (cause: unknown) {
+    if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+    return read.isZeroFill(storage, 4) ? 0 : null;
+  }
+};
 
 const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
   const ro = read.pointer(address + 32n) & ~7n;
@@ -377,14 +390,9 @@ export const decodeObjcDispatchFacets = (input: {
         }
         const entry = ivarList + 8n + BigInt(index * stride);
         const encodedOffset = read.pointer(entry);
-        let value: number | null = null;
-        try {
-          value = read.u32(encodedOffset);
-        } catch (cause: unknown) {
-          if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-          void cause;
+        const value = readIvarOffset(read, encodedOffset);
+        if (value === null)
           failures.push(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
-        }
         const ivarName = read.string(read.pointer(entry + 8n));
         if (ivarName.length === 0)
           throw malformedInput("macho", "Objective-C ivar has an empty name");
