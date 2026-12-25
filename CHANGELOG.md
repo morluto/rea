@@ -2013,6 +2013,8 @@
 
 - Read Charles Proxy HAR exports that write null for missing text such as the redirect URL, instead of refusing the whole capture. The nulls stay in the report. Thanks @mvanhorn.
 
+- Read Firefox HAR exports that contain cached (`304`) responses or requests answered from its own cache, instead of refusing the whole capture. The report keeps the values that Firefox wrote. Thanks @Plastic-time.
+
 - Report invalid MCP arguments under their exact field names, including names with whitespace, and preserve tool errors after execution starts. [#19722](https://github.com/morluto/rea/pull/19722). Thanks @WoWHellgarve-HolyDeeW.
 
 - Preserve the error code, reason, and recovery action when an MCP tool fails after admission. [#23490](https://github.com/morluto/rea/pull/23490). Thanks @Unknown420-alt.
