@@ -7,8 +7,11 @@ import {
   artifactReadBudgetConstraint,
   closeArtifactScope,
   ArtifactReaderFailure,
+  readAdmittedRange,
   withStableArtifactHandle,
   ArtifactResourceScope,
+  type StableArtifactFileSystem,
+  type StableArtifactHandle,
 } from "../../resources/index.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -34,6 +37,11 @@ const PE_HEADER_PREFIX_BYTES = 4096;
 export class PeCertificatesProvider implements PeCertificatesPort {
   readonly identity = PE_CERTIFICATES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
+  readonly #fileSystem: StableArtifactFileSystem | undefined;
+
+  constructor(options?: { readonly fileSystem?: StableArtifactFileSystem }) {
+    this.#fileSystem = options?.fileSystem;
+  }
 
   close(): Promise<void> {
     return closeArtifactScope(
@@ -60,14 +68,30 @@ export class PeCertificatesProvider implements PeCertificatesPort {
             retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
             signal: options?.signal,
             resourceScope: this.#resources,
+            ...(this.#fileSystem === undefined
+              ? {}
+              : { fileSystem: this.#fileSystem }),
             onIdentity: (identity) => {
               observed = identity;
             },
           },
-          async (handle) =>
-            ok(
+          async (handle) => {
+            const coveredHandle: StableArtifactHandle = {
+              ...handle,
+              readRange: (offset, length) =>
+                Number.isSafeInteger(offset) &&
+                Number.isSafeInteger(length) &&
+                offset >= 0 &&
+                length >= 0 &&
+                offset + length <= handle.prefix.length
+                  ? Promise.resolve(
+                      handle.prefix.subarray(offset, offset + length),
+                    )
+                  : readAdmittedRange("PE certificate", handle, offset, length),
+            };
+            return ok(
               await parsePeCertificatesFromHandle(
-                handle,
+                coveredHandle,
                 {
                   path: input.path,
                   sha256: handle.sha256,
@@ -75,7 +99,8 @@ export class PeCertificatesProvider implements PeCertificatesPort {
                 },
                 input,
               ),
-            ),
+            );
+          },
         ),
       );
     } catch (cause) {
