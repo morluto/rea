@@ -625,7 +625,7 @@ cliTest(
 );
 
 cliTest(
-  "exports embedded JPEG, PNG and GIF bytes in the CLI and MCP",
+  "exports embedded images and converts lossless bitmaps in the CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-images-");
     const images = embeddedImages();
@@ -635,6 +635,13 @@ cliTest(
         tag(21, Buffer.concat([Buffer.of(20 + i, 0), bytes])),
       ),
       tag(21, unknown),
+      tag(
+        36,
+        Buffer.concat([
+          Buffer.of(23, 0, 5, 2, 0, 1, 0),
+          deflateSync(Buffer.of(255, 22, 44, 88, 128, 64, 32, 16)),
+        ]),
+      ),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -667,7 +674,26 @@ cliTest(
       });
       expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
       const expected = { ...images, bin: unknown };
-      expect(inventory.occurrences).toHaveLength(5);
+      expect(inventory.occurrences).toHaveLength(6);
+      const bitmap = "images/5.png";
+      expect(inventory.occurrences[5]).toMatchObject({
+        logical_path: bitmap,
+        format_metadata: {
+          kind: "swf-image",
+          tag_code: 36,
+          bitmap_format: 5,
+          conversion: "png",
+          image_format: "png",
+          width: 2,
+          height: 1,
+        },
+        source_location: null,
+      });
+      const generated = await readFile(join(cliRoot, bitmap));
+      expect(generated.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect((await readFile(join(mcpRoot, bitmap))).equals(generated)).toBe(
+        true,
+      );
       for (const [i, [ext, data]] of Object.entries(expected).entries()) {
         const name = "images/" + String(i + 1) + "." + ext;
         expect(inventory.occurrences[i + 1]).toMatchObject({
