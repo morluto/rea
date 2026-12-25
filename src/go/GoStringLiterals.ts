@@ -11,7 +11,6 @@ import {
   type GoStringLiterals,
 } from "../domain/go/goBinary.js";
 import {
-  BinaryFormatFailure,
   BinaryMappingFailure,
   BinaryReader,
   createFileMappingIndex,
