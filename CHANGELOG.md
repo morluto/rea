@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require an observed OS build for the rollback fixture verifier to pass. A blank build leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
+
 - Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.
 
 - Analyze large JavaScript bundles with less CPU by not repeating two whole-program checks. Results are unchanged. [#7510](https://github.com/morluto/rea/issues/7510).
