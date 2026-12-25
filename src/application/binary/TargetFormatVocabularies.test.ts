@@ -167,6 +167,7 @@ const TARGETS: TargetFixtures = {
   "source-map": { ...artifact, format: "source-map" },
   uefi: { ...artifact, format: "uefi" },
   evtx: { ...artifact, format: "evtx" },
+  nettrace: { ...artifact, format: "nettrace" },
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },

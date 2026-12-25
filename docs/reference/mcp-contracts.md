@@ -1049,6 +1049,14 @@ and report the unavailable XML. See
 [offline Windows event logs](../guides/data/evtx-archives.md) for coverage,
 record paging, and resource limits.
 
+## Saved .NET trace events
+
+Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
+recorded events and their providers, and reports events the recorder dropped.
+It does not decode payloads or contact a running process. See
+[saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
+loss and coverage.
+
 ## Retained application Evidence inputs
 
 `analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
