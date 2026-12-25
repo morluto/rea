@@ -74,6 +74,7 @@ export const readAndroidJniLibraries = async (input: {
   readonly snapshot: string;
   readonly apkSha256: string;
   readonly selection: AndroidJniSelection;
+  readonly jnaSymbols?: ReadonlySet<string>;
   readonly resources: ArtifactResourceScope;
   readonly signal: AbortSignal;
   readonly interruption: (reason: unknown) => AnalysisError;
@@ -221,6 +222,9 @@ export const readAndroidJniLibraries = async (input: {
               };
               const parsed = await inspectAndroidJniLibrary(bytes, {
                 signal: input.signal,
+                ...(input.jnaSymbols === undefined
+                  ? {}
+                  : { jnaSymbols: input.jnaSymbols }),
                 pause: () => yieldArtifactRead(input.signal),
               });
               throwIfJadxInterrupted(input.signal);
