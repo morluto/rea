@@ -264,7 +264,7 @@ it("keeps a mapped wrapper callback changed by eval beneath a shadowed name", ()
   expect(timers('"use strict";')).toEqual([]);
 });
 
-it("keeps a timer after eval removes a with capture and rebinds the outer callback", () => {
+it("keeps a timer after removing a with capture and assigning the outer callback", () => {
   const timers = (body: string) =>
     analyzeCommonJsSemanticFixture(`
       const { setTimeout } = require("node:timers");
@@ -279,6 +279,10 @@ it("keeps a timer after eval removes a with capture and rebinds the outer callba
   expect(timers('eval("delete require; require = () => {}");')).toEqual([
     { kind: "schedule", method: "setTimeout" },
   ]);
+  expect(timers("delete require; require = () => {};")).toEqual([
+    { kind: "schedule", method: "setTimeout" },
+  ]);
+  expect(timers('{ let require = "code"; require = () => {}; }')).toEqual([]);
 });
 
 it("keeps a timer when a with object gains a callable property", () => {

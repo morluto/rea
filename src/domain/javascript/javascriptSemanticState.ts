@@ -337,7 +337,7 @@ type SemanticBindingLookup =
         | "implicit-arguments";
     };
 
-type SemanticBindingLookupMode = "read" | "lexical-read" | "opaque-write";
+type SemanticBindingLookupMode = "read" | "lexical";
 
 export const semanticBindingLookupFromScope = (
   scope: JavaScriptSemanticScopeState | undefined,
@@ -361,10 +361,10 @@ export const semanticBindingLookupFromScope = (
     if (!scope.bindingsComplete) {
       if (scope.dynamicWithStatement === undefined) return { kind: "unknown" };
       const lookup =
-        mode === "lexical-read"
+        mode === "lexical"
           ? "unknown"
           : semanticWithRequireLookup(state, scope.dynamicWithStatement, name);
-      if (lookup === "captures" && mode === "read") return { kind: "captured" };
+      if (lookup === "captures") return { kind: "captured" };
       if (lookup !== "skips") uncertain = true;
     }
     scope =

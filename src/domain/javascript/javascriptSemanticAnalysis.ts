@@ -2705,9 +2705,8 @@ const addAssignment = (
   const mutation = writeSite ?? initializer;
   if (mutation === null) return;
   const name = typeof target === "string" ? target : target.name;
-  const lookup = semanticBindingLookupFromScope(scope, name, state);
-  if (lookup.kind === "captured" || lookup.kind === "implicit-arguments")
-    return;
+  const lookup = semanticBindingLookupFromScope(scope, name, state, "lexical");
+  if (lookup.kind === "implicit-arguments") return;
   const binding = "binding" in lookup ? lookup.binding : undefined;
   conditionallySkipped ||=
     lookup.kind !== "binding" && lookup.kind !== "ambient";

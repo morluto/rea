@@ -422,12 +422,7 @@ const schedulesWithNonFunctionCallback = (
     )
       return true;
     if (!t.isIdentifier(value)) return false;
-    const lookup = semanticBindingLookupAt(
-      state,
-      value,
-      value.name,
-      "lexical-read",
-    );
+    const lookup = semanticBindingLookupAt(state, value, value.name, "lexical");
     if (lookup.kind !== "binding") return false;
     const { binding } = lookup;
     if (
