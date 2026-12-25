@@ -30,10 +30,19 @@ describe("Shared Storage worklet module load identity", () => {
     `sharedStorage.worklet.addModule = load; ${load};`,
     `sharedStorage.worklet.__proto__.addModule = load; ${load};`,
     `Worklet.prototype.addModule = load; ${load};`,
+    `SharedStorageWorklet.prototype.addModule = load; ${load};`,
     `eval(code); ${load};`,
     `globalThis.sharedStorage = vendor; ${load};`,
     `const sharedStorage = vendor; ${load};`,
   ])("keeps a replaced or unproven API unattributed: %s", (source) => {
     expect(worklets(source)).toEqual([]);
+  });
+
+  it("keeps CSS worklet loads when the Shared Storage prototype changes", () => {
+    expect(
+      worklets(
+        'SharedStorageWorklet.prototype.addModule = load; CSS.paintWorklet.addModule(new URL("./paint.js", import.meta.url));',
+      ),
+    ).toEqual(["./paint.js"]);
   });
 });

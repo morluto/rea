@@ -90,7 +90,12 @@ const isSharedStorageWorkletReceiver = (
     "worklet",
     "__proto__",
     "addModule",
-  ]);
+  ]) &&
+  !prototypeMemberMayHaveChanged(
+    bindings,
+    ["SharedStorageWorklet"],
+    "addModule",
+  );
 
 const audioContextMayHaveChanged = (
   index: Pick<JavaScriptBindingIndex, "mayObserve">,

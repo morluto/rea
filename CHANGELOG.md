@@ -25,6 +25,8 @@
 
 - Return a failing exit status when an analysis command reports a failure without a structured error. Keep its original CLI output and use the error envelope for `--full-output`. [#18940](https://github.com/morluto/rea/issues/18940).
 
+- Include module loads from Shared Storage worklets in JavaScript static analysis when the browser API identity is known. [#24235](https://github.com/morluto/rea/pull/24235). Thanks @XiaoBinGan.
+
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
