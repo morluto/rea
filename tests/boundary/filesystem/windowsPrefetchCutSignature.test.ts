@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { recognizeArtifactFormat } from "../../../src/domain/artifactFormatRecognition.js";
+import { parsePrefetchHeader } from "../../../src/domain/windows/prefetchFormat.js";
 import { classifyArtifactBytesAtPath } from "../../fixtures/artifactClassification.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
@@ -11,7 +12,7 @@ const prefetchPrefix = (length: number): Buffer => {
   return bytes.subarray(0, length);
 };
 
-it.each([4, 5, 6, 7])(
+it.each([5, 6, 7])(
   "claims a %i-byte Prefetch capture and reports its truncated signature",
   async (length) => {
     const bytes = prefetchPrefix(length);
@@ -44,6 +45,22 @@ it.each([4, 5, 6, 7])(
     });
   },
 );
+
+it("needs at least one signature byte to identify an unknown file", () => {
+  const bytes = prefetchPrefix(4);
+  expect(classifyArtifactBytesAtPath("scalar.bin", bytes).format).toBe("file");
+  expect(parsePrefetchHeader(bytes, bytes.length)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "signature",
+        offset: 4,
+        extent: { availableBytes: 0, requiredBytes: 4 },
+      },
+    },
+  });
+});
 
 it("leaves diverging signature bytes and short prefixes of longer files unclaimed", () => {
   const diverging = Buffer.from(prefetchPrefix(7));

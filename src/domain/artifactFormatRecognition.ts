@@ -71,11 +71,7 @@ import {
   UNITYFS_SIGNATURE,
 } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
-import {
-  endsInsidePrefetchSignature,
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "./windows/prefetchFormat.js";
+import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -419,9 +415,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("fit", hasFitImagesNode),
   ({ prefix, fileSize }) =>
-    hasPrefetchSignature(prefix) ||
-    hasMamSignature(prefix) ||
-    endsInsidePrefetchSignature(prefix, fileSize)
+    recognizesPrefetchCapture(prefix, fileSize)
       ? { state: "recognized", format: "windows-prefetch" }
       : undefined,
   ({ prefix, fileSize }) =>
