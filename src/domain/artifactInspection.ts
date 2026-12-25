@@ -602,12 +602,13 @@ const zipPackageProbes = (
 const firmwareProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const { items, omitted } = likelyFirmwareMembers(inventory);
-  const [largest] = items;
-  if (largest === undefined) return [];
+  const { named, largestExtractable } = likelyFirmwareMembers(inventory);
+  if (named.items.length === 0) return [];
   const names = [
-    ...items.map(({ logical_path: path }) => JSON.stringify(basename(path))),
-    ...(omitted === 0 ? [] : [`${String(omitted)} more`]),
+    ...named.items.map(({ logical_path: path }) =>
+      JSON.stringify(basename(path)),
+    ),
+    ...(named.omitted === 0 ? [] : [`${String(named.omitted)} more`]),
   ].join(", ");
   return [
     {
@@ -615,9 +616,13 @@ const firmwareProbes = (
       rationale: `If this is a device update, such as one for a router or camera, unpack the original file. ${names} may be the firmware. Unblob opens the layers inside it, such as a compressed file system, and returns the programs it finds. Needs Linux and Unblob.`,
       authority: "artifact-bytes",
     },
-    extractionProbe(
-      `Without Unblob, or for a small chip's program, extract occurrence ${largest.occurrence_id} on its own, then use inspect_artifact on that file.`,
-    ),
+    ...(largestExtractable === undefined
+      ? []
+      : [
+          extractionProbe(
+            `Without Unblob, or for a small chip's program, extract occurrence ${largestExtractable.occurrence_id} on its own, then use inspect_artifact on that file.`,
+          ),
+        ]),
   ];
 };
 

@@ -22,6 +22,23 @@ const zip = async (members: Members): Promise<Buffer> => {
   return Buffer.from(await writer.close());
 };
 
+const withUnreadableMember = (archive: Buffer, name: string): Buffer => {
+  const bytes = Buffer.from(archive);
+  const headers = [
+    { signature: 0x0403_4b50, method: 8, nameLength: 26, name: 30 },
+    { signature: 0x0201_4b50, method: 10, nameLength: 28, name: 46 },
+  ];
+  for (const header of headers)
+    for (let at = 0; at + header.name <= bytes.length; at += 1) {
+      if (bytes.readUInt32LE(at) !== header.signature) continue;
+      const start = at + header.name;
+      const end = start + bytes.readUInt16LE(at + header.nameLength);
+      if (bytes.toString("utf8", start, end) === name)
+        bytes.writeUInt16LE(20, at + header.method);
+    }
+  return bytes;
+};
+
 const tar = (members: Members): Buffer =>
   tarFixture(
     Object.entries(members).map(([name, size]) => ({
@@ -107,4 +124,31 @@ it.each([
   ],
 ])("leaves the advice out for %s", async (_name, members) => {
   expect((await inspect("files.zip", await zip(members))).probes).toEqual([]);
+});
+
+it("suggests extracting only a member whose bytes REA can read", async () => {
+  const both = await inspect(
+    "update.zip",
+    withUnreadableMember(
+      await zip({ "system.img": 90_000, "boot.bin": 40_000 }),
+      "system.img",
+    ),
+  );
+  const idOf = (path: string) =>
+    both.occurrences.find(({ logical_path }) => logical_path === path);
+  expect(idOf("system.img")).toMatchObject({
+    artifact_id: null,
+    hash_status: "unavailable",
+  });
+  expect(both.probes[0]?.rationale).toContain('"system.img", "boot.bin"');
+  expect(both.probes[1]?.operation).toBe("extract_artifact");
+  expect(both.probes[1]?.rationale).toContain(idOf("boot.bin")?.occurrence_id);
+
+  const alone = await inspect(
+    "update.zip",
+    withUnreadableMember(await zip({ "system.img": 90_000 }), "system.img"),
+  );
+  expect(alone.probes.map(({ operation }) => operation)).toEqual([
+    "extract_firmware",
+  ]);
 });

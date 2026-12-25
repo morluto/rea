@@ -52,16 +52,22 @@ const isOfficePackage = (rows: readonly Occurrence[]): boolean =>
 
 export const likelyFirmwareMembers = ({
   occurrences,
-}: Pick<ArtifactInventoryResult, "occurrences">): BoundedList<Occurrence> => {
+}: Pick<ArtifactInventoryResult, "occurrences">): {
+  readonly named: BoundedList<Occurrence>;
+  readonly largestExtractable: Occurrence | undefined;
+} => {
   const members = isOfficePackage(occurrences)
     ? []
-    : occurrences.filter(
-        (row) => row.parent_occurrence_id !== null && looksLikeFirmware(row),
-      );
-  return boundedList(
-    members.toSorted(
-      (left, right) => (right.declared_size ?? 0) - (left.declared_size ?? 0),
-    ),
-    MAX_NAMED_MEMBERS,
-  );
+    : occurrences
+        .filter(
+          (row) => row.parent_occurrence_id !== null && looksLikeFirmware(row),
+        )
+        .toSorted(
+          (left, right) =>
+            (right.declared_size ?? 0) - (left.declared_size ?? 0),
+        );
+  return {
+    named: boundedList(members, MAX_NAMED_MEMBERS),
+    largestExtractable: members.find((row) => row.artifact_id !== null),
+  };
 };
