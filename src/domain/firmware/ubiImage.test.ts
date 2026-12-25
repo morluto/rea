@@ -2508,7 +2508,34 @@ it("keeps total read bytes bounded when many dividing EC headers appear in a mos
   expect(bytesRead).toBeLessThanOrEqual(2 * probe.length);
 });
 
-it("verifies tens of thousands of erased blocks in linear time", async () => {
+it.each(["free", "erased"] as const)(
+  "reports a short body read while verifying eraseblocks marked %s",
+  async (kind) => {
+    const geometry = { pebSize: 512, vidHeaderOffset: 64, dataOffset: 128 };
+    const bytes = ubiImage(
+      [...ubiLayoutPebs([], geometry), { kind }],
+      geometry,
+    );
+    const start = 2 * geometry.pebSize + geometry.dataOffset;
+    const length = bytes.length - start;
+    const read = (offset: number, requested: number) =>
+      bytes.subarray(offset, offset + requested - (offset === start ? 1 : 0));
+    expect(await parseUbiImage(bytes.length, read)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "ubi-image",
+          field: "eraseblock-body",
+          offset: start,
+          extent: { availableBytes: length - 1, requiredBytes: length },
+        },
+      },
+    });
+  },
+);
+
+it("verifies tens of thousands of free and erased blocks in linear time", async () => {
   const geometry = { pebSize: 512, dataOffset: 128 };
   const [layout0, layout1] = ubiLayoutPebs(
     [{ id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 }],
@@ -2565,12 +2592,13 @@ it("verifies tens of thousands of erased blocks in linear time", async () => {
       geometry: { pebSize: geometry.pebSize, pebCount },
       mappedPebCount: 2,
       freePebCount: alternatingPairs,
+      coverage: "complete",
       erasedPebCount: consecutiveErased + alternatingPairs,
       corruptPebCount: 0,
     },
   });
   expect(bodyBytesRead).toBe(
-    (consecutiveErased + alternatingPairs) *
+    (consecutiveErased + 2 * alternatingPairs) *
       (geometry.pebSize - geometry.dataOffset),
   );
   expect(verificationPasses).toHaveLength(1);
