@@ -17,29 +17,51 @@ it("returns the inflated bytes of a deflate member", async () => {
   expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
 });
 
-it("reads a member beside a central-directory digital signature", async () => {
-  const archive = zipArchive([{ name: "profile.txt", data: "hello" }]);
-  const end = archive.length - 22;
-  const signature = Buffer.alloc(10);
-  signature.writeUInt32LE(0x05054b50, 0);
-  signature.writeUInt16LE(4, 4);
-  const signed = Buffer.concat([
-    archive.subarray(0, end),
-    signature,
-    archive.subarray(end),
-  ]);
-  signed.writeUInt32LE(
-    archive.readUInt32LE(end + 12) + signature.length,
-    end + signature.length + 12,
-  );
+const signature = Buffer.from([0x50, 0x4b, 0x05, 0x05, 2, 0, 0x11, 0x22]);
+const members = [
+  { name: "folder/", method: 0 },
+  { name: "folder/profile.txt", data: "hello" },
+];
+
+it("requires an exact suffix for a directory with no records", () => {
+  expect(scanZipDirectory(zipArchive([], signature), 0)).toMatchObject({
+    count: 0,
+    centralRecordCount: 0,
+  });
+  expect(
+    scanZipDirectory(zipArchive([], signature.subarray(0, -1)), 0),
+  ).toBeUndefined();
+});
+
+it("keeps the member bytes and excludes the directory signature from both counts", async () => {
+  const signed = zipArchive(members, signature);
   expect(scanZipDirectory(signed, 1)).toMatchObject({
     count: 1,
-    centralRecordCount: 1,
+    centralRecordCount: 2,
   });
   const read = await readZipMemberBytes(signed);
-  expect(read.ok).toBe(true);
-  if (!read.ok) return;
-  expect(read.value.map((member) => member.name)).toEqual(["profile.txt"]);
+  expect(
+    read.ok &&
+      read.value.map(({ name, bytes }) => [
+        name,
+        Buffer.from(bytes).toString(),
+      ]),
+  ).toEqual([["folder/profile.txt", "hello"]]);
+});
+
+it.each([
+  ["short header", signature.subarray(0, 5)],
+  ["different record", Buffer.alloc(6)],
+  ["short payload", signature.subarray(0, -1)],
+  ["extra byte", Buffer.concat([signature, Buffer.alloc(1)])],
+  ["second signature", Buffer.concat([signature, signature])],
+] as const)("refuses a directory suffix with a %s", async (_, suffix) => {
+  const bytes = zipArchive(members, suffix);
+  expect(scanZipDirectory(bytes, 0)).toBeUndefined();
+  expect(await readZipMemberBytes(bytes)).toEqual({
+    ok: false,
+    error: "not a readable zip archive",
+  });
 });
 
 it("returns a deflate member marked with the MS-DOS directory bit", async () => {
