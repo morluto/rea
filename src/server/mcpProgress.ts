@@ -1,4 +1,5 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
+import { waitForAbortable } from "../process/AbortablePromise.js";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import {
   createProgressReporter,
@@ -6,7 +7,7 @@ import {
 } from "../ports/ProgressReporter.js";
 
 export interface McpProgressContext {
-  readonly mcpReq: Pick<ServerContext["mcpReq"], "_meta" | "notify">;
+  readonly mcpReq: Pick<ServerContext["mcpReq"], "_meta" | "notify" | "signal">;
 }
 
 export const mcpProgressReporter = (
@@ -14,17 +15,22 @@ export const mcpProgressReporter = (
 ): ProgressReporter => {
   const token = context.mcpReq._meta?.progressToken;
   if (token === undefined) return silentProgressReporter;
+  const { signal } = context.mcpReq;
   const reporter = createProgressReporter(
     async (update) => {
+      if (signal.aborted) return;
       try {
-        await context.mcpReq.notify({
-          method: "notifications/progress",
-          params: {
-            progressToken: token,
-            progress: update.sequence,
-            message: `${update.phase}: ${update.message}`,
-          },
-        });
+        await waitForAbortable(
+          context.mcpReq.notify({
+            method: "notifications/progress",
+            params: {
+              progressToken: token,
+              progress: update.sequence,
+              message: `${update.phase}: ${update.message}`,
+            },
+          }),
+          signal,
+        );
       } catch (cause: unknown) {
         void cause;
       }
