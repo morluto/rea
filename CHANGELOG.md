@@ -2222,6 +2222,8 @@
 
 - Report unknown coverage for UBI images containing corrupt physical eraseblocks, preserving complete volumes and existing diagnostics. [#20060](https://github.com/morluto/rea/pull/20060) Thanks @Plastic-time.
 
+- Report unknown UBI inventory coverage when eraseblocks contain unexpected bytes after a static payload or in alignment padding. The limitation gives the first observed offset. [#24054](https://github.com/morluto/rea/issues/24054). Thanks @Iyanuoluwa007 and @sx4im.
+
 - Show the full end offset of a romfs file data range that passes 4 GiB in its truncation limitation, instead of wrapping it to 32 bits. Thanks @Plastic-time.
 
 - Report a UBI erase-counter header cut off after its magic as truncated and include the available and required bytes. [#20964](https://github.com/morluto/rea/pull/20964). Thanks @XiaoBinGan.

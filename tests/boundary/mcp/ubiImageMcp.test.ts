@@ -142,9 +142,15 @@ it("summarizes and extracts both UBI volumes in logical eraseblock order through
   });
   const writtenFree = imageEndingWith({ kind: "free" });
   writtenFree[writtenFree.length - 1] = 0x41;
+  const afterPayload = imageEndingWith({ kind: "free" });
+  afterPayload[2 * 2048 + 128 + kept.length] = 0x41;
+  const both = Buffer.from(afterPayload);
+  both[both.length - 1] = 0x41;
   for (const [image, counts] of [
     [damaged, { corrupt_peb_count: 1, free_peb_count: 0 }],
     [writtenFree, { corrupt_peb_count: 0, free_peb_count: 1 }],
+    [afterPayload, { corrupt_peb_count: 0, free_peb_count: 1 }],
+    [both, { corrupt_peb_count: 0, free_peb_count: 1 }],
   ] as const) {
     await callOk(call, "close_binary");
     await writeFile(path, image);
@@ -156,6 +162,14 @@ it("summarizes and extracts both UBI volumes in logical eraseblock order through
     const partialInventory =
       partialInspection.substeps[0]!.evidence.normalized_result;
     expect(partialInventory.coverage.status).toBe("unknown");
+    if (image === afterPayload || image === both)
+      expect(partialInventory.limitations).toContainEqual(
+        expect.stringContaining("first at offset 4228"),
+      );
+    if (image === writtenFree || image === both)
+      expect(partialInventory.limitations).toContainEqual(
+        expect.stringContaining("free physical eraseblock"),
+      );
     expect(partialInventory.occurrences[0]?.format_metadata).toMatchObject({
       ...counts,
       volume_table_copies_agree: true,

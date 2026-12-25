@@ -68,6 +68,14 @@ offset of the first of these PEBs, and inventory and extraction coverage are
 unknown. In a raw NAND dump read without error correction, a few flipped bits
 can cause this.
 
+After a static payload, REA accepts zero padding followed by erased bytes
+(`0xFF`). Either part can be empty. The reserved alignment padding
+(`data_pad`) at the end of a static or dynamic block must be erased.
+Unexpected bytes make inventory and extraction coverage unknown. The
+limitation reports the number of affected blocks and the first unexpected
+byte offset in the image. Extraction still stops at the declared payload
+or the end of the usable logical block.
+
 Static payload CRC checks for competing copies and candidate geometry share
 the `UBI static payload CRC bytes` budget of twice the image size. Each
 distinct payload range counts once across all candidates. The parser refuses
