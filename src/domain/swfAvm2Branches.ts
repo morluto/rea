@@ -182,9 +182,11 @@ export class Avm2Branches {
       this.strings,
       input,
       this.#arms.length,
-      guard && (!loop || this.#arms.length > loop.depth)
-        ? guard.end
-        : loop?.test,
+      {
+        guardEnd:
+          !loop || this.#arms.length > loop.depth ? guard?.end : undefined,
+        loopTest: loop?.test,
+      },
       this.#switch,
       suspended,
     );

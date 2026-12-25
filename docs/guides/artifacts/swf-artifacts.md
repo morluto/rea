@@ -937,7 +937,10 @@ to it. More than 32 nested switches returns `limited`.
 A switch table can appear inside an `if` branch or a comparison in a
 sparse switch. Its labels must stay inside that branch. If the switch and
 the branch end at the same instruction, the listing closes the switch
-first and shows the shared code once.
+first and shows the shared code once. That includes a shared final
+`returnvoid`. If every case returns or throws, the listing resumes at
+the end of the branch only when the last case ends there. A jump left
+after a return can confirm that boundary but cannot set it.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
