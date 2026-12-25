@@ -2977,7 +2977,12 @@ request order and reject unknown or excluded names before loading anything.
 Use `{"load": false}` with a search to preview candidate names and descriptions.
 The preview's `loaded_count` reports the tools already available on the connection.
 Call the discovery tool again with the exact names of the tools you want to
-load. A normal search loads the matching page in one call.
+load. If the whole preview would exceed `REA_MCP_MAX_INPUT_ELEMENTS`, the next
+step gives the batch size for a call containing only `names`. The field counts
+as one element and each name counts as one more. With an allowance of one,
+pass a tool name in `query` instead. The search ranks that name first and can
+load other matches on the same page. A normal search loads the matching page
+in one call.
 
 Search accepts the MCP name or the CLI spelling. For example, a query of
 `inspect-artifact` ranks `inspect_artifact` ahead of longer names containing it.

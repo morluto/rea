@@ -1,5 +1,5 @@
 import { ProtocolErrorCode } from "@modelcontextprotocol/server";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { discoveryNameCapacity } from "./mcpRecoveryAdmission.js";
 import { toolPackForFamilies } from "../contracts/mcpToolPacks.js";
 import {
   isToolFamilyId,
@@ -61,13 +61,9 @@ export const mcpToolLookupRefusal = (
   if (reason === undefined) return undefined;
   if (reason.kind === "unloaded") {
     const quoted = JSON.stringify(requested);
-    const selection = fitsMcpRecoveryArguments(
-      { names: [requested] },
-      maximumInputElements,
-    )
-      ? `names: [${quoted}]`
-      : `query: ${quoted}`;
-    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with ${selection} to load it and read its input schema, then call it again.`;
+    const exact = discoveryNameCapacity(maximumInputElements) > 0;
+    const selection = exact ? `names: [${quoted}]` : `query: ${quoted}`;
+    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with ${selection} to load it and read its input schema, then call it again.${exact ? "" : " The search may load other matches."}`;
   }
   return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason)}`;
 };

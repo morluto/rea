@@ -7,6 +7,7 @@ import {
   type ExcludedToolFamily,
   type McpToolLookup,
 } from "./mcpToolLookupRefusal.js";
+import { discoveryNameCapacity } from "./mcpRecoveryAdmission.js";
 import { excerptEnd } from "../domain/excerpt.js";
 import {
   AnalysisInputError,
@@ -33,6 +34,7 @@ import {
 } from "./toolCatalogSearch.js";
 
 interface CatalogHost {
+  readonly maximumInputElements: number;
   readonly batchChanges: (change: () => void) => void;
   readonly delivery: () => ToolResultDelivery;
   readonly disabledReason: McpToolLookup["disabledReason"];
@@ -50,6 +52,18 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
     description: fullDescription.slice(0, excerptEnd(fullDescription, 240)),
     fullDescription,
   };
+};
+
+const previewNextStep = (
+  count: number,
+  maximumInputElements: number,
+): string => {
+  const capacity = discoveryNameCapacity(maximumInputElements);
+  if (capacity === 0)
+    return "Call discover_tools with query set to one tool name. The search may load other matches.";
+  if (capacity < count)
+    return `Use discover_tools with up to ${String(capacity)} exact tool ${capacity === 1 ? "name" : "names"} in the names array per call.`;
+  return "Use discover_tools with the exact names of the tools you want to load.";
 };
 
 export class ProgressiveToolCatalog {
@@ -208,7 +222,7 @@ export class ProgressiveToolCatalog {
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
           : !input.load
-            ? "Use discover_tools with the exact names of the tools you want to load."
+            ? previewNextStep(selected.length, this.host.maximumInputElements)
             : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
     };
     const payload = ownedJsonObjectSchema.parse(result);
