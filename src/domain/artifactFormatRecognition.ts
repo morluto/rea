@@ -120,6 +120,7 @@ import {
   hasTruncatedVulkanPipelineCacheMagic,
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
+import { jimageByteOrder } from "./jimageFormat.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
 import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
@@ -288,6 +289,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }
       : undefined,
+  ({ prefix }) =>
+    jimageByteOrder(prefix) === undefined
+      ? undefined
+      : { state: "recognized", format: "jimage" },
   ({ prefix, fileSize }) =>
     hasImage4Prefix(prefix) ||
     image4TruncatedMagicPrefix(prefix, fileSize) !== undefined

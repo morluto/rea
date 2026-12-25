@@ -1039,6 +1039,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
+[Java runtime images](../guides/artifacts/jimage-runtime-images.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
@@ -1072,7 +1073,7 @@ the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO

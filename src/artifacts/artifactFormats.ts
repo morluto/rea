@@ -89,6 +89,7 @@ import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
+import { JimageArtifactReader } from "./JimageArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
@@ -470,6 +471,18 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.wxapkg,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  jimage: container("jimage", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "jimage inventory lists module resources with their stored bytes. The /modules and /packages lookup records are counted, not listed, and no class from the image is loaded or decompiled.",
+    createReader: (path, options) =>
+      new JimageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.jimage,
         options.readerLimits?.expanded_bytes,
       ),
   }),
