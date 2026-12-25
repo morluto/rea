@@ -518,7 +518,7 @@ export interface ArchiveInventory {
   readonly members: readonly CpioMember[];
   readonly decodedBytes: number;
   readonly aliasBytes: number;
-  readonly partialFailure: MacosPkgParseError | null;
+  readonly partialFailures: readonly MacosPkgParseError[];
 }
 
 const inventoryParsedArchive = (
@@ -527,14 +527,20 @@ const inventoryParsedArchive = (
   decodedBytes: number,
   tailFailure: MacosPkgParseError | null,
 ): Result<ArchiveInventory, MacosPkgParseError> => {
-  if (parsed.failure !== null && parsed.members.length === 0)
+  if (
+    parsed.failure !== null &&
+    parsed.members.length === 0 &&
+    tailFailure === null
+  )
     return err(parsed.failure);
   return ok({
     compression,
     members: parsed.members,
     decodedBytes,
     aliasBytes: parsed.aliasBytes,
-    partialFailure: parsed.failure ?? tailFailure,
+    partialFailures: [parsed.failure, tailFailure].filter(
+      (failure) => failure !== null,
+    ),
   });
 };
 

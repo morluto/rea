@@ -1080,24 +1080,48 @@ it("reads a Payload split across concatenated gzip members", () => {
   const parsed = inventoryCompressedArchive(split);
   expect(parsed.ok && parsed.value).toMatchObject({
     members: [{ name: "preinstall" }],
-    partialFailure: null,
+    partialFailures: [],
   });
 });
 
-it("keeps the cpio failure when bytes also follow the gzip stream", () => {
-  const archive = buildCpioOdc([
-    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
-  ]);
-  const bytes = Buffer.concat([
-    gzipSync(archive.subarray(0, archive.indexOf("070707", 1))),
-    Buffer.from("tail"),
-  ]);
-  const parsed = inventoryCompressedArchive(bytes);
-  expect(parsed.ok && parsed.value.partialFailure).toMatchObject({
-    kind: "truncated",
-    failure: { field: "cpio" },
-  });
-});
+it.each([
+  {
+    cut: "after a member",
+    at: (archive: Buffer) => archive.indexOf("070707", 1),
+    paths: ["Scripts.cpio.gz", "Scripts/preinstall"],
+  },
+  { cut: "inside the first member", at: () => 40, paths: ["Scripts"] },
+])(
+  "reports a damaged second gzip member with the cpio cut $cut",
+  async ({ at, paths }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const first = gzipSync(archive.subarray(0, at(archive)));
+    const second = gzipSync(archive.subarray(at(archive)));
+    second[1] = 0x8a;
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [{ path: "Scripts", bytes: Buffer.concat([first, second]) }],
+      }),
+      "gzip-second-member.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(paths);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({ code: "cpio-malformed", path: "Scripts" }),
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(first.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it.each([
   { name: "stored", wrap: (bytes: Buffer) => bytes },
