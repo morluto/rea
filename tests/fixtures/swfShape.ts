@@ -13,9 +13,13 @@ const pack = (data: string) =>
     ),
   );
 
-const rect = pack(
-  bits(11, 5) + [0, 1000, 0, 600].map((v) => bits(v, 11)).join(""),
-);
+const rect = (top: number, margin: number) =>
+  pack(
+    bits(11, 5) +
+      [-margin, 1000 + margin, top - margin, 600 + margin]
+        .map((v) => bits(v, 11))
+        .join(""),
+  );
 const line = (vertical: boolean, delta: number) =>
   "11" + bits(9, 4) + (vertical ? "01" : "00") + bits(delta, 11);
 const curve =
@@ -33,6 +37,7 @@ export const swfShape = (
   } = {},
 ) => {
   const alpha = code === 2 || code === 22 ? [] : [128];
+  const top = curved ? -50 : 0;
   const records =
     (stroke ? "001" : "000") +
     (reverse ? "010" : "100") +
@@ -46,8 +51,8 @@ export const swfShape = (
     code,
     Buffer.concat([
       Buffer.of(41, 0),
-      rect,
-      ...(code === 83 ? [rect, Buffer.of(rule)] : []),
+      rect(top, stroke ? 20 : 0),
+      ...(code === 83 ? [rect(top, 0), Buffer.of(rule)] : []),
       Buffer.from([1, fill, 20, 100, 180, ...alpha]),
       stroke
         ? Buffer.from([

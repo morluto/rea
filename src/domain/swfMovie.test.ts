@@ -328,7 +328,7 @@ it.each([2, 22, 32, 83] as const)(
       conversion: "svg",
     });
     const svg = entry.bytes.toString();
-    expect(svg).toContain('width="50" height="30" viewBox="0 0 1000 600"');
+    expect(svg).toContain('width="52" height="32" viewBox="-20 -20 1040 640"');
     expect(svg).toContain('fill="#1464b4"');
     expect(svg).toContain('stroke="#321428"');
     expect(svg).toContain('stroke-width="40"');
@@ -345,7 +345,19 @@ it("reverses left-hand fills and preserves the quadratic control point", () => {
     swfMovie([swfShape(32, { reverse: true, curved: true })]),
   );
   if (!result.ok) throw new Error(result.error.message);
-  expect(result.value.shapes[0]?.bytes.toString()).toContain("Q500 -100 0 0");
+  const svg = result.value.shapes[0]!.bytes.toString();
+  expect(svg).toContain('viewBox="0 -50 1000 650"');
+  expect(svg).toContain("Q500 -100 0 0");
+});
+
+it("keeps the stroke around a curve outside the DefineShape4 edge bounds", () => {
+  const parsed = decode(
+    swfMovie([swfShape(83, { stroke: true, curved: true })]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes[0]!.bytes.toString()).toContain(
+    'viewBox="-20 -70 1040 690"',
+  );
 });
 
 it("preserves the complete tag payload when a vector preview is unavailable", () => {
