@@ -67,13 +67,16 @@ it("keeps resource-slot alignment and an all-NUL suffix complete", async () => {
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
-it("finds nonzero gap bytes beyond the first scan chunk", async () => {
-  const { bytes, tailOffset } = withResourceTail(
-    Buffer.concat([Buffer.alloc(64 * 1024 + 3), Buffer.from("HIDDEN")]),
-  );
+it("checks a short final gap read without counting stale bytes from the previous chunk", async () => {
+  const chunk = 64 * 1024;
+  const tail = Buffer.alloc(2 * chunk + 4);
+  tail[chunk + 3] = 0x41;
+  tail[chunk * 2 - 1] = 0x42;
+  tail[chunk * 2] = 0x43;
+  const { bytes, tailOffset } = withResourceTail(tail);
   const result = await inspectProgram(bytes);
   expect(result.coverage[0]?.limitations).toEqual([
-    `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 64 * 1024 + 3)}, were not exposed as entries.`,
+    `3 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + chunk + 3)}, were not exposed as entries.`,
   ]);
 });
 

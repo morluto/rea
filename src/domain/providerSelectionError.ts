@@ -34,6 +34,7 @@ export interface ProviderSelectionErrorOptions extends Pick<
   readonly reason: ProviderSelectionFailureReason;
   readonly requestedProviderId: string;
   readonly candidateIds: readonly string[];
+  readonly offeredProviderIds?: readonly string[];
   readonly rejections?: readonly ProviderSelectionRejection[];
 }
 
@@ -64,18 +65,22 @@ export class ProviderSelectionError extends AnalysisError {
       ...rejection,
       diagnostics: structuredClone(rejection.diagnostics),
     }));
+    const offered =
+      options.reason === "target_unsupported"
+        ? options.offeredProviderIds
+        : undefined;
     const targetRepair = targetRepairRemediation(options);
     this.targetRepairAvailable = targetRepair !== undefined;
     this.remediationAction =
-      options.remediationAction ??
-      targetRepair ??
-      requestedProviderRepair(options) ??
-      noReadyProviderRecovery(options);
+      options.remediationAction === undefined
+        ? (targetRepair ??
+          requestedProviderRepair(options) ??
+          noReadyProviderRecovery(options))
+        : withTargetRecovery(options.remediationAction, offered);
     this.userMessage =
-      options.userMessage ??
-      (targetRepair === undefined
-        ? providerSelectionUserMessage(options)
-        : TARGET_REPAIR_MESSAGE);
+      options.userMessage === undefined
+        ? providerSelectionUserMessage(options, this.targetRepairAvailable)
+        : withTargetRecovery(options.userMessage, offered);
   }
 }
 
@@ -90,7 +95,7 @@ const providerSelectionDiagnostic = (
 };
 
 const TARGET_REPAIR_MESSAGE =
-  "No analysis provider reads this file as it was opened. Reopen it as remediation.action describes.";
+  "No available analysis provider has confirmed support for this file as it was opened. Reopen it as remediation.action describes.";
 
 const targetRepairRemediation = (
   options: ProviderSelectionErrorOptions,
@@ -165,6 +170,7 @@ const providerAvailabilityOnly = (
 
 const providerSelectionUserMessage = (
   options: ProviderSelectionErrorOptions,
+  targetRepairAvailable: boolean,
 ): string => {
   switch (options.reason) {
     case "ambiguous":
@@ -178,8 +184,25 @@ const providerSelectionUserMessage = (
         ? "No analysis tool that can open this file is set up on this computer yet."
         : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
-      return "The selected analysis provider does not support this target. Choose another provider or open a supported extracted binary.";
+      return targetRepairAvailable && !options.offeredProviderIds?.length
+        ? TARGET_REPAIR_MESSAGE
+        : withTargetRecovery(
+            "The selected analysis provider does not support this target.",
+            options.offeredProviderIds ?? [],
+          );
     case "invalid_options":
       return "The analysis provider selection or open options are invalid. Correct them and try again.";
   }
+};
+
+const withTargetRecovery = (
+  text: string,
+  offeredProviderIds: readonly string[] | undefined,
+): string => {
+  if (offeredProviderIds === undefined) return text;
+  const nextStep =
+    offeredProviderIds.length > 0
+      ? `Choose another provider (${offeredProviderIds.join(", ")}) or open a supported extracted binary.`
+      : "No other available provider has confirmed support for it. Open a supported extracted binary.";
+  return `${text} ${nextStep}`;
 };

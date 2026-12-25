@@ -127,15 +127,71 @@ afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
+const launchUntilSpawn = async (
+  options: Partial<ConstructorParameters<typeof GhidraHeadlessLauncher>[0]>,
+  request: Partial<Parameters<GhidraHeadlessLauncher["launch"]>[0]> = {},
+) => {
+  const parent = await createTestTempDirectory("rea-launcher-test-");
+  const runtime = await createGhidraTestRuntime(parent);
+  runtimes.push(runtime);
+  const javaHome = "/opt/fixture-jdk";
+  const launched: string[] = [];
+  const spawnProcess = vi.fn(async () => {
+    throw new Error("fixture stops before process creation");
+  });
+  await new GhidraHeadlessLauncher({
+    environment: process.env,
+    platform: "darwin",
+    configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+    analyzeHeadlessPath: fixturePath,
+    javaHome,
+    bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+    javaLaunch: async (launch) => {
+      launched.push(...launch.arguments);
+      return {
+        command: join(javaHome, "bin", "java"),
+        arguments: [],
+        environment: {},
+      };
+    },
+    spawnProcess,
+    ...options,
+  }).launch(
+    {
+      runtimeRoot: runtime.path,
+      transport: "unix-socket",
+      endpointPath: join(runtime.path, "bridge.sock"),
+      token: "fixture-token",
+      runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+      targetPath: "/tmp/fixture.bin",
+      targetSha256: "c".repeat(64),
+      providerVersion: "12.1.4",
+      profileDigest: "a".repeat(64),
+      ...request,
+    },
+    { resourceScope: createTestArtifactResourceScope() },
+  );
+  return {
+    parent,
+    runtimePath: runtime.path,
+    arguments: launched,
+    spawnProcess,
+  };
+};
+
+const importFiles = {
+  projectRoot: "/tmp/project",
+  bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+  descriptorPath: "/tmp/session.json",
+  ghidraLogPath: "/tmp/ghidra.log",
+  scriptLogPath: "/tmp/script.log",
+};
 describe("Ghidra COM loader", () => {
   it("loads explicit COM at its PSP-relative entry before auto-analysis", () => {
     const arguments_ = ghidraHeadlessArguments({
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target.com",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
+
       dosCom: { loader: "ComLoader" },
     });
     expectOptions(arguments_, [
@@ -155,12 +211,9 @@ describe("Ghidra COM loader", () => {
 
   it("keeps BinaryLoader at 1000:0100 when ComLoader is not selected", () => {
     const arguments_ = ghidraHeadlessArguments({
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target.bin",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
+
       dosCom: { loader: "BinaryLoader" },
     });
     expectOptions(arguments_, [
@@ -178,12 +231,9 @@ describe("Ghidra COM loader", () => {
 describe("Ghidra raw-binary loader", () => {
   it("loads caller-supplied architecture and entry before auto-analysis", () => {
     const arguments_ = ghidraHeadlessArguments({
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/ecu.bin",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
+
       rawBinary: {
         languageId: "ARM:LE:32:v7",
         compilerSpecId: "default",
@@ -215,12 +265,9 @@ describe("Ghidra raw-binary loader", () => {
 
   it("maps file offset 0 at the base and asks for the committed Thumb entry context", () => {
     const arguments_ = ghidraHeadlessArguments({
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/flash.bin",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
+
       rawBinary: {
         languageId: "ARM:LE:32:v8-m",
         compilerSpecId: "default",
@@ -251,12 +298,8 @@ describe("Ghidra raw-binary loader", () => {
 describe("Ghidra GameCube DOL loader", () => {
   const dolBase = {
     platform: "darwin" as const,
-    projectRoot: "/tmp/project",
+    ...importFiles,
     targetPath: "/tmp/main.dol",
-    bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-    descriptorPath: "/tmp/session.json",
-    ghidraLogPath: "/tmp/ghidra.log",
-    scriptLogPath: "/tmp/script.log",
   };
 
   it("loads the DOL as a zero-based BinaryLoader block with the stock language", () => {
@@ -365,12 +408,9 @@ describe("Ghidra GameCube DOL loader", () => {
 describe("Ghidra headless launcher", () => {
   it("forces the admitted real-mode language and loader for DOS MZ", () => {
     const arguments_ = ghidraHeadlessArguments({
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
+
       dosMz: true,
     });
     expectOptions(arguments_, [
@@ -384,12 +424,8 @@ describe("Ghidra headless launcher", () => {
   it("builds a read-only ephemeral import with its bridge descriptor", () => {
     const arguments_ = ghidraHeadlessArguments({
       platform: "darwin",
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
     });
     expect(arguments_.slice(0, 2)).toEqual(["/tmp/project", "rea-project"]);
     expectOptions(arguments_, [
@@ -412,12 +448,8 @@ describe("Ghidra post-analysis calling-convention scripts", () => {
   it("remaps soft-float storage after the no-return fix and before the bridge", () => {
     const base = {
       platform: "linux" as const,
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
     };
     const soft = "/package/bridge/ReaGhidraMipsSoftFloat.java";
     expect(ghidraHeadlessArguments(base)).not.toContain(soft);
@@ -462,12 +494,9 @@ describe("Ghidra RISC-V calling-convention policy", () => {
     (policy) => {
       const base = {
         platform: "linux" as const,
-        projectRoot: "/tmp/project",
+        ...importFiles,
         targetPath: "/tmp/target",
-        bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-        descriptorPath: "/tmp/session.json",
-        ghidraLogPath: "/tmp/ghidra.log",
-        scriptLogPath: "/tmp/script.log",
+
         languageOverride: {
           languageId: "RISCV:LE:32:default",
           compilerSpecId: "gcc",
@@ -526,12 +555,9 @@ describe("Ghidra RISC-V load preparation arguments", () => {
   it("prepares a committed RISC-V section overlap after the loader and before seeds", () => {
     const base = {
       platform: "linux" as const,
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
+
       languageOverride: {
         languageId: "RISCV:LE:32:default",
         compilerSpecId: "gcc",
@@ -605,12 +631,8 @@ describe("Ghidra RISC-V load preparation arguments", () => {
   it("assigns the call0 prototype after the no-return fix and before the bridge", () => {
     const base = {
       platform: "linux" as const,
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
     };
     const call0 = "/package/bridge/ReaGhidraXtensaCall0.java";
     expect(ghidraHeadlessArguments(base)).not.toContain(call0);
@@ -659,12 +681,8 @@ describe("Ghidra RISC-V load preparation arguments", () => {
 describe("Ghidra configured import language and seeds", () => {
   const base = {
     platform: "darwin" as const,
-    projectRoot: "/tmp/project",
+    ...importFiles,
     targetPath: "/tmp/target",
-    bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-    descriptorPath: "/tmp/session.json",
-    ghidraLogPath: "/tmp/ghidra.log",
-    scriptLogPath: "/tmp/script.log",
   };
 
   it("passes a configured language and compiler spec to the import", () => {
@@ -766,12 +784,8 @@ describe("Ghidra configured import language and seeds", () => {
 describe("Ghidra committed ELF image base", () => {
   const base = {
     platform: "darwin" as const,
-    projectRoot: "/tmp/project",
+    ...importFiles,
     targetPath: "/tmp/target",
-    bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-    descriptorPath: "/tmp/session.json",
-    ghidraLogPath: "/tmp/ghidra.log",
-    scriptLogPath: "/tmp/script.log",
   };
 
   it("selects the ELF loader at the committed image base, with or without a language", () => {
@@ -834,12 +848,8 @@ describe("Ghidra committed ELF image base", () => {
 describe("Ghidra disabled analyzers", () => {
   const base = {
     platform: "darwin" as const,
-    projectRoot: "/tmp/project",
+    ...importFiles,
     targetPath: "/tmp/target",
-    bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-    descriptorPath: "/tmp/session.json",
-    ghidraLogPath: "/tmp/ghidra.log",
-    scriptLogPath: "/tmp/script.log",
   };
 
   it("applies every analyzer setting before seeds can queue analysis", () => {
@@ -941,12 +951,9 @@ describe("Ghidra disabled analyzers", () => {
 describe("Ghidra existing project", () => {
   const base = {
     platform: "darwin" as const,
-    projectRoot: "/tmp/project",
+    ...importFiles,
     targetPath: "/tmp/target",
-    bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-    descriptorPath: "/tmp/session.json",
-    ghidraLogPath: "/tmp/ghidra.log",
-    scriptLogPath: "/tmp/script.log",
+
     existingProject: { projectName: "rea-project", programName: "game.exe" },
   };
 
@@ -1308,12 +1315,8 @@ describe("Ghidra Windows launcher", () => {
   it("keeps analysis repair outside Windows P0 authority", () => {
     const args = ghidraHeadlessArguments({
       platform: "win32",
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
     });
     expect(args).not.toContain("/package/bridge/ReaGhidraNoReturnFix.java");
     expect(args).toContain("/package/bridge/ReaGhidraBridge.java");
@@ -1544,49 +1547,13 @@ describe("Ghidra GameCube DOL section file", () => {
   it.skipIf(process.platform === "win32")(
     "writes the canonical section table next to session.json before spawn",
     async () => {
-      const parent = await createTestTempDirectory("rea-dol-section-");
-      const runtime = await createGhidraTestRuntime(parent);
-      runtimes.push(runtime);
       const sectionFile =
         "plan 2 1 0\nsection text 0 0x100 0x80003100 0x20\nentry 0x80003100\n";
-      const spawnProcess = vi.fn(async () => {
-        throw new Error("fixture stops before process creation");
+      const { runtimePath, spawnProcess } = await launchUntilSpawn({
+        gamecubeDol: { languageId: "PowerPC:BE:32:default", sectionFile },
       });
-      const javaHome = "/opt/fixture-jdk";
-      const launcher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        platform: "darwin",
-        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-        analyzeHeadlessPath: fixturePath,
-        javaHome,
-        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        javaLaunch: async () => ({
-          command: join(javaHome, "bin", "java"),
-          arguments: [],
-          environment: {},
-        }),
-        spawnProcess,
-        gamecubeDol: {
-          languageId: "PowerPC:BE:32:default",
-          sectionFile,
-        },
-      });
-      await launcher.launch(
-        {
-          runtimeRoot: runtime.path,
-          transport: "unix-socket",
-          endpointPath: join(runtime.path, "bridge.sock"),
-          token: "token-for-section-test",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/fixture.dol",
-          targetSha256: "c".repeat(64),
-          providerVersion: "12.1.4",
-          profileDigest: "a".repeat(64),
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
       expect(spawnProcess).toHaveBeenCalledOnce();
-      const sectionPath = join(runtime.path, "gamecube-dol-sections.txt");
+      const sectionPath = join(runtimePath, "gamecube-dol-sections.txt");
       expect(await readFile(sectionPath, "utf8")).toBe(sectionFile);
     },
   );
@@ -1599,47 +1566,15 @@ describe("Ghidra universal Mach-O slice descriptor", () => {
   ])(
     "writes slice base $expected to session.json before spawn",
     async ({ targetFileOffsetBase, expected }) => {
-      const parent = await createTestTempDirectory("rea-slice-descriptor-");
-      const runtime = await createGhidraTestRuntime(parent);
-      runtimes.push(runtime);
-      const spawnProcess = vi.fn(async () => {
-        throw new Error("fixture stops before process creation");
-      });
-      const javaHome = "/opt/fixture-jdk";
-      const launcher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        platform: "darwin",
-        configurationDirectoryName: "ghidra_12.2_PUBLIC",
-        analyzeHeadlessPath: fixturePath,
-        javaHome,
-        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        javaLaunch: async () => ({
-          command: join(javaHome, "bin", "java"),
-          arguments: [],
-          environment: {},
-        }),
-        spawnProcess,
-      });
-      await launcher.launch(
-        {
-          runtimeRoot: runtime.path,
-          transport: "unix-socket",
-          endpointPath: join(runtime.path, "bridge.sock"),
-          token: "token-for-slice-test",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/fixture-slice",
-          targetSha256: "c".repeat(64),
-          ...(targetFileOffsetBase === undefined
-            ? {}
-            : { targetFileOffsetBase, targetSourceSha256: "d".repeat(64) }),
-          providerVersion: "12.2",
-          profileDigest: "a".repeat(64),
-        },
-        { resourceScope: createTestArtifactResourceScope() },
+      const { runtimePath, spawnProcess } = await launchUntilSpawn(
+        {},
+        targetFileOffsetBase === undefined
+          ? {}
+          : { targetFileOffsetBase, targetSourceSha256: "d".repeat(64) },
       );
       expect(spawnProcess).toHaveBeenCalledOnce();
       const descriptor: unknown = JSON.parse(
-        await readFile(join(runtime.path, "session.json"), "utf8"),
+        await readFile(join(runtimePath, "session.json"), "utf8"),
       );
       expect(descriptor).toMatchObject({ target_sha256: "c".repeat(64) });
       expect(
@@ -1684,25 +1619,7 @@ describe("Ghidra raw-binary entry context descriptor", () => {
   ] as const)(
     "commits entry context %j to the bridge descriptor",
     async (entryContext, register) => {
-      const parent = await createTestTempDirectory("rea-raw-context-");
-      const runtime = await createGhidraTestRuntime(parent);
-      runtimes.push(runtime);
-      const javaHome = "/opt/fixture-jdk";
-      const launcher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        platform: "darwin",
-        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-        analyzeHeadlessPath: fixturePath,
-        javaHome,
-        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        javaLaunch: async () => ({
-          command: join(javaHome, "bin", "java"),
-          arguments: [],
-          environment: {},
-        }),
-        spawnProcess: vi.fn(async () => {
-          throw new Error("fixture stops before process creation");
-        }),
+      const { runtimePath } = await launchUntilSpawn({
         rawBinary: {
           languageId: "ARM:LE:32:Cortex",
           compilerSpecId: "default",
@@ -1711,26 +1628,10 @@ describe("Ghidra raw-binary entry context descriptor", () => {
           ...(entryContext === undefined ? {} : { entryContext }),
         },
       });
-      await launcher.launch(
-        {
-          runtimeRoot: runtime.path,
-          transport: "unix-socket",
-          endpointPath: join(runtime.path, "bridge.sock"),
-          token: "token-for-context-test",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/flash.bin",
-          targetSha256: "c".repeat(64),
-          providerVersion: "12.1.4",
-          profileDigest: "a".repeat(64),
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
       const descriptor = z
         .record(z.string(), z.unknown())
         .parse(
-          JSON.parse(
-            await readFile(join(runtime.path, "session.json"), "utf8"),
-          ),
+          JSON.parse(await readFile(join(runtimePath, "session.json"), "utf8")),
         );
       expect(descriptor.entry_context_register).toEqual(register);
     },
@@ -1741,13 +1642,9 @@ describe("Ghidra checkpoint restore", () => {
   it("skips auto-analysis and the no-return repair when restoring a packed checkpoint", () => {
     const arguments_ = ghidraHeadlessArguments({
       platform: "linux",
-      projectRoot: "/tmp/project",
+      ...importFiles,
       targetPath: "/tmp/target",
       packedProgramPath: "/tmp/runtime/restored-program.gzf",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
     });
     expect(arguments_).toContain("-noanalysis");
     expect(arguments_).toContain("-import");
@@ -1841,106 +1738,34 @@ describe("Ghidra disabled analyzers file", () => {
   it.skipIf(process.platform === "win32")(
     "writes parenthesized analyzer names to a POSIX runtime file and passes only its path",
     async () => {
-      const parent = await createTestTempDirectory("rea-disabled-posix-");
-      const runtime = await createGhidraTestRuntime(parent);
-      runtimes.push(runtime);
-      const launchedHeadlessArguments: string[][] = [];
-      const spawnProcess = vi.fn(async () => {
-        throw new Error("fixture stops before process creation");
-      });
-      const javaHome = "/opt/fixture-jdk";
-      const launcher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        platform: "darwin",
-        configurationDirectoryName: "ghidra_12.2_PUBLIC",
-        analyzeHeadlessPath: fixturePath,
-        javaHome,
-        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        javaLaunch: async (launchOptions) => {
-          launchedHeadlessArguments.push([...launchOptions.arguments]);
-          return {
-            command: join(javaHome, "bin", "java"),
-            arguments: [],
-            environment: {},
-          };
-        },
-        spawnProcess,
+      const named = await launchUntilSpawn({
         disabledAnalyzers: [
           "Objective-C Message Analyzer",
           "Windows x86 Thread Environment Block (TEB) Analyzer",
         ],
       });
-      await launcher.launch(
-        {
-          runtimeRoot: runtime.path,
-          transport: "unix-socket",
-          endpointPath: join(runtime.path, "bridge.sock"),
-          token: "token-for-disabled-test",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/fixture.exe",
-          targetSha256: "c".repeat(64),
-          providerVersion: "12.2",
-          profileDigest: "a".repeat(64),
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
-      expect(spawnProcess).toHaveBeenCalledOnce();
-      const disabledPath = join(runtime.path, "disabled-analyzers.txt");
+      expect(named.spawnProcess).toHaveBeenCalledOnce();
+      const disabledPath = join(named.runtimePath, "disabled-analyzers.txt");
       expect(await readFile(disabledPath, "utf8")).toBe(
         "Objective-C Message Analyzer\nWindows x86 Thread Environment Block (TEB) Analyzer\n",
       );
-      const args = launchedHeadlessArguments[0] ?? [];
-      const scriptIndex = args.indexOf(
-        posix.join(parent, "ReaGhidraAnalysisOptions.java"),
+      const scriptIndex = named.arguments.indexOf(
+        posix.join(named.parent, "ReaGhidraAnalysisOptions.java"),
       );
       expect(scriptIndex).toBeGreaterThan(0);
-      expect(args[scriptIndex + 1]).toBe(disabledPath);
-      expect(args.join("\0")).not.toContain(
+      expect(named.arguments[scriptIndex + 1]).toBe(disabledPath);
+      expect(named.arguments.join("\0")).not.toContain(
         "Windows x86 Thread Environment Block (TEB) Analyzer",
       );
 
-      const emptyRuntime = await createGhidraTestRuntime(parent);
-      runtimes.push(emptyRuntime);
-      const emptyArgs: string[][] = [];
-      const emptyLauncher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        platform: "darwin",
-        configurationDirectoryName: "ghidra_12.2_PUBLIC",
-        analyzeHeadlessPath: fixturePath,
-        javaHome,
-        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        javaLaunch: async (launchOptions) => {
-          emptyArgs.push([...launchOptions.arguments]);
-          return {
-            command: join(javaHome, "bin", "java"),
-            arguments: [],
-            environment: {},
-          };
-        },
-        spawnProcess,
-        disabledAnalyzers: [],
-      });
-      await emptyLauncher.launch(
-        {
-          runtimeRoot: emptyRuntime.path,
-          transport: "unix-socket",
-          endpointPath: join(emptyRuntime.path, "bridge.sock"),
-          token: "token-for-disabled-empty-test",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/fixture.exe",
-          targetSha256: "c".repeat(64),
-          providerVersion: "12.2",
-          profileDigest: "a".repeat(64),
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
-      expect(spawnProcess).toHaveBeenCalledTimes(2);
-      expect(emptyArgs).toHaveLength(1);
+      const empty = await launchUntilSpawn({ disabledAnalyzers: [] });
+      expect(empty.spawnProcess).toHaveBeenCalledOnce();
       await expect(
-        access(join(emptyRuntime.path, "disabled-analyzers.txt")),
+        access(join(empty.runtimePath, "disabled-analyzers.txt")),
       ).rejects.toMatchObject({ code: "ENOENT" });
-      expect(emptyArgs[0]).not.toContain(
-        posix.join(parent, "ReaGhidraAnalysisOptions.java"),
+      expect(empty.arguments).toContain("-postScript");
+      expect(empty.arguments).not.toContain(
+        posix.join(empty.parent, "ReaGhidraAnalysisOptions.java"),
       );
     },
   );

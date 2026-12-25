@@ -2014,6 +2014,19 @@ const isConditionalRequireAt = (
   return !ambientBindingMayObserveWriteAt(state, node, "require");
 };
 
+const isWrapperRequireCall = (
+  callee: t.Identifier,
+  call: t.CallExpression | t.OptionalCallExpression,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const binding = resolveSemanticBindingState(state, callee, "require");
+  return binding === undefined
+    ? javaScriptRuntimeContext(state.program) !== "module" &&
+        !semanticResolutionBlocked(state, callee, "require")
+    : isUnmodifiedCommonJsWrapperBinding(callee, "require", state) ||
+        isWrapperRequireInitializerCall(binding, call, state);
+};
+
 export const semanticRequireOriginCandidate = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -2044,16 +2057,7 @@ export const semanticRequireOriginCandidate = (
           use,
         )
       : commonJsDelegateChangedAt(current, state, use) ||
-        (binding !== undefined &&
-          !isUnmodifiedCommonJsWrapperBinding(
-            current.callee,
-            "require",
-            state,
-          ) &&
-          !isWrapperRequireInitializerCall(binding, current, state)) ||
-        (binding === undefined &&
-          (javaScriptRuntimeContext(state.program) === "module" ||
-            semanticResolutionBlocked(state, current.callee, "require"))) ||
+        !isWrapperRequireCall(current.callee, current, state) ||
         ambientBindingMayObserveWriteAt(state, current, "require")
   )
     return undefined;
@@ -2068,6 +2072,30 @@ export const semanticRequireOriginCandidate = (
           ...(candidate ? { loaderAuthority: "candidate" as const } : {}),
         },
         call: current,
+      };
+};
+
+export const semanticReplaceableRequireOrigin = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptModuleOrigin | undefined => {
+  const proven = semanticRequireOriginCandidate(node, state)?.origin;
+  if (proven !== undefined) return proven;
+  const call = unwrapJavaScriptExpression(node).node;
+  if (
+    !t.isCallExpression(call) ||
+    !t.isIdentifier(call.callee, { name: "require" }) ||
+    !isWrapperRequireCall(call.callee, call, state)
+  )
+    return undefined;
+  const specifier = stringValue(call.arguments[0]);
+  return specifier === undefined
+    ? undefined
+    : {
+        specifier,
+        importedPath: [],
+        resolutionMode: "require",
+        loaderAuthority: "candidate",
       };
 };
 

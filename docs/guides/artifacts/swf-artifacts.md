@@ -881,6 +881,12 @@ header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
 
+An FWS or CWS file can have bytes after the movie, such as data appended by
+another program. An FWS movie ends at its declared length, and a CWS movie ends
+with its zlib stream. The inventory still lists the movie's payloads. A
+limitation gives the number of extra bytes and their offset, and coverage is
+unknown. A ZWS file with extra bytes is refused.
+
 ## Follow a character ID into an embedded movie
 
 Character IDs are local to each movie. Suppose the outer movie lists
@@ -916,9 +922,10 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 | `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
 The reader checks the declared decoded length before decompression. CWS and
-ZWS bodies also obey `artifact_limits.expanded_bytes`. The stream must use
-the entire compressed body and produce the declared number of bytes. Both
-known-size LZMA blocks and blocks with an end marker are supported.
+ZWS bodies also obey `artifact_limits.expanded_bytes`. Each stream must
+produce the declared number of bytes, and a ZWS stream must also use the entire
+compressed body. Both known-size LZMA blocks and blocks with an end marker are
+supported.
 
 On a limit refusal, read `details.reader_limit` in CLI JSON or
 `error.details.reader_limit` in the MCP error text after parsing it as JSON.

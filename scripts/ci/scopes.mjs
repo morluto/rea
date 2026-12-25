@@ -824,6 +824,7 @@ const PATH_SCOPES = {
   ],
   agentenv: [
     ".github/workflows/real-agentenv.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-agentenv-environment.mjs",
     "src/{application,server}/environment/**",
     "src/application/{JsonInputFile,OwnedJsonInput}.ts",
