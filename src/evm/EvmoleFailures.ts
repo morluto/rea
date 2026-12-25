@@ -102,7 +102,7 @@ interface EvmFailureContext {
   readonly fileFailure?: EvmFileSizeFailureEvidence | undefined;
   readonly timeoutMs?: number | undefined;
   readonly producerLimits?: EvmProducerLimits | undefined;
-  readonly fixedInputBytes?: number | undefined;
+  readonly compilerJsonCarrier?: boolean;
 }
 
 type ResolvedEvmFailureContext = Omit<
@@ -124,7 +124,7 @@ export const evmFailureDialect = (
     producerLimits:
       context.producerLimits ?? selectedEvmProducerLimits(undefined),
   };
-  const { phase, path, producerLimits, fixedInputBytes } = resolved;
+  const { phase, path, producerLimits, compilerJsonCarrier } = resolved;
   return {
     providerId: EVMOLE_PROVIDER_IDENTITY.id,
     operation: OPERATION,
@@ -136,12 +136,15 @@ export const evmFailureDialect = (
             description: "bytecode carrier",
             retainCompletedIdentity: true,
             fileSize: (limit, { limit: _ignored, ...details }) =>
-              fixedInputBytes !== undefined
+              compilerJsonCarrier === true &&
+              (producerLimits.input_bytes >= SOLC_JSON_LIMITS.inputBytes ||
+                (limit.observedBytes !== undefined &&
+                  limit.observedBytes > BigInt(SOLC_JSON_LIMITS.inputBytes)))
                 ? compilerJsonLimitRefusal(
-                    `${limit.message} Compiler JSON input is limited to ${String(fixedInputBytes)} bytes; producer_limits.input_bytes does not raise it.`,
+                    `${limit.message} Compiler JSON input is limited to ${String(SOLC_JSON_LIMITS.inputBytes)} bytes; producer_limits.input_bytes does not raise it.`,
                     {
                       name: "compiler_json_input_bytes",
-                      maximum: fixedInputBytes,
+                      maximum: SOLC_JSON_LIMITS.inputBytes,
                     },
                     details,
                   )

@@ -1155,33 +1155,77 @@ it.runIf(!unsupportedHost)(
   },
 );
 
-it.runIf(!unsupportedHost)(
-  "bounds a solc-json read by the fixed parser ceiling despite a raised input budget",
-  async () => {
+it.runIf(!unsupportedHost).each([
+  {
+    name: "default limit",
+    encoding: "solc-json",
+    inputLimit: undefined,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: true,
+  },
+  {
+    name: "raised limit",
+    encoding: "solc-json",
+    inputLimit: SOLC_JSON_LIMITS.inputBytes * 4,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: true,
+  },
+  {
+    name: "smaller limit with an oversized compiler carrier",
+    encoding: "solc-json",
+    inputLimit: 128,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: true,
+  },
+  {
+    name: "smaller limit with a carrier within the compiler ceiling",
+    encoding: "solc-json",
+    inputLimit: 128,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes,
+    fixed: false,
+  },
+  {
+    name: "raw carrier",
+    encoding: "raw",
+    inputLimit: undefined,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: false,
+  },
+] as const)(
+  "reports the effective input limit for $name before starting a worker",
+  async ({ encoding, inputLimit, carrierBytes, fixed }) => {
     const { path } = await fixture();
-    await writeFile(path, " ".repeat(SOLC_JSON_LIMITS.inputBytes + 1));
+    await writeFile(path, " ".repeat(carrierBytes));
     let spawned = false;
     const provider = new EvmoleInterfaceProvider({}, async () => {
       spawned = true;
-      throw new Error("Worker must not start for an unparseable carrier");
+      throw new Error("Worker must not start for an oversized carrier");
     });
     const result = await provider.inspect({
       path,
-      encoding: "solc-json",
-      compiler_selection: {
-        source_unit: "a.sol",
-        contract_name: "C",
-        bytecode_kind: "creation",
-      },
-      producer_limits: { input_bytes: SOLC_JSON_LIMITS.inputBytes * 4 },
+      encoding,
+      ...(encoding === "solc-json"
+        ? {
+            compiler_selection: {
+              source_unit: "a.sol",
+              contract_name: "C",
+              bytecode_kind: "creation",
+            },
+          }
+        : {}),
+      ...(inputLimit === undefined
+        ? {}
+        : { producer_limits: { input_bytes: inputLimit } }),
     });
-    if (result.ok) throw new Error("Expected a fixed ceiling refusal");
+    if (result.ok) throw new Error("Expected a carrier size refusal");
     const projected = projectAnalysisError(result.error);
     expect(projected).toMatchObject({
       category: "resource_constraint",
       retryable: false,
     });
-    expect(projected.remediation.action).toContain("no runtime override");
+    expect(projected.remediation.action).toContain(
+      fixed ? "no runtime override" : "Increase producer_limits.input_bytes",
+    );
     expect(spawned).toBe(false);
   },
 );

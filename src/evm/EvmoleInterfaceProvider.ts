@@ -1197,10 +1197,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
               fileFailure,
               timeoutMs,
               producerLimits,
-              fixedInputBytes:
-                carrierBudget < producerLimits.input_bytes
-                  ? carrierBudget
-                  : undefined,
+              compilerJsonCarrier: compilerSelection !== undefined,
             }),
           );
       if (markerCleanupFailure !== undefined) {
