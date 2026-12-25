@@ -49,6 +49,7 @@ import {
   parseFailureAnalysisError,
 } from "../domain/parseFailureAnalysisError.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { GgufPaddingCheck } from "./GgufPadding.js";
 import { GgufHeader } from "./GgufHeader.js";
 import {
   readSafetensorsHeader,
@@ -524,7 +525,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       ],
     };
     retainProgress(partial);
-    const parsed =
+    const { padding_ranges, ...parsed } =
       format === "gguf"
         ? await new GgufHeader(reader).read({
             metadata: partial.metadata,
@@ -556,6 +557,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
                 })
               : await readSafetensorsHeader(reader)),
             unindexed_bytes: 0,
+            padding_ranges: [],
           };
     partial.version = parsed.version;
     partial.byte_order = parsed.byte_order;
@@ -574,12 +576,22 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       metadata: "complete",
       tensors: "complete",
     };
-    const header_length = reader.position;
+    const padding = new GgufPaddingCheck(padding_ranges);
+    const hashes = await reader
+      .finish(input.hash === "full", padding)
+      .finally(() => {
+        partial.limitations.push(...padding.limitations);
+      });
     return {
       ...parsed,
       format,
-      header_length,
-      ...(await reader.finish(input.hash === "full")),
+      header_length: reader.position,
+      ...hashes,
+      unindexed_bytes:
+        parsed.unindexed_bytes === null
+          ? null
+          : parsed.unindexed_bytes + padding.nonzeroBytes,
+      limitations: [...parsed.limitations, ...padding.limitations],
     };
   }
 }

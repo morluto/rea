@@ -209,6 +209,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   webSourceLocation: {
     cases: ["tests/acceptance/webSourceLocationCli.test.ts"],
   },
+  windowsMinidump: { cases: ["tests/acceptance/windowsMinidumpCli.test.ts"] },
   windowsShortcut: { cases: ["tests/acceptance/windowsShortcutCli.test.ts"] },
   yaraMatches: {
     cases: [

@@ -107,6 +107,7 @@ import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
 import { createUniffiLibraryService } from "./binaryDiagnostics/uniffiLibrary.js";
+import { createWindowsMinidumpService } from "./binaryDiagnostics/windowsMinidump.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
 import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
 import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
@@ -460,6 +461,7 @@ const modules = {
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
+  windowsMinidump: service(() => createWindowsMinidumpService()),
   windowsShortcut: service(() => createWindowsShortcutService()),
   firmwareArchitectureCandidates: service(() =>
     createFirmwareArchitectureCandidatesService(),

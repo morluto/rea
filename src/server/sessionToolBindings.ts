@@ -691,8 +691,8 @@ export const bindSessionRecordTools = ({
   get_evidence_bundle: {
     admission: "sdk",
     admitted: true,
-    value: async (input) => {
-      const inspected = inspectEvidenceBundle(session, input);
+    value: async (input, { signal }) => {
+      const inspected = await inspectEvidenceBundle(session, input, signal);
       return inspected.ok
         ? ok(
             new DeclaredValue(inspected.value, {

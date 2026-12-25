@@ -30,7 +30,9 @@ const movieRegions = (movie: SwfMovie) => {
   ) => ({
     path,
     byteOffset:
-      movie.metadata.signature === "FWS" && !derived
+      movie.metadata.signature === "FWS" &&
+      !derived &&
+      "normalized_payload_offset" in metadata
         ? metadata.normalized_payload_offset
         : null,
     formatMetadata: metadata,
@@ -49,14 +51,15 @@ const movieRegions = (movie: SwfMovie) => {
         entry,
       ),
     ),
-    ...movie.soundStreams.flatMap((stream, index) =>
-      stream.blocks.map((entry) =>
-        region(
-          `audio/streams/${String(index + 1)}/${String(entry.metadata.frame)}.bin`,
-          entry,
-        ),
-      ),
-    ),
+    ...movie.soundStreams.flatMap((stream, index) => {
+      const base = `audio/streams/${String(index + 1)}`;
+      const blocks = stream.blocks.map((entry) =>
+        region(`${base}/${String(entry.metadata.frame)}.bin`, entry),
+      );
+      return stream.joined
+        ? [region(base + ".mp3", stream.joined, true), ...blocks]
+        : blocks;
+    }),
     ...movie.sounds.map((entry) =>
       region(
         `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
