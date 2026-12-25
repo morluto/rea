@@ -201,6 +201,7 @@ type Frame =
       readonly kind: "element";
       readonly element: BamlElement;
       readonly statics: readonly string[] | null;
+      readonly arguments: string[];
     }
   | { readonly kind: "property"; readonly name: string }
   | { readonly kind: "constructor" };
@@ -379,6 +380,7 @@ export const decodeBaml = (
     else {
       charge(text);
       element.content.push(text);
+      currentElement()?.arguments.push(text);
     }
   };
   const reference = (
@@ -438,19 +440,28 @@ export const decodeBaml = (
       kind: "element",
       element,
       statics: value?.statics ?? parent?.statics ?? null,
+      arguments: [],
     };
     frames.push(frame);
     elementFrames.push(frame);
   };
-  const extensionText = (element: BamlElement): string => {
+  const extensionText = (frame: ElementFrame): string => {
+    const { element } = frame;
     const args = [
-      ...element.content,
+      ...frame.arguments,
       ...element.properties.map(
         ({ property, value }) => `${shortName(property)}=${value ?? "?"}`,
       ),
     ];
     const type = shortName(element.type).replace(/Extension$/u, "");
     return `{${type === "Type" ? "x:Type" : type === "Static" ? "x:Static" : type}${args.length > 0 ? ` ${args.join(", ")}` : ""}}`;
+  };
+  const setInlineKey = (element: BamlElement | undefined, key: string) => {
+    if (element === undefined) unbalanced += 1;
+    else {
+      charge(key);
+      element.key = key;
+    }
   };
   const closeElement = (): void => {
     const top = frames.at(-1);
@@ -463,12 +474,26 @@ export const decodeBaml = (
     const frame = frames.pop() as ElementFrame;
     elementFrames.pop();
     const { element } = frame;
+    if (frames.at(-1)?.kind === "constructor") {
+      const argument = extensionText(frame);
+      charge(argument);
+      currentElement()?.arguments.push(argument);
+    }
     if (element.role === "key") {
-      const entry = keySection()?.keys.at(-1);
-      if (entry !== undefined) entry.key = extensionText(element);
+      const section = keySection();
+      const key = extensionText(frame);
+      if (section === undefined)
+        setInlineKey(
+          element.parent === null ? undefined : elements[element.parent],
+          key,
+        );
+      else {
+        const entry = section.keys.at(-1);
+        if (entry !== undefined) entry.key = key;
+      }
     } else if (element.role === "static-resource") {
       const entry = keySection()?.keys.at(-1);
-      entry?.statics.push(element.content[0] ?? extensionText(element));
+      entry?.statics.push(element.content[0] ?? extensionText(frame));
     } else if (element.type === typeName(-KNOWN.binding)) {
       const path =
         element.properties.find(({ property }) => property === "Binding.Path")
@@ -755,12 +780,17 @@ export const decodeBaml = (
         const isType = type === RECORD.DefAttributeKeyType;
         if (isType) cursor.u8();
         const valuePosition = cursor.i32();
-        section?.keys.push({
-          key: isType ? `{x:Type ${typeName(valueId)}}` : stringValue(valueId),
-          valuePosition,
-          statics: [],
-          attached: false,
-        });
+        const key = isType
+          ? `{x:Type ${typeName(valueId)}}`
+          : stringValue(valueId);
+        if (section === undefined) setInlineKey(currentElement()?.element, key);
+        else
+          section.keys.push({
+            key,
+            valuePosition,
+            statics: [],
+            attached: false,
+          });
         break;
       }
       case RECORD.OptimizedStaticResource: {
