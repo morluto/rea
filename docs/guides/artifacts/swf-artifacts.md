@@ -837,13 +837,20 @@ A property deletion such as `return delete (items)[key];` keeps its
 Boolean result. A discarded call or deletion still appears as a statement.
 Other discarded expressions appear as `void (expression);` to preserve
 observable effects such as a getter call.
-More than 32 nested branches return `limited`. For indexed reads, writes and
-calls such as `(items)[key](value)`, the runtime name must use the single
-public namespace. For `RTQName`, a literal `pushnamespace` can supply the
-public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
-the stack and the namespace must be public. Computed namespaces, dynamic
-attribute names, unstructured jumps and exception handlers can leave a
-method unsupported.
+More than 32 nested branches return `limited`.
+
+For indexed reads, writes and calls such as `(items)[key](value)`, bracket
+notation means the runtime name uses the single public namespace. A read
+that searches several namespaces keeps the pool index and key together,
+as in `AVM2.getproperty(items, AVM2.multinameL(3, key))`. A computed XML
+attribute uses `AVM2.multinameLA(4, key)` instead. The enclosing
+`getproperty` or `getdescendants` tells you where the search starts.
+
+For `RTQName`, a literal `pushnamespace` can supply the public or built-in
+AS3 namespace. For `RTQNameL`, the key also comes from the stack and the
+namespace must be public. Computed namespaces, unstructured jumps and
+exception handlers can leave a method unsupported.
+
 A single catch-all range can produce a `try` and `catch` when each path
 ends in a value return or a throw. A rethrow such as `throw caught3;` stays
 inside the handler. The reader labels the caught value by its register, as in

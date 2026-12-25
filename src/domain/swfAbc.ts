@@ -89,7 +89,7 @@ const readPools = (
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const attributeNames = new Map<number, string>();
-  const lateMultinames = new Set<number>();
+  const lateMultinames = new Map<number, "multinameL" | "multinameLA">();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
   const publicKeywords = new Map<number, string>();
@@ -167,12 +167,12 @@ const readPools = (
       case 27:
       case 28: {
         const ns = input.index(namespaceSets);
-        if (kind === 27 && ns === "multiple") {
+        if (ns !== "multiple" && ns?.name !== "") break;
+        if (kind === 27 && ns !== "multiple") indexedNames.add(id);
+        else {
           budget.charge(16, () => new ScriptStop("limited", input.offset));
-          lateMultinames.add(id);
+          lateMultinames.set(id, kind === 27 ? "multinameL" : "multinameLA");
         }
-        if (kind === 27 && ns !== "multiple" && ns?.name === "")
-          indexedNames.add(id);
         break;
       }
       case 29:

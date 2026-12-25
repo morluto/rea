@@ -606,11 +606,16 @@ export const inferAvm2 = (
             const id = input.uint();
             if (!id || pools.names[id] === undefined) return fail("malformed");
             const attribute = pools.attributeNames?.get(id);
-            if (attribute !== undefined) {
+            const late = pools.lateMultinames?.get(id);
+            if (attribute !== undefined || late !== undefined) {
               const opName = op === 0x59 ? "getdescendants" : "getproperty";
+              const label =
+                attribute !== undefined
+                  ? attributeLabel(source, id, attribute)
+                  : `AVM2.${late}(${id}, ${source.pop().text})`;
               const receiver = source.pop().text;
               source.push(
-                `${lexical("AVM2")}.${opName}(${receiver}, ${attributeLabel(source, id, attribute)})`,
+                `${lexical("AVM2")}.${opName}(${receiver}, ${label})`,
               );
             } else if (op === 0x59) return fail("unsupported");
             else if (
