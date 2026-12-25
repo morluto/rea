@@ -75,7 +75,10 @@ const readPools = (
       return valid ? "multiple" : null;
     },
   );
-  const multinameKeys = new Map<number, string>();
+  const lookupKeys = new Map<
+    number,
+    string | { namespace: string; name: string }
+  >();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
@@ -99,14 +102,22 @@ const readPools = (
         if (ns === "multiple" || ns.kind === 23) {
           if (!budget.tryCharge(16))
             throw new ScriptStop("limited", input.offset);
-          const keys = ns === "multiple" ? multinameKeys : internalNames;
+          const keys = ns === "multiple" ? lookupKeys : internalNames;
           keys.set(id, name);
           return null;
         }
         if (ns.kind !== 22 && ns.kind !== 8) return null;
-        if (!budget.tryCharge(ns.name.length + name.length + 1))
+        if (
+          !budget.tryCharge(
+            Buffer.byteLength(ns.name) + Buffer.byteLength(name) + 1,
+          )
+        )
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
+        else if (ns.kind === 8 && ns.name) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          lookupKeys.set(id, { namespace: ns.name, name });
+        }
         if (ns.kind === 22 && !ns.name && isScriptKeyword(name))
           publicKeywords.set(id, name);
         if (ns.kind !== 22 || name.includes(".")) nonPackageNames.add(id);
@@ -170,7 +181,7 @@ const readPools = (
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
     ...(publicKeywords.size ? { publicKeywords } : {}),
-    ...(multinameKeys.size ? { multinameKeys } : {}),
+    ...(lookupKeys.size ? { lookupKeys } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
   };

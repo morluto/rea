@@ -2,7 +2,6 @@ import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import {
@@ -23,7 +22,7 @@ import {
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const TOOL = "export_environment_bundle";
 
@@ -37,19 +36,15 @@ const connect = async () => {
       environment: { ...process.env },
     },
   );
-  const client = new Client(
-    { name: "environment-bundle-mcp", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "environment-bundle-mcp",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return { client, session };
 };
 

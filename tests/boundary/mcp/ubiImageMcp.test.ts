@@ -16,6 +16,7 @@ import { inspectInventorySummary } from "../../fixtures/artifactInventoryMcp.js"
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { callOk, evidenceResult } from "../../support/mcp/toolResult.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { sha256 } from "../../support/sha256.js";
 
 it("summarizes and extracts both UBI volumes in logical eraseblock order through compiled MCP", async () => {
@@ -168,4 +169,53 @@ it("summarizes and extracts both UBI volumes in logical eraseblock order through
       await readFile(join(damagedExtraction.output_root, "volumes/rootfs"))
     ).equals(kept),
   ).toBe(true);
+});
+
+it("refuses and recovers a UBI image through artifact_limits.ubi_image on compiled MCP", async () => {
+  const root = await createTestTempDirectory("rea-ubi-image-mcp-limits-");
+  const path = join(root, "nand.ubi");
+  const bytes = twoVolumeUbiImage();
+  await writeFile(path, bytes);
+  const { call } = await connectLocalToolsMcp(
+    {
+      TMPDIR: root,
+      TMP: root,
+      TEMP: root,
+      REA_MCP_TOOL_FAMILIES: "session,artifact",
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    },
+    undefined,
+    { maxBufferSize: 16 * 1024 * 1024 },
+  );
+  await callOk(call, "open_binary", { path });
+  onTestFinished(async () => {
+    await callOk(call, "close_binary");
+  });
+  const refused = await call("inspect_artifact", {
+    artifact_limits: { ubi_image: { eraseblock_count: 1 } },
+  });
+  expect(refused.isError).toBe(true);
+  expect(parseMcpToolError(refused)).toMatchObject({
+    error: {
+      code: "resource_constraint",
+      details: {
+        reader_limit: {
+          parameter: "artifact_limits.ubi_image.eraseblock_count",
+          effective_value: 1,
+          required_value: bytes.length / 2048,
+          can_increase: true,
+        },
+      },
+    },
+  });
+  const recovered = evidenceResult(
+    await call("inspect_artifact", {
+      artifact_limits: { ubi_image: { eraseblock_count: bytes.length / 2048 } },
+    }),
+    artifactInspectionResultSchema,
+  );
+  expect(
+    recovered.substeps[0]!.evidence.normalized_result.manifest.root_format,
+  ).toBe("ubi-image");
 });

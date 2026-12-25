@@ -105,6 +105,12 @@ process observations under a shared comparison contract. It reports observed
 differences with their locations, while residual unknowns or truncated
 observations prevent a complete-equivalence claim. Matching scenario
 commitments do not reveal whether redacted sensitive inputs were equal.
+The `process` verdict compares retained samples. Even when two empty sample
+lists compare as `unchanged`, a short-lived child could have started and exited
+between observations. The comparison reports unknown process-tree event
+coverage in `limitations` and lists each distinct reason once. This also applies
+to saved captures that recorded sampling without a written warning.
+
 The MCP tool accepts each complete capture inline or as an exact
 `{"kind":"retained-evidence","evidence_id":"ev_..."}` reference to capture
 Evidence already retained by the current session.
@@ -737,7 +743,10 @@ REA retains that unresolved owner and blocks further captures in the session.
 
 On Linux, Chromium-based apps can leave a readable process environment without
 `REA_PROCESS_RUN_ID`. Cleanup reports an absent token separately from a token
-belonging to another run. In both cases the token check fails closed.
+belonging to another run. A different token always blocks cleanup. An absent
+token does too, unless REA started the process group itself and the process it
+started has not exited: only that process and its descendants can be in the
+group, so REA can stop the whole group.
 
 On macOS, changing a Node process's `process.title` can make its run token
 unreadable. Node documents that [setting the title overwrites argv memory](https://nodejs.org/download/release/v24.18.0/docs/api/process.html#processtitle).

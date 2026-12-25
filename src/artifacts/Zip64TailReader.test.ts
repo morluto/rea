@@ -285,6 +285,52 @@ it("leaves contradictory directory fields unchanged even when their CEN extents 
   }
 });
 
+it.each([
+  ["a ZIP64 size marker", 0, 0xffffffff],
+  ["a ZIP64 entry count", 0xffff, 0],
+  ["an empty directory", 0, 0],
+  ["a directory with no central header", 1, 46],
+] as const)(
+  "reads the real ZIP64 directory when a comment claims %s",
+  async (_, count, size) => {
+    const fixture = optionalZip64Archive(await archive(), {
+      firstRecordBytes: 76,
+      comment: Buffer.alloc(22),
+    });
+    const comment = fixture.bytes.subarray(-22);
+    comment.writeUInt32LE(0x06054b50);
+    comment.writeUInt16LE(count, 8);
+    comment.writeUInt16LE(count, 10);
+    comment.writeUInt32LE(size, 12);
+    if (count === 1)
+      comment.writeUInt32LE(fixture.bytes.length - comment.length - size, 16);
+    const reader = new ZipReader(
+      new Zip64TailReader(new Uint8ArrayReader(fixture.bytes)),
+    );
+    try {
+      expect(
+        (await reader.getEntries()).map((entry) => entry.filename),
+      ).toEqual(["a.txt", "b.txt"]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("confirms an ordinary directory without loading the full comment window", async () => {
+  const bytes = await archive();
+  class HeaderReader extends Uint8ArrayReader {
+    override readUint8Array(index: number, length: number) {
+      if (length > 46) throw new Error("Expected only fixed header reads");
+      return super.readUint8Array(index, length);
+    }
+  }
+  const source = new HeaderReader(bytes);
+  const reader = new Zip64TailReader(source);
+  await reader.init();
+  expect(await reader.readUint8Array(0, 4)).toEqual(bytes.subarray(0, 4));
+});
+
 it("joins asynchronous source initialization once across concurrent and repeated reads", async () => {
   const { bytes } = optionalZip64Archive(await archive());
   class AsyncSource extends Reader<undefined> {

@@ -138,6 +138,14 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
+    name: "a tag past the declared length of a longer file",
+    bytes: declaring(
+      swfMovie([swfTag(SHOW_FRAME, Buffer.of(7, 0))]),
+      FWS.length + 1,
+    ),
+    expected: malformed,
+  },
+  {
     name: "a zlib stream shorter than the declared length",
     bytes: declaring(CWS, FWS.length + 1),
     expected: malformed,
@@ -404,6 +412,32 @@ describe("SWF decoding at the edges", () => {
     expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
       status: "inferred",
       source: "trace(1.5);",
+    });
+  });
+
+  it("adds AMF packet metadata without changing the extracted binary data", () => {
+    const packet = Buffer.from(
+      "00000000000100034f757400022f31000000050200026f6b",
+      "hex",
+    );
+    const result = decode(swfMovie([swfBinaryData(7, packet)], "CWS"));
+    if (!result.ok) throw new Error(result.error.message);
+    const entry = result.value.binaryData[0]!;
+    expect(packet.equals(entry.bytes)).toBe(true);
+    expect(entry.metadata).toMatchObject({
+      kind: "swf-binary-data",
+      character_id: 7,
+      amf: {
+        version: 0,
+        headers: [],
+        messages: [
+          {
+            target_uri: "Out",
+            response_uri: "/1",
+            values: [{ parent: null, key: null, kind: "string", value: "ok" }],
+          },
+        ],
+      },
     });
   });
 

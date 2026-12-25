@@ -66,10 +66,9 @@ the top-level counts.
 
 ### Find a script body
 
-Use the complete inventory for these `jq` queries. For ActionScript 1 and 2,
-list each reconstruction with its extraction ID and the timeline, button or
-movie clip it belongs to. Check `reconstruction.status` before reading
-`reconstruction.source`.
+The complete inventory lets you read ActionScript 1, 2 and 3 with one
+query. It prints one JSON object per AVM1 action list or AVM2 method
+body. Keep the `occurrence_id` for [extraction](#extract-actionscript).
 
 ```sh
 rea inspect-artifact ./movie.swf --detail complete --json | jq '
@@ -77,19 +76,29 @@ rea inspect-artifact ./movie.swf --detail complete --json | jq '
   | select(.operation == "inventory_artifact")
   | .normalized_result.occurrences[]
   | select(.format_metadata.kind == "swf-script")
-  | select(.format_metadata.reconstruction != null)
   | {logical_path, occurrence_id} + (.format_metadata |
-      {timeline, button, clip, reconstruction})'
+      if .abc == null then {timeline, button, clip, reconstruction}
+      elif .abc.status == "decoded" then
+        .abc.methods[] | {method_index, code_offset, code_bytes, reconstruction}
+      else {abc}
+      end)'
 ```
 
+When `reconstruction.status` is `inferred`, read `reconstruction.source`.
+An empty string is a valid listing for a method that just returns.
+For ActionScript 1 and 2, the timeline, button or clip identifies the
+handler. For ActionScript 3, several methods can share one ABC file and
+extraction ID. If REA cannot decode the block, the query shows its
+`abc.status` and `abc.offset` instead of method rows.
+
 For ActionScript 3, the name on a class member can survive even when the
-method itself has no name. For example, to find `Catalog.label`, match the
+method itself has no name. For example, to find `Catalog.select`, match the
 trait and look up its method index **in the same ABC block**. Another
 block can reuse that index.
 
 ```sh
 rea inspect-artifact ./movie.swf --detail complete --json |
-  jq --arg class Catalog --arg member label '
+  jq --arg class Catalog --arg member select '
     .normalized_result.substeps[].evidence
     | select(.operation == "inventory_artifact")
     | .normalized_result.occurrences[] as $row
@@ -136,9 +145,13 @@ not appear in this query.
 ### Extract ActionScript
 
 Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
-the same extraction command as above. Script paths use the one-based script
-order, including sprite actions where their definition occurs, independent
-of binary-data entries. A name embedded in the movie never becomes a file path.
+the same extraction command as above. The number in a script path records
+script order, starting at 1. Sprite actions count where the sprite is
+defined. Binary data entries do not affect the numbering.
+
+The inventory sorts paths as text, so `scripts/10.avm1` can appear before
+`scripts/2.avm1`. Match the path and use its `occurrence_id` for extraction.
+A name embedded in the movie never becomes a file path.
 
 For timeline scripts, `format_metadata.timeline.sprite_id` names the owning
 sprite or is null on the main timeline. Each timeline starts at frame 1 and
@@ -277,7 +290,9 @@ only changes the variable when the bytecode writes the result back.
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
 selector. The default and all cases must reach the same exit. Several labels
-can share one body. The listing leaves fallthrough between bodies unsupported.
+can share one body. When an arm jumps just past the next case’s selector
+pop, it falls through to that case without a `break`. A jump to the pop
+itself would discard the selector twice and stays unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
@@ -407,6 +422,11 @@ preserve AVM2 signed integer arithmetic. When the same register already
 supplied the receiver or index of an assignment, a temporary can keep
 that earlier operand across the update.
 
+When a call immediately follows a copied update, the listing saves its
+callee, receiver and earlier arguments before changing the register.
+In `fn(value, value--)`, both arguments use the old value. The function
+runs after the decrement.
+
 An update such as `load().count++` can reuse a single receiver for the
 read and the write. A temporary such as `receiver4` keeps the result of
 `load()` in the branch or loop body where the call occurs. When
@@ -533,6 +553,12 @@ several possible namespaces, the listing can show
 multiname index and the string is the local name. The listing leaves the
 selected namespace, type names and direct `getlex` lookups unresolved.
 
+An explicit namespace can distinguish two methods with the same local
+name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), key)`
+calls the method named by ABC pool entry 1. The two strings retain the
+namespace URI and local name, even if either contains a dot. The URI
+does not identify a package or establish the type of `map`.
+
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
 `AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
@@ -547,6 +573,11 @@ operations are `callpropvoid`, `constructprop`, `initproperty` and
 `deleteproperty`. A parameter or local binding named `AVM2` prevents the
 reader from using this notation.
 
+Class slot reads and writes use `AVM2.getslot(value, 1)` and
+`AVM2.setslot(value, 1, nextvalue)`. The slot number is the non-zero
+index stored in the instruction and matches the trait `slot_id`.
+The write keeps the receiver before the stored value.
+
 A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved
@@ -555,8 +586,7 @@ name uses brackets, as in `(items)["each"](callback);` or
 explicit receiver and the empty package namespace. A dot inside a single
 name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
-package or qualifier, or another explicit namespace on a receiver, can
-prevent reconstruction.
+package or qualifier can prevent reconstruction.
 
 A method can set the default XML namespace with a string from the constant
 pool (`dxns`) or a value from the stack (`dxnslate`). For example, the
@@ -621,7 +651,9 @@ scope stack alone.
 A `return` or `throw` at the end of an arm stays inside the condition.
 Inside a loop with a trailing test, the exit must end a condition in the
 body. The other path can continue through the body or reach the next
-test. Outside the loop, the reader can skip an unreachable
+test. A compiler may leave one unreachable jump after the exit. REA
+skips that jump only if it ends the arm and targets the start of this
+loop’s test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
@@ -795,8 +827,12 @@ that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
+In nested switches, a skipped jump can also land on the enclosing arm's
+own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Nested switches remain unsupported.
+cases returns `limited`. An arm may end in another switch if every path
+through the inner table returns or throws. Labels must stay inside the
+enclosing arm. More than 32 nested switches returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
@@ -816,6 +852,22 @@ Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
+
+When the entire payload is an [AMF0 packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+with at least one message, `format_metadata.amf` lists its headers and messages.
+Each body has its own `values` array in wire order. A child points to its
+parent by zero-based index and has a property name or array position in
+`key`. A reference points to another entry in the same array. This keeps
+repeated keys and cycles intact. A typed object carries its class name and
+a date carries milliseconds since the Unix epoch. Negative zero and
+non-finite numbers use strings.
+
+REA only reads packet data. It never visits a target URI or interprets XML.
+A packet can contain up to 4,096 values with up to 32 levels below the
+root. Packets and their combined JSON previews must fit a separate
+`symbol_bytes` allowance for the movie. If a packet is unsupported,
+incomplete or too large, the occurrence still contains the original bytes
+and omits `amf`.
 
 The `.swf` suffix requires all three signature bytes. A two-byte prefix
 can still identify a truncated SWF when inspected separately. For example,
@@ -858,6 +910,12 @@ header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
 
+An FWS or CWS file can have bytes after the movie, such as data appended by
+another program. An FWS movie ends at its declared length, and a CWS movie ends
+with its zlib stream. The inventory still lists the movie's payloads. A
+limitation gives the number of extra bytes and their offset, and coverage is
+unknown. A ZWS file with extra bytes is refused.
+
 ## Follow a character ID into an embedded movie
 
 Character IDs are local to each movie. Suppose the outer movie lists
@@ -893,9 +951,10 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 | `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
 The reader checks the declared decoded length before decompression. CWS and
-ZWS bodies also obey `artifact_limits.expanded_bytes`. The stream must use
-the entire compressed body and produce the declared number of bytes. Both
-known-size LZMA blocks and blocks with an end marker are supported.
+ZWS bodies also obey `artifact_limits.expanded_bytes`. Each stream must
+produce the declared number of bytes, and a ZWS stream must also use the entire
+compressed body. Both known-size LZMA blocks and blocks with an end marker are
+supported.
 
 On a limit refusal, read `details.reader_limit` in CLI JSON or
 `error.details.reader_limit` in the MCP error text after parsing it as JSON.

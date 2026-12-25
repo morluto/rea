@@ -19,10 +19,12 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -240,7 +242,7 @@ describe("browser comparison input boundary", () => {
 });
 
 it("asks for one comparison pair when neither is supplied", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const response = await call("compare_web_captures", {});
   expect(parseMcpToolError(response).error.details?.issues).toEqual([
     {
@@ -257,7 +259,7 @@ it("asks for one comparison pair when neither is supplied", async () => {
 });
 
 it("asks for one comparison pair when both are supplied", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const reference = (digit: string) => ({
     kind: "retained-evidence",
     evidence_id: `ev_${digit.repeat(64)}`,

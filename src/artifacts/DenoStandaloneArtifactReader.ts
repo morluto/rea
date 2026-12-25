@@ -1,6 +1,6 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type {
   DenoStandaloneEntryMetadata,
@@ -133,10 +133,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     );
     if (retainedBytes > retainedAllowance)
       throw denoRetainedLimit(retainedAllowance);
-    let declaredPlaintext = 0n;
-    const expansionBudget = BigInt(
-      this.expandedBytes ?? artifactExpansionBudgetBytes(location.length),
-    );
+    const expansion = new StoredArtifactExpansion();
     const paths = new ArtifactPathRegistry({
       group: "deno",
       maxParts: this.limits.path_parts,
@@ -144,15 +141,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     });
     const entries = new Map<string, ArtifactEntry>();
     const admit = (entry: ArtifactEntry): void => {
-      if (entry.declaredSize !== null) {
-        declaredPlaintext += BigInt(entry.declaredSize);
-        if (declaredPlaintext > expansionBudget)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            Number(expansionBudget),
-            "bytes",
-          );
-      }
+      expansion.add(entry.declaredSize);
       paths.reservePath(entry.path);
       retainedBytes += jsonValueByteLength(
         (entry.formatMetadata ?? null) as JsonValue,
@@ -185,6 +174,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
       ))
         admit(entry);
     }
+    expansion.admit(location.length, this.expandedBytes, "capacity");
     this.#admission = undefined;
     return {
       entries: [...entries.values()],

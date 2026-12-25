@@ -110,6 +110,71 @@ describe("AndroidDtboArtifactReader", () => {
     }
   });
 
+  it("lists and extracts plain and compressed v2 entries with their eleven custom words", async () => {
+    const { plainOverlay, gzipPayload } = sampleAndroidDtboV1Mixed();
+    const image = buildSyntheticAndroidDtbo({
+      version: 2,
+      entries: [
+        {
+          payload: plainOverlay,
+          id: 0x11,
+          rev: 0x22,
+          custom: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        },
+        {
+          payload: gzipPayload,
+          id: 0x33,
+          rev: 0x44,
+          flags: 2,
+          custom: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+        },
+      ],
+    });
+    const reader = new AndroidDtboArtifactReader(await writeTempImage(image));
+
+    try {
+      const { entries, coverage } = await readWithCoverage(reader);
+      expect(reader.formatMetadata()).toMatchObject({
+        version: 2,
+        dt_entry_size: 64,
+        emitted_entry_count: 2,
+      });
+      expect(entries.map((entry) => entry.formatMetadata)).toEqual([
+        {
+          kind: "android-dtbo-entry",
+          index: 0,
+          dt_size: plainOverlay.length,
+          dt_offset: 160,
+          id: 0x11,
+          rev: 0x22,
+          flags: 0,
+          compression: "none",
+          custom: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+          fdt_magic_valid: true,
+        },
+        {
+          kind: "android-dtbo-entry",
+          index: 1,
+          dt_size: gzipPayload.length,
+          dt_offset: 160 + plainOverlay.length,
+          id: 0x33,
+          rev: 0x44,
+          flags: 2,
+          compression: "gzip",
+          custom: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+          fdt_magic_valid: null,
+        },
+      ]);
+      expect(coverage?.status).toBe("complete");
+      const plain = await buffer(await reader.open(entries[0]!));
+      const compressed = await buffer(await reader.open(entries[1]!));
+      expect(plain.equals(plainOverlay)).toBe(true);
+      expect(compressed.equals(gzipPayload)).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("records explicit limitations for compressed v1 entries and invalid or short child magics", async () => {
     const mixed = sampleAndroidDtboV1Mixed();
     const shortPayload = Buffer.from([0xd0, 0x0d]);

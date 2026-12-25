@@ -101,6 +101,13 @@ export const readClipActions = (
     if (all & ~mask) return "malformed";
     let seen = 0;
     while (at < reader.bytes.length) {
+      if (
+        version >= 6 &&
+        reader.bytes.length - at === 2 &&
+        reader.u16(at) === 0 &&
+        seen === all
+      )
+        return "ok";
       const event_flags = eventFlags();
       if (!event_flags)
         return (code === 94 || at === reader.bytes.length) && seen === all

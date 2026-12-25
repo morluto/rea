@@ -774,6 +774,36 @@ it("pairs proven literal symbols and preserves unknown or generated origins", as
   ).toContain(leftNames.evidence_id);
 });
 
+it("pairs an imported entry symbol but not an entry point the loader named", async () => {
+  const entry = (loaderNamed: boolean) => (side: "1" | "2") => {
+    const row = ghidraRow(side, 0);
+    return [
+      {
+        ...row,
+        value: "entry",
+        symbol: {
+          ...row.symbol,
+          ...(loaderNamed ? { loader_role: "entry-point" } : {}),
+        },
+      },
+    ];
+  };
+  const summary = async (loaderNamed: boolean) => {
+    const { references, lookup } = retainedInventories(entry(loaderNamed));
+    const result = await matchNativeFunctions(references, undefined, lookup);
+    if (!result.ok) throw result.error;
+    return nativeFunctionMatchingSchema.parse(
+      result.value.evidence.normalized_result,
+    ).summary;
+  };
+  expect(await summary(false)).toMatchObject({ matched: 1, only_left: 0 });
+  expect(await summary(true)).toMatchObject({
+    matched: 0,
+    only_left: 1,
+    only_right: 1,
+  });
+});
+
 it("assigns source authentication, role selection, context, and lookup failures to their owning boundary", async () => {
   const left = nativeMatchingInventory("1", [
     { address: "0x10", value: "main" },

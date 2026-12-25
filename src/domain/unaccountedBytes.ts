@@ -18,8 +18,9 @@ export const unaccountedBytes = (
   let ranges = 0;
   let firstOffset: number | null = null;
   const gapUntil = (limit: number): void => {
-    if (limit <= reach) return;
-    bytes += limit - reach;
+    const bounded = Math.min(limit, end);
+    if (bounded <= reach) return;
+    bytes += bounded - reach;
     ranges += 1;
     firstOffset ??= reach;
   };

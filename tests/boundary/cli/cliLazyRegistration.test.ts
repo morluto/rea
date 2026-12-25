@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cliOptionValueFlags } from "../../../src/cli/argvParser.js";
@@ -234,10 +235,10 @@ describe("lazy CLI execution", () => {
       ];
       const names = [...firstNames.values()];
       const diagnostics = new Map<string, unknown>();
-      const LAUNCHES = 4;
-      for (let start = 0; start < names.length; start += LAUNCHES)
+      const launches = Math.min(4, availableParallelism());
+      for (let start = 0; start < names.length; start += launches)
         await Promise.all(
-          names.slice(start, start + LAUNCHES).map(async (name) => {
+          names.slice(start, start + launches).map(async (name) => {
             const result = await processes.run(
               process.execPath,
               [
@@ -422,6 +423,11 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     arguments: ["completions", "--llms"],
     assertOutput: assertRootIndex,
   },
+  {
+    label: "prefixed MCP --llms",
+    arguments: ["rea", "mcp", "--llms"],
+    assertOutput: assertRootIndex,
+  },
 ];
 
 const runMonitoredDiscoveryCli = (
@@ -528,22 +534,33 @@ describe("lazy CLI discovery", () => {
   );
 
   processTest.for(ROOT_DISCOVERY_CASES)(
-    "uses recorded rows for $label and falls back to the full CLI when absent",
+    "uses recorded rows for $label",
     async ({ arguments: args, assertOutput }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
       const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       assertOutput(expected.stdout);
-      const run = (recording?: Readonly<Record<string, string>>) =>
-        runMonitoredDiscoveryCli(processes, args, {
-          home,
-          compileCache,
-          ...(recording === undefined ? {} : { recording }),
-        });
-      const recorded = await run();
+      const recorded = await runMonitoredDiscoveryCli(processes, args, {
+        home,
+        compileCache,
+      });
       expect(recorded.exitCode, recorded.stderr).toBe(0);
       expect(recorded.stdout).toBe(expected.stdout);
       expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
-      const fallback = await run({});
+    },
+  );
+
+  processTest(
+    "falls back to the full CLI for root help without recorded rows",
+    async ({ processes }) => {
+      const home = await createTestTempDirectory("rea-root-help-");
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), [
+        "--help",
+      ]);
+      const fallback = await runMonitoredDiscoveryCli(processes, ["--help"], {
+        home,
+        compileCache,
+        recording: {},
+      });
       expect(fallback.exitCode, fallback.stderr).toBe(0);
       expect(fallback.stdout).toBe(expected.stdout);
       expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
@@ -554,6 +571,11 @@ describe("lazy CLI discovery", () => {
     { label: "command typo", args: ["doctr", "--json"] },
     { label: "builtin typo", args: ["mc", "--json"] },
     { label: "unknown schema", args: ["mc", "--schema", "--json"] },
+    { label: "unknown --llms scope", args: ["doctr", "--llms", "--json"] },
+    {
+      label: "unknown --llms-full scope",
+      args: ["doctr", "--llms-full", "--json"],
+    },
     {
       label: "sensitive name",
       args: ["doctr", "--sensitive-value", "doctr", "--json"],

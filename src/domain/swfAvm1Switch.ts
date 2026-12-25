@@ -10,10 +10,10 @@ interface SwitchReaders {
   fail: (status: "malformed" | "unsupported", offset: number) => never;
 }
 
-const formatArm = (labels: string[], body: string) => {
+const formatArm = (labels: string[], body: string, fallsThrough = false) => {
   const lines = labels.map((label) => `  ${label}:`);
   if (body) lines.push("    " + body.replaceAll("\n", "\n    "));
-  lines.push("    break;");
+  if (!fallsThrough) lines.push("    break;");
   return lines.join("\n");
 };
 
@@ -23,7 +23,7 @@ export const readAvm1Switch = (
   end: number,
   { literal, branch, fail }: SwitchReaders,
 ) => {
-  const targets: { offset: number; labels: string[] }[] = [];
+  const targets = new Map<number, string[]>();
   const keys = new Set<string>();
   let at = start;
   while (at < end && reader.u8(at) === 0x4c) {
@@ -43,29 +43,33 @@ export const readAvm1Switch = (
       return fail("malformed", at + 1);
     const offset = at + 6 + reader.i16(at + 4);
     if (offset < 0 || offset >= end) return fail("malformed", at + 1);
-    const last = targets.at(-1);
-    if (offset <= at + 6 || (last && offset < last.offset))
-      return fail("unsupported", at + 1);
-    if (last?.offset === offset) last.labels.push("case " + key);
-    else targets.push({ offset, labels: ["case " + key] });
+    if (offset <= at + 6) return fail("unsupported", at + 1);
+    const labels = targets.get(offset);
+    if (labels) labels.push("case " + key);
+    else targets.set(offset, ["case " + key]);
     at += 6;
   }
-  const first = targets[0]!.offset;
+  const offsets = [...targets.keys()].sort((left, right) => left - right);
+  const first = offsets[0]!;
   if (at >= first || reader.u8(at) !== 0x17) return fail("unsupported", start);
   const fallback = branch(at + 1, first);
   const join = fallback.jump;
-  if (join === undefined || join <= targets.at(-1)!.offset)
+  if (join === undefined || join <= offsets.at(-1)!)
     return fail("unsupported", start);
   if (join > end) return fail("malformed", start);
   const arms: string[] = [];
-  for (const [i, target] of targets.entries()) {
-    const next: number = targets[i + 1]?.offset ?? join;
-    if (reader.u8(target.offset) !== 0x17)
-      return fail("unsupported", target.offset);
-    const block = branch(target.offset + 1, next);
-    if (block.jump !== join && !(block.jump === undefined && next === join))
-      return fail("unsupported", target.offset);
-    arms.push(formatArm(target.labels, block.source));
+  for (const [i, target] of offsets.entries()) {
+    const next: number = offsets[i + 1] ?? join;
+    if (reader.u8(target) !== 0x17) return fail("unsupported", target);
+    const block = branch(target + 1, next);
+    const fallsThrough = next + 1 < join && block.jump === next + 1;
+    if (
+      !fallsThrough &&
+      block.jump !== join &&
+      !(block.jump === undefined && next === join)
+    )
+      return fail("unsupported", target);
+    arms.push(formatArm(targets.get(target)!, block.source, fallsThrough));
   }
   if (fallback.source) arms.push(formatArm(["default"], fallback.source));
   return { body: arms.join("\n"), join };

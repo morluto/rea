@@ -1603,6 +1603,11 @@ takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
+Filtering applies to command schemas and structured `--llms` and `--llms-full`
+manifests before token counting or slicing. For example,
+`rea config --schema --json --filter-output options.type` prints
+`{"options":{"type":"object"}}`. The Markdown command index stays intact.
+
 Check key presence separately from the command's exit status. For example:
 
 ```sh

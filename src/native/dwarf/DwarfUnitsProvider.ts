@@ -145,10 +145,11 @@ const buildReport = (
           infoFileOffset,
           pageOffset: input.offset,
           pageLimit: input.limit,
-          debugRelocationsUnapplied:
-            located.unappliedDebugRelocations.length > 0,
+          ...(located.relocateDebugField === undefined
+            ? {}
+            : { relocate: located.relocateDebugField }),
         });
-  const coverage = withUnreadCopies(walked.coverage, located.debugInfo);
+  const coverage = withUnreadUnits(walked.coverage, located);
   return {
     artifact: {
       path: input.path,
@@ -195,17 +196,23 @@ const missingInfoCoverage = (
     ? { status: "partial", reason: availability.reason }
     : { status: "complete", reason: null };
 
-const withUnreadCopies = (
+const withUnreadUnits = (
   coverage: DwarfUnitsReport["coverage"],
-  availability: DebugInfoAvailability,
+  { debugInfo, unreadTypeUnitSections }: LocatedDwarfImage,
 ): DwarfUnitsReport["coverage"] => {
-  if (availability.state !== "read" || availability.unreadCopies === 0)
-    return coverage;
-  const unread = `${String(availability.unreadCopies)} further .debug_info section(s) were not read, so total_units covers the first only.`;
-  return {
-    status: "partial",
-    reason: coverage.reason === null ? unread : `${coverage.reason} ${unread}`,
-  };
+  const unread: string[] = [];
+  if (unreadTypeUnitSections.length > 0)
+    unread.push(
+      `Type units in ${[...new Set(unreadTypeUnitSections)].join(", ")} were not read, so total_units does not count them.`,
+    );
+  if (coverage.reason !== null) unread.push(coverage.reason);
+  if (debugInfo.state === "read" && debugInfo.unreadCopies > 0)
+    unread.push(
+      `${String(debugInfo.unreadCopies)} further .debug_info section(s) were not read, so total_units covers the first only.`,
+    );
+  return unread.length === 0
+    ? coverage
+    : { status: "partial", reason: unread.join(" ") };
 };
 
 const limitationsFor = (
@@ -232,7 +239,7 @@ const limitationsFor = (
     );
   if (located.unappliedDebugRelocations.length > 0)
     limitations.push(
-      `Relocatable ELF (ET_REL) debug relocations were not applied (${located.unappliedDebugRelocations.join(", ")}). Relocated strings and stmt_list are unresolved, and a unit is decoded only when .debug_abbrev holds one table.`,
+      `Relocatable ELF (ET_REL) debug relocations were not applied (${located.unappliedDebugRelocations.join(", ")}). Fields that depend on them are unresolved, and a unit whose abbreviation offset depends on them is decoded only when .debug_abbrev holds one table.`,
     );
   return limitations;
 };

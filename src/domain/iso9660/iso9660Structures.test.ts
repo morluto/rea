@@ -808,3 +808,26 @@ it("reads a root record from the descriptor's fixed 34-byte field", () => {
     },
   });
 });
+
+it.each([0, 12, 2048, 2132])(
+  "locates a short descriptor after %i descriptor bytes",
+  (seen) => {
+    const { bytes } = buildIso9660Image();
+    const length = 32768 + seen;
+    const result = parseIso9660VolumeDescriptors(
+      bytes.subarray(32768, length),
+      length,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          field: "volume_descriptor",
+          offset: seen < 2048 ? length : 34816,
+          extent: { availableBytes: seen % 2048, requiredBytes: 2048 },
+        },
+      },
+    });
+  },
+);

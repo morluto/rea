@@ -20,13 +20,581 @@ module.exports = { schedule };
 `;
 const UNKNOWN_LIMITATION = expect.stringContaining("remain unknown");
 
+const expectUnknown = (result: ReturnType<typeof analyze>) => {
+  expect(result.parse_error_count).toBe(0);
+  expect(result.parse_status).toBe("partial");
+  expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+};
+const expectComplete = (result: ReturnType<typeof analyze>) => {
+  expect(result.parse_error_count).toBe(0);
+  expect(result.parse_status).toBe("complete");
+  expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
+};
+
+it.each<[string, string, typeof analyze?]>([
+  [
+    "keeps the unknown when a hoisted read precedes a loader alias that could supply Electron",
+    `
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = require;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late loader alias resolves through another binding",
+    `
+      const req = require;
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = req;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late loader resolves to an ambient loader alias",
+    `
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = __non_webpack_require__;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late loader reads a changed import.meta member",
+    `
+      import.meta.load = __non_webpack_require__;
+      const name = "electron";
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => import.meta.load(name);
+      register();
+    `,
+    analyzeJavaScriptStaticSource,
+  ],
+  [
+    "keeps the unknown when a late loader alias resolves through two bindings",
+    `
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var base = require;
+      var load = base;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late loader alias comes from a function call",
+    `
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = pick();
+      function pick() {
+        return require;
+      }
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late loader alias resolves to a host member",
+    `
+      const req = window.require;
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = req;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late initializer can hand out require",
+    `
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = typeof require === "function" ? require : function () {};
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function has a loader default parameter",
+    `
+      function register() {
+        load()("electron").ipcMain.on("ping", () => {});
+      }
+      var load = (req = require) => req;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late forwarding wrapper closes over a loader",
+    `
+      const req = require;
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = (name) => req(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late forwarding wrapper receives a loader parameter",
+    `
+      const name = "electron";
+      function register() {
+        load(require).ipcMain.on("ping", () => {});
+      }
+      var load = (loader) => loader(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late forwarding wrapper reads a catch binding",
+    `
+      const name = "electron";
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => {
+        try {
+          run();
+        } catch (loader) {
+          return loader(name);
+        }
+      };
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late forwarding wrapper reads arguments",
+    `
+      const name = "electron";
+      function register() {
+        load(require).ipcMain.on("ping", () => {});
+      }
+      var load = function () {
+        return arguments[0](name);
+      };
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late forwarding wrapper receives a loader in rest arguments",
+    `
+      const req = require;
+      const moduleName = "electron";
+      function register() {
+        load("safe", req).ipcMain.on("ping", () => {});
+      }
+      var load = (...loaders) => loaders[1](moduleName);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function returns its loader receiver",
+    `
+      function register() {
+        load.call(require)("electron").ipcMain.on("ping", () => {});
+      }
+      var load = function () { return this; };
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function reads a loader from its receiver",
+    `
+      const name = "electron";
+      function register() {
+        load.call({ r: require }).ipcMain.on("ping", () => {});
+      }
+      var load = function () { return this.r(name); };
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function reads a loader from a changed object",
+    `
+      const name = "electron";
+      const holder = {};
+      holder.load = require;
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => holder.load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when an alias changes a late function's object",
+    `
+      const name = "electron";
+      const holder = {};
+      const alias = holder;
+      alias.load = require;
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => holder.load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a spread shifts a loader into a later parameter",
+    `
+      const args = [0, require];
+      function register() {
+        load(...args, "safe")("electron").ipcMain.on("ping", () => {});
+      }
+      var load = (first, second) => second;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a spread shifts a loader into rest parameters",
+    `
+      const args = [0, require];
+      function register() {
+        load(...args, "safe")[0]("electron").ipcMain.on("ping", () => {});
+      }
+      var load = (first, ...rest) => rest;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function returns new.target",
+    `
+      function register() {
+        Reflect.construct(load, [], require)("electron").ipcMain.on("x", () => {});
+      }
+      var load = function () { return new.target; };
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a called function changes a late function's object",
+    `
+      const name = "electron";
+      const holder = {};
+      function install(target) {
+        target.load = require;
+      }
+      install(holder);
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => holder.load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late loader can come from a changed prototype",
+    `
+      const name = "electron";
+      Object.prototype.load = require;
+      function register() {
+        load(name).ipcMain.on("ping", () => {});
+      }
+      var load = ({}).load;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a safe argument inherits a loader member",
+    `
+      Object.prototype.load = require;
+      function register() {
+        late({})("electron").ipcMain.on("ping", () => {});
+      }
+      var late = value => value.load;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a destructuring projection inherits a loader",
+    `
+      Object.prototype.load = require;
+      function register() {
+        load("electron").ipcMain.on("x", () => {});
+      }
+      var { load } = {};
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function reads a loader through super",
+    `
+      const name = "electron";
+      Object.prototype.r = require;
+      function register() {
+        load().ipcMain.on("x", () => {});
+      }
+      var load = ({ m() { return super.r(name); } }).m;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when an ambient value receives a loader member",
+    `
+      const name = "electron";
+      String.load = require;
+      function register() {
+        load().ipcMain.on("x", () => {});
+      }
+      var load = () => String.load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when an ambient value receives a computed loader member",
+    `
+      const key = "load";
+      const name = "electron";
+      String.load = require;
+      function register() {
+        load().ipcMain.on("x", () => {});
+      }
+      var load = () => String[key](name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a qualified write replaces an ambient value",
+    `
+      globalThis.String = require;
+      function register() {
+        load()("electron").ipcMain.on("ping", () => {});
+      }
+      var load = () => String;
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown for an inherited loader on a function value",
+    `
+      const name = "electron";
+      Object.prototype.load = require;
+      function register() {
+        load().ipcMain.on("x", () => {});
+      }
+      var load = () => (() => {}).load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a function-local destructuring projection inherits a loader",
+    `
+      Object.prototype.r = require;
+      const name = "electron";
+      function register() {
+        load().ipcMain.on("x", () => {});
+      }
+      var load = () => { const { r } = {}; return r(name); };
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when an ambient value inherits a loader member",
+    `
+      Object.prototype.load = require;
+      const name = "electron";
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => String.load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when an ambient value inherits a function loader member",
+    `
+      Function.prototype.load = require;
+      const name = "electron";
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => String.load(name);
+      register();
+    `,
+  ],
+  [
+    "keeps the unknown when a late function reads a changed prototype",
+    `
+      const name = "electron";
+      Object.prototype.load = require;
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => ({}).load(name);
+      register();
+    `,
+  ],
+  [
+    "retains uncertainty when a constructed replacement returns the original object",
+    `
+      const { contextBridge, ipcRenderer } = require("electron");
+      const base = { ping: () => ipcRenderer.send("ping") };
+      let alias = base;
+      alias = new (class { constructor() { return base; } })();
+      alias.other = 1;
+      contextBridge.exposeInMainWorld("api", base);
+    `,
+  ],
+])("%s", (_, source, run = analyze) => {
+  expectUnknown(run(source));
+});
+
+it.each<[string, string, typeof analyze?]>([
+  [
+    "keeps the module complete when a later function only returns a string containing electron",
+    `
+      function register() {
+        format("value");
+      }
+      var format = (value) => value + "electron";
+      register();
+    `,
+  ],
+  [
+    "keeps the module complete when the later initializer of the called alias cannot load a module",
+    `
+      function register() {
+        load("electron").ipcMain.on("ping", () => {});
+      }
+      var load = (name) => ({ ipcMain: { on() { return name; } } });
+      register();
+    `,
+  ],
+  [
+    "keeps the module complete when a late function returns import.meta.url",
+    `
+      function run() {
+        moduleUrl();
+      }
+      var moduleUrl = () => import.meta.url;
+      run();
+    `,
+    analyzeJavaScriptStaticSource,
+  ],
+  [
+    "keeps the module complete when a late function returns an unchanged import.meta",
+    `
+      function run() {
+        meta().url;
+      }
+      var meta = () => import.meta;
+      run();
+    `,
+    analyzeJavaScriptStaticSource,
+  ],
+  [
+    "keeps the module complete when a late forwarding wrapper calls a loader-free module function",
+    `
+      function identity(value) {
+        return value;
+      }
+      function register() {
+        load("value");
+      }
+      var load = (value) => identity(value);
+      register();
+    `,
+  ],
+  [
+    "keeps a safe literal member helper complete",
+    `
+      function run() {
+        size("value");
+      }
+      var size = value => value.length;
+      run();
+    `,
+  ],
+  [
+    "keeps a function-local destructuring of a safe literal complete",
+    `
+      function run() {
+        first();
+      }
+      var first = () => { const { length } = "value"; return length; };
+      run();
+    `,
+  ],
+  [
+    "keeps a late scheduler complete when it only invokes the changed timer",
+    `
+      setTimeout.label = "scheduler";
+      function schedule() {
+        later();
+      }
+      var later = () => setTimeout(() => {}, 0);
+      schedule();
+    `,
+  ],
+  [
+    "keeps an indirect ambient member call complete without a prototype write",
+    `
+      const name = "electron";
+      function register() {
+        load().ipcMain.on("ping", () => {});
+      }
+      var load = () => (0, String.load)(name);
+      register();
+    `,
+  ],
+  [
+    "keeps a safe ambient member helper complete",
+    `
+      const { app } = require("electron");
+      String.fromCharCode(65);
+      app.getName();
+    `,
+  ],
+  [
+    "keeps a late function returning a literal complete without a prototype write",
+    `
+      function run() {
+        make().size;
+      }
+      var make = () => ({});
+      run();
+    `,
+  ],
+  [
+    "keeps an alias rebinding separate from its original object",
+    `
+      const base = {};
+      let alias = base;
+      alias = {};
+      function run() {
+        format("value");
+      }
+      var format = (value) => base;
+      run();
+    `,
+  ],
+  [
+    "keeps a sequence-wrapped late callee complete",
+    `
+      function run() {
+        (0, format)("value");
+      }
+      var format = (value) => value;
+      run();
+    `,
+  ],
+])("%s", (_, source, run = analyze) => {
+  expectComplete(run(source));
+});
+
 describe("wrapped call-path unknown attribution", () => {
   it("keeps a module without Electron identity complete when a hoisted read precedes its initializer", () => {
     const result = analyze(LATER_INITIALIZED_READ);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
+    expectComplete(result);
     expect(result.electron.call_paths).toBeUndefined();
   });
 
@@ -34,10 +602,7 @@ describe("wrapped call-path unknown attribution", () => {
     const result = analyze(
       `const e = require("electron");\ne.app.quit();\n${LATER_INITIALIZED_READ}`,
     );
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+    expectUnknown(result);
   });
 
   it("keeps a module complete when only a worker URL names electron", () => {
@@ -99,68 +664,9 @@ describe("wrapped call-path unknown attribution", () => {
       }),
     );
   });
-
-  it("keeps the unknown when a hoisted read precedes a loader alias that could supply Electron", () => {
-    const result = analyze(`
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = require;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
 });
 
 describe("later initializer loader proof", () => {
-  it("keeps the unknown when a late loader alias resolves through another binding", () => {
-    const result = analyze(`
-      const req = require;
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = req;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late loader resolves to an ambient loader alias", () => {
-    const result = analyze(`
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = __non_webpack_require__;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late loader reads a changed import.meta member", () => {
-    const result = analyzeJavaScriptStaticSource(`
-      import.meta.load = __non_webpack_require__;
-      const name = "electron";
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => import.meta.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
   it.each([
     ["directly", "() => import.meta"],
     ["through a local", "() => { const meta = import.meta; return meta; }"],
@@ -175,101 +681,9 @@ describe("later initializer loader proof", () => {
       var load = ${initializer};
       register();
     `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
-
-  it("keeps the unknown when a late loader alias resolves through two bindings", () => {
-    const result = analyze(`
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var base = require;
-      var load = base;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late loader alias comes from a function call", () => {
-    const result = analyze(`
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = pick();
-      function pick() {
-        return require;
-      }
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late loader alias resolves to a host member", () => {
-    const result = analyze(`
-      const req = window.require;
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = req;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late initializer can hand out require", () => {
-    const result = analyze(`
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = typeof require === "function" ? require : function () {};
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the module complete when a later function only returns a string containing electron", () => {
-    const result = analyze(`
-      function register() {
-        format("value");
-      }
-      var format = (value) => value + "electron";
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the module complete when the later initializer of the called alias cannot load a module", () => {
-    const result = analyze(`
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = (name) => ({ ipcMain: { on() { return name; } } });
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
 });
 
 describe("later initializer selected value proof", () => {
@@ -287,463 +701,9 @@ describe("later initializer selected value proof", () => {
         var format = ${initializer};
         run();
       `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("complete");
-      expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
+      expectComplete(result);
     },
   );
-
-  it("keeps the module complete when a late function returns import.meta.url", () => {
-    const result = analyzeJavaScriptStaticSource(`
-      function run() {
-        moduleUrl();
-      }
-      var moduleUrl = () => import.meta.url;
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the module complete when a late function returns an unchanged import.meta", () => {
-    const result = analyzeJavaScriptStaticSource(`
-      function run() {
-        meta().url;
-      }
-      var meta = () => import.meta;
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-});
-
-describe("later initializer loader proof", () => {
-  it("keeps the unknown when a late function has a loader default parameter", () => {
-    const result = analyze(`
-      function register() {
-        load()("electron").ipcMain.on("ping", () => {});
-      }
-      var load = (req = require) => req;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late forwarding wrapper closes over a loader", () => {
-    const result = analyze(`
-      const req = require;
-      function register() {
-        load("electron").ipcMain.on("ping", () => {});
-      }
-      var load = (name) => req(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-});
-
-describe("later initializer loader input proof", () => {
-  it("keeps the unknown when a late forwarding wrapper receives a loader parameter", () => {
-    const result = analyze(`
-      const name = "electron";
-      function register() {
-        load(require).ipcMain.on("ping", () => {});
-      }
-      var load = (loader) => loader(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late forwarding wrapper reads a catch binding", () => {
-    const result = analyze(`
-      const name = "electron";
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => {
-        try {
-          run();
-        } catch (loader) {
-          return loader(name);
-        }
-      };
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late forwarding wrapper reads arguments", () => {
-    const result = analyze(`
-      const name = "electron";
-      function register() {
-        load(require).ipcMain.on("ping", () => {});
-      }
-      var load = function () {
-        return arguments[0](name);
-      };
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late forwarding wrapper receives a loader in rest arguments", () => {
-    const result = analyze(`
-      const req = require;
-      const moduleName = "electron";
-      function register() {
-        load("safe", req).ipcMain.on("ping", () => {});
-      }
-      var load = (...loaders) => loaders[1](moduleName);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the module complete when a late forwarding wrapper calls a loader-free module function", () => {
-    const result = analyze(`
-      function identity(value) {
-        return value;
-      }
-      function register() {
-        load("value");
-      }
-      var load = (value) => identity(value);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late function returns its loader receiver", () => {
-    const result = analyze(`
-      function register() {
-        load.call(require)("electron").ipcMain.on("ping", () => {});
-      }
-      var load = function () { return this; };
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late function reads a loader from its receiver", () => {
-    const result = analyze(`
-      const name = "electron";
-      function register() {
-        load.call({ r: require }).ipcMain.on("ping", () => {});
-      }
-      var load = function () { return this.r(name); };
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late function reads a loader from a changed object", () => {
-    const result = analyze(`
-      const name = "electron";
-      const holder = {};
-      holder.load = require;
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => holder.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when an alias changes a late function's object", () => {
-    const result = analyze(`
-      const name = "electron";
-      const holder = {};
-      const alias = holder;
-      alias.load = require;
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => holder.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-});
-
-describe("later initializer loader input edge cases", () => {
-  it("keeps the unknown when a spread shifts a loader into a later parameter", () => {
-    const result = analyze(`
-      const args = [0, require];
-      function register() {
-        load(...args, "safe")("electron").ipcMain.on("ping", () => {});
-      }
-      var load = (first, second) => second;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a spread shifts a loader into rest parameters", () => {
-    const result = analyze(`
-      const args = [0, require];
-      function register() {
-        load(...args, "safe")[0]("electron").ipcMain.on("ping", () => {});
-      }
-      var load = (first, ...rest) => rest;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late function returns new.target", () => {
-    const result = analyze(`
-      function register() {
-        Reflect.construct(load, [], require)("electron").ipcMain.on("x", () => {});
-      }
-      var load = function () { return new.target; };
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-});
-
-describe("later initializer mutation proof", () => {
-  it("keeps the unknown when a called function changes a late function's object", () => {
-    const result = analyze(`
-      const name = "electron";
-      const holder = {};
-      function install(target) {
-        target.load = require;
-      }
-      install(holder);
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => holder.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late loader can come from a changed prototype", () => {
-    const result = analyze(`
-      const name = "electron";
-      Object.prototype.load = require;
-      function register() {
-        load(name).ipcMain.on("ping", () => {});
-      }
-      var load = ({}).load;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a safe argument inherits a loader member", () => {
-    const result = analyze(`
-      Object.prototype.load = require;
-      function register() {
-        late({})("electron").ipcMain.on("ping", () => {});
-      }
-      var late = value => value.load;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps a safe literal member helper complete", () => {
-    const result = analyze(`
-      function run() {
-        size("value");
-      }
-      var size = value => value.length;
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a destructuring projection inherits a loader", () => {
-    const result = analyze(`
-      Object.prototype.load = require;
-      function register() {
-        load("electron").ipcMain.on("x", () => {});
-      }
-      var { load } = {};
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a late function reads a loader through super", () => {
-    const result = analyze(`
-      const name = "electron";
-      Object.prototype.r = require;
-      function register() {
-        load().ipcMain.on("x", () => {});
-      }
-      var load = ({ m() { return super.r(name); } }).m;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when an ambient value receives a loader member", () => {
-    const result = analyze(`
-      const name = "electron";
-      String.load = require;
-      function register() {
-        load().ipcMain.on("x", () => {});
-      }
-      var load = () => String.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when an ambient value receives a computed loader member", () => {
-    const result = analyze(`
-      const key = "load";
-      const name = "electron";
-      String.load = require;
-      function register() {
-        load().ipcMain.on("x", () => {});
-      }
-      var load = () => String[key](name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when a qualified write replaces an ambient value", () => {
-    const result = analyze(`
-      globalThis.String = require;
-      function register() {
-        load()("electron").ipcMain.on("ping", () => {});
-      }
-      var load = () => String;
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown for an inherited loader on a function value", () => {
-    const result = analyze(`
-      const name = "electron";
-      Object.prototype.load = require;
-      function register() {
-        load().ipcMain.on("x", () => {});
-      }
-      var load = () => (() => {}).load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-});
-
-describe("later initializer local projection proof", () => {
-  it("keeps the unknown when a function-local destructuring projection inherits a loader", () => {
-    const result = analyze(`
-      Object.prototype.r = require;
-      const name = "electron";
-      function register() {
-        load().ipcMain.on("x", () => {});
-      }
-      var load = () => { const { r } = {}; return r(name); };
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps a function-local destructuring of a safe literal complete", () => {
-    const result = analyze(`
-      function run() {
-        first();
-      }
-      var first = () => { const { length } = "value"; return length; };
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
 });
 
 describe("later initializer ambient value proof", () => {
@@ -763,62 +723,12 @@ describe("later initializer ambient value proof", () => {
       var load = ${initializer};
       register();
     `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
-
-  it("keeps a late scheduler complete when it only invokes the changed timer", () => {
-    const result = analyze(`
-      setTimeout.label = "scheduler";
-      function schedule() {
-        later();
-      }
-      var later = () => setTimeout(() => {}, 0);
-      schedule();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
 });
 
 describe("later initializer ambient prototype proof", () => {
-  it("keeps the unknown when an ambient value inherits a loader member", () => {
-    const result = analyze(`
-      Object.prototype.load = require;
-      const name = "electron";
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => String.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps the unknown when an ambient value inherits a function loader member", () => {
-    const result = analyze(`
-      Function.prototype.load = require;
-      const name = "electron";
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => String.load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
   it.each([
     [
       "Object.prototype through a sequence",
@@ -862,39 +772,9 @@ describe("later initializer ambient prototype proof", () => {
         var load = () => ${callee}(name);
         register();
       `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
-
-  it("keeps an indirect ambient member call complete without a prototype write", () => {
-    const result = analyze(`
-      const name = "electron";
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => (0, String.load)(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps a safe ambient member helper complete", () => {
-    const result = analyze(`
-      const { app } = require("electron");
-      String.fromCharCode(65);
-      app.getName();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
 });
 
 describe("later initializer literal prototype proof", () => {
@@ -909,10 +789,7 @@ describe("later initializer literal prototype proof", () => {
         var load = ${literal}.load;
         register();
       `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
 
@@ -931,28 +808,9 @@ describe("later initializer literal prototype proof", () => {
         var load = ${literal}.load;
         register();
       `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
-
-  it("keeps the unknown when a late function reads a changed prototype", () => {
-    const result = analyze(`
-      const name = "electron";
-      Object.prototype.load = require;
-      function register() {
-        load().ipcMain.on("ping", () => {});
-      }
-      var load = () => ({}).load(name);
-      register();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
 
   it.each([
     ["an object literal", "() => ({})"],
@@ -970,26 +828,9 @@ describe("later initializer literal prototype proof", () => {
       var load = ${initializer};
       register();
     `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
-
-  it("keeps a late function returning a literal complete without a prototype write", () => {
-    const result = analyze(`
-      function run() {
-        make().size;
-      }
-      var make = () => ({});
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
 });
 
 describe("later initializer precision", () => {
@@ -1012,27 +853,7 @@ describe("later initializer precision", () => {
         var ${local} = ${initializer};
         run(() => {});
       `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps an alias rebinding separate from its original object", () => {
-    const result = analyze(`
-      const base = {};
-      let alias = base;
-      alias = {};
-      function run() {
-        format("value");
-      }
-      var format = (value) => base;
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
+    expectComplete(result);
   });
 
   it.each([
@@ -1070,21 +891,6 @@ describe("later initializer precision", () => {
     );
   });
 
-  it("retains uncertainty when a constructed replacement returns the original object", () => {
-    const result = analyze(`
-      const { contextBridge, ipcRenderer } = require("electron");
-      const base = { ping: () => ipcRenderer.send("ping") };
-      let alias = base;
-      alias = new (class { constructor() { return base; } })();
-      alias.other = 1;
-      contextBridge.exposeInMainWorld("api", base);
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
   it.each([
     "const replacement = base;",
     "let replacement = {}; replacement = base;",
@@ -1101,10 +907,7 @@ describe("later initializer precision", () => {
       alias.other = 1;
       contextBridge.exposeInMainWorld("api", base);
     `);
-
-      expect(result.parse_error_count).toBe(0);
-      expect(result.parse_status).toBe("partial");
-      expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+      expectUnknown(result);
     },
   );
 
@@ -1123,24 +926,7 @@ describe("later initializer precision", () => {
       var load = () => holder.load(name);
       register();
     `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
-  });
-
-  it("keeps a sequence-wrapped late callee complete", () => {
-    const result = analyze(`
-      function run() {
-        (0, format)("value");
-      }
-      var format = (value) => value;
-      run();
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-    expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
+    expectUnknown(result);
   });
 });
 
@@ -1197,9 +983,7 @@ it("keeps require.resolve-only Electron references outside the call-path gate", 
       specifier: "electron",
     }),
   );
-  expect(result.parse_error_count).toBe(0);
-  expect(result.parse_status).toBe("complete");
-  expect(result.limitations).not.toContainEqual(UNKNOWN_LIMITATION);
+  expectComplete(result);
 });
 
 describe("later initializer loader proof bounds", () => {
@@ -1215,10 +999,7 @@ describe("later initializer loader proof bounds", () => {
         var load = a511;
         register();
       `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+    expectUnknown(result);
   });
 
   it("bounds the loader proof for a deeply nested late initializer", () => {
@@ -1233,9 +1014,6 @@ describe("later initializer loader proof bounds", () => {
       var load = ${initializer};
       register();
     `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("partial");
-    expect(result.limitations).toContainEqual(UNKNOWN_LIMITATION);
+    expectUnknown(result);
   });
 });

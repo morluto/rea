@@ -200,8 +200,12 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       this.#path,
       initial.size,
     );
-    const sizes = structure.images.map(({ size }) => size);
-    admitRepeatedStoredRanges(sizes, initial.size, this.#expandedBytes);
+    admitRepeatedStoredRanges(
+      structure.images,
+      (image) => image.size,
+      initial.size,
+      this.#expandedBytes,
+    );
     const entries: PositionalArtifactEntry[] = [];
     const limitations = [...structure.limitations];
     let index = 0;

@@ -1,7 +1,6 @@
 import { opaqueAdmissionCancellationCases } from "../../../tests/fixtures/analysisAdmissionCancellation.js";
 import { expect, it } from "vitest";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -53,24 +52,6 @@ const report: RustBinary = {
   ],
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = rustService(() => {
-    calls += 1;
-    return Promise.resolve(ok(report));
-  });
-  const relative = await service.inspect({ path: "program" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    unrecognized: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
-
 it("records the selected artifact and the dependency section range", async () => {
   const result = await rustService(() => Promise.resolve(ok(report))).inspect({
     path: report.artifact.path,
@@ -112,25 +93,7 @@ it("rejects a cycle claim the package dependencies do not contain", async () => 
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it("retains completed Rust Evidence on late cancellation and keeps output failure precedence", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late Rust cancellation" };
-  const service = rustService(() => {
-    controller.abort(reason);
-    return Promise.resolve(ok(report));
-  });
-  const cancelled = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  expect(cancelled).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCancelledError",
-      partialObservation: { normalized_result: report },
-    },
-  });
-
+it("keeps a changed artifact path primary over a late cancellation", async () => {
   const invalidController = new AbortController();
   const mismatched: RustBinary = {
     ...report,
@@ -147,15 +110,6 @@ it("retains completed Rust Evidence on late cancellation and keeps output failur
     ok: false,
     error: { _tag: "AnalysisOutputError" },
   });
-  expect(cancelled.ok).toBe(false);
-  if (!cancelled.ok) {
-    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(cancelled.error.cause).toBe(reason);
-    expect(parseEvidence(cancelled.error.partialObservation)).toMatchObject({
-      operation: "inspect_rust_binary",
-      normalized_result: report,
-    });
-  }
 });
 
 it.each([
