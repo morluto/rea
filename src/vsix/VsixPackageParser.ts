@@ -615,13 +615,11 @@ interface ParsedPackageJson {
 const isRow = (row: unknown): row is Record<string, unknown> =>
   row !== null && typeof row === "object" && !Array.isArray(row);
 
-/** VS Code accepts one contribution object or an array of them. */
 const rowList = (value: unknown): readonly unknown[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
 
 const rowsOf = (value: unknown) => rowList(value).filter(isRow);
 
-/** A row that is not an object, or holds a non-text field, cannot be read. */
 const unreadableRows = (value: unknown, fields: readonly string[]): boolean =>
   !rowList(value).every(
     (row) =>
@@ -644,7 +642,6 @@ const menuGroups = (menus: unknown) =>
         : [
             {
               menu,
-              // `alt` is the command run when the item is used with Alt.
               commands: rowsOf(items).flatMap((row) => [
                 exactText(row.command),
                 ...(row.alt === undefined ? [] : [exactText(row.alt)]),
@@ -654,7 +651,6 @@ const menuGroups = (menus: unknown) =>
     ),
   );
 
-/** Menus are one object keyed by menu name, each holding its rows. */
 const unreadableMenus = (menus: unknown): boolean =>
   menus !== undefined &&
   (!isRow(menus) ||
@@ -662,7 +658,6 @@ const unreadableMenus = (menus: unknown): boolean =>
       unreadableRows(rows, ["command", "alt"]),
     ));
 
-/** Each AI contribution point, with the keys naming its ID and display text. */
 const CONTRIBUTION_POINTS = [
   ["chat_participant", "chatParticipants", "id", "name"],
   ["language_model_tool", "languageModelTools", "name", "displayName"],
@@ -671,7 +666,6 @@ const CONTRIBUTION_POINTS = [
   ["custom_editor", "customEditors", "viewType", "displayName"],
 ] as const;
 
-/** `contributes.views` groups its rows by view container. */
 const pointRows = (point: string, value: unknown): readonly unknown[] =>
   point === "views"
     ? rowList(value).flatMap((containers) =>
@@ -685,7 +679,6 @@ const declaredContributions = (
   contributes: Record<string, unknown> | undefined,
 ) =>
   CONTRIBUTION_POINTS.flatMap(([kind, point, idKey, labelKey]) =>
-    // A row that cannot be read stays as a null identifier of its kind.
     pointRows(point, contributes?.[point]).map((value) => {
       const row = isRow(value) ? value : {};
       return {
@@ -702,7 +695,6 @@ const unreadableSettings = (configuration: unknown): boolean =>
       !isRow(row) || (row.properties !== undefined && !isRow(row.properties)),
   );
 
-/** Properties of one configuration object or of each in an array. */
 const declaredSettings = (configuration: unknown) =>
   rowsOf(configuration).flatMap(({ properties }) =>
     rowsOf(properties).flatMap((record) =>
@@ -834,7 +826,6 @@ const parsePackageJsonDocument = (
       keys,
       commands,
       commands_total: commandRows.length + (unreadCommands ? 1 : 0),
-      // A present but unsupported shape is a declaration that was not read.
       commands_omitted: unreadCommands ? 1 : 0,
       menus:
         unreadContributes || unreadableMenus(contributesRaw?.menus)
@@ -1322,11 +1313,13 @@ export const parseVsixPackage = async (
           "max_manifest_bytes",
         );
       } catch (cause: unknown) {
-        if (!(
-          cause instanceof ParseFailureError &&
-          cause.failure.kind === "limit" &&
-          cause.failure.limit?.name === "max_manifest_bytes"
-        ))
+        if (
+          !(
+            cause instanceof ParseFailureError &&
+            cause.failure.kind === "limit" &&
+            cause.failure.limit?.name === "max_manifest_bytes"
+          )
+        )
           throw cause;
         mainDirectoryMain = { kind: "unread" };
         limitations.push(

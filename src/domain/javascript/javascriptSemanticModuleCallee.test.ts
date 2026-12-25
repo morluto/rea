@@ -298,6 +298,19 @@ describe("module members that are not the imported ones", () => {
     expect(replacements(source)).toEqual(["possible"]);
   });
 
+  it("shares alternative paths between calls of one binding", () => {
+    const [first, second] = [
+      ...semanticModuleCallees(
+        analyzeJavaScriptSemantics(
+          'const { commands, window } = require("vscode"); const f = flag ? commands : window; f.x(); f.x();',
+        ),
+        "vscode",
+      ).values(),
+    ];
+    expect(first?.other_paths).toBeDefined();
+    expect(second?.other_paths).toBe(first?.other_paths);
+  });
+
   it("does not drop a source default on a required member", () => {
     expect(
       callees(

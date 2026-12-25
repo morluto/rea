@@ -507,7 +507,6 @@ const addObjectOperation = (
 interface ObjectIdentity {
   readonly bindingId: string | null;
   readonly path: readonly string[] | null;
-  /** Keys from the root up to the first computed one; the whole path if static. */
   readonly prefix: readonly string[];
   readonly root: t.Node | null;
 }
@@ -529,7 +528,6 @@ const expressionObjectIdentity = (
   let current = node;
   let staticPath = true;
   while (current !== null && current !== undefined) {
-    // Reads and writes must see the same chain as `semanticCalleeAccess`.
     current = unwrapJavaScriptExpression(
       unwrapPureSemanticSequenceExpression(current, state),
     ).node;
@@ -542,7 +540,6 @@ const expressionObjectIdentity = (
         current.computed,
       );
       if (name === null) {
-        // Keys collected so far sit above this one and are not established.
         staticPath = false;
         path.length = 0;
       } else path.push(name);

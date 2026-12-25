@@ -89,7 +89,6 @@ cliTest(
     });
     await writeFile(vsix, await vsixPackageFixture({ packageJson: manifest }));
     await writeFile(join(extracted, "extension.js"), SOURCE);
-    // The shipped delivery, without the test suite's complete-Evidence seed.
     const { call } = await connectLocalToolsMcp(
       {},
       undefined,

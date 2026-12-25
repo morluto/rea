@@ -9,7 +9,6 @@ import {
   type VsixPackage,
 } from "./vsixPackage.js";
 
-/** Inline or exact retained Evidence for both sides of the correlation. */
 export const correlateVsixRegistrationsInputSchema = z.strictObject({
   vsix_package: evidenceInputSchema.describe(
     "Complete inspect_vsix_package Evidence",
@@ -19,7 +18,6 @@ export const correlateVsixRegistrationsInputSchema = z.strictObject({
   ),
 });
 
-/** The vscode functions that register each kind of contribution. */
 const REGISTRATION_KINDS = {
   "commands.registerCommand": "command",
   "commands.registerTextEditorCommand": "command",
@@ -82,7 +80,6 @@ const contributionSchema = z.strictObject({
 const count = z.int().nonnegative();
 const correlationShape = {
   commands: z.array(commandSchema),
-  /** Absent in results saved before other contribution kinds were joined. */
   contributions: z.array(contributionSchema).exactOptional(),
   menus: z
     .array(z.strictObject({ menu: z.string(), commands: z.array(z.string()) }))
@@ -116,9 +113,7 @@ interface CorrelationInput {
     VsixPackage["contributes"],
     "commands" | "commands_omitted" | "menus" | "keybindings" | "declarations"
   >;
-  /** Entry point member paths declared by the package. */
   readonly entryPoints: readonly string[];
-  /** Whether the package manifest declaring contributions was read. */
   readonly manifestRead: boolean;
   readonly semanticGraph: JavaScriptSemanticGraph;
 }
@@ -131,22 +126,16 @@ const calleeSchema = z.object({
   replacement: z.literal("possible").optional(),
   identity: z.literal("possible").optional(),
 });
-/** A member path that may name a command registration function. */
 const mayRegisterSchema = z.tuple([
   z.literal("commands").nullable(),
   z.enum(["registerCommand", "registerTextEditorCommand"]).nullable(),
 ]);
-/** `call`, `apply` and `bind` reach the function without calling it by name. */
 const withoutInvoker = (path: readonly (string | null)[]) =>
   ["call", "apply", "bind"].includes(path.at(-1) ?? "")
     ? path.slice(0, -1)
     : null;
 const mayRegister = (path: readonly (string | null)[] | null): boolean =>
   mayRegisterSchema.safeParse(path).success;
-/**
- * A call that may be a registration without establishing which: a computed
- * key, or another member the called binding may hold.
- */
 const uncertainCalleeSchema = z
   .object({
     specifier: z.literal("vscode"),
@@ -168,7 +157,6 @@ const isRegistrationPath = (
   Object.hasOwn(REGISTRATION_KINDS, path);
 type Kind = (typeof REGISTRATION_KINDS)[keyof typeof REGISTRATION_KINDS];
 
-/** Registration calls by kind and literal ID; other IDs stay unresolved. */
 const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   const byKind: Record<Kind, Map<string, Registration[]>> = {
     command: new Map(),
@@ -182,7 +170,6 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   const unresolvedKinds = new Set<Kind>();
   let uncertain = false;
   for (const node of graph.nodes) {
-    // `new` constructs a value; it is not a registration call.
     if (node.kind !== "call-site" || node.label === "construct") continue;
     uncertain ||=
       node.properties.unattributed_registration === true ||
@@ -217,10 +204,6 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   return { byKind, unresolved, unresolvedKinds, uncertain };
 };
 
-/**
- * Join one kind's declared IDs with its registrations. Null declarations mean
- * they were not read, so nothing is called undeclared.
- */
 const joinDeclarations = (
   declared: ReadonlyMap<string, string | null> | null,
   found: ReadonlyMap<string, Registration[]>,
@@ -233,7 +216,6 @@ const joinDeclarations = (
     .sort(compareUnicodeCodePoints)
     .map((id) => {
       const registrations = found.get(id) ?? [];
-      // A call that may not reach the VS Code function proves no registration.
       const firm = registrations.some(
         ({ replacement, identity }) =>
           replacement === null && identity === null,
@@ -253,7 +235,6 @@ const joinDeclarations = (
       return { id, status, text: declared?.get(id) ?? null, registrations };
     });
 
-/** The first declared text for each non-null ID. */
 const firstById = (
   rows: readonly (readonly [string | null, string | null])[],
 ) => {
@@ -279,10 +260,6 @@ const groupBy = <Row extends { readonly command: string | null }, Item>(
   return groups;
 };
 
-/**
- * Files whose calls were not analyzed: skipped or unparsed sources, and call
- * analysis dropped under a resource limit.
- */
 const unanalyzedFiles = (graph: JavaScriptSemanticGraph) => {
   const paths = new Set<string>();
   let any = false;
@@ -307,15 +284,10 @@ const unanalyzedFiles = (graph: JavaScriptSemanticGraph) => {
   return { paths, any };
 };
 
-/**
- * Which declared entries had their calls analyzed, and whether an absent
- * registration can be claimed at all.
- */
 const callCoverage = (
   graph: JavaScriptSemanticGraph,
   entryPoints: readonly string[],
 ) => {
-  // Graphs recorded without callee facts hide every registration.
   const recorded = graph.callee_fact_modules?.includes("vscode") === true;
   const unanalyzed = unanalyzedFiles(graph);
   const modules = new Set(graph.nodes.map((node) => node.identity.module_path));
@@ -336,10 +308,6 @@ const callCoverage = (
   return { entries, complete };
 };
 
-/**
- * Join declared command identifiers with literal VS Code registrations. A
- * missing registration is not proof that the command has no handler.
- */
 export const correlateVsixRegistrations = ({
   contributes,
   entryPoints,
@@ -355,13 +323,11 @@ export const correlateVsixRegistrations = ({
     Object.values(shortcut).every((key) => key === null) ? null : shortcut,
   );
   const { entries, complete } = callCoverage(semanticGraph, entryPoints);
-  // An unread manifest or a capped older list cannot show an ID is undeclared.
   const allDeclared =
     manifestRead &&
     contributes.commands_omitted === 0 &&
     contributes.commands.every(({ command }) => command !== null);
   const commands = joinDeclarations(declared, byKind.command, {
-    // A run-time identifier or callee could be this command.
     complete: complete && !unresolvedKinds.has("command") && !uncertain,
     allDeclared,
   }).map(({ id, status, text, registrations }) => ({
@@ -383,7 +349,6 @@ export const correlateVsixRegistrations = ({
       byKind[kind],
       {
         complete: complete && !unresolvedKinds.has(kind),
-        // A row without a readable identifier may declare any ID of its kind.
         allDeclared:
           manifestRead &&
           contributes.declarations?.every(
@@ -406,7 +371,6 @@ export const correlateVsixRegistrations = ({
   };
   for (const { status } of commands) tally[status] += 1;
   const known = new Set(commands.map(({ command }) => command));
-  // Grouped by menu so a long contributed menu name is retained once.
   const menus =
     contributes.menus?.map(({ menu, commands: ids }) => ({
       menu,
