@@ -656,36 +656,46 @@ const batchParent = (
   limitations: [],
 });
 
-it("bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
-  const body = "中".repeat(600_000);
-  const pages = collectTextPages(
-    batchParent(body),
-    (offset) => ({
-      kind: "batch-decompile",
-      collection: "pseudocode",
-      index: 0,
-      offset,
-      limit: 600_000,
-    }),
-    (result) => {
-      if (result.kind !== "batch-decompile" || !("item" in result))
-        throw new Error("Expected a batch-decompile pseudocode page");
-      return { text: result.item.text, coverage: result.coverage };
-    },
-  );
-  for (const page of pages)
-    expect(page.bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-  expect(pages).toHaveLength(2);
-  expect(pages.map((page) => page.text).join("")).toBe(body);
-});
+it.each([undefined, "compact"] as const)(
+  "bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES with error_detail %s",
+  (errorDetail) => {
+    const body = "中".repeat(600_000);
+    const pages = collectTextPages(
+      batchParent(body),
+      (offset) => ({
+        kind: "batch-decompile",
+        collection: "pseudocode",
+        ...(errorDetail === undefined ? {} : { error_detail: errorDetail }),
+        index: 0,
+        offset,
+        limit: 600_000,
+      }),
+      (result) => {
+        if (result.kind !== "batch-decompile" || !("item" in result))
+          throw new Error("Expected a batch-decompile pseudocode page");
+        return { text: result.item.text, coverage: result.coverage };
+      },
+    );
+    for (const page of pages)
+      expect(page.bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+    expect(pages).toHaveLength(2);
+    expect(pages.map((page) => page.text).join("")).toBe(body);
+  },
+);
 
-it.each([0, 2])(
-  "summarizes the batch when pseudocode metadata cannot fit at offset %i",
-  (offset) => {
+it.each([
+  [0, undefined],
+  [2, undefined],
+  [0, "compact"],
+  [2, "compact"],
+] as const)(
+  "summarizes the batch when pseudocode metadata cannot fit at offset %i with error_detail %s",
+  (offset, errorDetail) => {
     const parent = batchParent("😀", "x".repeat(ANALYSIS_VIEW_PAGE_BYTES));
     const result = projectAnalysisView(parent, {
       kind: "batch-decompile",
       collection: "pseudocode",
+      ...(errorDetail === undefined ? {} : { error_detail: errorDetail }),
       index: 0,
       offset,
       limit: 2,

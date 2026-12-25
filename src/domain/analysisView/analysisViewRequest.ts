@@ -33,7 +33,7 @@ import { sourceToBundleViewRequestSchema } from "./sourceToBundleView.js";
 import { endpointComparisonViewRequestSchema } from "./endpointComparisonView.js";
 import { featureTraceViewRequestSchema } from "./featureTraceView.js";
 import { nativeFeatureTraceViewRequestSchema } from "./nativeFeatureTraceView.js";
-import { batchDecompileViewRequestSchema } from "./batchDecompileView.js";
+import { batchDecompileViewRequestSchema } from "./batchDecompileViewSchemas.js";
 import { gpuCodeObjectsViewRequestSchema } from "./gpuCodeObjectsView.js";
 import { modelArtifactViewRequestSchema } from "../model/modelArtifactQuery.js";
 import { rustBinaryViewRequestSchema } from "../rust/rustBinaryQuery.js";

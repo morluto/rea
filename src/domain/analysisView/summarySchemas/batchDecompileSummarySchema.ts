@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { artifactSchema, summaryViewResultBase } from "../analysisViewBase.js";
-import { batchDecompileSummarySchema } from "../batchDecompileView.js";
+import { batchDecompileSummarySchema } from "../batchDecompileViewSchemas.js";
 
 export const batchDecompileSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,

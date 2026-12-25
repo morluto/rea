@@ -86,10 +86,14 @@ exhausting retained rows does not establish complete program discovery.
 `batch_decompile` returns every body unless you select `detail: "summary"` when
 the connected tool advertises it. Use its parent Evidence ID with
 `view: {kind: "batch-decompile", collection: "items"}` for body-free rows and
-exact `where.indices`, `addresses`, `procedure_addresses` or `statuses`. Add
-`include_pseudocode: true` for several chosen bodies, or use
-`collection: "pseudocode"` with one row's `index` to page a large body. Batch
-limitations aggregate every item, so do not attribute them to one successful row.
+exact `where.indices`, `addresses`, `procedure_addresses` or `statuses`.
+Use `error_detail: "compact"` to triage repeated failures. A matching error
+reference represents a separate lookup. Read the parent Evidence or use
+`error_detail: "complete"` before comparing the full diagnostics.
+Use `include_pseudocode: true` for several chosen bodies or page one large body
+with `collection: "pseudocode"` and its `index`. Both collections accept
+`error_detail`. Batch limitations aggregate every item. Check the row's own
+limitations before attributing a caveat to one result.
 
 Use `record_unknown` to track unresolved questions in the user's investigation
 and name the authority or environment still required. Supply supporting and

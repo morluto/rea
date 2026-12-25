@@ -5,7 +5,7 @@ import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
-const categorySchema = z.enum([
+export const analysisErrorCategorySchema = z.enum([
   "invalid_input",
   "unsupported_provider",
   "unsupported_target",
@@ -17,19 +17,23 @@ const categorySchema = z.enum([
   "unavailable",
   "execution_failure",
 ]);
-const remediationSchema = z
+export const analysisErrorRetryClassSchema = z.enum([
+  "same_call",
+  "change_first",
+  "never",
+  "unknown_outcome",
+]);
+export const analysisErrorRemediationSchema = z
   .object({
     action: z.string().min(1),
   })
   .strict();
 const common = {
-  category: categorySchema,
+  category: analysisErrorCategorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
-  retry_class: z
-    .enum(["same_call", "change_first", "never", "unknown_outcome"])
-    .optional(),
-  remediation: remediationSchema,
+  retry_class: analysisErrorRetryClassSchema.optional(),
+  remediation: analysisErrorRemediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),
 };
 const genericDetails = z.record(z.string(), jsonValueSchema).optional();
@@ -124,6 +128,10 @@ const projectedErrors = z.discriminatedUnion("code", [
   generic("target_unavailable"),
   generic("execution_failure"),
 ]);
+
+export const analysisErrorCodeSchema = z.enum(
+  projectedErrors.options.map(({ shape }) => shape.code.value),
+);
 
 export type AnalysisErrorProjectionTags = Pick<
   z.output<typeof projectedErrors>,

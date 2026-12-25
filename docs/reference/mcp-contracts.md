@@ -1257,36 +1257,52 @@ The `failed` count includes both unavailable and error items. Existing retained
 records keep their original item statuses and error details.
 
 A `batch-decompile` view selects one `collection` and repeats the batch counts
-and provider identities:
+and provider identities.
 
-- `items`: rows in retained order with their original `index`, so duplicate
-  selectors stay distinct. A row keeps the selector in `address`, its `procedure`
-  identity and `status`, plus `pseudocode_code_units`, an unavailable `reason`, or its exact `error` and
-  `limitations`. `where.indices`, `where.addresses`, `where.procedure_addresses`
-  and `where.statuses` filter exactly and combine; an item with unknown identity
-  never matches `procedure_addresses`. Omitted filters select all, and empty
-  arrays select none. `offset` and `limit` default to 0 and 64.
-  `include_pseudocode: true` adds each selected body.
-- `pseudocode`: one `index`'s text in UTF-16 code-unit pages. `offset` and `limit`
-  default to 0 and 16,384, and `coverage` measures that body. An offset inside a
-  surrogate pair is refused, and a limit ending inside one stops before it. An
-  unavailable or error item has no text and is refused with a pointer to `items`.
-  If the page metadata and the minimum text page exceed the byte allowance, the
-  view returns a batch summary with guidance to read or export the parent Evidence.
-  The summary can omit provider details and leave the artifact path empty.
-  It keeps the artifact digest. Read the parent Evidence for the omitted values.
+- `items` returns rows in retained order. Each row keeps its original `index`,
+  selector in `address`, `procedure` identity, `status`, and any `limitations`.
+  Successful rows report `pseudocode_code_units`. Other rows carry an unavailable
+  `reason` or an `error`. The filters `where.indices`, `where.addresses`,
+  `where.procedure_addresses`, and `where.statuses` combine and match exactly.
+  Unknown identities never match `procedure_addresses`. Omitted filters select all
+  and empty arrays select none. `offset` and `limit` default to 0 and 64.
+  Set `include_pseudocode: true` to include each selected body.
+- `pseudocode` pages the body at one `index` in UTF-16 code units. `offset` and
+  `limit` default to 0 and 16,384. An offset inside a surrogate pair is refused.
+  A page that would end inside a pair stops before it. An unavailable or failed
+  item has no text and the refusal points to `items`. If metadata and the minimum
+  text page exceed the byte allowance, the view returns a batch summary with
+  guidance to read or export the parent Evidence. The summary can omit provider
+  details and leave the artifact path empty. It keeps the artifact digest.
   The derived Evidence keeps the requested view in `parameters.view`.
 
-Page `coverage` counts the selection only: exhausting it establishes nothing
-about functions outside the batch. Evidence `limitations` aggregate every item's
-provider observations; every item, successful or not, also keeps its own
-observation's limitations, and an unavailable item keeps the provider's
-`pseudocode_absence` reason when one was reported. A page over the response budget offers a smaller selection
-from the same `source`: fewer rows, or one body's `pseudocode` pages when a single
-row does not fit. An inline source offers none, because the record cannot be
-repeated in that reply; resend it with a smaller selection.
-`export_evidence_bundle` remains the complete alternative. The CLI has no batch command; save the Evidence and use
-`inspect-analysis-view` with an `evidence-file` source or `--evidence-bundle`.
+Both collections default to `error_detail: "complete"`. Choose
+`error_detail: "compact"` to shorten item, identity and label errors. The result
+keeps the code, category, message, retryability, remediation, and any
+`retry_class`, `recovery` and non-diagnostic details such as refusal candidates.
+`omitted_detail_keys` names the omitted fields and `complete_error_in_parent: true`
+points to the complete errors in the Evidence identified by `parent_evidence_id`.
+
+On a failed row, `procedure.error` can reference the item error with
+`projection: "matches-item-error-except-operation"`. The two observations
+remain independent. The reference retains the lookup code, category, operation
+and any provider ID. Both errors must name their operation in `details.operation`.
+Both errors must omit `details.refusal.operation` or both must record it and agree
+with their enclosing operation. All other fields must match, including omitted
+diagnostics, recovery and array order.
+
+Page `coverage` counts only the selection. Exhausting it establishes nothing
+about functions outside the batch. Evidence `limitations` aggregate all items.
+Each row also keeps its own limitations and any reported `pseudocode_absence`.
+
+When a page exceeds the delivery budget, a continuation can request fewer
+rows or page a single body while preserving compact mode. For one failed row
+or a body with a lookup error, REA suggests compact mode only if the projected
+data and its explanation are smaller. The new page may still exceed the budget.
+An inline source cannot be repeated in a continuation. Resend it with a smaller
+selection or use `export_evidence_bundle` for the full record. The CLI has no
+batch command. Use `inspect-analysis-view` with an `evidence-file` source or
+`--evidence-bundle` to inspect saved Evidence.
 
 Completed `inspect_artifact` and atomic `inventory_artifact` Evidence also
 support summary and inventory views. A summary reports the manifest's expected

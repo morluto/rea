@@ -38,10 +38,7 @@ import {
   artifactInventoryItemsSchema,
   artifactInventoryViewRequestSchema,
 } from "./artifactInventoryView.js";
-import {
-  batchDecompileViewCollections,
-  batchDecompileViewContextSchema,
-} from "./batchDecompileView.js";
+import { batchDecompileViewResultSchema } from "./batchDecompileViewSchemas.js";
 import {
   browserScenarioViewContextSchema,
   browserScenarioViewItemsSchema,
@@ -373,27 +370,6 @@ const procedureReferencePageViewResultSchema = viewPageVariants(
   z.literal("native-procedure-references"),
   procedureReferencePage("references"),
   procedureReferencePage("unresolved_calls"),
-);
-
-const batchDecompilePage = {
-  ...viewResultBase,
-  ...batchDecompileViewContextSchema.shape,
-  kind: z.literal("batch-decompile"),
-  artifact: artifactSchema.nullable(),
-  parent_operation: z.literal("batch_decompile"),
-};
-export const batchDecompileViewResultSchema = viewPageVariants(
-  z.literal("batch-decompile"),
-  z.strictObject({
-    ...batchDecompilePage,
-    view: batchDecompileViewCollections.items.request,
-    items: batchDecompileViewCollections.items.rows,
-  }),
-  z.strictObject({
-    ...batchDecompilePage,
-    view: batchDecompileViewCollections.pseudocode.request,
-    item: batchDecompileViewCollections.pseudocode.item,
-  }),
 );
 
 const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
