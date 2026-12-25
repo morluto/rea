@@ -15,7 +15,6 @@ import {
   CliOutcome,
   cliFailureOutcome,
   logCliOutcome,
-  projectedCliOutcome,
 } from "../../../src/cliLogging.js";
 import {
   AnalysisInputError,
@@ -184,7 +183,7 @@ describe("CLI human-TTY failure rendering", () => {
 
       expect(
         await output.write(
-          projectedCliOutcome(projection),
+          cliFailureOutcome(projection),
           inspectTargetMetadata("2ms"),
         ),
       ).toBe(true);
@@ -207,7 +206,7 @@ describe("CLI human-TTY failure rendering", () => {
 
     expect(
       await output.write(
-        projectedCliOutcome(projection),
+        cliFailureOutcome(projection),
         inspectTargetMetadata("1ms"),
       ),
     ).toBe(true);
@@ -226,7 +225,7 @@ describe("CLI human-TTY failure rendering", () => {
 
     expect(
       await output.write(
-        projectedCliOutcome(projection),
+        cliFailureOutcome(projection),
         inspectTargetMetadata("1ms"),
       ),
     ).toBe(true);
@@ -269,7 +268,7 @@ describe("CLI human-TTY failure rendering", () => {
 
       expect(
         await output.write(
-          projectedCliOutcome(projection),
+          cliFailureOutcome(projection),
           inspectTargetMetadata("1ms"),
         ),
       ).toBe(true);
@@ -305,7 +304,7 @@ describe("CLI human-TTY failure rendering", () => {
 
     await expect(
       output.write(
-        projectedCliOutcome(unsupportedTargetProjection()),
+        cliFailureOutcome(unsupportedTargetProjection()),
         inspectTargetMetadata("1ms"),
       ),
     ).rejects.toBe(cause);
@@ -341,7 +340,7 @@ describe("CLI human-TTY failure rendering", () => {
     output.begin(parseCliOutputArguments(["inspect-target"]));
     expect(
       await output.write(
-        projectedCliOutcome(projection),
+        cliFailureOutcome(projection),
         inspectTargetMetadata("1ms"),
       ),
     ).toBe(true);
@@ -486,7 +485,7 @@ describe("CLI human-TTY failure rendering", () => {
       );
 
       expect(
-        await output.write(projectedCliOutcome(projection), {
+        await output.write(cliFailureOutcome(projection), {
           command: "analyze-javascript-application",
           duration: "12ms",
         }),

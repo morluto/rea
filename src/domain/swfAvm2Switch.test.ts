@@ -263,6 +263,44 @@ it("finishes the outer arm when every path in the inner switch exits", () => {
   });
 });
 
+const terminalTable = (delta: number) => [
+  0xd1,
+  ...table(8, 14),
+  0x26,
+  0x48,
+  ...jump(delta),
+  0x27,
+  0x48,
+];
+
+it("follows skipped inner jumps to the enclosing arm's own skipped jump", () => {
+  expect(infer(cases([...terminalTable(2), ...jump(2)]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    switch (arg1) {",
+      "      default:",
+      "        return true;",
+      "      case 0:",
+      "        return false;",
+      "    }",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [...terminalTable(1), ...jump(2)],
+  [...terminalTable(2), ...jump(1)],
+  [...terminalTable(2)],
+  [...terminalTable(2), 0x02, 0x02, 0x02, 0x02],
+])("requires both levels to confirm skipped jumps %#", (...first) => {
+  expect(infer(cases(first))).toMatchObject({ status: "unsupported" });
+});
+
 it("retains two sets of shared labels at the end of the method", () => {
   expect(infer([0xd1, ...table(8, 8), 0xd1, ...table(8, 8), 0x47])).toEqual({
     status: "inferred",
