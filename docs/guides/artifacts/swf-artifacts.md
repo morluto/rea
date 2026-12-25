@@ -920,7 +920,8 @@ Extraction preserves the stream even if it cannot be inflated.
 The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
 256 for the fixed-point value. REA does not apply this filter. A split
 outside the tag or an extra alpha plane on a PNG or GIF leaves the full
-tag payload available as `.bin`.
+tag payload available as `.bin`. The filter setting remains available on a
+rejected image if both bytes are present.
 
 ### Extract vector shapes
 

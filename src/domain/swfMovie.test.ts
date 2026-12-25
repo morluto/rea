@@ -424,6 +424,56 @@ it.each([35, 90] as const)(
   },
 );
 
+it("matches the JPEG4 color and opacity ranges written by Ruffle's swf 0.5.0", () => {
+  const { jpeg } = embeddedImages();
+  const mask = Buffer.from("789c5370685870e03f0008650340", "hex");
+  const movie = Buffer.concat([
+    Buffer.from(
+      "4657530dd0000000380780140000010100bf16b50000004d009f000000c000",
+      "hex",
+    ),
+    jpeg,
+    mask,
+    Buffer.of(64, 0, 0, 0),
+  ]);
+  expect(movie.length).toBe(208);
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  const image = result.value.images[0]!;
+  expect(image.metadata).toMatchObject({
+    tag_code: 90,
+    character_id: 77,
+    deblock_raw: 192,
+    normalized_tag_offset: 17,
+    normalized_payload_offset: 31,
+  });
+  expect(image.bytes.length).toBe(159);
+  expect(image.bytes.equals(movie.subarray(31, 190))).toBe(true);
+  expect(image.alpha?.metadata.normalized_payload_offset).toBe(190);
+  expect(image.alpha?.bytes.equals(movie.subarray(190, 204))).toBe(true);
+});
+it.each([
+  [[5, 0, 2, 0, 0, 0, 192, 0, 1], 192, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64, 0, 1], 64, "unsupported"],
+  [[5, 0, 0, 0, 0, 0, 0, 0], 0, "malformed"],
+  [[5, 0, 1, 0, 0, 0, 64], undefined, "malformed"],
+] as const)(
+  "retains the available JPEG4 settings on a rejected image %#",
+  (payload, deblock, conversion) => {
+    const bytes = Buffer.from(payload);
+    const result = decode(swfMovie([swfTag(90, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const image = result.value.images[0]!;
+    expect(image.metadata.conversion).toBe(conversion);
+    expect(image.metadata.deblock_raw).toBe(deblock);
+    expect(formatMetadataDeclaration(image.metadata)?.unreadable).toEqual(
+      deblock === undefined ? ["deblock_raw"] : [],
+    );
+    expect(image.bytes.equals(bytes)).toBe(true);
+    expect(image.alpha).toBeUndefined();
+  },
+);
+
 it("keeps the alpha offset independent of a legacy JPEG prefix", () => {
   const { jpeg } = embeddedImages();
   const alpha = Buffer.of(255, 254);

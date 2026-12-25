@@ -100,6 +100,7 @@ export const readSwfImage = (
     character_id,
     normalized_tag_offset: tagOffset,
     normalized_payload_offset: payloadOffset,
+    ...(code === 90 && bytes.length >= 8 ? { deblock_raw: reader.u16(6) } : {}),
   } as const;
   const raw = (conversion: "malformed" | "unsupported"): SwfImage => ({
     bytes,
@@ -134,7 +135,6 @@ export const readSwfImage = (
       normalized_payload_offset: payloadOffset + start,
       conversion: "embedded",
       image_format: format,
-      ...(code === 90 ? { deblock_raw: reader.u16(6) } : {}),
     },
     ...(code !== 21 && end < bytes.length
       ? {

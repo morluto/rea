@@ -582,8 +582,12 @@ const declarationsByKind: {
       character_id,
       ...(deblock_raw === undefined ? {} : { deblock_raw }),
     }),
-    unreadable: ({ character_id }) =>
-      character_id === null ? ["character_id"] : [],
+    unreadable: ({ character_id, tag_code, deblock_raw }) => {
+      const fields = character_id === null ? ["character_id"] : [];
+      if (tag_code === 90 && deblock_raw === undefined)
+        fields.push("deblock_raw");
+      return fields;
+    },
   },
   "swf-image-alpha": declaredFields(
     "tag_code",
